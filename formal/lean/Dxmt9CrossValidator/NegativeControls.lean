@@ -83,7 +83,7 @@ private theorem mk_cross_err_control (b : CrossBundle) (m : IrModule) (expected 
   rw [hp]
   dsimp only
   rw [errMsgEq_to_error h]
-  cases checkSubValidators b <;> rfl
+  cases checkRequiredSections b <;> cases checkSubValidators b <;> rfl
 
 private def mkCrossAirBundle (m : IrModule) (u : ShaderUsageClaim)
     (tc : TbdrDrawCrossContext := mkBaseTbdrCtx) : CrossBundle :=
@@ -276,5 +276,17 @@ theorem pc_cross_valid_fused_bindings :
     checkAirTileBindings (mkDummyAir #[.tileColor 4]) [(0, 4)] = true ∧
     checkMslTileBindings (mkDummyMslAbi #[.tile 0 4]) [(0, 4)] = true ∧
     checkTbdrTileBindings mkBaseTbdrCtx [(0, 4)] = true := by decide
+
+-- 14. Missing section listed in requiredSections fails closed (`F4`)
+theorem nc_cross_rejects_missing_required_section :
+    let m := mkBasePsIr false false none
+    let b : CrossBundle := {
+      mkCrossAirBundle m { isVs := false, samplerMask := 1 } with
+      requiredSections := ["AIR_TRACE", "D3DBC"]
+    }
+    validateCrossBundle b = false ∧
+    errMsgEq (validateCrossBundleWithReason b)
+      "cross: missing required section 'D3DBC'" = true := by
+  decide
 
 end Dxmt9CrossValidator

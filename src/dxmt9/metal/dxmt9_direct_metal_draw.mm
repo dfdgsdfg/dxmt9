@@ -967,8 +967,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         (cachedDeclSnapshot_.elements.empty() && (cachedDeclSnapshot_.fvf & 0x0Eu) == 0x04u);
     cachedConsumedStreams_ = consumed ? consumed : 1u;
   }
-  if (!s.vertexDeclaration) {
+  if (!s.vertexDeclaration &&
+      (cachedDeclHandle_ || cachedDeclSnapshot_.fvf != s.fvf ||
+       (s.fvf != 0u && cachedDeclSnapshot_.elements.empty()))) {
+    cachedDeclHandle_ = {};
     cachedDeclSnapshot_.fvf = s.fvf;
+    cachedDeclSnapshot_.elements.clear();
+    if (s.fvf != 0u) {
+      ffp::expandFvfToVertexElements(s.fvf, cachedDeclSnapshot_.elements);
+    }
     cachedDeclPreTransformed_ = (s.fvf & 0x0Eu) == 0x04u;  // D3DFVF_XYZRHW
     cachedConsumedStreams_ = 1u;
   }
@@ -2290,15 +2297,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             }
             cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
                                                             isWritableAttachment);
-            if (isWritableAttachment) {
-              const std::uint8_t readAspect =
-                  (t->desc.usage & core::UsageDepthStencil) != 0u ? 2u : 1u;
-              if (hasActivePassRawHazard(activeWriteTextures_, texOwningId)) {
-                crossFrameLedger_.noteFeedbackOrHazardRead(texOwningId, readAspect);
-              } else {
-                crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
-              }
-            }
             passDeferredTexHazardMask_ &= ~bit;
           } else if (generated::tbdrShouldDeferTexHazard(
                          (sampledMask & bit) != 0u, isWritableAttachment,
@@ -2474,15 +2472,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             (deferredTex->desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
         cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
                                                         isDeferredWritable);
-        if (isDeferredWritable) {
-          const std::uint8_t readAspect =
-              (deferredTex->desc.usage & core::UsageDepthStencil) != 0u ? 2u : 1u;
-          if (hasActivePassRawHazard(activeWriteTextures_, texOwningId)) {
-            crossFrameLedger_.noteFeedbackOrHazardRead(texOwningId, readAspect);
-          } else {
-            crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
-          }
-        }
       }
     }
   }
@@ -3232,6 +3221,21 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     }
     key.halfSampleSafeMask = halfMask;
+    u16 projPacked = 0u;
+    for (u32 st = 0u; st < 8u; ++st) {
+      if ((key.textureMask & (1u << st)) == 0u) continue;
+      const u32 tf = s.textureStageStates[st][TSS_TEXTURE_TRANSFORM_FLAGS];
+      if ((tf & 0x100u) == 0u) continue;
+      const std::uint8_t shape = boundTexShapes_[st];
+      const u32 rawType = (shape & 1u) != 0u ? static_cast<u32>((shape >> 1) & 0x7u) : 0u;
+      u32 lane = shaders::generated::ffpPsProjDivisorLane(tf, rawType);
+      if (lane == 0u && rawType != 1u) lane = 3u;
+      projPacked |= static_cast<u16>((lane & 0x3u) << (st * 2u));
+    }
+    key.ps1ProjectedDivisorPacked = projPacked;
+    if (projPacked != 0u) {
+      key.hash = mix(mix(key.hash, 0x70733170726f6a31ull), projPacked);
+    }
   }
   // Enable fragmentless depth-only PSOs when every attached color target has
   // colorWriteMask == 0 and the fragment stage has no discard / depth-write /
@@ -3286,6 +3290,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     source.vsDirectBankedFloat = key.vsDirectBankedFloat;
     source.psDirectBankedFloat = key.psDirectBankedFloat;
     source.halfSampleSafeMask = key.halfSampleSafeMask;
+    source.ps1ProjectedDivisorPacked = key.ps1ProjectedDivisorPacked;
     source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
     source.multisampleMaskActive = key.multisampleMaskActive;
     if (activeFusedSubpassActive_) {

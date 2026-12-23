@@ -270,6 +270,11 @@ void DirectEncodeQueue::publishCompletedPresentOrdinal(
   }
 }
 
+void DirectEncodeQueue::advancePresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept {
+  fetchMaxAtomic(lastPresentOrdinalAtomic_, ordinalFloor, std::memory_order_acq_rel);
+  publishCompletedPresentOrdinal(ordinalFloor);
+}
+
 void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept DXMT9_NONBLOCKING {
   if (!hdr) return;
   const auto reqFlush = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE);

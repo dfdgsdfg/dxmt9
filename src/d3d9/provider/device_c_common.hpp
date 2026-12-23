@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -283,11 +284,18 @@ struct D9CDevice {
   std::mutex pendingReadbackMutex;
   std::vector<std::shared_ptr<dxmt9::core::Surface>> pendingReadbackDestinations
       DXMT9_GUARDED_BY(pendingReadbackMutex);
+  struct PendingManagedPatchFlush {
+    std::shared_ptr<dxmt9::core::Buffer> obj;
+    std::vector<dxmt9::resources::ManagedPatchSlice> slices;
+    std::vector<std::uint8_t> bytes;
+  };
   // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
   // Fast-path guarded by atomic `hasDirtyManagedPatches` (zero cost when empty).
   std::atomic<bool> hasDirtyManagedPatches{false};
   std::mutex dirtyManagedPatchesMutex;
   std::vector<D9CBuffer*> dirtyManagedPatchBuffers DXMT9_GUARDED_BY(dirtyManagedPatchesMutex);
+  std::deque<PendingManagedPatchFlush> deferredManagedPatchFlushes
+      DXMT9_GUARDED_BY(dirtyManagedPatchesMutex);
   // Persistent static WRITEONLY buffers tracked for opt-in d3d9.drawTimeUpload.
   std::atomic<bool> hasDrawTimeUploadBuffers{false};
   std::mutex drawTimeUploadMutex;

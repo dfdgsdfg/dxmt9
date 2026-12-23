@@ -7,7 +7,6 @@
 #include "dxmt9_tbdr_lowering_trace.hpp"
 #include "dxmt9_flat_encode_cache.hpp"
 #include "dxmt9_tbdr_ps_coord_proof.hpp"
-#include "dxmt9_cross_frame_elision.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
@@ -194,6 +193,8 @@ public:
                                 bool& isDepthStencil) const noexcept override;
   bool resolveSurfaceRectIsFull(core::Handle surface, bool hasRect,
                                 const D9CRect& r) const noexcept override;
+  bool resolveUpdateTextureHasDirtyRegions(core::Handle srcTex,
+                                           core::Handle dstTex) const noexcept override;
   std::uint64_t resolveSurfaceSubresourceMask(core::Handle surface) const noexcept override;
   std::uint64_t resolveTextureSubresourceMask(core::Handle texture,
                                               std::uint32_t subresource) const noexcept override;
@@ -815,10 +816,7 @@ private:
     }
     clearAuxPassDesc4Attachments();
   }
-  void resetQueueHazardState() noexcept {
-    cbHazardTracker_.reset();
-    crossFrameLedger_.reset();
-  }
+  void resetQueueHazardState() noexcept { cbHazardTracker_.reset(); }
   bool copySurfaceWithFence(core::Handle srcH, core::Handle dstH,
                             const resources::SurfaceRecord& src,
                             const resources::SurfaceRecord& dst, const core::Rect& from,
@@ -848,7 +846,6 @@ private:
   std::uint64_t lastPrefetchedChunkSeq_ = 0;
 
   CbHazardTracker cbHazardTracker_{};
-  CrossFrameTransientLedger crossFrameLedger_{};
   PassDagHints activePassHints_{};
   struct PrefixFailLatch {
     std::atomic<bool> failed{false};

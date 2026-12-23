@@ -658,6 +658,39 @@ void testSharedUploadRingDifferential(LeanOracleClient& oracle) {
       CHECK_EQ(hdr.consumerCursor, trkPub);
     }
   }
+
+  // F10: idempotent re-note of already-noted cursors (same cursor and earlier in-flight cursor)
+  {
+    SharedUploadRingConsumerTracker tracker;
+    D9CSharedUploadRingHeader hdr{};
+    std::uint64_t noted = 0u, pending = 0u, done = 0u, pub = 0u;
+    auto doNote = [&](std::uint64_t c) {
+      tracker.noteDeferredUpload(c);
+      const std::string res = oracle.query(
+          "trk_note " + std::to_string(noted) + " " + std::to_string(pending) + " " +
+          std::to_string(done) + " " + std::to_string(pub) + " " + std::to_string(c));
+      std::istringstream iss(res);
+      CHECK(static_cast<bool>(iss >> noted >> pending >> done >> pub));
+      CHECK_EQ(tracker.publishedCursor(), pub);
+    };
+    doNote(10u);
+    doNote(20u);
+    doNote(20u);  // duplicate max cursor (completion-record handoff)
+    doNote(10u);  // earlier in-flight cursor
+    tracker.completeDeferredUpload(10u, &hdr);
+    {
+      const std::string res =
+          oracle.query("trk_def " + std::to_string(noted) + " " + std::to_string(pending) + " " +
+                       std::to_string(done) + " " + std::to_string(pub) + " 10");
+      std::istringstream iss(res);
+      CHECK(static_cast<bool>(iss >> noted >> pending >> done >> pub));
+      CHECK_EQ(hdr.consumerCursor, pub);
+      CHECK_EQ(pub, 10u);
+    }
+    doNote(10u);  // already-retired cursor (<= publishedCursor)
+    tracker.completeDeferredUpload(20u, &hdr);
+    CHECK_EQ(hdr.consumerCursor, 20u);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -405,6 +405,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, key.declLayoutHash);
   hash = mix(hash, key.fvf);
   hash = mix(hash, static_cast<u64>(key.clipPlaneMask));
+  hash = mix(hash, static_cast<u64>(key.ps1ProjectedDivisorPacked));
   hash = mix(hash, key.vertexSourceHash);
   hash = mix(hash, key.fragmentSourceHash);
   hash = mix(hash, key.emitterVersion);

@@ -61,6 +61,7 @@ class TriOracleCase:
     invariant_checked: str
     safe_queries: tuple[tuple[str, str], ...]
     mutant_queries: tuple[tuple[str, str], ...]
+    query_binding_kind: str = "transition_replay"
 
 
 CORE_CASES: tuple[TriOracleCase, ...] = (
@@ -309,6 +310,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="D3D9Ex reset succeeds vs base D3D9 reset blocked while default-pool resources remain",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("DEV_LIFE 1 1 1 0 1 3", "0 2 2 0 0 0"),
         ),
@@ -405,6 +407,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="production clean epoch admits archive vs debug override and mismatched epoch reject",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("PSO_ARCH_CACHE 1 1 1 1 10 10 0", "1 1 1"),
         ),
@@ -438,6 +441,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="matching epoch and valid opcode/size passes codec vs stale epoch/bad opcode rejects",
+        query_binding_kind="policy_predicate",
         safe_queries=(("FLAT_CODEC 1 8 32 100 112 1 5 2 6", "24 1 1 1"),),
         mutant_queries=(("FLAT_CODEC 24 6 16 100 200 1 0 2 6", "24 0 0 0"),),
     ),
@@ -450,6 +454,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="tracked RS/category scopes accepted vs invalid/untracked RS and category return None (0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("SB_RS_SCOPE 168", "1"),
             ("SB_CAT_SCOPE 6", "2"),
@@ -536,6 +541,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="valid frame latency 3 accepted vs out-of-range latency 31 rejected",
+        query_binding_kind="policy_predicate",
         safe_queries=(("MAX_FRAME_LATENCY 3", "1 3"),),
         mutant_queries=(("MAX_FRAME_LATENCY 31", "0 0"),),
     ),
@@ -628,7 +634,8 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         ephyra_driver="tbdr_chunk_certified",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
-        invariant_checked="closed full-screen clear allows coalesce/discard (1 6) vs open pass partial rect keeps store (0 0)",
+        invariant_checked="D3D9-discard-only cross-frame elision policy: closed full-screen clear allows coalesce/discard (1 6) vs open pass partial rect keeps store (0 0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("TBDR_PASS 0 0 1 1 7 7 0 1 1 3 1 1 5 3 1", "1 6 1 1 1"),),
         mutant_queries=(("TBDR_PASS 1 0 1 1 7 7 1 1 1 3 1 1 5 3 1", "0 0 1 1 1"),),
     ),
@@ -737,8 +744,10 @@ def run_tri_oracle(
                 "domain": case.domain,
                 "counterexample": case.model + case.counterexample_suffix + ".cfg",
                 "ephyra_driver": case.ephyra_driver,
-                "invariant_checked": case.invariant_checked,
+                "lean_query_kind": case.query_binding_kind,
+                "lean_query_description": case.invariant_checked,
                 "tla_manifest_status": "pass",
+                "tla_counterexample_verified": False,
                 "tla_counterexample_replay_status": "not-run-offline",
                 "tla_status": "manifest-only",
                 "lean_status": "pass",
@@ -789,6 +798,7 @@ def run_tri_oracle(
                     entry["tla_status"] = "fail"
                     errors.append(f"{case.model}: live TLC failed (rc={rc.returncode})")
                 else:
+                    entry["tla_counterexample_verified"] = True
                     entry["tla_counterexample_replay_status"] = "pass"
                     entry["tla_status"] = "pass"
 
@@ -861,8 +871,10 @@ def run_tri_oracle(
         for suite, status in sorted(cpp_executed.items())
     }
     receipt = {
-        "schema": "dxmt9.tla_tri_oracle.v2",
+        "schema": "dxmt9.tla_tri_oracle.v3",
         "mode": "live-tlc" if live_tlc else "offline-traces",
+        "structural_audit_status": overall,
+        "tlc_counterexample_verification": "verified" if (live_tlc and exit_code == 0) else "not-run-offline",
         "live_tlc_verified": bool(live_tlc and exit_code == 0),
         "strict": strict,
         "run_cpp": run_cpp,
@@ -907,13 +919,33 @@ def main(argv: list[str] | None = None) -> int:
         for err in receipt["errors"]:
             print(f"tri-oracle FAIL: {err}", file=sys.stderr)
         lean_ok = sum(1 for r in receipt["results"] if r["lean_status"] == "pass")
-        tlc_ok = sum(
-            1 for r in receipt["results"] if r["tla_counterexample_replay_status"] == "pass"
+        lean_replays = sum(
+            1
+            for r in receipt["results"]
+            if r["lean_status"] == "pass" and r["lean_query_kind"] == "transition_replay"
         )
+        lean_policies = sum(
+            1
+            for r in receipt["results"]
+            if r["lean_status"] == "pass" and r["lean_query_kind"] == "policy_predicate"
+        )
+        tlc_ok = sum(
+            1 for r in receipt["results"] if r["tla_counterexample_verified"]
+        )
+        if receipt["mode"] == "live-tlc":
+            headline = f"tri-oracle {receipt['status'].upper()} (live-tlc)"
+        elif receipt["status"] == "pass":
+            headline = (
+                "tri-oracle STRUCTURAL-AUDIT-PASS (offline-traces; "
+                "TLC counterexamples NOT verified offline)"
+            )
+        else:
+            headline = f"tri-oracle {receipt['status'].upper()} (offline-traces)"
         print(
-            f"tri-oracle {receipt['status'].upper()} ({receipt['mode']}): "
+            f"{headline}: "
             f"{receipt['models_checked']} core models across {receipt['families_checked']} families "
-            f"(lean_verified={lean_ok}/{receipt['models_checked']}, "
+            f"(lean_verified={lean_ok}/{receipt['models_checked']} "
+            f"[transition_replays={lean_replays}, policy_predicates={lean_policies}], "
             f"live_tlc_verified={tlc_ok}/{receipt['models_checked']}, "
             f"shared_cpp_suites={len(receipt['tool_checks'])})"
         )

@@ -1653,10 +1653,27 @@ void AirEmitState::emitBody() {
                     irValToLlvmVal[instIdx] = emitSelect(bbIdx, isZero, fltMax, clamped);
                     break;
                   }
-                  case UnaryKind::Rsq:
-                    irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {s});
+                  case UnaryKind::Rsq: {
+                    if (opts.fastMath && ir::isProvenLowerBoundAtLeast(mod, u.src, eff, 1.0e-6f)) {
+                      irValToLlvmVal[instIdx] =
+                          emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {s});
+                      break;
+                    }
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
+                    const u32 isPos = emitFcmp(bbIdx, kFcmpOgt, s, zero);
+                    const u32 safeS = emitSelect(bbIdx, isPos, s, one);
+                    const u32 rawRsq =
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true,
+                                 {safeS});
+                    const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawRsq, fltMax);
+                    const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawRsq);
+                    const u32 tooLow = emitFcmp(bbIdx, kFcmpOlt, clampedHi, zero);
+                    const u32 clamped = emitSelect(bbIdx, tooLow, zero, clampedHi);
+                    irValToLlvmVal[instIdx] = emitSelect(bbIdx, isPos, clamped, fltMax);
                     break;
+                  }
                   case UnaryKind::Sqrt:
                     irValToLlvmVal[instIdx] =
                         emitCall(bbIdx, requireIntrinsicFn("air.fast_sqrt" + suffix), true, {s});
@@ -1672,10 +1689,28 @@ void AirEmitState::emitBody() {
                         bbIdx, requireIntrinsicFn("air.fast_exp2" + suffix), true, {scaled});
                     break;
                   }
-                  case UnaryKind::Log2:
-                    irValToLlvmVal[instIdx] =
-                        emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true, {s});
+                  case UnaryKind::Log2: {
+                    if (opts.fastMath && ir::isProvenLowerBoundAtLeast(mod, u.src, eff, 1.0e-6f)) {
+                      irValToLlvmVal[instIdx] =
+                          emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true, {s});
+                      break;
+                    }
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
+                    const u32 negFltMax = b.constValueId(negFltMaxF32ForLanes(effLanes));
+                    const u32 isPos = emitFcmp(bbIdx, kFcmpOgt, s, zero);
+                    const u32 safeS = emitSelect(bbIdx, isPos, s, one);
+                    const u32 rawLog =
+                        emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true,
+                                 {safeS});
+                    const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawLog, fltMax);
+                    const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawLog);
+                    const u32 tooLow = emitFcmp(bbIdx, kFcmpOlt, clampedHi, negFltMax);
+                    const u32 clamped = emitSelect(bbIdx, tooLow, negFltMax, clampedHi);
+                    irValToLlvmVal[instIdx] = emitSelect(bbIdx, isPos, clamped, negFltMax);
                     break;
+                  }
                   case UnaryKind::Frc:
                     irValToLlvmVal[instIdx] =
                         emitCall(bbIdx, requireIntrinsicFn("air.fast_fract" + suffix), true, {s});

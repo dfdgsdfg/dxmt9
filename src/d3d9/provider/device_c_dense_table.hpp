@@ -119,6 +119,22 @@ public:
     return true;
   }
 
+  template <typename Fn>
+  void forEachLocked(Fn&& fn) noexcept {
+    std::lock_guard lock(writeMutex_);
+    for (std::uint32_t slotIndex = 0u; slotIndex < nextSlot_; ++slotIndex) {
+      const std::size_t pageIdx = static_cast<std::size_t>(slotIndex) >> kPageShift;
+      if (pageIdx >= kMaxPages) break;
+      SlotPage* page = pages_[pageIdx].load(std::memory_order_relaxed);
+      if (!page) continue;
+      auto& slot = page->slots[slotIndex & kPageMask];
+      if ((slot.tag.load(std::memory_order_acquire) & 1ull) == 0u) continue;
+      if (T* object = slot.ptr.load(std::memory_order_acquire); object != nullptr) {
+        fn(object);
+      }
+    }
+  }
+
   // Lock-free O(1) lookup with generation verification.
   T* findLockFree(std::uint64_t id) const noexcept DXMT9_NONBLOCKING {
     if (id == 0u) return nullptr;

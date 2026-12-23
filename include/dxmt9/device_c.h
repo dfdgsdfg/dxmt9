@@ -1279,6 +1279,10 @@ uint32_t dxmt9c_texture_get_level_count(D9CTexture*);
 DXMT9_NODISCARD int32_t dxmt9c_texture_get_level_desc(D9CTexture*, uint32_t level, D9CSurfaceDesc*);
 DXMT9_NODISCARD int32_t dxmt9c_texture_generate_mip_sublevels(D9CTexture*);
 uint32_t dxmt9c_texture_set_lod(D9CTexture*, uint32_t lod);
+DXMT9_NODISCARD int32_t dxmt9c_texture_add_dirty_box(D9CTexture*, uint32_t face, uint32_t hasBox,
+                                                     uint32_t left, uint32_t top, uint32_t front,
+                                                     uint32_t right, uint32_t bottom,
+                                                     uint32_t back);
 DXMT9_NODISCARD int32_t dxmt9c_texture_sample_2d(D9CTexture*, uint32_t level, float u, float v,
                                                  float* outRgba4);
 DXMT9_NODISCARD int32_t dxmt9c_texture_set_palette(D9CTexture*, const uint32_t* argbEntries,

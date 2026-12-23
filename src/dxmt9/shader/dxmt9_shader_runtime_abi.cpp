@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -189,9 +190,16 @@ void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
       addOutputDecl(mod, OutputSemantic::PointSize, 2u, shaders::kPointSize0LocationIndex,
                     translator::detail_::kD3DDeclUsagePSize, 0u, ValueType::f32Ty(1u));
     }
-    if (abi.clipPlaneMask != 0u) {
+    const u32 activeClipMask = abi.clipPlaneMask & ((1u << core::kMaxClipPlanes) - 1u);
+    const u32 activeClipCount = static_cast<u32>(std::popcount(activeClipMask));
+    if (activeClipCount == 1u) {
       addOutputDecl(mod, OutputSemantic::ClipDistance, 0u, shaders::kClipDistanceLocationIndex, 0u,
                     0u, ValueType::f32Ty(1u));
+    } else if (activeClipCount >= 2u) {
+      for (u32 i = 0u; i < core::kMaxClipPlanes; ++i) {
+        addOutputDecl(mod, OutputSemantic::ClipDistance, i, shaders::kClipDistanceLocationIndex, 0u,
+                      0u, ValueType::f32Ty(1u));
+      }
     }
     return;
   }
@@ -215,7 +223,8 @@ std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
                                        u32 regIdx) noexcept {
   for (const auto& o : mod.outputs) {
     if (o.semantic == sem && (sem != OutputSemantic::Texcoord && sem != OutputSemantic::Color &&
-                                      sem != OutputSemantic::Extra
+                                      sem != OutputSemantic::Extra &&
+                                      sem != OutputSemantic::ClipDistance
                                   ? true
                                   : o.registerIndex == regIdx)) {
       return o.id;
@@ -225,7 +234,8 @@ std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
 }
 
 ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPrecision,
-                            const IrAbiContract& abi, const drawshader::ShaderSourceContext& ctx) {
+                            const IrAbiContract& abi, const drawshader::ShaderSourceContext& ctx,
+                            bool ps1x) {
   const auto& sDecl = b.mod.samplers[st.sampler.id];
   const u32 stage = sDecl.index;
 
@@ -242,6 +252,38 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
   st.flip2D = abi.forcePixelVFlip;
   if (st.kind == SampleKind::Project && sDecl.textureType != core::TextureType::Cube) {
     st.projected = true;
+  } else if (ps1x && st.kind == SampleKind::Plain && sDecl.textureType != core::TextureType::Cube &&
+             stage < 8u) {
+    const u32 divLane = (ctx.ps1ProjectedDivisorPacked >> (stage * 2u)) & 0x3u;
+    if (divLane >= 1u && divLane <= 3u) {
+      ValueId origC = st.coord;
+      ValueId q = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, static_cast<u8>(divLane)});
+      ValueId absQ = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, q});
+      ValueId qValid =
+          b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, absQ, b.constF32(1.0e-8f)});
+      ValueId safeQ = b.emit(ValueType::f32Ty(1u),
+                             TernaryOp{TernaryKind::Select, qValid, q, b.constF32(1.0f)});
+      ValueId cx = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 0u});
+      ValueId cy = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 1u});
+      ValueId cz = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 2u});
+      ValueId cw = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 3u});
+      ValueId px = b.emit(
+          ValueType::f32Ty(1u),
+          TernaryOp{TernaryKind::Select, qValid,
+                    b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cx, safeQ}),
+                    b.constF32(0.0f)});
+      ValueId py = b.emit(
+          ValueType::f32Ty(1u),
+          TernaryOp{TernaryKind::Select, qValid,
+                    b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cy, safeQ}),
+                    b.constF32(0.0f)});
+      ValueId pz = b.emit(
+          ValueType::f32Ty(1u),
+          TernaryOp{TernaryKind::Select, qValid,
+                    b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cz, safeQ}),
+                    b.constF32(0.0f)});
+      st.coord = b.emit(ValueType::f32Ty(4u), ConstructVec{{px, py, pz, cw}, 4u});
+    }
   }
 
   const bool isFusedTileInput = (abi.findFusedTileInputIndex(stage) >= 0);
@@ -402,25 +444,24 @@ void emitVertexReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
     ValueId clamped = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, lo, pMax});
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::PointSize, 2u), clamped});
   }
-  if (abi.clipPlaneMask != 0u) {
-    ValueId minClip{};
-    bool hasPlane = false;
-    for (u16 i = 0u; i < 6u; ++i) {
-      if ((abi.clipPlaneMask & (1u << i)) == 0u) continue;
-      ValueId plane = b.uniform(ValueType::f32Ty(4u), RuntimeUniformSource::ProgVsFixupConsts,
-                                RuntimeUniformField::ProgVsClipPlanes, i);
-      ValueId d = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, plane, finalPos});
-      if (!hasPlane) {
-        minClip = d;
-        hasPlane = true;
-      } else {
-        minClip = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, minClip, d});
+  const u32 activeClipMask = abi.clipPlaneMask & ((1u << core::kMaxClipPlanes) - 1u);
+  const u32 activeClipCount = static_cast<u32>(std::popcount(activeClipMask));
+  if (activeClipCount == 1u) {
+    const u16 i = static_cast<u16>(std::countr_zero(activeClipMask));
+    ValueId plane = b.uniform(ValueType::f32Ty(4u), RuntimeUniformSource::ProgVsFixupConsts,
+                              RuntimeUniformField::ProgVsClipPlanes, i);
+    ValueId d = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, plane, finalPos});
+    b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::ClipDistance, 0u), d});
+  } else if (activeClipCount >= 2u) {
+    for (u16 i = 0u; i < core::kMaxClipPlanes; ++i) {
+      ValueId clipVal = b.constF32(1.0f);
+      if ((activeClipMask & (1u << i)) != 0u) {
+        ValueId plane = b.uniform(ValueType::f32Ty(4u), RuntimeUniformSource::ProgVsFixupConsts,
+                                  RuntimeUniformField::ProgVsClipPlanes, i);
+        clipVal = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, plane, finalPos});
       }
+      b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::ClipDistance, i), clipVal});
     }
-    if (!hasPlane) {
-      minClip = b.constF32(1.0f);
-    }
-    b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::ClipDistance, 0u), minClip});
   }
 }
 
@@ -1249,7 +1290,9 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
         if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
           SampleTex copy = *st;
           const PrecisionHint origPrecision = inst.precision;
-          ValueId rep = emitSampleTransform(builder, copy, origPrecision, abi, ctx);
+          const bool ps1x = mod.stage == D3DShaderStage::Pixel && decodedForLayout != nullptr &&
+                            decodedForLayout->major == 1u && decodedForLayout->minor < 4u;
+          ValueId rep = emitSampleTransform(builder, copy, origPrecision, abi, ctx, ps1x);
           remap[idx] = rep;
           mod.instructions[idx].dead = true;
           continue;

@@ -10,6 +10,7 @@
 #include "shader/dxmt9_shader_translator.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <iostream>
 #include <map>
@@ -560,7 +561,7 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     ctx.useFunctionConstants = (rng() & 4u) != 0u;
     ctx.fogActive = (rng() & 8u) != 0u;
     ctx.alphaTestActive = (rng() & 16u) != 0u;
-    ctx.clipPlaneMask = (rng() & 32u) ? 0x3fu : 0u;
+    ctx.clipPlaneMask = (rng() & 32u) ? ((rng() & 1u) ? 0x3fu : 0x1u) : 0u;
     ctx.fetch4SamplerMask = (rng() & 64u) ? 1u : 0u;
     ctx.x8AlphaOneTextureMask = (rng() & 128u) ? 1u : 0u;
     ctx.sampledDepthTextureMask = (rng() & 256u) ? 1u : 0u;
@@ -596,18 +597,30 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     for (const auto& o : vsIr.outputs) {
       if (o.semantic == OutputSemantic::ClipDistance) ++clipDeclCount;
     }
-    check(clipDeclCount <= 1u, "SingleClipDistance invariant violated");
+    const bool multiClip = std::popcount(ctx.clipPlaneMask & 0x3fu) >= 2;
+    check(multiClip ? (clipDeclCount == 6u) : (clipDeclCount <= 1u),
+          "ClipDistance output count matches active clipPlaneMask");
 
     const std::string vsMsl = tryEmitRuntimeMsl(vsIr).value();
     const std::string fsMsl = tryEmitRuntimeMsl(fsIr).value();
     check(
         vsMsl.find("dxmt9_vs") != std::string::npos && fsMsl.find("dxmt9_fs") != std::string::npos,
         "missing entry point in tryEmitRuntimeMsl");
+    if (multiClip) {
+      check(vsMsl.find("clipDistance [[clip_distance]] [6]") != std::string::npos,
+            "multi-clip VS MSL declares clipDistance[6]");
+      check(fsMsl.find("clip_distance") == std::string::npos,
+            "FS MSL omits clip_distance from stage_in");
+    }
 
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
-    check(vsAir.has_value() && !vsAir->metallibBytes.empty(),
-          "VS AIR eligibility/fail-closed mismatch");
+    if (multiClip) {
+      check(!vsAir.has_value(), "multi-clip VS AIR fails closed to MSL fallback");
+    } else {
+      check(vsAir.has_value() && !vsAir->metallibBytes.empty(),
+            "VS AIR eligibility/fail-closed mismatch");
+    }
     check(fsAir.has_value() && !fsAir->metallibBytes.empty(),
           "FS AIR eligibility/fail-closed mismatch");
   }

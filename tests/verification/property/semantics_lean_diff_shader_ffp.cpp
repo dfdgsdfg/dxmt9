@@ -1,4 +1,12 @@
 #include "semantics_lean_diff_common.hpp"
+#include "shader/dxmt9_ffp_ir_lower.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
 
 namespace dxmt9::semantics_diff {
 
@@ -541,6 +549,312 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
     proj.m[15] = 1.0f;
     const auto orthoConsts = direct_wire::draw_detail::ffpPixelConstants(state, false);
     CHECK_EQ(orthoConsts.fogSource, 0u);
+  }
+
+  // F8: Exhaustive projection-aware fog source (FFP_FOG_SRC) + linear fog (FFP_LINEAR_FOG)
+  // across ALL 4 C++ sites:
+  //   1) `ir::lowerFfpPixelToSsaIr` (dxmt9_ffp_ir_lower.cpp)
+  //   2) `ir::lowerRuntimeAbi` `emitFogTail` (dxmt9_shader_runtime_abi.cpp)
+  //   3) `shaders::makeShaderPreludeSource` `dxmt9_compute_fog_factor` (dxmt9_shader_sources.cpp)
+  //   4) `ffp::makeFfpPixelSource` fc-specialized linear fog (dxmt9_ffp_shaders.cpp)
+  {
+    std::vector<std::string> f8Cmds;
+    for (unsigned en = 0u; en < 2u; ++en) {
+      for (unsigned tm = 0u; tm <= 4u; ++tm) {
+        for (unsigned vm = 0u; vm <= 4u; ++vm) {
+          for (unsigned pt = 0u; pt < 2u; ++pt) {
+            for (unsigned oo = 0u; oo < 2u; ++oo) {
+              f8Cmds.push_back("FFP_FOG_SRC " + std::to_string(en) + " " + std::to_string(tm) +
+                               " " + std::to_string(vm) + " " + std::to_string(pt) + " " +
+                               std::to_string(oo));
+            }
+          }
+        }
+      }
+    }
+    struct LinFogCase {
+      std::int64_t dN;
+      std::uint64_t dD;
+      std::int64_t sN;
+      std::uint64_t sD;
+      std::int64_t eN;
+      std::uint64_t eD;
+    };
+    const std::array<LinFogCase, 10> linCases{{
+        {0, 1, 0, 1, 1, 1},                 // normal start
+        {1, 2, 0, 1, 1, 1},                 // normal mid
+        {1, 1, 0, 1, 1, 1},                 // normal end
+        {-1, 2, 0, 1, 1, 1},                // normal clamp high -> 1
+        {2, 1, 0, 1, 1, 1},                 // normal clamp low -> 0
+        {1, 4, 1, 1, 0, 1},                 // inverted start > end
+        {3, 4, 1, 1, 0, 1},                 // inverted start > end
+        {1, 4, 1, 2, 1, 2},                 // degenerate start == end, d < end -> 1
+        {1, 2, 1, 2, 1, 2},                 // degenerate start == end, d == end -> 0
+        {1, 2, 5000000, 10000000, 5000001, 10000000},  // sub-epsilon |span| = 1e-7 < 1e-6
+    }};
+    for (const auto& lc : linCases) {
+      f8Cmds.push_back("FFP_LINEAR_FOG " + std::to_string(lc.dN) + " " + std::to_string(lc.dD) +
+                       " " + std::to_string(lc.sN) + " " + std::to_string(lc.sD) + " " +
+                       std::to_string(lc.eN) + " " + std::to_string(lc.eD));
+    }
+    const auto f8Res = queryOracle(oraclePath, f8Cmds, totalQueries);
+    std::size_t f8Idx = 0u;
+    for (unsigned en = 0u; en < 2u; ++en) {
+      for (unsigned tm = 0u; tm <= 4u; ++tm) {
+        for (unsigned vm = 0u; vm <= 4u; ++vm) {
+          for (unsigned pt = 0u; pt < 2u; ++pt) {
+            for (unsigned oo = 0u; oo < 2u; ++oo) {
+              unsigned expMode = 99u, expSource = 99u;
+              CHECK_EQ(std::sscanf(f8Res[f8Idx++].c_str(), "%u %u", &expMode, &expSource), 2);
+              direct_wire::DirectEncodeState state{};
+              state.renderStates[core::RS_FOG_ENABLE] = en;
+              state.renderStates[core::RS_FOG_TABLE_MODE] = tm;
+              state.renderStates[core::RS_FOG_FROM_VERTEX] = vm;
+              auto& proj = state.transforms[direct_wire::DirectEncodeState::kTransformProjection];
+              proj = {};
+              proj.m[0] = 1.0f;
+              proj.m[5] = 1.0f;
+              if (oo != 0u) {
+                proj.m[10] = 1.0f;
+                proj.m[15] = 1.0f;
+              } else {
+                proj.m[10] = 1000.0f / 999.0f;
+                proj.m[11] = 1.0f;
+                proj.m[14] = -1000.0f / 999.0f;
+                proj.m[15] = 0.0f;
+              }
+              const auto psConsts = direct_wire::draw_detail::ffpPixelConstants(state, pt != 0u);
+              CHECK_EQ(psConsts.fogMode, expMode);
+              CHECK_EQ(psConsts.fogSource, expSource);
+              CHECK_EQ(shaders::generated::resolveFfpFogSourceWithProj(en != 0u, tm, vm, pt != 0u,
+                                                                       oo != 0u),
+                       expSource);
+            }
+          }
+        }
+      }
+    }
+
+    // Minimal pure-C++ SSA IR interpreter for the lowered linear-fog subgraph.
+    auto evalLinearFogIr = [](const ir::IrModule& mod, float fogDepth, float fogStart,
+                              float fogEnd) -> float {
+      struct Val {
+        std::array<float, 4> f{};
+        std::array<std::uint32_t, 4> u{};
+        std::array<bool, 4> b{};
+      };
+      std::unordered_map<std::uint32_t, Val> env;
+      auto getV = [&](ir::ValueId id) -> const Val& {
+        auto it = env.find(id.id);
+        CHECK(it != env.end());
+        return it->second;
+      };
+      float outR = -1.0f;
+      bool sawOut = false;
+      for (const auto& blk : mod.blocks) {
+        for (std::uint32_t vid : blk.instIndices) {
+          const auto& inst = mod.instructions[vid];
+          Val v{};
+          if (const auto* cf = std::get_if<ir::ConstFloat>(&inst.payload)) {
+            v.f.fill(cf->value);
+          } else if (const auto* cf4 = std::get_if<ir::ConstFloat4>(&inst.payload)) {
+            v.f = cf4->value;
+          } else if (const auto* cu = std::get_if<ir::ConstUInt>(&inst.payload)) {
+            v.u.fill(cu->value);
+          } else if (const auto* cb = std::get_if<ir::ConstBool>(&inst.payload)) {
+            v.b.fill(cb->value);
+          } else if (const auto* li = std::get_if<ir::LoadInput>(&inst.payload)) {
+            const auto sem = mod.inputs[li->input.id].semantic;
+            if (sem == ir::InputSemantic::Position || sem == ir::InputSemantic::VPos) {
+              v.f = {0.0f, 0.0f, fogDepth, 1.0f};
+            } else {
+              v.f = {1.0f, 1.0f, 1.0f, 1.0f};
+            }
+          } else if (const auto* lfc = std::get_if<ir::LoadFunctionConstant>(&inst.payload)) {
+            v.u.fill(lfc->id == ir::FunctionConstantId::FogEnable ? 3u : 0u);
+          } else if (const auto* lu = std::get_if<ir::LoadRuntimeUniform>(&inst.payload)) {
+            switch (lu->field) {
+              case ir::RuntimeUniformField::FfpPsFogMode: v.u.fill(3u); break;
+              case ir::RuntimeUniformField::FfpPsFogSource: v.u.fill(0u); break;
+              case ir::RuntimeUniformField::FfpPsFogStart: v.f.fill(fogStart); break;
+              case ir::RuntimeUniformField::FfpPsFogEnd: v.f.fill(fogEnd); break;
+              case ir::RuntimeUniformField::FfpPsFogDensity: v.f.fill(0.0f); break;
+              case ir::RuntimeUniformField::FfpPsFogColor: v.f = {0.0f, 0.0f, 0.0f, 0.0f}; break;
+              case ir::RuntimeUniformField::FfpPsTextureFactor: v.f = {1.0f, 1.0f, 1.0f, 1.0f}; break;
+              default: v.f.fill(1.0f); break;
+            }
+          } else if (const auto* un = std::get_if<ir::UnaryOp>(&inst.payload)) {
+            const Val& s = getV(un->src);
+            for (std::size_t lane = 0u; lane < 4u; ++lane) {
+              switch (un->op) {
+                case ir::UnaryKind::Neg: v.f[lane] = -s.f[lane]; break;
+                case ir::UnaryKind::Abs: v.f[lane] = std::fabs(s.f[lane]); break;
+                case ir::UnaryKind::Exp: v.f[lane] = std::exp(s.f[lane]); break;
+                case ir::UnaryKind::Saturate: v.f[lane] = std::clamp(s.f[lane], 0.0f, 1.0f); break;
+                case ir::UnaryKind::Not: v.b[lane] = !s.b[lane]; break;
+                default: v.f[lane] = s.f[lane]; break;
+              }
+            }
+          } else if (const auto* bi = std::get_if<ir::BinaryOp>(&inst.payload)) {
+            const Val& l = getV(bi->lhs);
+            const Val& r = getV(bi->rhs);
+            for (std::size_t lane = 0u; lane < 4u; ++lane) {
+              switch (bi->op) {
+                case ir::BinaryKind::Add: v.f[lane] = l.f[lane] + r.f[lane]; break;
+                case ir::BinaryKind::Sub: v.f[lane] = l.f[lane] - r.f[lane]; break;
+                case ir::BinaryKind::Mul: v.f[lane] = l.f[lane] * r.f[lane]; break;
+                case ir::BinaryKind::Div: v.f[lane] = l.f[lane] / r.f[lane]; break;
+                case ir::BinaryKind::Max: v.f[lane] = std::max(l.f[lane], r.f[lane]); break;
+                case ir::BinaryKind::Lt: v.b[lane] = l.f[lane] < r.f[lane]; break;
+                case ir::BinaryKind::Gt: v.b[lane] = l.f[lane] > r.f[lane]; break;
+                case ir::BinaryKind::Ge:
+                  if (mod.instructions[bi->lhs.id].type.scalar == ir::ScalarType::UInt32) {
+                    v.b[lane] = (l.u[lane] >= r.u[lane]);
+                  } else {
+                    v.b[lane] = (l.f[lane] >= r.f[lane]);
+                  }
+                  break;
+                case ir::BinaryKind::Le:
+                  if (mod.instructions[bi->lhs.id].type.scalar == ir::ScalarType::UInt32) {
+                    v.b[lane] = (l.u[lane] <= r.u[lane]);
+                  } else {
+                    v.b[lane] = (l.f[lane] <= r.f[lane]);
+                  }
+                  break;
+                case ir::BinaryKind::Eq:
+                  if (mod.instructions[bi->lhs.id].type.scalar == ir::ScalarType::UInt32) {
+                    v.b[lane] = (l.u[lane] == r.u[lane]);
+                  } else {
+                    v.b[lane] = (l.f[lane] == r.f[lane]);
+                  }
+                  break;
+                case ir::BinaryKind::Ne:
+                  v.b[lane] = (l.u[lane] != r.u[lane]);
+                  break;
+                case ir::BinaryKind::And: v.b[lane] = l.b[lane] && r.b[lane]; break;
+                case ir::BinaryKind::Or: v.b[lane] = l.b[lane] || r.b[lane]; break;
+                default: break;
+              }
+            }
+          } else if (const auto* ter = std::get_if<ir::TernaryOp>(&inst.payload)) {
+            const Val& a = getV(ter->a);
+            const Val& b = getV(ter->b);
+            const Val& c = getV(ter->c);
+            for (std::size_t lane = 0u; lane < 4u; ++lane) {
+              if (ter->op == ir::TernaryKind::Select) {
+                v.f[lane] = a.b[lane] ? b.f[lane] : c.f[lane];
+                v.u[lane] = a.b[lane] ? b.u[lane] : c.u[lane];
+                v.b[lane] = a.b[lane] ? b.b[lane] : c.b[lane];
+              } else if (ter->op == ir::TernaryKind::Lrp) {
+                v.f[lane] = c.f[lane] + a.f[lane] * (b.f[lane] - c.f[lane]);
+              } else if (ter->op == ir::TernaryKind::Mad) {
+                v.f[lane] = a.f[lane] * b.f[lane] + c.f[lane];
+              }
+            }
+          } else if (const auto* sw = std::get_if<ir::Swizzle>(&inst.payload)) {
+            const Val& s = getV(sw->src);
+            for (std::size_t lane = 0u; lane < sw->outLanes && lane < 4u; ++lane) {
+              const std::size_t srcLane = sw->lanes[lane];
+              v.f[lane] = s.f[srcLane];
+              v.u[lane] = s.u[srcLane];
+              v.b[lane] = s.b[srcLane];
+            }
+          } else if (const auto* wm = std::get_if<ir::WriteMaskMerge>(&inst.payload)) {
+            const Val& base = getV(wm->base);
+            const Val& val = getV(wm->value);
+            for (std::size_t lane = 0u; lane < 4u; ++lane) {
+              const bool takeVal = ((wm->mask >> lane) & 1u) != 0u;
+              v.f[lane] = takeVal ? val.f[lane] : base.f[lane];
+              v.u[lane] = takeVal ? val.u[lane] : base.u[lane];
+              v.b[lane] = takeVal ? val.b[lane] : base.b[lane];
+            }
+          } else if (const auto* el = std::get_if<ir::ExtractLane>(&inst.payload)) {
+            const Val& s = getV(el->src);
+            v.f.fill(s.f[el->lane]);
+            v.u.fill(s.u[el->lane]);
+            v.b.fill(s.b[el->lane]);
+          } else if (const auto* cv = std::get_if<ir::ConstructVec>(&inst.payload)) {
+            for (std::size_t lane = 0u; lane < cv->count && lane < 4u; ++lane) {
+              v.f[lane] = getV(cv->elems[lane]).f[0];
+            }
+          } else if (const auto* st = std::get_if<ir::StoreOutput>(&inst.payload)) {
+            if (mod.outputs[st->output.id].semantic == ir::OutputSemantic::Color &&
+                mod.outputs[st->output.id].registerIndex == 0u) {
+              outR = getV(st->value).f[0];
+              sawOut = true;
+            }
+          }
+          env[vid] = v;
+        }
+      }
+      CHECK(sawOut);
+      return outR;
+    };
+
+    // Lower FFP pixel shader with fog enabled (color0 = diffuse=(1,1,1,1), fogColor=0).
+    core::FfpPixelKey ffpKey{};
+    ffpKey.fogMode = core::FogMode::Linear;
+    drawshader::ShaderSourceContext ffpCtx{};
+    ffpCtx.fogActive = true;
+    const auto ffpIrOpt = ir::lowerFfpPixelToSsaIr(ffpKey, ffpCtx);
+    CHECK(ffpIrOpt.has_value());
+
+    // Lower minimal programmable PS with fog tail (`emitFogTail`).
+    ir::IrModule progMod{};
+    progMod.stage = d3d9bc::D3DShaderStage::Pixel;
+    progMod.major = 2u;
+    progMod.minor = 0u;
+    const ir::OutputId c0Out{0u};
+    progMod.outputs.push_back(
+        {c0Out, 0u, 0u, ir::OutputSemantic::Color, 0u, 0u, ir::ValueType::f32Ty(4u)});
+    ir::BasicBlock entry{};
+    entry.id = ir::BlockId{0u};
+    const ir::ValueId white{0u};
+    progMod.instructions.push_back(
+        {white, ir::ValueType::f32Ty(4u), ir::PrecisionHint::Full, false,
+         ir::ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}}});
+    const ir::ValueId store{1u};
+    progMod.instructions.push_back(
+        {store, ir::ValueType::voidTy(), ir::PrecisionHint::Full, false,
+         ir::StoreOutput{c0Out, white}});
+    entry.instIndices = {white.id, store.id};
+    progMod.blocks.push_back(std::move(entry));
+    drawshader::ShaderSourceContext progCtx{};
+    progCtx.fogActive = true;
+    ir::lowerRuntimeAbi(progMod, nullptr, progCtx, /*fastMath=*/true);
+
+    // Check both MSL source generators contain the matching linear-fog formula.
+    const std::string preludeMsl = shaders::makeShaderPrelude(shaders::ShaderPreludeOptions{});
+    CHECK(preludeMsl.find("fabs(span) < 1.0e-6f ? (fogDepth < fogEnd ? 1.0f : 0.0f)") !=
+          std::string::npos);
+    CHECK(preludeMsl.find("saturate((fogEnd - fogDepth) / span)") != std::string::npos);
+    const std::string ffpMsl = ffp::makeFfpPixelSource(ffpKey, ffpCtx);
+    CHECK(ffpMsl.find("dxmt9_apply_fog") != std::string::npos ||
+          ffpMsl.find("fabs(span) < 1.0e-6f") != std::string::npos);
+
+    for (const auto& lc : linCases) {
+      long long expN = 0;
+      unsigned long long expD = 1;
+      CHECK_EQ(std::sscanf(f8Res[f8Idx++].c_str(), "%lld %llu", &expN, &expD), 2);
+      const float expF = static_cast<float>(static_cast<double>(expN) / static_cast<double>(expD));
+      const float d = static_cast<float>(static_cast<double>(lc.dN) / static_cast<double>(lc.dD));
+      const float s = static_cast<float>(static_cast<double>(lc.sN) / static_cast<double>(lc.sD));
+      const float e = static_cast<float>(static_cast<double>(lc.eN) / static_cast<double>(lc.eD));
+
+      // Site 1: dxmt9_ffp_ir_lower.cpp
+      const float gotFfpIr = evalLinearFogIr(*ffpIrOpt, d, s, e);
+      // Site 2: dxmt9_shader_runtime_abi.cpp
+      const float gotAbiIr = evalLinearFogIr(progMod, d, s, e);
+      // Site 3/4: dxmt9_shader_sources.cpp / dxmt9_ffp_shaders.cpp float32 expression
+      const float span = e - s;
+      const float gotMsl =
+          std::fabs(span) < 1.0e-6f ? (d < e ? 1.0f : 0.0f) : std::clamp((e - d) / span, 0.0f, 1.0f);
+
+      CHECK(std::fabs(gotFfpIr - expF) <= 1.0e-5f);
+      CHECK(std::fabs(gotAbiIr - expF) <= 1.0e-5f);
+      CHECK(std::fabs(gotMsl - expF) <= 1.0e-5f);
+    }
+    CHECK_EQ(f8Idx, f8Res.size());
   }
 
   CHECK_EQ(idx, responses.size());

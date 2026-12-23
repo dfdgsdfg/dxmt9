@@ -1311,7 +1311,6 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter.get(), desc,
                             desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u && (presentEncoded || presentOut.encoded)) {
-      crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedMetalFx) {
         cbHazardTracker_.commitBarrierPlan(renderPlan);
         cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/presentOut.fenceUpdated);
@@ -1344,7 +1343,6 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                                     stagedPresentDiscardBb_, stagedPresentDiscardDs_,
                                     tbdrFirstSubBit(presentSrcSm), presentSrcSm);
     }
-    crossFrameLedger_.advanceFrame();
     if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(true);
     if (perf::enabled() && perf::frameSamplingEnabled()) {
       static thread_local const MetalDirectBackendOps* lastOps = nullptr;
@@ -1448,7 +1446,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
           payload->asyncPresentSlot, payload->asyncPresentSerial, payload->asyncPresentGeneration,
           /*ok=*/false);
     }
-    queue_.completeOrphanBlit(false);
+    queue_.completeDirectWireChunk(0, false, 0, false);
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
   }

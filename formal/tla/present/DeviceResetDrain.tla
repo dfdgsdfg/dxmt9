@@ -46,8 +46,7 @@ VARIABLES
   completedSeq,
   backingLastUsedSeq,
   backingAlive,
-  reclaimedWhileInUse,
-  staleDrawAdmitted
+  lastAdmittedDrawPhase
 
 vars ==
   << epoch,
@@ -56,8 +55,7 @@ vars ==
      completedSeq,
      backingLastUsedSeq,
      backingAlive,
-     reclaimedWhileInUse,
-     staleDrawAdmitted >>
+     lastAdmittedDrawPhase >>
 
 Init ==
   /\ epoch = 1
@@ -66,39 +64,29 @@ Init ==
   /\ completedSeq = 0
   /\ backingLastUsedSeq = 0
   /\ backingAlive = TRUE
-  /\ reclaimedWhileInUse = FALSE
-  /\ staleDrawAdmitted = FALSE
+  /\ lastAdmittedDrawPhase = "Idle"
 
 AdmitDraw ==
-  /\ resetPhase = "Idle"
+  /\ (resetPhase = "Idle" \/ ALLOW_STALE_EPOCH_DRAW)
   /\ backingAlive
   /\ submittedSeq < MAX_SEQ
   /\ submittedSeq' = submittedSeq + 1
   /\ backingLastUsedSeq' = submittedSeq + 1
-  /\ UNCHANGED << epoch, resetPhase, completedSeq, backingAlive,
-                  reclaimedWhileInUse, staleDrawAdmitted >>
-
-BuggyAdmitStaleEpochDraw ==
-  /\ ALLOW_STALE_EPOCH_DRAW
-  /\ resetPhase # "Idle"
-  /\ submittedSeq < MAX_SEQ
-  /\ submittedSeq' = submittedSeq + 1
-  /\ staleDrawAdmitted' = TRUE
-  /\ UNCHANGED << epoch, resetPhase, completedSeq, backingLastUsedSeq,
-                  backingAlive, reclaimedWhileInUse >>
+  /\ lastAdmittedDrawPhase' = resetPhase
+  /\ UNCHANGED << epoch, resetPhase, completedSeq, backingAlive >>
 
 GpuComplete ==
   /\ completedSeq < submittedSeq
   /\ completedSeq' = completedSeq + 1
   /\ UNCHANGED << epoch, resetPhase, submittedSeq, backingLastUsedSeq,
-                  backingAlive, reclaimedWhileInUse, staleDrawAdmitted >>
+                  backingAlive, lastAdmittedDrawPhase >>
 
 BeginReset ==
   /\ resetPhase = "Idle"
   /\ epoch < MAX_EPOCH
   /\ resetPhase' = "Draining"
   /\ UNCHANGED << epoch, submittedSeq, completedSeq, backingLastUsedSeq,
-                  backingAlive, reclaimedWhileInUse, staleDrawAdmitted >>
+                  backingAlive, lastAdmittedDrawPhase >>
 
 ReclaimOldBacking ==
   /\ resetPhase = "Draining"
@@ -106,9 +94,8 @@ ReclaimOldBacking ==
   /\ (ALLOW_PREMATURE_RECLAIM \/ completedSeq >= backingLastUsedSeq)
   /\ backingAlive' = FALSE
   /\ resetPhase' = "Reclaiming"
-  /\ reclaimedWhileInUse' = (reclaimedWhileInUse \/ (completedSeq < backingLastUsedSeq))
   /\ UNCHANGED << epoch, submittedSeq, completedSeq, backingLastUsedSeq,
-                  staleDrawAdmitted >>
+                  lastAdmittedDrawPhase >>
 
 PublishResetEpoch ==
   /\ resetPhase = "Reclaiming"
@@ -118,15 +105,13 @@ PublishResetEpoch ==
   /\ backingAlive' = TRUE
   /\ backingLastUsedSeq' = completedSeq
   /\ resetPhase' = "Idle"
-  /\ UNCHANGED << submittedSeq, completedSeq, reclaimedWhileInUse,
-                  staleDrawAdmitted >>
+  /\ UNCHANGED << submittedSeq, completedSeq, lastAdmittedDrawPhase >>
 
 Stutter ==
   UNCHANGED vars
 
 Next ==
   \/ AdmitDraw
-  \/ BuggyAdmitStaleEpochDraw
   \/ GpuComplete
   \/ BeginReset
   \/ ReclaimOldBacking
@@ -143,17 +128,16 @@ TypeOK ==
   /\ completedSeq \in 0 .. MAX_SEQ
   /\ backingLastUsedSeq \in 0 .. MAX_SEQ
   /\ backingAlive \in BOOLEAN
-  /\ reclaimedWhileInUse \in BOOLEAN
-  /\ staleDrawAdmitted \in BOOLEAN
+  /\ lastAdmittedDrawPhase \in ResetPhases
 
 WaterlineOrder ==
   completedSeq <= submittedSeq
 
 NoPrematureResetReclaim ==
-  ~reclaimedWhileInUse
+  (~backingAlive) => (completedSeq >= backingLastUsedSeq)
 
 NoStaleEpochDrawAdmitted ==
-  ~staleDrawAdmitted
+  lastAdmittedDrawPhase = "Idle"
 
 IdleHasLiveBacking ==
   resetPhase = "Idle" => backingAlive

@@ -125,6 +125,9 @@ struct ShaderSourceContext {
   // Bitmask of fragment samplers [0..15] backed by UNORM8/sRGB/BC1-3/FP16
   // textures that can be sampled directly via `texture*<half>` with zero loss.
   std::uint16_t halfSampleSafeMask = 0u;
+  // Packed 2-bit per-stage (0..7) D3DTTFF_PROJECTED divisor lane for PS 1.0-1.3
+  // `tex` instructions: 0=none, 1=y, 2=z, 3=w.
+  std::uint16_t ps1ProjectedDivisorPacked = 0u;
   // True when drawing D3DPT_POINTLIST (or conservative offline/test context);
   // false for triangle/line draws so VSOut drops [[point_size]].
   bool isPointPrimitive = true;

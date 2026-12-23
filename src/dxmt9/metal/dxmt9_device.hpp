@@ -219,9 +219,20 @@ public:
                                           std::span<const std::uint8_t> /*patchBytes*/) {
     return false;
   }
+  virtual bool readActiveBufferContents(core::BufferHandle /*handle*/,
+                                        std::span<std::uint8_t> /*dst*/) {
+    return false;
+  }
+  virtual void addTextureDirtyBox(core::TextureHandle /*handle*/, std::uint32_t /*slice*/,
+                                  std::uint32_t /*level*/, bool /*hasBox*/, std::uint32_t /*left*/,
+                                  std::uint32_t /*top*/, std::uint32_t /*front*/,
+                                  std::uint32_t /*right*/, std::uint32_t /*bottom*/,
+                                  std::uint32_t /*back*/) {}
   virtual bool patchManagedBufferRangesGpu(core::BufferHandle /*handle*/,
                                            std::span<const resources::ManagedPatchSlice> /*slices*/,
-                                           std::span<const std::uint8_t> /*patchBytes*/) {
+                                           std::span<const std::uint8_t> /*patchBytes*/,
+                                           bool /*waitIfFull*/ = true,
+                                           bool* /*outQueueFull*/ = nullptr) {
     return false;
   }
   virtual bool shouldThrottleAllocations() const noexcept { return false; }

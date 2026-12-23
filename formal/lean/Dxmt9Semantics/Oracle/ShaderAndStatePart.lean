@@ -98,6 +98,35 @@ def handleShaderAndStatePart? (toks : Array String) : Option String :=
           s!"{ffpFogSelectionModeNat sel} {ffpFogSelectionSourceNat sel}"
         | _, _, _ => "ERR"
       else "ERR"
+    | "FFP_FOG_SRC" =>
+      -- FFP_FOG_SRC <fogEn01> <tableMode> <vertexMode> <preTrans01> <orthoOrUnset01> -> <mode> <source>
+      if toks.size == 6 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?,
+              toks[4]!.toNat?, toks[5]!.toNat? with
+        | some en, some tm, some vm, some pt, some oo =>
+          let sel := resolveFfpFogSelection (en != 0) tm vm
+          let src := resolveFfpFogSourceWithProj (en != 0) tm vm (pt != 0) (oo != 0)
+          s!"{ffpFogSelectionModeNat sel} {src}"
+        | _, _, _, _, _ => "ERR"
+      else "ERR"
+    | "FFP_LINEAR_FOG" =>
+      -- FFP_LINEAR_FOG <dN> <dD> <sN> <sD> <eN> <eD> -> <outN> <outD>
+      if toks.size == 7 then
+        match toks[1]!.toInt?, toks[2]!.toNat?, toks[3]!.toInt?, toks[4]!.toNat?,
+              toks[5]!.toInt?, toks[6]!.toNat? with
+        | some dN, some dD, some sN, some sD, some eN, some eD =>
+          if hd : dD > 0 then
+            if hs : sD > 0 then
+              if he : eD > 0 then
+                let eps : RatQ := RatQ.mk 1 1000000 (by decide)
+                let q := evalLinearFogWithEps (RatQ.mk dN dD hd) (RatQ.mk sN sD hs)
+                           (RatQ.mk eN eD he) eps
+                s!"{q.num} {q.den}"
+              else "ERR"
+            else "ERR"
+          else "ERR"
+        | _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | "DS_TWOSIDED" =>
       -- DS_TWOSIDED <twoSided01> <cullMode> -> <active01>
       if toks.size == 3 then

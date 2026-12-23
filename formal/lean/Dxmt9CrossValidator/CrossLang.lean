@@ -64,6 +64,7 @@ structure TbdrDrawCrossContext where
 /-- Cross-domain proof bundle linking all available shader and TBDR artifacts
     for one draw / subpass binding. -/
 structure CrossBundle where
+  requiredSections : List String := []
   usageClaim : ShaderUsageClaim := {}
   tbdrCtx : TbdrDrawCrossContext := {}
   drawOpId : Option Nat := none

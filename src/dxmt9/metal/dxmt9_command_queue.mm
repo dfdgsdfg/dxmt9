@@ -184,6 +184,16 @@ void CommandQueue::abortPresentOrdinalWaits() {
   }
   presentCompletedCv_.notify_all();
 }
+void CommandQueue::syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept {
+  directEncodeQueue_.advancePresentOrdinalFloor(ordinalFloor);
+  std::uint64_t published = ordinalFloor;
+  {
+    std::lock_guard lock(completionMutex_);
+    completedPresentOrdinal_ = std::max(completedPresentOrdinal_, ordinalFloor);
+    published = completedPresentOrdinal_;
+  }
+  directEncodeQueue_.publishCompletedPresentOrdinal(published);
+}
 void CommandQueue::notePresentDequeued(std::uint64_t) {
   shaderArchive_.notePresent();
 }
@@ -235,6 +245,12 @@ void CommandQueue::uploadSurface(core::SurfaceHandle handle, std::uint32_t rowPi
   const std::uint64_t lastUse = pool_.surfaceLastUsedSeqId(handle);
   if (lastUse > completedSeqIdAcquire()) {
     (void)drainDirectEncodeQueue();
+  }
+  if (const auto* surf = pool_.findSurface(handle.value);
+      surf && (surf->desc.format == core::Format::D16_LOCKABLE ||
+               surf->desc.format == core::Format::D32F_LOCKABLE)) {
+    (void)encoders::uploadDepthSurface(*this, pool_, device_, handle, rowPitch, bytes);
+    return;
   }
   pool_.uploadSurface(handle, bytes.data(), rowPitch, bytes.size());
 }
@@ -290,7 +306,9 @@ bool CommandQueue::patchManagedBufferRangeGpu(core::BufferHandle handle, std::ui
 
 bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
                                                std::span<const resources::ManagedPatchSlice> slices,
-                                               std::span<const std::uint8_t> patchBytes) {
+                                               std::span<const std::uint8_t> patchBytes,
+                                               bool waitIfFull, bool* outQueueFull) {
+  if (outQueueFull) *outQueueFull = false;
   if (!handle || !metal4_ || slices.empty() || patchBytes.empty()) {
     return false;
   }
@@ -341,7 +359,11 @@ bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
   task.slices.assign(slices.begin(), slices.end());
   task.bytes.assign(patchBytes.begin(), patchBytes.end());
   task.completionToken = std::move(keepAlive);
-  return directEncodeQueue_.enqueueBufferPatch(std::move(task), /*waitIfFull=*/true);
+  const bool enqueued = directEncodeQueue_.enqueueBufferPatch(std::move(task), waitIfFull);
+  if (!enqueued && !waitIfFull && outQueueFull && !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+    *outQueueFull = true;
+  }
+  return enqueued;
 }
 
 CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
@@ -415,17 +437,21 @@ bool CommandQueue::drainDirectEncodeQueue() {
              queryPendingTerminal_.load();
     });
   }
-  return !directEncodeQueue_.progress().failStop && completedSeqIdAcquire() >= target &&
-         !orphanCbActive_.load(std::memory_order_acquire) &&
-         orphanBlitCompleted_.load(std::memory_order_acquire) >=
-             orphanBlitSubmitted_.load(std::memory_order_acquire);
+  const bool seqDone = completedSeqIdAcquire() >= target;
+  const bool orphanCbDone = !orphanCbActive_.load(std::memory_order_acquire);
+  const bool orphanBlitsDone =
+      orphanBlitCompleted_.load(std::memory_order_acquire) >=
+      orphanBlitSubmitted_.load(std::memory_order_acquire);
+  return seqDone && orphanCbDone && orphanBlitsDone &&
+         !queryPendingTerminal_.load(std::memory_order_acquire) &&
+         !directEncodeQueue_.progress().failStop;
 }
 
 bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
     void (*beforeWorkerRestart)(void*) noexcept, void* ctx) {
-  const auto p = directEncodeQueue_.progress();
-  if (p.stopped) return false;
-  if (!p.failStop) {
+  const auto p0 = directEncodeQueue_.progress();
+  if (p0.stopped) return false;
+  if (!p0.failStop) {
     if (!drainDirectEncodeQueue()) return false;
     if (beforeWorkerRestart) beforeWorkerRestart(ctx);
     return true;
@@ -437,6 +463,9 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
   if (metal4_) {
     metal4_->waitUntilIdle();
   }
+  // C14: Re-snapshot queue progress AFTER the encode worker has joined and
+  // the GPU is idle so late pre-fail-stop admissions cannot be missed.
+  const auto p = directEncodeQueue_.progress();
   pool_.reclaimCompleted(p.lastAdmittedSeqId);
   {
     std::lock_guard lock(completionMutex_);
@@ -452,12 +481,7 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
   queryPendingTerminal_.store(false, std::memory_order_release);
   orphanCbActive_.store(false, std::memory_order_release);
   const auto submittedOrphans = orphanBlitSubmitted_.load(std::memory_order_acquire);
-  auto completedOrphans = orphanBlitCompleted_.load(std::memory_order_acquire);
-  while (completedOrphans < submittedOrphans &&
-         !orphanBlitCompleted_.compare_exchange_weak(completedOrphans, submittedOrphans,
-                                                     std::memory_order_acq_rel,
-                                                     std::memory_order_acquire)) {
-  }
+  orphanBlitCompleted_.store(submittedOrphans, std::memory_order_release);
   directEncodeResetPending_.store(true, std::memory_order_release);
   if (!directEncodeQueue_.resetAfterFailStop()) {
     return false;
@@ -474,11 +498,10 @@ void CommandQueue::noteOrphanBlitSubmitted() noexcept {
 }
 
 void CommandQueue::completeOrphanBlit(bool succeeded) noexcept {
-  orphanBlitCompleted_.fetch_add(1, std::memory_order_acq_rel);
   if (!succeeded) {
     completeDirectWireChunk(0, false, 0, false);
-    return;
   }
+  orphanBlitCompleted_.fetch_add(1, std::memory_order_acq_rel);
   {
     std::lock_guard lock(completionMutex_);
   }
@@ -712,8 +735,12 @@ void CommandQueue::runDirectWireEncodeLoop() {
         std::lock_guard lock(mutex_);
         defaults = directEncodeDefaults_;
       }
-      encoder.resetState();
-      encoder.state().applyDefaults(defaults);
+      if (defaults.preserveNonTargetState) {
+        encoder.state().applyResetExDefaults(defaults);
+      } else {
+        encoder.resetState();
+        encoder.state().applyDefaults(defaults);
+      }
     }
     bool succeeded = false;
     std::uint64_t encodedSeq = 0;
@@ -1086,6 +1113,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
       std::lock_guard lock(completionMutex_);
     }
     presentCompletedCv_.notify_all();
+  }
+  if (directEncodeQueue_.progress().failStop) {
+    completeDirectWireChunk(0, false, 0, false);
+  } else if (directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+    abortPresentOrdinalWaits();
   }
 }
 

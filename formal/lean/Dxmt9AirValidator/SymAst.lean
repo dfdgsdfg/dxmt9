@@ -35,7 +35,7 @@ inductive SymLeaf where
 inductive SymUnaryOp where
   | fneg | fabs | fsqrt | frsq | fexp2 | flog2 | fexp | ffrc
   | fsin | fcos | ffloor | fround | fsat | fddx | fddy
-  | rcpStrict | sgn | fpTrunc | fpExt | fpToSi | siToFp | uiToFp
+  | rcpStrict | rsqStrict | log2Strict | sgn | fpTrunc | fpExt | fpToSi | siToFp | uiToFp
   | bitcastToI32 | bitcastToF32 | bNot
   deriving DecidableEq, Repr, BEq, Inhabited
 
@@ -226,6 +226,8 @@ def evalSymUnary (O : ExtOracle) : SymUnaryOp → SVal → SVal
   | .fddx, .vF32 x => .vF32 (O.fddx x)
   | .fddy, .vF32 x => .vF32 (O.fddy x)
   | .rcpStrict, .vF32 x => .vF32 (O.rcpStrict x)
+  | .rsqStrict, .vF32 x => .vF32 (O.rsqStrict x)
+  | .log2Strict, .vF32 x => .vF32 (O.log2Strict x)
   | .sgn, .vF32 x => .vF32 (O.sgnD3d9 x)
   | .fpTrunc, .vF32 x => .vF16 (O.fpTrunc x)
   | .fpExt, .vF16 x => .vF32 (O.fpExt x)
@@ -665,6 +667,27 @@ def mkSelect (mm : MathMode) (cond t f : SymS) : SymS :=
            z3 = bitsZeroF32 ∧ n1 = .un .fneg (sF32 bitsOneF32) then
           .un .sgn a
         else .tri .select cond t f
+      | .tri .select (.bin (.fcmp .olt) hi (.leaf (.f32 loB))) (.leaf (.f32 loB2)) hi2,
+        .leaf (.f32 fb) =>
+        if h = bitsZeroF32 ∧ hi = hi2 ∧ loB = loB2 then
+          match hi with
+          | .tri .select (.bin (.fcmp .ogt) raw (.leaf (.f32 fm))) (.leaf (.f32 fm2)) raw2 =>
+            if fm = bitsFltMaxF32 ∧ fm2 = bitsFltMaxF32 ∧ raw = raw2 then
+              match raw with
+              | .un .frsq (.tri .select (.bin (.fcmp .ogt) a2 (.leaf (.f32 z2))) a3 (.leaf (.f32 o2))) =>
+                if a2 = a ∧ a3 = a ∧ z2 = bitsZeroF32 ∧ o2 = bitsOneF32 ∧
+                   loB = bitsZeroF32 ∧ fb = bitsFltMaxF32 then
+                  .un .rsqStrict a
+                else .tri .select cond t f
+              | .un .flog2 (.tri .select (.bin (.fcmp .ogt) a2 (.leaf (.f32 z2))) a3 (.leaf (.f32 o2))) =>
+                if a2 = a ∧ a3 = a ∧ z2 = bitsZeroF32 ∧ o2 = bitsOneF32 ∧
+                   loB = bitsNegFltMaxF32 ∧ fb = bitsNegFltMaxF32 then
+                  .un .log2Strict a
+                else .tri .select cond t f
+              | _ => .tri .select cond t f
+            else .tri .select cond t f
+          | _ => .tri .select cond t f
+        else .tri .select cond t f
       | _, _ => .tri .select cond t f
   | .bin (.fcmp .oeq) x (.leaf (.f32 z)), .leaf (.f32 tBits), other =>
     if z = bitsZeroF32 ∧ tBits = bitsFltMaxF32 then
@@ -750,6 +773,50 @@ theorem evalSymS_mkSelect (O : ExtOracle) (mm : MathMode)
           rename_i x
           cases h1 : O.fcmp .ogt x bitsZeroF32 <;> cases h2 : O.fcmp .olt x bitsZeroF32 <;>
             simp [h1, h2]
+        · rfl
+      · split
+        · rename_i hOuter
+          rcases hOuter with ⟨rfl, rfl, rfl⟩
+          split
+          · split
+            · rename_i hHi
+              rcases hHi with ⟨rfl, rfl, rfl⟩
+              split
+              · split
+                · rename_i hRsq
+                  rcases hRsq with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+                  simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary,
+                             evalSymTernary, ExtOracle.rsqStrict]
+                  cases ha : evalSymS O mm env irE scAt _ <;> try rfl
+                  rename_i x
+                  cases hPos : O.fcmp .ogt x bitsZeroF32
+                  · simp [hPos]
+                  · simp only [hPos, ↓reduceIte]
+                    cases h1' : O.fcmp .ogt (O.frsq x) bitsFltMaxF32
+                    · simp only [Bool.false_eq_true, ↓reduceIte]
+                      cases h2' : O.fcmp .olt (O.frsq x) bitsZeroF32 <;> simp
+                    · simp only [↓reduceIte]
+                      cases h2' : O.fcmp .olt bitsFltMaxF32 bitsZeroF32 <;> simp
+                · rfl
+              · split
+                · rename_i hLog
+                  rcases hLog with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+                  simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary,
+                             evalSymTernary, ExtOracle.log2Strict]
+                  cases ha : evalSymS O mm env irE scAt _ <;> try rfl
+                  rename_i x
+                  cases hPos : O.fcmp .ogt x bitsZeroF32
+                  · simp [hPos]
+                  · simp only [hPos, ↓reduceIte]
+                    cases h1' : O.fcmp .ogt (O.flog2 x) bitsFltMaxF32
+                    · simp only [Bool.false_eq_true, ↓reduceIte]
+                      cases h2' : O.fcmp .olt (O.flog2 x) bitsNegFltMaxF32 <;> simp
+                    · simp only [↓reduceIte]
+                      cases h2' : O.fcmp .olt bitsFltMaxF32 bitsNegFltMaxF32 <;> simp
+                · rfl
+              · rfl
+            · rfl
+          · rfl
         · rfl
       · rfl
   · split
@@ -914,7 +981,7 @@ def certInterval (vlk : Nat → Nat → Nat) : SymS → Nat
   | .un .fsat _ | .un .ffrc _ => mkVlk 1 true
   | .un .fabs _ | .un .fexp2 _ | .un .fexp _ => mkVlk 1 false
   | .un .fsqrt x => mkVlk (if vlkLb (certInterval vlk x) ≥ 1 then 1 else 0) false
-  | .un .frsq x | .un .rcpStrict x => mkVlk (if vlkLb (certInterval vlk x) == 2 then 1 else 0) false
+  | .un .frsq x | .un .rsqStrict x | .un .rcpStrict x => mkVlk (if vlkLb (certInterval vlk x) == 2 then 1 else 0) false
   | .bin .slt _ _ | .bin .sge _ _ => mkVlk 1 true
   | .bin (.fbin .mul _) a b =>
     let ia := certInterval vlk a
@@ -1063,6 +1130,20 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
       · split at h
         · rename_i hge; exact hL.isNonNeg_rcpStrict _ (iha (beq_iff_eq.mp hge))
+        · omega
+      · split at h <;> omega
+    | rsqStrict =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [evalSymS, evalSymUnary] at he
+      cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
+      rename_i va
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.1
+      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      · split at h
+        · rename_i hge
+          have hge' : O.isGe1e6 va = true := iha (beq_iff_eq.mp hge)
+          rw [← hL.fast_rsq_ge1e6 va hge']
+          exact hL.isNonNeg_rsq _ hge'
         · omega
       · split at h <;> omega
     | _ => simp [certInterval, vlkLb, vlkUbLe1]
@@ -1424,5 +1505,179 @@ theorem evalSymS_mkFdiv (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       simp [hL.fast_rcp_ge1e6 xv (certLowerBoundGe1e6_sound O hL mm env irE scAt vlk hVlk b xv hge hb)]
     | _ => rfl
   · simp only [h, Bool.false_eq_true, ↓reduceIte]
+
+/-- Recognizes `select(x > 0.0, x, 1.0)` emitted as the safe domain input to guarded
+    `air.fast_rsqrt` / `air.fast_log2`, preventing premature `rsqStrict`/`log2Strict` folding. -/
+def isGuardedPosSelect : SymS → Bool
+  | .tri .select (.bin (.fcmp .ogt) _ (.leaf (.f32 z))) _ (.leaf (.f32 o)) =>
+    z == bitsZeroF32 && o == bitsOneF32
+  | _ => false
+
+/-- Smart constructor for `air.fast_rsqrt` aware of `vlk` lower-bound proof. -/
+def mkRsqVlk (mm : MathMode) (vlk : Nat → Nat → Nat) (a : SymS) : SymS :=
+  match a with
+  | .un .fabs x => .bin .pow x (sF32 bitsNegHalfF32)
+  | _ =>
+    if mm == .fastMath && !isGuardedPosSelect a && certLowerBoundGe1e6 vlk a then
+      .un .rsqStrict a
+    else
+      .un .frsq a
+
+theorem evalSymS_mkRsqVlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (a : SymS) :
+    evalSymS O mm env irE scAt (mkRsqVlk mm vlk a) =
+      evalSymS O mm env irE scAt (.un .frsq a) := by
+  have hFallback : ∀ (s : SymS),
+      evalSymS O mm env irE scAt
+        (if mm == .fastMath && !isGuardedPosSelect s && certLowerBoundGe1e6 vlk s then
+          .un .rsqStrict s
+        else
+          .un .frsq s) =
+      evalSymS O mm env irE scAt (.un .frsq s) := by
+    intro s
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true] at h
+      simp only [evalSymS]
+      cases ha : evalSymS O mm env irE scAt s with
+      | vF32 xv =>
+        exact congrArg SVal.vF32 (hL.fast_rsq_ge1e6 xv
+          (certLowerBoundGe1e6_sound O hL mm env irE scAt vlk hVlk s xv h.2 ha)).symm
+      | _ => rfl
+    · rfl
+  unfold mkRsqVlk
+  cases a with
+  | un uop x =>
+    cases uop with
+    | fabs =>
+      simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary]
+      cases evalSymS O mm env irE scAt x with
+      | vF32 v =>
+        have hp := hL.pow_neg_half (mm == .fastMath) v
+        cases h0 : O.fcmp .oeq bitsNegHalfF32 bitsZeroF32 <;>
+          simp [ExtOracle.powD3d9, h0] at hp ⊢ <;> exact hp
+      | _ =>
+        have hNH := hL.pow_nonzero_const bitsNegHalfF32 (by decide) (by decide) (by decide)
+        simp [hNH]
+    | _ => exact hFallback _
+  | _ => exact hFallback _
+
+/-- Smart constructor for `air.fast_log2` aware of `vlk` lower-bound proof. -/
+def mkLog2Vlk (mm : MathMode) (vlk : Nat → Nat → Nat) (a : SymS) : SymS :=
+  if mm == .fastMath && !isGuardedPosSelect a && certLowerBoundGe1e6 vlk a then
+    .un .log2Strict a
+  else
+    .un .flog2 a
+
+theorem evalSymS_mkLog2Vlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (a : SymS) :
+    evalSymS O mm env irE scAt (mkLog2Vlk mm vlk a) =
+      evalSymS O mm env irE scAt (.un .flog2 a) := by
+  unfold mkLog2Vlk
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true] at h
+    simp only [evalSymS]
+    cases ha : evalSymS O mm env irE scAt a with
+    | vF32 xv =>
+      exact congrArg SVal.vF32 (hL.fast_log2_ge1e6 xv
+        (certLowerBoundGe1e6_sound O hL mm env irE scAt vlk hVlk a xv h.2 ha)).symm
+    | _ => rfl
+  · rfl
+
+/-- Smart constructor for `air.fast_exp2` handling `log2Strict` folded under `>= 1e-6f`. -/
+def mkExp2Vlk (mm : MathMode) (vlk : Nat → Nat → Nat) (a : SymS) : SymS :=
+  match a with
+  | .bin (.fbin .mul fm) (.leaf (.f32 k)) (.un .log2Strict baseA) =>
+    if fm == (mm == .fastMath) && mm == .fastMath && certLowerBoundGe1e6 vlk baseA then
+      canonPowNonZero mm baseA k
+    else
+      mkExp2 mm a
+  | _ => mkExp2 mm a
+
+theorem evalSymS_mkExp2Vlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (a : SymS) :
+    evalSymS O mm env irE scAt (mkExp2Vlk mm vlk a) =
+      evalSymS O mm env irE scAt (.un .fexp2 a) := by
+  unfold mkExp2Vlk
+  cases a with
+  | bin op lhs rhs =>
+    cases op with
+    | fbin fop fm =>
+      cases fop <;> try exact evalSymS_mkExp2 O hL mm env irE scAt _
+      cases lhs with
+      | leaf ll =>
+        cases ll with
+        | f32 k =>
+          cases rhs with
+          | un uOp baseA =>
+            cases uOp with
+            | log2Strict =>
+              dsimp only
+              by_cases h : (fm == (mm == .fastMath) && mm == .fastMath && certLowerBoundGe1e6 vlk baseA) = true
+              · simp only [h, ↓reduceIte]
+                simp only [Bool.and_eq_true, beq_iff_eq] at h
+                rcases h with ⟨⟨hfm, _⟩, hge⟩
+                rw [evalSymS_canonPowNonZero O hL mm env irE scAt baseA k]
+                simp only [evalSymS, evalSymLeaf, hfm]
+                cases hb : evalSymS O mm env irE scAt baseA with
+                | vF32 xv =>
+                  simp only [evalSymUnary, evalSymBinary]
+                  rw [hL.fast_log2_ge1e6 xv (certLowerBoundGe1e6_sound O hL mm env irE scAt vlk hVlk baseA xv hge hb)]
+                | _ => rfl
+              · simp only [h, Bool.false_eq_true, ↓reduceIte]
+                exact evalSymS_mkExp2 O hL mm env irE scAt _
+            | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
+          | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
+        | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
+      | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
+    | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
+  | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
+
+/-- Smart constructor for `select` handling `Pow(a, b)` with `log2Strict` folded under `>= 1e-6f`. -/
+def mkSelectPowVlk (mm : MathMode) (vlk : Nat → Nat → Nat) (cond t f : SymS) : SymS :=
+  match cond, t, f with
+  | .bin (.fcmp .oeq) x (.leaf (.f32 z)), .leaf (.f32 tBits),
+    .un .fexp2 (.bin (.fbin .mul fm) expR (.un .log2Strict baseA)) =>
+    if z = bitsZeroF32 ∧ tBits = bitsOneF32 ∧ fm == (mm == .fastMath) ∧
+       mm == .fastMath ∧ expR = x ∧ certLowerBoundGe1e6 vlk baseA then
+      .bin .pow baseA x
+    else
+      mkSelect mm cond t f
+  | _, _, _ => mkSelect mm cond t f
+
+theorem evalSymS_mkSelectPowVlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (cond t f : SymS) :
+    evalSymS O mm env irE scAt (mkSelectPowVlk mm vlk cond t f) =
+      evalSymS O mm env irE scAt (.tri .select cond t f) := by
+  unfold mkSelectPowVlk
+  split
+  · split
+    · rename_i h
+      rcases h with ⟨rfl, rfl, hfm, _, rfl, hge⟩
+      have hfm' : _ = (mm == .fastMath) := beq_iff_eq.mp hfm
+      simp only [evalSymS, evalSymLeaf, hfm']
+      cases ha : evalSymS O mm env irE scAt _ with
+      | vF32 xv =>
+        cases hb : evalSymS O mm env irE scAt _ with
+        | vF32 yv =>
+          simp only [evalSymUnary, evalSymBinary, evalSymTernary, ExtOracle.powD3d9]
+          rw [hL.fast_log2_ge1e6 xv (certLowerBoundGe1e6_sound O hL mm env irE scAt vlk hVlk _ xv hge ha)]
+          cases O.fcmp .oeq yv bitsZeroF32 <;> simp
+        | _ =>
+          simp only [evalSymUnary, evalSymBinary, evalSymTernary]
+      | _ =>
+        cases hb : evalSymS O mm env irE scAt _ with
+        | vF32 yv =>
+          simp only [evalSymUnary, evalSymBinary, evalSymTernary]
+          cases O.fcmp .oeq yv bitsZeroF32 <;> simp
+        | _ =>
+          simp only [evalSymUnary, evalSymBinary, evalSymTernary]
+    · exact evalSymS_mkSelect O mm env irE scAt _ _ _
+  · exact evalSymS_mkSelect O mm env irE scAt _ _ _
 
 end Dxmt9AirValidator

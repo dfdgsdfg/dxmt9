@@ -151,6 +151,15 @@ void Buffer::seedStorageFromExternal(const void* src, size_t byteCount) {
   }
 }
 
+bool Buffer::seedStorageFromActiveBacking() {
+  const size_t target = static_cast<size_t>(desc_.size);
+  storage_.resize(target);
+  if (target == 0u || !backend_ || !handle_) {
+    return false;
+  }
+  return backend_->readActiveBufferContents(handle_, std::span<u8>(storage_.data(), target));
+}
+
 void Buffer::invalidate() {
   if (!valid_) {
     return;

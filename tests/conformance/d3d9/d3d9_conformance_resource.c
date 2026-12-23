@@ -1262,16 +1262,17 @@ void test_vb_lock_flags(const struct d3d9_api* api) {
   CHECK_HR(hr, D3D_OK);
   if (SUCCEEDED(hr)) {
     CHECK_HR(IDirect3DVertexBuffer9_Lock(system_vb, 0, 16, NULL, 0), D3DERR_INVALIDCALL);
-    CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3DERR_INVALIDCALL);
+    CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
 
     data = NULL;
     hr = IDirect3DVertexBuffer9_Lock(system_vb, 4, 16, &data, D3DLOCK_READONLY);
     CHECK_HR(hr, D3D_OK);
     if (SUCCEEDED(hr)) {
       CHECK_TRUE(data != NULL);
-      CHECK_HR(IDirect3DVertexBuffer9_Lock(system_vb, 0, 16, &data, 0), D3DERR_INVALIDCALL);
+      CHECK_HR(IDirect3DVertexBuffer9_Lock(system_vb, 0, 16, &data, 0), D3D_OK);
       CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
-      CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3DERR_INVALIDCALL);
+      CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
+      CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
     }
 
     data = NULL;

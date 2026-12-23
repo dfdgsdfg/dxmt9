@@ -1213,6 +1213,38 @@ void testLightBankExtendedIterationAndShadowTracking() {
         "PeLightBank::forEachLight must enumerate extended indices >= 8");
 }
 
+void testStateBlockCaptureFullConstantFileA9() {
+  // A9 regression: CreateStateBlock captures the full D3D9 constant register
+  // file so constants first set after creation are still refreshed by Capture().
+  PeConstShadowBlock live{};
+  StateBlockConstShadow sbF{};
+  StateBlockConstShadow sbI{};
+  StateBlockConstShadow sbB{};
+  sbF.captureFullFile(live.vsConstF, 256u, sizeof(float) * 4u);
+  sbI.captureFullFile(live.vsConstI, 16u, sizeof(std::int32_t) * 4u);
+  sbB.captureFullFile(live.vsConstB, 16u, sizeof(std::uint32_t));
+  check(sbF.trackedSize == 256u && sbF.contains(10u),
+        "A9 captureFullFile tracks vsConstF c10 even when unset at creation");
+  check(sbI.trackedSize == 16u && sbI.contains(15u),
+        "A9 captureFullFile tracks full vsConstI register file");
+  check(sbB.trackedSize == 16u && sbB.contains(15u),
+        "A9 captureFullFile tracks full vsConstB register file");
+
+  const std::array<float, 4> c10{{7.0f, 8.0f, 9.0f, 10.0f}};
+  live.vsConstF.values.resize(11u * sizeof(float) * 4u, 0u);
+  std::memcpy(live.vsConstF.values.data() + 10u * sizeof(float) * 4u, c10.data(), sizeof(c10));
+  sbF.refreshFrom(live.vsConstF, sizeof(float) * 4u);
+  std::array<float, 4> readBack{};
+  std::memcpy(readBack.data(), sbF.values.data() + 10u * sizeof(float) * 4u, sizeof(readBack));
+  check(readBack[0] == 7.0f && readBack[3] == 10.0f,
+        "A9 refreshFrom updates c10 written after StateBlock creation");
+
+  StateBlockConstShadow sbPsF{};
+  sbPsF.captureFullFile(live.psConstF, 224u, sizeof(float) * 4u);
+  check(sbPsF.trackedSize == 224u && sbPsF.contains(223u),
+        "A9 captureFullFile tracks full psConstF register file (224 regs)");
+}
+
 }  // namespace
 
 int main() {
@@ -1230,6 +1262,7 @@ int main() {
     testEndFailureAndPoisonWriteBoundary();
     testRepeatedQualifiedValueAndComMultiplicity();
     testLightBankExtendedIterationAndShadowTracking();
+    testStateBlockCaptureFullConstantFileA9();
     std::cout << "pe state-block category spec: PASS\n";
     return 0;
   } catch (const Failure& failure) {

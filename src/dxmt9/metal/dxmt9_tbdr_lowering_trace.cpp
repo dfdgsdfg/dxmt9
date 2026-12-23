@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <sstream>
+#include <unordered_set>
 
 namespace dxmt9::direct_wire {
 namespace {
@@ -436,6 +437,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
   scratch.copyLogicalStateFrom(initialState);
 
   std::size_t nextUploadIdx = 0u;
+  std::unordered_set<std::uint64_t> clearedUpdateTextureSrcs;
   for (std::uint32_t r = 0u; r < header.recordCount; ++r) {
     const auto rec = loadPod<D9CCommandChunkWireRecordHeader>(
         chunk.slab.data() + header.recordTableOffset +
@@ -673,11 +675,15 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             wireHandleAt(chunk.handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
         const core::Handle dstH =
             wireHandleAt(chunk.handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-        d.srcTex = srcH ? ops.resolveSampledTextureOwningId(srcH) : 0u;
-        d.srcAsp = 0u;
-        d.dstTex = dstH ? ops.resolveSampledTextureOwningId(dstH) : 0u;
-        d.dstAsp = 0u;
-        d.fullOver = true;
+        if (srcH && dstH && !clearedUpdateTextureSrcs.contains(srcH.value) &&
+            ops.resolveUpdateTextureHasDirtyRegions(srcH, dstH)) {
+          d.srcTex = ops.resolveSampledTextureOwningId(srcH);
+          d.srcAsp = 0u;
+          d.dstTex = ops.resolveSampledTextureOwningId(dstH);
+          d.dstAsp = 0u;
+          d.fullOver = false;
+          clearedUpdateTextureSrcs.insert(srcH.value);
+        }
       } else if (rec.type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS &&
                  payload.size() >= sizeof(D9CCommandChunkWireGenerateMipmaps)) {
         const auto w = loadPod<D9CCommandChunkWireGenerateMipmaps>(payload.data());
@@ -776,7 +782,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           appendUniqueLiveCandidate(session.discardedOnPresent, autoDsId, 2u, 0u);
         }
         // Derive liveOut strictly from D3D9 API discard semantics (never from
-        // crossFrameLedger_, which is one of the optimizations under verification).
+        // speculative cross-frame history heuristics).
         auto noteDiscardable = [&](core::Handle h) {
           if (!h) return;
           if (ops.resolveSurfaceIsDiscardable(h)) {
@@ -1000,6 +1006,7 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
         break;
     }
   }
+  os << "LOWERING_END " << trace.d3d9Ops.size() << ' ' << trace.metal4Ops.size() << '\n';
   return os.str();
 }
 

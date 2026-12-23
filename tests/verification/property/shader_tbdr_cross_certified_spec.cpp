@@ -1101,8 +1101,43 @@ int main(int argc, char** argv) {
     verifyReject(client, badPsCoord, "mut_wave3a_non_1to1_ps_coord");
   }
 
+  // ── F4: missing REQUIRE header or deleting any required section rejects ─
+  {
+    auto dropSection = [](std::string trace, const std::string& beginTag,
+                          const std::string& endTag) {
+      const auto b = trace.find(beginTag + "\n");
+      check(b != std::string::npos, "section begin missing: " + beginTag);
+      const auto e = trace.find(endTag + "\n", b);
+      check(e != std::string::npos, "section end missing: " + endTag);
+      trace.erase(b, (e + endTag.size() + 1u) - b);
+      return trace;
+    };
+    const auto reqPos = sm2FusedTrace.find("REQUIRE ");
+    check(reqPos != std::string::npos, "sm2FusedTrace must emit REQUIRE line");
+    auto noRequire = sm2FusedTrace;
+    noRequire.erase(reqPos, noRequire.find('\n', reqPos) - reqPos + 1u);
+    verifyReject(client, noRequire, "mut_f4_missing_require_line");
+
+    for (const auto& [bTag, eTag, label] : std::vector<std::tuple<const char*, const char*, const char*>>{
+             {"BEGIN_D3DBC", "END_D3DBC", "mut_f4_drop_d3dbc"},
+             {"BEGIN_ABI", "END_ABI", "mut_f4_drop_abi"},
+             {"BEGIN_AIR_TRACE", "END_AIR_TRACE", "mut_f4_drop_air_trace"},
+             {"BEGIN_MSL", "END_MSL", "mut_f4_drop_msl"},
+             {"BEGIN_LOWERING", "END_LOWERING", "mut_f4_drop_lowering"},
+             {"BEGIN_PS_COORD", "END_PS_COORD", "mut_f4_drop_ps_coord"},
+             {"BEGIN_FUSION", "END_FUSION", "mut_f4_drop_fusion"},
+         }) {
+      verifyReject(client, dropSection(sm2FusedTrace, bTag, eTag), label);
+    }
+
+    resetRuntimeCrossCertifyStatsForTest();
+    const auto st0 = runtimeCrossCertifyStats();
+    check(st0.emissionFailures == 0u && st0.skippedEmpty == 0u,
+          "resetRuntimeCrossCertifyStatsForTest must clear emissionFailures and skippedEmpty");
+  }
+
   client.close();
   std::puts(
-      "shader_tbdr_cross_certified_spec OK (7+6 scenarios + 12+5 mutation rejects + runtime API)");
+      "shader_tbdr_cross_certified_spec OK (7+6 scenarios + 12+5+8 mutation rejects + runtime API)");
   return 0;
 }

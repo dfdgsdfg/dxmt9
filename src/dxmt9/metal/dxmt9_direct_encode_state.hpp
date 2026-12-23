@@ -39,6 +39,7 @@ struct DirectEncodeDefaults {
   bool zEnable = true;
   bool discardDepthStencilOnPresent = false;
   bool discardBackbufferOnPresent = true;
+  bool preserveNonTargetState = false;
 };
 
 struct DirectConstBankRange {
@@ -186,6 +187,7 @@ struct DirectEncodeState {
   void reset() noexcept;
   void copyLogicalStateFrom(const DirectEncodeState& src) noexcept;
   void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;
+  void applyResetExDefaults(const DirectEncodeDefaults& defaults) noexcept;
   void onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
                           const ActivePassWriteTextures& writes,
                           const OpenedPassAttachments& attached = {.depth = true, .stencil = true},

@@ -378,6 +378,27 @@ using FfpFogSelection = std::variant<FfpFogDisabled, FfpTableFog, FfpVertexFog>;
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.FfpLighting.resolveFfpFogSourceWithProj
+[[nodiscard]] inline constexpr std::uint32_t resolveFfpFogSourceWithProj(bool fogEnable, std::uint32_t rawTableMode, std::uint32_t rawVertexMode, bool preTransformed, bool projOrthoOrUnset) noexcept {
+  if (!(fogEnable)) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if ((((((rawTableMode) == (1u))) || (((rawTableMode) == (2u))))) || (((rawTableMode) == (3u)))) {
+      if (((!(preTransformed))) && ((!(projOrthoOrUnset)))) {
+        return static_cast<std::uint32_t>(2u);
+      } else {
+        return static_cast<std::uint32_t>(0u);
+      }
+    } else {
+      if ((((((rawVertexMode) == (1u))) || (((rawVertexMode) == (2u))))) || (((rawVertexMode) == (3u)))) {
+        return static_cast<std::uint32_t>(1u);
+      } else {
+        return static_cast<std::uint32_t>(1u);
+      }
+    }
+  }
+}
+
 // Proved D3D9 shader loop-count clamp & IFC/BREAKC LLVM fcmp mapping
 // (ShaderControlFlowSemantics.lean, R-VERIF-36).
 inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;

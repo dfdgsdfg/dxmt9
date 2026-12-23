@@ -183,20 +183,6 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
   const std::uint64_t dstSubMask =
       dst.aliasTexture ? CbHazardTracker::subresourceMask(dst.parentLevel, dst.parentSlice)
                        : CbHazardTracker::subresourceMask(dst.level, dst.slice);
-  const std::uint8_t dstAspectMask =
-      dst.desc.depthStencil
-          ? static_cast<std::uint8_t>((convert::formatHasDepthAspect(dst.desc.format) ? 2u : 0u) |
-                                      (convert::formatHasStencilAspect(dst.desc.format) ? 4u : 0u))
-          : 1u;
-  crossFrameLedger_.noteReadOrLoad(srcOwnerId, 0x7u);
-  const bool fullDstCopy =
-      (to.left == 0 && to.top == 0 && to.right == std::int32_t(dst.desc.width) &&
-       to.bottom == std::int32_t(dst.desc.height));
-  if (fullDstCopy) {
-    crossFrameLedger_.noteFullClear(dstOwnerId, dstAspectMask);
-  } else {
-    crossFrameLedger_.noteReadOrLoad(dstOwnerId, dstAspectMask);
-  }
   const auto blitPlan =
       cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId, true, srcSubMask, dstSubMask);
   if (@available(macOS 26.0, *)) {
@@ -505,7 +491,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     auto* record = pool.findTexture(h.value);
     if (!record || !record->texture) return logDirectWireFailure(activeSeqId_);
     if (record->physicalMipLevels > 1u) {
-      crossFrameLedger_.noteReadOrLoad(h.value, 1u);
       bool ok = false;
       if (@available(macOS 26.0, *)) {
         @autoreleasepool {
@@ -552,6 +537,100 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
     const auto srcTexH = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     const auto dstTexH = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    const std::uint32_t bw = std::max(1u, core::formatBlockWidth(src->desc.format));
+    const std::uint32_t bh = std::max(1u, core::formatBlockHeight(src->desc.format));
+    struct PendingCopyRegion {
+      std::uint32_t slice = 0u;
+      std::uint32_t srcLevel = 0u;
+      std::uint32_t dstLevel = 0u;
+      std::uint32_t x = 0u;
+      std::uint32_t y = 0u;
+      std::uint32_t z = 0u;
+      std::uint32_t w = 0u;
+      std::uint32_t h = 0u;
+      std::uint32_t d = 0u;
+    };
+    std::vector<PendingCopyRegion> regions;
+    regions.reserve(slices * mipPlan->copyLevels);
+    auto pushRegion = [&](std::uint32_t slice, std::uint32_t srcLevel, std::uint32_t dstLevel,
+                          std::uint32_t l, std::uint32_t t, std::uint32_t f, std::uint32_t r,
+                          std::uint32_t bt, std::uint32_t bk) {
+      const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
+      const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
+      const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+      l = std::min((l / bw) * bw, mipW);
+      t = std::min((t / bh) * bh, mipH);
+      f = std::min(f, mipD);
+      r = std::min(((r + bw - 1u) / bw) * bw, mipW);
+      bt = std::min(((bt + bh - 1u) / bh) * bh, mipH);
+      bk = std::min(bk, mipD);
+      if (r > l && bt > t && bk > f) {
+        regions.push_back({slice, srcLevel, dstLevel, l, t, f, r - l, bt - t, bk - f});
+      }
+    };
+    if (src->dirtyTracker) {
+      std::lock_guard dirtyLock(src->dirtyTracker->mutex);
+      for (std::uint32_t s = 0; s < slices; ++s) {
+        const resources::TextureDirtyBox* lvl0 =
+            (s < src->dirtyTracker->slices && src->dirtyTracker->levels > 0u)
+                ? &src->dirtyTracker->subresources[static_cast<std::size_t>(s) *
+                                                   src->dirtyTracker->levels]
+                : nullptr;
+        for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
+          const std::uint32_t srcLevel = mipPlan->srcBase + l;
+          const std::uint32_t dstLevel = mipPlan->dstBase + l;
+          const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
+          const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
+          const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+          if (src->dirtyTracker->allDirty) {
+            pushRegion(s, srcLevel, dstLevel, 0u, 0u, 0u, mipW, mipH, mipD);
+            continue;
+          }
+          bool any = false;
+          std::uint32_t uL = mipW, uT = mipH, uF = mipD, uR = 0u, uB = 0u, uK = 0u;
+          auto merge = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df, std::uint32_t dr,
+                           std::uint32_t db, std::uint32_t dk) {
+            any = true;
+            uL = std::min(uL, dl);
+            uT = std::min(uT, dt);
+            uF = std::min(uF, df);
+            uR = std::max(uR, dr);
+            uB = std::max(uB, db);
+            uK = std::max(uK, dk);
+          };
+          if (s < src->dirtyTracker->slices && srcLevel < src->dirtyTracker->levels) {
+            const auto& d = src->dirtyTracker->subresources[static_cast<std::size_t>(s) *
+                                                                src->dirtyTracker->levels +
+                                                            srcLevel];
+            if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
+          }
+          if (srcLevel > 0u && lvl0 && lvl0->dirty) {
+            const std::uint32_t sh = std::min(srcLevel, 31u);
+            const std::uint32_t scaleR = (lvl0->right + ((1u << sh) - 1u)) >> sh;
+            const std::uint32_t scaleB = (lvl0->bottom + ((1u << sh) - 1u)) >> sh;
+            const std::uint32_t scaleK = (lvl0->back + ((1u << sh) - 1u)) >> sh;
+            merge(lvl0->left >> sh, lvl0->top >> sh, lvl0->front >> sh, scaleR, scaleB, scaleK);
+          }
+          if (any) {
+            pushRegion(s, srcLevel, dstLevel, uL, uT, uF, uR, uB, uK);
+          }
+        }
+      }
+      if (regions.empty()) {
+        return true;
+      }
+    } else {
+      for (std::uint32_t s = 0; s < slices; ++s) {
+        for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
+          const std::uint32_t srcLevel = mipPlan->srcBase + l;
+          const std::uint32_t dstLevel = mipPlan->dstBase + l;
+          pushRegion(s, srcLevel, dstLevel, 0u, 0u, 0u,
+                     convert::generated::mipDimClamped(src->desc.width, srcLevel),
+                     convert::generated::mipDimClamped(src->desc.height, srcLevel),
+                     convert::generated::mipDimClamped(src->desc.depth, srcLevel));
+        }
+      }
+    }
     const auto updPlan = cbHazardTracker_.planBlit(srcTexH.value, dstTexH.value);
     const bool needAutoGenMip =
         (dst->desc.usage & core::UsageAutoGenMipmap) != 0u && dst->physicalMipLevels > 1u;
@@ -561,25 +640,17 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         id<MTL4ComputeCommandEncoder> comp =
             metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
         if (comp) {
-          for (std::uint32_t s = 0; s < slices; ++s)
-            for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
-              const std::uint32_t srcLevel = mipPlan->srcBase + l;
-              const std::uint32_t dstLevel = mipPlan->dstBase + l;
-              [comp copyFromTexture:from
-                        sourceSlice:s
-                        sourceLevel:srcLevel
-                       sourceOrigin:MTLOriginMake(0, 0, 0)
-                         sourceSize:MTLSizeMake(convert::generated::mipDimClamped(src->desc.width,
-                                                                                  srcLevel),
-                                                convert::generated::mipDimClamped(src->desc.height,
-                                                                                  srcLevel),
-                                                convert::generated::mipDimClamped(src->desc.depth,
-                                                                                  srcLevel))
-                          toTexture:to
-                   destinationSlice:s
-                   destinationLevel:dstLevel
-                  destinationOrigin:MTLOriginMake(0, 0, 0)];
-            }
+          for (const auto& reg : regions) {
+            [comp copyFromTexture:from
+                      sourceSlice:reg.slice
+                      sourceLevel:reg.srcLevel
+                     sourceOrigin:MTLOriginMake(reg.x, reg.y, reg.z)
+                       sourceSize:MTLSizeMake(reg.w, reg.h, reg.d)
+                        toTexture:to
+                 destinationSlice:reg.slice
+                 destinationLevel:reg.dstLevel
+                destinationOrigin:MTLOriginMake(reg.x, reg.y, reg.z)];
+          }
           if (needAutoGenMip) {
             [comp barrierAfterEncoderStages:MTLStageBlit
                         beforeEncoderStages:MTLStageBlit
@@ -591,13 +662,18 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           if (loweringTrace_) {
             loweringTrace_->recordComputeBlit(
                 activeTraceOpId_, resolveSampledTextureOwningId(srcTexH), 0u,
-                resolveSampledTextureOwningId(dstTexH), 0u, true, 0u, 1u);
+                resolveSampledTextureOwningId(dstTexH), 0u, false, 0u, 1u);
           }
           blitOk = true;
         }
       }
     }
     if (!blitOk) return logDirectWireFailure(activeSeqId_);
+    if (src->dirtyTracker) {
+      std::lock_guard dirtyLock(src->dirtyTracker->mutex);
+      src->dirtyTracker->allDirty = false;
+      for (auto& d : src->dirtyTracker->subresources) d.dirty = false;
+    }
     activeCbHasEncodedWork_ = true;
     return true;
   }
@@ -680,8 +756,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       return logDirectWireFailure(activeSeqId_);
     }
     const std::uint64_t dstOwnerId = resolveSampledTextureOwningId(dstH);
-    crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(srcH), 2u);
-    crossFrameLedger_.noteFullClear(dstOwnerId, 2u);
     bool ok = false;
     if (@available(macOS 26.0, *)) {
       @autoreleasepool {
@@ -754,11 +828,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                          std::max(1u, core::sampleCount(dst->desc.multiSampleType)))
                      .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
-    }
-    if (fullRectFill) {
-      crossFrameLedger_.noteFullClear(resolveOwningTextureId(dstH), 1u);
-    } else {
-      crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(dstH), 1u);
     }
     bool ok = false;
     if (@available(macOS 26.0, *)) {
@@ -1043,12 +1112,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             const std::uint64_t stretchReadId = resolveOwningTextureId(srcH);
             const std::uint64_t stretchHazardReadId =
                 usedSelfStaging ? stretchStagingOwnerId : stretchReadId;
-            crossFrameLedger_.noteReadOrLoad(stretchReadId, 0x7u);
-            if (fullDst) {
-              crossFrameLedger_.noteFullClear(stretchWriteId, 1u);
-            } else {
-              crossFrameLedger_.noteReadOrLoad(stretchWriteId, 1u);
-            }
             const auto stretchPlan = cbHazardTracker_.planRenderPass(
                 std::span<const std::uint64_t>(&stretchWriteId, 1u),
                 std::span<const std::uint64_t>(&stretchHazardReadId, 1u), false, false,

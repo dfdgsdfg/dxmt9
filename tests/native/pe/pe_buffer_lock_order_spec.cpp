@@ -105,6 +105,33 @@ void testNoOverwriteKeepsOneGenerationAndChunk() {
         "NOOVERWRITE draws retain G0 in one PE raw chunk");
 }
 
+void testDynamicDefaultFlagsZeroSealsWithoutDiscard() {
+  // A6/A18: D3DPOOL_DEFAULT | D3DUSAGE_DYNAMIC with flags=0 seals prior draws
+  // (plain writable lock) without triggering a DISCARD rename/content wipe.
+  FakePeRecorderBridge sink;
+  sink.draw();
+  check(sink.lock(0u, false, false) == 0, "DEFAULT+DYNAMIC flags=0 lock succeeds");
+  sink.draw();
+
+  const std::vector<Event> expected{
+      {EventKind::Draw, 0u},
+      {EventKind::Seal, 0u},
+      {EventKind::BridgeLock, 0u},
+      {EventKind::BridgeUnlock, 0u},
+      {EventKind::Draw, 0u},
+  };
+  check(sink.events == expected,
+        "flags=0 lock seals prior draws and preserves generation without DISCARD rename");
+  check(sink.rawChunks == std::vector<std::vector<std::uint32_t>>{{0u}, {0u}},
+        "flags=0 lock keeps prior draws and subsequent draws in G0 across separate chunks");
+  // Verify the shared predicate returns non-zero (seal invoked) for flags=0.
+  check(dxmt9::d3d9::pe::sealBufferGenerationBeforeLock(true, 0u, 0, [&] {
+          sink.seal();
+          return 1;
+        }) == 1,
+        "seal predicate must invoke seal for plain writable flags=0");
+}
+
 void testManagedWritableSealsBeforeUnlockUploadRename() {
   FakePeRecorderBridge sink;
   sink.draw();
@@ -150,6 +177,7 @@ int main() {
   try {
     testDynamicDiscardSealsG0BeforeLockRename();
     testNoOverwriteKeepsOneGenerationAndChunk();
+    testDynamicDefaultFlagsZeroSealsWithoutDiscard();
     testManagedWritableSealsBeforeUnlockUploadRename();
     testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal();
   } catch (const TestFailure& error) {

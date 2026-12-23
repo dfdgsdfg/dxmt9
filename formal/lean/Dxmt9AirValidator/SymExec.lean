@@ -555,6 +555,12 @@ def symSelectVal (mm : MathMode) (cond tv fv : SymS) : SymS :=
   | .leaf (.bool false) => fv
   | _ => mkSelect mm cond tv fv
 
+def symSelectValPowVlk (mm : MathMode) (vlk : Nat → Nat → Nat) (cond tv fv : SymS) : SymS :=
+  match cond with
+  | .leaf (.bool true) => tv
+  | .leaf (.bool false) => fv
+  | _ => mkSelectPowVlk mm vlk cond tv fv
+
 def symClampI32 (mm : MathMode) (val lo hi : SymS) : SymS :=
   let lowClamped := symSelectVal mm (symIcmp .slt val lo) lo val
   symSelectVal mm (symIcmp .sgt lowClamped hi) hi lowClamped
@@ -750,11 +756,11 @@ def symIrUnaryLane (mm : MathMode) (op : UnaryKind) (srcTy : ScalarType) (s : Sy
   | .neg => .un .fneg s
   | .abs => .un .fabs s
   | .rcp => .un .rcpStrict s
-  | .rsq => mkRsq s
+  | .rsq => .un .rsqStrict s
   | .sqrt => mkSqrt s
   | .exp2 => mkExp2 mm s
   | .exp => .un .fexp s
-  | .log2 => .un .flog2 s
+  | .log2 => .un .log2Strict s
   | .frc => .un .ffrc s
   | .sin => .un .fsin s
   | .cos => .un .fcos s
@@ -1209,18 +1215,18 @@ def isBoolConstSym : SymS → Bool
   | .leaf (.bool _) => true
   | _ => false
 
-def symAirCall (mm : MathMode) (fnName : String) (args : List SymVal) : Option (Option SymVal) :=
+def symAirCall (mm : MathMode) (vlk : Nat → Nat → Nat) (fnName : String) (args : List SymVal) : Option (Option SymVal) :=
   if fnName == "air.discard_fragment" then some none
   else if fnName.startsWith "air.fabs" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .fabs))))
   else if fnName.startsWith "air.fast_rsqrt" then
-    some (some (.vec ((args.getD 0 (.vec [])).asVec.map mkRsq)))
+    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (mkRsqVlk mm vlk))))
   else if fnName.startsWith "air.fast_sqrt" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map mkSqrt)))
   else if fnName.startsWith "air.fast_exp2" then
-    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (mkExp2 mm))))
+    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (mkExp2Vlk mm vlk))))
   else if fnName.startsWith "air.fast_log2" then
-    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .flog2))))
+    some (some (.vec ((args.getD 0 (.vec [])).asVec.map (mkLog2Vlk mm vlk))))
   else if fnName.startsWith "air.fast_fract" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .ffrc))))
   else if fnName.startsWith "air.fast_sin" then
@@ -1465,11 +1471,11 @@ def symExecAirInst (mm : MathMode) (isVs isEntryBlock : Bool) (maxConstIdx : Nat
             | _ => { st with ok := false }
           | .vec t, .vec f =>
             if t.length == f.length then
-              bind (.vec ((List.range t.length).map fun i => symSelectVal mm cond (t.getD i sUndef) (f.getD i sUndef)))
+              bind (.vec ((List.range t.length).map fun i => symSelectValPowVlk mm vlk cond (t.getD i sUndef) (f.getD i sUndef)))
             else { st with ok := false }
           | _, _ => { st with ok := false }
         else
-          bind (.vec (symZipWith3 (symSelectVal mm) c tvVal.asVec fvVal.asVec))
+          bind (.vec (symZipWith3 (symSelectValPowVlk mm vlk) c tvVal.asVec fvVal.asVec))
       | _, _, _ => { st with ok := false }
     | .call fnName argIds producesVal =>
       if fnName == "air.discard_fragment" then
@@ -1478,7 +1484,7 @@ def symExecAirInst (mm : MathMode) (isVs isEntryBlock : Bool) (maxConstIdx : Nat
         let argOpts := argIds.map (symAirLookup? st.vals)
         if argOpts.all Option.isSome then
           let args := argOpts.map (fun o => o.getD (.vec []))
-          match symAirCall mm fnName args with
+          match symAirCall mm vlk fnName args with
           | some (some res) => if producesVal then bind res else st
           | some none => { st with discarded := true }
           | none => { st with ok := false }
@@ -2720,9 +2726,10 @@ private theorem evalSymPtr_non_texture (O : ExtOracle) (mm : MathMode) (env : Ru
 
 theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (cfg : IrModuleCfg) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk)
     (hEnv : envWellTyped O cfg env)
     (fnName : String) (symArgs : List SymVal) (res : SymVal)
-    (hCall : symAirCall mm fnName symArgs = some (some res)) :
+    (hCall : symAirCall mm vlk fnName symArgs = some (some res)) :
     evalAirCall O fnName (symArgs.map (evalSymVal O mm env irE hist)) =
       some (evalSymVal O mm env irE hist res) := by
   have hSmpLen := hEnv.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -2804,9 +2811,9 @@ theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_rsqrt" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
-    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map mkRsq) =
+    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (mkRsqVlk mm vlk)) =
         evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (.un .frsq)) := by
-      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkRsq O hL]
+      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkRsqVlk O hL mm env irE hist vlk hVlk]
     simp only [evalSymVal, h1]; exact congrArg AirVal.vec (hMapF32 .frsq O.frsq (fun x => by cases x <;> rfl) 0)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_sqrt" = true
@@ -2818,14 +2825,17 @@ theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_exp2" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
-    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (mkExp2 mm)) =
+    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (mkExp2Vlk mm vlk)) =
         evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (.un .fexp2)) := by
-      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkExp2 O hL]
+      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkExp2Vlk O hL mm env irE hist vlk hVlk]
     simp only [evalSymVal, h1]; exact congrArg AirVal.vec (hMapF32 .fexp2 O.fexp2 (fun x => by cases x <;> rfl) 0)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_log2" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
-    simp only [evalSymVal]; exact congrArg AirVal.vec (hMapF32 .flog2 O.flog2 (fun x => by cases x <;> rfl) 0)
+    have h1 : evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (mkLog2Vlk mm vlk)) =
+        evalSymV O mm env irE hist (((symArgs.getD 0 (SymVal.vec [])).asVec).map (.un .flog2)) := by
+      simp only [evalSymV, List.map_map, Function.comp_def, evalSymS_mkLog2Vlk O hL mm env irE hist vlk hVlk]
+    simp only [evalSymVal, h1]; exact congrArg AirVal.vec (hMapF32 .flog2 O.flog2 (fun x => by cases x <;> rfl) 0)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_fract" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall

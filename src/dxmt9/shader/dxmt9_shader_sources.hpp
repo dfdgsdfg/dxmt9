@@ -106,6 +106,7 @@ struct ExtraVaryingSemantic {
 
 struct ShaderPreludeOptions {
   bool withClipDistances = false;
+  bool withClipDistanceArray = false;
   bool centroidColor = false;
   bool centroidSecondaryColor = false;
   bool flatColor = false;

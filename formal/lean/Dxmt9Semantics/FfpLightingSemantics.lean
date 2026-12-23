@@ -216,6 +216,20 @@ def ffpFogSelectionSourceNat : FfpFogSelection → Nat
   | .vertexFog _ => 1
   | _ => 0
 
+/-- Exact D3D9 FFP pixel fog source including projection-aware W-fog selection
+    (`dxmt9_direct_metal_constants.cpp`):
+    `0` = disabled or table Z-fog, `1` = vertex fog, `2` = table W-fog. -/
+def resolveFfpFogSourceWithProj
+    (fogEnable : Bool) (rawTableMode rawVertexMode : Nat)
+    (preTransformed projOrthoOrUnset : Bool) : Nat :=
+  if !fogEnable then 0
+  else if rawTableMode == 1 || rawTableMode == 2 || rawTableMode == 3 then
+    if !preTransformed && !projOrthoOrUnset then 2 else 0
+  else if rawVertexMode == 1 || rawVertexMode == 2 || rawVertexMode == 3 then
+    1
+  else
+    1
+
 -- ============================================================================
 -- 4. Spotlight Cone, Attenuation & Safe Half-Vector Parity (`R-VERIF-32.4`)
 -- ============================================================================
@@ -242,6 +256,26 @@ def evalSpotConeLinear (rho cosIn cosOut : RatQ) : RatQ :=
 def evalLinearFog (depth fogStart fogEnd : RatQ) : RatQ :=
   let span := RatQ.sub fogEnd fogStart
   if hZero : span.num = 0 then
+    if RatQ.le fogEnd depth then RatQ.zero else RatQ.one
+  else
+    let q := RatQ.divPos (RatQ.sub fogEnd depth) span hZero
+    if RatQ.le q RatQ.zero then RatQ.zero
+    else if RatQ.le RatQ.one q then RatQ.one
+    else q
+
+/-- Exact rational absolute value. -/
+def ratAbs (x : RatQ) : RatQ :=
+  if x.num < 0 then RatQ.mk (-x.num) x.den x.den_pos else x
+
+/-- Linear fog factor with explicit degenerate-span epsilon threshold matching
+    the C++ shader/IR lowering guard (`fabs(fogEnd - fogStart) < 1e-6f`).
+    Agrees identically with `evalLinearFog` whenever `|fogEnd - fogStart| ≥ eps`. -/
+def evalLinearFogWithEps (depth fogStart fogEnd eps : RatQ) : RatQ :=
+  let span := RatQ.sub fogEnd fogStart
+  let absSpan := ratAbs span
+  if absSpan.num * (eps.den : Int) < eps.num * (absSpan.den : Int) then
+    if RatQ.le fogEnd depth then RatQ.zero else RatQ.one
+  else if hZero : span.num = 0 then
     if RatQ.le fogEnd depth then RatQ.zero else RatQ.one
   else
     let q := RatQ.divPos (RatQ.sub fogEnd depth) span hZero
@@ -880,5 +914,68 @@ theorem planLightEnable_high_index_witness :
     planLightEnable (fun _ => none) 42 true = .bindSlot ⟨0, by decide⟩ ∧
     applyLightEnablePlan (fun _ => none) 42 (.bindSlot ⟨0, by decide⟩) ⟨0, by decide⟩ = some 42 := by
   decide
+
+/-- **R-VERIF-32.3 (F8)**: Exhaustive projection-aware fog source selection:
+    `fogSource = 2` (W-fog) iff table fog is active, vertex is not pre-transformed,
+    and projection is perspective (`!projOrthoOrUnset`). -/
+theorem ffp_fog_source_with_proj_exact
+    (en preTrans ortho : Bool) (tm vm : Fin 5) :
+    resolveFfpFogSourceWithProj en tm.val vm.val preTrans ortho =
+      match resolveFfpFogSelection en tm.val vm.val with
+      | .disabled => 0
+      | .vertexFog _ => 1
+      | .tableFog _ => if !preTrans && !ortho then 2 else 0 := by
+  revert en preTrans ortho tm vm; decide
+
+/-- **R-VERIF-32.3 (F8)**: `evalLinearFogWithEps` is universally bounded in `[0, 1]`
+    and agrees identically with `evalLinearFog` whenever `|span| ≥ eps`. -/
+theorem ffp_linear_fog_eps_agrees_and_bounds :
+    (∀ d s e eps : RatQ,
+      RatQ.le RatQ.zero (evalLinearFogWithEps d s e eps) ∧
+      RatQ.le (evalLinearFogWithEps d s e eps) RatQ.one) ∧
+    (∀ d s e eps : RatQ,
+      ¬((ratAbs (RatQ.sub e s)).num * (eps.den : Int) <
+        eps.num * ((ratAbs (RatQ.sub e s)).den : Int)) →
+      evalLinearFogWithEps d s e eps = evalLinearFog d s e) := by
+  have hZeroOne : RatQ.le RatQ.zero RatQ.zero ∧ RatQ.le RatQ.zero RatQ.one ∧
+      RatQ.le RatQ.zero RatQ.one ∧ RatQ.le RatQ.one RatQ.one :=
+    ⟨by unfold RatQ.le; decide, by unfold RatQ.le; decide,
+     by unfold RatQ.le; decide, by unfold RatQ.le; decide⟩
+  constructor
+  · intro d s e eps
+    unfold evalLinearFogWithEps
+    dsimp only
+    by_cases hEps : (ratAbs (RatQ.sub e s)).num * (eps.den : Int) <
+        eps.num * ((ratAbs (RatQ.sub e s)).den : Int)
+    · simp only [hEps, ↓reduceIte]
+      split
+      · exact ⟨hZeroOne.1, hZeroOne.2.1⟩
+      · exact ⟨hZeroOne.2.2.1, hZeroOne.2.2.2⟩
+    · simp only [hEps, ↓reduceIte]
+      by_cases h0 : (RatQ.sub e s).num = 0
+      · simp only [h0, ↓reduceDIte]
+        split
+        · exact ⟨hZeroOne.1, hZeroOne.2.1⟩
+        · exact ⟨hZeroOne.2.2.1, hZeroOne.2.2.2⟩
+      · simp only [h0, ↓reduceDIte]
+        have hClamp : ∀ q : RatQ,
+            RatQ.le RatQ.zero (if RatQ.le q RatQ.zero then RatQ.zero else if RatQ.le RatQ.one q then RatQ.one else q) ∧
+            RatQ.le (if RatQ.le q RatQ.zero then RatQ.zero else if RatQ.le RatQ.one q then RatQ.one else q) RatQ.one := by
+          intro q
+          by_cases hq0 : RatQ.le q RatQ.zero
+          · simp only [hq0, ↓reduceIte]; exact ⟨hZeroOne.1, hZeroOne.2.1⟩
+          · simp only [hq0, ↓reduceIte]
+            by_cases hq1 : RatQ.le RatQ.one q
+            · simp only [hq1, ↓reduceIte]; exact ⟨hZeroOne.2.2.1, hZeroOne.2.2.2⟩
+            · simp only [hq1, ↓reduceIte]
+              unfold RatQ.le at hq0 hq1 ⊢
+              have hd : (q.den : Int) > 0 := by exact_mod_cast q.den_pos
+              dsimp only [RatQ.zero, RatQ.one] at hq0 hq1 ⊢
+              exact ⟨by omega, by omega⟩
+        exact hClamp _
+  · intro d s e eps hGe
+    unfold evalLinearFogWithEps evalLinearFog
+    dsimp only
+    simp only [hGe, ↓reduceIte]
 
 end Dxmt9Semantics.FfpLighting

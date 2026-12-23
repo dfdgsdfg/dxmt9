@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "metal/dxmt9_cross_frame_elision.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
@@ -71,73 +71,22 @@ void testMultiReaderWarFenceTracking() {
   }
 }
 
-void testCrossFrameTransientLedgerProperties() {
-  CrossFrameTransientLedger ledger;
-  const std::uint64_t dsId = 10u;
-  const std::uint64_t temporalRtId = 20u;
-  const std::uint64_t staticRtId = 30u;
-
-  // Frames 0..1: full-clear dsId, not yet eligible (< 3 consecutive frames).
-  for (int f = 0; f < 2; ++f) {
-    ledger.noteFullClear(dsId, 2u | 4u);
-    ledger.advanceFrame();
-    check(ledger.eligibleDiscardMask(dsId, false, true) == 0u,
-          "DS must not elide before 3 consecutive clear-first frames");
-  }
-  // Frame 2 completes 3rd consecutive clear-first frame -> eligible for depth & stencil!
-  ledger.noteFullClear(dsId, 2u | 4u);
-  ledger.advanceFrame();
-  check(ledger.eligibleDiscardMask(dsId, false, true) == (2u | 4u),
-        "DS becomes eligible after 3 consecutive clear-first frames");
-  check(ledger.eligibleDiscardMask(dsId, true, false) == 0u,
-        "DS color bit stays 0 when allowColor=true, allowDepthStencil=false");
-
-  // Untouched frame resets consecutive streak.
-  ledger.advanceFrame();
-  check(ledger.eligibleDiscardMask(dsId, false, true) == 0u,
-        "untouched frame must reset cross-frame streak to 0");
-
-  // Temporal RT read before clear on frame 0 -> sticky pin forever.
-  ledger.noteReadOrLoad(temporalRtId, 1u);
-  ledger.advanceFrame();
-  for (int f = 0; f < 6; ++f) {
-    ledger.noteFullClear(temporalRtId, 1u);
-    ledger.advanceFrame();
-    check(ledger.eligibleDiscardMask(temporalRtId, true, false) == 0u,
-          "everReadBeforeClear must permanently forbid cross-frame elision");
-    check(ledger.isPinnedReadBeforeClear(temporalRtId, 0u),
-          "temporal RT must remain permanently pinned");
-  }
-
-  // Randomized fuzzing: verify sticky read-before-clear safety across 1,000 steps.
-  std::mt19937 rng(0x1234abcdU);
-  CrossFrameTransientLedger fuzzLedger;
-  std::array<bool, 8> oracleEverReadBeforeClear{};
-  std::array<bool, 8> oracleTouched{};
-  for (int step = 0; step < 1000; ++step) {
-    const std::uint32_t op = rng() % 5u;
-    const std::uint32_t id = 1u + (rng() % 7u);
-    if (op == 0u || op == 1u) {
-      fuzzLedger.noteFullClear(id, 2u);
-      oracleTouched[id] = true;
-    } else if (op == 2u) {
-      fuzzLedger.noteReadOrLoad(id, 2u);
-      if (!oracleTouched[id]) {
-        oracleEverReadBeforeClear[id] = true;
-      }
-      oracleTouched[id] = true;
-    } else {
-      fuzzLedger.advanceFrame();
-      oracleTouched.fill(false);
-    }
-    for (std::uint32_t s = 1u; s < 8u; ++s) {
-      const std::uint8_t mask = fuzzLedger.eligibleDiscardMask(s, false, true);
-      if (oracleEverReadBeforeClear[s]) {
-        check((mask & 2u) == 0u, "fuzz: read-before-clear surface must never be elided");
+void testD3d9CrossFrameDiscardMaskProperties() {
+  namespace gen = dxmt9::direct_wire::generated;
+  // Exhaustive truth table: cross-frame discard is permitted ONLY for explicit
+  // D3D9-discardable depth/stencil surfaces in TBDR mode, and never includes color (bit 0).
+  for (int tbdr = 0; tbdr < 2; ++tbdr) {
+    for (int ds = 0; ds < 2; ++ds) {
+      for (int disc = 0; disc < 2; ++disc) {
+        const std::uint8_t mask = gen::d3d9CrossFrameDiscardMask(tbdr != 0, ds != 0, disc != 0);
+        const std::uint8_t expected = (tbdr && ds && disc) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+        check(mask == expected,
+              "d3d9CrossFrameDiscardMask must authorize elision iff TBDR && DS && discardable");
+        check((mask & 1u) == 0u,
+              "d3d9CrossFrameDiscardMask must never elide color attachments");
       }
     }
   }
-  (void)staticRtId;
 }
 
 void testSsaIrCseFmaAndAgxMslOpts() {
@@ -382,7 +331,7 @@ void testMetal4CounterHeapGpuTimestamps() {
 
 int main() {
   testMultiReaderWarFenceTracking();
-  testCrossFrameTransientLedgerProperties();
+  testD3d9CrossFrameDiscardMaskProperties();
   testSsaIrCseFmaAndAgxMslOpts();
   testDirectAirStageInFormatsOnGpu();
   testMetal4CounterHeapGpuTimestamps();

@@ -1564,16 +1564,16 @@ private:
       }
     }
     if (trackedCount_ >= kMaxTrackedTextures) return false;
-    tracked_[trackedCount_++] = TrackedSurface{handleVal, owningId, 0x7u, crossFrameDiscardMask};
+    tracked_[trackedCount_++] = TrackedSurface{handleVal, owningId, 0xfu, crossFrameDiscardMask};
     return true;
   }
 
   std::uint8_t getLiveByHandle(std::uint64_t handleVal) const noexcept {
-    if (handleVal == 0u) return 0x7u;
+    if (handleVal == 0u) return 0xfu;
     for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
       if (tracked_[i].handle == handleVal) return tracked_[i].liveMask;
     }
-    return 0x7u;
+    return 0xfu;
   }
 
   void setLiveByOwningId(std::uint64_t owningId, std::uint8_t mask) noexcept {
@@ -1596,7 +1596,7 @@ private:
 
   void setAllLive() noexcept {
     for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
-      tracked_[i].liveMask = 0x7u;
+      tracked_[i].liveMask = 0xfu;
     }
   }
 
@@ -1624,6 +1624,9 @@ private:
         if (ev.discardDepthStencilOnPresent && ev.autoDsHandle != 0u) {
           clearLiveByHandle(ev.autoDsHandle, 2u | 4u);
         }
+        if (ev.presentSourceIsMsaa) {
+          setLiveByOwningId(ev.presentSourceOwningTex, 0x8u);
+        }
         for (std::uint32_t ti = 0u; ti < trackedCount_; ++ti) {
           std::uint8_t mask = tracked_[ti].crossFrameDiscardMask;
           if (mask == 0u) continue;
@@ -1641,15 +1644,15 @@ private:
       }
       if (ev.kind == EventKind::SurfaceOp) {
         if (ev.surfDstFullOverwrite && ev.surfDstHandle != 0u) {
-          clearLiveByHandle(ev.surfDstHandle, 1u);
+          clearLiveByHandle(ev.surfDstHandle, 9u);
         } else if (ev.surfDstOwningTex != 0u) {
           setLiveByOwningId(ev.surfDstOwningTex, 0x7u);
         }
         // StretchRect from an MSAA color surface reads its 1x resolveTexture,
         // NOT the raw 4x MSAA sample buffer — keep MSAA sample store elidable
         // (MTLStoreActionMultisampleResolve + Memoryless) when no other pass reads it.
-        if (ev.surfSrcOwningTex != 0u && !ev.surfSrcIsMsaaResolve) {
-          setLiveByOwningId(ev.surfSrcOwningTex, 0x7u);
+        if (ev.surfSrcOwningTex != 0u) {
+          setLiveByOwningId(ev.surfSrcOwningTex, ev.surfSrcIsMsaaResolve ? 0x8u : 0x7u);
         }
         continue;
       }
@@ -1659,7 +1662,7 @@ private:
           if (ev.clearPartialReadMask & 1u) {
             setLiveByOwningId(ev.rtOwningTex[s], 1u);
           } else if (ev.clearFullCoverageMask & 1u) {
-            clearLiveByHandle(ev.rtHandles[s], 1u);
+            clearLiveByHandle(ev.rtHandles[s], 9u);
           }
         }
         if (ev.dsHandle != 0u) {
@@ -1682,7 +1685,7 @@ private:
           const std::uint64_t rtH = ev.rtHandles[s];
           const std::uint64_t rtId = ev.rtOwningTex[s];
           if (rtH == 0u) continue;
-          if (isAliasedAttachment(ev, rtId) || (getLiveByHandle(rtH) & 1u) != 0u) {
+          if (isAliasedAttachment(ev, rtId) || (getLiveByHandle(rtH) & 9u) != 0u) {
             postLiveColorMask |= static_cast<std::uint8_t>(1u << s);
             postLiveAspects |= 1u;
           }
@@ -1698,7 +1701,7 @@ private:
         // Clear-only flush overwrites its cleared aspects and never reads uncleared ones.
         if ((ev.pendingClearAspects & 1u) != 0u) {
           for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {
-            if (ev.rtHandles[s] != 0u) clearLiveByHandle(ev.rtHandles[s], 1u);
+            if (ev.rtHandles[s] != 0u) clearLiveByHandle(ev.rtHandles[s], 9u);
           }
         }
         if (ev.dsHandle != 0u) {
@@ -1787,7 +1790,7 @@ private:
       for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {
         if (ev.rtHandles[s] == 0u) continue;
         if ((ev.pendingClearAspects & 1u) != 0u) {
-          clearLiveByHandle(ev.rtHandles[s], 1u);
+          clearLiveByHandle(ev.rtHandles[s], 9u);
         } else if ((strippedColorMask & (1u << s)) == 0u || ev.openAtChunkEnd) {
           setLiveByOwningId(ev.rtOwningTex[s], 1u);
         }

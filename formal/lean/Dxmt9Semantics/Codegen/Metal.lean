@@ -877,14 +877,13 @@ def emitTbdrPassTablesHeader : String :=
     , ""
     , "// ============================================================================"
     , "// TBDR Stage 1: Deferred Hazard 5-Bitmask FSM, depthAliasGroupId,"
-    , "// CbHazardTracker & CrossFrameTransientLedger Kernels"
+    , "// CbHazardTracker & D3D9-Discard-Only Cross-Frame Elision Kernels"
     , "// ============================================================================"
     , ""
     , "inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;"
     , "inline constexpr std::uint32_t kTbdrFragSlotsMask = 0x0000ffffu;"
     , "inline constexpr std::uint32_t kTbdrVertSlotsMask = 0x000f0000u;"
     , "inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;"
-    , "inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrShouldBindFragmentStage
         as "tbdrShouldBindFragmentStage"
@@ -920,12 +919,6 @@ def emitTbdrPassTablesHeader : String :=
          activeDrawSampledMask : "std::uint32_t", boundWritableMask : "std::uint32_t",
          activeWriteCount : "std::uint32_t") -> "std::uint32_t"
         using (Dxmt9Semantics.TbdrPassKernel.tbdrActiveTexBindMask => "tbdrActiveTexBindMask")
-    , ""
-    , "struct CrossFrameAspectKernelState {"
-    , "  std::uint8_t consecutiveClearFirstFrames = 0u;"
-    , "  bool touchedThisFrame = false;"
-    , "  bool everReadBeforeClear = false;"
-    , "};"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveTexDirtyMask
         as "tbdrEffectiveTexDirtyMask"
@@ -995,41 +988,9 @@ def emitTbdrPassTablesHeader : String :=
          slotEpoch : "std::uint64_t", eventEpoch : "std::uint64_t",
          slotStages : "std::uint8_t", prodMask : "std::uint8_t") -> "bool"
     , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFullClearFlat
-        as "crossFrameNoteFullClearFlat"
-        (streak : "std::uint8_t",
-         everRead : "bool") -> "CrossFrameAspectKernelState"
-        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
-                   ["std::uint8_t", "bool", "bool"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameNoteReadOrLoadFlat
-        as "crossFrameNoteReadOrLoadFlat"
-        (streak : "std::uint8_t", touched : "bool",
-         everRead : "bool") -> "CrossFrameAspectKernelState"
-        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
-                   ["std::uint8_t", "bool", "bool"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFeedbackOrHazardFlat
-        as "crossFrameNoteFeedbackOrHazardFlat"
-        () -> "CrossFrameAspectKernelState"
-        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
-                   ["std::uint8_t", "bool", "bool"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameAdvanceFrameFlat
-        as "crossFrameAdvanceFrameFlat"
-        (streak : "std::uint8_t", touched : "bool",
-         everRead : "bool") -> "CrossFrameAspectKernelState"
-        structs (Dxmt9Semantics.TbdrPassKernel.CrossFrameAspectState.mk => "CrossFrameAspectKernelState"
-                   ["std::uint8_t", "bool", "bool"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameAspectEligibleDiscard
-        as "crossFrameAspectEligibleDiscard"
-        (streak : "std::uint8_t", everRead : "bool") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.crossFrameEligibleDiscardMask
-        as "crossFrameEligibleDiscardMask"
-        (allowColor : "bool", allowDs : "bool", cElig : "bool",
-         dElig : "bool", sElig : "bool") -> "std::uint8_t"
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.d3d9CrossFrameDiscardMask
+        as "d3d9CrossFrameDiscardMask"
+        (isTbdr : "bool", isDepthStencil : "bool", isDiscardable : "bool") -> "std::uint8_t"
     , ""
     , "// Tracks 1-5: Compute coalescing, DirectEncodeState, island/carried, geom/opaque, waterline."
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.computeEffectiveSubresourceMask

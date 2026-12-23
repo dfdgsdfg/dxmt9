@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <mutex>
 
 namespace dxmt9::direct_wire {
 
@@ -612,6 +613,77 @@ bool MetalDirectBackendOps::resolveSurfaceRectIsFull(core::Handle surface, bool 
          static_cast<std::int64_t>(r.bottom) == s->desc.height;
 }
 
+bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
+    core::Handle srcTex, core::Handle dstTex) const noexcept {
+  if (!srcTex || !dstTex) return false;
+  const auto* src = findCachedTexture(srcTex.value);
+  const auto* dst = findCachedTexture(dstTex.value);
+  if (!src || !dst || !src->texture || !dst->texture || src->desc.format != dst->desc.format ||
+      src->desc.type != dst->desc.type || !src->desc.levels || !dst->desc.levels ||
+      src->desc.levels > 32 || dst->desc.levels > 32) {
+    return false;
+  }
+  if (!src->dirtyTracker) return true;
+  const std::uint32_t srcAvailLevels = std::min(src->desc.levels, src->physicalMipLevels);
+  const std::uint32_t dstAvailLevels = std::min(dst->desc.levels, dst->physicalMipLevels);
+  const auto mipPlan = convert::generated::resolveUpdateTextureMipPlan(
+      src->desc.width, src->desc.height, src->desc.depth, srcAvailLevels, dst->desc.width,
+      dst->desc.height, dst->desc.depth, dstAvailLevels);
+  if (!mipPlan) return false;
+  const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
+  const std::uint32_t bw = std::max(1u, core::formatBlockWidth(src->desc.format));
+  const std::uint32_t bh = std::max(1u, core::formatBlockHeight(src->desc.format));
+  std::lock_guard dirtyLock(src->dirtyTracker->mutex);
+  if (src->dirtyTracker->allDirty) return true;
+  for (std::uint32_t s = 0; s < slices; ++s) {
+    const resources::TextureDirtyBox* lvl0 =
+        (s < src->dirtyTracker->slices && src->dirtyTracker->levels > 0u)
+            ? &src->dirtyTracker
+                   ->subresources[static_cast<std::size_t>(s) * src->dirtyTracker->levels]
+            : nullptr;
+    for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
+      const std::uint32_t srcLevel = mipPlan->srcBase + l;
+      const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
+      const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
+      const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+      bool any = false;
+      std::uint32_t uL = mipW, uT = mipH, uF = mipD, uR = 0u, uB = 0u, uK = 0u;
+      auto merge = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df, std::uint32_t dr,
+                       std::uint32_t db, std::uint32_t dk) {
+        any = true;
+        uL = std::min(uL, dl);
+        uT = std::min(uT, dt);
+        uF = std::min(uF, df);
+        uR = std::max(uR, dr);
+        uB = std::max(uB, db);
+        uK = std::max(uK, dk);
+      };
+      if (s < src->dirtyTracker->slices && srcLevel < src->dirtyTracker->levels) {
+        const auto& d = src->dirtyTracker->subresources[static_cast<std::size_t>(s) *
+                                                            src->dirtyTracker->levels +
+                                                        srcLevel];
+        if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
+      }
+      if (srcLevel > 0u && lvl0 && lvl0->dirty) {
+        const std::uint32_t sh = std::min(srcLevel, 31u);
+        const std::uint32_t scaleR = (lvl0->right + ((1u << sh) - 1u)) >> sh;
+        const std::uint32_t scaleB = (lvl0->bottom + ((1u << sh) - 1u)) >> sh;
+        const std::uint32_t scaleK = (lvl0->back + ((1u << sh) - 1u)) >> sh;
+        merge(lvl0->left >> sh, lvl0->top >> sh, lvl0->front >> sh, scaleR, scaleB, scaleK);
+      }
+      if (!any) continue;
+      const std::uint32_t al = std::min((uL / bw) * bw, mipW);
+      const std::uint32_t at = std::min((uT / bh) * bh, mipH);
+      const std::uint32_t af = std::min(uF, mipD);
+      const std::uint32_t ar = std::min(((uR + bw - 1u) / bw) * bw, mipW);
+      const std::uint32_t ab = std::min(((uB + bh - 1u) / bh) * bh, mipH);
+      const std::uint32_t ak = std::min(uK, mipD);
+      if (ar > al && ab > at && ak > af) return true;
+    }
+  }
+  return false;
+}
+
 bool MetalDirectBackendOps::resolveQueryIsOcclusion(core::Handle query) const noexcept {
   if (!query) return false;
   const auto adapter =
@@ -688,7 +760,8 @@ std::uint8_t MetalDirectBackendOps::resolveSurfaceCrossFrameDiscardMask(
   // discardability, never from speculative multi-frame clear-first history
   // (R1: a non-discardable depth/color surface cleared in frames 1..N-1 may
   // legitimately be read before clear in frame N+1).
-  return (s->desc.depthStencil && s->desc.discardable) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+  return generated::d3d9CrossFrameDiscardMask(passLoweringMode_ == PassLoweringMode::Tbdr,
+                                              s->desc.depthStencil, s->desc.discardable);
 }
 
 bool MetalDirectBackendOps::resolveSampledTextureIsWritable(core::Handle tex) const {
@@ -962,21 +1035,6 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
     attached.stencil = dsHasStencil;
     attached.depth = dsHasDepth;
     attached.supportedDsMask = (hasDepthAspect ? 2u : 0u) | (hasStencilAspect ? 4u : 0u);
-    const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
-    if (dsHasDepth) {
-      if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
-        crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
-      } else if (depthLoad == MTLLoadActionLoad) {
-        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
-      }
-    }
-    if (dsHasStencil) {
-      if (dsClearStencil || stencilLoad == MTLLoadActionDontCare) {
-        crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
-      } else if (stencilLoad == MTLLoadActionLoad) {
-        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
-      }
-    }
   }
   // Rule H / G: strip unwritten, uncleared color attachments when at least one
   // other attachment (color or depth/stencil) remains.
@@ -1045,28 +1103,14 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
     colorAttach[i].isSrgb = useSrgbView;
     if (hasResolve) colorResolveMask |= bit;
     if (discardColor) colorDiscardMask |= bit;
-    const std::uint64_t rtOwnerId = resolveOwningTextureId(rts[i]);
-    if (colorLoad == MTLLoadActionClear || colorLoad == MTLLoadActionDontCare) {
-      crossFrameLedger_.noteFullClear(rtOwnerId, 1u);
-    } else if (colorLoad == MTLLoadActionLoad) {
-      crossFrameLedger_.noteReadOrLoad(rtOwnerId, 1u);
-    }
   }
   if (hints.valid) {
     for (std::uint8_t k = 0u; k < hints.sampledTexCount && k < hints.sampledTexIds.size(); ++k) {
       const std::uint64_t tid = hints.sampledTexIds[k];
-      std::uint8_t readAspect = 1u;
-      if (const auto* texRec = findCachedTexture(tid)) {
-        if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) readAspect = 2u;
-      } else if (const auto* surfRec = findCachedSurface(tid)) {
-        if (surfRec->desc.depthStencil) readAspect = 2u;
-      }
-      bool feedbackLoop = false;
       for (std::size_t rtIdx = 0u; rtIdx < core::kMaxRenderTargets; ++rtIdx) {
         const bool rtPhysBound = (colorAttach[rtIdx].tex != nil);
         if (rts[rtIdx] && pipeline::generated::isTextureFeedbackLoop(
                               resolveOwningTextureId(rts[rtIdx]), tid, rtPhysBound, true)) {
-          feedbackLoop = true;
           if (colorAttach[rtIdx].storeAction == MTLStoreActionDontCare) {
             colorAttach[rtIdx].storeAction = MTLStoreActionStore;
             colorDiscardMask &= static_cast<std::uint8_t>(~(1u << rtIdx));
@@ -1075,20 +1119,10 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
       }
       if (ds && pipeline::generated::isTextureFeedbackLoop(resolveOwningTextureId(ds), tid,
                                                            (dsMtlTex != nil), true)) {
-        feedbackLoop = true;
         if (depthStore == MTLStoreActionDontCare) {
           depthStore = MTLStoreActionStore;
           depthEagerDiscard = false;
         }
-      }
-      // Record shader reads so CrossFrameTransientLedger never authorizes store
-      // elision over live data. If the same owning texture was cleared/attached
-      // in this pass (feedback loop or sibling subresource), pin unconditionally
-      // because `noteFullClear` already set `touchedThisFrame = true`.
-      if (feedbackLoop) {
-        crossFrameLedger_.noteFeedbackOrHazardRead(tid, readAspect);
-      } else {
-        crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
       }
     }
   }
@@ -1636,7 +1670,6 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     for (auto h : rts) {
       const auto* s = findCachedSurface(h.value);
       if (!s || !s->texture) continue;
-      crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(h), 1u);
       if (s->isMemoryless) {
         if (!promoteMemorylessSurfaceChecked(h)) {
           return false;
@@ -1730,9 +1763,6 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   const bool writeDepth = hasDepth && (clear.flags & 2u);
   const bool writeStencil = hasStencil && (clear.flags & 4u);
   if (!writeDepth && !writeStencil) return true;
-  crossFrameLedger_.noteReadOrLoad(
-      resolveOwningTextureId(ds),
-      static_cast<std::uint8_t>((writeDepth ? 2u : 0u) | (writeStencil ? 4u : 0u)));
   if (s->isMemoryless) {
     if (!promoteMemorylessSurfaceChecked(ds)) {
       return false;
@@ -1987,12 +2017,6 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     physAttach[p].clearColorARGB = clearARGB;
     physAttach[p].clearOpId = clearOpId;
     physAttach[p].isMemoryless = s->isMemoryless;
-
-    if (loadAction == MTLLoadActionClear || loadAction == MTLLoadActionDontCare) {
-      crossFrameLedger_.noteFullClear(physAttach[p].owningId, 1u);
-    } else {
-      crossFrameLedger_.noteReadOrLoad(physAttach[p].owningId, 1u);
-    }
   }
 
   // Optional shared depth-stencil attachment (identical across fused subpasses or only used by one).
@@ -2078,21 +2102,6 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
           static_cast<metal_base::PixelFormat>([dsMtlTex pixelFormat]);
       if (dsHasDepth) depthFormat = dsFmt;
       if (dsHasStencil) stencilFormat = dsFmt;
-      const std::uint64_t dsOwnerId = resolveOwningTextureId(sharedDs);
-      if (dsHasDepth) {
-        if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
-          crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
-        } else {
-          crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
-        }
-      }
-      if (dsHasStencil) {
-        if (dsClearStencil || stencilLoad == MTLLoadActionDontCare) {
-          crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
-        } else {
-          crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
-        }
-      }
     }
   }
 
@@ -2143,13 +2152,6 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     }
     if (!isInternalFused) {
       passReads[passReadCount++] = tid;
-      std::uint8_t readAspect = 1u;
-      if (const auto* texRec = findCachedTexture(tid)) {
-        if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) readAspect = 2u;
-      } else if (const auto* surfRec = findCachedSurface(tid)) {
-        if (surfRec->desc.depthStencil) readAspect = 2u;
-      }
-      crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
     }
   }
   if (hazardDsReadId != 0u) {

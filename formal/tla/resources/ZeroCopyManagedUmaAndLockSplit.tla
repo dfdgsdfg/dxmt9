@@ -1,5 +1,5 @@
 ---- MODULE ZeroCopyManagedUmaAndLockSplit ----
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 \* Formal safety model for DXMT9 Track 1 + Track 2:
 \*  1) Zero-Copy UMA D3DPOOL_MANAGED buffer lock/rotation (`dxmt9_resource_pool.mm`):
@@ -36,80 +36,79 @@ VARIABLES
   backingBusy,
   backingPrefix,
   backingMid,
+  gpuObservedPrefix,
+  gpuObservedMid,
   logicalPrefix,
   logicalMid,
   structureEpoch,
   cacheObservedEpoch,
   cacheBacking,
-  heldLockLevel,
+  lockStack,
   heapLiveMembers,
   heapRetired,
-  stepCount,
-  inFlightOverwriteFault,
-  lockOrderFault,
-  staleBackingObserved
+  stepCount
 
 vars == <<activeBacking, backingBusy, backingPrefix, backingMid,
-          logicalPrefix, logicalMid, structureEpoch, cacheObservedEpoch,
-          cacheBacking, heldLockLevel, heapLiveMembers, heapRetired,
-          stepCount, inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+          gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+          structureEpoch, cacheObservedEpoch, cacheBacking, lockStack,
+          heapLiveMembers, heapRetired, stepCount>>
 
 TypeInvariant ==
   /\ activeBacking \in Backings
   /\ backingBusy \in [Backings -> BOOLEAN]
   /\ backingPrefix \in [Backings -> 0..2]
   /\ backingMid \in [Backings -> 0..2]
+  /\ gpuObservedPrefix \in [Backings -> 0..2]
+  /\ gpuObservedMid \in [Backings -> 0..2]
   /\ logicalPrefix \in 0..2
   /\ logicalMid \in 0..2
   /\ structureEpoch \in 0..MaxSteps
   /\ cacheObservedEpoch \in 0..MaxSteps
   /\ cacheBacking \in Backings
-  /\ heldLockLevel \in 0..3
+  /\ lockStack \in Seq({1, 2, 3})
+  /\ Len(lockStack) <= 3
   /\ heapLiveMembers \in 0..2
   /\ heapRetired \in BOOLEAN
   /\ stepCount \in 0..MaxSteps
-  /\ inFlightOverwriteFault \in BOOLEAN
-  /\ lockOrderFault \in BOOLEAN
-  /\ staleBackingObserved \in BOOLEAN
 
 Init ==
   /\ activeBacking = 1
   /\ backingBusy = [b \in Backings |-> FALSE]
   /\ backingPrefix = [b \in Backings |-> 0]
   /\ backingMid = [b \in Backings |-> 0]
+  /\ gpuObservedPrefix = [b \in Backings |-> 0]
+  /\ gpuObservedMid = [b \in Backings |-> 0]
   /\ logicalPrefix = 0
   /\ logicalMid = 0
   /\ structureEpoch = 0
   /\ cacheObservedEpoch = 0
   /\ cacheBacking = 1
-  /\ heldLockLevel = 0
+  /\ lockStack = <<>>
   /\ heapLiveMembers = 0
   /\ heapRetired = FALSE
   /\ stepCount = 0
-  /\ inFlightOverwriteFault = FALSE
-  /\ lockOrderFault = FALSE
-  /\ staleBackingObserved = FALSE
 
-\* 1) GPU draw submission marks active backing busy; GPU completion frees it.
+\* 1) GPU draw submission marks active backing busy and snapshots its bytes; GPU completion frees it.
 DrawSubmit ==
   /\ stepCount < MaxSteps
   /\ ~backingBusy[activeBacking]
   /\ backingBusy' = [backingBusy EXCEPT ![activeBacking] = TRUE]
+  /\ gpuObservedPrefix' = [gpuObservedPrefix EXCEPT ![activeBacking] = backingPrefix[activeBacking]]
+  /\ gpuObservedMid' = [gpuObservedMid EXCEPT ![activeBacking] = backingMid[activeBacking]]
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingPrefix, backingMid, logicalPrefix,
                  logicalMid, structureEpoch, cacheObservedEpoch, cacheBacking,
-                 heldLockLevel, heapLiveMembers, heapRetired,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+                 lockStack, heapLiveMembers, heapRetired>>
 
 GpuComplete(b) ==
   /\ stepCount < MaxSteps
   /\ backingBusy[b]
   /\ backingBusy' = [backingBusy EXCEPT ![b] = FALSE]
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<activeBacking, backingPrefix, backingMid, logicalPrefix,
-                 logicalMid, structureEpoch, cacheObservedEpoch, cacheBacking,
-                 heldLockLevel, heapLiveMembers, heapRetired,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+  /\ UNCHANGED <<activeBacking, backingPrefix, backingMid, gpuObservedPrefix,
+                 gpuObservedMid, logicalPrefix, logicalMid, structureEpoch,
+                 cacheObservedEpoch, cacheBacking, lockStack, heapLiveMembers,
+                 heapRetired>>
 
 \* 2) Zero-Copy UMA D3DPOOL_MANAGED writable lock (full or partial).
 ManagedWrite(isPartial, newVal) ==
@@ -123,19 +122,20 @@ ManagedWrite(isPartial, newVal) ==
        /\ logicalPrefix' = IF isPartial THEN logicalPrefix ELSE newVal
        /\ logicalMid' = newVal
        /\ stepCount' = stepCount + 1
-       /\ UNCHANGED <<activeBacking, backingBusy, structureEpoch,
-                      cacheObservedEpoch, cacheBacking, heldLockLevel,
-                      heapLiveMembers, heapRetired, inFlightOverwriteFault,
-                      lockOrderFault, staleBackingObserved>>
+       /\ UNCHANGED <<activeBacking, backingBusy, gpuObservedPrefix,
+                      gpuObservedMid, structureEpoch, cacheObservedEpoch,
+                      cacheBacking, lockStack, heapLiveMembers, heapRetired>>
      ELSE IF FaultWriteManagedInFlight THEN
-       \* Fault: overwrites an in-flight backing without rotating.
-       /\ inFlightOverwriteFault' = TRUE
+       \* Fault: overwrites the in-flight active backing in-place without rotating.
+       /\ backingPrefix' = IF isPartial THEN backingPrefix
+                           ELSE [backingPrefix EXCEPT ![activeBacking] = newVal]
+       /\ backingMid' = [backingMid EXCEPT ![activeBacking] = newVal]
+       /\ logicalPrefix' = IF isPartial THEN logicalPrefix ELSE newVal
+       /\ logicalMid' = newVal
        /\ stepCount' = stepCount + 1
-       /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                      logicalPrefix, logicalMid, structureEpoch,
-                      cacheObservedEpoch, cacheBacking, heldLockLevel,
-                      heapLiveMembers, heapRetired, lockOrderFault,
-                      staleBackingObserved>>
+       /\ UNCHANGED <<activeBacking, backingBusy, gpuObservedPrefix,
+                      gpuObservedMid, structureEpoch, cacheObservedEpoch,
+                      cacheBacking, lockStack, heapLiveMembers, heapRetired>>
      ELSE
        \* Busy active backing: rotate to an idle backing and preserve untouched prefix.
        LET nextB == OtherBacking(activeBacking) IN
@@ -150,9 +150,9 @@ ManagedWrite(isPartial, newVal) ==
        /\ structureEpoch' = IF FaultRotateWithoutEpoch THEN structureEpoch
                             ELSE structureEpoch + 1
        /\ stepCount' = stepCount + 1
-       /\ UNCHANGED <<backingBusy, cacheObservedEpoch, cacheBacking,
-                      heldLockLevel, heapLiveMembers, heapRetired,
-                      inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+       /\ UNCHANGED <<backingBusy, gpuObservedPrefix, gpuObservedMid,
+                      cacheObservedEpoch, cacheBacking, lockStack,
+                      heapLiveMembers, heapRetired>>
 
 \* 3) In-place NOOVERWRITE update: no backing rotation, no structureEpoch bump.
 NoOverwriteWrite(newVal) ==
@@ -162,54 +162,47 @@ NoOverwriteWrite(newVal) ==
   /\ backingMid' = [backingMid EXCEPT ![activeBacking] = newVal]
   /\ logicalMid' = newVal
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, logicalPrefix,
-                 structureEpoch, cacheObservedEpoch, cacheBacking,
-                 heldLockLevel, heapLiveMembers, heapRetired,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+  /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, gpuObservedPrefix,
+                 gpuObservedMid, logicalPrefix, structureEpoch,
+                 cacheObservedEpoch, cacheBacking, lockStack, heapLiveMembers,
+                 heapRetired>>
 
-\* 4) Encode-thread HandleEncodeCache lookup.
+\* 4) Encode-thread HandleEncodeCache lookup (observes cacheBacking vs activeBacking).
 EncodeCacheLookup ==
   /\ stepCount < MaxSteps
   /\ IF cacheObservedEpoch = structureEpoch THEN
-       /\ staleBackingObserved' = (staleBackingObserved \/ (cacheBacking # activeBacking))
-       /\ UNCHANGED <<cacheObservedEpoch, cacheBacking>>
+       UNCHANGED <<cacheObservedEpoch, cacheBacking>>
      ELSE
        /\ cacheObservedEpoch' = structureEpoch
        /\ cacheBacking' = activeBacking
-       /\ UNCHANGED staleBackingObserved
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                 logicalPrefix, logicalMid, structureEpoch, heldLockLevel,
-                 heapLiveMembers, heapRetired, inFlightOverwriteFault,
-                 lockOrderFault>>
+                 gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+                 structureEpoch, lockStack, heapLiveMembers, heapRetired>>
 
 \* 5) Lock hierarchy: HandleArena (1) < HeapManager (2) < ResidencyStatic (3).
 AcquireLock(lvl) ==
   /\ stepCount < MaxSteps
   /\ lvl \in {1, 2, 3}
-  /\ IF lvl > heldLockLevel THEN
-       /\ heldLockLevel' = lvl
-       /\ UNCHANGED lockOrderFault
-     ELSE IF FaultHeapLockInversion /\ heldLockLevel = 2 /\ lvl = 1 THEN
-       /\ lockOrderFault' = TRUE
-       /\ UNCHANGED heldLockLevel
-     ELSE
-       FALSE
+  /\ Len(lockStack) < 3
+  /\ \/ (IF Len(lockStack) = 0 THEN TRUE ELSE lvl > lockStack[Len(lockStack)])
+     \/ (FaultHeapLockInversion /\ lockStack = <<2>> /\ lvl = 1)
+  /\ lockStack' = Append(lockStack, lvl)
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                 logicalPrefix, logicalMid, structureEpoch, cacheObservedEpoch,
-                 cacheBacking, heapLiveMembers, heapRetired,
-                 inFlightOverwriteFault, staleBackingObserved>>
+                 gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+                 structureEpoch, cacheObservedEpoch, cacheBacking,
+                 heapLiveMembers, heapRetired>>
 
 ReleaseAllLocks ==
   /\ stepCount < MaxSteps
-  /\ heldLockLevel > 0
-  /\ heldLockLevel' = 0
+  /\ Len(lockStack) > 0
+  /\ lockStack' = <<>>
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                 logicalPrefix, logicalMid, structureEpoch, cacheObservedEpoch,
-                 cacheBacking, heapLiveMembers, heapRetired,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+                 gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+                 structureEpoch, cacheObservedEpoch, cacheBacking,
+                 heapLiveMembers, heapRetired>>
 
 \* 6) HeapManager atomic liveMembers retention + retireFreedHeaps.
 HeapAllocMember ==
@@ -219,9 +212,9 @@ HeapAllocMember ==
   /\ heapLiveMembers' = heapLiveMembers + 1
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                 logicalPrefix, logicalMid, structureEpoch, cacheObservedEpoch,
-                 cacheBacking, heldLockLevel, heapRetired,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+                 gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+                 structureEpoch, cacheObservedEpoch, cacheBacking, lockStack,
+                 heapRetired>>
 
 HeapReleaseMember ==
   /\ stepCount < MaxSteps
@@ -229,9 +222,9 @@ HeapReleaseMember ==
   /\ heapLiveMembers' = heapLiveMembers - 1
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                 logicalPrefix, logicalMid, structureEpoch, cacheObservedEpoch,
-                 cacheBacking, heldLockLevel, heapRetired,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+                 gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+                 structureEpoch, cacheObservedEpoch, cacheBacking, lockStack,
+                 heapRetired>>
 
 HeapRetire ==
   /\ stepCount < MaxSteps
@@ -240,9 +233,9 @@ HeapRetire ==
   /\ heapRetired' = TRUE
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<activeBacking, backingBusy, backingPrefix, backingMid,
-                 logicalPrefix, logicalMid, structureEpoch, cacheObservedEpoch,
-                 cacheBacking, heldLockLevel, heapLiveMembers,
-                 inFlightOverwriteFault, lockOrderFault, staleBackingObserved>>
+                 gpuObservedPrefix, gpuObservedMid, logicalPrefix, logicalMid,
+                 structureEpoch, cacheObservedEpoch, cacheBacking, lockStack,
+                 heapLiveMembers>>
 
 DoneStutter ==
   /\ stepCount = MaxSteps
@@ -263,12 +256,17 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-NoInFlightManagedOverwrite == ~inFlightOverwriteFault
+NoInFlightManagedOverwrite ==
+  \A b \in Backings :
+    backingBusy[b] =>
+      (backingPrefix[b] = gpuObservedPrefix[b] /\ backingMid[b] = gpuObservedMid[b])
 PartialLockPreservesUntouched ==
   /\ backingPrefix[activeBacking] = logicalPrefix
   /\ backingMid[activeBacking] = logicalMid
-NoLockOrderInversion == ~lockOrderFault
-ObservedBackingMatchesActive == ~staleBackingObserved
+NoLockOrderInversion ==
+  \A i, j \in 1..Len(lockStack) : i < j => lockStack[i] < lockStack[j]
+ObservedBackingMatchesActive ==
+  (cacheObservedEpoch = structureEpoch) => (cacheBacking = activeBacking)
 NoPrematureHeapRetire == heapRetired => (heapLiveMembers = 0)
 
 ====

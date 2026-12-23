@@ -1621,106 +1621,110 @@ theorem validateCrossBundle_sound (b : CrossBundle)
     (∀ lt, b.loweringTrace = some lt → ∃ oid, b.drawOpId = some oid) := by
   have hOk := (validateCrossBundle_ok_iff b).mp h
   unfold validateCrossBundleWithReason at hOk
-  cases hp : primaryIrOf b with
-  | none => simp [hp] at hOk
-  | some irP =>
-    simp only [hp] at hOk
-    cases hSub : checkSubValidators b with
-    | error e => simp [hSub] at hOk
-    | ok _ =>
-      simp only [hSub] at hOk
-      have hSubs := checkSubValidators_sound b hSub
-      unfold validateCrossChecks at hOk
-      dsimp only at hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hDtOtNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hOtAbtNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hAbtAirNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hAbtMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hAirMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hSerPrimaryNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hSerMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hTbdrNeg, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
-      have ⟨hLowOidNeg, _⟩ := not_eq_true_of_if_error hOk
-      have hTbdr : checkTbdrTileBindings b.tbdrCtx b.usageClaim.fusedTilePairs = true := by
-        cases ht : checkTbdrTileBindings b.tbdrCtx b.usageClaim.fusedTilePairs with
-        | true => rfl
-        | false => rw [ht] at hTbdrNeg; cases hTbdrNeg
-      have hSerAir : ∀ sIr at', b.serialIr = some sIr → b.airTrace = some at' →
-          irFusedReplacementValid sIr at'.preIr b.usageClaim.fusedTilePairs = true := by
-        intro sIr at' hS hA
-        have hEqP : irP = at'.preIr := by
-          unfold primaryIrOf at hp
-          rw [hA] at hp
-          exact (Option.some.inj hp).symm
-        rw [hS, hEqP] at hSerPrimaryNeg
-        dsimp only at hSerPrimaryNeg
-        cases hf : irFusedReplacementValid sIr at'.preIr b.usageClaim.fusedTilePairs with
-        | true => rfl
-        | false => rw [hf] at hSerPrimaryNeg; cases hSerPrimaryNeg
-      have hSerMsl : ∀ sIr mt, b.serialIr = some sIr → b.mslTrace = some mt →
-          irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs = true := by
-        intro sIr mt hS hM
-        rw [hS, hM] at hSerMslNeg
-        dsimp only at hSerMslNeg
-        cases hf : irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs with
-        | true => rfl
-        | false => rw [hf] at hSerMslNeg; cases hSerMslNeg
-      have hDtOt : ∀ dt ot, b.d3dbcTrace = some dt → b.optTrace = some ot → dt.ir = ot.preIr := by
-        intro dt ot hD hO
-        rw [hD, hO] at hDtOtNeg
-        dsimp only at hDtOtNeg
-        cases he : eqB dt.ir ot.preIr with
-        | true => exact eqB_true he
-        | false => rw [he] at hDtOtNeg; cases hDtOtNeg
-      have hOtAbt : ∀ ot abt, b.optTrace = some ot → b.abiTrace = some abt → ot.postIr = abt.preIr := by
-        intro ot abt hO hA
-        rw [hO, hA] at hOtAbtNeg
-        dsimp only at hOtAbtNeg
-        cases he : eqB ot.postIr abt.preIr with
-        | true => exact eqB_true he
-        | false => rw [he] at hOtAbtNeg; cases hOtAbtNeg
-      have hAbtAir : ∀ abt at', b.abiTrace = some abt → b.airTrace = some at' → abt.postIr = at'.preIr := by
-        intro abt at' hA hR
-        rw [hA, hR] at hAbtAirNeg
-        dsimp only at hAbtAirNeg
-        cases he : eqB abt.postIr at'.preIr with
-        | true => exact eqB_true he
-        | false => rw [he] at hAbtAirNeg; cases hAbtAirNeg
-      have hAbtMsl : ∀ abt mt, b.abiTrace = some abt → b.mslTrace = some mt → abt.postIr = mt.ir := by
-        intro abt mt hA hM
-        rw [hA, hM] at hAbtMslNeg
-        dsimp only at hAbtMslNeg
-        cases he : eqB abt.postIr mt.ir with
-        | true => exact eqB_true he
-        | false => rw [he] at hAbtMslNeg; cases hAbtMslNeg
-      have hAirMsl : ∀ at' mt, b.airTrace = some at' → b.mslTrace = some mt → at'.preIr = mt.ir := by
-        intro at' mt hR hM
-        rw [hR, hM] at hAirMslNeg
-        dsimp only at hAirMslNeg
-        cases he : eqB at'.preIr mt.ir with
-        | true => exact eqB_true he
-        | false => rw [he] at hAirMslNeg; cases hAirMslNeg
-      have hLowOid : ∀ lt, b.loweringTrace = some lt → ∃ oid, b.drawOpId = some oid := by
-        intro lt hL
-        rw [hL] at hLowOidNeg
-        cases ho : b.drawOpId with
-        | none => rw [ho] at hLowOidNeg; cases hLowOidNeg
-        | some oid => exact ⟨oid, rfl⟩
-      exact ⟨hSubs.1, hSubs.2.1, hSubs.2.2.1, hSubs.2.2.2.1, hSubs.2.2.2.2.1,
-             hSubs.2.2.2.2.2.1, hSubs.2.2.2.2.2.2.1, hSubs.2.2.2.2.2.2.2,
-             hTbdr, hSerAir, hSerMsl, hDtOt, hOtAbt, hAbtAir, hAbtMsl, hAirMsl, hLowOid⟩
+  cases hReq : checkRequiredSections b with
+  | error e => simp [hReq] at hOk
+  | ok _ =>
+    simp only [hReq] at hOk
+    cases hp : primaryIrOf b with
+    | none => simp [hp] at hOk
+    | some irP =>
+      simp only [hp] at hOk
+      cases hSub : checkSubValidators b with
+      | error e => simp [hSub] at hOk
+      | ok _ =>
+        simp only [hSub] at hOk
+        have hSubs := checkSubValidators_sound b hSub
+        unfold validateCrossChecks at hOk
+        dsimp only at hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hDtOtNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hOtAbtNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hAbtAirNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hAbtMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hAirMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hSerPrimaryNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hSerMslNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hTbdrNeg, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨_, hOk⟩ := not_eq_true_of_if_error hOk
+        have ⟨hLowOidNeg, _⟩ := not_eq_true_of_if_error hOk
+        have hTbdr : checkTbdrTileBindings b.tbdrCtx b.usageClaim.fusedTilePairs = true := by
+          cases ht : checkTbdrTileBindings b.tbdrCtx b.usageClaim.fusedTilePairs with
+          | true => rfl
+          | false => rw [ht] at hTbdrNeg; cases hTbdrNeg
+        have hSerAir : ∀ sIr at', b.serialIr = some sIr → b.airTrace = some at' →
+            irFusedReplacementValid sIr at'.preIr b.usageClaim.fusedTilePairs = true := by
+          intro sIr at' hS hA
+          have hEqP : irP = at'.preIr := by
+            unfold primaryIrOf at hp
+            rw [hA] at hp
+            exact (Option.some.inj hp).symm
+          rw [hS, hEqP] at hSerPrimaryNeg
+          dsimp only at hSerPrimaryNeg
+          cases hf : irFusedReplacementValid sIr at'.preIr b.usageClaim.fusedTilePairs with
+          | true => rfl
+          | false => rw [hf] at hSerPrimaryNeg; cases hSerPrimaryNeg
+        have hSerMsl : ∀ sIr mt, b.serialIr = some sIr → b.mslTrace = some mt →
+            irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs = true := by
+          intro sIr mt hS hM
+          rw [hS, hM] at hSerMslNeg
+          dsimp only at hSerMslNeg
+          cases hf : irFusedReplacementValid sIr mt.ir b.usageClaim.fusedTilePairs with
+          | true => rfl
+          | false => rw [hf] at hSerMslNeg; cases hSerMslNeg
+        have hDtOt : ∀ dt ot, b.d3dbcTrace = some dt → b.optTrace = some ot → dt.ir = ot.preIr := by
+          intro dt ot hD hO
+          rw [hD, hO] at hDtOtNeg
+          dsimp only at hDtOtNeg
+          cases he : eqB dt.ir ot.preIr with
+          | true => exact eqB_true he
+          | false => rw [he] at hDtOtNeg; cases hDtOtNeg
+        have hOtAbt : ∀ ot abt, b.optTrace = some ot → b.abiTrace = some abt → ot.postIr = abt.preIr := by
+          intro ot abt hO hA
+          rw [hO, hA] at hOtAbtNeg
+          dsimp only at hOtAbtNeg
+          cases he : eqB ot.postIr abt.preIr with
+          | true => exact eqB_true he
+          | false => rw [he] at hOtAbtNeg; cases hOtAbtNeg
+        have hAbtAir : ∀ abt at', b.abiTrace = some abt → b.airTrace = some at' → abt.postIr = at'.preIr := by
+          intro abt at' hA hR
+          rw [hA, hR] at hAbtAirNeg
+          dsimp only at hAbtAirNeg
+          cases he : eqB abt.postIr at'.preIr with
+          | true => exact eqB_true he
+          | false => rw [he] at hAbtAirNeg; cases hAbtAirNeg
+        have hAbtMsl : ∀ abt mt, b.abiTrace = some abt → b.mslTrace = some mt → abt.postIr = mt.ir := by
+          intro abt mt hA hM
+          rw [hA, hM] at hAbtMslNeg
+          dsimp only at hAbtMslNeg
+          cases he : eqB abt.postIr mt.ir with
+          | true => exact eqB_true he
+          | false => rw [he] at hAbtMslNeg; cases hAbtMslNeg
+        have hAirMsl : ∀ at' mt, b.airTrace = some at' → b.mslTrace = some mt → at'.preIr = mt.ir := by
+          intro at' mt hR hM
+          rw [hR, hM] at hAirMslNeg
+          dsimp only at hAirMslNeg
+          cases he : eqB at'.preIr mt.ir with
+          | true => exact eqB_true he
+          | false => rw [he] at hAirMslNeg; cases hAirMslNeg
+        have hLowOid : ∀ lt, b.loweringTrace = some lt → ∃ oid, b.drawOpId = some oid := by
+          intro lt hL
+          rw [hL] at hLowOidNeg
+          cases ho : b.drawOpId with
+          | none => rw [ho] at hLowOidNeg; cases hLowOidNeg
+          | some oid => exact ⟨oid, rfl⟩
+        exact ⟨hSubs.1, hSubs.2.1, hSubs.2.2.1, hSubs.2.2.2.1, hSubs.2.2.2.2.1,
+               hSubs.2.2.2.2.2.1, hSubs.2.2.2.2.2.2.1, hSubs.2.2.2.2.2.2.2,
+               hTbdr, hSerAir, hSerMsl, hDtOt, hOtAbt, hAbtAir, hAbtMsl, hAirMsl, hLowOid⟩
 
 theorem shader_air_tbdr_fused_sound {α : Type}
     (O : ExtOracle) (hL : LawfulOracle O) (alg : GpuAlgebra α)

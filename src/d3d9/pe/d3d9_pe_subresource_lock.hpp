@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -120,15 +122,6 @@ struct GdiSurfaceDibLayout {
       layout.bitCount = 16u;
       layout.compression = kBiRgb;
       layout.bytesPerPixel = 2u;
-      break;
-    case 32u:  // D3DFMT_A8B8G8R8
-    case 33u:  // D3DFMT_X8B8G8R8
-      layout.bitCount = 32u;
-      layout.compression = kBiBitfields;
-      layout.masks[0] = 0x000000FFu;
-      layout.masks[1] = 0x0000FF00u;
-      layout.masks[2] = 0x00FF0000u;
-      layout.bytesPerPixel = 4u;
       break;
     default:
       return std::nullopt;

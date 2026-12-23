@@ -36,6 +36,9 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.UploadRing.trackerRefines_init
 #print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_note
 #print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_note
+#print axioms Dxmt9Rings.UploadRing.noteDeferred_le_noted_noop
+#print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_note_or_renote
+#print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_note_or_renote
 #print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_nonDeferred
 #print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_nonDeferred
 #print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_deferred

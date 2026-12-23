@@ -689,6 +689,25 @@ bool Pool::uploadBufferData(metal_base::MtlDeviceRef device, u64 handleValue,
   return found && accepted;
 }
 
+bool Pool::readActiveBufferContents(u64 handleValue, std::span<std::uint8_t> dst) const noexcept {
+  bool copied = false;
+  bufferArena_.inspect(handleValue, [&](const BufferRecord& record) {
+    const std::size_t copySize = std::min(dst.size(), static_cast<std::size_t>(record.desc.size));
+    if (copySize == 0u) {
+      copied = true;
+      return;
+    }
+    if (record.contents != nullptr) {
+      std::memcpy(dst.data(), record.contents, copySize);
+      copied = true;
+    } else if (record.shadow.size() >= copySize) {
+      std::memcpy(dst.data(), record.shadow.data(), copySize);
+      copied = true;
+    }
+  });
+  return copied;
+}
+
 bool Pool::bufferHasVersionedBacking(u64 handleValue) const noexcept {
   bool versioned = false;
   bufferArena_.inspect(handleValue, [&versioned](const BufferRecord& record) {

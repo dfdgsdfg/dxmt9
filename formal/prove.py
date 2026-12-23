@@ -9,6 +9,9 @@ are absent; fails with exit 1 when `--strict` is specified.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -25,6 +28,11 @@ MANIFEST_PATH = REPO_ROOT / "formal/MANIFEST.toml"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 FORBIDDEN_SORRY_RE = re.compile(r"(^|[^A-Za-z0-9_])(sorry|admit)([^A-Za-z0-9_]|$)")
 FORBIDDEN_AXIOM_RE = re.compile(r"^[ \t]*axiom[ \t]+")
+PINNED_TLA2TOOLS_VERSION = "v1.7.4"
+PINNED_TLA2TOOLS_URL = (
+    f"https://github.com/tlaplus/tlaplus/releases/download/{PINNED_TLA2TOOLS_VERSION}/tla2tools.jar"
+)
+PINNED_TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 
 def _load_toml(path: Path) -> dict:
@@ -205,8 +213,15 @@ def _resolve_tlc(temp_dir: Path, *, strict: bool) -> list[str] | int:
         )
         return 1
     jar_path = temp_dir / "tla2tools.jar"
-    url = "https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar"
-    urllib.request.urlretrieve(url, jar_path)
+    urllib.request.urlretrieve(PINNED_TLA2TOOLS_URL, jar_path)
+    digest = hashlib.sha256(jar_path.read_bytes()).hexdigest()
+    if digest != PINNED_TLA2TOOLS_SHA256:
+        print(
+            f"formal/prove(tla): SHA-256 mismatch for tla2tools.jar {PINNED_TLA2TOOLS_VERSION}: "
+            f"expected {PINNED_TLA2TOOLS_SHA256}, got {digest}",
+            file=sys.stderr,
+        )
+        return 1
     return [java, "-cp", str(jar_path), "tlc2.TLC"]
 
 
@@ -440,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--inventory-only",
         action="store_true",
-        help="Validate TLA+ generated tables and 402-config inventory without invoking TLC",
+        help="Validate TLA+ generated tables and manifest inventory without invoking TLC",
     )
     parser.add_argument(
         "--strict",
@@ -448,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Fail instead of returning exit 77 when required toolchains are missing",
     )
     args = parser.parse_args(argv)
+    strict = args.strict or os.environ.get("DXMT9_PROVE_STRICT", "") == "1"
 
     manifest = _load_toml(MANIFEST_PATH)
     do_lean = args.lean is not None
@@ -458,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         args.lean = "all"
 
     if do_lean:
-        rc = run_lean(manifest, [args.lean], strict=args.strict)
+        rc = run_lean(manifest, [args.lean], strict=strict)
         if rc != 0:
             return rc
     if do_tla:
@@ -467,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
             domain=args.domain,
             model_filter=args.model,
             inventory_only=args.inventory_only,
-            strict=args.strict,
+            strict=strict,
         )
         if rc != 0:
             return rc

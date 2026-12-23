@@ -5,7 +5,9 @@ EXTENDS Naturals, TLC
 \* intra-encoder RAW/WAW/WAR subresource barrier FSM
 \* (`src/dxmt9/metal/dxmt9_direct_metal_ops.mm`: ensureActiveComputeEncoder).
 \*
-\* Guarantees:
+\* Models hardware ground-truth subresource dirty/read sets separately from
+\* the encoder's tracked shadow sets so all invariants are state-derived
+\* (no fault-only flags):
 \*  1) Zero submask fails closed to all-subresources overlap check.
 \*  2) Overlapping RAW/WAW emits device-visibility barrier and clears both
 \*     active read and written sets.
@@ -21,79 +23,96 @@ ASSUME SkipRawWawBarrier \in BOOLEAN
 ASSUME WarDropsWrittenSet \in BOOLEAN
 ASSUME ZeroSubmaskNotAll \in BOOLEAN
 
-VARIABLES
-  writtenPending,   \* BOOLEAN: subresource written inside open compute encoder
-  readPending,      \* BOOLEAN: subresource read inside open compute encoder
-  rawWawFault,      \* BOOLEAN
-  warDropFault,     \* BOOLEAN
-  zeroMaskFault     \* BOOLEAN
+Subs == {0, 1}
 
-vars == << writtenPending, readPending, rawWawFault, warDropFault, zeroMaskFault >>
+VARIABLES
+  hwDirtyExplicit,  \* SUBSET Subs: written via explicit subresource mask
+  hwDirtyZeroMask,  \* SUBSET Subs: written via zero (all-subresources) mask
+  hwRead,           \* SUBSET Subs: read inside open compute encoder
+  trackedWritten,   \* SUBSET Subs: encoder shadow written set
+  trackedRead,      \* SUBSET Subs: encoder shadow read set
+  unbarrieredRawWaw \* BOOLEAN: set unconditionally if write->access lacked devVis
+
+vars == << hwDirtyExplicit, hwDirtyZeroMask, hwRead,
+           trackedWritten, trackedRead, unbarrieredRawWaw >>
 
 Init ==
-  /\ writtenPending = FALSE
-  /\ readPending = FALSE
-  /\ rawWawFault = FALSE
-  /\ warDropFault = FALSE
-  /\ zeroMaskFault = FALSE
+  /\ hwDirtyExplicit = {}
+  /\ hwDirtyZeroMask = {}
+  /\ hwRead = {}
+  /\ trackedWritten = {}
+  /\ trackedRead = {}
+  /\ unbarrieredRawWaw = FALSE
+
+ApplyWrite(trueMask, effMask, isZeroMask) ==
+  LET emitDevVis == ((trackedWritten \cap effMask) # {}) /\ ~SkipRawWawBarrier
+      emitWar == ~emitDevVis /\ ((trackedRead \cap effMask) # {})
+      hwDirtyAll == hwDirtyExplicit \cup hwDirtyZeroMask
+      missedRawWaw == ((hwDirtyAll \cap trueMask) # {}) /\ ~emitDevVis
+  IN
+  /\ unbarrieredRawWaw' = (unbarrieredRawWaw \/ missedRawWaw)
+  /\ trackedWritten' = IF emitDevVis THEN effMask
+                       ELSE IF emitWar /\ WarDropsWrittenSet THEN effMask
+                       ELSE trackedWritten \cup effMask
+  /\ trackedRead' = IF emitDevVis \/ emitWar THEN {} ELSE trackedRead
+  /\ hwDirtyExplicit' = IF emitDevVis
+                        THEN (IF isZeroMask THEN {} ELSE trueMask)
+                        ELSE IF isZeroMask THEN hwDirtyExplicit
+                        ELSE hwDirtyExplicit \cup trueMask
+  /\ hwDirtyZeroMask' = IF emitDevVis
+                        THEN (IF isZeroMask THEN trueMask ELSE {})
+                        ELSE IF isZeroMask THEN hwDirtyZeroMask \cup trueMask
+                        ELSE hwDirtyZeroMask
+  /\ hwRead' = IF emitDevVis \/ emitWar THEN {} ELSE hwRead
 
 WriteZeroSubmask ==
-  /\ ~writtenPending
-  /\ IF ZeroSubmaskNotAll
-     THEN /\ zeroMaskFault' = TRUE
-          /\ writtenPending' = FALSE
-     ELSE /\ zeroMaskFault' = zeroMaskFault
-          /\ writtenPending' = TRUE
-  /\ UNCHANGED << readPending, rawWawFault, warDropFault >>
+  /\ hwDirtyZeroMask = {}
+  /\ ApplyWrite(Subs, IF ZeroSubmaskNotAll THEN {} ELSE Subs, TRUE)
 
-ReadSameTex ==
-  /\ ~readPending
-  /\ IF writtenPending /\ SkipRawWawBarrier
-     THEN /\ rawWawFault' = TRUE
-          /\ readPending' = TRUE
-          /\ writtenPending' = writtenPending
-     ELSE IF writtenPending
-     THEN /\ rawWawFault' = rawWawFault
-          /\ readPending' = TRUE
-          /\ writtenPending' = FALSE
-     ELSE /\ rawWawFault' = rawWawFault
-          /\ readPending' = TRUE
-          /\ writtenPending' = writtenPending
-  /\ UNCHANGED << warDropFault, zeroMaskFault >>
+WriteSub(s) ==
+  /\ s \in Subs
+  /\ ApplyWrite({s}, {s}, FALSE)
 
-WriteAfterRead ==
-  /\ readPending
-  /\ IF WarDropsWrittenSet /\ writtenPending
-     THEN /\ warDropFault' = TRUE
-          /\ writtenPending' = FALSE
-     ELSE /\ warDropFault' = warDropFault
-          /\ writtenPending' = TRUE
-  /\ readPending' = FALSE
-  /\ UNCHANGED << rawWawFault, zeroMaskFault >>
+ReadSub(s) ==
+  /\ s \in Subs
+  /\ LET emitDevVis == ((trackedWritten \cap {s}) # {}) /\ ~SkipRawWawBarrier
+         hwDirtyAll == hwDirtyExplicit \cup hwDirtyZeroMask
+         missedRaw == ((hwDirtyAll \cap {s}) # {}) /\ ~emitDevVis
+     IN
+     /\ unbarrieredRawWaw' = (unbarrieredRawWaw \/ missedRaw)
+     /\ trackedWritten' = IF emitDevVis THEN {} ELSE trackedWritten
+     /\ trackedRead' = IF emitDevVis THEN {s} ELSE trackedRead \cup {s}
+     /\ hwDirtyExplicit' = IF emitDevVis THEN {} ELSE hwDirtyExplicit
+     /\ hwDirtyZeroMask' = IF emitDevVis THEN {} ELSE hwDirtyZeroMask
+     /\ hwRead' = IF emitDevVis THEN {s} ELSE hwRead \cup {s}
 
 CloseEncoder ==
-  /\ (writtenPending \/ readPending)
-  /\ writtenPending' = FALSE
-  /\ readPending' = FALSE
-  /\ UNCHANGED << rawWawFault, warDropFault, zeroMaskFault >>
+  /\ (hwDirtyExplicit # {} \/ hwDirtyZeroMask # {} \/ hwRead # {})
+  /\ hwDirtyExplicit' = {}
+  /\ hwDirtyZeroMask' = {}
+  /\ hwRead' = {}
+  /\ trackedWritten' = {}
+  /\ trackedRead' = {}
+  /\ UNCHANGED unbarrieredRawWaw
 
 Next ==
   \/ WriteZeroSubmask
-  \/ ReadSameTex
-  \/ WriteAfterRead
+  \/ \E s \in Subs : WriteSub(s)
+  \/ \E s \in Subs : ReadSub(s)
   \/ CloseEncoder
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ writtenPending \in BOOLEAN
-  /\ readPending \in BOOLEAN
-  /\ rawWawFault \in BOOLEAN
-  /\ warDropFault \in BOOLEAN
-  /\ zeroMaskFault \in BOOLEAN
+  /\ hwDirtyExplicit \subseteq Subs
+  /\ hwDirtyZeroMask \subseteq Subs
+  /\ hwRead \subseteq Subs
+  /\ trackedWritten \subseteq Subs
+  /\ trackedRead \subseteq Subs
+  /\ unbarrieredRawWaw \in BOOLEAN
 
-NoIntraRawWawHazard == ~rawWawFault
-WarPreservesWrittenSet == ~warDropFault
-ZeroSubmaskCoversAll == ~zeroMaskFault
+NoIntraRawWawHazard == ~unbarrieredRawWaw
+WarPreservesWrittenSet == hwDirtyExplicit \subseteq trackedWritten
+ZeroSubmaskCoversAll == hwDirtyZeroMask \subseteq trackedWritten
 
 ====

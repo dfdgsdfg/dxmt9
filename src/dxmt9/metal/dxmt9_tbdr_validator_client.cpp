@@ -344,6 +344,7 @@ std::string serializeDagTraceV1(const ChunkPassDag& dag) {
   for (const auto& ev : dag.events()) {
     writeEventLine(os, ev);
   }
+  os << "DAG_END " << tc << ' ' << dag.events().size() << '\n';
   return os.str();
 }
 

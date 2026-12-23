@@ -43,6 +43,67 @@ bool suppressesTexturePixelFormatViews(const TextureDesc& desc,
           generated::lookupSuppressibleX8RtFormat(desc.format));
 }
 
+bool pixelFormatSupportsColorRenderTarget(PixelFormat format) noexcept {
+  switch (format) {
+    case PixelFormat::R8Unorm:
+    case PixelFormat::R8Unorm_sRGB:
+    case PixelFormat::R8Snorm:
+    case PixelFormat::R8Uint:
+    case PixelFormat::R8Sint:
+    case PixelFormat::R16Unorm:
+    case PixelFormat::R16Snorm:
+    case PixelFormat::R16Uint:
+    case PixelFormat::R16Sint:
+    case PixelFormat::R16Float:
+    case PixelFormat::RG8Unorm:
+    case PixelFormat::RG8Unorm_sRGB:
+    case PixelFormat::RG8Snorm:
+    case PixelFormat::RG8Uint:
+    case PixelFormat::RG8Sint:
+    case PixelFormat::B5G6R5Unorm:
+    case PixelFormat::A1BGR5Unorm:
+    case PixelFormat::ABGR4Unorm:
+    case PixelFormat::BGR5A1Unorm:
+    case PixelFormat::R32Uint:
+    case PixelFormat::R32Sint:
+    case PixelFormat::R32Float:
+    case PixelFormat::RG16Unorm:
+    case PixelFormat::RG16Snorm:
+    case PixelFormat::RG16Uint:
+    case PixelFormat::RG16Sint:
+    case PixelFormat::RG16Float:
+    case PixelFormat::RGBA8Unorm:
+    case PixelFormat::RGBA8Unorm_sRGB:
+    case PixelFormat::RGBA8Snorm:
+    case PixelFormat::RGBA8Uint:
+    case PixelFormat::RGBA8Sint:
+    case PixelFormat::BGRA8Unorm:
+    case PixelFormat::BGRA8Unorm_sRGB:
+    case PixelFormat::RGB10A2Unorm:
+    case PixelFormat::RGB10A2Uint:
+    case PixelFormat::RG11B10Float:
+    case PixelFormat::BGR10A2Unorm:
+    case PixelFormat::BGR10_XR:
+    case PixelFormat::BGR10_XR_sRGB:
+    case PixelFormat::RG32Uint:
+    case PixelFormat::RG32Sint:
+    case PixelFormat::RG32Float:
+    case PixelFormat::RGBA16Unorm:
+    case PixelFormat::RGBA16Snorm:
+    case PixelFormat::RGBA16Uint:
+    case PixelFormat::RGBA16Sint:
+    case PixelFormat::RGBA16Float:
+    case PixelFormat::BGRA10_XR:
+    case PixelFormat::BGRA10_XR_sRGB:
+    case PixelFormat::RGBA32Uint:
+    case PixelFormat::RGBA32Sint:
+    case PixelFormat::RGBA32Float:
+      return true;
+    default:
+      return false;
+  }
+}
+
 TextureUsage textureUsageWithPixelFormatView(TextureUsage usage, bool needsPixelFormatView) {
   if (!needsPixelFormatView) {
     return usage;
@@ -176,7 +237,8 @@ FormatMetalPolicy toFormatMetalPolicy(const SurfaceDesc& desc, const core::Backe
   // preserves Apple Silicon lossless MSAA framebuffer compression.
   const bool isMsaaSurface = desc.multiSampleType != core::MultiSampleType::None;
   TextureUsage usage = isMsaaSurface ? TextureUsage::RenderTarget : TextureUsage::ShaderRead;
-  if (desc.renderTarget || desc.depthStencil) {
+  if (desc.renderTarget || desc.depthStencil ||
+      (desc.pool == Pool::Default && pixelFormatSupportsColorRenderTarget(policy.pixelFormat))) {
     usage = static_cast<TextureUsage>(usage | TextureUsage::RenderTarget);
   }
   policy.usage = textureUsageWithPixelFormatView(usage, policy.supportsSrgbView);

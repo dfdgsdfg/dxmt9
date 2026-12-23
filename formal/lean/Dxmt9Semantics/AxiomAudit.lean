@@ -202,6 +202,8 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.FfpLighting.ffp_clip_plane_covector_invariance
 #print axioms Dxmt9Semantics.FfpLighting.ffp_fog_precedence_exact
 #print axioms Dxmt9Semantics.FfpLighting.ffp_linear_fog_sign_and_bounds
+#print axioms Dxmt9Semantics.FfpLighting.ffp_fog_source_with_proj_exact
+#print axioms Dxmt9Semantics.FfpLighting.ffp_linear_fog_eps_agrees_and_bounds
 #print axioms Dxmt9Semantics.FfpLighting.ffp_spot_cone_bounds
 #print axioms Dxmt9Semantics.FfpLighting.ffp_safe_half_vector_nonzero
 #print axioms Dxmt9Semantics.FfpLighting.planLightEnable_preserves_nodup
@@ -583,10 +585,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_subresource_mask_fail_closed
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_war_barrier_never_advances_device_vis
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_multi_disjoint_write_blocks_single_fence
-#print axioms Dxmt9Semantics.TbdrPassKernel.cross_frame_read_before_clear_is_sticky
-#print axioms Dxmt9Semantics.TbdrPassKernel.cross_frame_untouched_resets_streak
-#print axioms Dxmt9Semantics.TbdrPassKernel.cross_frame_requires_three_consecutive_frames
-#print axioms Dxmt9Semantics.TbdrPassKernel.cross_frame_feedback_pins_even_after_clear
+#print axioms Dxmt9Semantics.TbdrPassKernel.d3d9_cross_frame_discard_requires_explicit_discardable
+#print axioms Dxmt9Semantics.TbdrPassKernel.d3d9_cross_frame_discard_never_includes_color
+#print axioms Dxmt9Semantics.TbdrPassKernel.buggy_history_based_cross_frame_elision_refuted
 
 -- Tracks 1-5: Compute coalescing, DirectEncodeState, island/carried, geom/opaque, waterline, memoryless
 #print axioms Dxmt9Semantics.TbdrPassKernel.compute_zero_submask_fails_closed_all

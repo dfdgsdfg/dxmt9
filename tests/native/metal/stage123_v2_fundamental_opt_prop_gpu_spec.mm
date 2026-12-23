@@ -2,7 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/device_c.h"
-#include "metal/dxmt9_cross_frame_elision.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "metal/dxmt9_flat_encode_cache.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
@@ -126,22 +126,11 @@ void testNullRtHoistingAndLedgerExactAspect() {
           "NullRt-normalized shadow pass must hoist ahead of main0 and coalesce main0+main1");
   require(verifyPassReorderSafety(evs, plan), "shadow hoist must satisfy safety verifier");
 
-  // CrossFrameTransientLedger: sampling depth (aspect 2u) must NOT poison stencil (aspect 4u).
-  CrossFrameTransientLedger ledger;
-  for (int f = 0; f < 3; ++f) {
-    ledger.noteFullClear(500u, 2u | 4u);
-    ledger.advanceFrame();
-  }
-  require((ledger.eligibleDiscardMask(500u, false, true) & (2u | 4u)) == (2u | 4u),
-          "depth+stencil cleared cleanly across 3 frames must promote both");
-  // Next frame: sample depth (aspect 2u) before clear -> depth pinned, stencil remains eligible!
-  ledger.noteReadOrLoadIfTracked(500u, 2u);
-  ledger.noteFullClear(500u, 4u);
-  ledger.advanceFrame();
-  const std::uint8_t maskAfter = ledger.eligibleDiscardMask(500u, false, true);
-  require(
-      (maskAfter & 2u) == 0u && (maskAfter & 4u) != 0u,
-      "sampling depth aspect must not cross-poison stencil aspect in CrossFrameTransientLedger");
+  // Cross-frame discard is strictly D3D9-discardable DS only (no speculative history).
+  require(dxmt9::direct_wire::generated::d3d9CrossFrameDiscardMask(true, true, false) == 0u,
+          "non-discardable DS surface must never elide across frames");
+  require(dxmt9::direct_wire::generated::d3d9CrossFrameDiscardMask(true, true, true) == (2u | 4u),
+          "TBDR discardable DS surface elides depth+stencil only");
 }
 
 // ---------------------------------------------------------------------------
@@ -1123,25 +1112,10 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
   require(multiTileMsl.find(".sample(") == std::string::npos,
           "all 3 fused G-buffer samplers must be eliminated from DRAM sampling");
 
-  // 4) Zero-allocation flat CrossFrameTransientLedger full-capacity & reset test.
-  CrossFrameTransientLedger flatLedger;
-  for (std::uint64_t id = 1u; id <= CrossFrameTransientLedger::kMaxTrackedEntries + 16u; ++id) {
-    flatLedger.noteFullClear(id * 2048u + 7u, 1u);  // intentional low-bit collision stress
-  }
-  require(flatLedger.trackedCount() == CrossFrameTransientLedger::kMaxTrackedEntries,
-          "flat CrossFrameTransientLedger must cap cleanly at kMaxTrackedEntries");
-  for (int f = 0; f < 3; ++f) {
-    for (std::uint64_t id = 1u; id <= 8u; ++id) {
-      flatLedger.noteFullClear(id * 2048u + 7u, 1u);
-    }
-    flatLedger.advanceFrame();
-  }
-  require(flatLedger.eligibleDiscardMask(1u * 2048u + 7u, true, false) == 1u,
-          "flat ledger must promote after 3 consecutive clear-first frames");
-  flatLedger.reset();
-  require(flatLedger.trackedCount() == 0u &&
-              flatLedger.eligibleDiscardMask(1u * 2048u + 7u, true, false) == 0u,
-          "flat ledger reset must clear all entries");
+  // 4) Cross-frame discard policy never authorizes color or non-TBDR discard.
+  require(dxmt9::direct_wire::generated::d3d9CrossFrameDiscardMask(true, false, true) == 0u &&
+              dxmt9::direct_wire::generated::d3d9CrossFrameDiscardMask(false, true, true) == 0u,
+          "cross-frame discard must forbid color and non-TBDR surfaces");
 
   // 5) PS Affine 1:1 Coordinate Proof Lattice (`analyzePixelShaderTileCoords`,
   //    `evaluatePsTexcoordAffine`, `evaluatePsVPosPixelAligned1To1`).

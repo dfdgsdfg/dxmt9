@@ -11,12 +11,16 @@
  *    doorbell when consumerSleeping = TRUE or on explicit barriers), plus
  *    zero-crossing flush requests (requestedFlushSeq := producerSeq, ringing
  *    doorbell only if consumerSleeping = TRUE).
- *  - Consumer (Worker): FIFO ingest of [consumerSeq .. producerSeq), deferred
- *    open CB tracking, flush acknowledgement once consumerSeq >= requestedFlushSeq,
- *    and 3-phase Dekker sleep handshake (SawEmpty -> ArmSleep -> RecheckOrSleep)
- *    checking BOTH producerSeq > consumerSeq AND requestedFlushSeq > ackFlushSeq
- *    before sleeping on condition variable.
- *  - GPU retire: drains encodeQueue and returns slotState[idx] -> "Free".
+ *  - Consumer (Worker): FIFO ingest of [consumerSeq .. producerSeq), copies
+ *    slot payload into encodeQueue and immediately releases slotState[idx] ->
+ *    "Free" (so PE may reuse the slot for chunk NumSlots+1 before GPU retires
+ *    chunk 1), tracks deferred open CB, acknowledges flush once
+ *    consumerSeq >= requestedFlushSeq, and executes the 3-phase Dekker sleep
+ *    handshake (SawEmpty -> ArmSleep -> RecheckOrSleep) checking BOTH
+ *    producerSeq > consumerSeq AND requestedFlushSeq > ackFlushSeq before
+ *    sleeping on condition variable.
+ *  - GPU retire: drains encodeQueue in FIFO order and advances completedSeq
+ *    without touching ring slots.
  *  - Barrier: buffer discard / query / Present / retainer-epoch advance, which
  *    must ingest pending slots [consumerSeq .. producerSeq) before proceeding.
  *
@@ -28,6 +32,8 @@
  *    -> NoLostFlushWakeup violated.
  *  - RequireBarrierIngest = FALSE: barrier proceeds with consumerSeq < producerSeq
  *    -> NoBarrierBypass violated.
+ *  - Reachability control: NoThirdPublishBeforeGpuRetire violated when PE
+ *    publishes chunk NumSlots+1 while completedSeq = 0.
  *)
 EXTENDS Naturals, Sequences
 
@@ -38,7 +44,7 @@ ASSUME RequireBarrierIngest \in BOOLEAN
 
 NumSlots == 2
 MaxSeq == 4
-MaxQueue == 2
+MaxQueue == 3
 Slots == 0..(NumSlots - 1)
 
 VARIABLES
@@ -46,6 +52,7 @@ VARIABLES
   slotSeq,
   producerSeq,
   consumerSeq,
+  completedSeq,
   consumerSleeping,
   doorbellPending,
   encodeQueue,
@@ -56,15 +63,17 @@ VARIABLES
   ackFlushSeq,
   deferredOpen
 
-vars == <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-          doorbellPending, encodeQueue, workerPc, lastIngestedSeq, barrierSawGap,
-          requestedFlushSeq, ackFlushSeq, deferredOpen>>
+vars == <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+          consumerSleeping, doorbellPending, encodeQueue, workerPc,
+          lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
+          deferredOpen>>
 
 Init ==
   /\ slotState = [s \in Slots |-> "Free"]
   /\ slotSeq = [s \in Slots |-> 0]
   /\ producerSeq = 0
   /\ consumerSeq = 0
+  /\ completedSeq = 0
   /\ consumerSleeping = FALSE
   /\ doorbellPending = FALSE
   /\ encodeQueue = <<>>
@@ -76,10 +85,12 @@ Init ==
   /\ deferredOpen = FALSE
 
 TypeOK ==
-  /\ slotState \in [Slots -> {"Free", "Published", "Ingested"}]
+  /\ slotState \in [Slots -> {"Free", "Published"}]
   /\ slotSeq \in [Slots -> 0..MaxSeq]
   /\ producerSeq \in 0..MaxSeq
   /\ consumerSeq \in 0..MaxSeq
+  /\ completedSeq \in 0..MaxSeq
+  /\ completedSeq <= consumerSeq
   /\ consumerSeq <= producerSeq
   /\ consumerSleeping \in BOOLEAN
   /\ doorbellPending \in BOOLEAN
@@ -102,17 +113,17 @@ PePublish ==
         /\ slotSeq' = [slotSeq EXCEPT ![idx] = nextSeq]
         /\ producerSeq' = nextSeq
         /\ doorbellPending' = (doorbellPending \/ consumerSleeping)
-        /\ UNCHANGED <<consumerSeq, consumerSleeping, encodeQueue, workerPc,
-                       lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+        /\ UNCHANGED <<consumerSeq, completedSeq, consumerSleeping, encodeQueue,
+                       workerPc, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
                        ackFlushSeq, deferredOpen>>
 
 PeRequestFlush ==
   /\ producerSeq > requestedFlushSeq
   /\ requestedFlushSeq' = producerSeq
   /\ doorbellPending' = (doorbellPending \/ consumerSleeping)
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                 encodeQueue, workerPc, lastIngestedSeq, barrierSawGap,
-                 ackFlushSeq, deferredOpen>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 consumerSleeping, encodeQueue, workerPc, lastIngestedSeq,
+                 barrierSawGap, ackFlushSeq, deferredOpen>>
 
 WorkerIngest ==
   /\ workerPc = "Idle"
@@ -122,13 +133,14 @@ WorkerIngest ==
          idx == consumerSeq % NumSlots
      IN /\ slotState[idx] = "Published"
         /\ slotSeq[idx] = nextSeq
-        /\ slotState' = [slotState EXCEPT ![idx] = "Ingested"]
+        /\ encodeQueue' = Append(encodeQueue, [seq |-> nextSeq, copiedSeq |-> slotSeq[idx]])
+        /\ slotState' = [slotState EXCEPT ![idx] = "Free"]
         /\ consumerSeq' = nextSeq
         /\ lastIngestedSeq' = nextSeq
-        /\ encodeQueue' = Append(encodeQueue, <<idx, nextSeq>>)
         /\ deferredOpen' = TRUE
-        /\ UNCHANGED <<slotSeq, producerSeq, consumerSleeping, doorbellPending,
-                       workerPc, barrierSawGap, requestedFlushSeq, ackFlushSeq>>
+        /\ UNCHANGED <<slotSeq, producerSeq, completedSeq, consumerSleeping,
+                       doorbellPending, workerPc, barrierSawGap, requestedFlushSeq,
+                       ackFlushSeq>>
 
 WorkerSyncFlush ==
   /\ workerPc = "Idle"
@@ -136,27 +148,26 @@ WorkerSyncFlush ==
   /\ consumerSeq >= requestedFlushSeq
   /\ ackFlushSeq' = requestedFlushSeq
   /\ deferredOpen' = FALSE
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                 doorbellPending, encodeQueue, workerPc, lastIngestedSeq,
-                 barrierSawGap, requestedFlushSeq>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 consumerSleeping, doorbellPending, encodeQueue, workerPc,
+                 lastIngestedSeq, barrierSawGap, requestedFlushSeq>>
 
 WorkerSeeEmpty ==
   /\ workerPc = "Idle"
-  /\ Len(encodeQueue) = 0
   /\ consumerSeq = producerSeq
   /\ ~(deferredOpen /\ requestedFlushSeq > ackFlushSeq)
   /\ workerPc' = "SawEmpty"
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                 doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
-                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 consumerSleeping, doorbellPending, encodeQueue, lastIngestedSeq,
+                 barrierSawGap, requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 WorkerArmSleep ==
   /\ workerPc = "SawEmpty"
   /\ consumerSleeping' = TRUE
   /\ workerPc' = "ArmSleep"
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, doorbellPending,
-                 encodeQueue, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
-                 ackFlushSeq, deferredOpen>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
+                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 WorkerRecheckOrSleep ==
   /\ workerPc = "ArmSleep"
@@ -166,9 +177,9 @@ WorkerRecheckOrSleep ==
             /\ workerPc' = "Idle"
        ELSE /\ consumerSleeping' = consumerSleeping
             /\ workerPc' = "Sleeping"
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, doorbellPending,
-                 encodeQueue, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
-                 ackFlushSeq, deferredOpen>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
+                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 WorkerWake ==
   /\ workerPc = "Sleeping"
@@ -176,29 +187,27 @@ WorkerWake ==
   /\ consumerSleeping' = FALSE
   /\ doorbellPending' = FALSE
   /\ workerPc' = "Idle"
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, encodeQueue,
-                 lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
-                 deferredOpen>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 encodeQueue, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+                 ackFlushSeq, deferredOpen>>
 
 GpuRetire ==
   /\ Len(encodeQueue) > 0
   /\ LET head == Head(encodeQueue)
-         idx == head[1]
-         seq == head[2]
-     IN /\ slotState[idx] = "Ingested"
-        /\ slotSeq[idx] = seq
-        /\ slotState' = [slotState EXCEPT ![idx] = "Free"]
+     IN /\ head.seq = completedSeq + 1
+        /\ completedSeq' = head.seq
         /\ encodeQueue' = Tail(encodeQueue)
-        /\ UNCHANGED <<slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                       doorbellPending, workerPc, lastIngestedSeq, barrierSawGap,
-                       requestedFlushSeq, ackFlushSeq, deferredOpen>>
+        /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq,
+                       consumerSleeping, doorbellPending, workerPc,
+                       lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+                       ackFlushSeq, deferredOpen>>
 
 BarrierAction ==
   /\ RequireBarrierIngest => (consumerSeq = producerSeq)
   /\ barrierSawGap' = (barrierSawGap \/ (consumerSeq < producerSeq))
-  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                 doorbellPending, encodeQueue, workerPc, lastIngestedSeq,
-                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 consumerSleeping, doorbellPending, encodeQueue, workerPc,
+                 lastIngestedSeq, requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 Next ==
   \/ PePublish
@@ -216,15 +225,19 @@ Spec == Init /\ [][Next]_vars
 
 StrictFifoIngestion ==
   /\ lastIngestedSeq = consumerSeq
+  /\ completedSeq + Len(encodeQueue) = consumerSeq
   /\ \A i \in 1..Len(encodeQueue) :
-       LET item == encodeQueue[i]
-       IN /\ slotState[item[1]] = "Ingested"
-          /\ slotSeq[item[1]] = item[2]
-          /\ (i > 1 => item[2] = encodeQueue[i - 1][2] + 1)
+       /\ encodeQueue[i].seq = completedSeq + i
+       /\ encodeQueue[i].copiedSeq = encodeQueue[i].seq
 
 NoOverwriteUnretiredSlot ==
-  \A i \in 1..Len(encodeQueue), j \in 1..Len(encodeQueue) :
-    i # j => encodeQueue[i][1] # encodeQueue[j][1]
+  /\ producerSeq - consumerSeq <= NumSlots
+  /\ \A k \in (consumerSeq + 1)..producerSeq :
+       LET s == (k - 1) % NumSlots
+       IN slotState[s] = "Published" /\ slotSeq[s] = k
+
+NoThirdPublishBeforeGpuRetire ==
+  ~(producerSeq >= NumSlots + 1 /\ completedSeq = 0)
 
 NoLostWakeup ==
   ~(workerPc = "Sleeping" /\ producerSeq > consumerSeq /\ ~doorbellPending)

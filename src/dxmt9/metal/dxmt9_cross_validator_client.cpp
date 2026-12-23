@@ -73,6 +73,16 @@ std::atomic<std::uint64_t>& crossErrorCounter() noexcept {
   return c;
 }
 
+std::atomic<std::uint64_t>& crossEmissionFailCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
+
+std::atomic<std::uint64_t>& crossSkippedEmptyCounter() noexcept {
+  static std::atomic<std::uint64_t> c{0u};
+  return c;
+}
+
 }  // namespace
 
 CrossValidatorClient::~CrossValidatorClient() {
@@ -281,6 +291,31 @@ std::string serializeCrossTraceV1(const CrossTraceInput& input) {
   std::ostringstream os;
   os << "CROSS_TRACE_V1\n";
 
+  std::vector<std::string_view> reqs;
+  if (!input.requiredSections.empty()) {
+    reqs.reserve(input.requiredSections.size());
+    for (const auto& s : input.requiredSections) {
+      reqs.push_back(s);
+    }
+  } else {
+    if (!input.serialIrText.empty()) reqs.push_back("SERIAL_IR");
+    if (!input.d3dbcTraceText.empty()) reqs.push_back("D3DBC");
+    if (!input.optTraceText.empty()) reqs.push_back("OPT_TRACE");
+    if (!input.abiTraceText.empty()) reqs.push_back("ABI");
+    if (!input.airTraceText.empty()) reqs.push_back("AIR_TRACE");
+    if (!input.mslTraceText.empty()) reqs.push_back("MSL");
+    if (!input.loweringTraceText.empty()) reqs.push_back("LOWERING");
+    if (!input.psCoordTraceText.empty()) reqs.push_back("PS_COORD");
+    if (!input.fusionTraceText.empty()) reqs.push_back("FUSION");
+  }
+  if (!reqs.empty()) {
+    os << "REQUIRE";
+    for (const std::string_view s : reqs) {
+      os << ' ' << s;
+    }
+    os << '\n';
+  }
+
   const auto& u = input.usageClaim;
   os << "USAGE " << (u.isVs ? 1u : 0u) << ' ' << u.samplerMask << ' ' << (u.psUsesDiscard ? 1u : 0u)
      << ' ' << (u.psWritesDepth ? 1u : 0u) << ' ' << static_cast<unsigned>(u.psWrittenColorMask)
@@ -388,6 +423,15 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
   for (const auto& cap : capture.draws) {
     const auto* bc = cap.psRef.bytecode();
     if (!bc || bc->bytes.empty() || (bc->bytes.size() % sizeof(std::uint32_t)) != 0u) {
+      crossSkippedEmptyCounter().fetch_add(1u, std::memory_order_relaxed);
+      allValid = false;
+      util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                 "missing/invalid PS bytecode opId=%llu hash=0x%016llx",
+                 static_cast<unsigned long long>(cap.opId),
+                 static_cast<unsigned long long>(cap.psRef.hash));
+      if (mode == RuntimeCrossCertifyMode::Strict) {
+        std::abort();
+      }
       continue;
     }
     std::vector<std::uint32_t> words(bc->bytes.size() / sizeof(std::uint32_t));
@@ -396,6 +440,15 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
         translator::detail_::translateD3DBytecodeToShaderIR(cap.psRef, /*vertex=*/false,
                                                             cap.sourceCtx);
     if (decoded.instructions.empty()) {
+      crossSkippedEmptyCounter().fetch_add(1u, std::memory_order_relaxed);
+      allValid = false;
+      util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                 "empty decoded PS IR opId=%llu hash=0x%016llx",
+                 static_cast<unsigned long long>(cap.opId),
+                 static_cast<unsigned long long>(cap.psRef.hash));
+      if (mode == RuntimeCrossCertifyMode::Strict) {
+        std::abort();
+      }
       continue;
     }
     ir::LowerTranslationTrace lowerTrace;
@@ -433,6 +486,18 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
       if (serAir.has_value()) {
         serialIrText = extractPreIrSectionFromAirTrace(serAir->trace.traceV1Text);
       }
+      if (serialIrText.empty()) {
+        crossEmissionFailCounter().fetch_add(1u, std::memory_order_relaxed);
+        allValid = false;
+        util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                   "serial IR emission failed opId=%llu hash=0x%016llx",
+                   static_cast<unsigned long long>(cap.opId),
+                   static_cast<unsigned long long>(cap.psRef.hash));
+        if (mode == RuntimeCrossCertifyMode::Strict) {
+          std::abort();
+        }
+        continue;
+      }
     }
 
     ir::IrModule targetIr = baseIr;
@@ -444,12 +509,34 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
             targetIr, {.fastMath = cap.fastMath, .abiMode = air::AirAbiMode::RuntimeDirect});
         airRes.has_value()) {
       airTraceText = airRes->trace.traceV1Text;
+    } else {
+      crossEmissionFailCounter().fetch_add(1u, std::memory_order_relaxed);
+      allValid = false;
+      util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                 "AIR trace emission failed opId=%llu hash=0x%016llx",
+                 static_cast<unsigned long long>(cap.opId),
+                 static_cast<unsigned long long>(cap.psRef.hash));
+      if (mode == RuntimeCrossCertifyMode::Strict) {
+        std::abort();
+      }
+      continue;
     }
 
     std::string mslTraceText;
     if (const auto mslRes = ir::tryEmitRuntimeMslWithTrace(targetIr, cap.fastMath);
         mslRes.has_value()) {
       mslTraceText = mslRes->trace.mslTraceV1Text;
+    } else {
+      crossEmissionFailCounter().fetch_add(1u, std::memory_order_relaxed);
+      allValid = false;
+      util::logf(util::LogLevel::Error, "dxmt9-cross-certify",
+                 "MSL trace emission failed opId=%llu hash=0x%016llx",
+                 static_cast<unsigned long long>(cap.opId),
+                 static_cast<unsigned long long>(cap.psRef.hash));
+      if (mode == RuntimeCrossCertifyMode::Strict) {
+        std::abort();
+      }
+      continue;
     }
 
     const auto usage = analyzeShaderUsageForTbdr(decoded, /*vertex=*/false);
@@ -468,6 +555,10 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
     in.mslTraceText = mslTraceText;
     in.loweringTraceText = loweringTraceText;
     in.psCoordTraceText = psCoordTraceText;
+    in.requiredSections = {"D3DBC", "OPT_TRACE", "ABI", "AIR_TRACE", "MSL", "LOWERING", "PS_COORD"};
+    if (!cap.usageClaim.fusedTilePairs.empty()) {
+      in.requiredSections.push_back("SERIAL_IR");
+    }
 
     const std::string crossText = serializeCrossTraceV1(in);
     const auto verdict = certifyRuntimeCrossTrace(crossText);
@@ -490,6 +581,8 @@ RuntimeCrossCertifyStats runtimeCrossCertifyStats() noexcept {
       .validated = crossValidatedCounter().load(std::memory_order_relaxed),
       .rejected = crossRejectedCounter().load(std::memory_order_relaxed),
       .validatorErrors = crossErrorCounter().load(std::memory_order_relaxed),
+      .emissionFailures = crossEmissionFailCounter().load(std::memory_order_relaxed),
+      .skippedEmpty = crossSkippedEmptyCounter().load(std::memory_order_relaxed),
   };
 }
 
@@ -497,6 +590,8 @@ void resetRuntimeCrossCertifyStatsForTest() noexcept {
   crossValidatedCounter().store(0u, std::memory_order_relaxed);
   crossRejectedCounter().store(0u, std::memory_order_relaxed);
   crossErrorCounter().store(0u, std::memory_order_relaxed);
+  crossEmissionFailCounter().store(0u, std::memory_order_relaxed);
+  crossSkippedEmptyCounter().store(0u, std::memory_order_relaxed);
 }
 
 }  // namespace dxmt9::direct_wire

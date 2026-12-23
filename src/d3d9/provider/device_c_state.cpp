@@ -33,10 +33,13 @@ D9CDevice::~D9CDevice() {
 
 namespace {
 
-void clearBoundRenderTargetCache(D9CDevice* d) {
+void clearBoundRenderTargetCache(D9CDevice* d, bool preserveNonTargetState = false) {
   if (d->directWireEnabled) {
-    if (auto upper = d->dev().upperDevice())
-      upper->resetDirectEncodeState(dxmt9::directEncodeDefaultsFromDevice(d->dev()));
+    if (auto upper = d->dev().upperDevice()) {
+      auto defaults = dxmt9::directEncodeDefaultsFromDevice(d->dev());
+      defaults.preserveNonTargetState = preserveNonTargetState;
+      upper->resetDirectEncodeState(defaults);
+    }
   }
 }
 
@@ -96,6 +99,12 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
     auto resetSharedRings = [](void* ctx) noexcept {
       auto* dev = static_cast<D9CDevice*>(ctx);
       dxmt9::d3d9::resetDeferredSharedCommandIngest(dev);
+      {
+        std::lock_guard dirtyLock(dev->dirtyManagedPatchesMutex);
+        dev->deferredManagedPatchFlushes.clear();
+        dev->hasDirtyManagedPatches.store(!dev->dirtyManagedPatchBuffers.empty(),
+                                          std::memory_order_release);
+      }
       if (dev->sharedCommandRing && dev->sharedCommandRing->header) {
         auto* hdr = dev->sharedCommandRing->header;
         const uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
@@ -105,8 +114,30 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         __atomic_store_n(&hdr->consumerSeq, prod, __ATOMIC_RELEASE);
         __atomic_store_n(&hdr->completedProducerSeq, prod, __ATOMIC_RELEASE);
         __atomic_store_n(&hdr->requestedFlushProducerSeq, prod, __ATOMIC_RELEASE);
+        const uint64_t prodPresent =
+            __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&hdr->completedPresentOrdinal, prodPresent, __ATOMIC_RELEASE);
+        dev->lastIngestedPresentOrdinal.store(prodPresent, std::memory_order_release);
+        if (const auto u = dev->dev().upperDevice()) {
+          u->queue().syncPresentOrdinalFloor(prodPresent);
+        }
         __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
       }
+      dev->directQueries.forEachLocked([](D9CQuery* q) noexcept {
+        if (!q || !q->pollState) return;
+        std::lock_guard qLock(q->pollState->mutex);
+        const auto admitted = q->pollState->admittedIssueCount.load(std::memory_order_acquire);
+        const auto encoded = q->pollState->encodedIssueCount.load(std::memory_order_acquire);
+        if (encoded < admitted) {
+          q->pollState->encodedIssueCount.store(admitted, std::memory_order_release);
+          q->pollState->snapshot.failed = true;
+          q->sharedBeginBound = false;
+          if (q->obj && (q->obj->type() == dxmt9::core::QueryType::Event ||
+                         q->obj->type() == dxmt9::core::QueryType::Timestamp)) {
+            q->unixEndGen = std::max(q->unixEndGen, admitted);
+          }
+        }
+      });
       if (dev->sharedUploadRing && dev->sharedUploadRing->header) {
         auto* hdr = dev->sharedUploadRing->header;
         const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
@@ -172,7 +203,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
     auto dmex = dmExFromC(*dm);
     const int32_t hr = d->dev().resetEx(params, &dmex);
     if (hr == dxmt9::core::D3D_OK) {
-      clearBoundRenderTargetCache(d);
+      clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/true);
       if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
         upper->directEncodeQueue()->bumpSharedProgressEpoch();
       }
@@ -181,7 +212,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   }
   const int32_t hr = d->dev().resetEx(params, nullptr);
   if (hr == dxmt9::core::D3D_OK) {
-    clearBoundRenderTargetCache(d);
+    clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/true);
     if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
       upper->directEncodeQueue()->bumpSharedProgressEpoch();
     }

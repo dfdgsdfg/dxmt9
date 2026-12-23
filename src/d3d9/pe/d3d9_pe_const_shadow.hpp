@@ -564,6 +564,24 @@ struct StateBlockConstShadow {
     std::fill(trackedElems.begin() + start, trackedElems.begin() + end, std::uint8_t{1});
   }
 
+  void captureFullFile(const ConstShadow& live, std::uint32_t maxCount,
+                       std::size_t elemSize) noexcept {
+    const std::uint32_t count =
+        std::min<std::uint32_t>(maxCount, static_cast<std::uint32_t>(kMaxElems));
+    const std::size_t totalBytes = static_cast<std::size_t>(count) * elemSize;
+    if (count == 0u || totalBytes > kMaxBytes) return;
+    valueSize = static_cast<std::uint32_t>(totalBytes);
+    trackedSize = count;
+    std::fill(trackedElems.begin(), trackedElems.begin() + count, std::uint8_t{1});
+    const std::size_t copyBytes = std::min(live.values.size(), totalBytes);
+    if (copyBytes != 0u) {
+      std::memcpy(values.data(), live.values.data(), copyBytes);
+    }
+    if (copyBytes < totalBytes) {
+      std::memset(values.data() + copyBytes, 0, totalBytes - copyBytes);
+    }
+  }
+
   void refreshFrom(const ConstShadow& live, std::size_t elemSize) {
     for (std::size_t reg = 0; reg < trackedSize; ++reg) {
       if (trackedElems[reg] == 0u) {

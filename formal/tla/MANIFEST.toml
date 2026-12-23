@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 110
-progress = 15
-counterexample = 341
-total = 466
+safety = 111
+progress = 16
+counterexample = 345
+total = 472
 
 [generated]
 dir = "generated"
@@ -60,6 +60,10 @@ domain = "direct_wire"
 
 [[model]]
 name = "DirectWireEncodeLifecycle"
+domain = "direct_wire"
+
+[[model]]
+name = "DirectWireFailStopRecovery"
 domain = "direct_wire"
 
 [[model]]
@@ -472,6 +476,11 @@ config = "TracingSessionLifecycle.progress.cfg"
 model = "DirectWireEncodeLifecycle"
 domain = "direct_wire"
 config = "DirectWireEncodeLifecycle.progress.cfg"
+
+[[progress]]
+model = "DirectWireFailStopRecovery"
+domain = "direct_wire"
+config = "DirectWireFailStopRecovery.progress.cfg"
 
 [[progress]]
 model = "QueryReplayReceipt"
@@ -1302,6 +1311,12 @@ suffix = ".barrier-without-ingest.counterexample"
 expected = "Invariant NoBarrierBypass is violated"
 
 [[counterexample]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+suffix = ".reach-third-publish-before-retire.counterexample"
+expected = "Invariant NoThirdPublishBeforeGpuRetire is violated"
+
+[[counterexample]]
 model = "VsConstantBankSplit"
 domain = "pipeline"
 suffix = ".skip-epoch-invalidation.counterexample"
@@ -1576,6 +1591,24 @@ model = "Metal4CommandAllocatorAndSync"
 domain = "pipeline"
 suffix = ".out-of-order-completion-reclaim.counterexample"
 expected = "Invariant NoAllocatorResetWhileInFlight is violated"
+
+[[counterexample]]
+model = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+suffix = ".skip-cross-queue-signal.counterexample"
+expected = "Invariant CrossQueueEventOrdering is violated"
+
+[[counterexample]]
+model = "DirectWireFailStopRecovery"
+domain = "direct_wire"
+suffix = ".restart-before-ring-reset.counterexample"
+expected = "Invariant NoRestartBeforeRingReset is violated"
+
+[[counterexample]]
+model = "DirectWireFailStopRecovery"
+domain = "direct_wire"
+suffix = ".skip-gpu-drain.counterexample"
+expected = "Invariant NoResetWithUndrainedGpu is violated"
 
 [[counterexample]]
 model = "TbdrBarrierLiveness"

@@ -219,6 +219,15 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       return std::string("shader debug override uses MSL emitter");
     }
   }
+  {
+    u32 clipDistCount = 0u;
+    for (const auto& o : mod.outputs) {
+      if (o.semantic == OutputSemantic::ClipDistance) ++clipDistCount;
+    }
+    if (clipDistCount > 1u) {
+      return std::string("multi-clip-plane array uses MSL emitter");
+    }
+  }
 
   isRawBufferPull = isVs && mod.abiContract.has_value() &&
                     mod.abiContract->vertexFetchMode == VertexFetchMode::RawBufferPull;

@@ -1251,6 +1251,11 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       device->sharedCommandIngestWaitCv.notify_all();
     }
   };
+  auto failStopIngest = [&]() noexcept {
+    __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+    upper->queue().completeDirectWireChunk(0, false, 0, false);
+    notifyIngestWaiters();
+  };
   auto dropDeferredOnFailStop = [&]() noexcept {
     resetDeferredSharedCommandIngest(device);
   };
@@ -1271,9 +1276,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                      "shared-ring failStop: deferred waitAdmission failed wireBytes=%u seq=%llu",
                      deferred->wireBytes, static_cast<unsigned long long>(deferred->seqToken));
           dropDeferredOnFailStop();
-          __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-          queue.enterFailStop();
-          notifyIngestWaiters();
+          failStopIngest();
           return core::D3DERR_DEVICELOST;
         }
         continue;
@@ -1291,9 +1294,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
         }
         logIngressFailure(retryStatus, deferred->wireBytes, nullptr, queue);
         dropDeferredOnFailStop();
-        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-        queue.enterFailStop();
-        notifyIngestWaiters();
+        failStopIngest();
         return directResult(retryStatus);
       }
       const std::uint64_t completedToken = deferred->seqToken;
@@ -1335,9 +1336,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                  "prod=%llu",
                  slotIndex, slotState, static_cast<unsigned long long>(slotSeqToken),
                  static_cast<unsigned long long>(expectedSeq), static_cast<unsigned long long>(prod));
-      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-      queue.enterFailStop();
-      notifyIngestWaiters();
+      failStopIngest();
       return core::D3DERR_INVALIDCALL;
     }
     if (wireBytes == 0u || wireBytes > ring->slotCapacity ||
@@ -1345,10 +1344,27 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "shared-ring failStop: bad wireBytes=%u cap=%u slot=%u seq=%llu", wireBytes,
                  ring->slotCapacity, slotIndex, static_cast<unsigned long long>(expectedSeq));
-      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-      queue.enterFailStop();
-      notifyIngestWaiters();
+      failStopIngest();
       return core::D3DERR_INVALIDCALL;
+    }
+    if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+      std::size_t flushedPatches = 0u;
+      bool patchesQueueFull = false;
+      const bool ok = flushDirtyManagedBufferPatches(device, waitIfFull, &flushedPatches,
+                                                     &patchesQueueFull);
+      if (flushedPatches > 0u && outIngestedCount) {
+        *outIngestedCount += flushedPatches;
+      }
+      if (!ok) {
+        util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                   "shared-ring failStop: flushDirtyManagedBufferPatches failed seq=%llu",
+                   static_cast<unsigned long long>(expectedSeq));
+        failStopIngest();
+        return core::D3DERR_DEVICELOST;
+      }
+      if (patchesQueueFull) {
+        break;
+      }
     }
     if (!queue.hasAdmissionRoom(wireBytes)) {
       if (!waitIfFull) break;
@@ -1357,8 +1373,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                    "shared-ring failStop: waitAdmission failed wireBytes=%u seq=%llu", wireBytes,
                    static_cast<unsigned long long>(expectedSeq));
-        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-        notifyIngestWaiters();
+        failStopIngest();
         return core::D3DERR_DEVICELOST;
       }
       continue;
@@ -1386,9 +1401,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                  "shared-ring failStop: slab acquire failed status=%u wireBytes=%u seq=%llu",
                  static_cast<unsigned>(acqStatus), wireBytes,
                  static_cast<unsigned long long>(expectedSeq));
-      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-      queue.enterFailStop();
-      notifyIngestWaiters();
+      failStopIngest();
       return acqStatus == SlabAcquireStatus::AllocationFailed ? core::E_OUTOFMEMORY
                                                               : core::D3DERR_INVALIDCALL;
     }
@@ -1426,31 +1439,16 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                  slotHandleCount, isPayloadFirst ? 1u : 0u, validation.failedRecordIndex,
                  validation.failedSectionIndex, validation.failedHandleIndex,
                  static_cast<unsigned long long>(expectedSeq));
-      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-      queue.enterFailStop();
-      notifyIngestWaiters();
+      failStopIngest();
       return core::D3DERR_INVALIDCALL;
     }
     std::uint64_t slotPresentOrdinal = 0u;
-    if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
-      if (!flushDirtyManagedBufferPatches(device)) {
-        util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                   "shared-ring failStop: flushDirtyManagedBufferPatches failed seq=%llu",
-                   static_cast<unsigned long long>(expectedSeq));
-        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-        queue.enterFailStop();
-        notifyIngestWaiters();
-        return core::D3DERR_DEVICELOST;
-      }
-    }
     if (device->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
       if (!flushDrawTimeUploadBuffers(device)) {
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                    "shared-ring failStop: flushDrawTimeUploadBuffers failed seq=%llu",
                    static_cast<unsigned long long>(expectedSeq));
-        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-        queue.enterFailStop();
-        notifyIngestWaiters();
+        failStopIngest();
         return core::D3DERR_DEVICELOST;
       }
     }
@@ -1483,9 +1481,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
         break;
       }
       dropDeferredOnFailStop();
-      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
-      queue.enterFailStop();
-      notifyIngestWaiters();
+      failStopIngest();
       return hr;
     }
     if (slotPresentOrdinal != 0u) {
@@ -1659,6 +1655,7 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
     }
     break;
   }
+  int32_t firstError = dxmt9::core::D3D_OK;
   for (const auto& dst : destinations) {
     if (!dst || !dst->valid()) continue;
     const auto& desc = dst->desc();
@@ -1668,9 +1665,15 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
     backendDesc.sourceRect = {0, 0, static_cast<std::int32_t>(desc.width),
                               static_cast<std::int32_t>(desc.height)};
     dxmt9::core::ReadbackPixels pixels{};
-    if (!upper.readbackSurface(backendDesc, pixels)) continue;
+    if (!upper.readbackSurface(backendDesc, pixels)) {
+      if (firstError == dxmt9::core::D3D_OK) firstError = dxmt9::core::D3DERR_DEVICELOST;
+      continue;
+    }
     auto dstRegion = dst->lockRect(nullptr, 0u);
-    if (!dstRegion.data) continue;
+    if (!dstRegion.data) {
+      if (firstError == dxmt9::core::D3D_OK) firstError = dxmt9::core::D3DERR_DEVICELOST;
+      continue;
+    }
     const std::uint32_t bpp = dxmt9::core::bytesPerPixel(desc.format);
     const std::size_t rowBytes = static_cast<std::size_t>(desc.width) * bpp;
     if (bpp != 0u && pixels.pitch >= rowBytes &&
@@ -1680,6 +1683,8 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
                         static_cast<std::size_t>(y) * dstRegion.pitch,
                     pixels.bytes.data() + static_cast<std::size_t>(y) * pixels.pitch, rowBytes);
       }
+    } else if (firstError == dxmt9::core::D3D_OK) {
+      firstError = dxmt9::core::D3DERR_DEVICELOST;
     }
     dst->unlockRect();
   }
@@ -1688,7 +1693,7 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
          !d->lastDrainedReadbackSeqId.compare_exchange_weak(
              drained, readbackSeq, std::memory_order_acq_rel, std::memory_order_acquire)) {
   }
-  return dxmt9::core::D3D_OK;
+  return firstError;
 }
 
 }  // namespace

@@ -164,4 +164,73 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
   return true;
 }
 
+bool uploadDepthSurface(CommandQueue& queue, resources::Pool& pool,
+                        metal_base::MtlDeviceHandle device, core::SurfaceHandle handle,
+                        std::uint32_t rowPitch, std::span<const std::uint8_t> bytes) {
+  auto* m4 = queue.metal4();
+  if (!m4 || !handle || bytes.empty()) return false;
+  auto* surface = pool.findSurface(handle.value);
+  if (!surface || !surface->texture) return false;
+  const auto fmt = surface->desc.format;
+  if (fmt != core::Format::D16_LOCKABLE && fmt != core::Format::D32F_LOCKABLE) {
+    return false;
+  }
+  const u32 width = surface->desc.width;
+  const u32 height = surface->desc.height;
+  const u32 bpp = core::bytesPerPixel(fmt);
+  const u32 dstPitch = width * bpp;
+  if (width == 0u || height == 0u || bpp == 0u || rowPitch < dstPitch ||
+      bytes.size() < static_cast<std::size_t>(rowPitch) * height) {
+    return false;
+  }
+  const std::uint64_t byteCount = static_cast<std::uint64_t>(dstPitch) * height;
+  void* uploadPtr = nullptr;
+  auto uploadBuf = metal_direct::newBufferDirect(
+      device, static_cast<std::size_t>(byteCount),
+      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &uploadPtr);
+  if (!uploadBuf || !uploadPtr) return false;
+  perf::countMetalBuffer(static_cast<std::size_t>(byteCount));
+  for (u32 y = 0u; y < height; ++y) {
+    std::memcpy(static_cast<std::uint8_t*>(uploadPtr) + static_cast<std::size_t>(y) * dstPitch,
+                bytes.data() + static_cast<std::size_t>(y) * rowPitch, dstPitch);
+  }
+
+  ScopedResidencyPin pin(&queue.residencySet());
+  pin.pin(surface->texture.handle);
+  pin.pin(uploadBuf.handle);
+
+  auto rec = m4->beginCommandBuffer();
+  if (!rec.valid()) return false;
+  bool encoded = false;
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4CommandBuffer> cb4 = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
+      id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
+      if (comp) {
+        [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                         beforeStages:MTLStageBlit
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+        [comp copyFromBuffer:metal_direct::mtlBuffer(uploadBuf)
+                 sourceOffset:0u
+            sourceBytesPerRow:dstPitch
+          sourceBytesPerImage:byteCount
+                   sourceSize:MTLSizeMake(width, height, 1u)
+                    toTexture:metal_direct::mtlTexture(surface->texture)
+             destinationSlice:surface->slice
+             destinationLevel:0u
+            destinationOrigin:MTLOriginMake(0u, 0u, 0u)];
+        [comp endEncoding];
+        encoded = true;
+      }
+    }
+  }
+  if (!encoded) {
+    m4->abortCommandBuffer(rec);
+    return false;
+  }
+  if (!submitMetal4AndWait(queue, rec)) return false;
+  pool.updateSurfaceUndefinedAspectMask(handle, 1u, 0u);
+  return true;
+}
+
 }  // namespace dxmt9::encoders

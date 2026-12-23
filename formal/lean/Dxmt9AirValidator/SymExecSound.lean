@@ -668,6 +668,22 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
               simp only [Option.map_some, Option.getD_some, evalIrUnaryLane]
               split <;> simp [svalHasScalar]
             | _ => simp [evalIrUnaryLane, svalHasScalar]
+          | rsq =>
+            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
+            rw [hT]
+            cases s with
+            | vF32 x =>
+              simp only [Option.map_some, Option.getD_some, evalIrUnaryLane]
+              split <;> simp [svalHasScalar]
+            | _ => simp [evalIrUnaryLane, svalHasScalar]
+          | log2 =>
+            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
+            rw [hT]
+            cases s with
+            | vF32 x =>
+              simp only [Option.map_some, Option.getD_some, evalIrUnaryLane]
+              split <;> simp [svalHasScalar]
+            | _ => simp [evalIrUnaryLane, svalHasScalar]
           | intToFloat =>
             have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
             rw [hT]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
@@ -1169,6 +1185,19 @@ private theorem symSWf_mkRsq {maxVer : Nat} {a : SymS} (ha : symSWf maxVer a) :
     exact ⟨ha, trivial⟩
   | _ => exact ha
 
+private theorem symSWf_mkRsqVlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat} {a : SymS}
+    (ha : symSWf maxVer a) : symSWf maxVer (mkRsqVlk mm vlk a) := by
+  unfold mkRsqVlk
+  cases a with
+  | un op x =>
+    cases op <;> try (dsimp only; split <;> exact ha)
+    exact ⟨ha, trivial⟩
+  | _ => dsimp only; split <;> exact ha
+
+private theorem symSWf_mkLog2Vlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat} {a : SymS}
+    (ha : symSWf maxVer a) : symSWf maxVer (mkLog2Vlk mm vlk a) := by
+  unfold mkLog2Vlk; split <;> exact ha
+
 private theorem symSWf_mkFmul {maxVer : Nat} {mm : MathMode} {fm : Bool} {a b : SymS}
     (ha : symSWf maxVer a) (hb : symSWf maxVer b) :
     symSWf maxVer (mkFmul mm fm a b) := by
@@ -1225,6 +1254,30 @@ private theorem symSWf_mkExp2 {maxVer : Nat} {mm : MathMode} {a : SymS} (ha : sy
     | _ => exact ha
   | _ => exact ha
 
+private theorem symSWf_mkExp2Vlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat} {a : SymS}
+    (ha : symSWf maxVer a) : symSWf maxVer (mkExp2Vlk mm vlk a) := by
+  unfold mkExp2Vlk
+  cases a with
+  | bin op lhs rhs =>
+    cases op with
+    | fbin fop fm =>
+      cases fop <;> try exact symSWf_mkExp2 ha
+      cases lhs with
+      | leaf ll =>
+        cases ll with
+        | f32 k =>
+          cases rhs with
+          | un uOp baseA =>
+            cases uOp <;> try exact symSWf_mkExp2 ha
+            dsimp only; split
+            · exact symSWf_canonPowNonZero ha.2
+            · exact symSWf_mkExp2 ha
+          | _ => exact symSWf_mkExp2 ha
+        | _ => exact symSWf_mkExp2 ha
+      | _ => exact symSWf_mkExp2 ha
+    | _ => exact symSWf_mkExp2 ha
+  | _ => exact symSWf_mkExp2 ha
+
 private theorem symSWf_mkBoolXor {maxVer : Nat} {a b : SymS}
     (ha : symSWf maxVer a) (hb : symSWf maxVer b) : symSWf maxVer (mkBoolXor a b) := by
   unfold mkBoolXor; split
@@ -1246,6 +1299,27 @@ private theorem symSWf_mkSelect {maxVer : Nat} {mm : MathMode} {c t f : SymS}
     | exact ht
     | exact hf
     | (split <;> (try dsimp only [symSWf] at hc ht hf ⊢)))
+
+private theorem symSWf_mkSelectPowVlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat}
+    {c t f : SymS} (hc : symSWf maxVer c) (ht : symSWf maxVer t) (hf : symSWf maxVer f) :
+    symSWf maxVer (mkSelectPowVlk mm vlk c t f) := by
+  unfold mkSelectPowVlk
+  split
+  · split
+    · exact ⟨hf.2, hc.1⟩
+    · exact symSWf_mkSelect hc ht hf
+  · exact symSWf_mkSelect hc ht hf
+
+private theorem symSWf_symSelectValPowVlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat}
+    {c t f : SymS} (hc : symSWf maxVer c) (ht : symSWf maxVer t) (hf : symSWf maxVer f) :
+    symSWf maxVer (symSelectValPowVlk mm vlk c t f) := by
+  unfold symSelectValPowVlk
+  cases c with
+  | leaf l =>
+    cases l with
+    | bool b => cases b <;> assumption
+    | _ => exact symSWf_mkSelectPowVlk hc ht hf
+  | _ => exact symSWf_mkSelectPowVlk hc ht hf
 
 private theorem symSWf_symSelectVal {maxVer : Nat} {mm : MathMode} {c t f : SymS}
     (hc : symSWf maxVer c) (ht : symSWf maxVer t) (hf : symSWf maxVer f) :
@@ -1472,10 +1546,10 @@ private theorem symVWf_zipWith3_fma {maxVer : Nat} {mm : MathMode} :
     · exact symSWf_mkFma (hx x (by simp)) (hy y (by simp)) (hz z (by simp))
     · exact symVWf_zipWith3_fma (fun t ht => hx t (by simp [ht])) (fun t ht => hy t (by simp [ht])) (fun t ht => hz t (by simp [ht])) s hrest
 
-private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {fnName : String}
-    {args : List SymVal} {res : SymVal}
+private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat}
+    {fnName : String} {args : List SymVal} {res : SymVal}
     (hArgs : ∀ a ∈ args, symValWf maxVer a)
-    (hCall : symAirCall mm fnName args = some (some res)) :
+    (hCall : symAirCall mm vlk fnName args = some (some res)) :
     symValWf maxVer res := by
   have hAV : ∀ i, symVWf maxVer ((args.getD i (.vec [])).asVec) := by
     intro i; rcases getD_mem_or_default args i (.vec []) with h | h
@@ -1491,16 +1565,16 @@ private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {fnName : Str
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_rsqrt" = true
-  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkRsq (hAV 0 t ht)
+  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkRsqVlk (hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_sqrt" = true
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkSqrt (hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_exp2" = true
-  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkExp2 (hAV 0 t ht)
+  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkExp2Vlk (hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_log2" = true
-  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
+  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkLog2Vlk (hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fract" = true
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
@@ -1715,9 +1789,26 @@ theorem evalSymS_symIrUnaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Math
     | vBool _ | vI32 _ | vF16 _ | vUndef => rfl
   | rsq =>
     unfold symIrUnaryLane evalIrUnaryLane
-    rw [evalSymS_mkRsq O hL]
     simp only [evalSymS, evalSymUnary]
-    cases evalSymS O mm env irE hist s <;> rfl
+    cases hs : evalSymS O mm env irE hist s with
+    | vF32 x =>
+      by_cases hfm : (mm == .fastMath && O.isGe1e6 x) = true
+      · simp only [hfm, ↓reduceIte]
+        have hge : O.isGe1e6 x = true := (Bool.and_eq_true _ _ |>.mp hfm).2
+        exact congrArg SVal.vF32 (hL.fast_rsq_ge1e6 x hge).symm
+      · simp only [hfm, Bool.false_eq_true, ↓reduceIte]
+    | vBool _ | vI32 _ | vF16 _ | vUndef => rfl
+  | log2 =>
+    unfold symIrUnaryLane evalIrUnaryLane
+    simp only [evalSymS, evalSymUnary]
+    cases hs : evalSymS O mm env irE hist s with
+    | vF32 x =>
+      by_cases hfm : (mm == .fastMath && O.isGe1e6 x) = true
+      · simp only [hfm, ↓reduceIte]
+        have hge : O.isGe1e6 x = true := (Bool.and_eq_true _ _ |>.mp hfm).2
+        exact congrArg SVal.vF32 (hL.fast_log2_ge1e6 x hge).symm
+      · simp only [hfm, Bool.false_eq_true, ↓reduceIte]
+    | vBool _ | vI32 _ | vF16 _ | vUndef => rfl
   | sqrt =>
     unfold symIrUnaryLane evalIrUnaryLane
     rw [evalSymS_mkSqrt O hL]
@@ -4273,9 +4364,9 @@ private theorem fcmp_ofCode_implies_icmp_none (c : Nat) (fp : FcmpPred)
   | 1 | 2 | 3 | 4 | 5 | 6 | 14 => decide
   | 0 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | _ + 15 => simp [FcmpPred.ofCode?] at h
 
-private theorem symValBankOk_symAirCall {mm : MathMode} {isVs : Bool} {maxConstIdx : Nat}
+private theorem symValBankOk_symAirCall {mm : MathMode} {vlk : Nat → Nat → Nat} {isVs : Bool} {maxConstIdx : Nat}
     {fnName : String} {args : List SymVal} {res : SymVal}
-    (hCall : symAirCall mm fnName args = some (some res)) :
+    (hCall : symAirCall mm vlk fnName args = some (some res)) :
     symValBankOk mm isVs maxConstIdx res := by
   unfold symAirCall at hCall
   by_cases h : (fnName == "air.discard_fragment") = true; · simp [h] at hCall
@@ -4369,9 +4460,9 @@ private theorem symValBankOk_symAirCall {mm : MathMode} {isVs : Bool} {maxConstI
       | _ => simp only [Option.some.injEq] at hCall; subst hCall; trivial
   · simp [h] at hCall
 
-private theorem symAirCall_not_some_none {mm : MathMode} {fnName : String} {args : List SymVal}
+private theorem symAirCall_not_some_none {mm : MathMode} {vlk : Nat → Nat → Nat} {fnName : String} {args : List SymVal}
     (hDisc : (fnName == "air.discard_fragment") = false)
-    (hCall : symAirCall mm fnName args = some none) : False := by
+    (hCall : symAirCall mm vlk fnName args = some none) : False := by
   unfold symAirCall at hCall
   by_cases h : (fnName == "air.discard_fragment") = true
   · rw [h] at hDisc; cases hDisc
@@ -5107,10 +5198,29 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                 have hFW : symVWf ver f := (hValsWf fv (.vec f) hF).1
                 have hEqL : t.length = f.length := eq_of_beq hLenEq
                 let outS := (List.range t.length).map fun i =>
-                  symSelectVal mm (cvVal.asVec.getD 0 sUndef) (t.getD i sUndef) (f.getD i sUndef)
+                  symSelectValPowVlk mm vlk (cvVal.asVec.getD 0 sUndef) (t.getD i sUndef) (f.getD i sUndef)
                 have hOutW : symVWf ver outS := by
                   intro s hs; simp [outS] at hs; rcases hs with ⟨i, _, rfl⟩
-                  exact symSWf_symSelectVal (symSWf_getD hCW 0) (symSWf_getD hTW i) (symSWf_getD hFW i)
+                  exact symSWf_symSelectValPowVlk (symSWf_getD hCW 0) (symSWf_getD hTW i) (symSWf_getD hFW i)
+                have hSelEval : ∀ c tv fv,
+                    evalSymS O mm env irE hist (symSelectValPowVlk mm vlk c tv fv) =
+                      match evalSymS O mm env irE hist c with
+                      | .vBool true => evalSymS O mm env irE hist tv
+                      | .vBool false => evalSymS O mm env irE hist fv
+                      | _ => .vUndef := fun c tv fv => by
+                  unfold symSelectValPowVlk
+                  cases c with
+                  | leaf l =>
+                    cases l with
+                    | bool b => cases b <;> rfl
+                    | _ =>
+                      rw [evalSymS_mkSelectPowVlk O hL mm env irE hist vlk hVlk]
+                      change evalSymTernary O mm .select (evalSymS O mm env irE hist _) _ _ = _
+                      cases evalSymS O mm env irE hist _ with | vBool b => cases b <;> rfl | _ => rfl
+                  | _ =>
+                    rw [evalSymS_mkSelectPowVlk O hL mm env irE hist vlk hVlk]
+                    change evalSymTernary O mm .select (evalSymS O mm env irE hist _) _ _ = _
+                    cases evalSymS O mm env irE hist _ with | vBool b => cases b <;> rfl | _ => rfl
                 rw [hTE, hFE, hCE, evalSymS_getD_map]
                 simp only [evalSymVal]
                 cases hcE : evalSymS O mm env irE hist (cvVal.asVec.getD 0 sUndef) with
@@ -5118,7 +5228,7 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                   cases b
                   · exact hBind (.vec outS) (.vec (evalSymV O mm env irE hist f)) hOutW trivial (by
                       simp only [evalSymVal, outS, evalSymV, List.map_map, Function.comp_def,
-                                 evalSymS_symSelectVal, hcE, evalSymTernary]
+                                 hSelEval, hcE]
                       congr 1; apply List.ext_getElem
                       · simp [hEqL]
                       · intro i h1i h2i
@@ -5126,7 +5236,7 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                         simp only [List.getElem_map, List.getElem_range, List.getD, List.getElem?_eq_getElem hfi, Option.getD_some])
                   · exact hBind (.vec outS) (.vec (evalSymV O mm env irE hist t)) hOutW trivial (by
                       simp only [evalSymVal, outS, evalSymV, List.map_map, Function.comp_def,
-                                 evalSymS_symSelectVal, hcE, evalSymTernary]
+                                 hSelEval, hcE]
                       congr 1; apply List.ext_getElem
                       · simp
                       · intro i h1i h2i
@@ -5135,7 +5245,7 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                 | vI32 _ | vF32 _ | vF16 _ | vUndef =>
                   exact hBind (.vec outS) (.vec (List.replicate (evalSymV O mm env irE hist t).length .vUndef)) hOutW trivial (by
                     simp only [evalSymVal, outS, evalSymV, List.map_map, Function.comp_def,
-                               evalSymS_symSelectVal, hcE, evalSymTernary]
+                               hSelEval, hcE]
                     congr 1; apply List.ext_getElem <;> simp)
               · simp [hLenEq] at hOk
             · cases hOk
@@ -5155,7 +5265,7 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
               | vec _ | agg _ => rfl
               | ptr p => simp only [evalSymVal, SymVal.asVec]; cases evalSymPtr O mm env irE hist p <;> rfl
             rw [hCL1]
-            apply hBind (.vec (symZipWith3 (symSelectVal mm) cvVal.asVec tvVal.asVec fvVal.asVec)) _ _ trivial _
+            apply hBind (.vec (symZipWith3 (symSelectValPowVlk mm vlk) cvVal.asVec tvVal.asVec fvVal.asVec)) _ _ trivial _
             · intro s hs
               clear hOk hTE hFE hCE hTVE hFVE hCL1
               revert hCW hTW hFW hs
@@ -5171,13 +5281,26 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                   | cons z zr =>
                     intro h1w h2w h3w hs; simp only [symZipWith3, List.mem_cons] at hs
                     rcases hs with rfl | hrest
-                    · exact symSWf_symSelectVal (h1w x (List.mem_cons_self ..)) (h2w y (List.mem_cons_self ..)) (h3w z (List.mem_cons_self ..))
+                    · exact symSWf_symSelectValPowVlk (h1w x (List.mem_cons_self ..)) (h2w y (List.mem_cons_self ..)) (h3w z (List.mem_cons_self ..))
                     · exact ih yr zr (fun u hu => h1w u (List.mem_cons_of_mem x hu)) (fun u hu => h2w u (List.mem_cons_of_mem y hu)) (fun u hu => h3w u (List.mem_cons_of_mem z hu)) hrest
             · simp only [evalSymVal, hCE, hTVE, hFVE]
               congr 1
-              exact evalSymS_zipWith_3 O mm env irE hist (symSelectVal mm)
+              exact evalSymS_zipWith_3 O mm env irE hist (symSelectValPowVlk mm vlk)
                 (fun c t f => match c with | .vBool b => if b then t else f | _ => .vUndef)
-                (fun c t f => by rw [evalSymS_symSelectVal]; cases evalSymS O mm env irE hist c with | vBool b => cases b <;> rfl | _ => rfl)
+                (fun c t f => by
+                  unfold symSelectValPowVlk
+                  cases c with
+                  | leaf l =>
+                    cases l with
+                    | bool b => cases b <;> rfl
+                    | _ =>
+                      rw [evalSymS_mkSelectPowVlk O hL mm env irE hist vlk hVlk]
+                      change evalSymTernary O mm .select (evalSymS O mm env irE hist _) _ _ = _
+                      cases evalSymS O mm env irE hist _ with | vBool b => cases b <;> rfl | _ => rfl
+                  | _ =>
+                    rw [evalSymS_mkSelectPowVlk O hL mm env irE hist vlk hVlk]
+                    change evalSymTernary O mm .select (evalSymS O mm env irE hist _) _ _ = _
+                    cases evalSymS O mm env irE hist _ with | vBool b => cases b <;> rfl | _ => rfl)
                 cvVal.asVec tvVal.asVec fvVal.asVec
   | call fnName argIds producesVal =>
     simp only [hop] at hOk ⊢
@@ -5206,14 +5329,14 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
           | some sv =>
             rcases ho with ⟨id, _, hL'⟩
             exact (hValsWf id sv hL').1
-        cases hCall : symAirCall mm fnName args with
+        cases hCall : symAirCall mm vlk fnName args with
         | none => simp only [args] at hCall; simp only [hCall] at hOk; cases hOk
         | some optRes =>
           cases optRes with
           | none => exact False.elim (symAirCall_not_some_none hDiscF hCall)
           | some res =>
             simp only at hOk ⊢
-            rw [hArgEq, evalSymVal_symAirCall O hL mm env cfg irE hist hEnv fnName args res hCall]
+            rw [hArgEq, evalSymVal_symAirCall O hL mm env cfg irE hist vlk hVlk hEnv fnName args res hCall]
             have hResWf : symValWf ver res := symValWf_symAirCall hArgWf hCall
             have hResBank : symValBankOk mm isVs maxConstIdx res := symValBankOk_symAirCall hCall
             cases producesVal

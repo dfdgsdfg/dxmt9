@@ -313,6 +313,36 @@ void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noex
   stateDirty = encoderDirty = kAllEncoderDirtyBits;
 }
 
+void DirectEncodeState::applyResetExDefaults(const DirectEncodeDefaults& defaults) noexcept {
+  DXMT9_ASSERT_OWNED_BY(ownership_);
+  ++renderPassGeneration;
+  ++resetGeneration;
+  passOpen = false;
+  openRts = {};
+  openDs = {};
+  openDsOmittedMask = 0u;
+  openColorOmittedMask = 0u;
+  openPassSrgbWrite = false;
+  pendingDsStoreMask = 0u;
+  pendingColorStoreMask = 0u;
+  activeWriteTextures = {};
+  pendingClear.reset();
+  renderTargets = {defaults.renderTarget0, {}, {}, {}};
+  depthStencil = defaults.depthStencil;
+  defaultBackbufferHandle = defaults.renderTarget0;
+  autoDepthStencilHandle = defaults.depthStencil;
+  discardDepthStencilOnPresent = defaults.discardDepthStencilOnPresent;
+  discardBackbufferOnPresent = defaults.discardBackbufferOnPresent;
+  viewport = D9CViewport{0, 0, defaults.viewport.width, defaults.viewport.height,
+                         viewport.minZ, viewport.maxZ};
+  scissorRect = defaults.scissorRect;
+  const auto bits = DirectDirtyMask::RenderTargets | DirectDirtyMask::Viewport |
+                    DirectDirtyMask::Scissor | DirectDirtyMask::FfpVs |
+                    DirectDirtyMask::DrawVolatile | DirectDirtyMask::Pipeline;
+  stateDirty = stateDirty | bits;
+  encoderDirty = encoderDirty | bits;
+}
+
 void DirectEncodeState::reset() noexcept {
   DXMT9_ASSERT_OWNED_BY(ownership_);
   ++vsConstVersion;

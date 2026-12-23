@@ -3,7 +3,6 @@
 
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_chunk_pass_dag.hpp"
-#include "metal/dxmt9_cross_frame_elision.hpp"
 #include "metal/dxmt9_direct_encode_state.hpp"
 #include "metal/dxmt9_direct_metal_encoder.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
@@ -621,7 +620,6 @@ std::uint32_t runStage1KernelsMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
   const std::uint32_t steps = std::clamp(cmd.op_count, 8u, 128u);
   CbHazardTracker tracker;
   tracker.setFencePoolEnabled((cmd.flags & 1u) != 0u);
-  CrossFrameTransientLedger ledger;
   std::uint32_t deferredMask = 0u;
   std::uint32_t suppressedMask = 0u;
   std::uint32_t writableMask = 0u;
@@ -689,15 +687,14 @@ std::uint32_t runStage1KernelsMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
     if ((slice >= 6u || mip >= 14u) && sm != generated::kTbdrAllSubresourcesMask) return 58u;
     (void)generated::tbdrFenceSlotForEpoch(ep);
 
-    // CrossFrameTransientLedger sticky read-before-clear & reset invariants.
-    const std::uint64_t texId = 1u + rng.nextU32(4u);
-    const std::uint32_t act = rng.nextU32(4u);
-    if (act == 0u) ledger.noteFullClear(texId, 1u);
-    else if (act == 1u) ledger.noteReadOrLoad(texId, 1u);
-    else if (act == 2u) ledger.noteFeedbackOrHazardRead(texId, 1u);
-    else ledger.advanceFrame();
-
-    if (act == 2u && ledger.eligibleDiscardMask(texId, true, true) != 0u) return 59u;
+    // D3D9-discard-only cross-frame discard policy invariants (R1/F1).
+    const bool cfTbdr = (rng.nextU32(2u) != 0u);
+    const bool cfDs = (rng.nextU32(2u) != 0u);
+    const bool cfDisc = (rng.nextU32(2u) != 0u);
+    const std::uint8_t cfMask = generated::d3d9CrossFrameDiscardMask(cfTbdr, cfDs, cfDisc);
+    if ((cfMask & 1u) != 0u) return 59u;
+    if ((!cfTbdr || !cfDs || !cfDisc) && cfMask != 0u) return 59u;
+    if (cfTbdr && cfDs && cfDisc && cfMask != 6u) return 59u;
     ++res.stage1_kernel_checks;
   }
   return 0u;

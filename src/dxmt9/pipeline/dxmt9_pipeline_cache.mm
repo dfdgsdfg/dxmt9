@@ -642,6 +642,9 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
       m(samplerAxes.x8AlphaOneTextureMask);
       m(samplerAxes.sampledDepthTextureMask);
       m(samplerAxes.shadowCompareMask);
+      if (pixelShaderModel1) {
+        m(ctx.ps1ProjectedDivisorPacked);
+      }
     } else {
       u32 texMask = 0u;
       for (std::size_t s = 0u; s < ctx.textures.size() && s < 16u; ++s) {

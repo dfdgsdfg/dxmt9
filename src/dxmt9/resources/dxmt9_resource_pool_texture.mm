@@ -166,6 +166,15 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
   record.desc = desc;
   record.directShape = computeDirectTextureShape(desc.type, desc.format);
   record.physicalMipLevels = physicalTextureMipLevelCount(desc);
+  if (desc.pool == core::Pool::SystemMem || desc.pool == core::Pool::Managed) {
+    const u32 slices = desc.type == core::TextureType::Cube ? 6u : 1u;
+    const u32 levels = std::max(1u, std::min(desc.levels, record.physicalMipLevels));
+    auto tracker = std::make_shared<TextureDirtyTracker>();
+    tracker->slices = slices;
+    tracker->levels = levels;
+    tracker->subresources.resize(static_cast<std::size_t>(slices) * levels);
+    record.dirtyTracker = std::move(tracker);
+  }
   // R-BACK-5.7 / R-BACK-5.10: every pool — including SYSTEMMEM and
   // SCRATCH — gets a Shared-mode Metal texture backing. SYSTEMMEM in
   // particular is the standard D3D9 staging path: app does
@@ -499,6 +508,15 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   record.desc = desc;
   record.directShape = computeDirectTextureShape(desc.type, desc.format);
   record.physicalMipLevels = physicalTextureMipLevelCount(desc);
+  if (desc.pool == core::Pool::SystemMem || desc.pool == core::Pool::Managed) {
+    const u32 slices = desc.type == core::TextureType::Cube ? 6u : 1u;
+    const u32 levels = std::max(1u, std::min(desc.levels, record.physicalMipLevels));
+    auto tracker = std::make_shared<TextureDirtyTracker>();
+    tracker->slices = slices;
+    tracker->levels = levels;
+    tracker->subresources.resize(static_cast<std::size_t>(slices) * levels);
+    record.dirtyTracker = std::move(tracker);
+  }
   record.ioSurfaceId = backing.ioSurfaceId;
   record.texture = backing.texture;
   record.shaderReadTexture = backing.shaderReadTexture;
@@ -1368,6 +1386,19 @@ void Pool::markTextureUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
   textureArena_.updateMetadataShared(
       handle.value, [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
+}
+
+void Pool::addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool hasBox, u32 left,
+                              u32 top, u32 front, u32 right, u32 bottom, u32 back) noexcept {
+  if (!handle) return;
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    if (!rec.dirtyTracker) return;
+    const u32 mipW = std::max(1u, rec.desc.width >> std::min(level, 31u));
+    const u32 mipH = std::max(1u, rec.desc.height >> std::min(level, 31u));
+    const u32 mipD = std::max(1u, rec.desc.depth >> std::min(level, 31u));
+    rec.dirtyTracker->mark(slice, level, mipW, mipH, mipD, hasBox, left, top, front, right, bottom,
+                           back);
+  });
 }
 
 void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {

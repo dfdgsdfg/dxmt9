@@ -2236,7 +2236,7 @@ arches = ["x64", "x86"]
 area = "resource-locking"
 owner = "core/resources"
 requirements = ["R-TEST-12.13"]
-acceptance = ["vertex-buffer lock flags, double-lock rejection, unlock rejection, DISCARD, and NOOVERWRITE behavior match Wine oracle"]
+acceptance = ["vertex-buffer lock flags, nested lock counting, unlock always D3D_OK, DISCARD, and NOOVERWRITE behavior match Wine oracle"]
 status = "partial"
 
 [[case.evidence]]
@@ -4605,7 +4605,7 @@ arches = ["x64", "x86"]
 area = "clear"
 owner = "core/encoder"
 requirements = ["R-TEST-12.14"]
-acceptance = ["Clear with D3DCLEAR_TARGET succeeds for Count=0+NULL rects and rejects Count=0+non-NULL rects and Count>0+NULL rects with D3DERR_INVALIDCALL"]
+acceptance = ["Clear with D3DCLEAR_TARGET succeeds for Count=0+NULL rects, Count=0+non-NULL rects (no-op), and Count>0+NULL rects (full clear) matching Wine oracle"]
 status = "partial"
 
 [[case.evidence]]

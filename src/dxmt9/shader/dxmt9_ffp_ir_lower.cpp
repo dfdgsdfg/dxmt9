@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <vector>
 
@@ -616,11 +617,13 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       const ValueId cArg0 = selectArg(sk.colorArg0, current, texColor, st);
       ValueId stageRes = applyTextureOp(sk.colorOp, cArg1, cArg2, cArg0, current, texColor);
 
-      const ValueId aArg1 = selectArg(sk.alphaArg1, current, texColor, st);
-      const ValueId aArg2 = selectArg(sk.alphaArg2, current, texColor, st);
-      const ValueId aArg0 = selectArg(sk.alphaArg0, current, texColor, st);
-      const ValueId alphaRes = applyTextureOp(sk.alphaOp, aArg1, aArg2, aArg0, current, texColor);
-      stageRes = b.merge4(stageRes, alphaRes, 0x8u);
+      if (sk.colorOp != 24u) {
+        const ValueId aArg1 = selectArg(sk.alphaArg1, current, texColor, st);
+        const ValueId aArg2 = selectArg(sk.alphaArg2, current, texColor, st);
+        const ValueId aArg0 = selectArg(sk.alphaArg0, current, texColor, st);
+        const ValueId alphaRes = applyTextureOp(sk.alphaOp, aArg1, aArg2, aArg0, current, texColor);
+        stageRes = b.merge4(stageRes, alphaRes, 0x8u);
+      }
 
       if (sk.resultArg == 5u) {
         temp = stageRes;
@@ -799,12 +802,25 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     outPointSize = b.addOutput(2u, shaders::kPointSize0LocationIndex, OutputSemantic::PointSize, 4u,
                                0u, ValueType::f32Ty(1u));
   }
-  OutputId outClipDist{};
-  const bool emitClip =
+  std::array<OutputId, core::kMaxClipPlanes> outClipDists{};
+  u32 clipOutCount = 0u;
+  u32 singleClipIdx = 0u;
+  const bool anyClipPlane =
       shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask);
-  if (emitClip) {
-    outClipDist = b.addOutput(0u, shaders::kClipDistanceLocationIndex, OutputSemantic::ClipDistance,
-                              0u, 0u, ValueType::f32Ty(1u));
+  const u32 activeClipMask =
+      (key.clipPlaneMask | context.clipPlaneMask) & ((1u << core::kMaxClipPlanes) - 1u);
+  const u32 activeClipCount = anyClipPlane ? static_cast<u32>(std::popcount(activeClipMask)) : 0u;
+  if (activeClipCount == 1u) {
+    clipOutCount = 1u;
+    singleClipIdx = static_cast<u32>(std::countr_zero(activeClipMask));
+    outClipDists[0] = b.addOutput(0u, shaders::kClipDistanceLocationIndex,
+                                  OutputSemantic::ClipDistance, 0u, 0u, ValueType::f32Ty(1u));
+  } else if (activeClipCount >= 2u) {
+    clipOutCount = core::kMaxClipPlanes;
+    for (u32 i = 0u; i < core::kMaxClipPlanes; ++i) {
+      outClipDists[i] = b.addOutput(i, shaders::kClipDistanceLocationIndex,
+                                    OutputSemantic::ClipDistance, 0u, 0u, ValueType::f32Ty(1u));
+    }
   }
 
   // Helper to load a 4x4 matrix from FfpVsConsts at `baseOffset`.
@@ -1068,22 +1084,31 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     }
 
     // Apply per-stage texture transform matrix: D3D9 row-vector multiply `tc * M`
-    // (FfpSemantics.lean, R-VERIF-27.4). Projection runs per-pixel in FS.
+    // (FfpSemantics.lean, R-VERIF-27.4). Pre-transformed (XYZRHW) vertices and
+    // COUNT1 bypass the matrix (Wine utils.c:5538); passthrough 1D/2D coords
+    // expand as (u,1,0,0) / (u,v,1,0) so row 3/4 does not shift 2D coords.
     const u32 flags = key.texTransformFlags[st];
     const u32 count = flags & 0xffu;
-    if (count > 0u) {
+    if (!layout->preTransformed && count >= 2u && count <= 4u) {
+      ValueId xfCoord = tc;
+      if (tcGen == 0u && tcIndex < kMaxTextureStages && layout->hasTexcoord[tcIndex]) {
+        const u32 comps = layout->texcoordComponents[tcIndex];
+        if (comps == 1u) {
+          xfCoord = b.mk4(b.lane(tc, 0u), b.cF(1.0f), b.cF(0.0f), b.cF(0.0f));
+        } else if (comps == 2u) {
+          xfCoord = b.mk4(b.lane(tc, 0u), b.lane(tc, 1u), b.cF(1.0f), b.cF(0.0f));
+        }
+      }
       const size_t baseOff = offsetof(FfpVsConsts, ffpTextureTransforms) + st * 64u;
       const ValueId r0 = b.loadFfpVsF4(baseOff + 0u);
       const ValueId r1 = b.loadFfpVsF4(baseOff + 16u);
       const ValueId r2 = b.loadFfpVsF4(baseOff + 32u);
       const ValueId r3 = b.loadFfpVsF4(baseOff + 48u);
-      ValueId transformed = b.mul4(b.splat4(b.lane(tc, 0u)), r0);
-      transformed = b.mad4(b.splat4(b.lane(tc, 1u)), r1, transformed);
-      transformed = b.mad4(b.splat4(b.lane(tc, 2u)), r2, transformed);
-      transformed = b.mad4(b.splat4(b.lane(tc, 3u)), r3, transformed);
-      if (count == 1u) {
-        tc = b.mk4(b.lane(transformed, 0u), b.cF(0.0f), b.cF(0.0f), b.cF(1.0f));
-      } else if (count == 2u) {
+      ValueId transformed = b.mul4(b.splat4(b.lane(xfCoord, 0u)), r0);
+      transformed = b.mad4(b.splat4(b.lane(xfCoord, 1u)), r1, transformed);
+      transformed = b.mad4(b.splat4(b.lane(xfCoord, 2u)), r2, transformed);
+      transformed = b.mad4(b.splat4(b.lane(xfCoord, 3u)), r3, transformed);
+      if (count == 2u) {
         tc = b.mk4(b.lane(transformed, 0u), b.lane(transformed, 1u), b.cF(0.0f), b.cF(1.0f));
       } else if (count == 3u) {
         tc = b.mk4(b.lane(transformed, 0u), b.lane(transformed, 1u), b.lane(transformed, 2u),
@@ -1230,12 +1255,14 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
             : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
     if (shaders::generated::pointScaleActive(layout->preTransformed, key.pointScaleEnable)) {
       const ValueId pDist = b.length3(cameraPos);
+      const ValueId vpH =
+          b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportSize) + sizeof(float));
       const ValueId scaleA = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleA));
       const ValueId scaleB = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleB));
       const ValueId scaleC = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleC));
       const ValueId atten =
           b.add1(b.add1(scaleA, b.mul1(scaleB, pDist)), b.mul1(scaleC, b.mul1(pDist, pDist)));
-      psize = b.mul1(psize, b.rsq1(b.max1(atten, b.cF(1.0e-6f))));
+      psize = b.mul1(b.mul1(psize, vpH), b.rsq1(b.max1(atten, b.cF(1.0e-6f))));
     }
     const ValueId pMin = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSizeMin));
     const ValueId pMax = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSizeMax));
@@ -1243,18 +1270,25 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     b.emitVoid(StoreOutput{outPointSize, psize});
   }
 
-  // User clip planes (up to 6 collapsed to single Apple Metal [[clip_distance]]).
-  if (outClipDist.valid()) {
+  // User clip planes: single active plane emits scalar [[clip_distance]] (no 1.0f cap);
+  // two or more active planes emit per-plane [[clip_distance]][6] outputs (MSL fallback).
+  if (clipOutCount == 1u && outClipDists[0].valid()) {
     const ValueId cpMask = b.loadFfpVsScalarU32(offsetof(FfpVsConsts, clipPlaneMask));
-    ValueId minClip = b.cF(1.0f);
+    const ValueId plane = b.loadFfpVsF4(offsetof(FfpVsConsts, clipPlanes) + singleClipIdx * 16u);
+    const ValueId d = b.dp4(plane, outPosVal);
+    const ValueId bit =
+        b.bin(BinaryKind::BitAnd, ValueType::u32Ty(1u), cpMask, b.cU(1u << singleClipIdx));
+    const ValueId active = b.cmp1(BinaryKind::Ne, bit, b.cU(0u));
+    b.emitVoid(StoreOutput{outClipDists[0], b.sel1(active, d, b.cF(1.0f))});
+  } else if (clipOutCount == core::kMaxClipPlanes) {
+    const ValueId cpMask = b.loadFfpVsScalarU32(offsetof(FfpVsConsts, clipPlaneMask));
     for (u32 i = 0u; i < core::kMaxClipPlanes; ++i) {
       const ValueId plane = b.loadFfpVsF4(offsetof(FfpVsConsts, clipPlanes) + i * 16u);
       const ValueId d = b.dp4(plane, outPosVal);
       const ValueId bit = b.bin(BinaryKind::BitAnd, ValueType::u32Ty(1u), cpMask, b.cU(1u << i));
       const ValueId active = b.cmp1(BinaryKind::Ne, bit, b.cU(0u));
-      minClip = b.sel1(active, b.min1(minClip, d), minClip);
+      b.emitVoid(StoreOutput{outClipDists[i], b.sel1(active, d, b.cF(1.0f))});
     }
-    b.emitVoid(StoreOutput{outClipDist, minClip});
   }
 
   b.emitVoid(StoreOutput{outPos, outPosVal});

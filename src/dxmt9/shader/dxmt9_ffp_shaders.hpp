@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace dxmt9::drawshader {
 struct ShaderSourceContext;
@@ -322,6 +323,9 @@ inline std::optional<shaders::VertexDescriptorSpec> buildFfpVertexDescriptorSpec
   }
   return out;
 }
+
+// Expands a D3D9 FVF bitmask into canonical stream-0 VertexElement entries.
+void expandFvfToVertexElements(std::uint32_t fvf, core::VertexElementArray& out);
 
 // Generate Metal Shading Language source for the FFP vertex / pixel
 // shaders keyed by (key, ShaderSourceContext). Outputs a complete standalone MSL

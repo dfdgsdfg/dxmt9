@@ -38,4 +38,10 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
                      const core::BackendLimits& limits, const core::ReadbackDesc& desc,
                      core::ReadbackPixels& pixels);
 
+// Synchronous CPU->GPU upload for lockable depth surfaces (D16_LOCKABLE /
+// D32F_LOCKABLE) whose Metal backing is StorageModePrivate.
+bool uploadDepthSurface(CommandQueue& queue, resources::Pool& pool,
+                        metal_base::MtlDeviceHandle device, core::SurfaceHandle handle,
+                        std::uint32_t rowPitch, std::span<const std::uint8_t> bytes);
+
 }  // namespace dxmt9::encoders

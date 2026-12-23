@@ -362,8 +362,11 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
   }
 
   std::ostringstream out;
+  const bool multiClip =
+      isVs && (std::popcount(abi.clipPlaneMask & ((1u << core::kMaxClipPlanes) - 1u)) >= 2);
   shaders::ShaderPreludeOptions preludeOpts;
-  preludeOpts.withClipDistances = (abi.clipPlaneMask != 0u);
+  preludeOpts.withClipDistances = isVs && (abi.clipPlaneMask != 0u);
+  preludeOpts.withClipDistanceArray = multiClip;
   preludeOpts.vsOutLayout = abi.vsOutLayout;
   preludeOpts.centroidColor = abi.centroidColor;
   preludeOpts.centroidSecondaryColor = abi.centroidSecondaryColor;
@@ -553,7 +556,11 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         out << "  out.pointSize = clamp(ffpVs.pointSize, ffpVs.pointSizeMin, "
                "ffpVs.pointSizeMax);\n";
       }
-      if (abi.clipPlaneMask != 0u) out << "  out.clipDistance0 = 1.0f;\n";
+      if (preludeOpts.withClipDistanceArray) {
+        out << "  for (uint i = 0u; i < 6u; ++i) out.clipDistance[i] = 1.0f;\n";
+      } else if (preludeOpts.withClipDistances) {
+        out << "  out.clipDistance0 = 1.0f;\n";
+      }
       out << "  return out;\n";
       out << "}\n";
       out << "// decoded d3d hash " << mod.hash << "\n";
@@ -1217,9 +1224,26 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   }
                   break;
                 }
-                case UnaryKind::Rsq:
-                  expr = "rsqrt(" + s + ")";
+                case UnaryKind::Rsq: {
+                  const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
+                  if (fastMath && isProvenLowerBoundAtLeast(mod, x.src, fullMask, 1.0e-6f)) {
+                    expr = "rsqrt(" + s + ")";
+                  } else {
+                    const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                    const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                    const char* maxLit =
+                        (dstScalar == ScalarType::Float16) ? "65504.0h" : "3.402823466e+38f";
+                    const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                    const std::string oneVal =
+                        (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
+                    const std::string maxVal =
+                        (inst.type.lanes > 1u) ? (ty + "(" + maxLit + ")") : std::string(maxLit);
+                    expr = "select(" + maxVal + ", clamp(rsqrt(select(" + oneVal + ", (" + s +
+                           "), (" + s + ") > " + zeroLit + ")), " + zeroLit + ", " + maxLit +
+                           "), (" + s + ") > " + zeroLit + ")";
+                  }
                   break;
+                }
                 case UnaryKind::Sqrt:
                   expr = "sqrt(" + s + ")";
                   break;
@@ -1229,9 +1253,29 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                 case UnaryKind::Exp:
                   expr = "exp(" + s + ")";
                   break;
-                case UnaryKind::Log2:
-                  expr = "log2(" + s + ")";
+                case UnaryKind::Log2: {
+                  const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
+                  if (fastMath && isProvenLowerBoundAtLeast(mod, x.src, fullMask, 1.0e-6f)) {
+                    expr = "log2(" + s + ")";
+                  } else {
+                    const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                    const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                    const char* maxLit =
+                        (dstScalar == ScalarType::Float16) ? "65504.0h" : "3.402823466e+38f";
+                    const char* negMaxLit =
+                        (dstScalar == ScalarType::Float16) ? "-65504.0h" : "-3.402823466e+38f";
+                    const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                    const std::string oneVal =
+                        (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
+                    const std::string negMaxVal = (inst.type.lanes > 1u)
+                                                      ? (ty + "(" + negMaxLit + ")")
+                                                      : std::string(negMaxLit);
+                    expr = "select(" + negMaxVal + ", clamp(log2(select(" + oneVal + ", (" + s +
+                           "), (" + s + ") > " + zeroLit + ")), " + negMaxLit + ", " + maxLit +
+                           "), (" + s + ") > " + zeroLit + ")";
+                  }
                   break;
+                }
                 case UnaryKind::Frc:
                   expr = "fract(" + s + ")";
                   break;
@@ -1703,7 +1747,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                     out << indent << "out.pointSize = " << val << ";\n";
                     break;
                   case OutputSemantic::ClipDistance:
-                    out << indent << "out.clipDistance0 = " << val << ";\n";
+                    if (preludeOpts.withClipDistanceArray) {
+                      out << indent << "out.clipDistance[" << o.registerIndex << "] = " << val
+                          << ";\n";
+                    } else {
+                      out << indent << "out.clipDistance0 = " << val << ";\n";
+                    }
                     break;
                   case OutputSemantic::Extra:
                     out << indent << "out.extraVarying" << o.registerIndex << " = " << val << ";\n";

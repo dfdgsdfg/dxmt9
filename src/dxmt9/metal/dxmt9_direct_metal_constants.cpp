@@ -339,28 +339,25 @@ state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s, bool preTransfo
   out.textureFactor = argb(s.renderStates[RS_TEXTURE_FACTOR]);
   out.alphaTestEnable = !debug::disableAlphaTest() && (s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u);
   out.alphaTestFunc = s.renderStates[RS_ALPHA_FUNC];
-  const auto fogSel = shaders::generated::resolveFfpFogSelection(
-      s.renderStates[RS_FOG_ENABLE] != 0u, s.renderStates[RS_FOG_TABLE_MODE],
-      s.renderStates[RS_FOG_FROM_VERTEX]);
+  const bool fogEnable = s.renderStates[RS_FOG_ENABLE] != 0u;
+  const u32 fogTableMode = s.renderStates[RS_FOG_TABLE_MODE];
+  const u32 fogVertexMode = s.renderStates[RS_FOG_FROM_VERTEX];
+  const bool projOrthoOrUnset =
+      isProjectionOrthogonalOrUnset(s.transforms[DirectEncodeState::kTransformProjection]);
+  const auto fogSel = shaders::generated::resolveFfpFogSelection(fogEnable, fogTableMode,
+                                                                 fogVertexMode);
   std::visit(util::Overloaded{
                  [&](shaders::generated::FfpFogDisabled) {
                    out.fogMode = static_cast<u32>(FogMode::None);
-                   out.fogSource = 0u;
                  },
-                 [&](shaders::generated::FfpTableFog f) {
-                   const bool useWFog =
-                       !preTransformed &&
-                       !isProjectionOrthogonalOrUnset(
-                           s.transforms[DirectEncodeState::kTransformProjection]);
-                   out.fogMode = static_cast<u32>(f.mode);
-                   out.fogSource = useWFog ? 2u : 0u;
-                 },
+                 [&](shaders::generated::FfpTableFog f) { out.fogMode = static_cast<u32>(f.mode); },
                  [&](shaders::generated::FfpVertexFog f) {
                    out.fogMode = static_cast<u32>(f.mode);
-                   out.fogSource = 1u;
                  },
              },
              fogSel);
+  out.fogSource = shaders::generated::resolveFfpFogSourceWithProj(
+      fogEnable, fogTableMode, fogVertexMode, preTransformed, projOrthoOrUnset);
   out.fogColor = argb(s.renderStates[RS_FOG_COLOR]);
   out.alphaRef = static_cast<float>(s.renderStates[RS_ALPHA_REF]) / 255.0f;
   out.fogStart = std::bit_cast<float>(s.renderStates[RS_FOG_START]);

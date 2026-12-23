@@ -406,6 +406,51 @@ struct BufferRecord {
   bool hasVersionedBacking() const noexcept { return isDynamicRename || isManagedVersioned; }
 };
 
+struct TextureDirtyBox {
+  u32 left = 0u;
+  u32 top = 0u;
+  u32 front = 0u;
+  u32 right = 0u;
+  u32 bottom = 0u;
+  u32 back = 0u;
+  bool dirty = false;
+};
+
+struct TextureDirtyTracker {
+  mutable std::mutex mutex{};
+  bool allDirty = true;
+  u32 slices = 1u;
+  u32 levels = 1u;
+  std::vector<TextureDirtyBox> subresources{};
+
+  void mark(u32 slice, u32 level, u32 mipW, u32 mipH, u32 mipD, bool hasBox, u32 left, u32 top,
+            u32 front, u32 right, u32 bottom, u32 back) noexcept {
+    std::lock_guard lock(mutex);
+    if (allDirty) return;
+    if (slice >= slices || level >= levels) return;
+    const std::size_t idx = static_cast<std::size_t>(slice) * levels + level;
+    if (idx >= subresources.size()) return;
+    const u32 l = hasBox ? std::min(left, mipW) : 0u;
+    const u32 t = hasBox ? std::min(top, mipH) : 0u;
+    const u32 f = hasBox ? std::min(front, mipD) : 0u;
+    const u32 r = hasBox ? std::min(std::max(l, right), mipW) : mipW;
+    const u32 bt = hasBox ? std::min(std::max(t, bottom), mipH) : mipH;
+    const u32 bk = hasBox ? std::min(std::max(f, back), mipD) : mipD;
+    if (r <= l || bt <= t || bk <= f) return;
+    auto& d = subresources[idx];
+    if (!d.dirty) {
+      d = {l, t, f, r, bt, bk, true};
+    } else {
+      d.left = std::min(d.left, l);
+      d.top = std::min(d.top, t);
+      d.front = std::min(d.front, f);
+      d.right = std::max(d.right, r);
+      d.bottom = std::max(d.bottom, bt);
+      d.back = std::max(d.back, bk);
+    }
+  }
+};
+
 struct TextureRecord {
   core::TextureDesc desc{};
   // D3D9 AUTOGEN textures expose only level 0 through GetLevelCount /
@@ -442,6 +487,7 @@ struct TextureRecord {
   u64 shaderReadGpuResourceId = 0u;
   u64 srgbShaderReadGpuResourceId = 0u;
   std::shared_ptr<struct DepthAliasBacking> depthAliasBacking;
+  std::shared_ptr<TextureDirtyTracker> dirtyTracker;
   u64 depthAliasGroupId = 0u;
 };
 
@@ -1315,6 +1361,7 @@ public:
   // record mutation; the caller need not hold the queue mutex.
   bool uploadBufferData(metal_base::MtlDeviceRef device, u64 handleValue, const std::uint8_t* bytes,
                         std::size_t byteCount, u64 completedSeqId);
+  bool readActiveBufferContents(u64 handleValue, std::span<std::uint8_t> dst) const noexcept;
 
   // Publish only the byte range written by a DEFAULT+DYNAMIC
   // D3DLOCK_NOOVERWRITE lock. The range is validated against the logical
@@ -1557,6 +1604,8 @@ public:
   // either admission rule.
   void markBufferSnapshotUsesBatch(const BufferUseStampBatch& stamps, u64 seqId);
   void markTextureUse(core::Handle handle, u64 seqId);
+  void addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool hasBox, u32 left,
+                          u32 top, u32 front, u32 right, u32 bottom, u32 back) noexcept;
   void markSurfaceUse(core::Handle handle, u64 seqId);
   u64 textureLastUsedSeqId(core::Handle handle) const noexcept;
   u64 surfaceLastUsedSeqId(core::Handle handle) const noexcept;

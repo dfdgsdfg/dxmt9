@@ -87,6 +87,7 @@ struct CrossTraceInput {
   std::string_view loweringTraceText{};
   std::string_view psCoordTraceText{};
   std::string_view fusionTraceText{};
+  std::vector<std::string> requiredSections{};
 };
 
 // Extracts the `PRE_IR` body (up to and including `END_IR`) from an AIR
@@ -105,6 +106,8 @@ struct RuntimeCrossCertifyStats {
   std::uint64_t validated = 0u;
   std::uint64_t rejected = 0u;
   std::uint64_t validatorErrors = 0u;
+  std::uint64_t emissionFailures = 0u;
+  std::uint64_t skippedEmpty = 0u;
 };
 
 struct RuntimeCrossDrawCapture {

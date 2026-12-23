@@ -119,10 +119,17 @@ test('dxmt9-pe-device-abi-audit-negative-spec', python3,
      suite: ['pe', 'audits', 'scripts'])
 
 verify_tla_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_tla.sh')
-test('dxmt9-verify-tla', bash, args: [verify_tla_script],
-     suite: ['tla'],
+test('dxmt9-verify-tla', bash, args: [verify_tla_script, '--inventory-only'],
+     suite: ['tla', 'audits', 'scripts'],
      is_parallel: false,
-     timeout: 300)
+     timeout: 60)
+foreach tla_dom : ['direct_wire', 'pe', 'pipeline', 'present', 'queries', 'resources', 'rings', 'tracing']
+  test('dxmt9-verify-tla-' + tla_dom.replace('_', '-'), bash,
+       args: [verify_tla_script, '--domain', tla_dom],
+       suite: ['tla'],
+       is_parallel: false,
+       timeout: 300)
+endforeach
 verify_lean_rings_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_rings.sh')
 test('dxmt9-verify-lean-rings', bash, args: [verify_lean_rings_script],
      suite: ['verification', 'scripts', 'cpu'],

@@ -687,8 +687,12 @@ public:
           pRect->bottom <= pRect->top) {
         return D3DERR_INVALIDCALL;
       }
+      return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 1u, static_cast<uint32_t>(pRect->left),
+                                               static_cast<uint32_t>(pRect->top), 0u,
+                                               static_cast<uint32_t>(pRect->right),
+                                               static_cast<uint32_t>(pRect->bottom), 1u));
     }
-    return S_OK;
+    return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u));
   }
 };
 
@@ -1145,7 +1149,14 @@ public:
         return D3DERR_INVALIDCALL;
       }
     }
-    return S_OK;
+    if (pRect) {
+      return hr32(dxmt9c_texture_add_dirty_box(
+          t_, static_cast<uint32_t>(face), 1u, static_cast<uint32_t>(pRect->left),
+          static_cast<uint32_t>(pRect->top), 0u, static_cast<uint32_t>(pRect->right),
+          static_cast<uint32_t>(pRect->bottom), 1u));
+    }
+    return hr32(dxmt9c_texture_add_dirty_box(t_, static_cast<uint32_t>(face), 0u, 0u, 0u, 0u, 0u,
+                                             0u, 0u));
   }
 };
 
@@ -1507,10 +1518,19 @@ public:
 
     return hr;
   }
-  HRESULT STDMETHODCALLTYPE AddDirtyBox(const D3DBOX*) noexcept override {
-    // stub: Wine returns S_OK; dxmt9 uploads dirty regions via the chunk recorder,
-    // AddDirtyBox is an optimization hint.
-    return S_OK;
+  HRESULT STDMETHODCALLTYPE AddDirtyBox(const D3DBOX* pBox) noexcept override {
+    if (pBox) {
+      if (pBox->Right <= pBox->Left || pBox->Bottom <= pBox->Top || pBox->Back <= pBox->Front) {
+        return D3DERR_INVALIDCALL;
+      }
+      return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 1u, static_cast<uint32_t>(pBox->Left),
+                                               static_cast<uint32_t>(pBox->Top),
+                                               static_cast<uint32_t>(pBox->Front),
+                                               static_cast<uint32_t>(pBox->Right),
+                                               static_cast<uint32_t>(pBox->Bottom),
+                                               static_cast<uint32_t>(pBox->Back)));
+    }
+    return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u));
   }
 };
 

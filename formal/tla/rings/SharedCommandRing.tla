@@ -11,16 +11,22 @@
  *    (allowing PE to reuse the slot for token 3 while token 1 is still queued
  *    or decoding). On non-blocking `QueueRejected`, ingress retains the copy
  *    and keeps the slot `Deferred` until retry enqueues the preserved copy.
- *  - EarlyReleaseBeforeDecode: Enqueues direct slot reference without copy
- *    and releases slot -> `Free` before decode -> PE overwrites live bytes.
+ *  - Arbitrary slot choice in PePublish(s)/UnixBeginCopy(s) intentionally
+ *    over-approximates overwrite safety; strict FIFO ordering is verified in
+ *    SharedCommandRingDoorbell.tla and Dxmt9Rings.CommandRing.
+ *  - EarlyReleaseBeforeDecode: Protects the slot in `Decoding` until decode
+ *    begins, then enqueues a direct slot reference without copy and prematurely
+ *    releases the slot -> `Free` before decode finishes -> PE overwrites live
+ *    bytes mid-decode (`WorkerFinishDecode`).
  *  - OverwriteSubmittedSlot: PE overwrites a `Submitted` or `Copying` slot.
  *  - RetryDropsSlab: On non-blocking `QueueRejected`, ingress drops private
  *    copy and releases slot -> `Free` while scheduling retry -> PE overwrites
  *    live bytes before retry reads slot.
  *  - ReleaseBeforeCopy: Ingress releases slot -> `Free` before snapshot copy
  *    completes -> PE overwrites live bytes during copy.
- *  - QueueReadsSlotInsteadOfCopy: Queue stores direct slot reference instead
- *    of the independent snapshot copy -> PE reuses slot before decode.
+ *  - QueueReadsSlotInsteadOfCopy: Releases slot at admission while queue stores
+ *    a direct slot reference instead of the independent snapshot copy -> PE
+ *    reuses slot while queued (`WorkerBeginDecode`).
  *  - RetryLosesCopy: On non-blocking `QueueRejected`, ingress retains slot
  *    lock but loses its private snapshot copy before retry -> corrupted item.
  *)
@@ -39,7 +45,7 @@ ASSUME Mode \in {
 
 Slots == {1, 2}
 Tokens == 0..4
-SlotStates == {"Free", "Submitted", "Copying", "Deferred"}
+SlotStates == {"Free", "Submitted", "Copying", "Deferred", "Decoding"}
 NoActiveItem == [valid |-> FALSE, slot |-> 1, expectedToken |-> 0, copiedToken |-> 0, usesCopy |-> TRUE]
 
 VARIABLES
@@ -114,7 +120,9 @@ UnixAdmitCopyAndRelease(s) ==
              copiedToken |-> snapTok,
              usesCopy |-> usesCopy
            ])
-        /\ state' = [state EXCEPT ![s] = "Free"]
+        /\ state' = IF Mode = "EarlyReleaseBeforeDecode"
+                      THEN [state EXCEPT ![s] = "Decoding"]
+                      ELSE [state EXCEPT ![s] = "Free"]
         /\ copyExpected' = [copyExpected EXCEPT ![s] = 0]
         /\ UNCHANGED <<slotToken, deferredToken, deferredCopyToken, activeItem, nextToken>>
 
@@ -187,7 +195,10 @@ WorkerBeginDecode ==
              usesCopy |-> item.usesCopy
            ]
         /\ queue' = Tail(queue)
-        /\ UNCHANGED <<state, slotToken, copyExpected, deferredToken, deferredCopyToken, nextToken>>
+        /\ state' = IF Mode = "EarlyReleaseBeforeDecode"
+                      THEN [state EXCEPT ![item.slot] = "Free"]
+                      ELSE state
+        /\ UNCHANGED <<slotToken, copyExpected, deferredToken, deferredCopyToken, nextToken>>
 
 WorkerFinishDecode ==
   /\ activeItem.valid

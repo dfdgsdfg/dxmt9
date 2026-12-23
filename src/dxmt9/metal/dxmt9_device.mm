@@ -396,10 +396,21 @@ public:
                                   std::span<const std::uint8_t> patchBytes) override {
     return queue_.patchManagedBufferRangeGpu(handle, offset, patchBytes);
   }
+  bool readActiveBufferContents(core::BufferHandle handle, std::span<std::uint8_t> dst) override {
+    return queue_.pool().readActiveBufferContents(handle.value, dst);
+  }
+  void addTextureDirtyBox(core::TextureHandle handle, std::uint32_t slice, std::uint32_t level,
+                          bool hasBox, std::uint32_t left, std::uint32_t top, std::uint32_t front,
+                          std::uint32_t right, std::uint32_t bottom,
+                          std::uint32_t back) override {
+    queue_.pool().addTextureDirtyBox(handle, slice, level, hasBox, left, top, front, right, bottom,
+                                     back);
+  }
   bool patchManagedBufferRangesGpu(core::BufferHandle handle,
                                    std::span<const resources::ManagedPatchSlice> slices,
-                                   std::span<const std::uint8_t> patchBytes) override {
-    return queue_.patchManagedBufferRangesGpu(handle, slices, patchBytes);
+                                   std::span<const std::uint8_t> patchBytes,
+                                   bool waitIfFull = true, bool* outQueueFull = nullptr) override {
+    return queue_.patchManagedBufferRangesGpu(handle, slices, patchBytes, waitIfFull, outQueueFull);
   }
   bool shouldThrottleAllocations() const noexcept override {
     return queue_.pool().shouldThrottleAllocations();

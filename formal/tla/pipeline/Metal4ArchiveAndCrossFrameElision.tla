@@ -2,11 +2,14 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety model for Tiers 3 & 4 stateful structures:
-\*  1) `CrossFrameTransientLedger` (`src/dxmt9/metal/dxmt9_cross_frame_elision.hpp`):
-\*     an aspect is eligible for Present-boundary `MTLStoreActionDontCare` only
-\*     when `~everReadBeforeClear /\ streak >= MinFrames`. Any read/load/sample
-\*     before clear permanently sets `everReadBeforeClear = TRUE` and forces
-\*     `MTLStoreActionStore` so temporal history buffers can never be elided.
+\*  1) D3D9-discard-only cross-frame store elision policy (`d3d9CrossFrameDiscardMask`,
+\*     `MetalDirectBackendOps::resolveSurfaceCrossFrameDiscardMask`):
+\*     - With `RequireExplicitD3d9Discard = TRUE` (production, post-R1/F1), Present
+\*       elides a surface store ONLY when `isD3d9Discardable = TRUE`.
+\*     - With `RequireExplicitD3d9Discard = FALSE` (the removed speculative clear-first
+\*       history policy), a non-discardable surface cleared for `MinFrames` consecutive
+\*       frames is elided on Present and then corrupted by a future `NoteReadBeforeClear`
+\*       on step 8 (violating `NoCorruptedElisionFault`).
 \*  2) Layered `MTL4Archive` persistence (`src/dxmt9/pipeline/dxmt9_shader_archive.mm`,
 \*     `dxmt9_archive_prewarm.mm`): cold boot writes base; warm boot with an
 \*     existing base writes only `.delta` and never overwrites/truncates base.
@@ -15,22 +18,25 @@ EXTENDS Naturals, TLC
 \*     returning the counter heap to the free pool.
 
 CONSTANTS
-  EnforceStickyReadPin,
+  RequireExplicitD3d9Discard,
   PreserveBaseOnWarm,
   ResolveBeforeRecycle
 
-ASSUME EnforceStickyReadPin \in BOOLEAN
+ASSUME RequireExplicitD3d9Discard \in BOOLEAN
 ASSUME PreserveBaseOnWarm \in BOOLEAN
 ASSUME ResolveBeforeRecycle \in BOOLEAN
 
 MinFrames == 3
-MaxStep == 7
+MaxStep == 8
 
 VARIABLES
-  \* Cross-frame ledger state for a surface aspect
+  \* Cross-frame elision state for a surface aspect
+  isD3d9Discardable,
   streak,
   touchedThisFrame,
   everReadBeforeClear,
+  elidedSinceLastWrite,
+  readElidedData,
   \* Layered MTL4Archive state
   baseExists,
   baseIntact,
@@ -39,22 +45,23 @@ VARIABLES
   tsPending,
   tsResolved,
   tsHeapRecycled,
-  stepCount,
-  corruptedElisionFault,
-  baseArchiveLossFault,
-  timestampRecycleFault
+  stepCount
 
 vars == <<
-  streak, touchedThisFrame, everReadBeforeClear,
+  isD3d9Discardable, streak, touchedThisFrame, everReadBeforeClear,
+  elidedSinceLastWrite, readElidedData,
   baseExists, baseIntact, deltaEntries,
   tsPending, tsResolved, tsHeapRecycled,
-  stepCount, corruptedElisionFault, baseArchiveLossFault, timestampRecycleFault
+  stepCount
 >>
 
 Init ==
+  /\ isD3d9Discardable \in BOOLEAN
   /\ streak = 0
   /\ touchedThisFrame = FALSE
   /\ everReadBeforeClear = FALSE
+  /\ elidedSinceLastWrite = FALSE
+  /\ readElidedData = FALSE
   /\ baseExists = FALSE
   /\ baseIntact = TRUE
   /\ deltaEntries = 0
@@ -62,14 +69,14 @@ Init ==
   /\ tsResolved = FALSE
   /\ tsHeapRecycled = FALSE
   /\ stepCount = 0
-  /\ corruptedElisionFault = FALSE
-  /\ baseArchiveLossFault = FALSE
-  /\ timestampRecycleFault = FALSE
 
 TypeOK ==
+  /\ isD3d9Discardable \in BOOLEAN
   /\ streak \in 0..MaxStep
   /\ touchedThisFrame \in BOOLEAN
   /\ everReadBeforeClear \in BOOLEAN
+  /\ elidedSinceLastWrite \in BOOLEAN
+  /\ readElidedData \in BOOLEAN
   /\ baseExists \in BOOLEAN
   /\ baseIntact \in BOOLEAN
   /\ deltaEntries \in 0..MaxStep
@@ -77,50 +84,49 @@ TypeOK ==
   /\ tsResolved \in BOOLEAN
   /\ tsHeapRecycled \in BOOLEAN
   /\ stepCount \in 0..MaxStep
-  /\ corruptedElisionFault \in BOOLEAN
-  /\ baseArchiveLossFault \in BOOLEAN
-  /\ timestampRecycleFault \in BOOLEAN
 
 \* Full clear on the surface aspect before any read in this frame.
 NoteFullClear ==
   /\ stepCount < MaxStep
   /\ ~touchedThisFrame
   /\ touchedThisFrame' = TRUE
+  /\ elidedSinceLastWrite' = FALSE
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<streak, everReadBeforeClear, baseExists, baseIntact, deltaEntries,
-                 tsPending, tsResolved, tsHeapRecycled,
-                 corruptedElisionFault, baseArchiveLossFault, timestampRecycleFault>>
+  /\ UNCHANGED <<isD3d9Discardable, streak, everReadBeforeClear, readElidedData,
+                 baseExists, baseIntact, deltaEntries,
+                 tsPending, tsResolved, tsHeapRecycled>>
 
-\* Read/Load/Sample before clear in this frame -> sticky pin!
+\* Read/Load/Sample before clear in this frame.
+\* Reading a non-discardable surface whose prior Present store was elided observes lost data.
 NoteReadBeforeClear ==
   /\ stepCount < MaxStep
   /\ ~touchedThisFrame
   /\ touchedThisFrame' = TRUE
   /\ everReadBeforeClear' = TRUE
   /\ streak' = 0
+  /\ readElidedData' = (readElidedData \/ (~isD3d9Discardable /\ elidedSinceLastWrite))
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<baseExists, baseIntact, deltaEntries,
-                 tsPending, tsResolved, tsHeapRecycled,
-                 corruptedElisionFault, baseArchiveLossFault, timestampRecycleFault>>
+  /\ UNCHANGED <<isD3d9Discardable, elidedSinceLastWrite,
+                 baseExists, baseIntact, deltaEntries,
+                 tsPending, tsResolved, tsHeapRecycled>>
 
 \* Present evaluates elision eligibility and advances frame boundary.
 PresentAndAdvanceFrame ==
   /\ stepCount < MaxStep
-  /\ LET eligible == IF EnforceStickyReadPin
-                     THEN (~everReadBeforeClear /\ streak >= MinFrames)
-                     ELSE (streak >= MinFrames \/ everReadBeforeClear)
-         badElide == eligible /\ everReadBeforeClear
+  /\ LET eligible == IF RequireExplicitD3d9Discard
+                     THEN isD3d9Discardable
+                     ELSE (isD3d9Discardable \/ (~everReadBeforeClear /\ streak >= MinFrames))
          nextStreak == IF touchedThisFrame /\ ~everReadBeforeClear
                        THEN (IF streak < MaxStep THEN streak + 1 ELSE streak)
                        ELSE 0
      IN
-     /\ corruptedElisionFault' = (corruptedElisionFault \/ badElide)
+     /\ elidedSinceLastWrite' = (elidedSinceLastWrite \/ (eligible /\ ~isD3d9Discardable))
      /\ streak' = nextStreak
      /\ touchedThisFrame' = FALSE
      /\ stepCount' = stepCount + 1
-     /\ UNCHANGED <<everReadBeforeClear, baseExists, baseIntact, deltaEntries,
-                    tsPending, tsResolved, tsHeapRecycled,
-                    baseArchiveLossFault, timestampRecycleFault>>
+     /\ UNCHANGED <<isD3d9Discardable, everReadBeforeClear, readElidedData,
+                    baseExists, baseIntact, deltaEntries,
+                    tsPending, tsResolved, tsHeapRecycled>>
 
 \* Cold boot persists base archive.
 PersistColdBaseArchive ==
@@ -129,9 +135,9 @@ PersistColdBaseArchive ==
   /\ baseExists' = TRUE
   /\ baseIntact' = TRUE
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<streak, touchedThisFrame, everReadBeforeClear, deltaEntries,
-                 tsPending, tsResolved, tsHeapRecycled,
-                 corruptedElisionFault, baseArchiveLossFault, timestampRecycleFault>>
+  /\ UNCHANGED <<isD3d9Discardable, streak, touchedThisFrame, everReadBeforeClear,
+                 elidedSinceLastWrite, readElidedData, deltaEntries,
+                 tsPending, tsResolved, tsHeapRecycled>>
 
 \* Warm boot compiles new PSOs and persists delta without overwriting base.
 PersistWarmDeltaArchive ==
@@ -140,14 +146,12 @@ PersistWarmDeltaArchive ==
   /\ IF PreserveBaseOnWarm
      THEN /\ deltaEntries' = deltaEntries + 1
           /\ baseIntact' = baseIntact
-          /\ baseArchiveLossFault' = baseArchiveLossFault
      ELSE /\ deltaEntries' = deltaEntries
           /\ baseIntact' = FALSE
-          /\ baseArchiveLossFault' = TRUE
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<streak, touchedThisFrame, everReadBeforeClear, baseExists,
-                 tsPending, tsResolved, tsHeapRecycled,
-                 corruptedElisionFault, timestampRecycleFault>>
+  /\ UNCHANGED <<isD3d9Discardable, streak, touchedThisFrame, everReadBeforeClear,
+                 elidedSinceLastWrite, readElidedData, baseExists,
+                 tsPending, tsResolved, tsHeapRecycled>>
 
 \* Issue a Metal 4 GPU timestamp into a counter heap.
 IssueTimestamp ==
@@ -157,9 +161,9 @@ IssueTimestamp ==
   /\ tsResolved' = FALSE
   /\ tsHeapRecycled' = FALSE
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<streak, touchedThisFrame, everReadBeforeClear,
-                 baseExists, baseIntact, deltaEntries,
-                 corruptedElisionFault, baseArchiveLossFault, timestampRecycleFault>>
+  /\ UNCHANGED <<isD3d9Discardable, streak, touchedThisFrame, everReadBeforeClear,
+                 elidedSinceLastWrite, readElidedData,
+                 baseExists, baseIntact, deltaEntries>>
 
 \* Complete CB: resolve counter heap before invalidating/recycling it.
 CompleteTimestampCb ==
@@ -169,15 +173,13 @@ CompleteTimestampCb ==
      THEN /\ tsResolved' = TRUE
           /\ tsHeapRecycled' = TRUE
           /\ tsPending' = FALSE
-          /\ timestampRecycleFault' = timestampRecycleFault
      ELSE /\ tsHeapRecycled' = TRUE
           /\ tsResolved' = FALSE
           /\ tsPending' = FALSE
-          /\ timestampRecycleFault' = TRUE
   /\ stepCount' = stepCount + 1
-  /\ UNCHANGED <<streak, touchedThisFrame, everReadBeforeClear,
-                 baseExists, baseIntact, deltaEntries,
-                 corruptedElisionFault, baseArchiveLossFault>>
+  /\ UNCHANGED <<isD3d9Discardable, streak, touchedThisFrame, everReadBeforeClear,
+                 elidedSinceLastWrite, readElidedData,
+                 baseExists, baseIntact, deltaEntries>>
 
 Done ==
   /\ stepCount = MaxStep
@@ -195,9 +197,9 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-NoCorruptedElisionFault == ~corruptedElisionFault
-NoBaseArchiveLossFault == ~baseArchiveLossFault /\ baseIntact
-NoTimestampUseAfterRecycleFault == ~timestampRecycleFault
+NoCorruptedElisionFault == ~readElidedData
+NoBaseArchiveLossFault == baseIntact
+NoTimestampUseAfterRecycleFault == tsHeapRecycled => tsResolved
 
 Safety ==
   /\ TypeOK

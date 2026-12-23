@@ -15,7 +15,9 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 `Classical.choice`, `Quot.sound`). Zero `sorry`, zero custom axioms.
 -/
 
-#print axioms Dxmt9TbdrValidator.validateDagHints_sound
+#print axioms Dxmt9TbdrValidator.validateDagHints_conforms_to_ref
+#print axioms Dxmt9TbdrValidator.stepBackwardEvent_marks_direct_reader_live
+#print axioms Dxmt9TbdrValidator.validateDagHints_no_discard_before_immediate_read
 #print axioms Dxmt9TbdrValidator.validateReorder_is_permutation
 #print axioms Dxmt9TbdrValidator.validateReorder_preserves_all_hazards
 #print axioms Dxmt9TbdrValidator.validateFusion_never_elides_live_attachment

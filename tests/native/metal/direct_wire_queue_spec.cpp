@@ -387,6 +387,34 @@ void resetAfterFailStopWithPriorWork() {
     require(queue.waitDrained());
     require(queue.progress().encodedOrdinal == prior + 1u);
   }
+
+  // C10/C14/C16: post-fail-stop recovery keeps present ordinals monotonic and
+  // allows subsequent present chunks to admit, encode, and retire cleanly.
+  {
+    DirectWireSlabPool pool;
+    std::atomic<unsigned> releases{0};
+    DirectEncodeQueue queue;
+    DirectQueueItem item;
+    require(queue.enqueueWireChunk(chunk(pool, releases, /*present=*/true), false));
+    require(queue.progress().lastPresentOrdinal == 1u);
+    queue.enterFailStop();
+    require(queue.isStoppedOrFailStoppedFast());
+    require(queue.resetAfterFailStop());
+    require(!queue.isStoppedOrFailStoppedFast());
+    queue.publishCompletedPresentOrdinal(1u);
+    queue.advancePresentOrdinalFloor(5u);
+    require(queue.progress().lastPresentOrdinal == 5u);
+    std::uint64_t fifoOrd = 0u;
+    require(queue.enqueueWireChunk(chunk(pool, releases, /*present=*/true), false, nullptr,
+                                   &fifoOrd));
+    require(queue.progress().lastPresentOrdinal == 6u);
+    require(queue.dequeueNext(item, false));
+    require(queue.markItemEncoded(fifoOrd));
+    require(queue.advanceWaterlineAndRetire(fifoOrd, fifoOrd));
+    require(queue.waitDrained());
+    require(queue.progress().lastPresentOrdinal == 6u);
+    require(queue.completedSeqIdFast() == fifoOrd);
+  }
 }
 }  // namespace
 

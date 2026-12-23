@@ -619,7 +619,9 @@ void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
       cachedMaxDrawableCount_ != maxDrawableCount) {
     if (asyncRing_) {
       asyncRing_->bumpGenerationAndRetireReady();
-      (void)asyncRing_->waitIdleForBarrier();
+      if (!asyncRing_->waitIdleForBarrier()) {
+        return;
+      }
     }
     lowLatencyPacer_.reset();
     if (policy_ == AcquirePolicy::PreAcquire) {
@@ -1090,7 +1092,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       }
     } else if (asyncRing_) {
       asyncRing_->bumpGenerationAndRetireReady();
-      (void)asyncRing_->waitIdleForBarrier();
+      if (!asyncRing_->waitIdleForBarrier()) {
+        result.acquired = true;
+        result.encoded = true;
+        return result;
+      }
     }
 
     lowLatencyPacer_.configure(static_cast<util::LowLatencyPacerMode>(rtCfg.lowLatencyPacer));

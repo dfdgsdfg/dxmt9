@@ -183,7 +183,7 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
         auto& list = b->device->dirtyManagedPatchBuffers;
         list.erase(std::remove(list.begin(), list.end(), b), list.end());
         b->inDeviceDirtyManagedList = false;
-        if (list.empty()) {
+        if (list.empty() && b->device->deferredManagedPatchFlushes.empty()) {
           b->device->hasDirtyManagedPatches.store(false, std::memory_order_release);
         }
       }
@@ -500,6 +500,10 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
         }
       }
     }
+  }
+  if (desc.pool == dxmt9::core::Pool::Default && (desc.usage & dxmt9::core::UsageDynamic) != 0u &&
+      (flags & kD3DLockDiscard) == 0u) {
+    (void)b->obj->seedStorageFromActiveBacking();
   }
   auto lock = b->obj->lock(offset, actualSize, lockFlagsToCore(flags));
   *data = lock.data;
@@ -1203,6 +1207,30 @@ bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept {
     return true;
   }
   D9CDevice* device = buffer->device;
+  for (;;) {
+    D9CDevice::PendingManagedPatchFlush deferred{};
+    bool hasDeferred = false;
+    {
+      std::lock_guard lock(device->dirtyManagedPatchesMutex);
+      if (!device->deferredManagedPatchFlushes.empty()) {
+        deferred = std::move(device->deferredManagedPatchFlushes.front());
+        device->deferredManagedPatchFlushes.pop_front();
+        hasDeferred = true;
+        if (device->dirtyManagedPatchBuffers.empty() &&
+            device->deferredManagedPatchFlushes.empty()) {
+          device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+        }
+      }
+    }
+    if (!hasDeferred) break;
+    if (!deferred.obj || deferred.slices.empty() || deferred.bytes.empty()) continue;
+    const auto upper = deferred.obj->backend();
+    if (!upper ||
+        !upper->patchManagedBufferRangesGpu(deferred.obj->handle(), deferred.slices, deferred.bytes,
+                                            /*waitIfFull=*/true)) {
+      return false;
+    }
+  }
   std::shared_ptr<core::Buffer> obj;
   std::vector<resources::ManagedPatchSlice> slices;
   std::vector<std::uint8_t> bytes;
@@ -1212,7 +1240,7 @@ bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept {
       auto& list = device->dirtyManagedPatchBuffers;
       list.erase(std::remove(list.begin(), list.end(), buffer), list.end());
       buffer->inDeviceDirtyManagedList = false;
-      if (list.empty()) {
+      if (list.empty() && device->deferredManagedPatchFlushes.empty()) {
         device->hasDirtyManagedPatches.store(false, std::memory_order_release);
       }
     }
@@ -1229,45 +1257,74 @@ bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept {
   if (!upper) {
     return false;
   }
-  return upper->patchManagedBufferRangesGpu(obj->handle(), slices, bytes);
+  return upper->patchManagedBufferRangesGpu(obj->handle(), slices, bytes, /*waitIfFull=*/true);
 }
 
-bool flushDirtyManagedBufferPatches(D9CDevice* device) noexcept {
+bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull,
+                                    std::size_t* outFlushedCount, bool* outQueueFull) noexcept {
+  if (outFlushedCount) *outFlushedCount = 0u;
+  if (outQueueFull) *outQueueFull = false;
   if (!device || !device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
     return true;
   }
-  struct PendingFlush {
-    std::shared_ptr<core::Buffer> obj;
-    std::vector<resources::ManagedPatchSlice> slices;
-    std::vector<std::uint8_t> bytes;
-  };
-  std::vector<PendingFlush> batches;
-  {
-    std::lock_guard lock(device->dirtyManagedPatchesMutex);
-    auto& list = device->dirtyManagedPatchBuffers;
-    batches.reserve(list.size());
-    for (D9CBuffer* b : list) {
-      if (!b) continue;
-      b->inDeviceDirtyManagedList = false;
-      if (b->managedDirtyRanges.empty() || !b->obj) continue;
-      PendingFlush pf;
-      pf.obj = b->obj;
-      b->managedDirtyRanges.takeCoalesced(pf.slices, pf.bytes);
-      if (!pf.slices.empty() && !pf.bytes.empty()) {
-        batches.push_back(std::move(pf));
+  for (;;) {
+    D9CDevice::PendingManagedPatchFlush pf{};
+    bool haveBatch = false;
+    {
+      std::lock_guard lock(device->dirtyManagedPatchesMutex);
+      if (!device->deferredManagedPatchFlushes.empty()) {
+        pf = std::move(device->deferredManagedPatchFlushes.front());
+        device->deferredManagedPatchFlushes.pop_front();
+        haveBatch = true;
+      } else {
+        auto& list = device->dirtyManagedPatchBuffers;
+        while (!list.empty()) {
+          D9CBuffer* b = list.front();
+          list.erase(list.begin());
+          if (!b) continue;
+          b->inDeviceDirtyManagedList = false;
+          if (b->managedDirtyRanges.empty() || !b->obj) continue;
+          pf.obj = b->obj;
+          b->managedDirtyRanges.takeCoalesced(pf.slices, pf.bytes);
+          if (!pf.slices.empty() && !pf.bytes.empty()) {
+            haveBatch = true;
+            break;
+          }
+          pf = {};
+        }
+      }
+      if (!haveBatch) {
+        device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+        break;
+      }
+      if (device->dirtyManagedPatchBuffers.empty() && device->deferredManagedPatchFlushes.empty()) {
+        device->hasDirtyManagedPatches.store(false, std::memory_order_release);
       }
     }
-    list.clear();
-    device->hasDirtyManagedPatches.store(false, std::memory_order_release);
-  }
-  bool allOk = true;
-  for (const auto& pf : batches) {
-    const auto upper = pf.obj->backend();
-    if (!upper || !upper->patchManagedBufferRangesGpu(pf.obj->handle(), pf.slices, pf.bytes)) {
-      allOk = false;
+    if (!pf.obj || pf.slices.empty() || pf.bytes.empty()) {
+      continue;
     }
+    const auto upper = pf.obj->backend();
+    bool qFull = false;
+    const bool ok =
+        upper && upper->patchManagedBufferRangesGpu(pf.obj->handle(), pf.slices, pf.bytes,
+                                                    waitIfFull, &qFull);
+    if (ok) {
+      if (outFlushedCount) ++(*outFlushedCount);
+      continue;
+    }
+    if (qFull && !waitIfFull) {
+      {
+        std::lock_guard lock(device->dirtyManagedPatchesMutex);
+        device->deferredManagedPatchFlushes.push_front(std::move(pf));
+        device->hasDirtyManagedPatches.store(true, std::memory_order_release);
+      }
+      if (outQueueFull) *outQueueFull = true;
+      return true;
+    }
+    return false;
   }
-  return allOk;
+  return true;
 }
 
 bool flushDrawTimeUploadBuffers(D9CDevice* device) noexcept {

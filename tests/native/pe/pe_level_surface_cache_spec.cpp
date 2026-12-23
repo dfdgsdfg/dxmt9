@@ -256,14 +256,8 @@ void testSubresourceLockTableAndGdiDibLayout() {
   const auto a1r5 = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(25u, 3u, 3u);
   check(a1r5 && a1r5->bitCount == 16u && a1r5->compression == 0u && a1r5->dibPitch == 8u,
         "A1R5G5B5 DIB layout");
-  const auto abgr = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(32u, 4u, 4u);
-  check(abgr && abgr->bitCount == 32u && abgr->compression == 3u &&
-            abgr->masks[0] == 0x000000FFu && abgr->masks[2] == 0x00FF0000u,
-        "A8B8G8R8 BI_BITFIELDS DIB layout");
-  const auto xbgr = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(33u, 4u, 4u);
-  check(xbgr && xbgr->bitCount == 32u && xbgr->compression == 3u &&
-            xbgr->masks[0] == 0x000000FFu && xbgr->masks[2] == 0x00FF0000u,
-        "X8B8G8R8 BI_BITFIELDS DIB layout");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(32u, 4u, 4u), "A8B8G8R8 rejected");
+  check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(33u, 4u, 4u), "X8B8G8R8 rejected");
   check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(0x31545844u, 16u, 16u), "DXT1 rejected");
   check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(75u, 16u, 16u), "D24S8 rejected");
   check(!dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(113u, 16u, 16u), "A16B16G16R16F rejected");

@@ -260,7 +260,7 @@ public:
     }
   }
 
-  bool peLocked() const { return lockSlot_->locked; }
+  bool peLocked() const { return lockSlot_->locked || dc_ != nullptr || lockSlot_->dcActive; }
   void markExternallyWritten() noexcept { lockSlot_->written = true; }
   bool cachedDesc(D9CSurfaceDesc* out) const noexcept {
     if (!descValid_ || !out) return false;
@@ -894,6 +894,11 @@ void D3D9PeMarkSurfaceExternallyWritten(IDirect3DSurface9* surface) noexcept {
   if (auto* impl = validatedPeSurfaceImpl(surface)) {
     impl->markExternallyWritten();
   }
+}
+
+bool D3D9PeIsSurfaceLocked(IDirect3DSurface9* surface) noexcept {
+  auto* impl = validatedPeSurfaceImpl(surface);
+  return impl ? impl->peLocked() : false;
 }
 
 IDirect3DSurface9* CreatePeSurface(D9CSurface* surface, IDirect3DDevice9* device,

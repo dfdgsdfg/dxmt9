@@ -604,6 +604,7 @@ extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint
   desc.height = h;
   desc.format = fmtFromD3D(fmt);
   desc.pool = poolFromD3D(pool);
+  desc.lockable = true;
   desc.shared = sharedHandle != nullptr;
   const SharedSurfaceSignature sharedSignature{w, h, fmt, 0u, 0u, 0u, pool, 3u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
@@ -1094,6 +1095,24 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     dxmt9::perf::countD3D9TextureLockRect(lockRectCoreNs, lockRectShadowNs, lockRectBytes,
                                           (flags & kD3DLockDiscard) != 0);
   }
+  if ((flags & (kD3DLockReadOnly | dxmt9::d3d9::kD3DLockNoDirtyUpdate)) == 0u && t->device &&
+      t->obj) {
+    if (const auto upper = t->device->dev().upperDevice()) {
+      const uint32_t levels = std::max(1u, t->obj->desc().levels);
+      const uint32_t slice = (t->obj->desc().type == dxmt9::core::TextureType::Cube)
+                                 ? (level / levels)
+                                 : 0u;
+      const uint32_t mip = (t->obj->desc().type == dxmt9::core::TextureType::Cube)
+                               ? (level % levels)
+                               : level;
+      upper->addTextureDirtyBox(t->obj->handle(), slice, mip, r != nullptr,
+                                r ? static_cast<uint32_t>(std::max<int32_t>(0, r->left)) : 0u,
+                                r ? static_cast<uint32_t>(std::max<int32_t>(0, r->top)) : 0u, 0u,
+                                r ? static_cast<uint32_t>(std::max<int32_t>(0, r->right)) : 0u,
+                                r ? static_cast<uint32_t>(std::max<int32_t>(0, r->bottom)) : 0u,
+                                1u);
+    }
+  }
   t->markLevelLocked(level, (flags & kD3DLockReadOnly) != 0u);
   dxmt9DebugLog("texture_lock_rect ok texture=%p level=%u pitch=%d bits=%p", static_cast<void*>(t),
                 level, out->pitch, out->bits);
@@ -1252,6 +1271,19 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
     return previous;
   }
   return t->obj->setLod(lod);
+}
+
+extern "C" int32_t dxmt9c_texture_add_dirty_box(D9CTexture* t, uint32_t face, uint32_t hasBox,
+                                                uint32_t left, uint32_t top, uint32_t front,
+                                                uint32_t right, uint32_t bottom, uint32_t back) {
+  DXMT9_TERMINAL_OR_RETURN(t);
+  if (t->device && t->obj) {
+    if (const auto upper = t->device->dev().upperDevice()) {
+      upper->addTextureDirtyBox(t->obj->handle(), face, 0u, hasBox != 0u, left, top, front, right,
+                                bottom, back);
+    }
+  }
+  return dxmt9::core::D3D_OK;
 }
 
 extern "C" int32_t dxmt9c_texture_sample_2d(D9CTexture* t, uint32_t level, float u, float v,
@@ -1443,13 +1475,9 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
         0, (r ? std::clamp(r->bottom, 0, static_cast<int32_t>(desc.height))
               : static_cast<int32_t>(desc.height)) -
                (r ? std::clamp(r->top, 0, static_cast<int32_t>(desc.height)) : 0)));
-    rowBytes = nativePitch;
-    rows = rectHeight;
-    if (dxmt9::core::isCompressedFormat(desc.format)) {
-      const auto footprint = lockFootprint(desc.format, desc.width, desc.height, r);
-      rowBytes = footprint.rowBytes;
-      rows = footprint.rows;
-    }
+    const auto footprint = lockFootprint(desc.format, desc.width, desc.height, r);
+    rowBytes = footprint.rowBytes;
+    rows = footprint.rows;
     // See texture_lock_rect note: footprint.rows is the block-row count
     // and `nativePitch` is the native row stride; games may iterate by
     // texel row (or write a full base-level worth on tiny mips), so
@@ -1560,6 +1588,24 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
                                           (flags & kD3DLockDiscard) != 0);
   }
   if (s->ownerTex) {
+    if ((flags & (kD3DLockReadOnly | dxmt9::d3d9::kD3DLockNoDirtyUpdate)) == 0u &&
+        s->ownerTex->device && s->ownerTex->obj) {
+      if (const auto upper = s->ownerTex->device->dev().upperDevice()) {
+        const uint32_t levels = std::max(1u, s->ownerTex->obj->desc().levels);
+        const uint32_t slice = (s->ownerTex->obj->desc().type == dxmt9::core::TextureType::Cube)
+                                   ? (s->ownerLevel / levels)
+                                   : 0u;
+        const uint32_t mip = (s->ownerTex->obj->desc().type == dxmt9::core::TextureType::Cube)
+                                 ? (s->ownerLevel % levels)
+                                 : s->ownerLevel;
+        upper->addTextureDirtyBox(s->ownerTex->obj->handle(), slice, mip, r != nullptr,
+                                  r ? static_cast<uint32_t>(std::max<int32_t>(0, r->left)) : 0u,
+                                  r ? static_cast<uint32_t>(std::max<int32_t>(0, r->top)) : 0u, 0u,
+                                  r ? static_cast<uint32_t>(std::max<int32_t>(0, r->right)) : 0u,
+                                  r ? static_cast<uint32_t>(std::max<int32_t>(0, r->bottom)) : 0u,
+                                  1u);
+      }
+    }
     s->ownerTex->markLevelLocked(s->ownerLevel, (flags & kD3DLockReadOnly) != 0u);
   } else {
     s->locked = true;

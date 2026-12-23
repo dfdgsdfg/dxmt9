@@ -82,9 +82,11 @@ struct SharedUploadRingAllocator {
 // that is still in flight. Once the final in-flight deferred upload retires on
 // GPU completion, `consumerCursor` catches up to `max(deferred, pendingNonDeferred)`.
 //
-// Caller precondition (proved necessary in UploadRing.lean / F4):
-//   - `noteDeferredUpload(c)` is invoked with strictly monotonic cursors
-//     above `maxNotedDeferred_` and `publishedCursor_`.
+// Caller precondition (proved necessary in UploadRing.lean / F4 / F10):
+//   - `noteDeferredUpload(c)` is invoked either with a strictly new cursor
+//     above `maxNotedDeferred_` and `publishedCursor_`, OR idempotently with
+//     an already-noted cursor `c <= maxNotedDeferred_` (which is a no-op,
+//     e.g. when transferring an encode-time cursor to a completion record).
 //   - `completeDeferredUpload(c)` retires deferred cursors in FIFO waterline
 //     order (each `c` is the minimum currently in-flight deferred cursor).
 //     Retiring out-of-order (e.g. `note(10)`, `note(20)`, `completeDeferred(20)`)

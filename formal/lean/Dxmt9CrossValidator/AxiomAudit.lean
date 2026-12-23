@@ -41,3 +41,4 @@ Every theorem and `decide` control must depend solely on Lean 4 core axioms
 #print axioms Dxmt9CrossValidator.nc_cross_d3dbc_predicated_write_not_uncond
 #print axioms Dxmt9CrossValidator.nc_cross_d3dbc_post_ret_write_not_uncond
 #print axioms Dxmt9CrossValidator.pc_cross_valid_fused_bindings
+#print axioms Dxmt9CrossValidator.nc_cross_rejects_missing_required_section

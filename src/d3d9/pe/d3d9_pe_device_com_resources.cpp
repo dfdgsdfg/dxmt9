@@ -1419,6 +1419,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
       FAILED(D3D9PeValidateSurface(dst, static_cast<IDirect3DDevice9*>(this), &destination))) {
     return D3DERR_INVALIDCALL;
   }
+  if (D3D9PeIsSurfaceLocked(src) || D3D9PeIsSurfaceLocked(dst)) {
+    constexpr HRESULT kD3dErrSurfaceBusy = static_cast<HRESULT>(0x887601aeu);
+    return kD3dErrSurfaceBusy;
+  }
   if (srcRect && (srcRect->right <= srcRect->left || srcRect->bottom <= srcRect->top)) {
     return D3DERR_INVALIDCALL;
   }
@@ -1736,9 +1740,17 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   if (SUCCEEDED(hr)) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
     implicitWsiBinding_ = std::move(candidate);
-    releaseBoundSlots();
+    // D3D9Ex ResetEx preserves render states, constants, shaders, streams,
+    // index buffer, and viewport Z bounds (Wine d3d9ex.c:1530-1575); only RT,
+    // depth-stencil, viewport width/height, and scissor update.
+    for (auto& rt : rtSlots_)
+      setRef(rt, (IDirect3DSurface9*)nullptr);
+    boundAutogenRtMask_ = 0u;
+    for (auto& explicitRt : rtSlotExplicit_)
+      explicitRt = false;
+    setRef(dsSurface_, (IDirect3DSurface9*)nullptr);
+    dsSurfaceExplicit_ = false;
     invalidateImplicitCachesForReset(pPP->Flags);
-    (void)clearPeStateTracking();
     releaseRecordedStateBlockRefs();
     setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
@@ -1767,9 +1779,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     resetPrimaryPresentStats();
     const uint32_t w = std::max<uint32_t>(1u, actualPp.backBufferWidth);
     const uint32_t h = std::max<uint32_t>(1u, actualPp.backBufferHeight);
-    recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
+    const D9CViewport prevVp = recorderState_.peState.maintenance().viewportShadow();
+    recorderState_.peState.maintenance().viewportShadow() =
+        D9CViewport{0, 0, w, h, prevVp.minZ, prevVp.maxZ};
     recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
-    recorderState_.peState.maintenance().pendingViewport() = false;
+    recorderState_.peState.maintenance().pendingViewport() =
+        (prevVp.minZ != 0.0f || prevVp.maxZ != 1.0f);
     recorderState_.peState.maintenance().pendingScissor() = false;
     dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
   } else {

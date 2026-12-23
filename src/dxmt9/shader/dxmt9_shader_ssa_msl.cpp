@@ -368,9 +368,21 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                          ", " + maxLit + "), " + maxVal + ", (" + s + ") == " + zeroLit + ")";
                   break;
                 }
-                case UnaryKind::Rsq:
-                  expr = "rsqrt(" + s + ")";
+                case UnaryKind::Rsq: {
+                  const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                  const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                  const char* maxLit =
+                      (dstScalar == ScalarType::Float16) ? "65504.0h" : "3.402823466e+38f";
+                  const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                  const std::string oneVal =
+                      (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
+                  const std::string maxVal =
+                      (inst.type.lanes > 1u) ? (ty + "(" + maxLit + ")") : std::string(maxLit);
+                  expr = "select(" + maxVal + ", clamp(rsqrt(select(" + oneVal + ", (" + s +
+                         "), (" + s + ") > " + zeroLit + ")), " + zeroLit + ", " + maxLit +
+                         "), (" + s + ") > " + zeroLit + ")";
                   break;
+                }
                 case UnaryKind::Sqrt:
                   expr = "sqrt(" + s + ")";
                   break;
@@ -380,9 +392,24 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                 case UnaryKind::Exp:
                   expr = "exp(" + s + ")";
                   break;
-                case UnaryKind::Log2:
-                  expr = "log2(" + s + ")";
+                case UnaryKind::Log2: {
+                  const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
+                  const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";
+                  const char* maxLit =
+                      (dstScalar == ScalarType::Float16) ? "65504.0h" : "3.402823466e+38f";
+                  const char* negMaxLit =
+                      (dstScalar == ScalarType::Float16) ? "-65504.0h" : "-3.402823466e+38f";
+                  const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                  const std::string oneVal =
+                      (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
+                  const std::string negMaxVal = (inst.type.lanes > 1u)
+                                                    ? (ty + "(" + negMaxLit + ")")
+                                                    : std::string(negMaxLit);
+                  expr = "select(" + negMaxVal + ", clamp(log2(select(" + oneVal + ", (" + s +
+                         "), (" + s + ") > " + zeroLit + ")), " + negMaxLit + ", " + maxLit +
+                         "), (" + s + ") > " + zeroLit + ")";
                   break;
+                }
                 case UnaryKind::Frc:
                   expr = "fract(" + s + ")";
                   break;

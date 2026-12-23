@@ -375,75 +375,37 @@ theorem tbdr_multi_disjoint_write_blocks_single_fence
   simp [tbdrCanUseSingleFenceForWrite]
 
 -- ============================================================================
--- Stage 1d: `CrossFrameTransientLedger` Core Kernels (`dxmt9_cross_frame_elision.hpp`)
+-- Stage 1d: D3D9-Discard-Only Cross-Frame Elision Policy (`R1` / `F1`)
 -- ============================================================================
 
-def kCrossFrameMinConsecutiveFrames : Nat := 3
+/-- Cross-frame / present-boundary store elision is authorized strictly from
+    explicit D3D9 discardability on depth-stencil surfaces in TBDR mode
+    (`0x6 = depth | stencil`), never from speculative clear-first history. -/
+def d3d9CrossFrameDiscardMask (isTbdr isDepthStencil isDiscardable : Bool) : Nat :=
+  if isTbdr && isDepthStencil && isDiscardable then 6 else 0
 
-structure CrossFrameAspectState where
-  streak : Nat
-  touchedThisFrame : Bool
-  everReadBeforeClear : Bool
-  deriving DecidableEq, Repr
+theorem d3d9_cross_frame_discard_requires_explicit_discardable
+    (isTbdr isDepthStencil isDiscardable : Bool)
+    (h : !isTbdr || !isDepthStencil || !isDiscardable) :
+    d3d9CrossFrameDiscardMask isTbdr isDepthStencil isDiscardable = 0 := by
+  cases isTbdr <;> cases isDepthStencil <;> cases isDiscardable <;> simp_all [d3d9CrossFrameDiscardMask]
 
-def crossFrameNoteFullClearFlat
-    (streak : Nat) (everRead : Bool) : CrossFrameAspectState :=
-  { streak := streak, touchedThisFrame := true, everReadBeforeClear := everRead }
+theorem d3d9_cross_frame_discard_never_includes_color
+    (isTbdr isDepthStencil isDiscardable : Bool) :
+    (d3d9CrossFrameDiscardMask isTbdr isDepthStencil isDiscardable &&& 1) = 0 := by
+  cases isTbdr <;> cases isDepthStencil <;> cases isDiscardable <;> decide
 
-def crossFrameNoteReadOrLoadFlat
-    (streak : Nat) (touched everRead : Bool) : CrossFrameAspectState :=
-  if !touched then
-    { streak := 0, touchedThisFrame := true, everReadBeforeClear := true }
-  else
-    { streak := streak, touchedThisFrame := true, everReadBeforeClear := everRead }
-
-def crossFrameNoteFeedbackOrHazardFlat : CrossFrameAspectState :=
-  { streak := 0, touchedThisFrame := true, everReadBeforeClear := true }
-
-def crossFrameAdvanceFrameFlat
-    (streak : Nat) (touched everRead : Bool) : CrossFrameAspectState :=
-  if touched then
-    let nextStreak := if !everRead && streak < 255 then streak + 1 else streak
-    { streak := nextStreak, touchedThisFrame := false, everReadBeforeClear := everRead }
-  else
-    { streak := 0, touchedThisFrame := false, everReadBeforeClear := everRead }
-
-def crossFrameAspectEligibleDiscard (streak : Nat) (everRead : Bool) : Bool :=
-  !everRead && streak >= kCrossFrameMinConsecutiveFrames
-
-def crossFrameEligibleDiscardMask
-    (allowColor allowDs cElig dElig sElig : Bool) : Nat :=
-  (if allowColor && cElig then 1 else 0) |||
-  (if allowDs && dElig then 2 else 0) |||
-  (if allowDs && sElig then 4 else 0)
-
-theorem cross_frame_read_before_clear_is_sticky (streak : Nat) (touched : Bool) :
-    (crossFrameNoteFullClearFlat streak true).everReadBeforeClear = true ∧
-    (crossFrameNoteReadOrLoadFlat streak touched true).everReadBeforeClear = true ∧
-    crossFrameNoteFeedbackOrHazardFlat.everReadBeforeClear = true ∧
-    (crossFrameAdvanceFrameFlat streak touched true).everReadBeforeClear = true ∧
-    crossFrameAspectEligibleDiscard streak true = false := by
-  cases touched <;> simp [crossFrameNoteFullClearFlat, crossFrameNoteReadOrLoadFlat,
-    crossFrameNoteFeedbackOrHazardFlat, crossFrameAdvanceFrameFlat,
-    crossFrameAspectEligibleDiscard]
-
-theorem cross_frame_untouched_resets_streak (streak : Nat) (everRead : Bool) :
-    (crossFrameAdvanceFrameFlat streak false everRead).streak = 0 := by
-  simp [crossFrameAdvanceFrameFlat]
-
-theorem cross_frame_requires_three_consecutive_frames (streak : Nat) (everRead : Bool)
-    (h : streak < 3) :
-    crossFrameAspectEligibleDiscard streak everRead = false := by
-  unfold crossFrameAspectEligibleDiscard kCrossFrameMinConsecutiveFrames
-  have hge : decide (streak ≥ 3) = false := by simp [show ¬(streak ≥ 3) by omega]
-  simp [hge]
-
-theorem cross_frame_feedback_pins_even_after_clear (streak : Nat) :
-    let _s1 := crossFrameNoteFullClearFlat streak false
-    let s2 := crossFrameNoteFeedbackOrHazardFlat
-    s2.everReadBeforeClear = true ∧ s2.streak = 0 ∧
-    crossFrameAspectEligibleDiscard s2.streak s2.everReadBeforeClear = false := by
-  simp [crossFrameNoteFeedbackOrHazardFlat, crossFrameAspectEligibleDiscard]
+/-- Negative control (`R1` / `F1`): speculative clear-first history (`streak = 3`,
+    `everReadBeforeClear = false`) wrongly permits store elision on a
+    non-discardable surface that is subsequently read before clear on frame 4. -/
+theorem buggy_history_based_cross_frame_elision_refuted :
+    let streak := 3
+    let everReadBeforeClear := false
+    let isDiscardable := false
+    let buggyEligible := !everReadBeforeClear && streak >= 3
+    let safeMask := d3d9CrossFrameDiscardMask true true isDiscardable
+    buggyEligible = true ∧ safeMask = 0 := by
+  decide
 
 -- ============================================================================
 -- Track 1: Coalesced Compute/Blit Intra-Barrier FSM (`dxmt9_direct_metal_ops.mm`)

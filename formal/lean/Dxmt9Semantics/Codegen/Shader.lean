@@ -530,6 +530,12 @@ def emitShaderSemanticsHeader : String :=
         structs (Dxmt9Semantics.FfpLighting.FfpFogSelection.tableFog => "FfpTableFog" ["FfpFogKind"],
                  Dxmt9Semantics.FfpLighting.FfpFogSelection.vertexFog => "FfpVertexFog" ["FfpFogKind"])
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpLighting.resolveFfpFogSourceWithProj
+        as "resolveFfpFogSourceWithProj"
+        (fogEnable : "bool", rawTableMode : "std::uint32_t",
+         rawVertexMode : "std::uint32_t", preTransformed : "bool",
+         projOrthoOrUnset : "bool") -> "std::uint32_t"
+    , ""
     , "// Proved D3D9 shader loop-count clamp & IFC/BREAKC LLVM fcmp mapping"
     , "// (ShaderControlFlowSemantics.lean, R-VERIF-36)."
     , "inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;"

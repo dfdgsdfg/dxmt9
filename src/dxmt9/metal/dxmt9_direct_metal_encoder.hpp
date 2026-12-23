@@ -305,6 +305,12 @@ public:
     (void)r;
     return !hasRect;
   }
+  virtual bool resolveUpdateTextureHasDirtyRegions(core::Handle srcTex,
+                                                   core::Handle dstTex) const noexcept {
+    (void)srcTex;
+    (void)dstTex;
+    return true;
+  }
   virtual std::uint64_t resolveSurfaceSubresourceMask(core::Handle surface) const noexcept {
     (void)surface;
     return 0u;
@@ -422,7 +428,7 @@ public:
   }
   // Returns bitmask (bits 0..3 -> RT0..RT3) of bound color render targets that are
   // mathematically proven to be 100% overwritten without prior-content reads by this
-  // pass-opening draw (enabling MTLLoadActionDontCare and CrossFrameTransientLedger).
+  // pass-opening draw (enabling MTLLoadActionDontCare).
   virtual std::uint8_t computeFullscreenOpaqueOverwriteMask(
       const DirectEncodeState& state, std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,

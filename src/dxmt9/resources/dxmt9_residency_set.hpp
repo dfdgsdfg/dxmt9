@@ -63,6 +63,7 @@ public:
     std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
     return staticSet_.deferredHandles.size() + transientSet_.deferredHandles.size();
   }
+  std::uint64_t currentRetireWatermarkForTest() const noexcept { return currentRetireWatermark(); }
 
 private:
   struct Entry {
@@ -201,8 +202,8 @@ private:
   };
 
   std::uint64_t currentRetireWatermark() const noexcept {
-    const std::uint64_t sub = submittedSeq_.load(std::memory_order_acquire);
     const std::uint32_t rec = activeRecordings_.load(std::memory_order_acquire);
+    const std::uint64_t sub = submittedSeq_.load(std::memory_order_acquire);
     return sub + static_cast<std::uint64_t>(rec);
   }
 

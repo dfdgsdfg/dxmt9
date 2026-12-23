@@ -171,9 +171,18 @@ class VerifyOrchestratorTests(unittest.TestCase):
         if all_built:
             self.assertEqual(rc, 0, receipt["errors"])
             self.assertEqual(receipt["status"], "pass")
+            self.assertEqual(receipt["structural_audit_status"], "pass")
+            self.assertEqual(receipt["tlc_counterexample_verification"], "not-run-offline")
             self.assertFalse(receipt["live_tlc_verified"])
             self.assertIn("tool_checks", receipt)
             self.assertTrue(all(r["lean_status"] == "pass" for r in receipt["results"]))
+            self.assertTrue(
+                all(
+                    r["lean_query_kind"] in ("transition_replay", "policy_predicate")
+                    for r in receipt["results"]
+                )
+            )
+            self.assertTrue(all(not r["tla_counterexample_verified"] for r in receipt["results"]))
             self.assertTrue(all(r["tla_status"] == "manifest-only" for r in receipt["results"]))
             self.assertTrue(
                 all(r["tla_counterexample_replay_status"] == "not-run-offline" for r in receipt["results"])

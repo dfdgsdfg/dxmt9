@@ -767,10 +767,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (deviceNotReset_) return D3DERR_DEVICELOST;
   if (count == 0 && pRects != nullptr) {
-    return D3DERR_INVALIDCALL;
+    return D3D_OK;
   }
   if (count > 0 && pRects == nullptr) {
-    return D3DERR_INVALIDCALL;
+    count = 0;
   }
   const bool clearDepthOrStencil = (flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) != 0u;
   IDirect3DSurface9* activeDsForClear = dsSurfaceExplicit_ ? dsSurface_ : nullptr;

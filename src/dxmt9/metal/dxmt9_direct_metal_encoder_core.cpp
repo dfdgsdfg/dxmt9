@@ -889,6 +889,17 @@ struct DirectMetalEncoder::ChunkSession {
           }
         }
       }
+      for (std::uint32_t e = 0u; e < islandLen; ++e) {
+        if (!segInfo[e].clear.has_value()) continue;
+        const auto& pc = *segInfo[e].clear;
+        const auto& ev = islandEvents[e];
+        bool same = (pc.aspects & 6u) == 0u || !pc.depthStencil ||
+                    pc.depthStencil.value == ev.dsHandle;
+        for (std::size_t s = 0u; s < 4u && (pc.aspects & 1u) != 0u; ++s) {
+          same = same && (!pc.renderTargets[s] || pc.renderTargets[s].value == ev.rtHandles[s]);
+        }
+        if (!same) segInfo[e].complexClear = true;
+      }
       if (!dryRunOk) {
         if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
         continue;
@@ -1253,8 +1264,7 @@ struct DirectMetalEncoder::ChunkSession {
 
               // Compute proven fullscreen opaque overwrite masks per fused subpass so
               // physical attachments whose first writer overwrites 100% of pixels get
-              // MTLLoadActionDontCare and feed CrossFrameTransientLedger::noteFullClear
-              // instead of poisoning everReadBeforeClear via MTLLoadActionLoad.
+              // MTLLoadActionDontCare instead of MTLLoadActionLoad.
               std::array<std::uint8_t, kMaxFusedSubpasses> stageOverwriteMasks{};
               for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
                 const std::uint16_t origIdx = activeOrder.order[pos + sp];

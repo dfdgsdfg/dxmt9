@@ -595,13 +595,34 @@ def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String
   else
     .ok ()
 
+def hasCrossSection (b : CrossBundle) (name : String) : Bool :=
+  match name with
+  | "SERIAL_IR" => b.serialIr.isSome
+  | "D3DBC" => b.d3dbcTrace.isSome
+  | "OPT_TRACE" => b.optTrace.isSome
+  | "ABI" => b.abiTrace.isSome
+  | "AIR_TRACE" => b.airTrace.isSome
+  | "MSL" => b.mslTrace.isSome
+  | "LOWERING" => b.loweringTrace.isSome
+  | "PS_COORD" => b.psCoordTrace.isSome
+  | "FUSION" => b.fusionTrace.isSome
+  | _ => false
+
+def checkRequiredSections (b : CrossBundle) : Except String Unit :=
+  match b.requiredSections.find? (fun name => !hasCrossSection b name) with
+  | some missing => .error s!"cross: missing required section '{missing}'"
+  | none => .ok ()
+
 def validateCrossBundleWithReason (b : CrossBundle) : Except String Unit :=
-  match primaryIrOf b with
-  | none => .error "cross: missing primary shader artifact"
-  | some irPrimary =>
-    match checkSubValidators b with
-    | .error e => .error e
-    | .ok () => validateCrossChecks b irPrimary
+  match checkRequiredSections b with
+  | .error e => .error e
+  | .ok () =>
+    match primaryIrOf b with
+    | none => .error "cross: missing primary shader artifact"
+    | some irPrimary =>
+      match checkSubValidators b with
+      | .error e => .error e
+      | .ok () => validateCrossChecks b irPrimary
 
 def validateCrossBundle (b : CrossBundle) : Bool :=
   match validateCrossBundleWithReason b with

@@ -1,4 +1,6 @@
 #include "semantics_lean_diff_common.hpp"
+#include "pe/d3d9_pe_state_shadow.hpp"
+#include "pe/d3d9_pe_stateblock_value.hpp"
 
 namespace dxmt9::semantics_diff {
 
@@ -819,14 +821,35 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%llu", &expVal), 1);
     CHECK_EQ(dxmt9::d3d9::defaultSamplerStateValue(0u, k), static_cast<std::uint32_t>(expVal));
   }
+  // 8) SB_CAPTURE_APPLY tracking-selection + LiveShadow/StateBlockRecorded snapshot/apply parity
+  //    (PE COM IDirect3DStateBlock9 wrapper orchestration lives in d3d9_pe_device_stateblock.cpp).
   for (const auto& c : capApplyCases) {
     unsigned expRestored = 999u, expTracked = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expRestored, &expTracked), 2);
     const auto disp = c.disp == 2u   ? StateBlockCaptureDisposition::PixelState
                       : c.disp == 3u ? StateBlockCaptureDisposition::VertexState
                                      : StateBlockCaptureDisposition::All;
+    const auto rsKey = renderStateSlotKey(c.key);
+    PeHotStateShadow live{};
+    StateBlockRecorded captured{};
+    live.transition().setRenderState(rsKey, c.capVal);
+    const auto capturePlan = planPeStateBlockValue(PeStateBlockValueEvent::CaptureAccepted);
+    CHECK(capturePlan.valid() && capturePlan.refreshSnapshot() && !capturePlan.poison());
     const bool tracked = stateBlockRenderStateSelected(disp, c.key);
-    const unsigned restored = tracked ? c.capVal : c.mutVal;
+    if (tracked) {
+      std::uint32_t snapVal = 0u;
+      CHECK(live.snapshot().renderStateShadowTyped().get(rsKey, snapVal));
+      captured.writer().renderStates().set(rsKey, snapVal);
+    }
+    live.transition().setRenderState(rsKey, c.mutVal);
+    const auto applyPlan = planPeStateBlockValue(PeStateBlockValueEvent::ApplyAccepted);
+    CHECK(applyPlan.valid() && applyPlan.publishLive() && !applyPlan.poison());
+    std::uint32_t savedVal = 0u;
+    if (captured.snapshot().renderStates().get(rsKey, savedVal)) {
+      live.transition().setRenderState(rsKey, savedVal);
+    }
+    std::uint32_t restored = 999u;
+    CHECK(live.snapshot().renderStateShadowTyped().get(rsKey, restored));
     CHECK_EQ(tracked ? 1u : 0u, expTracked);
     CHECK_EQ(restored, expRestored);
   }

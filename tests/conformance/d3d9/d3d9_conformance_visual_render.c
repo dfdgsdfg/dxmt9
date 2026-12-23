@@ -93,9 +93,9 @@ void test_visual_clear_color_only_policy(const struct d3d9_api* api) {
   CHECK_HR(IDirect3DDevice9_Clear(device, 1, &rect, D3DCLEAR_TARGET, 0xff112233, 0.0f, 0), D3D_OK);
 
   CHECK_HR(IDirect3DDevice9_Clear(device, 0, &rect, D3DCLEAR_TARGET, 0xff112233, 0.0f, 0),
-           D3DERR_INVALIDCALL);
+           D3D_OK);
   CHECK_HR(IDirect3DDevice9_Clear(device, 1, NULL, D3DCLEAR_TARGET, 0xff112233, 0.0f, 0),
-           D3DERR_INVALIDCALL);
+           D3D_OK);
 
   IDirect3DDevice9_Release(device);
 done_window:

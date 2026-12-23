@@ -369,11 +369,15 @@ def evalIrUnaryLane (O : ExtOracle) (mm : MathMode) (op : UnaryKind)
   | .rcp, .vF32 x =>
     if mm == .fastMath && O.isGe1e6 x then .vF32 (O.fbin .div true bitsOneF32 x)
     else .vF32 (O.rcpStrict x)
-  | .rsq, .vF32 x => .vF32 (O.frsq x)
+  | .rsq, .vF32 x =>
+    if mm == .fastMath && O.isGe1e6 x then .vF32 (O.frsq x)
+    else .vF32 (O.rsqStrict x)
   | .sqrt, .vF32 x => .vF32 (O.fsqrt x)
   | .exp2, .vF32 x => .vF32 (O.fexp2 x)
   | .exp, .vF32 x => .vF32 (O.fexp x)
-  | .log2, .vF32 x => .vF32 (O.flog2 x)
+  | .log2, .vF32 x =>
+    if mm == .fastMath && O.isGe1e6 x then .vF32 (O.flog2 x)
+    else .vF32 (O.log2Strict x)
   | .frc, .vF32 x => .vF32 (O.ffrc x)
   | .sin, .vF32 x => .vF32 (O.fsin x)
   | .cos, .vF32 x => .vF32 (O.fcos x)

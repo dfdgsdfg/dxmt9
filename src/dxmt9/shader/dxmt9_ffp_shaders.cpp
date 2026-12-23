@@ -7,6 +7,7 @@
 #include "config/config.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -606,6 +607,67 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
   return layout;
 }
 
+void expandFvfToVertexElements(std::uint32_t fvf, core::VertexElementArray& out) {
+  out.clear();
+  const auto posInfo = shaders::generated::lookupFvfPosition(fvf);
+  if (!posInfo) {
+    return;
+  }
+  const auto pushElem = [&](u32 offset, u32 type, u32 usage, u32 usageIndex) {
+    out.push_back(core::VertexElement{
+        .stream = 0u,
+        .offset = static_cast<std::uint16_t>(offset),
+        .type = static_cast<u8>(type),
+        .method = 0u,
+        .usage = static_cast<u8>(usage),
+        .usageIndex = static_cast<u8>(usageIndex),
+    });
+  };
+  u32 offset = 0u;
+  pushElem(offset, posInfo->hasW ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3,
+           posInfo->pretransformed ? kD3DDeclUsagePositionT : kD3DDeclUsagePosition, 0u);
+  offset += posInfo->byteSize;
+  if (posInfo->betaCount > 0u) {
+    const bool lastBetaIsIndices = (fvf & 0x9000u) != 0u;
+    const u32 weightCount = lastBetaIsIndices ? (posInfo->betaCount - 1u)
+                                              : std::min<u32>(posInfo->betaCount, 4u);
+    if (weightCount > 0u) {
+      const u32 clamped = std::min<u32>(weightCount, 4u);
+      pushElem(offset, kD3DDeclTypeFloat1 + (clamped - 1u), kD3DDeclUsageBlendWeight, 0u);
+    }
+    if (lastBetaIsIndices) {
+      const bool isColor = ((fvf & 0x8000u) != 0u) && ((fvf & 0x1000u) == 0u);
+      pushElem(offset + weightCount * 4u, isColor ? kD3DDeclTypeD3DColor : kD3DDeclTypeUByte4,
+               kD3DDeclUsageBlendIndices, 0u);
+    }
+    offset += static_cast<u32>(posInfo->betaCount) * 4u;
+  }
+  if ((fvf & kFvfNormal) != 0u) {
+    pushElem(offset, kD3DDeclTypeFloat3, kD3DDeclUsageNormal, 0u);
+    offset += 12u;
+  }
+  if ((fvf & kFvfPSize) != 0u) {
+    pushElem(offset, kD3DDeclTypeFloat1, kD3DDeclUsagePSize, 0u);
+    offset += 4u;
+  }
+  if ((fvf & kFvfDiffuse) != 0u) {
+    pushElem(offset, kD3DDeclTypeD3DColor, kD3DDeclUsageColor, 0u);
+    offset += 4u;
+  }
+  if ((fvf & kFvfSpecular) != 0u) {
+    pushElem(offset, kD3DDeclTypeD3DColor, kD3DDeclUsageColor, 1u);
+    offset += 4u;
+  }
+  const u32 texCount = (fvf & kFvfTexCountMask) >> kFvfTexCountShift;
+  for (u32 i = 0u; i < std::min<u32>(texCount, kMaxTextureStages); ++i) {
+    const u32 components = fvfTexcoordSize(fvf, i);
+    if (components >= 1u) {
+      pushElem(offset, kD3DDeclTypeFloat1 + (components - 1u), kD3DDeclUsageTexcoord, i);
+    }
+    offset += components * 4u;
+  }
+}
+
 std::string makeFfpVertexSource(const FfpVertexKey& key,
                                 const drawshader::ShaderSourceContext& context) {
   std::ostringstream out;
@@ -692,15 +754,36 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
                << ", dxmt9_reflect" << stage << ".z, 1.0f);\n";
       }
       const std::uint8_t tcW = shaders::vsoutTexcoordWidth(context.vsOutLayout, stage);
-      shader << "  out.texcoord" << stage << " = "
-             << "dxmt9_apply_texture_transform(dxmt9_texcoord" << stage << ", ffpVs, " << stage
-             << "u, " << key.texTransformFlags[stage] << "u)" << shaders::vsoutTexcoordSwizzle(tcW)
-             << ";\n";
+      const u32 tfFlags = key.texTransformFlags[stage];
+      const u32 tfCount = tfFlags & 0xffu;
+      if (!(layout && layout->preTransformed) && tfCount >= 2u && tfCount <= 4u) {
+        std::string xfInput = "dxmt9_texcoord" + std::to_string(stage);
+        if (texCoordGen == 0u && layout && texCoordIndex < kMaxTextureStages &&
+            layout->hasTexcoord[texCoordIndex]) {
+          const u32 comps = layout->texcoordComponents[texCoordIndex];
+          if (comps == 1u) {
+            xfInput = "float4(" + xfInput + ".x, 1.0f, 0.0f, 0.0f)";
+          } else if (comps == 2u) {
+            xfInput = "float4(" + xfInput + ".xy, 1.0f, 0.0f)";
+          }
+        }
+        shader << "  out.texcoord" << stage << " = "
+               << "dxmt9_apply_texture_transform(" << xfInput << ", ffpVs, " << stage << "u, "
+               << tfFlags << "u)" << shaders::vsoutTexcoordSwizzle(tcW) << ";\n";
+      } else {
+        shader << "  out.texcoord" << stage << " = dxmt9_texcoord" << stage
+               << shaders::vsoutTexcoordSwizzle(tcW) << ";\n";
+      }
     }
   };
-  shaders::ShaderPreludeOptions preludeOptions{};
-  preludeOptions.withClipDistances =
+  const bool anyClipPlane =
       shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask);
+  const u32 activeClipMask =
+      (key.clipPlaneMask | context.clipPlaneMask) & ((1u << core::kMaxClipPlanes) - 1u);
+  const u32 activeClipCount = anyClipPlane ? static_cast<u32>(std::popcount(activeClipMask)) : 0u;
+  shaders::ShaderPreludeOptions preludeOptions{};
+  preludeOptions.withClipDistances = (activeClipCount != 0u);
+  preludeOptions.withClipDistanceArray = (activeClipCount >= 2u);
   preludeOptions.vsOutLayout = context.vsOutLayout;
   out << shaders::makeShaderPrelude(preludeOptions);
   if (useStageIn && layout) {
@@ -1156,7 +1239,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         out << "  float dxmt9_pointDist = length(dxmt9_cameraPosition.xyz);\n";
         out << "  float dxmt9_pointAtten = ffpVs.pointScaleA + ffpVs.pointScaleB * dxmt9_pointDist "
                "+ ffpVs.pointScaleC * dxmt9_pointDist * dxmt9_pointDist;\n";
-        out << "  dxmt9_pointSize = dxmt9_pointSize * rsqrt(max(dxmt9_pointAtten, 1.0e-6f));\n";
+        out << "  dxmt9_pointSize = dxmt9_pointSize * ffpVs.viewportSize.y * rsqrt(max(dxmt9_pointAtten, 1.0e-6f));\n";
       }
       out << "  out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
     }
@@ -1224,21 +1307,15 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
   emitLightingBlock(out, key, context.vsOutLayout, layout && layout->preTransformed,
                     layout && layout->hasDiffuse, layout && layout->hasSpecular,
                     lightingDiffuseExpr, lightingSpecularExpr);
-  if (shaders::generated::ffpClipPlanesEnabled(key.clipPlaneMask, context.clipPlaneMask)) {
-    // Apple Metal limits us to a single `[[clip_distance]]` per VS
-    // output (see comment in `dxmt9_shader_sources.cpp`). Collapse the
-    // up-to-six D3D9 clip planes into one slot by writing the minimum
-    // of the enabled per-plane half-space tests: a fragment is clipped
-    // iff ANY plane's dot is < 0, which is equivalent to `min(d_i) < 0`
-    // for slots enabled in `ffpVs.clipPlaneMask`.
-    out << "  float dxmt9_minClip = 1.0f;\n";
+  if (activeClipCount == 1u) {
+    const u32 p = static_cast<u32>(std::countr_zero(activeClipMask));
+    out << "  out.clipDistance0 = ((ffpVs.clipPlaneMask & (1u << " << p
+        << "u)) != 0u) ? dot(ffpVs.clipPlanes[" << p << "u], out.position) : 1.0f;\n";
+  } else if (activeClipCount >= 2u) {
     out << "  for (uint i = 0u; i < 6u; ++i) {\n";
-    out << "    if ((ffpVs.clipPlaneMask & (1u << i)) != 0u) {\n";
-    out << "      const float d = dot(ffpVs.clipPlanes[i], out.position);\n";
-    out << "      dxmt9_minClip = min(dxmt9_minClip, d);\n";
-    out << "    }\n";
+    out << "    out.clipDistance[i] = ((ffpVs.clipPlaneMask & (1u << i)) != 0u) "
+           "? dot(ffpVs.clipPlanes[i], out.position) : 1.0f;\n";
     out << "  }\n";
-    out << "  out.clipDistance0 = dxmt9_minClip;\n";
   }
   out << "  return out;\n";
   out << "}\n";
@@ -1287,7 +1364,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
   const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
   shaders::ShaderPreludeOptions preludeOptions{};
-  preludeOptions.withClipDistances = context.clipPlaneMask != 0;
+  preludeOptions.withClipDistances = false;
   preludeOptions.flatColor = key.flatShading || context.flatShading;
   preludeOptions.flatSecondaryColor = key.flatShading || context.flatShading;
   preludeOptions.vsOutLayout = context.vsOutLayout;
@@ -1567,18 +1644,23 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       out << "  float4 stageResult" << stage << " = dxmt9_apply_ffp_texture_op(" << stageKey.colorOp
           << "u, colorArg1_" << stage << ", colorArg2_" << stage << ", colorArg0_" << stage
           << ", current, diffuse, texColor" << stage << ", tfactor);\n";
-      out << "  float4 alphaArg1_" << stage << " = dxmt9_select_texture_arg(" << stageKey.alphaArg1
-          << "u, current, diffuse, specular, texColor" << stage << ", tfactor, temp, "
-          << "ffpPs.stageConstants[" << stage << "]);\n";
-      out << "  float4 alphaArg2_" << stage << " = dxmt9_select_texture_arg(" << stageKey.alphaArg2
-          << "u, current, diffuse, specular, texColor" << stage << ", tfactor, temp, "
-          << "ffpPs.stageConstants[" << stage << "]);\n";
-      out << "  float4 alphaArg0_" << stage << " = dxmt9_select_texture_arg(" << stageKey.alphaArg0
-          << "u, current, diffuse, specular, texColor" << stage << ", tfactor, temp, "
-          << "ffpPs.stageConstants[" << stage << "]);\n";
-      out << "  stageResult" << stage << ".a = dxmt9_apply_ffp_texture_op(" << stageKey.alphaOp
-          << "u, alphaArg1_" << stage << ", alphaArg2_" << stage << ", alphaArg0_" << stage
-          << ", current, diffuse, texColor" << stage << ", tfactor).a;\n";
+      if (stageKey.colorOp != 24u) {
+        out << "  float4 alphaArg1_" << stage << " = dxmt9_select_texture_arg("
+            << stageKey.alphaArg1 << "u, current, diffuse, specular, texColor" << stage
+            << ", tfactor, temp, "
+            << "ffpPs.stageConstants[" << stage << "]);\n";
+        out << "  float4 alphaArg2_" << stage << " = dxmt9_select_texture_arg("
+            << stageKey.alphaArg2 << "u, current, diffuse, specular, texColor" << stage
+            << ", tfactor, temp, "
+            << "ffpPs.stageConstants[" << stage << "]);\n";
+        out << "  float4 alphaArg0_" << stage << " = dxmt9_select_texture_arg("
+            << stageKey.alphaArg0 << "u, current, diffuse, specular, texColor" << stage
+            << ", tfactor, temp, "
+            << "ffpPs.stageConstants[" << stage << "]);\n";
+        out << "  stageResult" << stage << ".a = dxmt9_apply_ffp_texture_op(" << stageKey.alphaOp
+            << "u, alphaArg1_" << stage << ", alphaArg2_" << stage << ", alphaArg0_" << stage
+            << ", current, diffuse, texColor" << stage << ", tfactor).a;\n";
+      }
       if (stageKey.resultArg == 5u) {
         out << "  temp = stageResult" << stage << ";\n";
       } else {

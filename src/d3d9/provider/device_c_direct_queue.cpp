@@ -57,8 +57,11 @@ bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
   if (directQueueTerminal(b->device)) return false;
   const auto upper = b->obj ? b->obj->backend() : nullptr;
   const auto intent = classifyD3d9BufferLock(lockFlags);
-  if (intent == BufferLockIntent::ReadOnly ||
-      (b->desc.pool == kD3DPoolDefault && intent == BufferLockIntent::NoOverwrite) ||
+  if (intent == BufferLockIntent::ReadOnly &&
+      !(b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u)) {
+    return true;
+  }
+  if ((b->desc.pool == kD3DPoolDefault && intent == BufferLockIntent::NoOverwrite) ||
       (b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u &&
        intent == BufferLockIntent::Discard && upper) ||
       (b->desc.pool == kD3DPoolManaged && b->obj && upper &&

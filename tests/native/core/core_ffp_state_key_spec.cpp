@@ -719,8 +719,15 @@ void testRVerif32FfpLightingAndClipRegressions() {
   const auto ctxClipSource = dxmt9::ffp::makeFfpVertexSource(zeroClipKey, clipCtx);
   checkContains(ctxClipSource, "clipDistance0 [[clip_distance]]",
                 "context.clipPlaneMask != 0 declares VSOut::clipDistance0");
-  checkContains(ctxClipSource, "out.clipDistance0 = dxmt9_minClip;",
+  checkContains(ctxClipSource, "out.clipDistance0 =",
                 "context.clipPlaneMask != 0 writes VSOut::clipDistance0");
+  auto twoClipCtx = clipCtx;
+  twoClipCtx.clipPlaneMask = 0x3u;
+  const auto twoClipSource = dxmt9::ffp::makeFfpVertexSource(zeroClipKey, twoClipCtx);
+  checkContains(twoClipSource, "clipDistance [[clip_distance]] [6]",
+                "multi-plane clipPlaneMask declares VSOut::clipDistance[6]");
+  checkContains(twoClipSource, "out.clipDistance[i] =",
+                "multi-plane clipPlaneMask writes per-plane clipDistance[i]");
 
   // 3) Specular half-vector normalization guards against zero-length NaN (R-VERIF-32.7).
   DrawDesc litDesc{};

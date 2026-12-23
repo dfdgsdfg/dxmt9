@@ -450,30 +450,23 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
         outWriter.constants() =
             recorderState_.stateBlockTransaction.recordedSnapshot().constantSnapshot();
       } else {
-        const auto copyLive = [](const ConstShadow& live, StateBlockConstShadow& destination,
-                                 std::size_t elemSize) {
-          const auto count = static_cast<std::uint32_t>(live.values.size() / elemSize);
-          if (count != 0u) {
-            destination.record(0u, count, live.values.data(), elemSize);
-          }
-        };
         if (stateBlockCaptureCategorySelected(effectiveDisposition,
                                               StateBlockCaptureCategory::VertexConstants)) {
-          copyLive(recorderState_.peConsts.vsConstF, outWriter.constants().vsConstF,
-                   sizeof(float) * 4u);
-          copyLive(recorderState_.peConsts.vsConstI, outWriter.constants().vsConstI,
-                   sizeof(std::int32_t) * 4u);
-          copyLive(recorderState_.peConsts.vsConstB, outWriter.constants().vsConstB,
-                   sizeof(std::uint32_t));
+          outWriter.constants().vsConstF.captureFullFile(recorderState_.peConsts.vsConstF, 256u,
+                                                         sizeof(float) * 4u);
+          outWriter.constants().vsConstI.captureFullFile(recorderState_.peConsts.vsConstI, 16u,
+                                                         sizeof(std::int32_t) * 4u);
+          outWriter.constants().vsConstB.captureFullFile(recorderState_.peConsts.vsConstB, 16u,
+                                                         sizeof(std::uint32_t));
         }
         if (stateBlockCaptureCategorySelected(effectiveDisposition,
                                               StateBlockCaptureCategory::PixelConstants)) {
-          copyLive(recorderState_.peConsts.psConstF, outWriter.constants().psConstF,
-                   sizeof(float) * 4u);
-          copyLive(recorderState_.peConsts.psConstI, outWriter.constants().psConstI,
-                   sizeof(std::int32_t) * 4u);
-          copyLive(recorderState_.peConsts.psConstB, outWriter.constants().psConstB,
-                   sizeof(std::uint32_t));
+          outWriter.constants().psConstF.captureFullFile(recorderState_.peConsts.psConstF, 224u,
+                                                         sizeof(float) * 4u);
+          outWriter.constants().psConstI.captureFullFile(recorderState_.peConsts.psConstI, 16u,
+                                                         sizeof(std::int32_t) * 4u);
+          outWriter.constants().psConstB.captureFullFile(recorderState_.peConsts.psConstB, 16u,
+                                                         sizeof(std::uint32_t));
         }
       }
       outWriter.categories().constants() = outWriter.constants();
@@ -1252,7 +1245,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       values.forEach([&](std::size_t, DWORD value) {
         fvf_ = value;
         recorderState_.peState.maintenance().pendingFvf() = replayThroughPe;
-        recorderState_.peState.maintenance().pendingVdecl() = false;
+        recorderState_.peState.maintenance().pendingVdecl() = replayThroughPe;
         if (value == 0u) {
           setRef(vdecl_, static_cast<IDirect3DVertexDeclaration9*>(nullptr));
         } else {

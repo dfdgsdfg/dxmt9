@@ -190,7 +190,8 @@ public:
                                   std::span<const std::uint8_t> patchBytes);
   bool patchManagedBufferRangesGpu(core::BufferHandle handle,
                                    std::span<const resources::ManagedPatchSlice> slices,
-                                   std::span<const std::uint8_t> patchBytes);
+                                   std::span<const std::uint8_t> patchBytes,
+                                   bool waitIfFull = true, bool* outQueueFull = nullptr);
   void kickThrottleFlush() noexcept { directEncodeQueue_.requestFlush(); }
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);
@@ -204,6 +205,7 @@ public:
   void waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t latency,
                                   std::uint32_t backBufferCount, bool displaySyncEnabled);
   void abortPresentOrdinalWaits();
+  void syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept;
   void notePresentDequeued(std::uint64_t seqId);
   void noteOrphanBlitSubmitted() noexcept;
   void completeOrphanBlit(bool succeeded) noexcept;

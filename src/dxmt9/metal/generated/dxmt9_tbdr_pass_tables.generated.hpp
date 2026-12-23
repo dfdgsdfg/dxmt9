@@ -108,14 +108,13 @@ struct TbdrBarrierSyncDecision {
 
 // ============================================================================
 // TBDR Stage 1: Deferred Hazard 5-Bitmask FSM, depthAliasGroupId,
-// CbHazardTracker & CrossFrameTransientLedger Kernels
+// CbHazardTracker & D3D9-Discard-Only Cross-Frame Elision Kernels
 // ============================================================================
 
 inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;
 inline constexpr std::uint32_t kTbdrFragSlotsMask = 0x0000ffffu;
 inline constexpr std::uint32_t kTbdrVertSlotsMask = 0x000f0000u;
 inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
-inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrShouldBindFragmentStage
 [[nodiscard]] inline constexpr bool tbdrShouldBindFragmentStage(bool fragmentlessDepthOnly) noexcept {
@@ -156,12 +155,6 @@ inline constexpr std::uint8_t kCrossFrameMinConsecutiveFrames = 3u;
   const auto active_1 = tbdrActiveTexBindMask(effectiveTexDirtyMask, deferredTexBindMask, activeDrawSampledMask, boundWritableMask, activeWriteCount);
   return static_cast<std::uint32_t>(((pending_0) & (((1048575u) ^ (active_1)))));
 }
-
-struct CrossFrameAspectKernelState {
-  std::uint8_t consecutiveClearFirstFrames = 0u;
-  bool touchedThisFrame = false;
-  bool everReadBeforeClear = false;
-};
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrEffectiveTexDirtyMask
 [[nodiscard]] inline constexpr std::uint32_t tbdrEffectiveTexDirtyMask(std::uint32_t texDirtyMask, std::uint32_t activeFusedMask) noexcept {
@@ -277,43 +270,13 @@ struct CrossFrameAspectKernelState {
   return ((((((((fencePoolEnabled) && ((!(writeMultiDisjoint))))) && (((eventEpoch) != (0ull))))) && (((slotEpoch) == (eventEpoch))))) && (((((slotStages) & (prodMask))) == (prodMask))));
 }
 
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFullClearFlat
-[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameNoteFullClearFlat(std::uint8_t streak, bool everRead) noexcept {
-  return CrossFrameAspectKernelState{static_cast<std::uint8_t>(streak), static_cast<bool>(true), static_cast<bool>(everRead)};
-}
-
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameNoteReadOrLoadFlat
-[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameNoteReadOrLoadFlat(std::uint8_t streak, bool touched, bool everRead) noexcept {
-  if (!(touched)) {
-    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.d3d9CrossFrameDiscardMask
+[[nodiscard]] inline constexpr std::uint8_t d3d9CrossFrameDiscardMask(bool isTbdr, bool isDepthStencil, bool isDiscardable) noexcept {
+  if ((((isTbdr) && (isDepthStencil))) && (isDiscardable)) {
+    return static_cast<std::uint8_t>(6u);
   } else {
-    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(streak), static_cast<bool>(true), static_cast<bool>(everRead)};
+    return static_cast<std::uint8_t>(0u);
   }
-}
-
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameNoteFeedbackOrHazardFlat
-[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameNoteFeedbackOrHazardFlat() noexcept {
-  return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
-}
-
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameAdvanceFrameFlat
-[[nodiscard]] inline constexpr CrossFrameAspectKernelState crossFrameAdvanceFrameFlat(std::uint8_t streak, bool touched, bool everRead) noexcept {
-  if (touched) {
-    const auto nextStreak_0 = (((((!(everRead))) && (((streak) < (255u))))) ? ((static_cast<std::uint64_t>(streak) + static_cast<std::uint64_t>(1u))) : (streak));
-    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(nextStreak_0), static_cast<bool>(false), static_cast<bool>(everRead)};
-  } else {
-    return CrossFrameAspectKernelState{static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(everRead)};
-  }
-}
-
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameAspectEligibleDiscard
-[[nodiscard]] inline constexpr bool crossFrameAspectEligibleDiscard(std::uint8_t streak, bool everRead) noexcept {
-  return (((!(everRead))) && (((streak) >= (3u))));
-}
-
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.crossFrameEligibleDiscardMask
-[[nodiscard]] inline constexpr std::uint8_t crossFrameEligibleDiscardMask(bool allowColor, bool allowDs, bool cElig, bool dElig, bool sElig) noexcept {
-  return static_cast<std::uint8_t>(((((((((allowColor) && (cElig))) ? (1u) : (0u))) | (((((allowDs) && (dElig))) ? (2u) : (0u))))) | (((((allowDs) && (sElig))) ? (4u) : (0u)))));
 }
 
 // Tracks 1-5: Compute coalescing, DirectEncodeState, island/carried, geom/opaque, waterline.

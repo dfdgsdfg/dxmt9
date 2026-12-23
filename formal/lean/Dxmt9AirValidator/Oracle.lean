@@ -273,6 +273,24 @@ def ExtOracle.rcpStrict (O : ExtOracle) (x : F32Bits) : F32Bits :=
   let clamped := if O.fcmp .olt clampedHi bitsNegFltMaxF32 then bitsNegFltMaxF32 else clampedHi
   if O.fcmp .oeq x bitsZeroF32 then bitsFltMaxF32 else clamped
 
+/-- Strict D3D9 `RSQ(x)` semantics: `x <= 0` or `NaN -> +FLT_MAX`, positive result clamped to `[0, +FLT_MAX]`. -/
+def ExtOracle.rsqStrict (O : ExtOracle) (x : F32Bits) : F32Bits :=
+  let isPos := O.fcmp .ogt x bitsZeroF32
+  let safeX := if isPos then x else bitsOneF32
+  let raw := O.frsq safeX
+  let clampedHi := if O.fcmp .ogt raw bitsFltMaxF32 then bitsFltMaxF32 else raw
+  let clamped := if O.fcmp .olt clampedHi bitsZeroF32 then bitsZeroF32 else clampedHi
+  if isPos then clamped else bitsFltMaxF32
+
+/-- Strict D3D9 `LOG2(x)` semantics: `x <= 0` or `NaN -> -FLT_MAX`, positive result clamped to `[-FLT_MAX, +FLT_MAX]`. -/
+def ExtOracle.log2Strict (O : ExtOracle) (x : F32Bits) : F32Bits :=
+  let isPos := O.fcmp .ogt x bitsZeroF32
+  let safeX := if isPos then x else bitsOneF32
+  let raw := O.flog2 safeX
+  let clampedHi := if O.fcmp .ogt raw bitsFltMaxF32 then bitsFltMaxF32 else raw
+  let clamped := if O.fcmp .olt clampedHi bitsNegFltMaxF32 then bitsNegFltMaxF32 else clampedHi
+  if isPos then clamped else bitsNegFltMaxF32
+
 /-- D3D9 `POW(a, b)` semantics with explicit zero-exponent guard (`POW(a, 0) = 1.0`). -/
 def ExtOracle.powD3d9 (O : ExtOracle) (fm : Bool) (a b : F32Bits) : F32Bits :=
   let raw := O.fexp2 (O.fbin .mul fm b (O.flog2 a))
@@ -321,6 +339,10 @@ structure LawfulOracle (O : ExtOracle) : Prop where
     isNaNBits k = false → O.fcmp .oeq k bitsZeroF32 = false
   fast_rcp_ge1e6 : ∀ x, O.isGe1e6 x = true →
     O.fbin .div true bitsOneF32 x = O.rcpStrict x
+  fast_rsq_ge1e6 : ∀ x, O.isGe1e6 x = true →
+    O.frsq x = O.rsqStrict x
+  fast_log2_ge1e6 : ∀ x, O.isGe1e6 x = true →
+    O.flog2 x = O.log2Strict x
   isGe1e6_const : ∀ b, f32BitsGe1e6 b = true → O.isGe1e6 b = true
   isNonNeg_const : ∀ b, f32BitsGe0 b = true → O.isNonNeg b = true
   isGe1e6_imp_nonNeg : ∀ x, O.isGe1e6 x = true → O.isNonNeg x = true

@@ -274,15 +274,18 @@ display mode if and only if `pPresentationParameters->Windowed == FALSE`. When
 provided, `D3DDISPLAYMODEEX::Size` must be valid and the mode width/height must
 match the back-buffer width/height. Mismatches return `D3DERR_INVALIDCALL`.
 
-**R-CORE-2.8** Successful `Reset()` / `ResetEx()` must restore Windows
-D3D9-compatible device state. Render target slot 0 becomes the implicit back
-buffer, higher render target slots become unbound, the depth-stencil binding
-follows the new auto-depth-stencil state, scene recording is cleared, and
-viewport/scissor state is reset to the new back-buffer dimensions. Failed
+**R-CORE-2.8** Successful `Reset()` must restore Windows D3D9-compatible
+device state: render target slot 0 becomes the implicit back buffer, higher
+render target slots become unbound, the depth-stencil binding follows the new
+auto-depth-stencil state, scene recording is cleared, and viewport/scissor
+state is reset to the new back-buffer dimensions (`MinZ=0, MaxZ=1`). Successful
+`ResetEx()` updates render target slot 0, higher render target slots, the
+depth-stencil binding, viewport width/height, and scissor dimensions to the new
+back buffer while preserving D3D9Ex render states, shader constants, bound
+shaders/streams/resources, and viewport `MinZ`/`MaxZ` bounds. Failed
 base-device reset may place the device into `D3DERR_DEVICENOTRESET` /
 lost-device state; Ex reset failures must preserve Ex cooperative-level
-semantics and report status through
-`CheckDeviceState()`.
+semantics and report status through `CheckDeviceState()`.
 
 **R-CORE-2.9** *(Configurable reported texture memory ceiling.)*
 `d3d9.maxAvailableMemory` (integer MiB, default `2048`, clamped `64..4095`,

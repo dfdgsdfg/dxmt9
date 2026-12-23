@@ -114,18 +114,29 @@ def parseDagTraceV1 (lines : List String) : Except String DagTrace := do
     if hdr != "DAG_TRACE_V1" then throw s!"expected DAG_TRACE_V1, got '{hdr}'"
     let mut tracked : Array TrackedSurfaceTrace := #[]
     let mut events : Array DagEventTrace := #[]
+    let mut sawEnd := false
     for ln in rest do
       let toks := splitToks ln
       match toks with
       | [] => pure ()
-      | ["T", hS, oS, mS] =>
-        tracked := tracked.push {
-          handle := ← parseNatE hS "T.h",
-          owningId := ← parseNatE oS "T.o",
-          crossFrameDiscardMask := ← parseNatE mS "T.m" }
-      | "E" :: evToks =>
-        events := events.push (← parseEventToks evToks)
-      | _ => throw s!"unexpected DAG line: {ln}"
+      | _ =>
+        if sawEnd then throw s!"unexpected line after DAG_END: {ln}"
+        match toks with
+        | ["T", hS, oS, mS] =>
+          tracked := tracked.push {
+            handle := ← parseNatE hS "T.h",
+            owningId := ← parseNatE oS "T.o",
+            crossFrameDiscardMask := ← parseNatE mS "T.m" }
+        | "E" :: evToks =>
+          events := events.push (← parseEventToks evToks)
+        | ["DAG_END", tCntS, eCntS] =>
+          let expT ← parseNatE tCntS "DAG_END.tracked"
+          let expE ← parseNatE eCntS "DAG_END.events"
+          if tracked.size != expT || events.size != expE then
+            throw s!"DAG_END count mismatch (got {tracked.size}/{events.size}, exp {expT}/{expE})"
+          sawEnd := true
+        | _ => throw s!"unexpected DAG line: {ln}"
+    if !sawEnd then throw "missing DAG_END terminator"
     pure { tracked := tracked.toList, events := events.toList }
   | [] => throw "empty DAG trace"
 
@@ -567,10 +578,18 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
     let mut pendingColors : Array M4ColorAttach := #[]
     let mut pendingDs : Option M4DsAttach := none
     let mut pendingLp : List Nat := []
+    let mut sawEnd := false
     for ln in rest do
       let toks := splitToks ln
+      if toks.isEmpty then continue
+      if sawEnd then throw s!"unexpected line after LOWERING_END: {ln}"
       match toks with
-      | [] => pure ()
+      | ["LOWERING_END", dCntS, mCntS] =>
+        let expD ← parseNatE dCntS "LOWERING_END.d3d9"
+        let expM ← parseNatE mCntS "LOWERING_END.metal4"
+        if d3d9.size != expD || m4.size != expM then
+          throw s!"LOWERING_END count mismatch (got {d3d9.size}/{m4.size}, exp {expD}/{expM})"
+        sawEnd := true
       | "U" :: xs => initUndef := initUndef ++ (← parsePairsNat xs "U")
       | "ML" :: xs => initMl := initMl ++ (← parseNatList xs "ML")
       | "LO" :: xs =>
@@ -1007,6 +1026,7 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseNatE ssm "MP.ssm"))
       | _ => throw s!"unexpected LOWERING line: {ln}"
     if pendingOpen then throw "unterminated MO (missing MC lines)"
+    if !sawEnd then throw "missing LOWERING_END terminator"
     pure {
       initUndef := initUndef
       initMemoryless := initMl

@@ -309,6 +309,41 @@ theorem trackerInv_preserved_note {t : TrackerState} {c : Nat}
     { doneLeNoted := by dsimp only; have := hInv.doneLeNoted; omega
       pubSafeWhenDeferredInFlight := fun _ => Or.inr (by dsimp only; omega) }
 
+/-- Idempotence (`F10`): re-noting any cursor `c ≤ t.maxNotedDeferred` leaves
+    `TrackerState` unchanged (matches the encode -> completion-record handoff). -/
+theorem noteDeferred_le_noted_noop (t : TrackerState) (c : Nat)
+    (hLe : c ≤ t.maxNotedDeferred) :
+    noteDeferred t c = t := by
+  unfold noteDeferred
+  split
+  · rfl
+  · cases t
+    simp only [Nat.max_eq_left hLe]
+
+/-- `noteDeferred` preserves `TrackerRefines` for either a strictly new cursor
+    above `maxNotedDeferred` and `publishedCursor` (prepending `c`) or an
+    idempotent re-note `c ≤ maxNotedDeferred` (leaving `inFlight` unchanged). -/
+theorem trackerRefines_preserved_note_or_renote {t : TrackerState} {inFlight : List Nat} {c : Nat}
+    (hRef : TrackerRefines t inFlight)
+    (hPre : (t.maxNotedDeferred < c ∧ t.publishedCursor < c) ∨ c ≤ t.maxNotedDeferred) :
+    TrackerRefines (noteDeferred t c)
+      (if c ≤ t.maxNotedDeferred then inFlight else c :: inFlight) := by
+  rcases hPre with ⟨hAboveNoted, hAbovePub⟩ | hLe
+  · have hNotLe : ¬ c ≤ t.maxNotedDeferred := by omega
+    simp only [hNotLe, ↓reduceIte]
+    exact trackerRefines_preserved_note hRef hAboveNoted hAbovePub
+  · simp only [hLe, ↓reduceIte, noteDeferred_le_noted_noop t c hLe]
+    exact hRef
+
+theorem trackerInv_preserved_note_or_renote {t : TrackerState} {c : Nat}
+    (hInv : TrackerInv t)
+    (hPre : (t.maxNotedDeferred < c ∧ t.publishedCursor < c) ∨ c ≤ t.maxNotedDeferred) :
+    TrackerInv (noteDeferred t c) := by
+  rcases hPre with ⟨hAboveNoted, hAbovePub⟩ | hLe
+  · exact trackerInv_preserved_note hInv hAboveNoted hAbovePub
+  · rw [noteDeferred_le_noted_noop t c hLe]
+    exact hInv
+
 /-- `completeNonDeferred` preserves `TrackerRefines` unconditionally. -/
 theorem trackerRefines_preserved_nonDeferred {t : TrackerState} {inFlight : List Nat} {c : Nat}
     (hRef : TrackerRefines t inFlight) :

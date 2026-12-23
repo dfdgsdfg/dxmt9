@@ -707,6 +707,7 @@ VerifyResult verifyIr(const IrModule& mod) {
   }
 
   u32 clipDistOutCount = 0u;
+  u32 clipDistRegMask = 0u;
   for (const auto& out : mod.outputs) {
     if ((out.semantic == OutputSemantic::Position || out.semantic == OutputSemantic::Depth ||
          out.semantic == OutputSemantic::ClipDistance) &&
@@ -717,10 +718,17 @@ VerifyResult verifyIr(const IrModule& mod) {
       if (out.type != ValueType::f32Ty(1u)) {
         return reject("ClipDistance output must be scalar Float32");
       }
+      if (out.registerIndex >= core::kMaxClipPlanes) {
+        return reject("ClipDistance registerIndex exceeds D3D9 maximum (6)");
+      }
+      const u32 bit = 1u << out.registerIndex;
+      if ((clipDistRegMask & bit) != 0u) {
+        return reject("duplicate ClipDistance registerIndex");
+      }
+      clipDistRegMask |= bit;
       ++clipDistOutCount;
-      if (clipDistOutCount > 1u) {
-        return reject(
-            "multiple ClipDistance outputs violate Apple Metal single clip_distance limit");
+      if (clipDistOutCount > core::kMaxClipPlanes) {
+        return reject("ClipDistance output count exceeds D3D9 maximum (6)");
       }
     }
     if (out.semantic == OutputSemantic::SampleMask && out.type != ValueType::u32Ty(1u)) {

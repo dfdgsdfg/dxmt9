@@ -881,10 +881,12 @@ lambdas, process-local pointers, COM object pointers, or Objective-C object poin
 ## 10. Clip Planes
 
 **R-BACK-10.1** When the production draw state has `clipPlaneMask != 0`, the
-vertex shader must output one Metal `[[clip_distance]]` value equal to the
-minimum signed distance across the enabled D3D9 clip planes (maximum 6 source
-planes). This preserves D3D9's rule that a vertex outside any enabled plane is
-clipped while respecting the Apple GPU single-distance limitation.
+vertex shader must evaluate every enabled D3D9 clip plane (maximum 6 source
+planes) per half-space: a single active plane emits scalar
+`float clipDistance0 [[clip_distance]]`, while two or more active planes emit
+`float clipDistance [[clip_distance]] [6]` on the vertex output struct (without
+exposing `clip_distance` in the fragment `[[stage_in]]` struct, and using the
+MSL emitter fallback where Direct AIR emits scalar `clip_distance` only).
 
 **R-BACK-10.2** With a fixed-function vertex pipeline, the core must transform
 world-space clip planes into clip space using the inverse of `View * Projection`;

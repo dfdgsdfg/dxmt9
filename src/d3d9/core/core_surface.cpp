@@ -98,7 +98,9 @@ LockedRegion Surface::lockRect(const Rect* rect, u32 flags) {
     standaloneBytes_.assign(formatByteSize(desc_.format, desc_.width, desc_.height), 0);
   } else {
     ensureStandaloneBytes();
-    if (desc_.lockable && !isNullRenderTarget() && !desc_.depthStencil &&
+    const bool isLockableDepth =
+        desc_.format == Format::D16_LOCKABLE || desc_.format == Format::D32F_LOCKABLE;
+    if (desc_.lockable && !isNullRenderTarget() && (!desc_.depthStencil || isLockableDepth) &&
         !core::isYuvFormat(desc_.format) && (desc_.pool == Pool::Default || desc_.renderTarget) &&
         backend_ && handle_ && !standaloneBytes_.empty() && standalonePitch_ != 0u) {
       ReadbackPixels rb;

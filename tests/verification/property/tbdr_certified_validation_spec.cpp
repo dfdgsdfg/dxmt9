@@ -1204,7 +1204,30 @@ int main(int argc, char** argv) {
     ::unsetenv("DXMT9_CERTIFY_TBDR_VALIDATOR");
   }
 
+  // F4: header-only, truncated, and bad-count DAG/LOWERING traces must REJECT
+  {
+    verifyReject(client, "DAG_TRACE_V1\n", 0, "mut_f4_dag_header_only");
+    auto dagTrunc = dagGoodSample;
+    const auto dagEndPos = dagTrunc.find("DAG_END ");
+    check(dagEndPos != std::string::npos, "dagGoodSample must emit DAG_END");
+    dagTrunc.erase(dagEndPos);
+    verifyReject(client, dagTrunc, 0, "mut_f4_dag_missing_end");
+    auto dagBadCnt = dagGoodSample;
+    replaceFirstOrFail(dagBadCnt, "DAG_END ", "DAG_END 999 ", "mut_f4_dag_bad_count");
+    verifyReject(client, dagBadCnt, 0, "mut_f4_dag_bad_count");
+
+    verifyReject(client, "LOWERING_TRACE_V1\n", 7, "mut_f4_lowering_header_only");
+    auto lowTrunc = lowCoalescedGood;
+    const auto lowEndPos = lowTrunc.find("LOWERING_END ");
+    check(lowEndPos != std::string::npos, "lowCoalescedGood must emit LOWERING_END");
+    lowTrunc.erase(lowEndPos);
+    verifyReject(client, lowTrunc, 7, "mut_f4_lowering_missing_end");
+    auto lowBadCnt = lowCoalescedGood;
+    replaceFirstOrFail(lowBadCnt, "LOWERING_END ", "LOWERING_END 999 ", "mut_f4_lowering_bad_count");
+    verifyReject(client, lowBadCnt, 7, "mut_f4_lowering_bad_count");
+  }
+
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 33 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 39 mutation rejects)");
   return 0;
 }

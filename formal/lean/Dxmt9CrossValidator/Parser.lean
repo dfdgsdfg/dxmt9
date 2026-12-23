@@ -36,11 +36,17 @@ private def collectUntil (endTag : String) (lines : List String) :
       else go (acc.push ln) rest
   go #[] lines
 
+private def isValidCrossSectionName (s : String) : Bool :=
+  s == "SERIAL_IR" || s == "D3DBC" || s == "OPT_TRACE" || s == "ABI" ||
+  s == "AIR_TRACE" || s == "MSL" || s == "LOWERING" || s == "PS_COORD" ||
+  s == "FUSION"
+
 def parseCrossTraceV1 (rawLines : List String) : Except String CrossBundle := do
   let lines := rawLines.filter (fun s => !s.trimAscii.toString.isEmpty)
   match lines with
   | "CROSS_TRACE_V1" :: rest0 =>
     let mut b : CrossBundle := {}
+    let mut sawRequire := false
     let mut rem := rest0
     while !rem.isEmpty do
       match rem with
@@ -48,6 +54,14 @@ def parseCrossTraceV1 (rawLines : List String) : Except String CrossBundle := do
       | ln :: tl =>
         rem := tl
         match splitToks ln with
+        | "REQUIRE" :: reqToks =>
+          if sawRequire then throw "duplicate REQUIRE line in CROSS_TRACE_V1"
+          if reqToks.isEmpty then throw "REQUIRE line must list at least one section"
+          for tok in reqToks do
+            if !isValidCrossSectionName tok then
+              throw s!"unknown section name in REQUIRE: '{tok}'"
+          sawRequire := true
+          b := { b with requiredSections := reqToks }
         | ["USAGE", isVsTok, sampTok, discTok, wdTok, cwmTok, vsPassTok, fragDepthTok,
            t0, t1, t2, t3, t4, t5, t6, t7, pairCntTok] =>
           let isVs ← parseBoolTok isVsTok
@@ -155,6 +169,7 @@ def parseCrossTraceV1 (rawLines : List String) : Except String CrossBundle := do
           b := { b with fusionTrace := some ft }
           rem := rest'
         | other => throw s!"invalid CROSS_TRACE_V1 line: {other}"
+    if !sawRequire then throw "missing REQUIRE header line in CROSS_TRACE_V1"
     return b
   | _ => throw "expected CROSS_TRACE_V1 header"
 

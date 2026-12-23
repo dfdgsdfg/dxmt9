@@ -104,6 +104,24 @@ public:
     (void)offset;
     (void)rangeBytes;
   }
+  virtual bool readActiveBufferContents(BufferHandle handle, std::span<u8> dst) {
+    (void)handle;
+    (void)dst;
+    return false;
+  }
+  virtual void addTextureDirtyBox(TextureHandle handle, u32 slice, u32 level, bool hasBox,
+                                  u32 left, u32 top, u32 front, u32 right, u32 bottom, u32 back) {
+    (void)handle;
+    (void)slice;
+    (void)level;
+    (void)hasBox;
+    (void)left;
+    (void)top;
+    (void)front;
+    (void)right;
+    (void)bottom;
+    (void)back;
+  }
   virtual void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
                                   u32 pitch, u32 slicePitch, std::span<const u8> bytes) {
     (void)handle;
@@ -179,6 +197,7 @@ public:
   std::span<const u8> bytes() const noexcept { return storage_; }
   bool hasCpuStorage() const noexcept { return !storage_.empty(); }
   void seedStorageFromExternal(const void* src, size_t byteCount);
+  bool seedStorageFromActiveBacking();
 
   // R-BACK-44.2 — the Managed mutation-offload transaction needs the live lock
   // extent to stage the exact dirty span, and it must still be readable AFTER
