@@ -281,8 +281,14 @@ struct D9CDevice {
   // Unix-authoritative highest present ordinal observed while ingesting
   // SharedCommandRing slots (defends against forged PE producerPresentOrdinal).
   std::atomic<std::uint64_t> lastIngestedPresentOrdinal{0u};
+  struct PendingReadbackDestination {
+    std::shared_ptr<dxmt9::core::Surface> surface;
+    dxmt9::core::TextureHandle ownerTextureHandle{};
+    std::uint32_t ownerSlice = 0u;
+    std::uint32_t ownerMip = 0u;
+  };
   std::mutex pendingReadbackMutex;
-  std::vector<std::shared_ptr<dxmt9::core::Surface>> pendingReadbackDestinations
+  std::vector<PendingReadbackDestination> pendingReadbackDestinations
       DXMT9_GUARDED_BY(pendingReadbackMutex);
   struct PendingManagedPatchFlush {
     std::shared_ptr<dxmt9::core::Buffer> obj;
@@ -582,6 +588,7 @@ struct D9CBuffer {
   std::vector<std::uint8_t> drawTimeUploadLastUploaded{};
   const std::uint8_t* managedPartialPatchSrc = nullptr;
   const std::uint8_t* managedPartialPatchBackingPtr = nullptr;
+  const std::uint8_t* directUmaManagedBackingPtr = nullptr;
   dxmt9::resources::ManagedDirtyRangeMerger managedDirtyRanges{};
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
   dxmt9::d3d9::devicec::Low4GBAllocation managedPartialPatchLow4{};

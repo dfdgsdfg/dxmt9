@@ -138,6 +138,9 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) 
       !upper->directEncodeQueue()->isStoppedOrFailStoppedFast()) {
     return true;
   }
+  if (texture->palettized || pool == core::Pool::SystemMem || pool == core::Pool::Scratch) {
+    return drainDirectQueue(texture->device);
+  }
   return upper->waitForTextureGpuIdle(texture->obj->handle());
 }
 
@@ -189,6 +192,12 @@ bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
       textureEligibleForInlineUnlockStaging(surface->ownerTex, surface->ownerLevel) &&
       !upper->directEncodeQueue()->isStoppedOrFailStoppedFast()) {
     return true;
+  }
+  const auto ownerPool =
+      surface->ownerTex->obj ? surface->ownerTex->obj->desc().pool : core::Pool::Default;
+  if (surface->ownerTex->palettized || ownerPool == core::Pool::SystemMem ||
+      ownerPool == core::Pool::Scratch) {
+    return drainDirectQueue(surface->device);
   }
   return upper->waitForSurfaceGpuIdle(surface->obj->handle(), surface->ownerTex->obj
                                                                   ? surface->ownerTex->obj->handle()

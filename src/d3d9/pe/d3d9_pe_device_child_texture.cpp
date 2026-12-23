@@ -70,6 +70,7 @@ static DWORD setTextureLod(D3D9PeSurfaceTextureContext* context,
 
 [[nodiscard]] static HRESULT lockTextureBox(D9CTexture* texture, UINT level, D3DLOCKED_BOX* locked,
                                             const D3DBOX* box, DWORD flags,
+                                            const dxmt9::d3d9::pe::TextureRef& wireObject,
                                             D3D9PeSurfaceTextureContext* recorder) {
   if (!locked) return D3DERR_INVALIDCALL;
   // Reject misaligned boxes on block-compressed volumes BEFORE the
@@ -83,17 +84,33 @@ static DWORD setTextureLod(D3D9PeSurfaceTextureContext* context,
       return D3DERR_INVALIDCALL;
     }
   }
-  // Box locks target volume textures (never render targets / depth stencils).
-  // No pre-lock PE chunk flush is needed; UnlockBox flushes selectively when
-  // the owning texture is referenced by the open PE chunk or active bindings.
-  (void)recorder;
+  // Ensure any previously recorded UpdateTexture reading this source texture
+  // is flushed and ingested before marking new dirty boxes on the source.
+  if (recorder && wireObject.valid()) {
+    const HRESULT flushHr = recorder->FlushPeRecorderForTextureHazardForChild(wireObject);
+    if (FAILED(flushHr)) return flushHr;
+  }
 
   D9CLockedRect lockedRect{};
   D9CRect rect{};
   if (box) rect = toR(*box);
+  const bool recordVolumeDirtyBox =
+      box != nullptr && (flags & (D3DLOCK_READONLY | D3DLOCK_NO_DIRTY_UPDATE)) == 0u;
+  const DWORD lockFlags = recordVolumeDirtyBox ? (flags | D3DLOCK_NO_DIRTY_UPDATE) : flags;
   const HRESULT hr =
-      hr32(dxmt9c_texture_lock_rect(texture, level, &lockedRect, box ? &rect : nullptr, flags));
+      hr32(dxmt9c_texture_lock_rect(texture, level, &lockedRect, box ? &rect : nullptr, lockFlags));
   if (FAILED(hr)) return hr;
+  if (recordVolumeDirtyBox) {
+    const HRESULT dirtyHr = hr32(dxmt9c_texture_add_dirty_subresource_box(
+        texture, 0u, level, 1u, static_cast<uint32_t>(box->Left),
+        static_cast<uint32_t>(box->Top), static_cast<uint32_t>(box->Front),
+        static_cast<uint32_t>(box->Right), static_cast<uint32_t>(box->Bottom),
+        static_cast<uint32_t>(box->Back)));
+    if (FAILED(dirtyHr)) {
+      (void)dxmt9c_texture_unlock_rect(texture, level);
+      return dirtyHr;
+    }
+  }
 
   // Wine D3D9 contract (check_volume_lock_policy line 660): SlicePitch
   // reflects the full slice stride of the underlying volume level, not
@@ -687,10 +704,18 @@ public:
           pRect->bottom <= pRect->top) {
         return D3DERR_INVALIDCALL;
       }
+      if (context_ && wireObject_.valid()) {
+        const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+        if (FAILED(flushHr)) return flushHr;
+      }
       return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 1u, static_cast<uint32_t>(pRect->left),
                                                static_cast<uint32_t>(pRect->top), 0u,
                                                static_cast<uint32_t>(pRect->right),
                                                static_cast<uint32_t>(pRect->bottom), 1u));
+    }
+    if (context_ && wireObject_.valid()) {
+      const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+      if (FAILED(flushHr)) return flushHr;
     }
     return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u));
   }
@@ -1149,6 +1174,10 @@ public:
         return D3DERR_INVALIDCALL;
       }
     }
+    if (context_ && wireObject_.valid()) {
+      const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+      if (FAILED(flushHr)) return flushHr;
+    }
     if (pRect) {
       return hr32(dxmt9c_texture_add_dirty_box(
           t_, static_cast<uint32_t>(face), 1u, static_cast<uint32_t>(pRect->left),
@@ -1264,7 +1293,7 @@ public:
     } else {
       flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     }
-    const HRESULT hr = lockTextureBox(t_, level_, locked, box, flags, context_);
+    const HRESULT hr = lockTextureBox(t_, level_, locked, box, flags, wireObject_, context_);
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
@@ -1507,7 +1536,7 @@ public:
         flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
       }
     }
-    const HRESULT hr = lockTextureBox(t_, level, locked, box, flags, context_);
+    const HRESULT hr = lockTextureBox(t_, level, locked, box, flags, wireObject_, context_);
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override {
@@ -1523,12 +1552,20 @@ public:
       if (pBox->Right <= pBox->Left || pBox->Bottom <= pBox->Top || pBox->Back <= pBox->Front) {
         return D3DERR_INVALIDCALL;
       }
+      if (context_ && wireObject_.valid()) {
+        const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+        if (FAILED(flushHr)) return flushHr;
+      }
       return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 1u, static_cast<uint32_t>(pBox->Left),
                                                static_cast<uint32_t>(pBox->Top),
                                                static_cast<uint32_t>(pBox->Front),
                                                static_cast<uint32_t>(pBox->Right),
                                                static_cast<uint32_t>(pBox->Bottom),
                                                static_cast<uint32_t>(pBox->Back)));
+    }
+    if (context_ && wireObject_.valid()) {
+      const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+      if (FAILED(flushHr)) return flushHr;
     }
     return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u));
   }

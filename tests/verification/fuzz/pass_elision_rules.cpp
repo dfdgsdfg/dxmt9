@@ -853,7 +853,8 @@ public:
   }
 
   bool emitSurfaceOp(std::uint32_t type, std::span<const std::byte> pay,
-                     std::span<const DirectWireHandleRef> handles) override {
+                     std::span<const DirectWireHandleRef> handles,
+                     const DirectUpdateTextureDirtySnapshot* = nullptr) override {
     if (type == D9C_COMMAND_RECORD_COLOR_FILL) {
       const auto cf = readObj<D9CCommandChunkWireColorFill>(pay);
       if (cf.surfaceHandleIndex < handles.size()) {

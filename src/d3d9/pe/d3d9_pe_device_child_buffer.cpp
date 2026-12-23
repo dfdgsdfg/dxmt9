@@ -164,6 +164,14 @@ struct D3D9PeBufferDirectRingState {
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
 };
 
+struct D3D9PeNestedBufferLock {
+  UINT offset = 0u;
+  UINT size = 0u;
+  DWORD flags = 0u;
+  bool writable = false;
+  std::vector<std::byte> storage{};
+};
+
 struct D3D9PeBufferLockState {
   std::uint32_t lockCount = 0u;
   bool servedFromReadonlyCache = false;
@@ -173,13 +181,17 @@ struct D3D9PeBufferLockState {
   bool servedFromStagedNoOverwrite = false;
   bool stagedIsDiscard = false;
   bool descValid = false;
+  bool mappingWritable = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
   void* data = nullptr;
-  void* mappingBase = nullptr;
+  void* mappedPtr = nullptr;
+  UINT mappedOffset = 0u;
+  UINT mappedSize = 0u;
   UINT offset = 0;
   UINT size = 0;
   std::uint32_t stagedSrcOffset = 0;
+  std::vector<D3D9PeNestedBufferLock> nestedLocks{};
   D3D9PeBufferReadonlyCache readonlyCache{};
   D3D9PeBufferDirectRingState directRing{};
 };
@@ -228,16 +240,69 @@ struct D3D9PeBufferLockState {
                                        : size;
 
   if (state.lockCount > 0u) {
-    if (state.servedFromStagedNoOverwrite) {
-      if (!state.data || off < state.offset || effectiveSize > state.size ||
-          off - state.offset > state.size - effectiveSize) {
-        return D3DERR_INVALIDCALL;
+    const bool nestedWritable = (flags & D3DLOCK_READONLY) == 0u;
+    const bool withinMapped = state.mappedPtr != nullptr && off >= state.mappedOffset &&
+                              effectiveSize <= state.mappedSize &&
+                              (off - state.mappedOffset) <= state.mappedSize - effectiveSize;
+    if (withinMapped && (!nestedWritable || state.mappingWritable)) {
+      *pp = static_cast<std::byte*>(state.mappedPtr) + (off - state.mappedOffset);
+      ++state.lockCount;
+      return S_OK;
+    }
+    D3D9PeNestedBufferLock entry{};
+    entry.offset = off;
+    entry.size = effectiveSize;
+    entry.flags = flags;
+    entry.writable = nestedWritable;
+    if (effectiveSize > 0u) {
+      try {
+        entry.storage.resize(effectiveSize);
+      } catch (...) {
+        return E_OUTOFMEMORY;
       }
-      *pp = static_cast<std::byte*>(state.data) + (off - state.offset);
-    } else if (state.mappingBase) {
-      *pp = static_cast<std::byte*>(state.mappingBase) + off;
+      if ((flags & D3DLOCK_DISCARD) == 0u) {
+        if (state.servedFromReadonlyCache && state.readonlyCache.dataFor(off)) {
+          std::memcpy(entry.storage.data(), state.readonlyCache.dataFor(off), effectiveSize);
+        } else if (state.servedFromDirectRing && state.mappedPtr && off <= state.mappedSize &&
+                   effectiveSize <= state.mappedSize - off) {
+          std::memcpy(entry.storage.data(), static_cast<const std::byte*>(state.mappedPtr) + off,
+                      effectiveSize);
+        } else {
+          const HRESULT seedHr = hr32(
+              dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
+          if (FAILED(seedHr)) return seedHr;
+        }
+        auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf) noexcept {
+          if (!srcBuf || srcSize == 0u) return;
+          const std::uint64_t dStart = off;
+          const std::uint64_t dEnd = dStart + effectiveSize;
+          const std::uint64_t sStart = srcOff;
+          const std::uint64_t sEnd = sStart + srcSize;
+          const std::uint64_t oStart = std::max(dStart, sStart);
+          const std::uint64_t oEnd = std::min(dEnd, sEnd);
+          if (oEnd > oStart) {
+            std::memcpy(entry.storage.data() + (oStart - dStart), srcBuf + (oStart - sStart),
+                        static_cast<std::size_t>(oEnd - oStart));
+          }
+        };
+        if (state.mappingWritable && state.mappedPtr) {
+          overlayRange(state.mappedOffset, state.mappedSize,
+                       static_cast<const std::byte*>(state.mappedPtr));
+        }
+        for (const auto& prior : state.nestedLocks) {
+          if (prior.writable && prior.size > 0u) {
+            overlayRange(prior.offset, prior.size, prior.storage.data());
+          }
+        }
+      }
+      *pp = entry.storage.data();
     } else {
-      return D3DERR_INVALIDCALL;
+      *pp = state.mappedPtr;
+    }
+    try {
+      state.nestedLocks.push_back(std::move(entry));
+    } catch (...) {
+      return E_OUTOFMEMORY;
     }
     ++state.lockCount;
     return S_OK;
@@ -249,11 +314,14 @@ struct D3D9PeBufferLockState {
     state.lockCount = 1u;
     state.servedFromReadonlyCache = true;
     state.servedFromStagedNoOverwrite = false;
+    state.mappingWritable = false;
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
     state.data = *pp;
-    state.mappingBase = state.readonlyCache.dataFor(0u);
+    state.mappedPtr = state.readonlyCache.dataFor(0u);
+    state.mappedOffset = 0u;
+    state.mappedSize = desc.size;
     state.offset = off;
     state.size = effectiveSize;
     state.stagedSrcOffset = 0u;
@@ -315,7 +383,10 @@ struct D3D9PeBufferLockState {
             state.desc = desc;
             state.flags = flags;
             state.data = directPtr;
-            state.mappingBase = basePtr;
+            state.mappedPtr = basePtr;
+            state.mappedOffset = 0u;
+            state.mappedSize = desc.size;
+            state.mappingWritable = true;
             state.offset = off;
             state.size = actualSize;
             state.stagedSrcOffset = 0u;
@@ -345,7 +416,10 @@ struct D3D9PeBufferLockState {
               state.desc = desc;
               state.flags = flags;
               state.data = directPtr;
-              state.mappingBase = basePtr;
+              state.mappedPtr = basePtr;
+              state.mappedOffset = 0u;
+              state.mappedSize = desc.size;
+              state.mappingWritable = true;
               state.offset = off;
               state.size = actualSize;
               state.stagedSrcOffset = 0u;
@@ -374,7 +448,10 @@ struct D3D9PeBufferLockState {
       state.desc = desc;
       state.flags = flags;
       state.data = stagedPtr;
-      state.mappingBase = nullptr;
+      state.mappedPtr = stagedPtr;
+      state.mappedOffset = off;
+      state.mappedSize = actualSize;
+      state.mappingWritable = true;
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
@@ -404,7 +481,10 @@ struct D3D9PeBufferLockState {
       state.desc = desc;
       state.flags = flags;
       state.data = stagedPtr;
-      state.mappingBase = nullptr;
+      state.mappedPtr = stagedPtr;
+      state.mappedOffset = off;
+      state.mappedSize = actualSize;
+      state.mappingWritable = true;
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
@@ -424,6 +504,11 @@ struct D3D9PeBufferLockState {
   // and diagnostics; only the internal cache-fill lock is widened.
   const UINT backendOff = cacheEligible ? 0u : off;
   const UINT backendSize = cacheEligible ? desc.size : size;
+  const UINT backendEffectiveSize =
+      descValid ? dxmt9::util::generated::effectiveBufferLockSize(desc.size, backendOff,
+                                                                  backendSize,
+                                                                  rtCfg.ignoreLockBounds)
+                : backendSize;
   const HRESULT lockHr = hr32(dxmt9c_buffer_lock(buffer, backendOff, backendSize, pp, flags));
   if (SUCCEEDED(lockHr)) {
     if ((flags & D3DLOCK_DISCARD) && state.directRing.active) {
@@ -439,19 +524,25 @@ struct D3D9PeBufferLockState {
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
-    void* const rawBackendBase = *pp ? static_cast<std::byte*>(*pp) - backendOff : nullptr;
-    state.mappingBase = rawBackendBase;
+    void* const rawBackendPtr = *pp;
+    state.mappedPtr = rawBackendPtr;
+    state.mappedOffset = backendOff;
+    state.mappedSize = backendEffectiveSize;
+    state.mappingWritable = (flags & D3DLOCK_READONLY) == 0u;
     if (cacheEligible && *pp) *pp = static_cast<std::byte*>(*pp) + off;
     state.data = *pp;
     state.offset = off;
-    state.size = size != 0u ? size : desc.size - off;
+    state.size = effectiveSize;
     if ((flags & D3DLOCK_READONLY) == 0) state.readonlyCache.invalidate();
     void* const backendData = cacheEligible && *pp ? static_cast<std::byte*>(*pp) - off : *pp;
     if (cacheEligible && backendData && state.readonlyCache.refresh(desc.size, backendData)) {
       const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
       if (SUCCEEDED(unlockHr)) {
         *pp = state.readonlyCache.dataFor(off);
-        state.mappingBase = state.readonlyCache.dataFor(0u);
+        state.mappedPtr = state.readonlyCache.dataFor(0u);
+        state.mappedOffset = 0u;
+        state.mappedSize = desc.size;
+        state.mappingWritable = false;
         state.servedFromReadonlyCache = true;
       } else {
         state.readonlyCache.invalidate();
@@ -470,6 +561,71 @@ struct D3D9PeBufferLockState {
     --state.lockCount;
     return D3D_OK;
   }
+  auto pendingNested = std::move(state.nestedLocks);
+  state.nestedLocks.clear();
+  bool outerSucceeded = false;
+  struct RestoreNestedOnFail {
+    std::vector<D3D9PeNestedBufferLock>& dst;
+    std::vector<D3D9PeNestedBufferLock>& src;
+    bool& ok;
+    ~RestoreNestedOnFail() {
+      if (!ok) dst = std::move(src);
+    }
+  } restoreGuard{state.nestedLocks, pendingNested, outerSucceeded};
+  const bool outerWasStaged = state.servedFromStagedNoOverwrite;
+  auto clearState = [&]() noexcept {
+    state.lockCount = 0u;
+    state.servedFromReadonlyCache = false;
+    state.servedFromDirectRing = false;
+    state.directRingSwitchPending = false;
+    state.directRingSwitchSlab = 0u;
+    state.servedFromStagedNoOverwrite = false;
+    state.stagedIsDiscard = false;
+    state.descValid = false;
+    state.mappingWritable = false;
+    state.desc = {};
+    state.flags = 0;
+    state.data = nullptr;
+    state.mappedPtr = nullptr;
+    state.mappedOffset = 0u;
+    state.mappedSize = 0u;
+    state.offset = 0;
+    state.size = 0;
+    state.stagedSrcOffset = 0;
+  };
+  auto commitPendingNested = [&]() noexcept -> HRESULT {
+    bool anyWritable = false;
+    for (const auto& entry : pendingNested) {
+      if (entry.writable && entry.size > 0u) {
+        anyWritable = true;
+        break;
+      }
+    }
+    if (!anyWritable) return S_OK;
+    state.readonlyCache.invalidate();
+    if (outerWasStaged && recorder) {
+      const HRESULT stagedHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
+      if (FAILED(stagedHr)) return stagedHr;
+    }
+    const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, 0u);
+    if (FAILED(flushHr)) return flushHr;
+    for (const auto& entry : pendingNested) {
+      if (!entry.writable || entry.size == 0u) continue;
+      const DWORD commitFlags = entry.flags & ~(D3DLOCK_READONLY | D3DLOCK_DISCARD);
+      void* dstPtr = nullptr;
+      const HRESULT lockHr =
+          hr32(dxmt9c_buffer_lock(buffer, entry.offset, entry.size, &dstPtr, commitFlags));
+      if (FAILED(lockHr)) return lockHr;
+      if (!dstPtr) {
+        (void)dxmt9c_buffer_unlock(buffer);
+        return D3DERR_INVALIDCALL;
+      }
+      std::memcpy(dstPtr, entry.storage.data(), entry.size);
+      const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
+      if (FAILED(unlockHr)) return unlockHr;
+    }
+    return S_OK;
+  };
   if (state.servedFromDirectRing) {
     __atomic_thread_fence(__ATOMIC_RELEASE);
     if (state.directRingSwitchPending) {
@@ -480,70 +636,31 @@ struct D3D9PeBufferLockState {
       state.directRing.activeSlab = state.directRingSwitchSlab;
       state.directRing.active = true;
     }
-    state.lockCount = 0u;
-    state.servedFromReadonlyCache = false;
-    state.servedFromDirectRing = false;
-    state.directRingSwitchPending = false;
-    state.directRingSwitchSlab = 0u;
-    state.servedFromStagedNoOverwrite = false;
-    state.stagedIsDiscard = false;
-    state.descValid = false;
-    state.desc = {};
-    state.flags = 0;
-    state.data = nullptr;
-    state.mappingBase = nullptr;
-    state.offset = 0;
-    state.size = 0;
-    state.stagedSrcOffset = 0;
-    return S_OK;
+    clearState();
+    outerSucceeded = true;
+    return commitPendingNested();
   }
   if (state.servedFromStagedNoOverwrite) {
     if (!recorder) return D3DERR_DEVICELOST;
     const HRESULT hr = recorder->CommitStagedDynamicForChild(
         wireObject, state.offset, state.stagedSrcOffset, state.size, state.stagedIsDiscard);
     if (FAILED(hr)) return hr;
-    state.lockCount = 0u;
-    state.servedFromReadonlyCache = false;
-    state.servedFromStagedNoOverwrite = false;
-    state.stagedIsDiscard = false;
-    state.descValid = false;
-    state.desc = {};
-    state.flags = 0;
-    state.data = nullptr;
-    state.mappingBase = nullptr;
-    state.offset = 0;
-    state.size = 0;
-    state.stagedSrcOffset = 0;
-    return S_OK;
+    clearState();
+    outerSucceeded = true;
+    return commitPendingNested();
   }
   if (state.servedFromReadonlyCache) {
-    state.lockCount = 0u;
-    state.servedFromReadonlyCache = false;
-    state.servedFromStagedNoOverwrite = false;
-    state.stagedIsDiscard = false;
-    state.descValid = false;
-    state.desc = {};
-    state.flags = 0;
-    state.data = nullptr;
-    state.mappingBase = nullptr;
-    state.offset = 0;
-    state.size = 0;
-    state.stagedSrcOffset = 0;
-    return S_OK;
+    clearState();
+    outerSucceeded = true;
+    return commitPendingNested();
   }
   const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, state.flags);
   if (FAILED(flushHr)) return flushHr;
   const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
   if (SUCCEEDED(unlockHr)) {
-    state.lockCount = 0u;
-    state.servedFromReadonlyCache = false;
-    state.descValid = false;
-    state.desc = {};
-    state.flags = 0;
-    state.data = nullptr;
-    state.mappingBase = nullptr;
-    state.offset = 0;
-    state.size = 0;
+    clearState();
+    outerSucceeded = true;
+    return commitPendingNested();
   }
   return unlockHr;
 }

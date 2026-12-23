@@ -220,6 +220,7 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
     b->managedPartialPatchBackingPtr = nullptr;
     b->managedPartialPatchActive = false;
     b->directUmaManagedLock = false;
+    b->directUmaManagedBackingPtr = nullptr;
     for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
          ++i) {
       if (b->directRingRemaps[i]) {
@@ -409,6 +410,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             }
             b->managedPartialPatchSrc = static_cast<const std::uint8_t*>(patchPtr);
             b->managedPartialPatchBackingPtr = backingBytes;
+            b->directUmaManagedBackingPtr = backingBytes;
             b->directUmaManagedLock = true;
             b->managedPartialPatchActive = true;
             *data = patchPtr;
@@ -475,6 +477,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
           }
         }
         if (mappedPtr != nullptr) {
+          b->directUmaManagedBackingPtr = static_cast<const std::uint8_t*>(umaRes.contents);
           b->directUmaManagedLock = true;
           *data = mappedPtr;
           if (perfEnabled) {
@@ -669,6 +672,7 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
       b->managedUmaRemap = {};
     }
     b->directUmaManagedLock = false;
+    b->directUmaManagedBackingPtr = nullptr;
     if (!wasReadOnly) {
       b->written = true;
     }
@@ -737,6 +741,61 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
           .count());
   dxmt9::perf::countD3D9BufferUnlock(elapsedNs, writebackNs, coreNs, writebackBytes, !wasReadOnly,
                                      shadowActive);
+  return dxmt9::core::D3D_OK;
+}
+
+extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, uint32_t size,
+                                               void* dst) {
+  if (!b || !b->obj) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (size == 0u) {
+    return dxmt9::core::D3D_OK;
+  }
+  if (!dst || offset > b->desc.size || size > b->desc.size - offset) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (b->drawTimeUploadLocked) {
+    const auto* src = b->drawTimeUploadLow4.ptr
+                          ? static_cast<const std::uint8_t*>(b->drawTimeUploadLow4.ptr)
+                          : b->drawTimeUploadCpu.data();
+    if (!src) return dxmt9::core::D3DERR_INVALIDCALL;
+    std::memcpy(dst, src + offset, size);
+    return dxmt9::core::D3D_OK;
+  }
+  if (b->directUmaManagedLock) {
+    if (b->managedPartialPatchActive && b->managedPartialPatchBackingPtr) {
+      if (b->device) {
+        std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+        b->managedDirtyRanges.seedFromStaged(offset, size, static_cast<std::uint8_t*>(dst),
+                                             b->managedPartialPatchBackingPtr, b->desc.size);
+      } else {
+        std::memcpy(dst, b->managedPartialPatchBackingPtr + offset, size);
+      }
+      return dxmt9::core::D3D_OK;
+    }
+    if (b->directUmaManagedBackingPtr) {
+      std::memcpy(dst, b->directUmaManagedBackingPtr + offset, size);
+      return dxmt9::core::D3D_OK;
+    }
+  }
+  const auto& desc = b->obj->desc();
+  if (!b->obj->locked() && desc.pool == dxmt9::core::Pool::Default &&
+      (desc.usage & dxmt9::core::UsageDynamic) != 0u) {
+    (void)b->obj->seedStorageFromActiveBacking();
+  }
+  if (b->obj->readStorageRange(offset, size, dst)) {
+    return dxmt9::core::D3D_OK;
+  }
+  if (!b->obj->locked()) {
+    auto lock = b->obj->lock(offset, size, lockFlagsToCore(kD3DLockReadOnly));
+    if (lock.data) {
+      std::memcpy(dst, lock.data, size);
+      b->obj->unlock(false);
+      return dxmt9::core::D3D_OK;
+    }
+  }
+  std::memset(dst, 0, size);
   return dxmt9::core::D3D_OK;
 }
 

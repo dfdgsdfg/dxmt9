@@ -680,9 +680,14 @@ struct DirectMetalEncoder::ChunkSession {
       if (!split(more, boundary)) return false;
       bool ok = false;
       switch (kind) {
-        case DirectWireOpcodeClass::SurfaceOp:
-          ok = ops.emitSurfaceOp(record.type, payload, chunk.handles);
+        case DirectWireOpcodeClass::SurfaceOp: {
+          const DirectUpdateTextureDirtySnapshot* dirtySnap =
+              record.type == D9C_COMMAND_RECORD_UPDATE_TEXTURE
+                  ? findUpdateTextureDirtySnapshot(chunk.updateTextureDirtySnapshots, i)
+                  : nullptr;
+          ok = ops.emitSurfaceOp(record.type, payload, chunk.handles, dirtySnap);
           break;
+        }
         case DirectWireOpcodeClass::Query:
           ok = ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId);
           break;

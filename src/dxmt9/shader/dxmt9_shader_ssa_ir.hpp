@@ -411,6 +411,8 @@ struct SampleTex {
   std::optional<ValueId> ddy{};
   bool projected = false;
   bool flip2D = false;
+  bool allowPs1StageProjection = false;
+  std::optional<ValueId> ps1BumpDelta{};
 };
 
 struct Discard {

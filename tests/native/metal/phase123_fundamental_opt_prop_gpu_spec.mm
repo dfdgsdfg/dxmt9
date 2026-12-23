@@ -690,7 +690,8 @@ public:
     return true;
   }
   bool emitSurfaceOp(u32, std::span<const std::byte>,
-                     std::span<const DirectWireHandleRef>) override {
+                     std::span<const DirectWireHandleRef>,
+                     const DirectUpdateTextureDirtySnapshot* = nullptr) override {
     return true;
   }
   bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,

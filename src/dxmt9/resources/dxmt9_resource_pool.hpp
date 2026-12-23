@@ -416,6 +416,13 @@ struct TextureDirtyBox {
   bool dirty = false;
 };
 
+struct TextureDirtySnapshot {
+  bool allDirty = false;
+  u32 slices = 0u;
+  u32 levels = 0u;
+  std::vector<TextureDirtyBox> subresources{};
+};
+
 struct TextureDirtyTracker {
   mutable std::mutex mutex{};
   bool allDirty = true;
@@ -1606,6 +1613,7 @@ public:
   void markTextureUse(core::Handle handle, u64 seqId);
   void addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool hasBox, u32 left,
                           u32 top, u32 front, u32 right, u32 bottom, u32 back) noexcept;
+  bool takeTextureDirtySnapshot(core::Handle handle, TextureDirtySnapshot& out) noexcept;
   void markSurfaceUse(core::Handle handle, u64 seqId);
   u64 textureLastUsedSeqId(core::Handle handle) const noexcept;
   u64 surfaceLastUsedSeqId(core::Handle handle) const noexcept;

@@ -31,6 +31,7 @@ class Cache;
 }
 namespace direct_wire {
 struct DirectBufferUploadCopy;
+struct DirectUpdateTextureDirtySnapshot;
 }
 
 // M6 — device capability snapshot. Computed once at device construction
@@ -228,6 +229,11 @@ public:
                                   std::uint32_t /*top*/, std::uint32_t /*front*/,
                                   std::uint32_t /*right*/, std::uint32_t /*bottom*/,
                                   std::uint32_t /*back*/) {}
+  virtual bool takeTextureDirtySnapshot(
+      core::TextureHandle /*handle*/,
+      direct_wire::DirectUpdateTextureDirtySnapshot& /*out*/) noexcept {
+    return false;
+  }
   virtual bool patchManagedBufferRangesGpu(core::BufferHandle /*handle*/,
                                            std::span<const resources::ManagedPatchSlice> /*slices*/,
                                            std::span<const std::uint8_t> /*patchBytes*/,

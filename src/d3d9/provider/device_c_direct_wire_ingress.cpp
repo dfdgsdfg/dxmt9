@@ -370,6 +370,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
                                 D9CDevice* readbackDevice = nullptr) {
   ValidatedWireChunk candidate;
   candidate.inStreamUploads = std::move(out.inStreamUploads);
+  candidate.updateTextureDirtySnapshots.clear();
   std::array<std::uint32_t, 32> stackQueryRecs{};
   std::vector<std::uint32_t> heapQueryRecs;
   std::size_t queryRecCount = 0u;
@@ -696,7 +697,20 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       }
       auto* dstSurf = static_cast<D9CSurface*>(objects[dstIdx]);
       if (dstSurf && dstSurf->obj) {
-        readbackDevice->pendingReadbackDestinations.push_back(dstSurf->obj);
+        D9CDevice::PendingReadbackDestination entry{};
+        entry.surface = dstSurf->obj;
+        if (dstSurf->ownerTex && dstSurf->ownerTex->obj) {
+          const auto& ownerDesc = dstSurf->ownerTex->obj->desc();
+          const std::uint32_t levels = std::max(1u, ownerDesc.levels);
+          entry.ownerTextureHandle = dstSurf->ownerTex->obj->handle();
+          entry.ownerSlice = (ownerDesc.type == dxmt9::core::TextureType::Cube)
+                                 ? (dstSurf->ownerLevel / levels)
+                                 : 0u;
+          entry.ownerMip = (ownerDesc.type == dxmt9::core::TextureType::Cube)
+                               ? (dstSurf->ownerLevel % levels)
+                               : dstSurf->ownerLevel;
+        }
+        readbackDevice->pendingReadbackDestinations.push_back(std::move(entry));
       }
     }
   }
@@ -787,6 +801,36 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
     if (!prepareInStreamUploadsForChunk(uploadDevice, view, upIndices, objects, candidate,
                                         replayToken)) {
       return DirectWireIngressStatus::InvalidWire;
+    }
+  }
+  if (direct && !updateTextureRecs.empty()) {
+    D9CDevice* snapDevice = uploadDevice ? uploadDevice : readbackDevice;
+    const auto upper =
+        (snapDevice && snapDevice->coreDev) ? snapDevice->dev().upperDevice() : nullptr;
+    if (upper) {
+      candidate.updateTextureDirtySnapshots.reserve(updateTextureRecs.size());
+      for (const std::uint32_t ri : updateTextureRecs) {
+        const auto& record = view.records[ri];
+        if (record.payloadSize < sizeof(D9CCommandChunkWireUpdateTexture) ||
+            record.payloadOffset > view.payloadArena.size() ||
+            record.payloadSize > view.payloadArena.size() - record.payloadOffset) {
+          continue;
+        }
+        D9CCommandChunkWireUpdateTexture w{};
+        std::memcpy(&w, view.payloadArena.data() + record.payloadOffset, sizeof(w));
+        const auto srcIdx = static_cast<std::size_t>(w.srcHandleIndex);
+        if (srcIdx >= view.handles.size() ||
+            view.handles[srcIdx].kind != D9C_CHUNK_HANDLE_KIND_TEXTURE || !objects[srcIdx]) {
+          continue;
+        }
+        auto* srcTex = static_cast<D9CTexture*>(objects[srcIdx]);
+        if (!srcTex || !srcTex->obj) continue;
+        direct_wire::DirectUpdateTextureDirtySnapshot snap{};
+        snap.recordIndex = ri;
+        if (upper->takeTextureDirtySnapshot(srcTex->obj->handle(), snap)) {
+          candidate.updateTextureDirtySnapshots.push_back(std::move(snap));
+        }
+      }
     }
   }
   out = std::move(candidate);
@@ -1638,7 +1682,7 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
       readbackSeq <= d->lastDrainedReadbackSeqId.load(std::memory_order_acquire)) {
     return dxmt9::core::D3D_OK;
   }
-  std::vector<std::shared_ptr<dxmt9::core::Surface>> destinations;
+  std::vector<D9CDevice::PendingReadbackDestination> destinations;
   for (;;) {
     if (upper.queue().completedSeqIdAcquire() < readbackSeq &&
         !upper.queue().waitDirectEncodeSeq(readbackSeq)) {
@@ -1656,7 +1700,8 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
     break;
   }
   int32_t firstError = dxmt9::core::D3D_OK;
-  for (const auto& dst : destinations) {
+  for (const auto& entry : destinations) {
+    const auto& dst = entry.surface;
     if (!dst || !dst->valid()) continue;
     const auto& desc = dst->desc();
     dxmt9::core::ReadbackDesc backendDesc{};
@@ -1676,6 +1721,7 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
     }
     const std::uint32_t bpp = dxmt9::core::bytesPerPixel(desc.format);
     const std::size_t rowBytes = static_cast<std::size_t>(desc.width) * bpp;
+    bool copyOk = false;
     if (bpp != 0u && pixels.pitch >= rowBytes &&
         pixels.bytes.size() >= static_cast<std::size_t>(pixels.pitch) * desc.height) {
       for (std::uint32_t y = 0u; y < desc.height; ++y) {
@@ -1683,10 +1729,15 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
                         static_cast<std::size_t>(y) * dstRegion.pitch,
                     pixels.bytes.data() + static_cast<std::size_t>(y) * pixels.pitch, rowBytes);
       }
+      copyOk = true;
     } else if (firstError == dxmt9::core::D3D_OK) {
       firstError = dxmt9::core::D3DERR_DEVICELOST;
     }
     dst->unlockRect();
+    if (copyOk && entry.ownerTextureHandle) {
+      upper.addTextureDirtyBox(entry.ownerTextureHandle, entry.ownerSlice, entry.ownerMip, false,
+                               0u, 0u, 0u, 0u, 0u, 0u);
+    }
   }
   std::uint64_t drained = d->lastDrainedReadbackSeqId.load(std::memory_order_acquire);
   while (readbackSeq > drained &&

@@ -148,6 +148,28 @@ void testProjection() {
   change(state.pixelShader.value);
   change(state.vertexDeclaration.value);
   change(state.resetGeneration);
+  // R11/R13: D3DTTFF_PROJECTED toggles DirectPsoInputs equality for active 2D
+  // stages (stage 0 is in usedSamplers=0x8055u); programmable VS ignores
+  // D3DTTFF_COUNT* and divides by .w, FFP VS tracks COUNT, and Cube skips proj.
+  {
+    shapes[0] = 1u;  // 2D texture
+    const auto savedProg = snapshot();
+    state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0x103u;
+    require(snapshot() != savedProg, "R11 programmable VS D3DTTFF_PROJECTED invalidates memo");
+    const auto projCount3 = snapshot();
+    state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0x104u;
+    require(snapshot() == projCount3, "R13 programmable VS uses .w regardless of COUNT3/COUNT4");
+    state.vertexShader = {};
+    const auto ffpCount4 = snapshot();
+    state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0x103u;
+    require(snapshot() != ffpCount4, "R13 FFP VS distinguishes COUNT3 vs COUNT4 divisor");
+    shapes[0] = 3u;  // Cube texture
+    const auto cubeProj = snapshot();
+    state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0u;
+    require(snapshot() == cubeProj, "cube texture ignores D3DTTFF_PROJECTED");
+    state.vertexShader = {101u};
+    state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0u;
+  }
 }
 
 void testCollisionsAndRestarts() {

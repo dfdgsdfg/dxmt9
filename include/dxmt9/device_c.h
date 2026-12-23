@@ -1283,6 +1283,9 @@ DXMT9_NODISCARD int32_t dxmt9c_texture_add_dirty_box(D9CTexture*, uint32_t face,
                                                      uint32_t left, uint32_t top, uint32_t front,
                                                      uint32_t right, uint32_t bottom,
                                                      uint32_t back);
+DXMT9_NODISCARD int32_t dxmt9c_texture_add_dirty_subresource_box(
+    D9CTexture*, uint32_t face, uint32_t level, uint32_t hasBox, uint32_t left, uint32_t top,
+    uint32_t front, uint32_t right, uint32_t bottom, uint32_t back);
 DXMT9_NODISCARD int32_t dxmt9c_texture_sample_2d(D9CTexture*, uint32_t level, float u, float v,
                                                  float* outRgba4);
 DXMT9_NODISCARD int32_t dxmt9c_texture_set_palette(D9CTexture*, const uint32_t* argbEntries,
@@ -1295,6 +1298,8 @@ uint32_t dxmt9c_buffer_release(D9CBuffer*);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_get_wire_identity(D9CBuffer*, D9CWireObjectIdentity* out);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_lock(D9CBuffer*, uint32_t offset, uint32_t size, void** data,
                                            uint32_t flags);
+DXMT9_NODISCARD int32_t dxmt9c_buffer_read_subrange(D9CBuffer*, uint32_t offset, uint32_t size,
+                                                    void* dst);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_unlock(D9CBuffer*);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_get_desc(D9CBuffer*, D9CBufferDesc*);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer*,

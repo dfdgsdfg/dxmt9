@@ -305,10 +305,12 @@ public:
     (void)r;
     return !hasRect;
   }
-  virtual bool resolveUpdateTextureHasDirtyRegions(core::Handle srcTex,
-                                                   core::Handle dstTex) const noexcept {
+  virtual bool resolveUpdateTextureHasDirtyRegions(
+      core::Handle srcTex, core::Handle dstTex,
+      const DirectUpdateTextureDirtySnapshot* dirtySnapshot = nullptr) const noexcept {
     (void)srcTex;
     (void)dstTex;
+    (void)dirtySnapshot;
     return true;
   }
   virtual std::uint64_t resolveSurfaceSubresourceMask(core::Handle surface) const noexcept {
@@ -386,8 +388,10 @@ public:
   // resolved handles retain the wire handle table's indexing. Surface ops are
   // STRETCH_RECT, COLOR_FILL, UPDATE_TEXTURE, UPDATE_SURFACE,
   // RESZ_DEPTH_RESOLVE, and GENERATE_MIPMAPS.
-  virtual bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
-                             std::span<const DirectWireHandleRef> resolvedHandles) = 0;
+  virtual bool emitSurfaceOp(
+      std::uint32_t recordType, std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      const DirectUpdateTextureDirtySnapshot* dirtySnapshot = nullptr) = 0;
   virtual bool emitQueryIssue(std::span<const std::byte> payload,
                               std::span<const DirectWireHandleRef> resolvedHandles,
                               std::uint64_t chunkSeqId) = 0;

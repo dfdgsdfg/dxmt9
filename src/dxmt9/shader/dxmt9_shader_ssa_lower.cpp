@@ -1068,16 +1068,26 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
 
   auto sampleTextureStage = [&](u32 sampIdx, ValueId coord, SampleKind kind,
                                 std::optional<ValueId> biasOrLod, std::optional<ValueId> ddx,
-                                std::optional<ValueId> ddy) -> ValueId {
+                                std::optional<ValueId> ddy,
+                                bool allowPs1StageProjection = false,
+                                std::optional<ValueId> ps1BumpDelta = std::nullopt) -> ValueId {
     const auto texType = sampIdx < decoded.samplerTextureTypes.size()
                              ? decoded.samplerTextureTypes[sampIdx]
                              : core::TextureType::TwoD;
     SamplerId sampId = b.ensureSampler(sampIdx, texType);
-    return b.emitValue(ValueType::f32Ty(4u), SampleTex{sampId, kind, coord, biasOrLod, ddx, ddy},
-                       hint);
+    SampleTex payload{};
+    payload.sampler = sampId;
+    payload.kind = kind;
+    payload.coord = coord;
+    payload.biasOrLod = biasOrLod;
+    payload.ddx = ddx;
+    payload.ddy = ddy;
+    payload.ps1BumpDelta = ps1BumpDelta;
+    payload.allowPs1StageProjection = allowPs1StageProjection;
+    return b.emitValue(ValueType::f32Ty(4u), std::move(payload), hint);
   };
 
-  auto computeBumpCoord = [&](u32 stage, ValueId base, ValueId bump) -> ValueId {
+  auto computeBumpDelta = [&](u32 stage, ValueId bump) -> ValueId {
     ValueId mat = b.emitValue(
         ValueType::f32Ty(4u),
         LoadRuntimeUniform{RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvMat,
@@ -1095,6 +1105,14 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
     ValueId dv0 = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, m01, bx}, hint);
     ValueId dv1 = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, m11, by}, hint);
     ValueId dv = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, dv0, dv1}, hint);
+    return b.emitValue(ValueType::f32Ty(4u),
+                       ConstructVec{{du, dv, b.constFloat(0.0f), b.constFloat(0.0f)}, 4u}, hint);
+  };
+
+  auto computeBumpCoord = [&](u32 stage, ValueId base, ValueId bump) -> ValueId {
+    ValueId delta = computeBumpDelta(stage, bump);
+    ValueId du = b.emitValue(ValueType::f32Ty(1u), ExtractLane{delta, 0u}, hint);
+    ValueId dv = b.emitValue(ValueType::f32Ty(1u), ExtractLane{delta, 1u}, hint);
     ValueId u0 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{base, 0u}, hint);
     ValueId v0 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{base, 1u}, hint);
     ValueId uOut = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, u0, du}, hint);
@@ -1713,9 +1731,10 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       ValueId base =
           b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
       ValueId bump = b.readSrc(inst, 1u, hint);
-      ValueId coord = computeBumpCoord(stage, base, bump);
-      ValueId val = sampleTextureStage(stage, coord, SampleKind::Plain, std::nullopt, std::nullopt,
-                                       std::nullopt);
+      // Project base texcoord BEFORE adding bump displacement (Wine glsl_shader.c:6751).
+      ValueId delta = computeBumpDelta(stage, bump);
+      ValueId val = sampleTextureStage(stage, base, SampleKind::Plain, std::nullopt, std::nullopt,
+                                       std::nullopt, /*allowPs1StageProjection=*/true, delta);
       if (op == kD3DSIO_TEXBEML) {
         ValueId lum = b.emitValue(
             ValueType::f32Ty(4u),
@@ -2032,7 +2051,9 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
           b.mod.diagnostic = "unsupported TEX instruction controls";
           return;
         }
-        emitFinalWrite(sampleTextureStage(sampIdx, coord, kind, bias, std::nullopt, std::nullopt));
+        emitFinalWrite(sampleTextureStage(sampIdx, coord, kind, bias, std::nullopt, std::nullopt,
+                                          /*allowPs1StageProjection=*/(decoded.major == 1u &&
+                                                                       decoded.minor < 4u)));
       } else if (op == kD3DSIO_TEXLDL) {
         ValueId lod = b.emitValue(ValueType::f32Ty(1u), ExtractLane{coord, 3u}, hint);
         emitFinalWrite(

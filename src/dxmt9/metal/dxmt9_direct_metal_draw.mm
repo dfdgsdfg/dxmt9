@@ -3221,17 +3221,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     }
     key.halfSampleSafeMask = halfMask;
-    u16 projPacked = 0u;
-    for (u32 st = 0u; st < 8u; ++st) {
-      if ((key.textureMask & (1u << st)) == 0u) continue;
-      const u32 tf = s.textureStageStates[st][TSS_TEXTURE_TRANSFORM_FLAGS];
-      if ((tf & 0x100u) == 0u) continue;
-      const std::uint8_t shape = boundTexShapes_[st];
-      const u32 rawType = (shape & 1u) != 0u ? static_cast<u32>((shape >> 1) & 0x7u) : 0u;
-      u32 lane = shaders::generated::ffpPsProjDivisorLane(tf, rawType);
-      if (lane == 0u && rawType != 1u) lane = 3u;
-      projPacked |= static_cast<u16>((lane & 0x3u) << (st * 2u));
-    }
+    const u16 projPacked = computePs1ProjectedDivisorPacked(s, key.textureMask, boundTexShapes_);
     key.ps1ProjectedDivisorPacked = projPacked;
     if (projPacked != 0u) {
       key.hash = mix(mix(key.hash, 0x70733170726f6a31ull), projPacked);

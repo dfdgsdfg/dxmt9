@@ -675,14 +675,22 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             wireHandleAt(chunk.handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
         const core::Handle dstH =
             wireHandleAt(chunk.handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-        if (srcH && dstH && !clearedUpdateTextureSrcs.contains(srcH.value) &&
-            ops.resolveUpdateTextureHasDirtyRegions(srcH, dstH)) {
+        const auto* dirtySnap =
+            findUpdateTextureDirtySnapshot(chunk.updateTextureDirtySnapshots, r);
+        const bool hasDirty =
+            dirtySnap != nullptr
+                ? (srcH && dstH && ops.resolveUpdateTextureHasDirtyRegions(srcH, dstH, dirtySnap))
+                : (srcH && dstH && !clearedUpdateTextureSrcs.contains(srcH.value) &&
+                   ops.resolveUpdateTextureHasDirtyRegions(srcH, dstH, nullptr));
+        if (hasDirty) {
           d.srcTex = ops.resolveSampledTextureOwningId(srcH);
           d.srcAsp = 0u;
           d.dstTex = ops.resolveSampledTextureOwningId(dstH);
           d.dstAsp = 0u;
           d.fullOver = false;
-          clearedUpdateTextureSrcs.insert(srcH.value);
+          if (dirtySnap == nullptr) {
+            clearedUpdateTextureSrcs.insert(srcH.value);
+          }
         }
       } else if (rec.type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS &&
                  payload.size() >= sizeof(D9CCommandChunkWireGenerateMipmaps)) {

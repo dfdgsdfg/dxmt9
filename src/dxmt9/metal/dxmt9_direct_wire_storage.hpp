@@ -181,6 +181,33 @@ private:
   bool pending_ = false;
 };
 
+struct DirectUpdateTextureDirtyBox {
+  std::uint32_t left = 0u;
+  std::uint32_t top = 0u;
+  std::uint32_t front = 0u;
+  std::uint32_t right = 0u;
+  std::uint32_t bottom = 0u;
+  std::uint32_t back = 0u;
+  bool dirty = false;
+};
+
+struct DirectUpdateTextureDirtySnapshot {
+  std::uint32_t recordIndex = 0u;
+  bool allDirty = false;
+  std::uint32_t slices = 0u;
+  std::uint32_t levels = 0u;
+  std::vector<DirectUpdateTextureDirtyBox> subresources;
+};
+
+[[nodiscard]] inline const DirectUpdateTextureDirtySnapshot* findUpdateTextureDirtySnapshot(
+    std::span<const DirectUpdateTextureDirtySnapshot> snapshots,
+    std::uint32_t recordIndex) noexcept {
+  for (const auto& s : snapshots) {
+    if (s.recordIndex == recordIndex) return &s;
+  }
+  return nullptr;
+}
+
 struct ValidatedWireChunk {
   ValidatedWireChunk() = default;
   ValidatedWireChunk(const ValidatedWireChunk&) = delete;
@@ -194,6 +221,7 @@ struct ValidatedWireChunk {
   std::vector<DirectWireOwner> fallbackOwners;
   std::vector<DirectWireBufferSnapshot> bufferSnapshots;
   std::vector<DirectInStreamUpload> inStreamUploads;
+  std::vector<DirectUpdateTextureDirtySnapshot> updateTextureDirtySnapshots;
   resources::ReplayTokenGuard replayToken;
   std::uint64_t chunkSeqId = 0, presentOrdinal = 0, producerSeq = 0;
   bool hasPresent = false, hasReadback = false;

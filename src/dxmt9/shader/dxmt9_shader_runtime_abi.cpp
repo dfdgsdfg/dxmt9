@@ -252,8 +252,8 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
   st.flip2D = abi.forcePixelVFlip;
   if (st.kind == SampleKind::Project && sDecl.textureType != core::TextureType::Cube) {
     st.projected = true;
-  } else if (ps1x && st.kind == SampleKind::Plain && sDecl.textureType != core::TextureType::Cube &&
-             stage < 8u) {
+  } else if (ps1x && st.allowPs1StageProjection && st.kind == SampleKind::Plain &&
+             sDecl.textureType != core::TextureType::Cube && stage < 8u) {
     const u32 divLane = (ctx.ps1ProjectedDivisorPacked >> (stage * 2u)) & 0x3u;
     if (divLane >= 1u && divLane <= 3u) {
       ValueId origC = st.coord;
@@ -284,6 +284,18 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
                     b.constF32(0.0f)});
       st.coord = b.emit(ValueType::f32Ty(4u), ConstructVec{{px, py, pz, cw}, 4u});
     }
+  }
+  if (st.ps1BumpDelta.has_value()) {
+    ValueId delta = *st.ps1BumpDelta;
+    ValueId bx = b.emit(ValueType::f32Ty(1u), ExtractLane{st.coord, 0u});
+    ValueId by = b.emit(ValueType::f32Ty(1u), ExtractLane{st.coord, 1u});
+    ValueId dx = b.emit(ValueType::f32Ty(1u), ExtractLane{delta, 0u});
+    ValueId dy = b.emit(ValueType::f32Ty(1u), ExtractLane{delta, 1u});
+    ValueId ux = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, bx, dx});
+    ValueId vy = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, by, dy});
+    st.coord = b.emit(ValueType::f32Ty(4u),
+                      ConstructVec{{ux, vy, b.constF32(0.0f), b.constF32(1.0f)}, 4u});
+    st.ps1BumpDelta.reset();
   }
 
   const bool isFusedTileInput = (abi.findFusedTileInputIndex(stage) >= 0);
@@ -744,6 +756,9 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
   std::array<std::uint8_t, shaders::kMaxVsOutTexcoords> tcWidths{};
   auto noteTexcoord = [&](u32 index, u8 mask) {
     if (index >= shaders::kMaxVsOutTexcoords) return;
+    if (mod.major == 1u && mod.minor < 4u && mask != 0u) {
+      mask = 0xfu;  // ps_1_x PROJECTED lowering divides by .w after varying liveness.
+    }
     const std::uint8_t w = widthFromMask(mask);
     if (w == 0u) return;
     markTexcoord(layout, index);
@@ -1210,6 +1225,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
                      if (x.biasOrLod) resolveVal(*x.biasOrLod);
                      if (x.ddx) resolveVal(*x.ddx);
                      if (x.ddy) resolveVal(*x.ddy);
+                     if (x.ps1BumpDelta) resolveVal(*x.ps1BumpDelta);
                    },
                    [&](Discard& x) {
                      if (x.condition) resolveVal(*x.condition);

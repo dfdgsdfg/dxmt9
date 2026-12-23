@@ -299,6 +299,7 @@ void compactDeadInstructions(IrModule& mod, std::vector<u32>* originPreId) {
                      if (p.biasOrLod) remapVal(*p.biasOrLod);
                      if (p.ddx) remapVal(*p.ddx);
                      if (p.ddy) remapVal(*p.ddy);
+                     if (p.ps1BumpDelta) remapVal(*p.ps1BumpDelta);
                    },
                    [&](Discard& p) {
                      if (p.condition) remapVal(*p.condition);
@@ -394,6 +395,7 @@ void collectOperands(const InstPayload& p, std::vector<ValueId>& out) {
                    if (x.biasOrLod) out.push_back(*x.biasOrLod);
                    if (x.ddx) out.push_back(*x.ddx);
                    if (x.ddy) out.push_back(*x.ddy);
+                   if (x.ps1BumpDelta) out.push_back(*x.ps1BumpDelta);
                  },
                  [&](const Discard& x) {
                    if (x.condition) out.push_back(*x.condition);
@@ -1142,6 +1144,13 @@ VerifyResult verifyIr(const IrModule& mod) {
                 }
                 if (p.ddx && !checkOperand(*p.ddx)) return false;
                 if (p.ddy && !checkOperand(*p.ddy)) return false;
+                if (p.ps1BumpDelta) {
+                  if (!checkOperand(*p.ps1BumpDelta)) return false;
+                  if (!mod.instructions[p.ps1BumpDelta->id].type.isFloat()) {
+                    err = "SampleTex ps1BumpDelta must be float";
+                    return false;
+                  }
+                }
                 return true;
               },
               [&](const Discard& p) {

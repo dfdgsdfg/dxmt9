@@ -334,6 +334,10 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
   } else {
     encodeOk = false;
   }
+  // Initializer ops may open a compute encoder (generateMipmaps/staging blit).
+  // Close it here so ensureActiveCommandBuffer() never returns with an open
+  // compute encoder to callers that immediately open a render/present encoder.
+  closeComputeEncoder();
   if (!encodeOk) {
     failed_ = true;
     return false;
@@ -1234,6 +1238,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
+  closeComputeEncoder();
   Presenter::Metal4PresentOutput presentOut{};
   if (stagedPresentPending_) {
     publishDrawCounters();

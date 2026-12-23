@@ -160,6 +160,15 @@ bool Buffer::seedStorageFromActiveBacking() {
   return backend_->readActiveBufferContents(handle_, std::span<u8>(storage_.data(), target));
 }
 
+bool Buffer::readStorageRange(u64 offset, u64 size, void* dst) const noexcept {
+  if (size == 0u) return true;
+  if (!dst || offset > storage_.size() || size > storage_.size() - offset) {
+    return false;
+  }
+  std::memcpy(dst, storage_.data() + offset, static_cast<size_t>(size));
+  return true;
+}
+
 void Buffer::invalidate() {
   if (!valid_) {
     return;

@@ -198,6 +198,7 @@ public:
   bool hasCpuStorage() const noexcept { return !storage_.empty(); }
   void seedStorageFromExternal(const void* src, size_t byteCount);
   bool seedStorageFromActiveBacking();
+  bool readStorageRange(u64 offset, u64 size, void* dst) const noexcept;
 
   // R-BACK-44.2 — the Managed mutation-offload transaction needs the live lock
   // extent to stage the exact dirty span, and it must still be readable AFTER

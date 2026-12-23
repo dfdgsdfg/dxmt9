@@ -472,8 +472,10 @@ bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
   return true;
 }
 
-bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const std::byte> payload,
-                                          std::span<const DirectWireHandleRef> handles) {
+bool MetalDirectBackendOps::emitSurfaceOp(
+    std::uint32_t type, std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles,
+    const DirectUpdateTextureDirtySnapshot* dirtySnapshot) {
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   auto& pool = queue_.pool();
   auto surface = [&](std::uint32_t i) {
@@ -568,21 +570,19 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         regions.push_back({slice, srcLevel, dstLevel, l, t, f, r - l, bt - t, bk - f});
       }
     };
-    if (src->dirtyTracker) {
-      std::lock_guard dirtyLock(src->dirtyTracker->mutex);
+    auto collectFromBoxes = [&](bool allDirty, std::uint32_t trkSlices, std::uint32_t trkLevels,
+                                const auto& subresources) {
       for (std::uint32_t s = 0; s < slices; ++s) {
-        const resources::TextureDirtyBox* lvl0 =
-            (s < src->dirtyTracker->slices && src->dirtyTracker->levels > 0u)
-                ? &src->dirtyTracker->subresources[static_cast<std::size_t>(s) *
-                                                   src->dirtyTracker->levels]
-                : nullptr;
+        const auto* lvl0 = (s < trkSlices && trkLevels > 0u)
+                               ? &subresources[static_cast<std::size_t>(s) * trkLevels]
+                               : nullptr;
         for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
           const std::uint32_t srcLevel = mipPlan->srcBase + l;
           const std::uint32_t dstLevel = mipPlan->dstBase + l;
           const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
           const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
           const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
-          if (src->dirtyTracker->allDirty) {
+          if (allDirty) {
             pushRegion(s, srcLevel, dstLevel, 0u, 0u, 0u, mipW, mipH, mipD);
             continue;
           }
@@ -598,10 +598,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             uB = std::max(uB, db);
             uK = std::max(uK, dk);
           };
-          if (s < src->dirtyTracker->slices && srcLevel < src->dirtyTracker->levels) {
-            const auto& d = src->dirtyTracker->subresources[static_cast<std::size_t>(s) *
-                                                                src->dirtyTracker->levels +
-                                                            srcLevel];
+          if (s < trkSlices && srcLevel < trkLevels) {
+            const auto& d = subresources[static_cast<std::size_t>(s) * trkLevels + srcLevel];
             if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
           }
           if (srcLevel > 0u && lvl0 && lvl0->dirty) {
@@ -616,6 +614,18 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           }
         }
       }
+    };
+    const bool usedLiveTracker = (dirtySnapshot == nullptr && src->dirtyTracker != nullptr);
+    if (dirtySnapshot != nullptr) {
+      collectFromBoxes(dirtySnapshot->allDirty, dirtySnapshot->slices, dirtySnapshot->levels,
+                       dirtySnapshot->subresources);
+      if (regions.empty()) {
+        return true;
+      }
+    } else if (src->dirtyTracker) {
+      std::lock_guard dirtyLock(src->dirtyTracker->mutex);
+      collectFromBoxes(src->dirtyTracker->allDirty, src->dirtyTracker->slices,
+                       src->dirtyTracker->levels, src->dirtyTracker->subresources);
       if (regions.empty()) {
         return true;
       }
@@ -669,7 +679,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       }
     }
     if (!blitOk) return logDirectWireFailure(activeSeqId_);
-    if (src->dirtyTracker) {
+    if (usedLiveTracker && src->dirtyTracker) {
       std::lock_guard dirtyLock(src->dirtyTracker->mutex);
       src->dirtyTracker->allDirty = false;
       for (auto& d : src->dirtyTracker->subresources) d.dirty = false;

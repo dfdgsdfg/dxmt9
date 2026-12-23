@@ -293,12 +293,14 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_texture_generate_mip_sublevels:
     case BridgeOpcode::dxmt9c_texture_set_lod:
     case BridgeOpcode::dxmt9c_texture_add_dirty_box:
+    case BridgeOpcode::dxmt9c_texture_add_dirty_subresource_box:
     case BridgeOpcode::dxmt9c_texture_sample_2d:
     case BridgeOpcode::dxmt9c_texture_set_palette:
     case BridgeOpcode::dxmt9c_texture_get_wire_identity:
     case BridgeOpcode::dxmt9c_buffer_addref:
     case BridgeOpcode::dxmt9c_buffer_release:
     case BridgeOpcode::dxmt9c_buffer_lock:
+    case BridgeOpcode::dxmt9c_buffer_read_subrange:
     case BridgeOpcode::dxmt9c_buffer_unlock:
     case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
     case BridgeOpcode::dxmt9c_buffer_get_desc:

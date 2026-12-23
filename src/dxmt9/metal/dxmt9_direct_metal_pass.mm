@@ -614,7 +614,8 @@ bool MetalDirectBackendOps::resolveSurfaceRectIsFull(core::Handle surface, bool 
 }
 
 bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
-    core::Handle srcTex, core::Handle dstTex) const noexcept {
+    core::Handle srcTex, core::Handle dstTex,
+    const DirectUpdateTextureDirtySnapshot* dirtySnapshot) const noexcept {
   if (!srcTex || !dstTex) return false;
   const auto* src = findCachedTexture(srcTex.value);
   const auto* dst = findCachedTexture(dstTex.value);
@@ -623,7 +624,7 @@ bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
       src->desc.levels > 32 || dst->desc.levels > 32) {
     return false;
   }
-  if (!src->dirtyTracker) return true;
+  if (!dirtySnapshot && !src->dirtyTracker) return true;
   const std::uint32_t srcAvailLevels = std::min(src->desc.levels, src->physicalMipLevels);
   const std::uint32_t dstAvailLevels = std::min(dst->desc.levels, dst->physicalMipLevels);
   const auto mipPlan = convert::generated::resolveUpdateTextureMipPlan(
@@ -633,55 +634,60 @@ bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
   const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
   const std::uint32_t bw = std::max(1u, core::formatBlockWidth(src->desc.format));
   const std::uint32_t bh = std::max(1u, core::formatBlockHeight(src->desc.format));
-  std::lock_guard dirtyLock(src->dirtyTracker->mutex);
-  if (src->dirtyTracker->allDirty) return true;
-  for (std::uint32_t s = 0; s < slices; ++s) {
-    const resources::TextureDirtyBox* lvl0 =
-        (s < src->dirtyTracker->slices && src->dirtyTracker->levels > 0u)
-            ? &src->dirtyTracker
-                   ->subresources[static_cast<std::size_t>(s) * src->dirtyTracker->levels]
-            : nullptr;
-    for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
-      const std::uint32_t srcLevel = mipPlan->srcBase + l;
-      const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
-      const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
-      const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
-      bool any = false;
-      std::uint32_t uL = mipW, uT = mipH, uF = mipD, uR = 0u, uB = 0u, uK = 0u;
-      auto merge = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df, std::uint32_t dr,
-                       std::uint32_t db, std::uint32_t dk) {
-        any = true;
-        uL = std::min(uL, dl);
-        uT = std::min(uT, dt);
-        uF = std::min(uF, df);
-        uR = std::max(uR, dr);
-        uB = std::max(uB, db);
-        uK = std::max(uK, dk);
-      };
-      if (s < src->dirtyTracker->slices && srcLevel < src->dirtyTracker->levels) {
-        const auto& d = src->dirtyTracker->subresources[static_cast<std::size_t>(s) *
-                                                            src->dirtyTracker->levels +
-                                                        srcLevel];
-        if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
+  auto hasDirtyInBoxes = [&](bool allDirty, std::uint32_t trkSlices, std::uint32_t trkLevels,
+                             const auto& subresources) noexcept -> bool {
+    if (allDirty) return true;
+    for (std::uint32_t s = 0; s < slices; ++s) {
+      const auto* lvl0 = (s < trkSlices && trkLevels > 0u)
+                             ? &subresources[static_cast<std::size_t>(s) * trkLevels]
+                             : nullptr;
+      for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
+        const std::uint32_t srcLevel = mipPlan->srcBase + l;
+        const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
+        const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
+        const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+        bool any = false;
+        std::uint32_t uL = mipW, uT = mipH, uF = mipD, uR = 0u, uB = 0u, uK = 0u;
+        auto merge = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df, std::uint32_t dr,
+                         std::uint32_t db, std::uint32_t dk) noexcept {
+          any = true;
+          uL = std::min(uL, dl);
+          uT = std::min(uT, dt);
+          uF = std::min(uF, df);
+          uR = std::max(uR, dr);
+          uB = std::max(uB, db);
+          uK = std::max(uK, dk);
+        };
+        if (s < trkSlices && srcLevel < trkLevels) {
+          const auto& d = subresources[static_cast<std::size_t>(s) * trkLevels + srcLevel];
+          if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
+        }
+        if (srcLevel > 0u && lvl0 && lvl0->dirty) {
+          const std::uint32_t sh = std::min(srcLevel, 31u);
+          const std::uint32_t scaleR = (lvl0->right + ((1u << sh) - 1u)) >> sh;
+          const std::uint32_t scaleB = (lvl0->bottom + ((1u << sh) - 1u)) >> sh;
+          const std::uint32_t scaleK = (lvl0->back + ((1u << sh) - 1u)) >> sh;
+          merge(lvl0->left >> sh, lvl0->top >> sh, lvl0->front >> sh, scaleR, scaleB, scaleK);
+        }
+        if (!any) continue;
+        const std::uint32_t al = std::min((uL / bw) * bw, mipW);
+        const std::uint32_t at = std::min((uT / bh) * bh, mipH);
+        const std::uint32_t af = std::min(uF, mipD);
+        const std::uint32_t ar = std::min(((uR + bw - 1u) / bw) * bw, mipW);
+        const std::uint32_t ab = std::min(((uB + bh - 1u) / bh) * bh, mipH);
+        const std::uint32_t ak = std::min(uK, mipD);
+        if (ar > al && ab > at && ak > af) return true;
       }
-      if (srcLevel > 0u && lvl0 && lvl0->dirty) {
-        const std::uint32_t sh = std::min(srcLevel, 31u);
-        const std::uint32_t scaleR = (lvl0->right + ((1u << sh) - 1u)) >> sh;
-        const std::uint32_t scaleB = (lvl0->bottom + ((1u << sh) - 1u)) >> sh;
-        const std::uint32_t scaleK = (lvl0->back + ((1u << sh) - 1u)) >> sh;
-        merge(lvl0->left >> sh, lvl0->top >> sh, lvl0->front >> sh, scaleR, scaleB, scaleK);
-      }
-      if (!any) continue;
-      const std::uint32_t al = std::min((uL / bw) * bw, mipW);
-      const std::uint32_t at = std::min((uT / bh) * bh, mipH);
-      const std::uint32_t af = std::min(uF, mipD);
-      const std::uint32_t ar = std::min(((uR + bw - 1u) / bw) * bw, mipW);
-      const std::uint32_t ab = std::min(((uB + bh - 1u) / bh) * bh, mipH);
-      const std::uint32_t ak = std::min(uK, mipD);
-      if (ar > al && ab > at && ak > af) return true;
     }
+    return false;
+  };
+  if (dirtySnapshot != nullptr) {
+    return hasDirtyInBoxes(dirtySnapshot->allDirty, dirtySnapshot->slices, dirtySnapshot->levels,
+                           dirtySnapshot->subresources);
   }
-  return false;
+  std::lock_guard dirtyLock(src->dirtyTracker->mutex);
+  return hasDirtyInBoxes(src->dirtyTracker->allDirty, src->dirtyTracker->slices,
+                         src->dirtyTracker->levels, src->dirtyTracker->subresources);
 }
 
 bool MetalDirectBackendOps::resolveQueryIsOcclusion(core::Handle query) const noexcept {
@@ -1138,6 +1144,7 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
     return logDirectWireFailure(activeSeqId_);
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
+  closeComputeEncoder();
   const bool passMayUseQuery = !hints.valid || hints.hasQuery || hints.openAtChunkEnd;
   PassVisibility visibility{};
   if (!preparePassVisibility(
@@ -1643,6 +1650,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   // attachment, Load/Store and a fullscreen triangle clipped per rectangle.
   // Unlike the void legacy helper, every pipeline/encoder failure propagates.
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
+  closeComputeEncoder();
   const auto color = clearColor(clear.colorARGB);
   auto device = metal_base::MtlDeviceHandle(queue_.device());
   auto& cache = queue_.pipelineCache();
@@ -2106,6 +2114,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   }
 
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
+  closeComputeEncoder();
 
   PassVisibility visibility{};
   // A rejected fused open retries the original draws on the serial path.

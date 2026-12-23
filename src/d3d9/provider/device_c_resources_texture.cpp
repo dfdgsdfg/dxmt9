@@ -880,6 +880,22 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     out->pitch = static_cast<int32_t>(width * texelBytes);
     out->bits = t->p8Levels[level].data() + static_cast<size_t>(top) * out->pitch +
                 static_cast<size_t>(left) * texelBytes;
+    if ((flags & (kD3DLockReadOnly | dxmt9::d3d9::kD3DLockNoDirtyUpdate)) == 0u && t->device &&
+        t->obj) {
+      if (const auto upper = t->device->dev().upperDevice()) {
+        const uint32_t levels = std::max(1u, desc.levels);
+        const uint32_t slice =
+            (desc.type == dxmt9::core::TextureType::Cube) ? (level / levels) : 0u;
+        const uint32_t mip = (desc.type == dxmt9::core::TextureType::Cube) ? (level % levels) : level;
+        const uint32_t right =
+            r ? static_cast<uint32_t>(std::clamp(r->right, 0, static_cast<int32_t>(width))) : width;
+        const uint32_t bottom =
+            r ? static_cast<uint32_t>(std::clamp(r->bottom, 0, static_cast<int32_t>(height)))
+              : height;
+        upper->addTextureDirtyBox(t->obj->handle(), slice, mip, r != nullptr, left, top, 0u, right,
+                                  bottom, depth);
+      }
+    }
     t->markLevelLocked(level, false);
     dxmt9DebugLog("texture_lock_rect p8 texture=%p level=%u pitch=%d bits=%p",
                   static_cast<void*>(t), level, out->pitch, out->bits);
@@ -1105,12 +1121,15 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
       const uint32_t mip = (t->obj->desc().type == dxmt9::core::TextureType::Cube)
                                ? (level % levels)
                                : level;
+      const uint32_t mipD = (t->obj->desc().type == dxmt9::core::TextureType::Volume)
+                                ? mipDimension(t->obj->desc().depth, mip)
+                                : 1u;
       upper->addTextureDirtyBox(t->obj->handle(), slice, mip, r != nullptr,
                                 r ? static_cast<uint32_t>(std::max<int32_t>(0, r->left)) : 0u,
                                 r ? static_cast<uint32_t>(std::max<int32_t>(0, r->top)) : 0u, 0u,
                                 r ? static_cast<uint32_t>(std::max<int32_t>(0, r->right)) : 0u,
                                 r ? static_cast<uint32_t>(std::max<int32_t>(0, r->bottom)) : 0u,
-                                1u);
+                                mipD);
     }
   }
   t->markLevelLocked(level, (flags & kD3DLockReadOnly) != 0u);
@@ -1273,17 +1292,28 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
   return t->obj->setLod(lod);
 }
 
-extern "C" int32_t dxmt9c_texture_add_dirty_box(D9CTexture* t, uint32_t face, uint32_t hasBox,
-                                                uint32_t left, uint32_t top, uint32_t front,
-                                                uint32_t right, uint32_t bottom, uint32_t back) {
+extern "C" int32_t dxmt9c_texture_add_dirty_subresource_box(
+    D9CTexture* t, uint32_t face, uint32_t level, uint32_t hasBox, uint32_t left, uint32_t top,
+    uint32_t front, uint32_t right, uint32_t bottom, uint32_t back) {
   DXMT9_TERMINAL_OR_RETURN(t);
+  if (t->device &&
+      dxmt9::d3d9::waitForSharedCommandRingIngested(t->device) != dxmt9::core::D3D_OK) {
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
   if (t->device && t->obj) {
     if (const auto upper = t->device->dev().upperDevice()) {
-      upper->addTextureDirtyBox(t->obj->handle(), face, 0u, hasBox != 0u, left, top, front, right,
-                                bottom, back);
+      upper->addTextureDirtyBox(t->obj->handle(), face, level, hasBox != 0u, left, top, front,
+                                right, bottom, back);
     }
   }
   return dxmt9::core::D3D_OK;
+}
+
+extern "C" int32_t dxmt9c_texture_add_dirty_box(D9CTexture* t, uint32_t face, uint32_t hasBox,
+                                                uint32_t left, uint32_t top, uint32_t front,
+                                                uint32_t right, uint32_t bottom, uint32_t back) {
+  return dxmt9c_texture_add_dirty_subresource_box(t, face, 0u, hasBox, left, top, front, right,
+                                                  bottom, back);
 }
 
 extern "C" int32_t dxmt9c_texture_sample_2d(D9CTexture* t, uint32_t level, float u, float v,

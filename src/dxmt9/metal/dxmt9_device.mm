@@ -406,6 +406,26 @@ public:
     queue_.pool().addTextureDirtyBox(handle, slice, level, hasBox, left, top, front, right, bottom,
                                      back);
   }
+  bool takeTextureDirtySnapshot(
+      core::TextureHandle handle,
+      direct_wire::DirectUpdateTextureDirtySnapshot& out) noexcept override {
+    resources::TextureDirtySnapshot snap{};
+    if (!queue_.pool().takeTextureDirtySnapshot(handle, snap)) return false;
+    try {
+      out.allDirty = snap.allDirty;
+      out.slices = snap.slices;
+      out.levels = snap.levels;
+      out.subresources.clear();
+      out.subresources.reserve(snap.subresources.size());
+      for (const auto& b : snap.subresources) {
+        out.subresources.push_back(
+            {b.left, b.top, b.front, b.right, b.bottom, b.back, b.dirty});
+      }
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
   bool patchManagedBufferRangesGpu(core::BufferHandle handle,
                                    std::span<const resources::ManagedPatchSlice> slices,
                                    std::span<const std::uint8_t> patchBytes,

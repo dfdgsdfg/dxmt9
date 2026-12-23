@@ -1401,6 +1401,27 @@ void Pool::addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool ha
   });
 }
 
+bool Pool::takeTextureDirtySnapshot(core::Handle handle, TextureDirtySnapshot& out) noexcept {
+  if (!handle) return false;
+  bool captured = false;
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    if (!rec.dirtyTracker) return;
+    try {
+      std::lock_guard lock(rec.dirtyTracker->mutex);
+      out.allDirty = rec.dirtyTracker->allDirty;
+      out.slices = rec.dirtyTracker->slices;
+      out.levels = rec.dirtyTracker->levels;
+      out.subresources = rec.dirtyTracker->subresources;
+      rec.dirtyTracker->allDirty = false;
+      for (auto& d : rec.dirtyTracker->subresources) d.dirty = false;
+      captured = true;
+    } catch (...) {
+      captured = false;
+    }
+  });
+  return captured;
+}
+
 void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
   core::Handle aliasTex{};

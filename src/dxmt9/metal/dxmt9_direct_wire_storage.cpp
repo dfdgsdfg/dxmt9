@@ -275,6 +275,7 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
     }
   }
   inStreamUploads.clear();
+  updateTextureDirtySnapshots.clear();
   // Release replay admission token strictly after encodeChunk + markBufferSnapshotUsesBatch
   // have transferred ownership to `entry.lastUsedSeqId = chunkSeqId`.
   replayToken.release();

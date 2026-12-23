@@ -193,8 +193,9 @@ public:
                                 bool& isDepthStencil) const noexcept override;
   bool resolveSurfaceRectIsFull(core::Handle surface, bool hasRect,
                                 const D9CRect& r) const noexcept override;
-  bool resolveUpdateTextureHasDirtyRegions(core::Handle srcTex,
-                                           core::Handle dstTex) const noexcept override;
+  bool resolveUpdateTextureHasDirtyRegions(
+      core::Handle srcTex, core::Handle dstTex,
+      const DirectUpdateTextureDirtySnapshot* dirtySnapshot = nullptr) const noexcept override;
   std::uint64_t resolveSurfaceSubresourceMask(core::Handle surface) const noexcept override;
   std::uint64_t resolveTextureSubresourceMask(core::Handle texture,
                                               std::uint32_t subresource) const noexcept override;
@@ -233,7 +234,8 @@ public:
                                  std::span<const DirectWireBufferSnapshot> bufferSnapshots,
                                  const DirectUpData& upData) override;
   bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
-                     std::span<const DirectWireHandleRef> resolvedHandles) override;
+                     std::span<const DirectWireHandleRef> resolvedHandles,
+                     const DirectUpdateTextureDirtySnapshot* dirtySnapshot = nullptr) override;
   bool emitQueryIssue(std::span<const std::byte> payload,
                       std::span<const DirectWireHandleRef> resolvedHandles,
                       std::uint64_t chunkSeqId) override;

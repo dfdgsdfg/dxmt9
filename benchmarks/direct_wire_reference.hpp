@@ -267,7 +267,8 @@ public:
     return true;
   }
   bool emitSurfaceOp(std::uint32_t type, std::span<const std::byte> payload,
-                     std::span<const DirectWireHandleRef>) override {
+                     std::span<const DirectWireHandleRef>,
+                     const DirectUpdateTextureDirtySnapshot* = nullptr) override {
     if (!step(BackendEvent::Surface)) return false;
     semantic.event(type, payload);
     return true;

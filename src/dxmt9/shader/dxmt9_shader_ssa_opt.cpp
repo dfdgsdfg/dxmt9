@@ -80,6 +80,10 @@ std::vector<u8> computeIrDemandedLaneMasksWithCfg(const IrModule& mod, const Cfg
     const bool abiShadowBit =
         hasAbi && samplerIndex < 16u &&
         ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u);
+    if (isPixelStage && mod.major == 1u && mod.minor < 4u && !hasAbi &&
+        st.allowPs1StageProjection) {
+      return 0xfu;
+    }
     return generated::sampleTexDemandedCoordMaskForPass(
         pass, isPixelStage, mod.major, hasAbi, static_cast<std::uint32_t>(tt), abiShadowBit,
         static_cast<std::uint32_t>(st.kind), st.projected, st.biasOrLod.has_value());
@@ -179,6 +183,7 @@ std::vector<u8> computeIrDemandedLaneMasksWithCfg(const IrModule& mod, const Cfg
               if (x.biasOrLod) markDemand(*x.biasOrLod, 0xfu);
               if (x.ddx) markDemand(*x.ddx, sampleDerivMask(x));
               if (x.ddy) markDemand(*x.ddy, sampleDerivMask(x));
+              if (x.ps1BumpDelta) markDemand(*x.ps1BumpDelta, 0x3u);
             },
             [&](const Phi& x) {
               for (const auto& [_, val] : x.incoming) {
@@ -1187,6 +1192,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                        if (x.biasOrLod) *x.biasOrLod = resolve(*x.biasOrLod);
                        if (x.ddx) *x.ddx = resolve(*x.ddx);
                        if (x.ddy) *x.ddy = resolve(*x.ddy);
+                       if (x.ps1BumpDelta) *x.ps1BumpDelta = resolve(*x.ps1BumpDelta);
                      },
                      [&](Discard& x) {
                        if (x.condition) *x.condition = resolve(*x.condition);
@@ -2477,6 +2483,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                          if (x.biasOrLod) resolvePhi(*x.biasOrLod);
                          if (x.ddx) resolvePhi(*x.ddx);
                          if (x.ddy) resolvePhi(*x.ddy);
+                         if (x.ps1BumpDelta) resolvePhi(*x.ps1BumpDelta);
                        },
                        [&](Discard& x) {
                          if (x.condition) resolvePhi(*x.condition);
@@ -2783,6 +2790,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                          if (x.biasOrLod) resolveLane(*x.biasOrLod);
                          if (x.ddx) resolveLane(*x.ddx);
                          if (x.ddy) resolveLane(*x.ddy);
+                         if (x.ps1BumpDelta) resolveLane(*x.ps1BumpDelta);
                        },
                        [&](Discard& x) {
                          if (x.condition) resolveLane(*x.condition);
