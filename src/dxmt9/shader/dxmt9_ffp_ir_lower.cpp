@@ -951,13 +951,13 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
                               : static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (bwComps - 1u));
         const ValueId rawBw = registerAttr(5u, layout->blendWeightStream,
                                            static_cast<u16>(layout->blendWeightOffset), bwType);
-        const ValueId bwClamped = b.sat4(rawBw);
+        // R20: D3D9 vertex blend weights are not clamped to [0, 1].
         ValueId wSum = b.cF(0.0f);
         for (u32 i = 0u; i < activeWeightCount; ++i) {
-          w[i] = (i < bwComps) ? b.lane(bwClamped, static_cast<u8>(i)) : b.cF(0.0f);
+          w[i] = (i < bwComps) ? b.lane(rawBw, static_cast<u8>(i)) : b.cF(0.0f);
           wSum = b.add1(wSum, w[i]);
         }
-        w[activeWeightCount] = b.max1(b.cF(0.0f), b.sub1(b.cF(1.0f), wSum));
+        w[activeWeightCount] = b.sub1(b.cF(1.0f), wSum);
       }
 
       const bool indexed = indexedBlend;
@@ -1065,20 +1065,19 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         if (tcGen == kTciCameraSpaceReflection) {
           tc = b.merge4(refl, b.cF4Splat(1.0f), 0x8u);
         } else {
-          // SphereMap
+          // R17: SphereMap matching Wine visual.c:29067 / glsl_shader.c:9338-9342.
           const ValueId rx = b.lane(refl, 0u);
           const ValueId ry = b.lane(refl, 1u);
           const ValueId rz = b.lane(refl, 2u);
-          const ValueId rz1 = b.add1(rz, b.cF(1.0f));
+          const ValueId rz1 = b.sub1(rz, b.cF(1.0f));
           const ValueId rxy2 = b.dp2(refl, refl);
           const ValueId m =
               b.mul1(b.cF(2.0f), b.sqrt1(b.max1(b.add1(rxy2, b.mul1(rz1, rz1)), b.cF(0.0f))));
           const ValueId mValid = b.cmp1(BinaryKind::Gt, m, b.cF(1.0e-8f));
           const ValueId safeM = b.max1(m, b.cF(1.0e-8f));
           const ValueId u = b.sel1(mValid, b.add1(b.div1(rx, safeM), b.cF(0.5f)), b.cF(0.5f));
-          const ValueId v =
-              b.sel1(mValid, b.add1(b.div1(b.neg1(ry), safeM), b.cF(0.5f)), b.cF(0.5f));
-          tc = b.mk4(u, v, rz, b.cF(1.0f));
+          const ValueId v = b.sel1(mValid, b.add1(b.div1(ry, safeM), b.cF(0.5f)), b.cF(0.5f));
+          tc = b.mk4(u, v, b.cF(0.0f), b.cF(1.0f));
         }
       }
     }
@@ -1148,7 +1147,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         matSource(key.colorMaterialMode[3], offsetof(FfpVsConsts, materialSpecular));
     const ValueId globalAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, globalAmbient));
     const ValueId matPower =
-        b.max1(b.lane(b.loadFfpVsF4(offsetof(FfpVsConsts, materialPower)), 0u), b.cF(1.0f));
+        b.max1(b.lane(b.loadFfpVsF4(offsetof(FfpVsConsts, materialPower)), 0u), b.cF(0.0f));
 
     ValueId diffAccum = b.mad4(matAmbient, globalAmbient, matEmissive);
     ValueId specAccum = b.cF4Splat(0.0f);
@@ -1184,7 +1183,8 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         const ValueId attenDenom =
             b.add1(b.add1(b.lane(lAtten, 0u), b.mul1(b.lane(lAtten, 1u), dist)),
                    b.mul1(b.lane(lAtten, 2u), b.mul1(dist, dist)));
-        const ValueId rawAtten = b.sat1(b.div1(b.cF(1.0f), b.max1(attenDenom, b.cF(1.0e-8f))));
+        // R18: D3D9 does not clamp attenuation to 1.0 when denominator < 1.0.
+        const ValueId rawAtten = b.div1(b.cF(1.0f), b.max1(attenDenom, b.cF(1.0e-8f)));
         atten = b.sel1(b.cmp1(BinaryKind::Gt, dist, range), b.cF(0.0f), rawAtten);
         if (isSpot) {
           const ValueId spotDir = b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
@@ -1210,8 +1210,11 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         const ValueId halfVec =
             b.safeNormalize3(b.add4(lightVec, eyeVec), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
         const ValueId ndoth = b.max1(b.dp3(lightingNormal, halfVec), b.cF(0.0f));
+        // R19: avoid clamping Power to 1.0 and guard 0^0 against NaN.
+        const ValueId powerZero = b.cmp1(BinaryKind::Le, matPower, b.cF(0.0f));
+        const ValueId specPow = b.sel1(powerZero, b.cF(1.0f), b.pow1(ndoth, matPower));
         const ValueId specF =
-            b.sel1(b.cmp1(BinaryKind::Gt, ndotl, b.cF(0.0f)), b.pow1(ndoth, matPower), b.cF(0.0f));
+            b.sel1(b.cmp1(BinaryKind::Gt, ndotl, b.cF(0.0f)), specPow, b.cF(0.0f));
         specAccum =
             b.mad4(b.mul4(matSpecular, lSpecular), b.splat4(b.mul1(specF, atten)), specAccum);
       }

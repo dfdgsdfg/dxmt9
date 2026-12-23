@@ -273,6 +273,7 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
       NSObject_retain(layerHandle);
       if (!legacyHostViewClaims().retain(metalView)) {
         NSObject_release(layerHandle);
+        ::ReleaseMetalView(metalView);
         ::MacdrvMetalDevice_release(macdrvDevice);
         traceEvent("metal-view.claim-failed", seqId, hwnd);
         return {};
@@ -282,6 +283,9 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
       return result;
     }
     traceEvent("metal-view.nil", seqId, hwnd);
+    if (metalView != kNullObjHandle) {
+      ::ReleaseMetalView(metalView);
+    }
     ::MacdrvMetalDevice_release(macdrvDevice);
   } else {
     traceEvent("metal-device.nil", seqId, hwnd);

@@ -631,6 +631,43 @@ bool Pool::prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
   return ok;
 }
 
+bool Pool::applyManagedBufferPatchCpu(u64 handleValue, std::span<const ManagedPatchSlice> slices,
+                                      std::span<const std::uint8_t> bytes) {
+  if (slices.empty() || bytes.empty()) {
+    return false;
+  }
+  bool applied = false;
+  bufferArena_.update(handleValue, [&](BufferRecord& record) {
+    if (record.desc.size == 0u) return;
+    void* activeContents = record.contents;
+    if (record.isManagedVersioned && !record.renameRing.empty() &&
+        record.renameActiveIndex < record.renameRing.size() &&
+        record.renameRing[record.renameActiveIndex].contents != nullptr) {
+      activeContents = record.renameRing[record.renameActiveIndex].contents;
+    }
+    std::uint8_t* dst = static_cast<std::uint8_t*>(activeContents);
+    if (!dst) {
+      if (record.shadow.size() != static_cast<std::size_t>(record.desc.size)) {
+        record.shadow.resize(static_cast<std::size_t>(record.desc.size));
+      }
+      dst = record.shadow.data();
+    }
+    if (!dst) return;
+    for (const auto& sl : slices) {
+      if (sl.size == 0u || sl.srcOffset > bytes.size() || sl.size > bytes.size() - sl.srcOffset ||
+          sl.dstOffset > record.desc.size || sl.size > record.desc.size - sl.dstOffset) {
+        continue;
+      }
+      std::memcpy(dst + sl.dstOffset, bytes.data() + sl.srcOffset, sl.size);
+      applied = true;
+    }
+    if (applied) {
+      ++record.contentRevision;
+    }
+  });
+  return applied;
+}
+
 bool Pool::uploadBufferData(metal_base::MtlDeviceRef device, u64 handleValue,
                             const std::uint8_t* bytes, std::size_t byteCount, u64 completedSeqId) {
   // R-BACK-43.4/43.5 — arena-protected rename ring + capture read-set. This
@@ -697,8 +734,14 @@ bool Pool::readActiveBufferContents(u64 handleValue, std::span<std::uint8_t> dst
       copied = true;
       return;
     }
-    if (record.contents != nullptr) {
-      std::memcpy(dst.data(), record.contents, copySize);
+    const void* activeContents = record.contents;
+    if (record.isManagedVersioned && !record.renameRing.empty() &&
+        record.renameActiveIndex < record.renameRing.size() &&
+        record.renameRing[record.renameActiveIndex].contents != nullptr) {
+      activeContents = record.renameRing[record.renameActiveIndex].contents;
+    }
+    if (activeContents != nullptr) {
+      std::memcpy(dst.data(), activeContents, copySize);
       copied = true;
     } else if (record.shadow.size() >= copySize) {
       std::memcpy(dst.data(), record.shadow.data(), copySize);

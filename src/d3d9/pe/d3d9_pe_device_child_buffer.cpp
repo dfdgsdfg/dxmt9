@@ -218,8 +218,9 @@ struct D3D9PeBufferLockState {
                                           const D9CBufferDesc& cachedDesc, bool cachedDescValid,
                                           const dxmt9::d3d9::pe::BufferRef& wireObject,
                                           D3D9PeBufferLockState& state, UINT off, UINT size,
-                                          void** pp, DWORD flags) noexcept {
-  D3D9PeChildOperationGuard operation(recorder);
+                                          void** pp, DWORD flags,
+                                          bool takeRecorderLock = true) noexcept {
+  D3D9PeChildOperationGuard operation(takeRecorderLock ? recorder : nullptr);
   const auto& rtCfg = dxmt9::util::runtimeConfig();
   D9CBufferDesc desc{};
   bool descValid = false;
@@ -554,8 +555,9 @@ struct D3D9PeBufferLockState {
 
 [[nodiscard]] static HRESULT unlockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
                                             const dxmt9::d3d9::pe::BufferRef& wireObject,
-                                            D3D9PeBufferLockState& state) noexcept {
-  D3D9PeChildOperationGuard operation(recorder);
+                                            D3D9PeBufferLockState& state,
+                                            bool takeRecorderLock = true) noexcept {
+  D3D9PeChildOperationGuard operation(takeRecorderLock ? recorder : nullptr);
   if (state.lockCount == 0u) return D3D_OK;
   if (state.lockCount > 1u) {
     --state.lockCount;
@@ -728,6 +730,90 @@ public:
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
   void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
+
+  HRESULT readRangeWithoutRecorderLock(UINT offset, UINT size, void* dst) noexcept {
+    if (size == 0u) return S_OK;
+    if (!dst || !b_) return D3DERR_INVALIDCALL;
+    auto& state = lockState_;
+    if (state.lockCount > 0u && state.servedFromReadonlyCache &&
+        state.readonlyCache.dataFor(offset) && offset <= state.mappedSize &&
+        size <= state.mappedSize - offset) {
+      std::memcpy(dst, state.readonlyCache.dataFor(offset), size);
+    } else if (state.lockCount > 0u && state.servedFromDirectRing && state.mappedPtr &&
+               offset <= state.mappedSize && size <= state.mappedSize - offset) {
+      std::memcpy(dst, static_cast<const std::byte*>(state.mappedPtr) + offset, size);
+    } else {
+      const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+      if (FAILED(seedHr)) return seedHr;
+    }
+    if (state.lockCount > 0u) {
+      auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf) noexcept {
+        if (!srcBuf || srcSize == 0u) return;
+        const std::uint64_t dStart = offset;
+        const std::uint64_t dEnd = dStart + size;
+        const std::uint64_t sStart = srcOff;
+        const std::uint64_t sEnd = sStart + srcSize;
+        const std::uint64_t oStart = std::max(dStart, sStart);
+        const std::uint64_t oEnd = std::min(dEnd, sEnd);
+        if (oEnd > oStart) {
+          std::memcpy(static_cast<std::byte*>(dst) + (oStart - dStart),
+                      srcBuf + (oStart - sStart), static_cast<std::size_t>(oEnd - oStart));
+        }
+      };
+      if (state.mappingWritable && state.mappedPtr) {
+        overlayRange(state.mappedOffset, state.mappedSize,
+                     static_cast<const std::byte*>(state.mappedPtr));
+      }
+      for (const auto& prior : state.nestedLocks) {
+        if (prior.writable && prior.size > 0u) {
+          overlayRange(prior.offset, prior.size, prior.storage.data());
+        }
+      }
+    }
+    return S_OK;
+  }
+
+  HRESULT writeRangeWithoutRecorderLock(UINT offset, UINT size, const void* src) noexcept {
+    if (size == 0u) return S_OK;
+    if (!src || !b_) return D3DERR_INVALIDCALL;
+    auto& state = lockState_;
+    if (state.lockCount > 0u) {
+      const bool withinMapped = state.mappedPtr != nullptr && state.mappingWritable &&
+                                offset >= state.mappedOffset && size <= state.mappedSize &&
+                                (offset - state.mappedOffset) <= state.mappedSize - size;
+      if (withinMapped) {
+        std::memcpy(static_cast<std::byte*>(state.mappedPtr) + (offset - state.mappedOffset), src,
+                    size);
+        state.readonlyCache.invalidate();
+        return S_OK;
+      }
+      D3D9PeNestedBufferLock entry{};
+      entry.offset = offset;
+      entry.size = size;
+      entry.flags = 0u;
+      entry.writable = true;
+      try {
+        entry.storage.resize(size);
+        std::memcpy(entry.storage.data(), src, size);
+        state.nestedLocks.push_back(std::move(entry));
+      } catch (...) {
+        return E_OUTOFMEMORY;
+      }
+      state.readonlyCache.invalidate();
+      return S_OK;
+    }
+    void* dstPtr = nullptr;
+    const HRESULT lockHr = lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_,
+                                        offset, size, &dstPtr, 0u, /*takeRecorderLock=*/false);
+    if (FAILED(lockHr) || !dstPtr) {
+      return FAILED(lockHr) ? lockHr : D3DERR_INVALIDCALL;
+    }
+    std::memcpy(dstPtr, src, size);
+    const HRESULT unlockHr =
+        unlockPeBuffer(b_, context_, wireObject_, lockState_, /*takeRecorderLock=*/false);
+    state.readonlyCache.invalidate();
+    return unlockHr;
+  }
 
   void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
   void releasePrivateRef() noexcept {
@@ -1054,6 +1140,30 @@ void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer
                                    ? static_cast<D3D9VertexBufferImpl*>(pub)
                                    : dynamic_cast<D3D9VertexBufferImpl*>(pub);
   if (impl) impl->invalidateReadonlyCache();
+}
+
+HRESULT D3D9PeReadVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UINT size,
+                                    void* dst) noexcept {
+  if (!vb) return D3DERR_INVALIDCALL;
+  const void* vptr = *reinterpret_cast<const void* const*>(vb);
+  const void* expectedVptr = vertexBufferVtable.load(std::memory_order_acquire);
+  D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
+                                   ? static_cast<D3D9VertexBufferImpl*>(vb)
+                                   : dynamic_cast<D3D9VertexBufferImpl*>(vb);
+  if (!impl || static_cast<IDirect3DVertexBuffer9*>(impl) != vb) return D3DERR_INVALIDCALL;
+  return impl->readRangeWithoutRecorderLock(offset, size, dst);
+}
+
+HRESULT D3D9PeWriteVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UINT size,
+                                     const void* src) noexcept {
+  if (!vb) return D3DERR_INVALIDCALL;
+  const void* vptr = *reinterpret_cast<const void* const*>(vb);
+  const void* expectedVptr = vertexBufferVtable.load(std::memory_order_acquire);
+  D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
+                                   ? static_cast<D3D9VertexBufferImpl*>(vb)
+                                   : dynamic_cast<D3D9VertexBufferImpl*>(vb);
+  if (!impl || static_cast<IDirect3DVertexBuffer9*>(impl) != vb) return D3DERR_INVALIDCALL;
+  return impl->writeRangeWithoutRecorderLock(offset, size, src);
 }
 
 void D3D9PeAcquirePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {

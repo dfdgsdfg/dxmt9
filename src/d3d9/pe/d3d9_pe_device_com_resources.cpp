@@ -641,7 +641,7 @@ void STDMETHODCALLTYPE D3D9DeviceImpl::SetGammaRamp(UINT swapChain, DWORD flags,
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_gamma_ramp device=%p swapChain=%u flags=0x%x ramp=%p", this,
                       swapChain, (unsigned)flags, static_cast<const void*>(ramp));
-  if (!ramp) return;
+  if (!ramp || swapChain >= GetNumberOfSwapChains()) return;
   // Byte-copy: D3DGAMMARAMP is a POD (3 * 256 * WORD). sizeof
   // is the safe shape regardless of any future struct growth.
   std::memcpy(&gammaRamp_, ramp, sizeof(D3DGAMMARAMP));
@@ -654,9 +654,39 @@ void STDMETHODCALLTYPE D3D9DeviceImpl::GetGammaRamp(UINT swapChain, D3DGAMMARAMP
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_get_gamma_ramp device=%p swapChain=%u out=%p", this, swapChain,
                       static_cast<void*>(p));
-  if (!p) return;
+  if (!p || swapChain >= GetNumberOfSwapChains()) return;
   std::memcpy(p, &gammaRamp_, sizeof(D3DGAMMARAMP));
 }
+
+namespace {
+
+bool peFormatAllowedForCreation(IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE deviceType,
+                                D3DRESOURCETYPE rtype, DWORD usage, D3DFORMAT fmt,
+                                D3DPOOL pool) noexcept {
+  constexpr DWORD kNonQueryUsageMask =
+      D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_AUTOGENMIPMAP;
+  const bool isDepth =
+      dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt));
+  if ((rtype == D3DRTYPE_VOLUMETEXTURE || rtype == D3DRTYPE_CUBETEXTURE) && isDepth) {
+    return false;
+  }
+  constexpr D3DFORMAT kFmtP8 = static_cast<D3DFORMAT>(41u);
+  constexpr D3DFORMAT kFmtA8P8 = static_cast<D3DFORMAT>(40u);
+  if ((fmt == kFmtP8 || fmt == kFmtA8P8) && (usage & kNonQueryUsageMask) == 0u &&
+      rtype != D3DRTYPE_SURFACE) {
+    return true;
+  }
+  if (pool == D3DPOOL_SCRATCH && (usage & kNonQueryUsageMask) == 0u &&
+      rtype != D3DRTYPE_SURFACE) {
+    return true;
+  }
+  if (!factory) return true;
+  const DWORD queryUsage = usage & (kNonQueryUsageMask | D3DUSAGE_DYNAMIC);
+  return SUCCEEDED(
+      factory->CheckDeviceFormat(adapter, deviceType, D3DFMT_X8R8G8B8, queryUsage, rtype, fmt));
+}
+
+}  // namespace
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT levels, DWORD usage,
                                                         D3DFORMAT fmt, D3DPOOL pool,
@@ -674,6 +704,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
     return hr;
   };
   if (isUnknownFormat(fmt)) return warnReject("unknown_format", D3DERR_INVALIDCALL);
+  if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_TEXTURE, usage, fmt,
+                                  pool)) {
+    return warnReject("unsupported_format", D3DERR_INVALIDCALL);
+  }
   const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, false);
   if (FAILED(autogenHr)) return warnReject("autogen", autogenHr);
   const HRESULT levelHr = peTextureLevelCountHResult(std::min(w, h), std::max(w, h), levels);
@@ -834,6 +868,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_VOLUMETEXTURE, usage,
+                                  fmt, pool)) {
+    return D3DERR_INVALIDCALL;
+  }
   const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, true);
   if (FAILED(autogenHr)) return autogenHr;
   const HRESULT levelHr =
@@ -879,6 +917,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_CUBETEXTURE, usage, fmt,
+                                  pool)) {
+    return D3DERR_INVALIDCALL;
+  }
   const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, false);
   if (FAILED(autogenHr)) return autogenHr;
   const HRESULT levelHr = peTextureLevelCountHResult(size, size, levels);
@@ -1007,6 +1049,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
   if (dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
     return D3DERR_INVALIDCALL;
   }
+  if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_SURFACE,
+                                  D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT)) {
+    return D3DERR_INVALIDCALL;
+  }
   const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
   if (FAILED(sharedHr)) return sharedHr;
   dxmt9DeviceDebugLog(
@@ -1068,6 +1114,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
   // create_rt_ds_failure_policy: only depth-stencil formats are valid
   // as a DS surface (backed by Lean 4 SSOT `isDepthStencilD3dFormat`, R-VERIF-34.3).
   if (!dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_SURFACE,
+                                  D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT)) {
     return D3DERR_INVALIDCALL;
   }
   if (ms == D3DMULTISAMPLE_NONE && msQual != 0u) {

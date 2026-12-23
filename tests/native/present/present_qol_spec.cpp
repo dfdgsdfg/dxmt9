@@ -474,6 +474,23 @@ void testFrameInterpolationRingAndHalfRefreshPacer() {
             cadence.interpolatedPresentNs == 101'500'000ull &&
             cadence.realPresentNs == 109'833'333ull,
         "dual-tick cadence must schedule real frame exactly one display period after F_{n-0.5}");
+
+  // C15/C23: waitIdleForBarrier must return false on timeout while a slot stays Presenting.
+  {
+    AsyncLatestFrameRingState timeoutRing;
+    std::uint64_t ts = 0, tg = 0;
+    const auto slot = timeoutRing.acquireFreeSlot(ts, tg);
+    check(slot.has_value(), "expected timeout ring slot");
+    timeoutRing.markSubmitted(*slot);
+    timeoutRing.completeSubmitted(*slot, ts, tg, true);
+    const auto claimed = timeoutRing.claimFreshestReadyWithAnchor();
+    check(claimed.has_value() && claimed->readySlot == *slot, "expected claimed presenting slot");
+    check(!timeoutRing.waitIdleForBarrier(std::chrono::milliseconds(10)),
+          "waitIdleForBarrier must time out while a slot is still Presenting");
+    timeoutRing.finishPresenting(*slot, /*promoteToAnchor=*/false);
+    check(timeoutRing.waitIdleForBarrier(std::chrono::milliseconds(10)),
+          "waitIdleForBarrier must succeed once Presenting completes");
+  }
 }
 
 }  // namespace

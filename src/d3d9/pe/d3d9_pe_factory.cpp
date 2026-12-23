@@ -630,6 +630,13 @@ public:
                            (unsigned)fmt);
       return D3DERR_NOTAVAILABLE;
     }
+    // A30: depth-stencil formats are invalid for volume and cube textures.
+    if ((rtype == D3DRTYPE_VOLUMETEXTURE || rtype == D3DRTYPE_CUBETEXTURE) &&
+        dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
+      dxmt9FactoryDebugLog("CheckDeviceFormat -> depth volume/cube NOTAVAILABLE fmt=%u rtype=%u",
+                           (unsigned)fmt, (unsigned)rtype);
+      return D3DERR_NOTAVAILABLE;
+    }
     HRESULT hr = S_OK;
     {
       const QuadKey key{adapter, static_cast<uint32_t>(fmt), usage, static_cast<uint32_t>(rtype)};

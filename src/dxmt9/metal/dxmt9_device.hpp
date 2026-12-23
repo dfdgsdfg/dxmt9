@@ -241,6 +241,11 @@ public:
                                            bool* /*outQueueFull*/ = nullptr) {
     return false;
   }
+  virtual bool applyManagedBufferPatchCpu(core::BufferHandle /*handle*/,
+                                          std::span<const resources::ManagedPatchSlice> /*slices*/,
+                                          std::span<const std::uint8_t> /*patchBytes*/) {
+    return false;
+  }
   virtual bool shouldThrottleAllocations() const noexcept { return false; }
   virtual void kickThrottleFlush() noexcept {}
   virtual void uploadTextureLevel(core::TextureHandle, std::uint32_t /*level*/,

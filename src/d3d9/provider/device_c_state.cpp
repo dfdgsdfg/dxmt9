@@ -87,6 +87,41 @@ extern "C" int32_t dxmt9c_device_check_device_state(D9CDevice* d, uint64_t w) {
 
 namespace {
 
+void resetDirectQueryEpochState(D9CDevice* dev, bool reconcilePending) noexcept {
+  if (!dev) return;
+  dev->directQueries.forEachLocked([dev, reconcilePending](D9CQuery* q) noexcept {
+    if (!q || !q->pollState) return;
+    std::lock_guard qLock(q->pollState->mutex);
+    if (reconcilePending) {
+      const auto admitted = q->pollState->admittedIssueCount.load(std::memory_order_acquire);
+      const auto encoded = q->pollState->encodedIssueCount.load(std::memory_order_acquire);
+      if (encoded < admitted) {
+        q->pollState->encodedIssueCount.store(admitted, std::memory_order_release);
+        q->pollState->snapshot.failed = true;
+      }
+    }
+    q->sharedBeginBound = false;
+    // C19: re-anchor per-epoch generation counter and clear shared query slot
+    // so reused Event/Occlusion/Timestamp queries re-sync at gen=1 on epoch change.
+    q->unixEndGen = 0u;
+    if (dev->sharedQueryTable && dev->sharedQueryTable->slots &&
+        q->sharedSlotIndex < D9CSharedQueryTableStorage::kSlotCount) {
+      auto* spin = &dev->sharedQueryTable->locks[q->sharedSlotIndex];
+      while (spin->test_and_set(std::memory_order_acquire)) {
+      }
+      auto* slot = &dev->sharedQueryTable->slots[q->sharedSlotIndex];
+      const auto tok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+      __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
+      __atomic_store_n(&slot->endSeqId, 0u, __ATOMIC_RELAXED);
+      __atomic_store_n(&slot->resultValue, 0u, __ATOMIC_RELAXED);
+      __atomic_store_n(&slot->epoch, 0u, __ATOMIC_RELAXED);
+      __atomic_store_n(&slot->failed, 0u, __ATOMIC_RELAXED);
+      __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
+      spin->clear(std::memory_order_release);
+    }
+  });
+}
+
 int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
   if (!d || !d->coreDev) {
     return dxmt9::core::D3DERR_INVALIDCALL;
@@ -103,6 +138,14 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         std::lock_guard flushLock(dev->managedPatchFlushMutex);
         dev->managedPatchFlushContended.store(false, std::memory_order_release);
         std::lock_guard dirtyLock(dev->dirtyManagedPatchesMutex);
+        // C24: apply any deferred MANAGED buffer patches to CPU backing while
+        // the worker is stopped and GPU is idle instead of discarding writes.
+        for (const auto& pf : dev->deferredManagedPatchFlushes) {
+          if (!pf.obj || pf.slices.empty() || pf.bytes.empty()) continue;
+          if (const auto u = pf.obj->backend()) {
+            (void)u->applyManagedBufferPatchCpu(pf.obj->handle(), pf.slices, pf.bytes);
+          }
+        }
         dev->deferredManagedPatchFlushes.clear();
         dev->hasDirtyManagedPatches.store(!dev->dirtyManagedPatchBuffers.empty(),
                                           std::memory_order_release);
@@ -125,21 +168,10 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         }
         __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
       }
-      dev->directQueries.forEachLocked([](D9CQuery* q) noexcept {
-        if (!q || !q->pollState) return;
-        std::lock_guard qLock(q->pollState->mutex);
-        const auto admitted = q->pollState->admittedIssueCount.load(std::memory_order_acquire);
-        const auto encoded = q->pollState->encodedIssueCount.load(std::memory_order_acquire);
-        if (encoded < admitted) {
-          q->pollState->encodedIssueCount.store(admitted, std::memory_order_release);
-          q->pollState->snapshot.failed = true;
-          q->sharedBeginBound = false;
-          if (q->obj && (q->obj->type() == dxmt9::core::QueryType::Event ||
-                         q->obj->type() == dxmt9::core::QueryType::Timestamp)) {
-            q->unixEndGen = std::max(q->unixEndGen, admitted);
-          }
-        }
-      });
+      resetDirectQueryEpochState(dev, /*reconcilePending=*/true);
+      if (const auto u = dev->dev().upperDevice(); u && u->directEncodeQueue()) {
+        u->directEncodeQueue()->bumpSharedProgressEpoch();
+      }
       if (dev->sharedUploadRing && dev->sharedUploadRing->header) {
         auto* hdr = dev->sharedUploadRing->header;
         const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
@@ -184,6 +216,7 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
     if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+      resetDirectQueryEpochState(d, /*reconcilePending=*/false);
       upper->directEncodeQueue()->bumpSharedProgressEpoch();
     }
   }
@@ -207,6 +240,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
     if (hr == dxmt9::core::D3D_OK) {
       clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/true);
       if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+        resetDirectQueryEpochState(d, /*reconcilePending=*/false);
         upper->directEncodeQueue()->bumpSharedProgressEpoch();
       }
     }
@@ -216,6 +250,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/true);
     if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+      resetDirectQueryEpochState(d, /*reconcilePending=*/false);
       upper->directEncodeQueue()->bumpSharedProgressEpoch();
     }
   }

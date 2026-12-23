@@ -704,6 +704,13 @@ public:
           pRect->bottom <= pRect->top) {
         return D3DERR_INVALIDCALL;
       }
+      D9CSurfaceDesc desc{};
+      const bool haveDesc =
+          deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, 0u, &desc) ||
+          SUCCEEDED(textureLevelDesc(t_, 0u, &desc));
+      if (haveDesc && !rectWithinExtents(pRect, desc.width, desc.height)) {
+        return D3DERR_INVALIDCALL;
+      }
       if (context_ && wireObject_.valid()) {
         const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
         if (FAILED(flushHr)) return flushHr;
@@ -1164,6 +1171,10 @@ public:
   }
   HRESULT STDMETHODCALLTYPE AddDirtyRect(D3DCUBEMAP_FACES face,
                                          const RECT* pRect) noexcept override {
+    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+      return D3DERR_INVALIDCALL;
+    }
     if (static_cast<UINT>(face) >= 6u) return D3DERR_INVALIDCALL;
     D9CSurfaceDesc desc{};
     const bool haveDesc =
@@ -1548,8 +1559,19 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE AddDirtyBox(const D3DBOX* pBox) noexcept override {
+    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+      return D3DERR_INVALIDCALL;
+    }
     if (pBox) {
       if (pBox->Right <= pBox->Left || pBox->Bottom <= pBox->Top || pBox->Back <= pBox->Front) {
+        return D3DERR_INVALIDCALL;
+      }
+      D9CSurfaceDesc desc{};
+      const bool haveDesc =
+          deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, 0u, &desc) ||
+          SUCCEEDED(textureLevelDesc(t_, 0u, &desc));
+      if (haveDesc && !boxWithinExtents(pBox, desc.width, desc.height, desc.depth)) {
         return D3DERR_INVALIDCALL;
       }
       if (context_ && wireObject_.valid()) {

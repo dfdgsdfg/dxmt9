@@ -1464,7 +1464,9 @@ void DirectEncodeQueue::enterFailStop() {
   }
   broadcast();
 }
-bool DirectEncodeQueue::resetAfterFailStop() {
+bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
+                                                                  const DirectBufferPatchTask&) noexcept,
+                                           void* onDroppedPatchCtx) {
   std::lock_guard lock(mutex_);
   if (stoppedAtomic_.load(std::memory_order_acquire)) {
     return false;
@@ -1474,6 +1476,21 @@ bool DirectEncodeQueue::resetAfterFailStop() {
   }
   const std::uint64_t lastOrd = lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
   const std::uint64_t lastSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
+  if (onDroppedPatch != nullptr) {
+    const std::uint64_t head = spscHead_.load(std::memory_order_acquire);
+    const std::uint64_t tail = spscTail_.load(std::memory_order_acquire);
+    const std::uint64_t count =
+        tail >= head ? std::min<std::uint64_t>(tail - head, kSpscRingCapacity) : 0u;
+    for (std::uint64_t i = 0u; i < count; ++i) {
+      const std::uint64_t pos = head + i;
+      auto& slot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];
+      if (slot.item.has_value()) {
+        if (const auto* patch = std::get_if<DirectBufferPatchTask>(&slot.item->payload)) {
+          onDroppedPatch(onDroppedPatchCtx, *patch);
+        }
+      }
+    }
+  }
   for (std::size_t i = 0u; i < kSpscRingCapacity; ++i) {
     const std::uint64_t pos = lastOrd + i;
     auto& slot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];

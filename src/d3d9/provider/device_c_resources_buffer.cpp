@@ -780,6 +780,21 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
     }
   }
   const auto& desc = b->obj->desc();
+  if (!b->obj->locked() && desc.pool == dxmt9::core::Pool::Managed && !b->obj->hasCpuStorage()) {
+    if (const auto upper = b->obj->backend(); upper && desc.size > 0u) {
+      std::vector<std::uint8_t> backing(static_cast<std::size_t>(desc.size));
+      if (upper->readActiveBufferContents(b->obj->handle(), backing)) {
+        if (b->device) {
+          std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+          b->managedDirtyRanges.seedFromStaged(offset, size, static_cast<std::uint8_t*>(dst),
+                                               backing.data(), desc.size);
+        } else {
+          std::memcpy(dst, backing.data() + offset, size);
+        }
+        return dxmt9::core::D3D_OK;
+      }
+    }
+  }
   if (!b->obj->locked() && desc.pool == dxmt9::core::Pool::Default &&
       (desc.usage & dxmt9::core::UsageDynamic) != 0u) {
     (void)b->obj->seedStorageFromActiveBacking();

@@ -192,6 +192,9 @@ public:
                                    std::span<const resources::ManagedPatchSlice> slices,
                                    std::span<const std::uint8_t> patchBytes,
                                    bool waitIfFull = true, bool* outQueueFull = nullptr);
+  bool applyManagedBufferPatchCpu(core::BufferHandle handle,
+                                  std::span<const resources::ManagedPatchSlice> slices,
+                                  std::span<const std::uint8_t> patchBytes);
   void kickThrottleFlush() noexcept { directEncodeQueue_.requestFlush(); }
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);

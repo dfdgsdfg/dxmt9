@@ -372,6 +372,15 @@ void testVendorDepthPseudoFormats() {
             "DF16 color render-target usage rejected");
     checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
             "DF24 color render-target usage rejected");
+    // A31: DF16/DF24 are single-sample depth textures only.
+    checkEq(amdFactory.checkDeviceMultiSampleType(0, Format::DF16, MultiSampleType::Two),
+            D3DERR_NOTAVAILABLE, "DF16 rejects 2x MSAA");
+    checkEq(amdFactory.checkDeviceMultiSampleType(0, Format::DF16, MultiSampleType::Four),
+            D3DERR_NOTAVAILABLE, "DF16 rejects 4x MSAA");
+    checkEq(amdFactory.checkDeviceMultiSampleType(0, Format::DF24, MultiSampleType::Two),
+            D3DERR_NOTAVAILABLE, "DF24 rejects 2x MSAA");
+    checkEq(amdFactory.checkDeviceMultiSampleType(0, Format::DF24, MultiSampleType::Four),
+            D3DERR_NOTAVAILABLE, "DF24 rejects 4x MSAA");
 
     const auto amdNoDfCfg =
         dxmt9::util::parseRuntimeConfig("d3d9.supportDFFormats = False\n", "", "",

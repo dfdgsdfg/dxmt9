@@ -794,8 +794,8 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
     return dxmt9::d3d9::defaultRenderStateValue(static_cast<std::uint32_t>(state),
                                                 context.enableAutoDepthStencil);
   };
-  const bool processLighting =
-      !programmable && srcLayout.normal && renderStateValue(D3DRS_LIGHTING) != 0;
+  // A32: D3DRS_LIGHTING evaluates emissive/ambient even without a vertex normal.
+  const bool processLighting = !programmable && renderStateValue(D3DRS_LIGHTING) != 0;
   const bool processSpecularLighting =
       processLighting && renderStateValue(D3DRS_SPECULARENABLE) != 0;
   const bool processColorVertex = processLighting && renderStateValue(D3DRS_COLORVERTEX) != 0;
@@ -997,15 +997,15 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
     }
     if (dstLayout.diffuse) {
       if (processLighting) {
-        if (!requireNormalRead()) return invalid("lighting normal input missing");
-      } else if (!requireDiffuseRead()) {
-        return invalid("diffuse passthrough missing");
+        if (srcLayout.normal) (void)requireNormalRead();
+      } else if (srcLayout.diffuse) {
+        (void)requireDiffuseRead();
       }
     }
     if (dstLayout.specular && processSpecularLighting) {
-      if (!requireNormalRead()) return invalid("specular lighting normal input missing");
-    } else if (dstLayout.specular && !requireSpecularRead()) {
-      return invalid("specular passthrough missing");
+      if (srcLayout.normal) (void)requireNormalRead();
+    } else if (dstLayout.specular && srcLayout.specular) {
+      (void)requireSpecularRead();
     }
     if (dstLayout.psize && !requirePSizeRead()) {
       return invalid("psize passthrough missing");
@@ -1035,8 +1035,10 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
   uint64_t srcByteStart[D9C_DRAW_PACKET_MAX_STREAMS]{};
   uint64_t srcByteEnd[D9C_DRAW_PACKET_MAX_STREAMS]{};
   D9CBuffer* uniqueSrcRaw[D9C_DRAW_PACKET_MAX_STREAMS]{};
-  uint64_t uniqueSrcLockSize[D9C_DRAW_PACKET_MAX_STREAMS]{};
-  void* uniqueSrcBytes[D9C_DRAW_PACKET_MAX_STREAMS]{};
+  IDirect3DVertexBuffer9* uniqueSrcCom[D9C_DRAW_PACKET_MAX_STREAMS]{};
+  uint64_t uniqueSrcMinStart[D9C_DRAW_PACKET_MAX_STREAMS]{};
+  uint64_t uniqueSrcMaxEnd[D9C_DRAW_PACKET_MAX_STREAMS]{};
+  std::vector<uint8_t> uniqueSrcCopy[D9C_DRAW_PACKET_MAX_STREAMS]{};
   UINT uniqueSrcCount = 0;
   for (UINT stream = 0; stream < D9C_DRAW_PACKET_MAX_STREAMS; ++stream) {
     if (srcReadBytes[stream] == 0u) continue;
@@ -1064,9 +1066,15 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       if (uniqueSrcRaw[unique] == srcRaw[stream]) break;
     }
     if (unique == uniqueSrcCount) {
-      uniqueSrcRaw[uniqueSrcCount++] = srcRaw[stream];
+      uniqueSrcRaw[uniqueSrcCount] = srcRaw[stream];
+      uniqueSrcCom[uniqueSrcCount] = context.streamSources[stream];
+      uniqueSrcMinStart[uniqueSrcCount] = srcByteStart[stream];
+      uniqueSrcMaxEnd[uniqueSrcCount] = srcByteEnd[stream];
+      ++uniqueSrcCount;
+    } else {
+      uniqueSrcMinStart[unique] = std::min(uniqueSrcMinStart[unique], srcByteStart[stream]);
+      uniqueSrcMaxEnd[unique] = std::max(uniqueSrcMaxEnd[unique], srcByteEnd[stream]);
     }
-    uniqueSrcLockSize[unique] = std::max(uniqueSrcLockSize[unique], srcByteEnd[stream]);
   }
   const uint64_t dstByteStart = static_cast<uint64_t>(dstIndex) * dstLayout.stride;
   const uint64_t dstByteEnd = dstByteStart + static_cast<uint64_t>(vertexCount) * dstLayout.stride;
@@ -1074,39 +1082,44 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
     return invalid("destination range out of bounds");
   }
 
-  void* dstBytes = nullptr;
+  // A29: snapshot source ranges without calling dxmt9c_buffer_lock/unlock so
+  // src==dst and app-locked source/destination buffers are never clobbered.
   const uint32_t dstLockOffset = static_cast<uint32_t>(dstByteStart);
   const uint32_t dstLockSize = static_cast<uint32_t>(dstByteEnd - dstByteStart);
   HRESULT hr = D3D_OK;
   for (UINT unique = 0; unique < uniqueSrcCount; ++unique) {
-    hr = hr32(dxmt9c_buffer_lock(uniqueSrcRaw[unique], 0,
-                                 static_cast<uint32_t>(uniqueSrcLockSize[unique]),
-                                 &uniqueSrcBytes[unique], D3DLOCK_READONLY | D3DLOCK_NOOVERWRITE));
-    if (FAILED(hr) || !uniqueSrcBytes[unique]) {
-      for (UINT unlock = 0; unlock < unique; ++unlock) {
-        (void)dxmt9c_buffer_unlock(uniqueSrcRaw[unlock]);
-      }
-      return FAILED(hr) ? hr : D3DERR_INVALIDCALL;
+    const uint64_t span = uniqueSrcMaxEnd[unique] - uniqueSrcMinStart[unique];
+    try {
+      uniqueSrcCopy[unique].resize(static_cast<size_t>(span));
+    } catch (...) {
+      return E_OUTOFMEMORY;
+    }
+    hr = D3D9PeReadVertexBufferRange(uniqueSrcCom[unique],
+                                     static_cast<UINT>(uniqueSrcMinStart[unique]),
+                                     static_cast<UINT>(span), uniqueSrcCopy[unique].data());
+    if (FAILED(hr)) {
+      return hr;
     }
   }
-  void* srcBytes[D9C_DRAW_PACKET_MAX_STREAMS]{};
+  std::vector<uint8_t> dstStaging;
+  try {
+    dstStaging.resize(dstLockSize, 0u);
+  } catch (...) {
+    return E_OUTOFMEMORY;
+  }
+  void* dstBytes = dstStaging.data();
+  const uint8_t* srcBase[D9C_DRAW_PACKET_MAX_STREAMS]{};
+  uint64_t srcBaseOrigin[D9C_DRAW_PACKET_MAX_STREAMS]{};
   for (UINT stream = 0; stream < D9C_DRAW_PACKET_MAX_STREAMS; ++stream) {
     if (srcReadBytes[stream] == 0u) continue;
     for (UINT unique = 0; unique < uniqueSrcCount; ++unique) {
       if (uniqueSrcRaw[unique] == srcRaw[stream]) {
-        srcBytes[stream] = uniqueSrcBytes[unique];
+        srcBase[stream] = uniqueSrcCopy[unique].data();
+        srcBaseOrigin[stream] = uniqueSrcMinStart[unique];
         break;
       }
     }
   }
-  hr = hr32(dxmt9c_buffer_lock(dstRaw, dstLockOffset, dstLockSize, &dstBytes, 0));
-  if (FAILED(hr) || !dstBytes) {
-    for (UINT unique = 0; unique < uniqueSrcCount; ++unique) {
-      (void)dxmt9c_buffer_unlock(uniqueSrcRaw[unique]);
-    }
-    return FAILED(hr) ? hr : D3DERR_INVALIDCALL;
-  }
-  D3D9PeInvalidateVertexBufferReadonlyCache(destination);
 
   const auto& vp = context.state.viewportShadow();
   const float scaleX = static_cast<float>(vp.width) * 0.5f;
@@ -1122,13 +1135,9 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
   const bool processNormalizeNormals = renderStateValue(D3DRS_NORMALIZENORMALS) != 0u;
   const bool processLocalViewer = renderStateValue(D3DRS_LOCALVIEWER) != 0u;
   const DWORD processAmbient = processLighting ? renderStateValue(D3DRS_AMBIENT) : 0u;
-  const uint8_t* srcBase[D9C_DRAW_PACKET_MAX_STREAMS]{};
-  for (UINT stream = 0; stream < D9C_DRAW_PACKET_MAX_STREAMS; ++stream) {
-    srcBase[stream] = static_cast<const uint8_t*>(srcBytes[stream]);
-  }
   auto sourceOffset = [&](UINT stream, UINT vertex) {
     const uint64_t element = processStreamInstanced(stream) ? 0u : vertex;
-    return srcByteStart[stream] + element * context.streamStrides[stream];
+    return (srcByteStart[stream] - srcBaseOrigin[stream]) + element * context.streamStrides[stream];
   };
   std::array<std::array<float, 4>, 256> shaderConstF{};
   if (programmable && !context.constants.vsConstF.values.empty()) {
@@ -1720,23 +1729,25 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
     bool lightingColorsReady = false;
     auto fixedFunctionLightingColors = [&]() -> const ProcessFixedFunctionLightingColors& {
       if (!lightingColorsReady) {
-        std::array<float, 4> normalIn{};
-        const auto* normalSource = srcBase[srcLayout.normalStream] +
-                                   sourceOffset(srcLayout.normalStream, i) + srcLayout.normalOffset;
-        if (!decodeProcessDeclVector(normalSource, srcLayout.normalType, srcLayout.normalBytes,
-                                     normalIn)) {
-          lightingColors = {};
-          lightingColorsReady = true;
-          return lightingColors;
+        float normal[3]{0.0f, 0.0f, 0.0f};
+        if (srcLayout.normal) {
+          std::array<float, 4> normalIn{};
+          const auto* normalSource = srcBase[srcLayout.normalStream] +
+                                     sourceOffset(srcLayout.normalStream, i) +
+                                     srcLayout.normalOffset;
+          if (!decodeProcessDeclVector(normalSource, srcLayout.normalType, srcLayout.normalBytes,
+                                       normalIn)) {
+            lightingColors = {};
+            lightingColorsReady = true;
+            return lightingColors;
+          }
+          normal[0] = normalIn[0] * worldMatrix.m[0] + normalIn[1] * worldMatrix.m[4] +
+                      normalIn[2] * worldMatrix.m[8];
+          normal[1] = normalIn[0] * worldMatrix.m[1] + normalIn[1] * worldMatrix.m[5] +
+                      normalIn[2] * worldMatrix.m[9];
+          normal[2] = normalIn[0] * worldMatrix.m[2] + normalIn[1] * worldMatrix.m[6] +
+                      normalIn[2] * worldMatrix.m[10];
         }
-        float normal[3]{
-            normalIn[0] * worldMatrix.m[0] + normalIn[1] * worldMatrix.m[4] +
-                normalIn[2] * worldMatrix.m[8],
-            normalIn[0] * worldMatrix.m[1] + normalIn[1] * worldMatrix.m[5] +
-                normalIn[2] * worldMatrix.m[9],
-            normalIn[0] * worldMatrix.m[2] + normalIn[1] * worldMatrix.m[6] +
-                normalIn[2] * worldMatrix.m[10],
-        };
         D9CMaterial material = context.state.materialShadow();
         auto readMaterialColor = [&](DWORD source, D9CColorRGBA& target) {
           if (!processColorVertex || source == D3DMCS_MATERIAL) {
@@ -1798,6 +1809,9 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       } else if (processLighting) {
         const DWORD color = fixedFunctionLightingColors().diffuse;
         std::memcpy(dstVertex + dstLayout.diffuseOffset, &color, sizeof(color));
+      } else if (!srcLayout.diffuse) {
+        constexpr DWORD kDefaultDiffuse = 0xffffffffu;
+        std::memcpy(dstVertex + dstLayout.diffuseOffset, &kDefaultDiffuse, sizeof(kDefaultDiffuse));
       } else {
         const auto* diffuseSource = srcBase[srcLayout.diffuseStream] +
                                     sourceOffset(srcLayout.diffuseStream, i) +
@@ -1823,6 +1837,10 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       } else if (processSpecularLighting) {
         const DWORD color = fixedFunctionLightingColors().specular;
         std::memcpy(dstVertex + dstLayout.specularOffset, &color, sizeof(color));
+      } else if (!srcLayout.specular) {
+        constexpr DWORD kDefaultSpecular = 0x00000000u;
+        std::memcpy(dstVertex + dstLayout.specularOffset, &kDefaultSpecular,
+                    sizeof(kDefaultSpecular));
       } else {
         const auto* specularSource = srcBase[srcLayout.specularStream] +
                                      sourceOffset(srcLayout.specularStream, i) +
@@ -1857,16 +1875,8 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       }
     }
   }
-  const HRESULT dstUnlockHr = hr32(dxmt9c_buffer_unlock(dstRaw));
-  HRESULT srcUnlockHr = D3D_OK;
-  for (UINT unique = 0; unique < uniqueSrcCount; ++unique) {
-    const HRESULT oneHr = hr32(dxmt9c_buffer_unlock(uniqueSrcRaw[unique]));
-    if (SUCCEEDED(srcUnlockHr) && FAILED(oneHr)) srcUnlockHr = oneHr;
-  }
-  if (FAILED(dstUnlockHr)) return dstUnlockHr;
-  if (FAILED(srcUnlockHr)) return srcUnlockHr;
   if (FAILED(hr)) return hr;
-  return S_OK;
+  return D3D9PeWriteVertexBufferRange(dstBuffer, dstLockOffset, dstLockSize, dstStaging.data());
 }
 
 }  // namespace dxmt9::d3d9::pe::process_vertices

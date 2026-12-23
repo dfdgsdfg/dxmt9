@@ -27,3 +27,7 @@ HRESULT D3D9PeValidateVertexDecl(IDirect3DVertexDeclaration9*, const void*,
 HRESULT D3D9PeValidateQuery(IDirect3DQuery9*, const void*, D3D9PeValidatedQuery*) noexcept;
 
 void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer&) noexcept;
+HRESULT D3D9PeReadVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UINT size,
+                                    void* dst) noexcept;
+HRESULT D3D9PeWriteVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UINT size,
+                                     const void* src) noexcept;

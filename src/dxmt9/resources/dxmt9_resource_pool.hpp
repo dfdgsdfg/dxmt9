@@ -1451,6 +1451,10 @@ public:
   bool prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
                               metal_base::MtlBufferHandle& outBuffer, u64& outSubOffset,
                               std::shared_ptr<std::atomic<u32>>& outPendingCounter);
+  // Applies pending MANAGED buffer patch slices directly to CPU backing while
+  // the encode worker is stopped and the GPU is idle (C24 fail-stop recovery).
+  bool applyManagedBufferPatchCpu(u64 handleValue, std::span<const ManagedPatchSlice> slices,
+                                  std::span<const std::uint8_t> bytes);
 
   // Allocate a new buffer record (shared-mode Metal buffer + shadow).
   // Pool::Scratch / Pool::SystemMem skip the Metal buffer allocation.

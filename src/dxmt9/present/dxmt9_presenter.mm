@@ -595,7 +595,7 @@ metal_base::MtlRenderPipelineRef Presenter::resolveHdrPipeline(bool opaqueAlpha,
   return {};
 }
 
-void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly) {
+bool Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly) {
   metal_base::LayerProps props{};
   props.device = device_.handle;
   props.pixel_format = static_cast<metal_base::PixelFormat>(
@@ -620,7 +620,7 @@ void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
     if (asyncRing_) {
       asyncRing_->bumpGenerationAndRetireReady();
       if (!asyncRing_->waitIdleForBarrier()) {
-        return;
+        return false;
       }
     }
     lowLatencyPacer_.reset();
@@ -636,11 +636,14 @@ void Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
     cachedMaxDrawableCount_ = maxDrawableCount;
     cachedLayerPropsValid_ = true;
   }
+  return true;
 }
 
 bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
                                             metal_base::PixelFormat pixelFormat,
-                                            metal4::Metal4LayerResidencyTarget& m4ctx) {
+                                            metal4::Metal4LayerResidencyTarget& m4ctx,
+                                            bool* outTimedOut) {
+  if (outTimedOut) *outTimedOut = false;
   if (!layer_ || width == 0u || height == 0u) {
     return false;
   }
@@ -658,6 +661,7 @@ bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
   if (needRealloc) {
     asyncRing_->bumpGenerationAndRetireReady();
     if (!asyncRing_->waitIdleForBarrier()) {
+      if (outTimedOut) *outTimedOut = true;
       return false;
     }
     id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
@@ -1009,7 +1013,12 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         .hdrMaxNits = rtCfg.hdrMaxNits,
     };
     if (!output_) {
-      configureLayer(acquireParams, /*forceNonFramebufferOnly=*/metalFxSupported);
+      if (!configureLayer(acquireParams, /*forceNonFramebufferOnly=*/metalFxSupported)) {
+        // C23: skip frame if async ring barrier timed out while reconfiguring layer.
+        result.acquired = true;
+        result.encoded = true;
+        return result;
+      }
       if (attachedMetal4Queue_ != m4ctx.queueHandle()) {
         m4ctx.ensureLayerResidencyAttached(layer_.handle);
         attachedMetal4Queue_ = m4ctx.queueHandle();
@@ -1078,7 +1087,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     std::uint64_t asyncSerial = 0u;
     std::uint64_t asyncGeneration = 0u;
     if (asyncEligible && !output_) {
-      if (ensureAsyncPresentResources(layerWidth, layerHeight, ringPixelFormat, m4ctx)) {
+      bool asyncSetupTimedOut = false;
+      if (ensureAsyncPresentResources(layerWidth, layerHeight, ringPixelFormat, m4ctx,
+                                      &asyncSetupTimedOut)) {
         const auto acquiredSlot = asyncRing_->acquireFreeSlot(asyncSerial, asyncGeneration);
         if (!acquiredSlot) {
           // All 5 private ring slots busy: skip producer encode cleanly rather
@@ -1089,6 +1100,12 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         }
         asyncSlot = *acquiredSlot;
         useAsyncRing = true;
+      } else if (asyncSetupTimedOut) {
+        // C23: barrier timeout means async present is still draining; skip frame
+        // instead of racing synchronous nextDrawable with stale layer state.
+        result.acquired = true;
+        result.encoded = true;
+        return result;
       }
     } else if (asyncRing_) {
       asyncRing_->bumpGenerationAndRetireReady();

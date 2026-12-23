@@ -404,6 +404,11 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(
   if (invalidCompressedTextureDimensions(desc.format, desc.width, desc.height)) {
     return nullptr;
   }
+  // A30: D3D9 cube textures cannot use depth/stencil pixel formats.
+  if (const auto* fmtInfo = dxmt9::core::findFormatInfo(desc.format);
+      !fmtInfo || fmtInfo->depthStencil) {
+    return nullptr;
+  }
   std::shared_ptr<dxmt9::core::Texture> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
     std::lock_guard lock(sharedResourceMutex());
@@ -456,6 +461,11 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(
   const SharedTextureSignature sharedSignature{w,     h,   depth, desc.levels,
                                                usage, fmt, pool,  static_cast<uint32_t>(desc.type)};
   if (invalidCompressedTextureDimensions(desc.format, desc.width, desc.height)) {
+    return nullptr;
+  }
+  // A30: Metal 3D textures cannot use depth/stencil pixel formats.
+  if (const auto* fmtInfo = dxmt9::core::findFormatInfo(desc.format);
+      !fmtInfo || fmtInfo->depthStencil) {
     return nullptr;
   }
   std::shared_ptr<dxmt9::core::Texture> sharedSource;

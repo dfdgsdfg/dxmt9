@@ -193,6 +193,8 @@ void CommandQueue::syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept 
     published = completedPresentOrdinal_;
   }
   directEncodeQueue_.publishCompletedPresentOrdinal(published);
+  // C20: wake any waiters blocked across fail-stop recovery/floor advancement.
+  presentCompletedCv_.notify_all();
 }
 void CommandQueue::notePresentDequeued(std::uint64_t) {
   shaderArchive_.notePresent();
@@ -366,6 +368,15 @@ bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
   return enqueued;
 }
 
+bool CommandQueue::applyManagedBufferPatchCpu(core::BufferHandle handle,
+                                              std::span<const resources::ManagedPatchSlice> slices,
+                                              std::span<const std::uint8_t> patchBytes) {
+  if (!handle) {
+    return false;
+  }
+  return pool_.applyManagedBufferPatchCpu(handle.value, slices, patchBytes);
+}
+
 CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
   if (!initializer_) {
     return {};
@@ -475,6 +486,8 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
     presentCompletedSeqId_ = std::max(presentCompletedSeqId_, p.lastAdmittedSeqId);
     completedPresentOrdinal_ = std::max(completedPresentOrdinal_, p.lastPresentOrdinal);
   }
+  // C20: wake any waiters blocked on present ordinal boundaries across recovery.
+  presentCompletedCv_.notify_all();
   directEncodedSeqId_.store(std::max(directEncodedSeqId_.load(std::memory_order_acquire),
                                      p.lastAdmittedSeqId),
                             std::memory_order_release);
@@ -483,7 +496,14 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
   const auto submittedOrphans = orphanBlitSubmitted_.load(std::memory_order_acquire);
   orphanBlitCompleted_.store(submittedOrphans, std::memory_order_release);
   directEncodeResetPending_.store(true, std::memory_order_release);
-  if (!directEncodeQueue_.resetAfterFailStop()) {
+  // C24: CPU-apply queued MANAGED buffer patches before dropping ring slots.
+  auto applyDroppedPatch = [](void* poolCtx,
+                              const direct_wire::DirectBufferPatchTask& patch) noexcept {
+    auto* pool = static_cast<resources::Pool*>(poolCtx);
+    if (!pool || !patch.buffer || patch.slices.empty() || patch.bytes.empty()) return;
+    (void)pool->applyManagedBufferPatchCpu(patch.buffer.value, patch.slices, patch.bytes);
+  };
+  if (!directEncodeQueue_.resetAfterFailStop(applyDroppedPatch, &pool_)) {
     return false;
   }
   if (beforeWorkerRestart) {

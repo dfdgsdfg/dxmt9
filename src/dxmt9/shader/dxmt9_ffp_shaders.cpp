@@ -284,8 +284,9 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key,
                << " > 1.0e-8f ? dxmt9_halfRaw" << i << " / dxmt9_halfLen" << i
                << " : float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  float dxmt9_specFactor" << i << " = dxmt9_ndotl" << i
-               << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec" << i
-               << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
+               << " > 0.0f ? (ffpVs.materialPower.x <= 0.0f ? 1.0f : pow(max(dot(dxmt9_litNormal, "
+                  "dxmt9_halfVec"
+               << i << "), 0.0f), ffpVs.materialPower.x)) : 0.0f;\n";
         shader << "  dxmt9_specularAccum += dxmt9_materialSpecular.rgb * ffpVs.lightSpecular[" << i
                << "].rgb * dxmt9_specFactor" << i << ";\n";
       }
@@ -299,14 +300,14 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key,
       shader << "  float3 dxmt9_lightVec" << i << " = dxmt9_lightDist" << i
              << " > 1.0e-8f ? dxmt9_lightDelta" << i << " / dxmt9_lightDist" << i
              << " : float3(0.0f, 0.0f, 1.0f);\n";
-      // attenuation = 1 / (A0 + A1*d + A2*d^2). Saturated to [0,1] per
-      // D3D9 reference. Beyond Range the light is fully attenuated to 0.
+      // R18: D3D9 does not clamp attenuation to 1.0 when denominator < 1.0.
+      // Beyond Range the light is fully attenuated to 0.
       shader << "  float dxmt9_attenDenom" << i << " = ffpVs.lightAttenuation[" << i << "].x"
              << " + ffpVs.lightAttenuation[" << i << "].y * dxmt9_lightDist" << i
              << " + ffpVs.lightAttenuation[" << i << "].z * dxmt9_lightDist" << i
              << " * dxmt9_lightDist" << i << ";\n";
       shader << "  float dxmt9_attenuation" << i << " = dxmt9_lightDist" << i
-             << " > dxmt9_lightRange" << i << " ? 0.0f : saturate(1.0f / max(dxmt9_attenDenom" << i
+             << " > dxmt9_lightRange" << i << " ? 0.0f : (1.0f / max(dxmt9_attenDenom" << i
              << ", 1.0e-8f));\n";
       if (isSpot) {
         // rho = dot(-SpotDir, L). Spot factor:
@@ -349,8 +350,9 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key,
                << " > 1.0e-8f ? dxmt9_halfRaw" << i << " / dxmt9_halfLen" << i
                << " : float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  float dxmt9_specFactor" << i << " = dxmt9_ndotl" << i
-               << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec" << i
-               << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
+               << " > 0.0f ? (ffpVs.materialPower.x <= 0.0f ? 1.0f : pow(max(dot(dxmt9_litNormal, "
+                  "dxmt9_halfVec"
+               << i << "), 0.0f), ffpVs.materialPower.x)) : 0.0f;\n";
         shader << "  dxmt9_specularAccum += dxmt9_materialSpecular.rgb"
                << " * ffpVs.lightSpecular[" << i << "].rgb * dxmt9_specFactor" << i
                << " * dxmt9_attenuation" << i << ";\n";
@@ -742,16 +744,17 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
                << "dxmt9_inc" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  float3 dxmt9_reflect" << stage << " = reflect(dxmt9_inc" << stage
                << ", dxmt9_lightingNormal);\n";
+        // R17: SphereMap matching Wine visual.c:29067 / glsl_shader.c:9338-9342.
         shader << "  float dxmt9_sphereM" << stage << " = 2.0f * sqrt(dot(dxmt9_reflect" << stage
                << ".xy, dxmt9_reflect" << stage << ".xy) + (dxmt9_reflect" << stage
-               << ".z + 1.0f) * "
-               << "(dxmt9_reflect" << stage << ".z + 1.0f));\n";
+               << ".z - 1.0f) * "
+               << "(dxmt9_reflect" << stage << ".z - 1.0f));\n";
         shader << "  float2 dxmt9_sphereUv" << stage << " = dxmt9_sphereM" << stage
                << " > 1.0e-8f ? float2(dxmt9_reflect" << stage << ".x / dxmt9_sphereM" << stage
-               << " + 0.5f, -dxmt9_reflect" << stage << ".y / dxmt9_sphereM" << stage
+               << " + 0.5f, dxmt9_reflect" << stage << ".y / dxmt9_sphereM" << stage
                << " + 0.5f) : float2(0.5f, 0.5f);\n";
         shader << "  dxmt9_texcoord" << stage << " = float4(dxmt9_sphereUv" << stage
-               << ", dxmt9_reflect" << stage << ".z, 1.0f);\n";
+               << ", 0.0f, 1.0f);\n";
       }
       const std::uint8_t tcW = shaders::vsoutTexcoordWidth(context.vsOutLayout, stage);
       const u32 tfFlags = key.texTransformFlags[stage];
@@ -1077,13 +1080,13 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           }
         }
       }
-      out << "  blendWeights = clamp(blendWeights, float4(0.0f), float4(1.0f));\n";
+      // R20: D3D9 vertex blend weights are not clamped to [0, 1].
       out << "  float4 matrixWeight = float4(0.0f);\n";
       for (u32 i = 0; i < activeWeightCount; ++i) {
         out << "  matrixWeight[" << i << "] = blendWeights[" << i << "];\n";
       }
       out << "  matrixWeight[" << activeWeightCount
-          << "] = max(0.0f, 1.0f - (matrixWeight.x + matrixWeight.y + matrixWeight.z));\n";
+          << "] = 1.0f - (matrixWeight.x + matrixWeight.y + matrixWeight.z);\n";
       for (u32 matrix = 0; matrix <= activeWeightCount; ++matrix) {
         if (indexedBlend) {
           out << "  uint blendMatrix" << matrix << " = min(blendMatrixIndices[" << matrix

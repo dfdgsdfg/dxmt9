@@ -249,6 +249,10 @@ HRESULT Factory::checkDeviceMultiSampleType(size_t adapterIndex, Format format,
   if (!supportsCount(count)) {
     return D3DERR_NOTAVAILABLE;
   }
+  // A31: ATI DF16/DF24 pseudo-formats are single-sample depth textures only.
+  if (format == Format::DF16 || format == Format::DF24) {
+    return D3DERR_NOTAVAILABLE;
+  }
   if (!formatSupportsUsage(format, UsageRenderTarget, limits_) &&
       !formatSupportsUsage(format, UsageDepthStencil, limits_)) {
     return D3DERR_NOTAVAILABLE;

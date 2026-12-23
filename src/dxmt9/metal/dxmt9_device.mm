@@ -432,6 +432,11 @@ public:
                                    bool waitIfFull = true, bool* outQueueFull = nullptr) override {
     return queue_.patchManagedBufferRangesGpu(handle, slices, patchBytes, waitIfFull, outQueueFull);
   }
+  bool applyManagedBufferPatchCpu(core::BufferHandle handle,
+                                  std::span<const resources::ManagedPatchSlice> slices,
+                                  std::span<const std::uint8_t> patchBytes) override {
+    return queue_.applyManagedBufferPatchCpu(handle, slices, patchBytes);
+  }
   bool shouldThrottleAllocations() const noexcept override {
     return queue_.pool().shouldThrottleAllocations();
   }

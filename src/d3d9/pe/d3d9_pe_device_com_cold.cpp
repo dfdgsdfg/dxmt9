@@ -692,6 +692,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ProcessVertices(UINT srcStart, UINT ds
   // T2 device-lost gate: lost devices must report DEVICELOST before
   // any ProcessVertices validation or unsupported-path rejection.
   if (deviceNotReset_) return D3DERR_DEVICELOST;
+  // A28: flush pending recorder records (e.g. DYNAMIC DISCARD slab switches)
+  // before ProcessVertices reads source buffers via the provider.
+  const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Child);
+  if (FAILED(flushHr)) return flushHr;
   std::array<UINT, D9C_DRAW_PACKET_MAX_STREAMS> streamOffsets{};
   std::array<UINT, D9C_DRAW_PACKET_MAX_STREAMS> streamStrides{};
   for (std::size_t stream = 0; stream < D9C_DRAW_PACKET_MAX_STREAMS; ++stream) {

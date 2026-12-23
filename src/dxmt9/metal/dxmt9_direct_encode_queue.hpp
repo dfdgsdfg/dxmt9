@@ -168,7 +168,9 @@ public:
   bool waitDrained();
   bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
   void enterFailStop();
-  bool resetAfterFailStop();
+  bool resetAfterFailStop(void (*onDroppedPatch)(void*, const DirectBufferPatchTask&) noexcept =
+                              nullptr,
+                          void* onDroppedPatchCtx = nullptr);
   void requestShutdown();
   DirectQueueProgress progress() const;
   DirectQueryFastProgress queryProgressFast() const noexcept DXMT9_NONBLOCKING {

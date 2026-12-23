@@ -321,10 +321,11 @@ private:
   // pay no extra cost.
   std::shared_future<metal_base::MtlRenderPipelineHandle>& pipelineFor(bool opaqueAlpha,
                                                                        bool applyGamma);
-  void configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly = false);
+  bool configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly = false);
   bool ensureAsyncPresentResources(uint32_t width, uint32_t height,
                                    metal_base::PixelFormat pixelFormat,
-                                   metal4::Metal4LayerResidencyTarget& m4ctx);
+                                   metal4::Metal4LayerResidencyTarget& m4ctx,
+                                   bool* outTimedOut = nullptr);
   void runAsyncPresentLoop();
   void shutdownAsyncPresenter();
   metal_base::MtlDrawableHandle takeOrWaitForPrefetchedDrawable();

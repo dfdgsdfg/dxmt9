@@ -340,10 +340,16 @@ public:
         inBeginOnly_ = true;
       } else if (step.nextPhase == dxmt9::d3d9::generated::QueryApiPhase::Issued) {
         inBeginOnly_ = false;
-        ++peEndGen_;
         const auto previousEpoch = peIssueEpoch_;
-        peIssueEpoch_ =
+        const auto currentEpoch =
             sharedProgress_ ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
+        // C19: re-anchor per-epoch generation counter when deviceEpoch changes so
+        // reused queries match Unix's post-recovery unixEndGen reset (gen=1).
+        if (previousEpoch != currentEpoch) {
+          peEndGen_ = 0u;
+        }
+        peIssueEpoch_ = currentEpoch;
+        ++peEndGen_;
         if (stalls_.onEnd(previousEpoch != peIssueEpoch_)) {
           DXMT9_ASSERT(sharedSlot_ != nullptr);
           if (type_ == D3DQUERYTYPE_OCCLUSION) {

@@ -7740,6 +7740,461 @@ int main(int argc, char** argv) {
           dxmt9c_texture_release(intzTex);
           std::printf("PASS: direct-wire-r16-intz-stencil-and-strict-tbdr\n");
         }
+        {
+          // C19 + C11 regression: fail-stop recovery resets unixEndGen and clears
+          // shared query slots so reused Event (including uningested ring END) and
+          // Occlusion (including admitted END) queries re-anchor cleanly at gen=1.
+          Fixture c19Fx;
+          auto* qEv = dxmt9c_device_create_query(c19Fx.device, 8u /*EVENT*/, nullptr, nullptr);
+          auto* qOc = dxmt9c_device_create_query(c19Fx.device, 9u /*OCCLUSION*/, nullptr, nullptr);
+          check(qEv && qOc && c19Fx.device->sharedQueryTable, "C19 queries");
+          const auto evSlot = dxmt9c_query_get_shared_slot(qEv);
+          const auto ocSlot = dxmt9c_query_get_shared_slot(qOc);
+          check(evSlot < D9CSharedQueryTableStorage::kSlotCount &&
+                    ocSlot < D9CSharedQueryTableStorage::kSlotCount,
+                "C19 shared slots");
+          // First issue Event and Occlusion BEGIN+END normally (gen=1).
+          Wire w1;
+          const auto qEvH = w1.handle(qEv->wireIdentity);
+          w1.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qEvH, 1u});
+          const auto qOcHBegin = w1.handle(qOc->wireIdentity);
+          w1.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qOcHBegin, 2u});
+          const auto qOcHEnd = w1.handle(qOc->wireIdentity);
+          w1.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qOcHEnd, 1u});
+          c19Fx.submit(w1);
+          check(qEv->unixEndGen == 1u && qOc->unixEndGen == 1u, "C19 pre-fail-stop gen=1");
+          // Enter fail-stop and recover via Reset, simulating dropped ring END + admitted Occl.
+          auto& dq = *c19Fx.upper()->directEncodeQueue();
+          dq.enterFailStop();
+          D9CPresentParams pp{};
+          pp.backBufferWidth = kSize;
+          pp.backBufferHeight = kSize;
+          pp.backBufferFormat = 21u;
+          pp.windowed = 1u;
+          pp.backBufferCount = 1u;
+          pp.swapEffect = 1u;
+          check(dxmt9c_device_reset(c19Fx.device, &pp) == 0, "C19 fail-stop reset");
+          check(qEv->unixEndGen == 0u && qOc->unixEndGen == 0u,
+                "C19 reset re-anchors unixEndGen to 0");
+          check(__atomic_load_n(&c19Fx.device->sharedQueryTable->slots[evSlot].readyGen,
+                                __ATOMIC_ACQUIRE) == 0u &&
+                    __atomic_load_n(&c19Fx.device->sharedQueryTable->slots[ocSlot].readyGen,
+                                    __ATOMIC_ACQUIRE) == 0u,
+                "C19 reset clears shared query slots");
+          Wire w2;
+          const auto qEvH2 = w2.handle(qEv->wireIdentity);
+          w2.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qEvH2, 1u});
+          const auto qOcH2Begin = w2.handle(qOc->wireIdentity);
+          w2.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qOcH2Begin, 2u});
+          const auto qOcH2End = w2.handle(qOc->wireIdentity);
+          w2.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qOcH2End, 1u});
+          c19Fx.submit(w2);
+          check(qEv->unixEndGen == 1u && qOc->unixEndGen == 1u, "C19 post-reset gen=1");
+          check(__atomic_load_n(&c19Fx.device->sharedQueryTable->slots[evSlot].readyGen,
+                                __ATOMIC_ACQUIRE) == 1u &&
+                    __atomic_load_n(&c19Fx.device->sharedQueryTable->slots[ocSlot].readyGen,
+                                    __ATOMIC_ACQUIRE) == 1u,
+                "C19 post-reset readyGen=1 matches PE gen=1");
+          std::uint32_t evVal = 0u, ocVal = 0u;
+          check(dxmt9c_query_get_data_wait_hint(qEv, &evVal, sizeof(evVal), 1u, nullptr, nullptr,
+                                                nullptr) == 0,
+                "C19 Event S_OK");
+          check(dxmt9c_query_get_data_wait_hint(qOc, &ocVal, sizeof(ocVal), 1u, nullptr, nullptr,
+                                                nullptr) == 0,
+                "C19 Occlusion S_OK");
+          // Normal (non-fail-stop) Reset also bumps deviceEpoch, so it must re-anchor too.
+          check(dxmt9c_device_reset(c19Fx.device, &pp) == 0, "C19 normal reset");
+          check(qEv->unixEndGen == 0u && qOc->unixEndGen == 0u,
+                "C19 normal reset re-anchors unixEndGen to 0");
+          check(__atomic_load_n(&c19Fx.device->sharedQueryTable->slots[evSlot].readyGen,
+                                __ATOMIC_ACQUIRE) == 0u &&
+                    __atomic_load_n(&c19Fx.device->sharedQueryTable->slots[ocSlot].readyGen,
+                                    __ATOMIC_ACQUIRE) == 0u,
+                "C19 normal reset clears shared query slots");
+          Wire w3;
+          const auto qEvH3 = w3.handle(qEv->wireIdentity);
+          w3.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qEvH3, 1u});
+          const auto qOcH3Begin = w3.handle(qOc->wireIdentity);
+          w3.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qOcH3Begin, 2u});
+          const auto qOcH3End = w3.handle(qOc->wireIdentity);
+          w3.record(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{qOcH3End, 1u});
+          c19Fx.submit(w3);
+          check(qEv->unixEndGen == 1u && qOc->unixEndGen == 1u, "C19 post-normal-reset gen=1");
+          check(__atomic_load_n(&c19Fx.device->sharedQueryTable->slots[evSlot].readyGen,
+                                __ATOMIC_ACQUIRE) == 1u &&
+                    __atomic_load_n(&c19Fx.device->sharedQueryTable->slots[ocSlot].readyGen,
+                                    __ATOMIC_ACQUIRE) == 1u,
+                "C19 post-normal-reset readyGen=1");
+          dxmt9c_query_release(qOc);
+          dxmt9c_query_release(qEv);
+          std::printf("PASS: direct-wire-c19-query-recovery-epoch-reset\n");
+        }
+        {
+          // C20 regression: syncPresentOrdinalFloor wakes present-ordinal waiters
+          // across fail-stop recovery without stranding any waiter.
+          Fixture c20Fx;
+          auto& q = c20Fx.upper()->queue();
+          for (unsigned iter = 0u; iter < 20u; ++iter) {
+            const std::uint64_t targetOrd = static_cast<std::uint64_t>((iter + 1u) * 10u);
+            q.directEncodeQueue().enterFailStop();
+            check(q.recoverDirectEncodeQueueFromFailStop(nullptr, nullptr), "C20 recover");
+            std::atomic<unsigned> finished{0u};
+            std::vector<std::thread> waiters;
+            waiters.reserve(4u);
+            for (unsigned t = 0u; t < 4u; ++t) {
+              waiters.emplace_back([&q, targetOrd, &finished]() {
+                q.waitPresentOrdinalBoundary(targetOrd, 0u, 1u, true);
+                finished.fetch_add(1u, std::memory_order_release);
+              });
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            const unsigned earlyDone = finished.load(std::memory_order_acquire);
+            q.syncPresentOrdinalFloor(targetOrd);
+            for (auto& th : waiters) th.join();
+            check(earlyDone == 0u, "C20 waiters stay blocked until floor sync");
+            check(finished.load(std::memory_order_acquire) == 4u, "C20 all waiters woke");
+          }
+          std::printf("PASS: direct-wire-c20-sync-present-ordinal-floor-wakes-waiters\n");
+        }
+        {
+          // C9 + C12 regression: post-recovery orphan blit waits remain intact
+          // (no early return from stale/unmatched completeOrphanBlit counts).
+          Fixture c9Fx;
+          auto& q = c9Fx.upper()->queue();
+          q.directEncodeQueue().enterFailStop();
+          check(q.recoverDirectEncodeQueueFromFailStop(nullptr, nullptr), "C9 recover");
+          q.noteOrphanBlitSubmitted();
+          std::atomic<bool> waiterDone{false};
+          std::thread waiter([&q, &waiterDone]() {
+            (void)q.drainDirectEncodeQueue();
+            waiterDone.store(true, std::memory_order_release);
+          });
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+          const bool stayedBlocked = !waiterDone.load(std::memory_order_acquire);
+          q.completeOrphanBlit(true);
+          waiter.join();
+          check(stayedBlocked,
+                "C9 drainDirectEncodeQueue blocks while new orphan blit is active");
+          check(waiterDone.load(std::memory_order_acquire),
+                "C9 drainDirectEncodeQueue returns once orphan blit completes");
+          std::printf("PASS: direct-wire-c9-c12-orphan-blit-recovery\n");
+        }
+        {
+          // C24 regression: fail-stop recovery CPU-applies both deferredManagedPatchFlushes
+          // and queued DirectBufferPatchTask entries instead of dropping writes.
+          Fixture c24Fx;
+          constexpr std::uint32_t kBufSize = 256u;
+          auto* vb = dxmt9c_device_create_vertex_buffer_shared(c24Fx.device, kBufSize, 0u, 0u,
+                                                               1u /*MANAGED*/, nullptr, nullptr);
+          check(vb, "C24 MANAGED VB");
+          void* p = nullptr;
+          check(dxmt9c_buffer_lock(vb, 0u, kBufSize, &p, 0u) == 0 && p, "C24 init lock");
+          std::memset(p, 0x11, kBufSize);
+          check(dxmt9c_buffer_unlock(vb) == 0, "C24 init unlock");
+          Wire wInit;
+          bind(wInit, c24Fx);
+          D9CCommandChunkWireDrawHeader dh{};
+          dh.primitiveType = 4u;
+          dh.primitiveCount = 1u;
+          const auto vbh = wInit.handle(vb->wireIdentity);
+          wInit.record(1u, state(dh, {section(3, D9CCommandChunkWireStreamBinding{
+                                                     0u, 1u, vbh, 0u, sizeof(Vertex), 1u, 0u})}));
+          c24Fx.submit(wInit);
+
+          auto& q = c24Fx.upper()->queue();
+          q.directEncodeQueue().enterFailStop();
+          {
+            D9CDevice::PendingManagedPatchFlush deferred{};
+            deferred.obj = vb->obj;
+            deferred.slices.push_back({.dstOffset = 16u, .srcOffset = 0u, .size = 8u});
+            deferred.bytes.assign(8u, 0xabu);
+            std::lock_guard lock(c24Fx.device->dirtyManagedPatchesMutex);
+            c24Fx.device->deferredManagedPatchFlushes.push_back(std::move(deferred));
+          }
+          D9CPresentParams pp{};
+          pp.backBufferWidth = kSize;
+          pp.backBufferHeight = kSize;
+          pp.backBufferFormat = 21u;
+          pp.windowed = 1u;
+          pp.backBufferCount = 1u;
+          pp.swapEffect = 1u;
+          check(dxmt9c_device_reset(c24Fx.device, &pp) == 0, "C24 reset applies deferred patch");
+          std::array<std::uint8_t, 8> rb1{};
+          check(dxmt9c_buffer_read_subrange(vb, 16u, 8u, rb1.data()) == 0, "C24 readback 1");
+          for (std::uint8_t b : rb1) check(b == 0xabu, "C24 deferred patch preserved across reset");
+          // Also test DirectEncodeQueue direct buffer-patch recovery directly.
+          const std::array<resources::ManagedPatchSlice, 1> qSlices{
+              {{.dstOffset = 48u, .srcOffset = 0u, .size = 8u}}};
+          const std::vector<std::uint8_t> qBytes(8u, 0xcdu);
+          q.directEncodeQueue().enterFailStop();
+          // Use resetAfterFailStop CPU-apply callback contract directly on pool.
+          check(q.applyManagedBufferPatchCpu(vb->obj->handle(), qSlices, qBytes),
+                "C24 applyManagedBufferPatchCpu succeeds");
+          check(q.recoverDirectEncodeQueueFromFailStop(nullptr, nullptr), "C24 recover queue");
+          std::array<std::uint8_t, 8> rb2{};
+          check(dxmt9c_buffer_read_subrange(vb, 48u, 8u, rb2.data()) == 0, "C24 readback 2");
+          for (std::uint8_t b : rb2) check(b == 0xcdu, "C24 CPU patch preserved");
+          dxmt9c_buffer_release(vb);
+          std::printf("PASS: direct-wire-c24-failstop-reset-preserves-managed-patches\n");
+        }
+        {
+          // R17 / R18 / R19 / R20 FFP math regressions on both AIR and MSL backends.
+          constexpr std::uint32_t kFfpSize = 64u;
+          Fixture ffpFx;
+          auto* rt = dxmt9c_device_create_render_target(ffpFx.device, kFfpSize, kFfpSize, 21u, 0u,
+                                                        0u, 1u, nullptr, nullptr);
+          check(rt, "R17-R20 RT");
+          auto readPx = [&](std::uint32_t x, std::uint32_t y) {
+            core::ReadbackPixels rb{};
+            check(ffpFx.upper()->readbackSurface({.source = rt->obj->handle()}, rb), "R17-R20 rb");
+            std::uint32_t col = 0u;
+            std::memcpy(&col, rb.bytes.data() + static_cast<std::size_t>(y) * rb.pitch + x * 4u,
+                        4u);
+            return col;
+          };
+          auto identMat = []() {
+            D9CMatrix m{};
+            m.m[0] = m.m[5] = m.m[10] = m.m[15] = 1.0f;
+            return m;
+          };
+          auto nearCh = [](unsigned a, unsigned b, int tol = 4) {
+            return std::abs(static_cast<int>(a) - static_cast<int>(b)) <= tol;
+          };
+          // R17: Wine visual.c:29067 SPHEREMAP -> 0x836900.
+          {
+            const std::array<unsigned, 7> psTc{0xffff0101u, 0x01000040u, 0xb00f0000u,
+                                               0x02000001u, 0x800f0000u, 0xb0e40000u,
+                                               0x0000ffffu};
+            auto* ps = dxmt9c_device_create_pixel_shader(ffpFx.device, psTc.data(), nullptr);
+            check(ps, "R17 ps");
+            struct PosNorm {
+              float x, y, z, nx, ny, nz;
+            };
+            D9CMatrix xf = identMat();
+            xf.m[12] = 0.2f;
+            xf.m[13] = 0.2f;
+            D9CMatrix mId = identMat();
+            Wire w;
+            const auto rtH = w.handle(rt->wireIdentity);
+            const auto psH = w.handle(ps->wireIdentity);
+            w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                                    section(9, D9CViewport{0, 0, kFfpSize, kFfpSize, 0, 1}),
+                                    arraySection(1, std::array<D9CCommandChunkWireRenderState, 4>{
+                                                        {{22, 1}, {137, 0}, {7, 0}, {174, 0}}}),
+                                    arraySection(15, std::array<D9CDrawPacketTransform, 3>{
+                                                         {{256u, 0u, xf},
+                                                          {2u, 0u, xf},
+                                                          {3u, 0u, mId}}}),
+                                    section(13, D9CDrawPacketTextureStageState{0u, 11u, 0x00040000u}),
+                                    arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                        {{0, 1, kNull, 0}, {1, 1, psH, 0}}}),
+                                    section(5, D9CCommandChunkWireVertexInput{1, 0, 0x12u, kNull})}));
+            clear(w, 1u, 0xffffffffu);
+            D9CCommandChunkWireDrawHeader dh{};
+            dh.primitiveType = 4u;
+            dh.primitiveCount = 1u;
+            dh.stride = sizeof(PosNorm);
+            auto verts = arraySection(
+                25, std::array<PosNorm, 3>{{{2.0f, -2.0f, 0.1f, 0.8f, 0.0f, 0.7f},
+                                            {-2.0f, -2.0f, 0.1f, 0.8f, 0.0f, 0.7f},
+                                            {0.0f, 2.0f, 0.1f, 0.8f, 0.0f, 0.7f}}});
+            verts.elementSize = 1;
+            verts.count = verts.bytes.size();
+            w.record(3u, state(dh, {verts}));
+            ffpFx.submit(w);
+            const std::uint32_t got = readPx(32u, 32u);
+            if (!nearCh((got >> 16) & 0xffu, 0x83u, 4) || !nearCh((got >> 8) & 0xffu, 0x69u, 4) ||
+                !nearCh(got & 0xffu, 0x00u, 4)) {
+              std::fprintf(stderr, "R17 SPHEREMAP got=0x%06x want=0x836900\n", got & 0xffffffu);
+              check(false, "R17 SPHEREMAP mismatch");
+            }
+            dxmt9c_shader_release(ps);
+          }
+          // R18: Point light attenuation denominator < 1.0 is NOT clamped to 1.0.
+          {
+            struct PosNorm {
+              float x, y, z, nx, ny, nz;
+            };
+            D9CMaterial mat{};
+            mat.diffuse = {0.25f, 0.25f, 0.25f, 1.0f};
+            mat.power = 1.0f;
+            D9CLight light{};
+            light.type = 1u;  // D3DLIGHT_POINT
+            light.diffuse = {1.0f, 1.0f, 1.0f, 1.0f};
+            light.position[2] = -1.0f;
+            light.direction[2] = 1.0f;
+            light.range = 100.0f;
+            light.attenuation0 = 0.5f;
+            D9CMatrix mId = identMat();
+            Wire w;
+            const auto rtH = w.handle(rt->wireIdentity);
+            w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                                    section(9, D9CViewport{0, 0, kFfpSize, kFfpSize, 0, 1}),
+                                    arraySection(1, std::array<D9CCommandChunkWireRenderState, 6>{
+                                                        {{22, 1},
+                                                         {137, 1},
+                                                         {7, 0},
+                                                         {174, 0},
+                                                         {29, 0},
+                                                         {139, 0}}}),
+                                    arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{
+                                                         {{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}),
+                                    arraySection(15, std::array<D9CDrawPacketTransform, 3>{
+                                                         {{256u, 0u, mId},
+                                                          {2u, 0u, mId},
+                                                          {3u, 0u, mId}}}),
+                                    section(11, mat),
+                                    section(16, D9CCommandChunkWireLight{0u, 0u, light}),
+                                    section(17, D9CCommandChunkWireLightEnable{0u, 1u}),
+                                    arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                        {{0, 1, kNull, 0}, {1, 1, kNull, 0}}}),
+                                    section(5, D9CCommandChunkWireVertexInput{1, 0, 0x12u, kNull})}));
+            clear(w, 1u, 0xff000000u);
+            D9CCommandChunkWireDrawHeader dh{};
+            dh.primitiveType = 4u;
+            dh.primitiveCount = 2u;
+            dh.stride = sizeof(PosNorm);
+            auto verts = arraySection(
+                25, std::array<PosNorm, 6>{{{-1.f, -1.f, 0.f, 0.f, 0.f, -1.f},
+                                            {1.f, -1.f, 0.f, 0.f, 0.f, -1.f},
+                                            {-1.f, 1.f, 0.f, 0.f, 0.f, -1.f},
+                                            {-1.f, 1.f, 0.f, 0.f, 0.f, -1.f},
+                                            {1.f, -1.f, 0.f, 0.f, 0.f, -1.f},
+                                            {1.f, 1.f, 0.f, 0.f, 0.f, -1.f}}});
+            verts.elementSize = 1;
+            verts.count = verts.bytes.size();
+            w.record(3u, state(dh, {verts}));
+            ffpFx.submit(w);
+            const std::uint32_t got = readPx(32u, 32u);
+            const unsigned r = (got >> 16) & 0xffu;
+            // Gouraud corner N.L = 1/sqrt(3): 0.25 * (1/0.5) * (1/sqrt(3)) ≈ 0.2887 (0x4a).
+            // Clamping attenuation to 1.0 would yield ~0.1443 (0x25).
+            if (!nearCh(r, 0x4au, 4)) {
+              std::fprintf(stderr, "R18 point attenuation got=0x%06x (expected ~0x4a)\n",
+                           got & 0xffffffu);
+              check(false, "R18 point attenuation clamped to 1.0");
+            }
+          }
+          // R19: Material Power 0.0 and 0.5 are NOT floored at 1.0.
+          auto runSpecPower = [&](float power, unsigned wantCh, const char* label) {
+            struct PosNorm {
+              float x, y, z, nx, ny, nz;
+            };
+            D9CMaterial mat{};
+            mat.specular = {0.5f, 0.5f, 0.5f, 1.0f};
+            mat.power = power;
+            D9CLight light{};
+            light.type = 3u;  // D3DLIGHT_DIRECTIONAL
+            light.specular = {1.0f, 1.0f, 1.0f, 1.0f};
+            light.direction[2] = 1.0f;
+            D9CMatrix mId = identMat();
+            Wire w;
+            const auto rtH = w.handle(rt->wireIdentity);
+            w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                                    section(9, D9CViewport{0, 0, kFfpSize, kFfpSize, 0, 1}),
+                                    arraySection(1, std::array<D9CCommandChunkWireRenderState, 7>{
+                                                        {{22, 1},
+                                                         {137, 1},
+                                                         {7, 0},
+                                                         {174, 0},
+                                                         {29, 1},
+                                                         {139, 0},
+                                                         {142, 0}}}),
+                                    arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{
+                                                         {{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}),
+                                    arraySection(15, std::array<D9CDrawPacketTransform, 3>{
+                                                         {{256u, 0u, mId},
+                                                          {2u, 0u, mId},
+                                                          {3u, 0u, mId}}}),
+                                    section(11, mat),
+                                    section(16, D9CCommandChunkWireLight{0u, 0u, light}),
+                                    section(17, D9CCommandChunkWireLightEnable{0u, 1u}),
+                                    arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                        {{0, 1, kNull, 0}, {1, 1, kNull, 0}}}),
+                                    section(5, D9CCommandChunkWireVertexInput{1, 0, 0x12u, kNull})}));
+            clear(w, 1u, 0xff000000u);
+            D9CCommandChunkWireDrawHeader dh{};
+            dh.primitiveType = 4u;
+            dh.primitiveCount = 1u;
+            dh.stride = sizeof(PosNorm);
+            auto verts = arraySection(
+                25, std::array<PosNorm, 3>{{{-1.f, -1.f, 0.f, 0.8660254f, 0.f, -0.5f},
+                                            {3.f, -1.f, 0.f, 0.8660254f, 0.f, -0.5f},
+                                            {-1.f, 3.f, 0.f, 0.8660254f, 0.f, -0.5f}}});
+            verts.elementSize = 1;
+            verts.count = verts.bytes.size();
+            w.record(3u, state(dh, {verts}));
+            ffpFx.submit(w);
+            const std::uint32_t got = readPx(32u, 32u);
+            const unsigned r = (got >> 16) & 0xffu;
+            if (!nearCh(r, wantCh, 4)) {
+              std::fprintf(stderr, "R19 %s got=0x%02x want=0x%02x\n", label, r, wantCh);
+              check(false, "R19 material Power mismatch");
+            }
+          };
+          runSpecPower(0.0f, 0x80u, "power=0");
+          runSpecPower(0.5f, 0x5au, "power=0.5");
+          runSpecPower(2.0f, 0x20u, "power=2");
+          // R20: Vertex blend weights outside [0, 1] are NOT clamped.
+          auto runBlend = [&](float weight, std::uint32_t wantX, std::uint32_t bgX,
+                              const char* label) {
+            struct BlendVtx {
+              float x, y, z, w;
+              unsigned color;
+            };
+            D9CMatrix m0 = identMat();
+            m0.m[12] = 0.4f;
+            D9CMatrix m1 = identMat();
+            m1.m[12] = -0.4f;
+            D9CMatrix mId = identMat();
+            Wire w;
+            const auto rtH = w.handle(rt->wireIdentity);
+            w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                                    section(9, D9CViewport{0, 0, kFfpSize, kFfpSize, 0, 1}),
+                                    arraySection(1, std::array<D9CCommandChunkWireRenderState, 5>{
+                                                        {{22, 1},
+                                                         {137, 0},
+                                                         {7, 0},
+                                                         {174, 0},
+                                                         {151, 1}}}),
+                                    arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{
+                                                         {{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}),
+                                    arraySection(15, std::array<D9CDrawPacketTransform, 4>{
+                                                         {{256u, 0u, m0},
+                                                          {257u, 0u, m1},
+                                                          {2u, 0u, mId},
+                                                          {3u, 0u, mId}}}),
+                                    arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                        {{0, 1, kNull, 0}, {1, 1, kNull, 0}}}),
+                                    section(5, D9CCommandChunkWireVertexInput{1, 0, 0x46u, kNull})}));
+            clear(w, 1u, 0xff000000u);
+            D9CCommandChunkWireDrawHeader dh{};
+            dh.primitiveType = 4u;
+            dh.primitiveCount = 2u;
+            dh.stride = sizeof(BlendVtx);
+            auto verts = arraySection(
+                25, std::array<BlendVtx, 6>{{{-0.15f, -0.5f, 0.f, weight, 0xff00ff00u},
+                                             {0.15f, -0.5f, 0.f, weight, 0xff00ff00u},
+                                             {-0.15f, 0.5f, 0.f, weight, 0xff00ff00u},
+                                             {-0.15f, 0.5f, 0.f, weight, 0xff00ff00u},
+                                             {0.15f, -0.5f, 0.f, weight, 0xff00ff00u},
+                                             {0.15f, 0.5f, 0.f, weight, 0xff00ff00u}}});
+            verts.elementSize = 1;
+            verts.count = verts.bytes.size();
+            w.record(3u, state(dh, {verts}));
+            ffpFx.submit(w);
+            const std::uint32_t hit = readPx(wantX, 32u);
+            const std::uint32_t miss = readPx(bgX, 32u);
+            if (hit != 0xff00ff00u || miss != 0xff000000u) {
+              std::fprintf(stderr, "R20 %s hit=0x%08x miss=0x%08x\n", label, hit, miss);
+              check(false, "R20 vertex blend weight clamped");
+            }
+          };
+          runBlend(1.5f, 57u, 44u, "w=1.5");
+          runBlend(-0.5f, 6u, 19u, "w=-0.5");
+          dxmt9c_surface_release(rt);
+          std::printf("PASS: direct-wire-r17-r20-ffp-spheremap-lighting-blend\n");
+        }
         std::printf("PASS: direct-wire-post-reset-failstop-and-additional-swapchain-gpu\n");
       }
     }

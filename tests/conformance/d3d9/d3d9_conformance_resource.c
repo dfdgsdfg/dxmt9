@@ -1268,11 +1268,53 @@ void test_vb_lock_flags(const struct d3d9_api* api) {
     hr = IDirect3DVertexBuffer9_Lock(system_vb, 4, 16, &data, D3DLOCK_READONLY);
     CHECK_HR(hr, D3D_OK);
     if (SUCCEEDED(hr)) {
+      void* nested = NULL;
+      unsigned char* verify_ptr = NULL;
       CHECK_TRUE(data != NULL);
-      CHECK_HR(IDirect3DVertexBuffer9_Lock(system_vb, 0, 16, &data, 0), D3D_OK);
+      /* A35 / A23: write through the second overlapping nested lock and verify bytes persist. */
+      hr = IDirect3DVertexBuffer9_Lock(system_vb, 32, 16, &nested, 0);
+      CHECK_HR(hr, D3D_OK);
+      if (SUCCEEDED(hr) && nested != NULL) {
+        memset(nested, 0x3c, 16);
+      }
       CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
       CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
       CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
+      hr = IDirect3DVertexBuffer9_Lock(system_vb, 32, 16, (void**)&verify_ptr, D3DLOCK_READONLY);
+      CHECK_HR(hr, D3D_OK);
+      if (SUCCEEDED(hr) && verify_ptr != NULL) {
+        CHECK_TRUE(verify_ptr[0] == 0x3c && verify_ptr[15] == 0x3c);
+        CHECK_HR(IDirect3DVertexBuffer9_Unlock(system_vb), D3D_OK);
+      }
+    }
+
+    /* A30 / A31 / A34: volume depth rejected, invalid RT/DS/R8G8B8 rejected, bad swapchain ignored. */
+    {
+      IDirect3DVolumeTexture9* bad_vol = NULL;
+      IDirect3DTexture9* bad_tex = NULL;
+      D3DGAMMARAMP ramp0, ramp_bad, ramp_after;
+      UINT gi;
+      hr = IDirect3DDevice9_CreateVolumeTexture(device, 4, 4, 4, 1, 0, D3DFMT_D16,
+                                                D3DPOOL_DEFAULT, &bad_vol, NULL);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      hr = IDirect3DDevice9_CreateTexture(device, 4, 4, 1, D3DUSAGE_DEPTHSTENCIL, D3DFMT_A8R8G8B8,
+                                          D3DPOOL_DEFAULT, &bad_tex, NULL);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      hr = IDirect3DDevice9_CreateTexture(device, 4, 4, 1, D3DUSAGE_RENDERTARGET, D3DFMT_DXT1,
+                                          D3DPOOL_DEFAULT, &bad_tex, NULL);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      hr = IDirect3DDevice9_CreateTexture(device, 4, 4, 1, 0, D3DFMT_R8G8B8, D3DPOOL_DEFAULT,
+                                          &bad_tex, NULL);
+      CHECK_HR(hr, D3DERR_INVALIDCALL);
+      for (gi = 0; gi < 256; ++gi) {
+        ramp0.red[gi] = ramp0.green[gi] = ramp0.blue[gi] = (WORD)(gi << 8);
+        ramp_bad.red[gi] = ramp_bad.green[gi] = ramp_bad.blue[gi] = 0x1234;
+      }
+      IDirect3DDevice9_SetGammaRamp(device, 0, 0, &ramp0);
+      IDirect3DDevice9_SetGammaRamp(device, 7, 0, &ramp_bad);
+      memset(&ramp_after, 0, sizeof(ramp_after));
+      IDirect3DDevice9_GetGammaRamp(device, 0, &ramp_after);
+      CHECK_TRUE(ramp_after.red[128] == ramp0.red[128]);
     }
 
     data = NULL;
