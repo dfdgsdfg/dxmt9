@@ -1,7 +1,8 @@
 ---------------------- MODULE WsiPresenterReplacement ----------------------
 EXTENDS Naturals, TLC
 
-CONSTANTS MaxUsers, MaxPresents
+CONSTANTS MaxUsers, MaxPresents, SkipQuiescenceWait
+ASSUME SkipQuiescenceWait \in BOOLEAN
 
 VARIABLES phase, gate, users, arena, pendingOldUses,
           oldRegistered, candidateRegistered, oldReleased,
@@ -127,7 +128,7 @@ FenceComplete ==
   /\ phase = "Quiescing"
   /\ users = 0
   /\ ~arena
-  /\ pendingOldUses = 0
+  /\ (pendingOldUses = 0 \/ SkipQuiescenceWait)
   /\ phase' = "Quiescent"
   /\ UNCHANGED <<gate, users, arena, pendingOldUses, oldRegistered,
                   candidateRegistered, oldReleased,

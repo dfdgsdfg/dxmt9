@@ -1245,6 +1245,210 @@ void testStateBlockCaptureFullConstantFileA9() {
         "A9 captureFullFile tracks full psConstF register file (224 regs)");
 }
 
+void testStateBlockCaptureRefreshApplyParityF11() {
+  constexpr std::uint32_t kRsColorWriteEnable = 168u;
+  constexpr std::uint32_t kRsLighting = 137u;
+  constexpr std::uint32_t kTssColorOp = 1u;
+  constexpr std::uint32_t kTssTexCoordIndex = 11u;
+  constexpr std::uint32_t kSampAddressU = 1u;
+  constexpr std::uint32_t kSampSrgb = 11u;
+
+  for (const auto disp : {StateBlockCaptureDisposition::All,
+                          StateBlockCaptureDisposition::PixelState,
+                          StateBlockCaptureDisposition::VertexState}) {
+    PeHotStateShadow live{};
+    StateBlockRecorded captured{};
+    PeConstShadowBlock liveConsts{};
+    StateBlockConstShadow sbVsF{}, sbVsI{}, sbVsB{}, sbPsF{}, sbPsI{}, sbPsB{};
+
+    const auto rsCweKey = renderStateSlotKey(kRsColorWriteEnable);
+    const auto rsLightKey = renderStateSlotKey(kRsLighting);
+    const auto tssStage0 = textureStageIndexKey(0u);
+    const auto tssColType = textureStageStateTypeKey(kTssColorOp);
+    const auto tssTcType = textureStageStateTypeKey(kTssTexCoordIndex);
+    SamplerIndex samp0{};
+    SamplerStateType sampAddrType{};
+    SamplerStateType sampSrgbType{};
+    check(samplerIndexKey(0u, samp0) && samplerStateTypeKey(kSampAddressU, sampAddrType) &&
+              samplerStateTypeKey(kSampSrgb, sampSrgbType),
+          "F11 sampler key normalization");
+
+    live.transition().setRenderState(rsCweKey, 0x0au);
+    live.transition().setRenderState(rsLightKey, 1u);
+    live.transition().setTextureStageState(tssStage0, tssColType, 4u);
+    live.transition().setTextureStageState(tssStage0, tssTcType, 2u);
+    live.transition().setSamplerState(samp0, sampAddrType, 3u);
+    live.transition().setSamplerState(samp0, sampSrgbType, 1u);
+
+    auto captureRs = [&](std::uint32_t key) {
+      if (stateBlockRenderStateSelected(disp, key)) {
+        std::uint32_t v = 0u;
+        check(live.snapshot().renderStateShadowTyped().get(renderStateSlotKey(key), v),
+              "F11 capture RS missing");
+        captured.writer().renderStates().set(renderStateSlotKey(key), v);
+      }
+    };
+    auto captureTss = [&](std::uint32_t key) {
+      if (stateBlockTextureStageStateSelected(disp, key)) {
+        const auto typeKey = textureStageStateTypeKey(key);
+        std::uint32_t v = 0u;
+        check(live.snapshot().tssShadowTyped().get(tssStage0, typeKey, v),
+              "F11 capture TSS missing");
+        captured.writer().textureStageStates().set(tssStage0, typeKey, v);
+      }
+    };
+    auto captureSamp = [&](std::uint32_t key) {
+      if (stateBlockSamplerStateSelected(disp, key)) {
+        SamplerStateType typeKey{};
+        check(samplerStateTypeKey(key, typeKey), "F11 capture sampler key invalid");
+        std::uint32_t v = 0u;
+        check(live.snapshot().samplerStateShadowTyped().get(samp0, typeKey, v),
+              "F11 capture Samp missing");
+        captured.writer().samplerStates().set(samp0, typeKey, v);
+      }
+    };
+    captureRs(kRsColorWriteEnable);
+    captureRs(kRsLighting);
+    captureTss(kTssColorOp);
+    captureTss(kTssTexCoordIndex);
+    captureSamp(kSampAddressU);
+    captureSamp(kSampSrgb);
+
+    if (disp != StateBlockCaptureDisposition::PixelState) {
+      sbVsF.captureFullFile(liveConsts.vsConstF, 256u, sizeof(float) * 4u);
+      sbVsI.captureFullFile(liveConsts.vsConstI, 16u, sizeof(std::int32_t) * 4u);
+      sbVsB.captureFullFile(liveConsts.vsConstB, 16u, sizeof(std::uint32_t));
+    }
+    if (disp != StateBlockCaptureDisposition::VertexState) {
+      sbPsF.captureFullFile(liveConsts.psConstF, 224u, sizeof(float) * 4u);
+      sbPsI.captureFullFile(liveConsts.psConstI, 16u, sizeof(std::int32_t) * 4u);
+      sbPsB.captureFullFile(liveConsts.psConstB, 16u, sizeof(std::uint32_t));
+    }
+
+    // Mutate live state + write constants after creation, then refresh (Capture) and apply.
+    live.transition().setRenderState(rsCweKey, 0x05u);
+    live.transition().setRenderState(rsLightKey, 0u);
+    live.transition().setTextureStageState(tssStage0, tssColType, 9u);
+    live.transition().setTextureStageState(tssStage0, tssTcType, 7u);
+    live.transition().setSamplerState(samp0, sampAddrType, 8u);
+    live.transition().setSamplerState(samp0, sampSrgbType, 0u);
+
+    const std::array<float, 4> vsC{{1.5f, 2.5f, 3.5f, 4.5f}};
+    const std::array<std::int32_t, 4> vsI{{11, 22, 33, 44}};
+    const std::uint32_t vsB = 1u;
+    const std::array<float, 4> psC{{5.5f, 6.5f, 7.5f, 8.5f}};
+    const std::array<std::int32_t, 4> psI{{55, 66, 77, 88}};
+    const std::uint32_t psB = 1u;
+    liveConsts.vsConstF.values.resize(2u * sizeof(float) * 4u, 0u);
+    std::memcpy(liveConsts.vsConstF.values.data() + sizeof(float) * 4u, vsC.data(), sizeof(vsC));
+    liveConsts.vsConstI.values.resize(sizeof(vsI), 0u);
+    std::memcpy(liveConsts.vsConstI.values.data(), vsI.data(), sizeof(vsI));
+    liveConsts.vsConstB.values.resize(sizeof(vsB), 0u);
+    std::memcpy(liveConsts.vsConstB.values.data(), &vsB, sizeof(vsB));
+    liveConsts.psConstF.values.resize(2u * sizeof(float) * 4u, 0u);
+    std::memcpy(liveConsts.psConstF.values.data() + sizeof(float) * 4u, psC.data(), sizeof(psC));
+    liveConsts.psConstI.values.resize(sizeof(psI), 0u);
+    std::memcpy(liveConsts.psConstI.values.data(), psI.data(), sizeof(psI));
+    liveConsts.psConstB.values.resize(sizeof(psB), 0u);
+    std::memcpy(liveConsts.psConstB.values.data(), &psB, sizeof(psB));
+
+    if (disp != StateBlockCaptureDisposition::PixelState) {
+      sbVsF.refreshFrom(liveConsts.vsConstF, sizeof(float) * 4u);
+      sbVsI.refreshFrom(liveConsts.vsConstI, sizeof(std::int32_t) * 4u);
+      sbVsB.refreshFrom(liveConsts.vsConstB, sizeof(std::uint32_t));
+    }
+    if (disp != StateBlockCaptureDisposition::VertexState) {
+      sbPsF.refreshFrom(liveConsts.psConstF, sizeof(float) * 4u);
+      sbPsI.refreshFrom(liveConsts.psConstI, sizeof(std::int32_t) * 4u);
+      sbPsB.refreshFrom(liveConsts.psConstB, sizeof(std::uint32_t));
+    }
+
+    // Apply back onto a diverged live state.
+    live.transition().setRenderState(rsCweKey, 0x01u);
+    live.transition().setRenderState(rsLightKey, 99u);
+    live.transition().setTextureStageState(tssStage0, tssColType, 99u);
+    live.transition().setTextureStageState(tssStage0, tssTcType, 99u);
+    live.transition().setSamplerState(samp0, sampAddrType, 99u);
+    live.transition().setSamplerState(samp0, sampSrgbType, 99u);
+
+    std::uint32_t sv = 0u;
+    if (captured.snapshot().renderStates().get(rsCweKey, sv)) {
+      live.transition().setRenderState(rsCweKey, sv);
+    }
+    if (captured.snapshot().renderStates().get(rsLightKey, sv)) {
+      live.transition().setRenderState(rsLightKey, sv);
+    }
+    if (captured.snapshot().textureStageStates().get(tssStage0, tssColType, sv)) {
+      live.transition().setTextureStageState(tssStage0, tssColType, sv);
+    }
+    if (captured.snapshot().textureStageStates().get(tssStage0, tssTcType, sv)) {
+      live.transition().setTextureStageState(tssStage0, tssTcType, sv);
+    }
+    if (captured.snapshot().samplerStates().get(samp0, sampAddrType, sv)) {
+      live.transition().setSamplerState(samp0, sampAddrType, sv);
+    }
+    if (captured.snapshot().samplerStates().get(samp0, sampSrgbType, sv)) {
+      live.transition().setSamplerState(samp0, sampSrgbType, sv);
+    }
+
+    auto verifyRs = [&](std::uint32_t key, std::uint32_t capVal, std::uint32_t divVal) {
+      std::uint32_t got = 0u;
+      check(live.snapshot().renderStateShadowTyped().get(renderStateSlotKey(key), got),
+            "F11 readback RS missing");
+      const bool sel = stateBlockRenderStateSelected(disp, key);
+      check(got == (sel ? capVal : divVal), "F11 RS parity mismatch");
+    };
+    auto verifyTss = [&](std::uint32_t key, std::uint32_t capVal, std::uint32_t divVal) {
+      std::uint32_t got = 0u;
+      check(live.snapshot().tssShadowTyped().get(tssStage0, textureStageStateTypeKey(key), got),
+            "F11 readback TSS missing");
+      const bool sel = stateBlockTextureStageStateSelected(disp, key);
+      check(got == (sel ? capVal : divVal), "F11 TSS parity mismatch");
+    };
+    auto verifySamp = [&](std::uint32_t key, std::uint32_t capVal, std::uint32_t divVal) {
+      SamplerStateType typeKey{};
+      check(samplerStateTypeKey(key, typeKey), "F11 readback sampler key invalid");
+      std::uint32_t got = 0u;
+      check(live.snapshot().samplerStateShadowTyped().get(samp0, typeKey, got),
+            "F11 readback Samp missing");
+      const bool sel = stateBlockSamplerStateSelected(disp, key);
+      check(got == (sel ? capVal : divVal), "F11 Samp parity mismatch");
+    };
+
+    verifyRs(kRsColorWriteEnable, 0x0au, 0x01u);
+    verifyRs(kRsLighting, 1u, 99u);
+    verifyTss(kTssColorOp, 4u, 99u);
+    verifyTss(kTssTexCoordIndex, 2u, 99u);
+    verifySamp(kSampAddressU, 3u, 99u);
+    verifySamp(kSampSrgb, 1u, 99u);
+
+    if (disp != StateBlockCaptureDisposition::PixelState) {
+      float vf = 0.0f;
+      std::int32_t vi = 0;
+      std::uint32_t vb = 0u;
+      std::memcpy(&vf, sbVsF.values.data() + sizeof(float) * 4u, sizeof(vf));
+      std::memcpy(&vi, sbVsI.values.data(), sizeof(vi));
+      std::memcpy(&vb, sbVsB.values.data(), sizeof(vb));
+      check(vf == 1.5f && vi == 11 && vb == 1u, "F11 VS constant refresh mismatch");
+    } else {
+      check(!sbVsF.contains(1u) && !sbVsI.contains(0u) && !sbVsB.contains(0u),
+            "F11 PixelState must not capture VS constants");
+    }
+    if (disp != StateBlockCaptureDisposition::VertexState) {
+      float pf = 0.0f;
+      std::int32_t pi = 0;
+      std::uint32_t pb = 0u;
+      std::memcpy(&pf, sbPsF.values.data() + sizeof(float) * 4u, sizeof(pf));
+      std::memcpy(&pi, sbPsI.values.data(), sizeof(pi));
+      std::memcpy(&pb, sbPsB.values.data(), sizeof(pb));
+      check(pf == 5.5f && pi == 55 && pb == 1u, "F11 PS constant refresh mismatch");
+    } else {
+      check(!sbPsF.contains(1u) && !sbPsI.contains(0u) && !sbPsB.contains(0u),
+            "F11 VertexState must not capture PS constants");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1263,6 +1467,7 @@ int main() {
     testRepeatedQualifiedValueAndComMultiplicity();
     testLightBankExtendedIterationAndShadowTracking();
     testStateBlockCaptureFullConstantFileA9();
+    testStateBlockCaptureRefreshApplyParityF11();
     std::cout << "pe state-block category spec: PASS\n";
     return 0;
   } catch (const Failure& failure) {

@@ -19,7 +19,7 @@ Validation and audit scripts. Entries are wired into Meson tests under
   `dxmt9-d3d9-conformance-status-report`).
 - `verify_tla.sh` checks safety, progress and expected counterexamples for
   DirectWireEncode, PE, queue, resource, lock, encoder, WSI, query and tracing
-  protocols (test `dxmt9-verify-tla`). The [active TLC inventory](../../specs/verification/spec.md#exact-active-tlc-inventory)
+  protocols (`meson test -C build --suite tla`; inventory/tables only: `dxmt9-verify-tla-inventory`). The [active TLC inventory](../../specs/verification/spec.md#exact-active-tlc-inventory)
   lists the models and configuration counts. The five TLA+
   transition-table generators (`gen_pe_*.py`) invoked by `verify_tla.sh` live
   under [`scripts/codegen/`](../codegen/README.md).

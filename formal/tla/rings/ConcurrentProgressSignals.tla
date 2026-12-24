@@ -54,13 +54,15 @@ CONSTANTS
   MaxRing,           \* ring-slot capacity (e.g. 3)
   MaxFrameLatency,   \* frame-latency token budget (e.g. 2)
   MaxSeqId,          \* model-checking bound on assigned seq IDs
-  Queries            \* finite set of query identifiers (e.g. {q1, q2})
+  Queries,           \* finite set of query identifiers (e.g. {q1, q2})
+  AllowOutOfOrderPresentComplete
 
 ASSUME MaxRing         \in Nat /\ MaxRing >= 1
 ASSUME MaxFrameLatency \in Nat /\ MaxFrameLatency >= 1
 ASSUME MaxFrameLatency <= MaxRing
 ASSUME MaxSeqId        \in Nat /\ MaxSeqId >= MaxRing + 1
 ASSUME IsFiniteSet(Queries)
+ASSUME AllowOutOfOrderPresentComplete \in BOOLEAN
 
 QueryStates == {"Idle", "Issued", "Resolved"}
 
@@ -177,7 +179,9 @@ CompleteNonPresent ==
  *)
 CompletePresent ==
   /\ pendingPresent > 0
-  /\ completedSeqId'        = completedSeqId + 1
+  /\ completedSeqId'        = IF AllowOutOfOrderPresentComplete
+                              THEN completedSeqId
+                              ELSE completedSeqId + 1
   /\ presentCompletedSeqId' = presentCompletedSeqId + 1
   /\ pendingPresent'        = pendingPresent - 1
   /\ outstandingPresent'    = outstandingPresent - 1

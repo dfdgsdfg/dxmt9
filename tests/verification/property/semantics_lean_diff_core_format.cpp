@@ -822,7 +822,8 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
     CHECK_EQ(dxmt9::d3d9::defaultSamplerStateValue(0u, k), static_cast<std::uint32_t>(expVal));
   }
   // 8) SB_CAPTURE_APPLY tracking-selection + LiveShadow/StateBlockRecorded snapshot/apply parity
-  //    (PE COM IDirect3DStateBlock9 wrapper orchestration lives in d3d9_pe_device_stateblock.cpp).
+  //    (PE COM IDirect3DStateBlock9 wrapper orchestration lives in d3d9_pe_device_com_queries.cpp
+  //    and d3d9_pe_device_com_cold.cpp).
   for (const auto& c : capApplyCases) {
     unsigned expRestored = 999u, expTracked = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u", &expRestored, &expTracked), 2);
@@ -852,6 +853,55 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
     CHECK(live.snapshot().renderStateShadowTyped().get(rsKey, restored));
     CHECK_EQ(tracked ? 1u : 0u, expTracked);
     CHECK_EQ(restored, expRestored);
+  }
+  // Also verify TSS & sampler snapshot/apply selection parity across All/PixelState/VertexState.
+  const auto tssStage0 = textureStageIndexKey(0u);
+  SamplerIndex samp0{};
+  CHECK(samplerIndexKey(0u, samp0));
+  for (const auto disp : {StateBlockCaptureDisposition::All,
+                          StateBlockCaptureDisposition::PixelState,
+                          StateBlockCaptureDisposition::VertexState}) {
+    for (unsigned key : {1u, 11u, 22u, 24u, 26u}) {
+      const auto tssKey = textureStageStateTypeKey(key);
+      PeHotStateShadow live{};
+      StateBlockRecorded captured{};
+      live.transition().setTextureStageState(tssStage0, tssKey, 0x11u);
+      const bool tracked = stateBlockTextureStageStateSelected(disp, key);
+      if (tracked) {
+        std::uint32_t snapVal = 0u;
+        CHECK(live.snapshot().tssShadowTyped().get(tssStage0, tssKey, snapVal));
+        captured.writer().textureStageStates().set(tssStage0, tssKey, snapVal);
+      }
+      live.transition().setTextureStageState(tssStage0, tssKey, 0x22u);
+      std::uint32_t savedVal = 0u;
+      if (captured.snapshot().textureStageStates().get(tssStage0, tssKey, savedVal)) {
+        live.transition().setTextureStageState(tssStage0, tssKey, savedVal);
+      }
+      std::uint32_t restored = 0u;
+      CHECK(live.snapshot().tssShadowTyped().get(tssStage0, tssKey, restored));
+      CHECK_EQ(restored, tracked ? 0x11u : 0x22u);
+    }
+    for (unsigned key : {1u, 5u, 11u, 13u}) {
+      SamplerStateType sampKey{};
+      CHECK(samplerStateTypeKey(key, sampKey));
+      PeHotStateShadow live{};
+      StateBlockRecorded captured{};
+      live.transition().setSamplerState(samp0, sampKey, 0x33u);
+      const bool tracked = stateBlockSamplerStateSelected(disp, key);
+      if (tracked) {
+        std::uint32_t snapVal = 0u;
+        CHECK(live.snapshot().samplerStateShadowTyped().get(samp0, sampKey, snapVal));
+        captured.writer().samplerStates().set(samp0, sampKey, snapVal);
+      }
+      live.transition().setSamplerState(samp0, sampKey, 0x44u);
+      std::uint32_t savedVal = 0u;
+      if (captured.snapshot().samplerStates().get(samp0, sampKey, savedVal)) {
+        live.transition().setSamplerState(samp0, sampKey, savedVal);
+      }
+      std::uint32_t restored = 0u;
+      CHECK(live.snapshot().samplerStateShadowTyped().get(samp0, sampKey, restored));
+      CHECK_EQ(restored, tracked ? 0x33u : 0x44u);
+    }
   }
   CHECK_EQ(idx, responses.size());
 }

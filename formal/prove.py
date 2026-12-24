@@ -52,22 +52,37 @@ def _find_lake() -> str | None:
 def _audit_axioms(label: str, output: str, min_theorems: int) -> tuple[bool, int]:
     collapsed = re.sub(r",\n\s+", ", ", output)
     lines = [ln.strip() for ln in collapsed.splitlines() if ln.strip()]
-    count = 0
+    seen_theorems: set[str] = set()
     for ln in lines:
-        if "does not depend on any axioms" in ln:
-            count += 1
-            continue
-        m = re.match(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", ln)
-        if not m:
-            print(f"prove(lean:{label}): unexpected AxiomAudit line: {ln}", file=sys.stderr)
-            return False, count
-        thm, raw = m.group(1), m.group(2)
-        axioms = {a.strip() for a in raw.split(",") if a.strip()}
+        m_none = re.match(r"^'([^']+)' does not depend on any axioms$", ln)
+        if m_none:
+            thm = m_none.group(1)
+            axioms: set[str] = set()
+        else:
+            m = re.match(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", ln)
+            if not m:
+                print(f"prove(lean:{label}): unexpected AxiomAudit line: {ln}", file=sys.stderr)
+                return False, len(seen_theorems)
+            thm, raw = m.group(1), m.group(2)
+            axioms = {a.strip() for a in raw.split(",") if a.strip()}
+        if not thm.startswith("Dxmt9"):
+            print(
+                f"prove(lean:{label}): theorem {thm!r} does not start with 'Dxmt9'",
+                file=sys.stderr,
+            )
+            return False, len(seen_theorems)
+        if thm in seen_theorems:
+            print(
+                f"prove(lean:{label}): duplicate audited theorem {thm!r}",
+                file=sys.stderr,
+            )
+            return False, len(seen_theorems)
         bad = sorted(axioms - ALLOWED_AXIOMS)
         if bad:
             print(f"prove(lean:{label}): forbidden axioms {bad} in {thm}", file=sys.stderr)
-            return False, count
-        count += 1
+            return False, len(seen_theorems)
+        seen_theorems.add(thm)
+    count = len(seen_theorems)
     if count < min_theorems:
         print(
             f"prove(lean:{label}): expected >= {min_theorems} audited theorems, got {count}",
@@ -190,14 +205,30 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
 
 
 def _resolve_tlc(temp_dir: Path, *, strict: bool) -> list[str] | int:
-    tlc = shutil.which("tlc")
-    if tlc:
-        return [tlc]
+    allow_unpinned = os.environ.get("DXMT9_ALLOW_UNPINNED_TLC", "") == "1"
     env_jar = os.environ.get("TLA2TOOLS_JAR", "")
     if env_jar and Path(env_jar).is_file():
         java = shutil.which("java")
         if java:
+            digest = hashlib.sha256(Path(env_jar).read_bytes()).hexdigest()
+            if digest != PINNED_TLA2TOOLS_SHA256:
+                msg = (
+                    f"formal/prove(tla): TLA2TOOLS_JAR SHA-256 {digest} != pinned "
+                    f"{PINNED_TLA2TOOLS_VERSION} {PINNED_TLA2TOOLS_SHA256}"
+                )
+                if strict and not allow_unpinned:
+                    print(f"{msg} (--strict; set DXMT9_ALLOW_UNPINNED_TLC=1 to override)", file=sys.stderr)
+                    return 1
+                print(f"WARNING: {msg}", file=sys.stderr)
             return [java, "-cp", env_jar, "tlc2.TLC"]
+    tlc = shutil.which("tlc")
+    if tlc:
+        msg = f"formal/prove(tla): using unpinned PATH tlc ({tlc}) instead of pinned {PINNED_TLA2TOOLS_VERSION} jar"
+        if strict and not allow_unpinned:
+            print(f"{msg} (--strict; set DXMT9_ALLOW_UNPINNED_TLC=1 to override)", file=sys.stderr)
+            return 1
+        print(f"WARNING: {msg}", file=sys.stderr)
+        return [tlc]
     java = shutil.which("java")
     if not java:
         msg = "formal/prove(tla): neither tlc nor java is installed"

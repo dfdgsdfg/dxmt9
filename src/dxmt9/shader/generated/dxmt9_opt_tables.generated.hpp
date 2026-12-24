@@ -197,7 +197,7 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkUbLe1
 [[nodiscard]] inline constexpr bool vlkUbLe1(std::uint8_t v) noexcept {
-  return (((((static_cast<std::uint32_t>(v) >> 2u)) & (1u))) != (0u));
+  return (((((static_cast<std::uint64_t>(v) >> 2u)) & (1u))) != (0u));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkFromConstF32Bits

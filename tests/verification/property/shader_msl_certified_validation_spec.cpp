@@ -1214,6 +1214,101 @@ int main(int argc, char** argv) {
     std::string base;
     bool (*fn)(std::string&);
   };
+  // F14 live ABI_TRACE_V1 mutations on MID_ABI_IR:
+  auto mutateMidSection = [](std::string& trace, auto&& fn) -> bool {
+    const auto secPos = trace.find("MID_ABI_IR\n");
+    if (secPos == std::string::npos) return false;
+    const auto endPos = trace.find("END_IR\n", secPos);
+    if (endPos == std::string::npos) return false;
+    std::string sub = trace.substr(secPos, endPos - secPos);
+    if (!fn(sub)) return false;
+    trace.replace(secPos, endPos - secPos, sub);
+    return true;
+  };
+  auto mutateAbiMutatedBinOp = [&](std::string& trace) -> bool {
+    return mutateMidSection(trace, [](std::string& sub) {
+      auto lines = splitLines(sub);
+      for (auto& ln : lines) {
+        auto toks = splitTokens(ln);
+        if (toks.size() >= 8u && toks[0] == "INST" && toks[4] == "0" && toks[5] == "BIN") {
+          toks[6] = (toks[6] == "0") ? "2" : "0";
+          ln = joinTokens(toks);
+          sub = joinLines(lines);
+          return true;
+        }
+      }
+      return false;
+    });
+  };
+  auto mutateAbiSwappedBinOperands = [&](std::string& trace) -> bool {
+    return mutateMidSection(trace, [](std::string& sub) {
+      auto lines = splitLines(sub);
+      for (auto& ln : lines) {
+        auto toks = splitTokens(ln);
+        if (toks.size() >= 9u && toks[0] == "INST" && toks[4] == "0" && toks[5] == "BIN" &&
+            toks[7] != toks[8]) {
+          std::swap(toks[7], toks[8]);
+          ln = joinTokens(toks);
+          sub = joinLines(lines);
+          return true;
+        }
+      }
+      return false;
+    });
+  };
+  auto mutateAbiKilledNonAllowlisted = [&](std::string& trace) -> bool {
+    return mutateMidSection(trace, [](std::string& sub) {
+      auto lines = splitLines(sub);
+      for (auto& ln : lines) {
+        auto toks = splitTokens(ln);
+        if (toks.size() >= 8u && toks[0] == "INST" && toks[4] == "0" && toks[5] == "BIN") {
+          toks[4] = "1";
+          ln = joinTokens(toks);
+          sub = joinLines(lines);
+          return true;
+        }
+      }
+      return false;
+    });
+  };
+  auto mutateAbiUseBeforeDef = [&](std::string& trace) -> bool {
+    return mutateMidSection(trace, [](std::string& sub) {
+      auto lines = splitLines(sub);
+      for (auto& ln : lines) {
+        auto toks = splitTokens(ln);
+        if (toks.size() >= 5u && toks[0] == "BLOCK") {
+          const size_t cnt = static_cast<size_t>(std::stoul(toks[2]));
+          if (cnt >= 2u && toks.size() >= 3u + cnt) {
+            std::string binInstId;
+            std::string useIdxStr;
+            for (const auto& iln : lines) {
+              auto itoks = splitTokens(iln);
+              if (itoks.size() >= 9u && itoks[0] == "INST" && itoks[4] == "0" &&
+                  itoks[5] == "BIN") {
+                binInstId = itoks[1];
+                useIdxStr = itoks[7];
+                break;
+              }
+            }
+            if (!binInstId.empty()) {
+              size_t pUse = toks.size(), pBin = toks.size();
+              for (size_t i = 0u; i < cnt; ++i) {
+                if (toks[3u + i] == useIdxStr) pUse = i;
+                if (toks[3u + i] == binInstId) pBin = i;
+              }
+              if (pUse < pBin && pBin < cnt) {
+                std::swap(toks[3u + pUse], toks[3u + pBin]);
+                ln = joinTokens(toks);
+                sub = joinLines(lines);
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    });
+  };
   const std::array<MutationCase, 12> mutations = {{
       {"opt_post_to_pre_val", TraceKind::Opt, sampleOpt.opt, mutateOptPostToPreVal},
       {"opt_demanded_post", TraceKind::Opt, sampleOpt.opt, mutateOptDemandedPost},
@@ -1245,6 +1340,21 @@ int main(int argc, char** argv) {
     const std::string reply = formatVerdict(verdict);
     check(reply.rfind("REJECT", 0) == 0,
           std::string("mutation was not rejected: ") + mc.name + " reply=" + reply);
+    ++rejectCount;
+  }
+
+  for (const auto& [name, fn] : std::vector<std::pair<const char*, std::function<bool(std::string&)>>>{
+           {"abi_mutated_binary_op", mutateAbiMutatedBinOp},
+           {"abi_swapped_bin_operands", mutateAbiSwappedBinOperands},
+           {"abi_killed_non_allowlisted", mutateAbiKilledNonAllowlisted},
+           {"abi_intra_block_use_before_def", mutateAbiUseBeforeDef},
+       }) {
+    std::string mutated = sampleOpt.abi;
+    check(fn(mutated), std::string("F14 mutation did not match target record: ") + name);
+    const auto verdict = validator.validateAbiTrace(mutated);
+    const std::string reply = formatVerdict(verdict);
+    check(reply.rfind("REJECT", 0) == 0,
+          std::string("F14 mutation was not rejected: ") + name + " reply=" + reply);
     ++rejectCount;
   }
 
@@ -1283,6 +1393,6 @@ int main(int argc, char** argv) {
   std::printf(
       "PASS: %zu/%zu shaders VALID across OPT/ABI/MSL + nonmonotonic sincos, %zu/%zu mutations "
       "REJECT\n",
-      validCount, corpus.size(), rejectCount, mutations.size());
+      validCount, corpus.size(), rejectCount, mutations.size() + 4u);
   return 0;
 }

@@ -297,6 +297,7 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
                       ConstructVec{{ux, vy, b.constF32(0.0f), b.constF32(1.0f)}, 4u});
     st.ps1BumpDelta.reset();
   }
+  st.allowPs1StageProjection = false;
 
   const bool isFusedTileInput = (abi.findFusedTileInputIndex(stage) >= 0);
   if (isFusedTileInput) {

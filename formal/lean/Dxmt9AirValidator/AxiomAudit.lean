@@ -20,7 +20,8 @@ Verifies every headline theorem across all 12 proof modules depends solely on
 Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 -/
 
--- Oracle (5)
+-- Oracle (6)
+#print axioms Dxmt9AirValidator.lawfulOracle_inhabited
 #print axioms Dxmt9AirValidator.vsDirectBankForReg_lt_11
 #print axioms Dxmt9AirValidator.psDirectBank_bitvec_roundtrip
 #print axioms Dxmt9AirValidator.vsDirectBank_bitvec_roundtrip

@@ -423,6 +423,7 @@ std::string serializeFusionTraceV1(const MultiSubpassFusionRequest& req,
     }
     writeEventLine(os, st.pass);
   }
+  os << "END_FUSION " << static_cast<unsigned>(sc) << '\n';
   return os.str();
 }
 
@@ -531,6 +532,7 @@ std::string serializePsCoordTraceV1(const dxmt9::d3d9bc::ShaderIR& module,
     writeAffineConst5(os, p.projW);
     os << '\n';
   }
+  os << "END_PS_COORD " << module.instructions.size() << " 16\n";
   return os.str();
 }
 

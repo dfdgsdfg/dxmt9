@@ -158,9 +158,9 @@ laws, and debug early-return modes (`forceFullscreenVertex`,
 | Module | Key Theorems |
 |---|---|
 | `OptOracle.lean` | `LawfulMslOracle`, `LawfulOptOracle`, `normOptSymS` & `constFold*Bits` per-rule soundness (10 theorems) |
-| `OptValidator.lean` | `validateIrOpt_sound`, `validateIrOpt_obs_unique` (3 theorems) |
+| `OptValidator.lean` | `validateIrOpt_checks_hold`, `validateIrOpt_postIr_deterministic` (3 theorems) |
 | `AbiContract.lean` | `abiContract_halfSample_disjoint_sound`, `abiContract_resource_coverage_sound` (2 theorems) |
-| `AbiValidator.lean` | `validateAbiTransform_sound`, `validateRuntimeAbi_sound` (2 theorems) |
+| `AbiValidator.lean` | `validateAbiTransform_checks_hold`, `validateRuntimeAbi_checks_hold` (2 theorems) |
 | `MslAbi.lean` | `vsBufferSlots_pairwise_disjoint`, `psBufferSlots_pairwise_disjoint`, `mslVsDirectBank_roundtrip`, `mslPsDirectBank_roundtrip`, `validateMslBindings_sound` (7 theorems) |
 | `MslLang.lean` | `evalMslProgram_fuel_mono`, `evalMslProgram_deterministic` (5 theorems) |
 | `MslValidator.lean` | `isAlreadyRounded_lane_fixed`, `checkMslExpr_sound_{rcpFast,powHalf,powNoZeroGuard,floatToIntRaw}`, `applyPhiCopies_get_preserved`, `checkMslExpr_vals_agree`, `validateIrToMsl_bindings_sound`, `validateIrToMsl_sound`, `validateIrToMsl_obs_unique` (11 theorems) |

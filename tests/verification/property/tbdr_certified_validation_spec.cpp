@@ -1225,9 +1225,61 @@ int main(int argc, char** argv) {
     auto lowBadCnt = lowCoalescedGood;
     replaceFirstOrFail(lowBadCnt, "LOWERING_END ", "LOWERING_END 999 ", "mut_f4_lowering_bad_count");
     verifyReject(client, lowBadCnt, 7, "mut_f4_lowering_bad_count");
+
+    // F4: FUSION_TRACE_V1 framing (missing END_FUSION, dup P, unclosed stage S without E, trailing line).
+    auto fusNoEnd = fusionGoodSample;
+    const auto fusEndPos = fusNoEnd.find("END_FUSION ");
+    check(fusEndPos != std::string::npos, "fusionGoodSample must emit END_FUSION");
+    fusNoEnd.erase(fusEndPos);
+    verifyReject(client, fusNoEnd, 2, "mut_f4_fusion_missing_end");
+    auto fusBadCnt = fusionGoodSample;
+    replaceFirstOrFail(fusBadCnt, "END_FUSION ", "END_FUSION 99 ", "mut_f4_fusion_bad_count");
+    verifyReject(client, fusBadCnt, 2, "mut_f4_fusion_bad_count");
+    auto fusDupP = fusionGoodSample;
+    const auto pPos = fusDupP.find("P ");
+    check(pPos != std::string::npos, "fusionGoodSample must emit P line");
+    const auto pEnd = fusDupP.find('\n', pPos);
+    fusDupP.insert(pEnd + 1u, fusDupP.substr(pPos, pEnd - pPos + 1u));
+    verifyReject(client, fusDupP, 2, "mut_f4_fusion_dup_p");
+    verifyReject(client, fusionGoodSample + "EXTRA 1\n", 2, "mut_f4_fusion_trailing");
+
+    // F4: PS_COORD_TRACE_V1 framing (missing END_PS_COORD, missing C line, dup H, trailing line).
+    auto psNoEnd = psGoodSample;
+    const auto psEndPos = psNoEnd.find("END_PS_COORD ");
+    check(psEndPos != std::string::npos, "psGoodSample must emit END_PS_COORD");
+    psNoEnd.erase(psEndPos);
+    verifyReject(client, psNoEnd, 3, "mut_f4_ps_coord_missing_end");
+    auto psDropC = psGoodSample;
+    const auto cPos = psDropC.find("C 15 ");
+    check(cPos != std::string::npos, "psGoodSample must emit C 15");
+    psDropC.erase(cPos, psDropC.find('\n', cPos) - cPos + 1u);
+    verifyReject(client, psDropC, 3, "mut_f4_ps_coord_missing_c15");
+    auto psDupH = psGoodSample;
+    const auto hPos = psDupH.find("H ");
+    check(hPos != std::string::npos, "psGoodSample must emit H line");
+    const auto hEnd = psDupH.find('\n', hPos);
+    psDupH.insert(hEnd + 1u, psDupH.substr(hPos, hEnd - hPos + 1u));
+    verifyReject(client, psDupH, 3, "mut_f4_ps_coord_dup_h");
+    verifyReject(client, psGoodSample + "EXTRA 1\n", 3, "mut_f4_ps_coord_trailing");
+
+    // F12 / R2: clear-only MSAA target followed by MSAA resolve Present must keep pending clear live.
+    const std::string r2Good =
+        "DAG_TRACE_V1\n"
+        "T 10 10 0\n"
+        "E 5 10 0 0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 1 0\n"
+        "E 3 0 0 0 0 0 0 0 0 0 0 10 10 0 0 0 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0\n"
+        "DAG_END 1 2\n";
+    verifyValid(client, r2Good, 0, "pos_r2_msaa_clear_only_resolve_keep");
+    const std::string r2Drop =
+        "DAG_TRACE_V1\n"
+        "T 10 10 0\n"
+        "E 5 10 0 0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0\n"
+        "E 3 0 0 0 0 0 0 0 0 0 0 10 10 0 0 0 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0\n"
+        "DAG_END 1 2\n";
+    verifyReject(client, r2Drop, 0, "mut_r2_msaa_clear_only_resolve_drop");
   }
 
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 39 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 48 mutation rejects)");
   return 0;
 }

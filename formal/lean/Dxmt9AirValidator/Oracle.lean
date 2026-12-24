@@ -401,6 +401,51 @@ structure LawfulOracle (O : ExtOracle) : Prop where
   isLeOne_lrp : ∀ fm t b c, O.isNonNeg t = true → O.isLeOne t = true →
     O.isLeOne b = true → O.isLeOne c = true → O.isLeOne (O.lrpD3d9 fm t b c) = true
 
+/-- Concrete zero-returning witness proving `LawfulOracle` is satisfiable (F13). -/
+def lawfulOracleWitness : ExtOracle where
+  fbin _ _ _ _ := 0
+  fneg _ := 0
+  fma _ _ _ := 0
+  fmin _ _ := 0
+  fmax _ _ := 0
+  fabs _ := 0
+  fsqrt _ := 0
+  frsq _ := 0
+  fexp2 _ := 0
+  flog2 _ := 0
+  fexp _ := 0
+  ffrc _ := 0
+  fsin _ := 0
+  fcos _ := 0
+  ffloor _ := 0
+  fround _ := 0
+  fsat _ := 0
+  fddx _ := 0
+  fddy _ := 0
+  fdot2 _ _ _ _ := 0
+  fdot3 _ _ _ _ _ _ := 0
+  fdot4 _ _ _ _ _ _ _ _ := 0
+  fcmp p _ b := match p with | .ogt => b == 0 | _ => false
+  fpTrunc _ := 0
+  fpExt _ := 0
+  fpToSi _ := 0
+  siToFp _ := 0
+  uiToFp _ := 0
+  isGe1e6 _ := true
+  isNonNeg _ := true
+  isLeOne _ := true
+  sampleTex _ := []
+  texWidth _ _ := 0
+  texHeight _ _ := 0
+
+theorem lawfulOracle_inhabited : ∃ O : ExtOracle, LawfulOracle O := by
+  refine ⟨lawfulOracleWitness, ?_⟩
+  constructor <;> intros <;>
+    first
+    | rfl
+    | simp [lawfulOracleWitness, ExtOracle.powD3d9, ExtOracle.lrpD3d9,
+            ExtOracle.rcpStrict, ExtOracle.rsqStrict, ExtOracle.log2Strict]
+
 /-- Exact signed 32-bit comparison helpers over `UInt32` (two's complement). -/
 def i32ToInt (w : UInt32) : Int :=
   if w.toNat < 2147483648 then Int.ofNat w.toNat

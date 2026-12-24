@@ -63,8 +63,11 @@ def evalD3dbcStep (_O : ExtOracle) (_strictFloat : Bool) (_prog : DecodedD3dbc)
   if st.discarded then none
   else some (pc + 1, st)
 
-/-- Fuel-bounded D3D9 register-machine interpreter skeleton parameterized by
-    an arbitrary `ExtOracle` and `strictFloat` mode. -/
+/-- Fuel-bounded `pc + 1` step-advancement skeleton parameterized by an
+    arbitrary `ExtOracle` and `strictFloat` mode (F16). Per-opcode register
+    transitions are NOT yet implemented here; kernel-proved helper semantics
+    cover `d3dStrictMulLane`, `applyWriteMask4`, `applyPredSelect4`, and
+    `evalD3dSrcModLane`, while full opcode big-step simulation is future work. -/
 def evalD3dbc (O : ExtOracle) (strictFloat : Bool) (prog : DecodedD3dbc)
     (st : D3dbcState) (pc : Nat) : Nat → EvalResult
   | 0 => .outOfFuel

@@ -1266,11 +1266,6 @@ def emitPipelinePolicyTablesHeader : String :=
         using (Dxmt9Semantics.ResourceCreate.coreBufferIsManagedVersioned => "coreBufferIsManagedVersioned",
                Dxmt9Semantics.ResourceCreate.coreBufferIsDynamicRename => "coreBufferIsDynamicRename")
     , ""
-    , "// Track 3a: Lock-scope prepared-draw-batch destination availability."
-    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.preparedDrawBatchDestinationAvailable
-        as "preparedDrawBatchDestinationAvailable"
-        (stopped : "bool", arenaActive : "bool", directActive : "bool") -> "bool"
-    , ""
     , "// Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct."
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.classifyBufferHeapOrd
         as "classifyBufferHeapFamily"

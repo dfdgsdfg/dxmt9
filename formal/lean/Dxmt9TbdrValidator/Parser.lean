@@ -172,11 +172,23 @@ def parseFusionTraceV1 (lines : List String) : Except String FusionTrace := do
     let mut tl : Array (List Nat) := Array.replicate 4 (List.replicate 4 255)
     let mut stages : Array FusionStageTrace := #[]
     let mut sawPlan := false
+    let mut sawPR := false
+    let mut sawPO := false
+    let mut sawPL := false
+    let mut sawTC := false
+    let mut seenLp : Array Bool := Array.replicate 4 false
+    let mut seenTl : Array Bool := Array.replicate 4 false
+    let mut stageClosed := true
+    let mut seenSm : Array Bool := Array.replicate 4 false
+    let mut sawEnd := false
     for ln in rest do
       let toks := splitToks ln
+      if sawEnd && !toks.isEmpty then
+        throw s!"unexpected trailing line after END_FUSION: {ln}"
       match toks with
       | [] => pure ()
       | ["P", elS, warS, scS, pcS, consS, elidS] =>
+        if sawPlan then throw "duplicate P line in FUSION_TRACE_V1"
         plan := {
           plan with
           eligible := ← parseBoolE elS "P.el"
@@ -186,21 +198,40 @@ def parseFusionTraceV1 (lines : List String) : Except String FusionTrace := do
           consumedViaTilePhysicalMask := ← parseNatE consS "P.cons"
           elidedStorePhysicalMask := ← parseNatE elidS "P.elid" }
         sawPlan := true
-      | "PR" :: xs => plan := { plan with physicalRtHandles := ← parseNatList xs "PR" }
-      | "PO" :: xs => plan := { plan with physicalOwningIds := ← parseNatList xs "PO" }
-      | "PL" :: xs => plan := { plan with physicalLiveAfterChain := ← parseBoolList xs "PL" }
-      | "TC" :: xs => plan := { plan with tileReadCount := ← parseNatList xs "TC" }
+      | "PR" :: xs =>
+        if sawPR then throw "duplicate PR line in FUSION_TRACE_V1"
+        sawPR := true
+        plan := { plan with physicalRtHandles := ← parseNatList xs "PR" }
+      | "PO" :: xs =>
+        if sawPO then throw "duplicate PO line in FUSION_TRACE_V1"
+        sawPO := true
+        plan := { plan with physicalOwningIds := ← parseNatList xs "PO" }
+      | "PL" :: xs =>
+        if sawPL then throw "duplicate PL line in FUSION_TRACE_V1"
+        sawPL := true
+        plan := { plan with physicalLiveAfterChain := ← parseBoolList xs "PL" }
+      | "TC" :: xs =>
+        if sawTC then throw "duplicate TC line in FUSION_TRACE_V1"
+        sawTC := true
+        plan := { plan with tileReadCount := ← parseNatList xs "TC" }
       | "LP" :: spS :: xs =>
         let sp ← parseNatE spS "LP.sp"
         if sp >= 4 || xs.length != 8 then throw "bad LP line"
+        if seenLp[sp]! then throw s!"duplicate LP line for subpass {sp}"
+        seenLp := seenLp.set! sp true
         lp := lp.set! sp (← parseNatList xs "LP")
       | "TL" :: spS :: xs =>
         let sp ← parseNatE spS "TL.sp"
         if sp >= 4 || xs.length != 4 then throw "bad TL line"
+        if seenTl[sp]! then throw s!"duplicate TL line for subpass {sp}"
+        seenTl := seenTl.set! sp true
         tl := tl.set! sp (← parseNatList xs "TL")
       | "S" :: caS :: r1S :: uvS :: ntS :: trToks =>
+        if !stageClosed then throw "S before E in FUSION_TRACE_V1"
         let nt ← parseNatE ntS "S.nt"
         if trToks.length != nt then throw "S tileRead count mismatch"
+        stageClosed := false
+        seenSm := Array.replicate 4 false
         stages := stages.push {
           rts := List.replicate 4 {}
           clearAspects := ← parseNatE caS "S.ca"
@@ -208,9 +239,11 @@ def parseFusionTraceV1 (lines : List String) : Except String FusionTrace := do
           usesVertexSampleOnFused := ← parseBoolE uvS "S.uv"
           tileReadOwningIds := ← parseNatList trToks "S.tr" }
       | ["SM", idxS, hS, oS, wS, htS, scS, lvS] =>
-        if stages.isEmpty then throw "SM before S"
+        if stages.isEmpty || stageClosed then throw "SM outside open stage"
         let sIdx ← parseNatE idxS "SM.idx"
         if sIdx >= 4 then throw "SM.idx out of range"
+        if seenSm[sIdx]! then throw s!"duplicate SM line for slot {sIdx}"
+        seenSm := seenSm.set! sIdx true
         let last := stages.size - 1
         let st := stages[last]!
         let m : SubpassSurfaceMetaTrace := {
@@ -222,11 +255,20 @@ def parseFusionTraceV1 (lines : List String) : Except String FusionTrace := do
           liveAfterConsumer := ← parseBoolE lvS "SM.lv" }
         stages := stages.set! last { st with rts := setListAt st.rts sIdx m }
       | "E" :: evToks =>
-        if stages.isEmpty then throw "E before S in FUSION_TRACE_V1"
+        if stages.isEmpty || stageClosed then throw "unexpected E in FUSION_TRACE_V1"
         let last := stages.size - 1
         stages := stages.set! last { stages[last]! with pass := ← parseEventToks evToks }
+        stageClosed := true
+      | ["END_FUSION", scS] =>
+        if sawEnd then throw "duplicate END_FUSION line"
+        if !stageClosed then throw "unclosed stage before END_FUSION"
+        let sc ← parseNatE scS "END_FUSION.sc"
+        if sc != stages.size then throw s!"END_FUSION stage count mismatch: {sc} vs {stages.size}"
+        sawEnd := true
       | _ => throw s!"unexpected FUSION line: {ln}"
     if !sawPlan then throw "missing P line in FUSION_TRACE_V1"
+    if !sawEnd then throw "missing END_FUSION line in FUSION_TRACE_V1"
+    if !stageClosed then throw "unclosed stage in FUSION_TRACE_V1"
     plan := { plan with logicalToPhysical := lp.toList, tileReadLogicalSlot := tl.toList }
     pure { stages := stages.toList, plan := plan }
   | [] => throw "empty FUSION trace"
@@ -285,11 +327,16 @@ def parsePsCoordTraceV1 (lines : List String) : Except String PsCoordTrace := do
     let mut insts : Array PsInstTrace := #[]
     let mut claimed : Array PsSamplerProofTrace := Array.replicate 16 {}
     let mut sawHeader := false
+    let mut seenC : Array Bool := Array.replicate 16 false
+    let mut sawEnd := false
     for ln in rest do
       let toks := splitToks ln
+      if sawEnd && !toks.isEmpty then
+        throw s!"unexpected trailing line after END_PS_COORD: {ln}"
       match toks with
       | [] => pure ()
       | ["H", psS, majS] =>
+        if sawHeader then throw "duplicate H line in PS_COORD_TRACE_V1"
         isPs := ← parseBoolE psS "H.isPs"
         major := ← parseNatE majS "H.major"
         sawHeader := true
@@ -334,6 +381,8 @@ def parsePsCoordTraceV1 (lines : List String) : Except String PsCoordTrace := do
       | "C" :: sS :: pkS :: tcS :: reqS :: cToks =>
         let sIdx ← parseNatE sS "C.s"
         if sIdx >= 16 then throw "C.s out of range"
+        if seenC[sIdx]! then throw s!"duplicate C line for sampler {sIdx}"
+        seenC := seenC.set! sIdx true
         let (su, r1) ← parseAffineConst5 cToks "C.su"
         let (bu, r2) ← parseAffineConst5 r1 "C.bu"
         let (sv, r3) ← parseAffineConst5 r2 "C.sv"
@@ -346,8 +395,19 @@ def parsePsCoordTraceV1 (lines : List String) : Except String PsCoordTrace := do
           requiresProjWOne := ← parseBoolE reqS "C.req"
           scaleU := su, biasU := bu, scaleV := sv, biasV := bv, projW := pw
         }
+      | ["END_PS_COORD", instCntS, cCntS] =>
+        if sawEnd then throw "duplicate END_PS_COORD line"
+        let instCnt ← parseNatE instCntS "END_PS_COORD.insts"
+        let cCnt ← parseNatE cCntS "END_PS_COORD.proofs"
+        if instCnt != insts.size then
+          throw s!"END_PS_COORD inst count mismatch: {instCnt} vs {insts.size}"
+        if cCnt != 16 then
+          throw s!"END_PS_COORD proof count must be 16, got {cCnt}"
+        sawEnd := true
       | _ => throw s!"unexpected PS_COORD line: {ln}"
     if !sawHeader then throw "missing H line in PS_COORD_TRACE_V1"
+    if !sawEnd then throw "missing END_PS_COORD line in PS_COORD_TRACE_V1"
+    if !seenC.all (· == true) then throw "missing C proof entry in PS_COORD_TRACE_V1"
     pure { isPixelShader := isPs, major := major, insts := insts.toList, claimed := claimed.toList }
   | [] => throw "empty PS_COORD trace"
 

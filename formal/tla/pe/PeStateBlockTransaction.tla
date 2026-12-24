@@ -21,19 +21,19 @@ Failures == {"None", "EndBackend", "EndWrapper", "CaptureBackend",
              "ApplyBackend"}
 VARIABLES phase, candidateOpen, stagedRefCount, captureVersion, failure,
           resetStarted, recordingEpoch, heldCapabilityEpoch,
-          capabilityIssued, staleCapabilityWrite, capabilityWriteAttempted
+          capabilityIssued, lastAcceptedCapEpoch, lastAcceptedRecEpoch, capabilityWriteAttempted
 vars == <<phase, candidateOpen, stagedRefCount, captureVersion, failure,
           resetStarted, recordingEpoch, heldCapabilityEpoch,
-          capabilityIssued, staleCapabilityWrite, capabilityWriteAttempted>>
+          capabilityIssued, lastAcceptedCapEpoch, lastAcceptedRecEpoch, capabilityWriteAttempted>>
 epochVars == <<recordingEpoch, heldCapabilityEpoch, capabilityIssued,
-               staleCapabilityWrite, capabilityWriteAttempted>>
+               lastAcceptedCapEpoch, lastAcceptedRecEpoch, capabilityWriteAttempted>>
 
 Init ==
   /\ phase = "Idle" /\ candidateOpen = FALSE /\ stagedRefCount = 0
   /\ captureVersion = 0 /\ failure = "None" /\ resetStarted = FALSE
   /\ recordingEpoch = 0 /\ heldCapabilityEpoch = 0
-  /\ capabilityIssued = FALSE /\ staleCapabilityWrite = FALSE
-  /\ capabilityWriteAttempted = FALSE
+  /\ capabilityIssued = FALSE /\ lastAcceptedCapEpoch = 0
+  /\ lastAcceptedRecEpoch = 0 /\ capabilityWriteAttempted = FALSE
 
 PoisonRequested ==
   /\ phase # "Terminal"
@@ -44,7 +44,7 @@ PoisonRequested ==
   /\ stagedRefCount' = IF Mutation = "PoisonLeak" THEN stagedRefCount ELSE 0
   /\ UNCHANGED <<captureVersion, failure, resetStarted, recordingEpoch,
                  heldCapabilityEpoch, capabilityIssued,
-                 staleCapabilityWrite, capabilityWriteAttempted>>
+                 lastAcceptedCapEpoch, lastAcceptedRecEpoch, capabilityWriteAttempted>>
 
 BeginFailed ==
   /\ phase = "Idle"
@@ -58,9 +58,10 @@ BeginAccepted ==
                        "BeginRecording", "Discard", "Preserve", "Preserve")
   /\ phase' = "Recording" /\ candidateOpen' = TRUE /\ failure' = "None"
   /\ recordingEpoch' = recordingEpoch + 1
+  /\ capabilityWriteAttempted' = FALSE
   /\ UNCHANGED <<stagedRefCount, captureVersion, resetStarted,
                  heldCapabilityEpoch, capabilityIssued,
-                 staleCapabilityWrite, capabilityWriteAttempted>>
+                 lastAcceptedCapEpoch, lastAcceptedRecEpoch>>
 
 \* The owner fails closed when the monotonic epoch is exhausted instead of
 \* wrapping and issuing a capability that could alias an old Begin.
@@ -72,7 +73,7 @@ BeginEpochExhausted ==
   /\ stagedRefCount' = 0 /\ failure' = "None"
   /\ UNCHANGED <<captureVersion, resetStarted, recordingEpoch,
                  heldCapabilityEpoch, capabilityIssued,
-                 staleCapabilityWrite, capabilityWriteAttempted>>
+                 lastAcceptedCapEpoch, lastAcceptedRecEpoch, capabilityWriteAttempted>>
 
 IssueRecordingCapability ==
   /\ phase = "Recording" /\ ~capabilityIssued
@@ -80,13 +81,13 @@ IssueRecordingCapability ==
   /\ capabilityIssued' = TRUE
   /\ UNCHANGED <<phase, candidateOpen, stagedRefCount, captureVersion,
                  failure, resetStarted, recordingEpoch,
-                 staleCapabilityWrite, capabilityWriteAttempted>>
+                 lastAcceptedCapEpoch, lastAcceptedRecEpoch, capabilityWriteAttempted>>
 
-AttemptStaleCapabilityWrite ==
-  /\ phase = "Recording" /\ capabilityIssued
-  /\ heldCapabilityEpoch # recordingEpoch
-  /\ ~capabilityWriteAttempted
-  /\ staleCapabilityWrite' = (Mutation = "StaleCapability")
+AttemptCapabilityWrite ==
+  /\ phase = "Recording" /\ capabilityIssued /\ ~capabilityWriteAttempted
+  /\ LET accept == (heldCapabilityEpoch = recordingEpoch) \/ (Mutation = "StaleCapability") IN
+     /\ lastAcceptedCapEpoch' = IF accept THEN heldCapabilityEpoch ELSE lastAcceptedCapEpoch
+     /\ lastAcceptedRecEpoch' = IF accept THEN recordingEpoch ELSE lastAcceptedRecEpoch
   /\ capabilityWriteAttempted' = TRUE
   /\ UNCHANGED <<phase, candidateOpen, stagedRefCount, captureVersion,
                  failure, resetStarted, recordingEpoch,
@@ -217,7 +218,7 @@ Teardown ==
   /\ UNCHANGED epochVars
 
 Next == PoisonRequested \/ BeginFailed \/ BeginAccepted \/ BeginEpochExhausted \/
-        IssueRecordingCapability \/ AttemptStaleCapabilityWrite \/
+        IssueRecordingCapability \/ AttemptCapabilityWrite \/
         EndPreEffectFailed \/
         EndBackendAccepted \/ EndBackendFailed \/ EndWrapperFailed \/
         EndPublished \/ CapturePreEffectFailed \/ CaptureBackendFailed \/
@@ -229,7 +230,8 @@ TypeOK == phase \in Phases /\ stagedRefCount \in Nat /\
           captureVersion \in Nat /\ failure \in Failures /\
           recordingEpoch \in 0..MaxRecordingEpoch /\
           heldCapabilityEpoch \in 0..MaxRecordingEpoch /\
-          capabilityIssued \in BOOLEAN /\ staleCapabilityWrite \in BOOLEAN /\
+          capabilityIssued \in BOOLEAN /\ lastAcceptedCapEpoch \in 0..MaxRecordingEpoch /\
+          lastAcceptedRecEpoch \in 0..MaxRecordingEpoch /\
           capabilityWriteAttempted \in BOOLEAN
 CandidateMatchesSerialPhase ==
   candidateOpen = (phase \in {"Recording", "EndPublication"})
@@ -244,7 +246,7 @@ NoRefsOutsidePrepared == phase # "ApplyPrepared" => stagedRefCount = 0
 PoisonOwnsNoCandidateOrRefs ==
   phase = "Poisoned" => ~candidateOpen /\ stagedRefCount = 0
 CaptureVersionOnlyPublishes == captureVersion \in 0..1
-NoStaleCapabilityWrite == ~staleCapabilityWrite
+NoStaleCapabilityWrite == lastAcceptedCapEpoch = lastAcceptedRecEpoch
 PoisonEventuallyResolves ==
   [](phase = "Poisoned" ~> (phase = "Idle" \/ phase = "Terminal"))
 

@@ -186,10 +186,11 @@ def checkMslExpr (mm : MathMode) (ir : IrModule) (vlk : Nat → Nat → Nat)
       [e0, e1, e2, e3].getD k 0 == [e0', e1', e2', e3'].getD k 0
   | .writeMaskMerge b v m, .writeMaskMerge b' v' m' =>
     b == b' && v == v' && m == m'
-  | .sampleTex sid kind coord bias ddx ddy proj flip,
+  | .sampleTex sid kind coord bias ddx ddy proj flip ap bd,
     .sampleTex sid' kind' coord' bias' ddx' ddy' proj' flip' =>
     sid == sid' && kind == kind' && coord == coord' &&
-    bias == bias' && ddx == ddx' && ddy == ddy' && proj == proj' && flip == flip'
+    bias == bias' && ddx == ddx' && ddy == ddy' && proj == proj' && flip == flip' &&
+    !ap && bd.isNone
   | .loadRuntimeUniform s f i, .loadRuntimeUniform s' f' i' =>
     s == s' && f == f' && i == i'
   | .loadFunctionConstant fc, .loadFunctionConstant fc' => fc == fc'
@@ -1019,11 +1020,11 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     apply List.map_congr_left
     intro e he
     rw [hTy e, hVal e (hR e he)]; rfl
-  | sampleTex sid kind coord bias ddx ddy proj flip =>
+  | sampleTex sid kind coord bias ddx ddy proj flip _ _ =>
     cases expr <;> simp only [checkMslExpr, hp] at hCheck <;> try cases hCheck
     rename_i sid' kind' coord' bias' ddx' ddy' proj' flip'
     simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-    rcases hCheck with ⟨⟨⟨⟨⟨⟨⟨hsid, hkind⟩, hcoord⟩, hbias⟩, hddx⟩, hddy⟩, hproj⟩, hflip⟩
+    rcases hCheck with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hsid, hkind⟩, hcoord⟩, hbias⟩, hddx⟩, hddy⟩, hproj⟩, hflip⟩, _⟩, _⟩
     have hke := sampleKind_eq_of_beq hkind
     subst hsid; subst hke; subst hcoord; subst hbias; subst hddx; subst hddy; subst hproj; subst hflip
     have hr := List.all_eq_true.mp hReads

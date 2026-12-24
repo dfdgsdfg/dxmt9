@@ -62,7 +62,9 @@ Author or update bounded TLA+ / TLC models when a change touches:
 ```sh
 # Primary runner (requires TLA2TOOLS_JAR or installed tlc/Java):
 scripts/run_python.sh formal/prove.py --tla
-meson test -C build dxmt9-verify-tla
+meson test -C build --suite tla
+# single domain: meson test -C build dxmt9-verify-tla-<domain>
+# inventory/tables only: meson test -C build dxmt9-verify-tla-inventory
 ```
 
 Every on-disk `.cfg` must be declared once in the runner manifest (missing

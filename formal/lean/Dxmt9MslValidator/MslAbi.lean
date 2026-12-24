@@ -260,7 +260,7 @@ def checkInstBindingCoverage (ir : IrModule) (decl : MslAbiDecl) (inst : IrInst)
           if info.kindTag == 2 then decl.hasVFace
           else if info.kindTag == 3 then decl.hasPointCoord
           else true
-    | .sampleTex sid kind _ _ _ _ _ _ =>
+    | .sampleTex sid kind _ _ _ _ _ _ _ _ =>
       match ir.samplers[sid]? with
       | none => false
       | some sd =>

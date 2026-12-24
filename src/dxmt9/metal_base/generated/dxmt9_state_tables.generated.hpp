@@ -402,7 +402,7 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
   if ((argb) == (4294967295u)) {
     return metal_base::SamplerBorderColor::OpaqueWhite;
   } else {
-    if (((((static_cast<std::uint32_t>(argb) >> 24u)) & (255u))) == (0u)) {
+    if (((((static_cast<std::uint64_t>(argb) >> 24u)) & (255u))) == (0u)) {
       return metal_base::SamplerBorderColor::TransparentBlack;
     } else {
       return metal_base::SamplerBorderColor::OpaqueBlack;
@@ -493,7 +493,7 @@ struct UpdateTextureMipPlan {
   if ((level) >= (32u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    const auto v_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(base), static_cast<std::uint64_t>(level)));
+    const auto v_0 = (([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(base), static_cast<std::uint64_t>(level)));
     if ((v_0) > (0u)) {
       return static_cast<std::uint32_t>(v_0);
     } else {
@@ -759,7 +759,7 @@ struct CanonicalBlendKey {
   if ((csc_0) <= (1u)) {
     return false;
   } else {
-    const auto allBits_1 = ((((csc_0) >= (32u))) ? (4294967295u) : ((static_cast<std::uint64_t>((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a << sh_b); })(static_cast<std::uint32_t>(1u), static_cast<std::uint64_t>(csc_0)))) > static_cast<std::uint64_t>(1u) ? (static_cast<std::uint64_t>((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a << sh_b); })(static_cast<std::uint32_t>(1u), static_cast<std::uint64_t>(csc_0)))) - static_cast<std::uint64_t>(1u)) : 0ull)));
+    const auto allBits_1 = ((((csc_0) >= (32u))) ? (4294967295u) : ((static_cast<std::uint64_t>((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>(1u), static_cast<std::uint64_t>(csc_0)))) > static_cast<std::uint64_t>(1u) ? (static_cast<std::uint64_t>((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>(1u), static_cast<std::uint64_t>(csc_0)))) - static_cast<std::uint64_t>(1u)) : 0ull)));
     return ((((rawMask) & (allBits_1))) != (allBits_1));
   }
 }

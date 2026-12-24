@@ -61,7 +61,7 @@ class TriOracleCase:
     invariant_checked: str
     safe_queries: tuple[tuple[str, str], ...]
     mutant_queries: tuple[tuple[str, str], ...]
-    query_binding_kind: str = "transition_replay"
+    query_binding_kind: str
 
 
 CORE_CASES: tuple[TriOracleCase, ...] = (
@@ -74,6 +74,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
         invariant_checked="slot reuse before GPU retirement (2-slot ring publishes 3rd chunk at comp=0) + full publish/flush/adopt/ack/finish cycle vs full-ring and fail-stop rejection",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("cmd_init 2", "ok 0 0 0 0 0 0"),
             ("cmd_pub", "ok 1 0 0 0 0 0"),
@@ -104,6 +105,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
         invariant_checked="deferred copy completion advances consumer cursor vs pending copy blocking overwrite",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("upl_alloc 0 0 65536 4096 0", "1 0 0 4096 0"),
             ("trk_def 4096 1 0 0 4096", "4096 1 4096 4096"),
@@ -122,6 +124,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
         invariant_checked="allocation allowed with free space vs rejected when exhausted before GPU completion",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("uma_alloc 0 65536 256 0", "1 0 0 256"),
         ),
@@ -138,6 +141,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="ring",
         cpp_diff_spec="tests/verification/property/dxmt9-ring-lean-differential-spec",
         invariant_checked="ren_select reuses completed slot 1 vs refuses reuse when all slots remain in-flight",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("ren_select 0 10 2 15 0 8 0", "1 1"),
         ),
@@ -154,6 +158,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="state",
         cpp_diff_spec="tests/verification/property/dxmt9-state-lean-differential-spec",
         invariant_checked="same-pass PSO dedup returns 0 vs pass reopen forces re-emit returning 1",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("sh_reset", "ok"),
             ("sh_pso 42", "1"),
@@ -175,6 +180,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="state",
         cpp_diff_spec="tests/verification/property/dxmt9-state-lean-differential-spec",
         invariant_checked="const shadow dedup returns 0 vs invalidated shadow must re-emit returning 1",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("sh_reset", "ok"),
             ("sh_const 0 100 0", "1"),
@@ -196,6 +202,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="state",
         cpp_diff_spec="tests/verification/property/dxmt9-state-lean-differential-spec",
         invariant_checked="published PSO key hits memo vs unpublished key returns none",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("memo_clear", "ok"),
             ("memo_insert 1 77 9001 0", "ok"),
@@ -216,6 +223,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="non-clobbering draw preserves color write count=1 vs back-to-back clear reduces to count=0",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("pass_reduce 1 777 C 0 5 R 0 0 0 1 99 C 0 9", "2 1 1 9 20 30 40"),
         ),
@@ -232,6 +240,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="intervening barrier prevents collapsing clear+draw into 2 ops (keeps 4 ops)",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("pass_reduce 1 777 C 0 5 B 0 0 R 0 0 0 1 99 C 0 9", "4 1 1 9 20 30 40"),
         ),
@@ -248,6 +257,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="reclaim allowed once completedSeq>=lastUseSeq vs blocked while in-flight",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("life_reclaim 1 5 5", "1"),
             ("wl_reset", "0"),
@@ -267,6 +277,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="completed receipt returns ready (1) vs in-flight (0) and terminated (3)",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("qry_receipt 5 5 5 0", "1"),
         ),
@@ -284,6 +295,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="matching epoch emits hint and arms cut vs stale epoch suppresses both",
+        query_binding_kind="transition_replay",
         safe_queries=(
             ("qry_stall_reset 2", "ok"),
             ("qry_stall_pending 1 1", "ok"),
@@ -327,6 +339,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="satisfied waitedEpoch=5 elides wait vs stale waitedEpoch=4 requires wait and device visibility",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 5 1", "0 0 0 0 0"),
         ),
@@ -343,6 +356,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="satisfied deferred epoch=3 elides wait vs stale epoch=2 forces wait and visibility",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 3 3 1", "0 0 0 0 0"),
         ),
@@ -359,6 +373,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="RAW/WAW barrier clears written+read sets vs WAR barrier preserves written set",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("COMPUTE_COALESCE 0 1 0", "1 2 1 1"),
         ),
@@ -375,6 +390,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="promoted Private allows residency/sRGB view vs memoryless blocks both",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 0 7 5", "1 1 1 7 7"),
         ),
@@ -391,6 +407,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="quiescent WSI frame slot allows release/recycle vs active presenting slot blocks release",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("WSI_LIFE 1 0 0 0 1 0 1 1 2 3 1 1 0 0", "0 0 1 1 1 0 0 0"),
         ),
@@ -425,6 +442,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="empty heap with completedSeq>=lastUsedSeq reclaims vs in-flight heap rejects reclaim",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("TEX_HEAP_PRES 1 4 0 -1 0 1 0 4096 0 0 0 5 5", "5 0 1 0 2 1"),
         ),
@@ -473,6 +491,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="captured tracked RS (COLORWRITEENABLE=168) restores saved value vs untracked RS (LIGHTING=137) preserving mutated value + default-state parity",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("SB_CAPTURE_APPLY 2 168 15 3", "15 1"),
             ("SB_DEF_RS 7 1 1115684864", "1"),
@@ -493,6 +512,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="matching acquire/release transfers parent ref cleanly vs zero-ref release blocks double-decrement",
+        query_binding_kind="policy_predicate",
         safe_queries=(("COM_DUAL 1 0 1 0 1 0 1", "0 0 0 1 1 1 1 1 0 1"),),
         mutant_queries=(("COM_DUAL 0 0 1 0 1 0 1", "0 0 0 0 0 0 1 1 0 1"),),
     ),
@@ -505,6 +525,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="quiescent artifact allows eviction/reuse (1) vs liveOwner=1 blocks reuse (0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("TRACE_HR 100 105 10 0 0 0", "1 1 0 0 1"),),
         mutant_queries=(("TRACE_HR 100 105 10 0 1 0", "1 0 0 0 1"),),
     ),
@@ -517,6 +538,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="causal publication bracket accepted (1) vs tsA > tsB + unc rejected (0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("TRACE_HR 100 105 10 0 0 0", "1 1 0 0 1"),),
         mutant_queries=(("TRACE_HR 120 105 10 0 0 0", "0 1 0 0 1"),),
     ),
@@ -529,6 +551,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="zero refCount allows retirement (1) vs non-zero refCount=2 blocks early retirement (0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("TRACE_HR 100 105 10 0 0 0", "1 1 0 0 1"),),
         mutant_queries=(("TRACE_HR 100 105 10 2 0 0", "1 0 0 0 1"),),
     ),
@@ -554,6 +577,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="first quiescent release succeeds vs already-released surface rejects double release",
+        query_binding_kind="policy_predicate",
         safe_queries=(("WSI_LIFE 0 1 1 1 1 0 1 100 200 300 1 1 0 1", "1 1 1 1 1 1 0 1"),),
         mutant_queries=(("WSI_LIFE 0 1 1 1 1 0 1 100 200 300 1 1 1 1", "1 1 0 1 0 1 0 1"),),
     ),
@@ -566,6 +590,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="non-load memoryless needs no promote (0) vs load on memoryless requires promote (1)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("MEMLESS_PROMOTE 0 0 1 1 0 0 1 1 1 1 3 5", "0 0 0 0 5"),),
         mutant_queries=(("MEMLESS_PROMOTE 0 1 1 1 0 0 1 1 1 1 3 5", "1 0 0 7 5"),),
     ),
@@ -578,6 +603,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="WAR execution-only omits device visibility (0) vs RAW write hazard requires device visibility (1)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 3 0", "0 0 0 1 0"),),
         mutant_queries=(("TBDR_PASS 1 0 1 1 1 1 0 0 0 0 1 0 5 3 1", "0 0 0 1 1"),),
     ),
@@ -590,6 +616,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="hazard-free island allows hoist (0 1) vs hazard or query blocks hoist/replay (0 0 / 1 1)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("pass_replay_gate 0 0 1", "0 1"),),
         mutant_queries=(
             ("pass_replay_gate 0 1 1", "0 0"),
@@ -605,6 +632,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="formal",
         cpp_diff_spec="tests/verification/property/dxmt9-formal-lean-differential-spec",
         invariant_checked="opaque un-tested draw allows intermediate overwrite (1 1) vs alpha-blended/tested draw blocks elision (0 0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(
             ("pass_blend_opaque 0 2 1 1 0 2 1 1", "1"),
             ("pass_alpha_always 0 1", "1"),
@@ -623,6 +651,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="Direct AIR and MSL cache keys map to distinct backend namespaces (1 vs 0)",
+        query_binding_kind="policy_predicate",
         safe_queries=(("PSO_ARCH_CACHE 1 1 5 5 123 123 0", "1 1 1"),),
         mutant_queries=(("PSO_ARCH_CACHE 1 0 5 5 123 123 0", "1 0 1"),),
     ),
@@ -648,6 +677,7 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
         invariant_checked="DISCARD|NOOVERWRITE clears DISCARD safely vs READONLY|NOSYSLOCKWAIT preserves read-only scope",
+        query_binding_kind="policy_predicate",
         safe_queries=(("LOCK_FLAGS 12288", "4096 1 0 512"),),
         mutant_queries=(("LOCK_FLAGS 8208", "16 0 0 2048"),),
     ),
@@ -675,6 +705,14 @@ def _validate_case_non_tautological(cases: tuple[TriOracleCase, ...]) -> list[st
     errs: list[str] = []
     seen_signatures: dict[tuple[str, tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]], str] = {}
     for case in cases:
+        if case.query_binding_kind not in ("transition_replay", "policy_predicate"):
+            errs.append(f"{case.model}: invalid query_binding_kind {case.query_binding_kind!r}")
+            continue
+        if case.query_binding_kind == "transition_replay" and len(case.safe_queries) < 2:
+            errs.append(
+                f"{case.model}: query_binding_kind='transition_replay' requires >= 2 safe_queries"
+            )
+            continue
         if not case.safe_queries or not case.mutant_queries:
             errs.append(f"{case.model}: empty safe_queries or mutant_queries")
             continue
@@ -698,13 +736,214 @@ def _validate_case_non_tautological(cases: tuple[TriOracleCase, ...]) -> list[st
     return errs
 
 
-def _normalized_cfg_lines(path: Path) -> list[str]:
-    lines: list[str] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        no_comment = raw.split(r"\*", 1)[0].strip()
-        if no_comment:
-            lines.append(" ".join(no_comment.split()))
-    return lines
+import re
+
+
+def _strip_tla_comments(text: str) -> str:
+    text = re.sub(r"\(\*.*?\*\)", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return "\n".join(line.split(r"\*", 1)[0] for line in text.splitlines())
+
+
+def _parse_tla_module(
+    path: Path, expected_name: str, tla_root: Path
+) -> tuple[dict[str, str], list[str]]:
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    stripped = _strip_tla_comments(raw)
+    errs: list[str] = []
+    if not re.search(rf"^-{{4,}}\s*MODULE\s+{re.escape(expected_name)}\s*-{{4,}}\s*$", stripped, re.M):
+        errs.append(f"{path.name}: missing '---- MODULE {expected_name} ----' header")
+    if not re.search(r"^={4,}\s*$", stripped, re.M):
+        errs.append(f"{path.name}: missing '====' footer")
+    defs: dict[str, str] = {}
+    lines = stripped.splitlines()
+    cur_name: str | None = None
+    cur_body: list[str] = []
+    def_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*==(.*)$")
+    for ln in lines:
+        m = def_re.match(ln)
+        if m:
+            if cur_name is not None:
+                defs[cur_name] = "\n".join(cur_body)
+            cur_name = m.group(1)
+            cur_body = [m.group(2)]
+        elif cur_name is not None:
+            if ln.startswith(("====", "EXTENDS ", "CONSTANTS ", "CONSTANT ", "VARIABLES ", "VARIABLE ", "ASSUME ")):
+                defs[cur_name] = "\n".join(cur_body)
+                cur_name = None
+                cur_body = []
+            else:
+                cur_body.append(ln)
+    if cur_name is not None:
+        defs[cur_name] = "\n".join(cur_body)
+
+    # Pull operator definitions from sibling / generated EXTENDS modules if present.
+    for ext_match in re.finditer(r"^EXTENDS\s+(.+)$", stripped, re.M):
+        for mod_name in (tok.strip() for tok in ext_match.group(1).split(",")):
+            if not mod_name or mod_name in {"Naturals", "Integers", "Sequences", "FiniteSets", "TLC", "Bags", "Reals"}:
+                continue
+            for cand in (path.parent / f"{mod_name}.tla", tla_root / "generated" / f"{mod_name}.tla"):
+                if cand.is_file():
+                    sub_defs, _ = _parse_tla_module(cand, mod_name, tla_root)
+                    for k, v in sub_defs.items():
+                        defs.setdefault(k, v)
+                    break
+    return defs, errs
+
+
+def _tla_operator_covers(defs: dict[str, str], roots: set[str], target: str) -> bool:
+    visited: set[str] = set()
+    stack = list(roots)
+    while stack:
+        cur = stack.pop()
+        if cur == target:
+            return True
+        if cur in visited:
+            continue
+        visited.add(cur)
+        body = defs.get(cur, "")
+        for ref in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", body):
+            if ref in defs and ref not in visited:
+                stack.append(ref)
+    return False
+
+
+@dataclass(frozen=True)
+class ParsedCfg:
+    spec: str | None
+    init: str | None
+    next: str | None
+    constants: dict[str, str]
+    invariants: set[str]
+    properties: set[str]
+
+
+def _parse_tla_cfg(path: Path) -> tuple[ParsedCfg | None, list[str]]:
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    lines = _strip_tla_comments(raw).splitlines()
+    spec: str | None = None
+    init: str | None = None
+    nxt: str | None = None
+    constants: dict[str, str] = {}
+    invariants: set[str] = set()
+    properties: set[str] = set()
+    errs: list[str] = []
+    section: str | None = None
+    id_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    assign_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
+
+    for lineno, raw_ln in enumerate(lines, start=1):
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        parts = ln.split(None, 1)
+        kw = parts[0]
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        if kw == "SPECIFICATION":
+            if not id_re.match(rest):
+                errs.append(f"{path.name}:{lineno}: malformed SPECIFICATION {rest!r}")
+            spec = rest
+            section = None
+        elif kw == "INIT":
+            if not id_re.match(rest):
+                errs.append(f"{path.name}:{lineno}: malformed INIT {rest!r}")
+            init = rest
+            section = None
+        elif kw == "NEXT":
+            if not id_re.match(rest):
+                errs.append(f"{path.name}:{lineno}: malformed NEXT {rest!r}")
+            nxt = rest
+            section = None
+        elif kw == "CHECK_DEADLOCK":
+            if rest not in ("TRUE", "FALSE"):
+                errs.append(f"{path.name}:{lineno}: malformed CHECK_DEADLOCK {rest!r}")
+            section = None
+        elif kw in ("CONSTANT", "CONSTANTS"):
+            section = "CONSTANTS"
+            if rest:
+                m = assign_re.match(rest)
+                if not m:
+                    errs.append(f"{path.name}:{lineno}: malformed CONSTANT {rest!r}")
+                else:
+                    constants[m.group(1)] = " ".join(m.group(2).split())
+        elif kw in ("INVARIANT", "INVARIANTS"):
+            section = "INVARIANTS"
+            for tok in rest.split():
+                if not id_re.match(tok):
+                    errs.append(f"{path.name}:{lineno}: malformed INVARIANT {tok!r}")
+                else:
+                    invariants.add(tok)
+        elif kw in ("PROPERTY", "PROPERTIES"):
+            section = "PROPERTIES"
+            for tok in rest.split():
+                if not id_re.match(tok):
+                    errs.append(f"{path.name}:{lineno}: malformed PROPERTY {tok!r}")
+                else:
+                    properties.add(tok)
+        elif kw in ("SYMMETRY", "VIEW", "CONSTRAINT", "ACTION_CONSTRAINT"):
+            section = None
+        elif section == "CONSTANTS":
+            m = assign_re.match(ln)
+            if not m:
+                errs.append(f"{path.name}:{lineno}: malformed CONSTANT line {ln!r}")
+            else:
+                constants[m.group(1)] = " ".join(m.group(2).split())
+        elif section == "INVARIANTS":
+            for tok in ln.split():
+                if not id_re.match(tok):
+                    errs.append(f"{path.name}:{lineno}: malformed INVARIANT line {tok!r}")
+                else:
+                    invariants.add(tok)
+        elif section == "PROPERTIES":
+            for tok in ln.split():
+                if not id_re.match(tok):
+                    errs.append(f"{path.name}:{lineno}: malformed PROPERTY line {tok!r}")
+                else:
+                    properties.add(tok)
+        else:
+            errs.append(f"{path.name}:{lineno}: unrecognized cfg directive {ln!r}")
+    if errs:
+        return None, errs
+    if not (spec or (init and nxt)):
+        return None, [f"{path.name}: cfg missing SPECIFICATION or INIT/NEXT"]
+    return ParsedCfg(spec, init, nxt, constants, invariants, properties), []
+
+
+def _validate_tla_and_cfgs(
+    model: str, tla_root: Path, tla_file: Path, cfg_file: Path, ce_file: Path, expected: str
+) -> list[str]:
+    defs, errs = _parse_tla_module(tla_file, model, tla_root)
+    safe_cfg, safe_errs = _parse_tla_cfg(cfg_file)
+    ce_cfg, ce_errs = _parse_tla_cfg(ce_file)
+    errs.extend(safe_errs)
+    errs.extend(ce_errs)
+    if safe_cfg is None or ce_cfg is None or errs:
+        return errs
+    for label, cfg in (("safe", safe_cfg), ("counterexample", ce_cfg)):
+        for ref in filter(None, (cfg.spec, cfg.init, cfg.next)):
+            if ref not in defs:
+                errs.append(f"{model}: {label} cfg references undefined operator {ref!r}")
+        for ref in sorted(cfg.invariants | cfg.properties):
+            if ref not in defs:
+                errs.append(f"{model}: {label} cfg references undefined check {ref!r}")
+    if not (ce_cfg.invariants | ce_cfg.properties):
+        errs.append(f"{model}: counterexample cfg {ce_file.name} checks no INVARIANT or PROPERTY")
+    if (
+        ce_cfg.constants == safe_cfg.constants
+        and ce_cfg.spec == safe_cfg.spec
+        and ce_cfg.init == safe_cfg.init
+        and ce_cfg.next == safe_cfg.next
+    ):
+        errs.append(
+            f"{model}: counterexample cfg {ce_file.name} is identical to safe cfg {cfg_file.name}"
+        )
+    exp_m = re.search(r"\b(?:Invariant|Property)\s+([A-Za-z_][A-Za-z0-9_]*)\b", expected)
+    if exp_m:
+        target = exp_m.group(1)
+        if not _tla_operator_covers(defs, ce_cfg.invariants | ce_cfg.properties, target):
+            errs.append(
+                f"{model}: counterexample cfg {ce_file.name} does not check expected {target!r}"
+            )
+    return errs
 
 
 def run_tri_oracle(
@@ -720,7 +959,10 @@ def run_tri_oracle(
     fuzz_manifest = tomllib.loads((repo_root / "tests/verification/fuzz/MANIFEST.toml").read_text(encoding="utf-8"))
 
     tla_models = {(m["domain"], m["name"]) for m in tla_manifest.get("model", [])}
-    tla_ce = {(c["domain"], c["model"], c["suffix"]) for c in tla_manifest.get("counterexample", [])}
+    tla_ce_expected = {
+        (c["domain"], c["model"], c["suffix"]): c.get("expected", "")
+        for c in tla_manifest.get("counterexample", [])
+    }
     fuzz_drivers = {t["driver"] for t in fuzz_manifest.get("target", []) if t.get("status") == "active"}
 
     selected_cases = tuple(c for c in CORE_CASES if not model_filter or c.model == model_filter)
@@ -762,17 +1004,22 @@ def run_tri_oracle(
                 entry["tla_manifest_status"] = "fail"
                 entry["tla_status"] = "fail"
                 errors.append(f"{case.model}: missing TLA+ model/cfg in formal/tla/MANIFEST.toml")
-            elif (case.domain, case.model, case.counterexample_suffix) not in tla_ce or not ce_file.is_file():
+            elif (case.domain, case.model, case.counterexample_suffix) not in tla_ce_expected or not ce_file.is_file():
                 entry["tla_manifest_status"] = "fail"
                 entry["tla_status"] = "fail"
                 errors.append(f"{case.model}: missing counterexample {case.counterexample_suffix}")
-            elif _normalized_cfg_lines(ce_file) == _normalized_cfg_lines(cfg_file):
+            elif cfg_errs := _validate_tla_and_cfgs(
+                case.model,
+                repo_root / "formal/tla",
+                tla_file,
+                cfg_file,
+                ce_file,
+                tla_ce_expected[(case.domain, case.model, case.counterexample_suffix)],
+            ):
                 entry["tla_manifest_status"] = "fail"
                 entry["tla_counterexample_replay_status"] = "fail"
                 entry["tla_status"] = "fail"
-                errors.append(
-                    f"{case.model}: counterexample cfg {ce_file.name} is identical to safe cfg {cfg_file.name}"
-                )
+                errors.extend(cfg_errs)
             elif case.ephyra_driver not in fuzz_drivers:
                 entry["tla_manifest_status"] = "fail"
                 entry["tla_status"] = "fail"

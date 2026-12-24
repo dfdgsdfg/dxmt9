@@ -37,12 +37,14 @@ EXTENDS Naturals, FiniteSets, Sequences
 CONSTANTS
   RING_SIZE,
   MAX_INFLIGHT,
-  MAX_SEQID
+  MAX_SEQID,
+  AllowExceedMaxInflight
 
 ASSUME RING_SIZE \in Nat /\ RING_SIZE > 1
 ASSUME MAX_INFLIGHT \in Nat /\ MAX_INFLIGHT >= 1
 ASSUME MAX_INFLIGHT < RING_SIZE
 ASSUME MAX_SEQID \in Nat /\ MAX_SEQID > MAX_INFLIGHT
+ASSUME AllowExceedMaxInflight \in BOOLEAN
 
 Slots == 0 .. (RING_SIZE - 1)
 NoSlot == RING_SIZE
@@ -161,7 +163,7 @@ WriterAcquire ==
   /\ ~stop
   /\ writingSlot = NoSlot
   /\ slotState[writeIndex] = "Free"
-  /\ inflightCount < MAX_INFLIGHT
+  /\ (inflightCount < MAX_INFLIGHT \/ AllowExceedMaxInflight)
   /\ slotState' = [slotState EXCEPT ![writeIndex] = "Writing"]
   /\ slotSeqId' = [slotSeqId EXCEPT ![writeIndex] = 0]
   /\ slotHasCommands' = [slotHasCommands EXCEPT ![writeIndex] = FALSE]
@@ -204,7 +206,7 @@ CommitPublish ==
   /\ writingSlot # NoSlot
   /\ slotState[writingSlot] = "Writing"
   /\ slotHasCommands[writingSlot]
-  /\ inflightCount < MAX_INFLIGHT
+  /\ (inflightCount < MAX_INFLIGHT \/ AllowExceedMaxInflight)
   /\ nextSeqId <= MAX_SEQID
   /\ slotState' = [slotState EXCEPT ![writingSlot] = "Pending"]
   /\ slotSeqId' = [slotSeqId EXCEPT ![writingSlot] = nextSeqId]

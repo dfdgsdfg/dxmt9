@@ -31,9 +31,9 @@ struct D3dbcClassifiedToken {
 
 // @lean-extracted: Dxmt9Semantics.D3dbcTexSample.validateD3dbcVersionHeader
 [[nodiscard]] inline constexpr bool validateD3dbcVersionHeader(std::uint32_t token, bool expectVertex) noexcept {
-  const auto stageHi_0 = (static_cast<std::uint32_t>(token) >> 16u);
+  const auto stageHi_0 = (static_cast<std::uint64_t>(token) >> 16u);
   const auto expectedStage_1 = ((expectVertex) ? (65534u) : (65535u));
-  const auto major_2 = (((static_cast<std::uint32_t>(token) >> 8u)) & (255u));
+  const auto major_2 = (((static_cast<std::uint64_t>(token) >> 8u)) & (255u));
   return ((((((stageHi_0) == (expectedStage_1))) && (((major_2) >= (1u))))) && (((major_2) <= (3u))));
 }
 
@@ -43,7 +43,7 @@ struct D3dbcClassifiedToken {
     return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::EndToken), static_cast<std::uint32_t>(0u)};
   } else {
     if ((((word) & (65535u))) == (65534u)) {
-      return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::Comment), static_cast<std::uint32_t>((((static_cast<std::uint32_t>(word) >> 16u)) & (32767u)))};
+      return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::Comment), static_cast<std::uint32_t>((((static_cast<std::uint64_t>(word) >> 16u)) & (32767u)))};
     } else {
       if ((word) == (4294967295u)) {
         return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::RunawaySentinel), static_cast<std::uint32_t>(0u)};
@@ -459,7 +459,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 // @lean-extracted: Dxmt9Semantics.D3dbcTexSample.d3dbcScanSkipAfterRegularToken
 [[nodiscard]] inline constexpr std::uint32_t d3dbcScanSkipAfterRegularToken(std::uint32_t token, bool isVertex, std::uint32_t major, std::uint32_t minor) noexcept {
   const auto opcode_0 = ((token) & (65535u));
-  const auto encodedInstLen_1 = (((static_cast<std::uint32_t>(token) >> 24u)) & (15u));
+  const auto encodedInstLen_1 = (((static_cast<std::uint64_t>(token) >> 24u)) & (15u));
   if ((((opcode_0) == (81u))) || (((opcode_0) == (48u)))) {
     return static_cast<std::uint32_t>(5u);
   } else {
@@ -481,7 +481,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterType
 [[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeRegisterType(std::uint32_t tok) noexcept {
-  return static_cast<std::uint32_t>((((((static_cast<std::uint32_t>(tok) >> 28u)) & (7u))) | ((static_cast<std::uint32_t>((((static_cast<std::uint32_t>(tok) >> 11u)) & (3u))) << 3u))));
+  return static_cast<std::uint32_t>((((((static_cast<std::uint64_t>(tok) >> 28u)) & (7u))) | ((static_cast<std::uint64_t>((((static_cast<std::uint64_t>(tok) >> 11u)) & (3u))) << 3u))));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeRegisterIndex
@@ -491,27 +491,27 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeSwizzleLane
 [[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeSwizzleLane(std::uint32_t tok, std::uint32_t lane) noexcept {
-  return static_cast<std::uint32_t>((((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(tok), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(((lane) & (3u))) * static_cast<std::uint64_t>(2u)))))))) & (3u)));
+  return static_cast<std::uint32_t>((((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(tok), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(((lane) & (3u))) * static_cast<std::uint64_t>(2u)))))))) & (3u)));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeSourceModifier
 [[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeSourceModifier(std::uint32_t tok) noexcept {
-  return static_cast<std::uint32_t>((((static_cast<std::uint32_t>(tok) >> 24u)) & (15u)));
+  return static_cast<std::uint32_t>((((static_cast<std::uint64_t>(tok) >> 24u)) & (15u)));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeDestModifier
 [[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeDestModifier(std::uint32_t tok) noexcept {
-  return static_cast<std::uint32_t>((((static_cast<std::uint32_t>(tok) >> 20u)) & (15u)));
+  return static_cast<std::uint32_t>((((static_cast<std::uint64_t>(tok) >> 20u)) & (15u)));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeWriteMask
 [[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeWriteMask(std::uint32_t tok) noexcept {
-  return static_cast<std::uint32_t>((((static_cast<std::uint32_t>(tok) >> 16u)) & (15u)));
+  return static_cast<std::uint32_t>((((static_cast<std::uint64_t>(tok) >> 16u)) & (15u)));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcHasRelAddrBit
 [[nodiscard]] inline constexpr bool d3dbcHasRelAddrBit(std::uint32_t tok) noexcept {
-  return (((((static_cast<std::uint32_t>(tok) >> 13u)) & (1u))) != (0u));
+  return (((((static_cast<std::uint64_t>(tok) >> 13u)) & (1u))) != (0u));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeVersionSupported
@@ -640,7 +640,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcDecodeDclTextureTypeOrd
 [[nodiscard]] inline constexpr std::uint32_t d3dbcDecodeDclTextureTypeOrd(std::uint32_t token) noexcept {
-  const auto tt_0 = (((static_cast<std::uint32_t>(token) >> 27u)) & (15u));
+  const auto tt_0 = (((static_cast<std::uint64_t>(token) >> 27u)) & (15u));
   if ((tt_0) == (3u)) {
     return static_cast<std::uint32_t>(1u);
   } else {

@@ -107,9 +107,9 @@ END_LOWER_BODY
 |---|---|
 | `D3dbcDecode.lean` | Independent raw `u32[]` decode (`decodeD3dbcWords`), determinism, version/tempfloat16/label rejections, comment skip, `END` stop, `vs_1_1` implicit rel-addr |
 | `D3dbcInline.lean` | Acyclic subroutine inlining (`inlineD3dbcSubroutines`), label-free identity, determinism, recursion/duplicate-label/missing-`RET` rejections |
-| `D3dbcLang.lean` | Independent D3D9 register-machine semantics (`evalD3dbc`), fuel monotonicity, determinism, `strictMul` zero-absorption, write-mask, predication, source-modifier involution |
+| `D3dbcLang.lean` | Step-advancement D3DBC execution skeleton (`evalD3dbc`; advances `pc+1` without full opcode register-file semantics), fuel monotonicity, determinism, `strictMul` zero-absorption, write-mask, predication, source-modifier involution |
 | `LowerSym.lean` | Symbolic normalizer `normLowerSymS` soundness, scalar fast-path equivalence (`RCP`/`RSQ`/`EXP`/`LOGP`/`POW`), `strictMul`, `LIT` specular guard, SM 1.x `TEXKILL`, `ps_1_x` shift scale |
-| `LowerValidator.lean` | `validateD3dbcToIr_ok_iff`, `validateD3dbcToIr_decode_exact`, `validateD3dbcToIr_decls_sound`, `validateD3dbcToIr_step_lane_sound`, `validateD3dbcToIr_sound`, `validateD3dbcToIr_obs_unique` |
+| `LowerValidator.lean` | `validateD3dbcToIr_ok_iff`, `validateD3dbcToIr_decode_exact`, `validateD3dbcToIr_decls_sound`, `validateD3dbcToIr_step_lane_sound`, `validateD3dbcToIr_checks_hold`, `validateD3dbcToIr_ir_deterministic`, `validateD3dbcToIr_d3dbc_deterministic` |
 | `NegativeControls.lean` | 14 named refutation theorems covering bad versions, `TEMPFLOAT16`, `LABEL`, recursion, decode drift, source modifiers, write masks, `SAT`, `TEXKILL`, `LIT`, `strictMul`, loop dirty `Phi` omission, output saturation, and loop clamp |
 
 ### 4.2 Honest Exclusions & Future Strengthening
@@ -117,11 +117,12 @@ END_LOWER_BODY
 - **Mutual-induction simulation:** Full big-step simulation
   (`evalD3dbc -> evalIr`) across arbitrary nested loops/subroutine calls is
   tracked as a future strengthening and is not claimed as a kernel-proved
-  theorem in `validateD3dbcToIr_sound`.
-- **Specification ground truth:** `evalD3dbc` is Lean's formal specification of
-  D3DBC semantics; alignment with Microsoft D3D9 / `vkd3d-shader` on rare
-  opcodes remains grounded by differential VM, GPU oracle, and real-world
-  corpus tests.
+  theorem in `validateD3dbcToIr_checks_hold`.
+- **Skeleton `evalD3dbc`:** `evalD3dbc` in `D3dbcLang.lean` is a `pc+1`
+  step-advancement skeleton rather than a full opcode-by-opcode D3D9
+  register-machine interpreter; alignment with Microsoft D3D9 / `vkd3d-shader`
+  on rare opcodes remains grounded by differential VM, GPU oracle, and
+  real-world corpus tests.
 - **Unmodified downstream validators:** `Dxmt9AirValidator` (12 proof modules)
   and `Dxmt9MslValidator` (all modules) remain 100% untouched.
 

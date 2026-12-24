@@ -513,7 +513,7 @@ the 128-slot ring. Native stress tests under TSan check the C++ accesses.
 
 ## Execution and evidence limits
 
-Run `bash scripts/check/verify_tla.sh` (or `dxmt9-verify-tla`). Set
+Run `bash scripts/check/verify_tla.sh` (or `meson test -C build --suite tla`, `dxmt9-verify-tla-<domain>` per domain, or `dxmt9-verify-tla-inventory` for manifest/table checks only). Set
 `TLA2TOOLS_JAR` to an available TLC jar and optionally `DXMT9_TLC_WORKERS`;
 the runner otherwise uses installed `tlc` or downloads the tools jar.
 The runner checks generated PE vocabulary freshness before model checking.

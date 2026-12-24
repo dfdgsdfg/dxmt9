@@ -222,7 +222,7 @@ All ten scripts named in §1 are wired into Meson somewhere in the
 
 | Script | Registered as | File | Notes |
 |---|---|---|---|
-| `verify_tla.sh` | `dxmt9-verify-tla` | `tests/meson.build:126` | `is_parallel: false`. |
+| `verify_tla.sh` | `dxmt9-verify-tla-inventory` / `dxmt9-verify-tla-<domain>` | `tests/scripts/meson.build:122` | `is_parallel: false`; full TLC runs via `--suite tla`. |
 | `check_manifest.sh` | `dxmt9-manifest-check` | `tests/meson.build:127-128` | `is_parallel: false`. |
 | `check_d3d9_conformance_manifest.sh` | `dxmt9-d3d9-conformance-manifest-check` | `tests/meson.build:136-138` | `is_parallel: false`. |
 | `check_d3d9_conformance_status.py` | `dxmt9-d3d9-conformance-status-report` | `tests/meson.build:139-141` | `is_parallel: false`; no arguments passed (§3.3). |

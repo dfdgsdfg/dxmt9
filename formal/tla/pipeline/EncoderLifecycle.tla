@@ -47,11 +47,13 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
   MAX_OPS,       \* model-checking bound on total encoder transitions
   RenderTargets, \* set of render target identifiers (e.g., {rt1, rt2})
-  Handles        \* finite set of resource handles for hazard tracking
+  Handles,       \* finite set of resource handles for hazard tracking
+  BloomForcesSplit
 
 ASSUME MAX_OPS \in Nat /\ MAX_OPS >= 1
 ASSUME RenderTargets # {}
 ASSUME Handles # {}
+ASSUME BloomForcesSplit \in BOOLEAN
 
 EncoderKinds == {"None", "Render", "Blit", "Compute"}
 
@@ -220,6 +222,7 @@ HazardDetected(newRead, newWrite) ==
   /\ \/ RAWConflict(newRead)
      \/ WARConflict(newWrite)
      \/ WAWConflict(newWrite)
+     \/ (BloomForcesSplit /\ bloomSignal)
   /\ opCount < MAX_OPS
   \* Split: end the encoder. New draw is not merged; it will open a fresh
   \* encoder via BeginRender on the next step.

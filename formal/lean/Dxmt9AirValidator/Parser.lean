@@ -156,7 +156,12 @@ private def parseIrPayload : List String → Except String IrPayload
   | ["SMP", sid, kind, coord, bias, ddx, ddy, proj, flip] =>
     return .sampleTex (← parseNatTok sid) (← parseSampleKind kind) (← parseNatTok coord)
                       (← parseOptNatTok bias) (← parseOptNatTok ddx) (← parseOptNatTok ddy)
+                      (← parseBoolTok proj) (← parseBoolTok flip) false none
+  | ["SMP", sid, kind, coord, bias, ddx, ddy, proj, flip, ps1Proj, bumpDelta] =>
+    return .sampleTex (← parseNatTok sid) (← parseSampleKind kind) (← parseNatTok coord)
+                      (← parseOptNatTok bias) (← parseOptNatTok ddx) (← parseOptNatTok ddy)
                       (← parseBoolTok proj) (← parseBoolTok flip)
+                      (← parseBoolTok ps1Proj) (← parseOptNatTok bumpDelta)
   | ["DISC", c] => return .discard (← parseOptNatTok c)
   | ["STORE_OUT", oid, vid] => return .storeOutput (← parseNatTok oid) (← parseNatTok vid)
   | ["LOAD_RU", src, field, idx] =>

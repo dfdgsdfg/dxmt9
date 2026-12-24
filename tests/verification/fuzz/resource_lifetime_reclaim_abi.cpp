@@ -2,7 +2,6 @@
 #include "resource_lifetime_reclaim_abi.h"
 
 #include "provider/device_c_low4gb_pool.hpp"
-#include "resources/dxmt9_lock_scope_policy.hpp"
 #include "resources/dxmt9_mark_reclaim_predicates.hpp"
 #include "resources/dxmt9_resource_lifetime.hpp"
 
@@ -13,6 +12,12 @@
 #include <new>
 
 namespace {
+
+// Legacy arena lock-scope path was retired in cae40ca5; retain local oracle helper for fuzz ABI.
+inline constexpr bool preparedDrawBatchDestinationAvailable(bool stopped, bool arenaActive,
+                                                            bool directActive) noexcept {
+  return !stopped && !arenaActive && !directActive;
+}
 
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
@@ -133,7 +138,7 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
         const bool arenaActive = (cmd.flags & 8u) != 0u;
         const bool directActive = (cmd.flags & 16u) != 0u;
         const bool destAvail =
-            dxmt9::preparedDrawBatchDestinationAvailable(stopped, arenaActive, directActive);
+            preparedDrawBatchDestinationAvailable(stopped, arenaActive, directActive);
         if (destAvail != (!stopped && !arenaActive && !directActive)) {
           return fail(3u, i);
         }

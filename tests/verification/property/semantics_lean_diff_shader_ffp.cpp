@@ -829,8 +829,13 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
           std::string::npos);
     CHECK(preludeMsl.find("saturate((fogEnd - fogDepth) / span)") != std::string::npos);
     const std::string ffpMsl = ffp::makeFfpPixelSource(ffpKey, ffpCtx);
-    CHECK(ffpMsl.find("dxmt9_apply_fog") != std::string::npos ||
-          ffpMsl.find("fabs(span) < 1.0e-6f") != std::string::npos);
+    CHECK(ffpMsl.find("dxmt9_apply_fog(") != std::string::npos);
+    drawshader::ShaderSourceContext ffpCtxFc = ffpCtx;
+    ffpCtxFc.useFunctionConstants = true;
+    const std::string ffpMslFc = ffp::makeFfpPixelSource(ffpKey, ffpCtxFc);
+    CHECK(ffpMslFc.find("fabs(span) < 1.0e-6f ? (fogDepth < ffpPs.fogEnd ? 1.0f : 0.0f)") !=
+          std::string::npos);
+    CHECK(ffpMslFc.find("saturate((ffpPs.fogEnd - fogDepth) / span)") != std::string::npos);
 
     for (const auto& lc : linCases) {
       long long expN = 0;

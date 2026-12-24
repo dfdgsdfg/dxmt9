@@ -781,6 +781,38 @@ int main(int argc, char** argv) {
            return true;
          });
        }},
+      {"f15_if_swapped_cbr_targets", traceIfDefb, [](std::string& tr) {
+         return mutateLinePrefix(tr, "BLOCK ", [](auto& t) {
+           for (size_t i = 0u; i + 3u < t.size(); ++i) {
+             if (t[i] == "TERM_CBR" && t[i + 2u] != t[i + 3u]) {
+               std::swap(t[i + 2u], t[i + 3u]);
+               return true;
+             }
+           }
+           return false;
+         });
+       }},
+      {"f15_intra_block_use_before_def", traceVsDef, [](std::string& tr) {
+         return mutateLinePrefix(tr, "BLOCK ", [](auto& t) {
+           if (t.size() < 6u) return false;
+           const size_t cnt = static_cast<size_t>(std::stoul(t[2]));
+           if (cnt < 2u || t.size() < 3u + cnt) return false;
+           // Swap last two instructions (storeOutput uses its immediately preceding producer).
+           std::swap(t[3u + cnt - 2u], t[3u + cnt - 1u]);
+           return true;
+         });
+       }},
+      {"f15_loop_bad_preheader_target", traceLoopDefi, [](std::string& tr) {
+         return mutateLinePrefix(tr, "BLOCK 0 ", [](auto& t) {
+           for (size_t i = 0u; i + 1u < t.size(); ++i) {
+             if (t[i] == "TERM_BR") {
+               t[i + 1u] = "0";
+               return true;
+             }
+           }
+           return false;
+         });
+       }},
   };
 
   size_t rejectCount = 0u;

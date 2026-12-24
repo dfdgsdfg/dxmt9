@@ -1086,14 +1086,14 @@ Traceability: `R-CORE-SHADER-5.*`, `R-CORE-SHADER-9.*`–`12.*`,
     dominator CSE and algebraic identities, Pass 3 dead-branch folding and
     single-predecessor `Phi` elimination, Pass 3.5 `Mul+Add/Sub -> Mad`, Pass
     3.75 backward demanded-lane pruning, and Pass 4 DCE + compaction) under an
-    explicit `LawfulOptOracle`, proving `validateIrOpt_sound` and
-    `validateIrOpt_obs_unique`.
+    explicit `LawfulOptOracle`, proving `validateIrOpt_checks_hold` and
+    `validateIrOpt_postIr_deterministic`.
   - `validateRuntimeAbi` (`ABI_TRACE_V1`) MUST certify `lowerRuntimeAbi`
     (`IrAbiContract` mask normalization/disjointness, `RawBufferPull`
     `LoadVertexStream`, `SampleTex` transform precedence, and VS/PS return
     epilogues including alpha-test-before-fog and MRT `half4` color outputs,
     composed with trailing `validateIrOpt`), proving
-    `validateRuntimeAbi_sound`.
+    `validateRuntimeAbi_checks_hold`.
 - **F-SHADER-4.3 (Runtime MSL Expression & Metal ABI Binding Contract Certification)**:
   The Lean 4 validator MUST prove pairwise disjointness of canonical VS and PS
   Metal buffer slots (`vsBufferSlots_pairwise_disjoint`,
@@ -1161,7 +1161,8 @@ Traceability: `R-CORE-SHADER-1.*`–`2.*`, `R-CORE-SHADER-9.*`–`12.*`,
   `Phi` parity, and epilogue `StoreOutput` (including SM 1.x `r0 -> oC0` and
   output saturation), proving `validateD3dbcToIr_decode_exact`,
   `validateD3dbcToIr_decls_sound`, `validateD3dbcToIr_step_lane_sound`,
-  `validateD3dbcToIr_sound`, and `validateD3dbcToIr_obs_unique`. *Boundary:*
+  `validateD3dbcToIr_checks_hold`, `validateD3dbcToIr_ir_deterministic`, and
+  `validateD3dbcToIr_d3dbc_deterministic`. *Boundary:*
   Full mutual-induction big-step simulation (`evalD3dbc -> evalIr`) across
   arbitrary nested loops/calls is tracked as a future strengthening, and
   ground-truth alignment of `evalD3dbc` against Microsoft D3D9 / `vkd3d-shader`

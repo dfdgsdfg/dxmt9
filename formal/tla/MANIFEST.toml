@@ -4,8 +4,8 @@
 [counts]
 safety = 111
 progress = 16
-counterexample = 345
-total = 472
+counterexample = 358
+total = 485
 
 [generated]
 dir = "generated"
@@ -2611,3 +2611,81 @@ model = "ArchiveSaveJoin"
 domain = "pipeline"
 suffix = ".worker-needs-mutex.counterexample"
 expected = "Invariant NoJoinCycle is violated"
+
+[[counterexample]]
+model = "PresentIdAba"
+domain = "present"
+suffix = ".ignore-generation.counterexample"
+expected = "Invariant StaleResolvesNull is violated"
+
+[[counterexample]]
+model = "SharedQueryTable"
+domain = "queries"
+suffix = ".stale-epoch-after-reset.counterexample"
+expected = "Invariant NoStaleEpochRead is violated"
+
+[[counterexample]]
+model = "QuerySeqId"
+domain = "queries"
+suffix = ".complete-ahead-of-submit.counterexample"
+expected = "Invariant SeqIdWithinSubmitted is violated"
+
+[[counterexample]]
+model = "AutogenMipGeneration"
+domain = "resources"
+suffix = ".sample-dirty-without-gen.counterexample"
+expected = "Invariant SampleNeverUsesStaleMip is violated"
+
+[[counterexample]]
+model = "BufferBackingVersioning"
+domain = "resources"
+suffix = ".overwrite-in-flight.counterexample"
+expected = "Invariant NoUploadOverwriteInFlight is violated"
+
+[[counterexample]]
+model = "ConcurrentProgressSignals"
+domain = "rings"
+suffix = ".present-ahead-of-completed.counterexample"
+expected = "Invariant PacingOrdering is violated"
+
+[[counterexample]]
+model = "DrawPsoIdentity"
+domain = "pipeline"
+suffix = ".collapse-tile-alpha.counterexample"
+expected = "Invariant TileAlphaInjective is violated"
+
+[[counterexample]]
+model = "EncoderLifecycle"
+domain = "pipeline"
+suffix = ".bloom-forces-split.counterexample"
+expected = "Invariant BloomNeverForcesSplit is violated"
+
+[[counterexample]]
+model = "QueueLifecycleRefinement"
+domain = "rings"
+suffix = ".exceed-max-inflight.counterexample"
+expected = "Invariant BoundedInflight is violated"
+
+[[counterexample]]
+model = "WireObjectRegistry"
+domain = "resources"
+suffix = ".zombie-accept.counterexample"
+expected = "Invariant NoZombieAccept is violated"
+
+[[counterexample]]
+model = "WsiPresenterReplacement"
+domain = "present"
+suffix = ".early-release.counterexample"
+expected = "Invariant CommittedReplacementWasQuiescent is violated"
+
+[[counterexample]]
+model = "ComputeEncoderCoalescing"
+domain = "direct_wire"
+suffix = ".skip-war-barrier.counterexample"
+expected = "Invariant NoIntraWarHazard is violated"
+
+[[counterexample]]
+model = "DirectWireFailStopRecovery"
+domain = "direct_wire"
+suffix = ".skip-waterline-sync.counterexample"
+expected = "Invariant WaterlinesSyncedMatchesAdmitted is violated"

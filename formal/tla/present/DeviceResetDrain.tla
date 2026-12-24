@@ -46,7 +46,8 @@ VARIABLES
   completedSeq,
   backingLastUsedSeq,
   backingAlive,
-  lastAdmittedDrawPhase
+  lastAdmittedDrawPhase,
+  completedResets
 
 vars ==
   << epoch,
@@ -55,7 +56,8 @@ vars ==
      completedSeq,
      backingLastUsedSeq,
      backingAlive,
-     lastAdmittedDrawPhase >>
+     lastAdmittedDrawPhase,
+     completedResets >>
 
 Init ==
   /\ epoch = 1
@@ -65,6 +67,7 @@ Init ==
   /\ backingLastUsedSeq = 0
   /\ backingAlive = TRUE
   /\ lastAdmittedDrawPhase = "Idle"
+  /\ completedResets = 0
 
 AdmitDraw ==
   /\ (resetPhase = "Idle" \/ ALLOW_STALE_EPOCH_DRAW)
@@ -73,20 +76,20 @@ AdmitDraw ==
   /\ submittedSeq' = submittedSeq + 1
   /\ backingLastUsedSeq' = submittedSeq + 1
   /\ lastAdmittedDrawPhase' = resetPhase
-  /\ UNCHANGED << epoch, resetPhase, completedSeq, backingAlive >>
+  /\ UNCHANGED << epoch, resetPhase, completedSeq, backingAlive, completedResets >>
 
 GpuComplete ==
   /\ completedSeq < submittedSeq
   /\ completedSeq' = completedSeq + 1
   /\ UNCHANGED << epoch, resetPhase, submittedSeq, backingLastUsedSeq,
-                  backingAlive, lastAdmittedDrawPhase >>
+                  backingAlive, lastAdmittedDrawPhase, completedResets >>
 
 BeginReset ==
   /\ resetPhase = "Idle"
   /\ epoch < MAX_EPOCH
   /\ resetPhase' = "Draining"
   /\ UNCHANGED << epoch, submittedSeq, completedSeq, backingLastUsedSeq,
-                  backingAlive, lastAdmittedDrawPhase >>
+                  backingAlive, lastAdmittedDrawPhase, completedResets >>
 
 ReclaimOldBacking ==
   /\ resetPhase = "Draining"
@@ -95,13 +98,14 @@ ReclaimOldBacking ==
   /\ backingAlive' = FALSE
   /\ resetPhase' = "Reclaiming"
   /\ UNCHANGED << epoch, submittedSeq, completedSeq, backingLastUsedSeq,
-                  lastAdmittedDrawPhase >>
+                  lastAdmittedDrawPhase, completedResets >>
 
 PublishResetEpoch ==
   /\ resetPhase = "Reclaiming"
   /\ ~backingAlive
   /\ epoch < MAX_EPOCH
   /\ epoch' = epoch + 1
+  /\ completedResets' = completedResets + 1
   /\ backingAlive' = TRUE
   /\ backingLastUsedSeq' = completedSeq
   /\ resetPhase' = "Idle"
@@ -129,6 +133,7 @@ TypeOK ==
   /\ backingLastUsedSeq \in 0 .. MAX_SEQ
   /\ backingAlive \in BOOLEAN
   /\ lastAdmittedDrawPhase \in ResetPhases
+  /\ completedResets \in 0 .. (MAX_EPOCH - 1)
 
 WaterlineOrder ==
   completedSeq <= submittedSeq
@@ -141,6 +146,9 @@ NoStaleEpochDrawAdmitted ==
 
 IdleHasLiveBacking ==
   resetPhase = "Idle" => backingAlive
+
+EpochAdvancesEveryReset ==
+  epoch = 1 + completedResets
 
 FairSpec ==
   /\ Spec

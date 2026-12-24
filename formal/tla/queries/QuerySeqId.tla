@@ -36,10 +36,12 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   MAX_SEQID,   \* model-checking bound on sequence IDs
-  MAX_QUERIES  \* number of concurrent query objects
+  MAX_QUERIES, \* number of concurrent query objects
+  AllowAheadComplete
 
 ASSUME MAX_SEQID  \in Nat /\ MAX_SEQID >= 1
 ASSUME MAX_QUERIES \in Nat /\ MAX_QUERIES >= 1
+ASSUME AllowAheadComplete \in BOOLEAN
 
 QueryIds == 1 .. MAX_QUERIES
 
@@ -106,7 +108,8 @@ CommitChunk ==
  * Precondition: there is at least one committed-but-not-completed chunk.
  *)
 GPUComplete ==
-  /\ completedSeqId < currentSeqId - 1
+  /\ (completedSeqId < currentSeqId - 1 \/
+      (AllowAheadComplete /\ completedSeqId < currentSeqId))
   /\ completedSeqId' = completedSeqId + 1
   /\ UNCHANGED <<qState, qIssuedSeqId, currentSeqId, pendingFlush>>
 
@@ -205,11 +208,13 @@ QueryResolutionSafety ==
  * SeqIdMonotone
  * completedSeqId never decreases and never overtakes submitted work.
  *)
-SeqIdMonotone ==
-  /\ completedSeqId < currentSeqId          \* never ahead of submissions
-  /\ [][completedSeqId' >= completedSeqId]_completedSeqId  \* non-decreasing
+SeqIdWithinSubmitted ==
+  completedSeqId < currentSeqId          \* never ahead of submissions
 
-Safety == TypeOK /\ QueryResolutionSafety
+SeqIdMonotone ==
+  [][completedSeqId' >= completedSeqId]_completedSeqId  \* non-decreasing
+
+Safety == TypeOK /\ QueryResolutionSafety /\ SeqIdWithinSubmitted
 
 (* ================================================================
    Liveness

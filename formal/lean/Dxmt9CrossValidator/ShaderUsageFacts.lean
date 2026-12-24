@@ -49,7 +49,7 @@ def irLiveExternalSamplerMask (m : IrModule) : Nat :=
   m.insts.toList.foldl (fun acc inst =>
     if inst.dead then acc
     else match inst.payload with
-      | .sampleTex sid _ _ _ _ _ _ _ =>
+      | .sampleTex sid _ _ _ _ _ _ _ _ _ =>
         match m.samplers[sid]? with
         | some sd =>
           if sd.fusedTileSlot.isNone then acc ||| irSamplerBit m.isVs sd.index else acc
@@ -60,7 +60,7 @@ def irAllLiveSamplerMask (m : IrModule) : Nat :=
   m.insts.toList.foldl (fun acc inst =>
     if inst.dead then acc
     else match inst.payload with
-      | .sampleTex sid _ _ _ _ _ _ _ =>
+      | .sampleTex sid _ _ _ _ _ _ _ _ _ =>
         match m.samplers[sid]? with
         | some sd => acc ||| irSamplerBit m.isVs sd.index
         | none => acc

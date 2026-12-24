@@ -12,7 +12,7 @@ Active meta-verification and infrastructure gaps against the
 controls; `36` core models across all 8 families — `rings`, `direct_wire`, `pass_tbdr`,
 `lifetime`, `queries`, `present`, `pe`, `tracing` — covered by offline manifest/config-distinction
 plus Lean 4 / shared C++ differential replay, with live per-model TLC counterexample verification
-run separately via `--live-tlc` or `dxmt9-verify-tla`) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
+run separately via `--live-tlc` or `meson test -C build --suite tla`) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
 `Dxmt9Semantics` (`556` core-only theorems including `RectBlitClearSemantics` surface ops
 and Present/Async Ring/WSI/macdrv/HUD SSOT bindings across `dxmt9_direct_metal_ops.mm`,
 `dxmt9_presenter.mm`, `dxmt9_presenter_macdrv.mm`, and `dxmt9_hud.mm`) +

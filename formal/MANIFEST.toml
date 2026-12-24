@@ -442,7 +442,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9AirValidator/AxiomAudit.lean"
-min_theorems = 87
+min_theorems = 88
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-shader-air-validator"
@@ -482,7 +482,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9MslValidator/AxiomAudit.lean"
-min_theorems = 63
+min_theorems = 71
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-shader-msl-validator"
@@ -678,7 +678,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9D3dbcValidator/AxiomAudit.lean"
-min_theorems = 52
+min_theorems = 56
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-shader-d3dbc-validator"
@@ -724,7 +724,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
-min_theorems = 88
+min_theorems = 90
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-tbdr-validator"
@@ -878,7 +878,6 @@ bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
   "src/d3d9/provider/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
-  "src/dxmt9/resources/dxmt9_lock_scope_policy.hpp",
   "src/dxmt9/resources/dxmt9_resource_pool_texture.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]

@@ -544,12 +544,20 @@ private def symOfIrAt (ir : IrModule) (instBegin : Nat) (isRoot : Bool) :
             .bin (.fbin .add false)
                  (.dot2 (getL a 0) (getL a 1) (getL b 0) (getL b 1))
                  (getL c 0)
-        | .sampleTex sid kind coord bias ddx ddy _ _ =>
+        | .sampleTex sid kind coord bias ddx ddy _ _ _ bumpDelta =>
           let bv := bias.map (fun b => getL b 0)
           let dxv := ddx.map (fun d => [getL d 0, getL d 1, getL d 2, getL d 3])
           let dyv := ddy.map (fun d => [getL d 0, getL d 1, getL d 2, getL d 3])
+          let effCoord := match bumpDelta with
+            | some bd =>
+              [.bin (.fbin .add false) (getL coord 0) (getL bd 0),
+               .bin (.fbin .add false) (getL coord 1) (getL bd 1),
+               .leaf (.f32 bitsZeroF32),
+               .leaf (.f32 bitsOneF32)]
+            | none =>
+              [getL coord 0, getL coord 1, getL coord 2, getL coord 3]
           mkSampleSym sid kind .twoD false false false
-            [getL coord 0, getL coord 1, getL coord 2, getL coord 3] bv dxv dyv lane
+            effCoord bv dxv dyv lane
         | _ => .leaf (.var id lane)
 
 private def anchorSymLane (ir : IrModule) (id lane : Nat) : SymS :=
@@ -1212,6 +1220,23 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       env' := { env' with legacyTexm := some tid, padCount := 0 }
     else
       env' := { env' with padCount := 0 }
+  let wantPs1Proj := (op == opTEXBEM || op == opTEXBEML) ||
+    (op == opTEX && prog.major == 1 && prog.minor < 4)
+  let wantBumpDelta := (op == opTEXBEM || op == opTEXBEML)
+  for k in List.range (s.instEnd - s.instBegin) do
+    if let some ii := ir.insts[s.instBegin + k]? then
+      if !ii.dead then
+        if let .sampleTex _ _ coord _ _ _ _ _ allowPs1Proj bumpDelta := ii.payload then
+          if allowPs1Proj != wantPs1Proj then
+            throw s!"SampleTex allowPs1StageProjection mismatch at pc {s.pc} (op {op})"
+          if bumpDelta.isSome != wantBumpDelta then
+            throw s!"SampleTex ps1BumpDelta presence mismatch at pc {s.pc} (op {op})"
+          if let some bd := bumpDelta then
+            for l in [2, 3] do
+              if !lowerSymEquiv (legBase l) (symOfIrAt ir s.instBegin false 12 coord l) then
+                throw s!"TEXBEM base coord lane {l} mismatch at pc {s.pc}"
+              if !lowerSymEquiv (.leaf (.f32 bitsZeroF32)) (symOfIrAt ir s.instBegin false 12 bd l) then
+                throw s!"TEXBEM bump delta lane {l} mismatch at pc {s.pc}"
   if dstIsScratch then
     let foundStore := (List.range (s.instEnd - s.instBegin)).findSome? fun k =>
       match ir.insts[s.instBegin + k]? with
@@ -1458,6 +1483,112 @@ private structure RegionOut where
   breakEdges : List (Nat × LowerEnv)
   retEdges : List (Nat × LowerEnv)
 
+private def lowerNonPhiOperands : IrPayload → List Nat
+  | .loadConstFloat _ (some r) => [r]
+  | .loadScratch _ idx => [idx]
+  | .storeScratch _ idx val _ => [idx, val]
+  | .unaryOp _ s => [s]
+  | .binaryOp _ l r => [l, r]
+  | .ternaryOp _ a b c => [a, b, c]
+  | .swizzle s _ _ _ _ _ => [s]
+  | .extractLane s _ => [s]
+  | .constructVec e0 e1 e2 e3 cnt =>
+    (if cnt > 0 then [e0] else []) ++ (if cnt > 1 then [e1] else []) ++
+    (if cnt > 2 then [e2] else []) ++ (if cnt > 3 then [e3] else [])
+  | .writeMaskMerge b val _ => [b, val]
+  | .sampleTex _ _ c bias dx dy _ _ _ bd =>
+    [c] ++ bias.toList ++ dx.toList ++ dy.toList ++ bd.toList
+  | .discard (some c) => [c]
+  | .storeOutput _ val => [val]
+  | _ => []
+
+private def irTermSuccs : IrTerm → List Nat
+  | .ret => []
+  | .br t => [t]
+  | .condBr _ t e => [t, e]
+
+private def validateIrWellFormed (ir : IrModule) : Except String Unit := do
+  if ir.blocks.isEmpty then throw "ir has no blocks"
+  let mut instToBlock : Array (Option Nat) := Array.replicate ir.insts.size none
+  let mut instPos : Array (Option Nat) := Array.replicate ir.insts.size none
+  for b in List.range ir.blocks.size do
+    match ir.blocks[b]? with
+    | none => throw s!"missing ir block {b}"
+    | some bb =>
+      if bb.id != b then throw s!"ir block id mismatch at {b}"
+      let mut seenNonPhi := false
+      let mut pos := 0
+      for idx in bb.insts do
+        match ir.insts[idx]? with
+        | none => throw s!"ir block {b} inst {idx} out of bounds"
+        | some inst =>
+          if instToBlock[idx]?.join.isSome then
+            throw s!"ir inst {idx} placed in multiple blocks"
+          instToBlock := instToBlock.set! idx (some b)
+          instPos := instPos.set! idx (some pos)
+          if !inst.dead then
+            match inst.payload with
+            | .phi _ =>
+              if b == 0 then throw s!"entry block 0 contains live phi {idx}"
+              if seenNonPhi then throw s!"ir block {b} phi {idx} after non-phi"
+            | _ => seenNonPhi := true
+          pos := pos + 1
+  for b in List.range ir.blocks.size do
+    match ir.blocks[b]? with
+    | none => pure ()
+    | some bb =>
+      let mut pos := 0
+      for idx in bb.insts do
+        if let some inst := ir.insts[idx]? then
+          if !inst.dead then
+            match inst.payload with
+            | .phi incoming =>
+              for (pred, val) in incoming do
+                match ir.blocks[pred]? with
+                | none => throw s!"phi {idx} pred block {pred} out of bounds"
+                | some pbb =>
+                  if !(irTermSuccs pbb.term).contains b then
+                    throw s!"phi {idx} pred {pred} does not branch to block {b}"
+                match ir.insts[val]? with
+                | none => throw s!"phi {idx} incoming val {val} out of bounds"
+                | some vInst =>
+                  if vInst.dead then throw s!"phi {idx} incoming val {val} is dead"
+            | pay =>
+              for u in lowerNonPhiOperands pay do
+                match ir.insts[u]? with
+                | none => throw s!"ir inst {idx} operand {u} out of bounds"
+                | some uInst =>
+                  if uInst.dead then throw s!"ir inst {idx} references dead operand {u}"
+                  if instToBlock[u]?.join == some b then
+                    match instPos[u]?.join with
+                    | some up =>
+                      if up >= pos then
+                        throw s!"ir block {b} intra-block use-before-def: {idx} uses {u}"
+                    | none => throw s!"ir block {b} missing pos for {u}"
+        pos := pos + 1
+      match bb.term with
+      | .ret => pure ()
+      | .br t =>
+        if t >= ir.blocks.size then throw s!"ir block {b} br target {t} out of bounds"
+      | .condBr c t e =>
+        if t >= ir.blocks.size || e >= ir.blocks.size then
+          throw s!"ir block {b} condBr target out of bounds"
+        match ir.insts[c]? with
+        | none => throw s!"ir block {b} condBr cond {c} out of bounds"
+        | some cInst =>
+          if cInst.dead then throw s!"ir block {b} condBr cond {c} is dead"
+
+private def firstBlockOfNodes : List LowerTraceNode → Option Nat
+  | .block bid _ :: _ => some bid
+  | .ifNode _ condBlk _ _ _ _ _ _ _ _ _ _ _ :: _ => some condBlk
+  | .loopNode _ preheader _ _ _ _ _ _ _ _ _ _ _ :: _ => some preheader
+  | .breakNode _ predBlk _ _ condBlkOpt _ :: _ => some (condBlkOpt.getD predBlk)
+  | .callNode _ entry _ _ _ _ :: _ => some entry
+  | .callRetNode _ predBlk _ :: _ => some predBlk
+  | .retNode _ blk _ _ :: _ => some blk
+  | .deadSkip _ _ :: rest => firstBlockOfNodes rest
+  | [] => none
+
 private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
     (ir : IrModule) : Nat → LowerEnv → Option Nat → List LowerTraceNode → Except String RegionOut
   | 0, _, _, _ => .error "lower trace nesting fuel exhausted"
@@ -1479,20 +1610,35 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           let nextPrePair :=
             if !isPs1 || isCoissue then none else some curEnv
           pure (nextEnv, nextPrePair)) (env, (none : Option LowerEnv))
+        match rest with
+        | .block nextB _ :: _ =>
+          if bid != nextB then
+            if ir.blocks[bid]?.map (·.term) != some (.br nextB) then
+              throw s!"block {bid} missing br to sequential block {nextB}"
+        | _ => pure ()
         pure { env := e', terminated := false, lastBlock := some bid, breakEdges := [], retEdges := [] }
       | .retNode _ blk isEp epInstBegin =>
+        if ir.blocks[blk]?.map (·.term) != some .ret then
+          throw s!"retNode block {blk} terminator must be ret"
         if isEp then checkEpilogueOutputs prog decls ir env blk epInstBegin
         pure { env := env, terminated := true, lastBlock := some blk, breakEdges := [], retEdges := [] }
-      | .callRetNode _ predBlk _ =>
+      | .callRetNode _ predBlk exitBlk =>
+        if ir.blocks[predBlk]?.map (·.term) != some (.br exitBlk) then
+          throw s!"callRetNode block {predBlk} terminator must br to {exitBlk}"
         pure { env := env, terminated := true, lastBlock := some predBlk,
                breakEdges := [], retEdges := [(predBlk, env)] }
-      | .breakNode pc predBlk _ condOpt condBlkOpt condInstBegin => do
+      | .breakNode pc predBlk exitBlk condOpt condBlkOpt condInstBegin => do
+        if ir.blocks[predBlk]?.map (·.term) != some (.br exitBlk) then
+          throw s!"BREAK at pc {pc} pred block {predBlk} terminator must br to {exitBlk}"
         match condOpt, condBlkOpt with
         | some cv, some cb =>
           match ir.blocks[cb]? with
-          | some { term := .condBr termCond tBlk _, .. } =>
+          | some { term := .condBr termCond tBlk contBlk, .. } =>
             if termCond != cv || tBlk != predBlk then
               throw s!"BREAK at pc {pc} condBr mismatch at block {cb}"
+            if let some nextB := firstBlockOfNodes rest then
+              if contBlk != nextB then
+                throw s!"BREAK at pc {pc} condBr fallthrough {contBlk} != {nextB}"
           | _ => throw s!"BREAK at pc {pc} block {cb} missing condBr"
           let expCond ← expectedBreakCondSym prog decls ir env pc
           let actCond := symOfIrAt ir condInstBegin false 10 cv 0
@@ -1504,7 +1650,12 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           pure { env := env, terminated := true, lastBlock := some predBlk,
                  breakEdges := [(predBlk, env)], retEdges := [] }
         | some _, none => throw s!"BREAK at pc {pc} missing condBlock"
-      | .callNode _ _ callBody callExit exitMap body => do
+      | .callNode _ entry callBody callExit exitMap body => do
+        if ir.blocks[entry]?.map (·.term) != some (.br callBody) then
+          throw s!"CALL entry block {entry} terminator must br to {callBody}"
+        if let some b0 := firstBlockOfNodes body then
+          if b0 != callBody then
+            throw s!"CALL body first block {b0} != callBody {callBody}"
         let savedAL := envGet env (12, 0)
         let inner ← checkLowerNodes strict prog decls ir fuel env (some callBody) body
         let retEdges := inner.retEdges ++
@@ -1514,6 +1665,10 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           pure { env := inner.env, terminated := true, lastBlock := inner.lastBlock,
                  breakEdges := inner.breakEdges, retEdges := [] }
         | some ce =>
+          if !inner.terminated then
+            let tailB := inner.lastBlock.getD callBody
+            if ir.blocks[tailB]?.map (·.term) != some (.br ce) then
+              throw s!"CALL tail block {tailB} terminator must br to callExit {ce}"
           checkMergeEdgesAgainstPhis prog decls ir ce retEdges exitMap
           let merged := applyRegMap inner.env exitMap
           let restored := match savedAL with
@@ -1523,10 +1678,32 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
                  breakEdges := inner.breakEdges, retEdges := [] }
       | .ifNode pc condBlk condVal condInstBegin mergeBlk thenExit elseIncoming
           thenTerm elseTerm isPredGuard thenBody elseBody mergeMap => do
+        let hasElse := !isPredGuard && !elseBody.isEmpty
         match ir.blocks[condBlk]? with
-        | some { term := .condBr termCond _ _, .. } =>
+        | some { term := .condBr termCond tBlk eBlk, .. } =>
           if termCond != condVal then
             throw s!"IF at pc {pc} condBr condition mismatch at block {condBlk}"
+          if let some te := thenExit then
+            if tBlk != te then
+              throw s!"IF at pc {pc} condBr then target {tBlk} != {te}"
+            if let some tb0 := firstBlockOfNodes thenBody then
+              if tb0 != te then
+                throw s!"IF at pc {pc} thenBody first block {tb0} != {te}"
+          if hasElse then
+            match elseIncoming with
+            | some ee =>
+              if eBlk != ee then
+                throw s!"IF at pc {pc} condBr else target {eBlk} != {ee}"
+              if let some eb0 := firstBlockOfNodes elseBody then
+                if eb0 != ee then
+                  throw s!"IF at pc {pc} elseBody first block {eb0} != {ee}"
+            | none => throw s!"IF at pc {pc} missing else entry block"
+          else
+            match mergeBlk with
+            | some mb =>
+              if eBlk != mb then
+                throw s!"IF at pc {pc} condBr false target {eBlk} != merge {mb}"
+            | none => throw s!"IF at pc {pc} missing mergeBlock for no-else branch"
         | _ => throw s!"IF at pc {pc} block {condBlk} missing condBr"
         let expCond ← expectedIfCondSym prog decls ir env pc isPredGuard
         let actCond := symOfIrAt ir condInstBegin false 10 condVal 0
@@ -1543,6 +1720,14 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           match mergeBlk with
           | none => throw s!"IF at pc {pc} missing mergeBlock"
           | some mb =>
+            if !tOut.terminated then
+              let tB := tOut.lastBlock.getD (thenExit.getD condBlk)
+              if ir.blocks[tB]?.map (·.term) != some (.br mb) then
+                throw s!"IF at pc {pc} then exit block {tB} terminator must br to merge {mb}"
+            if hasElse && !eOut.terminated then
+              let eB := eOut.lastBlock.getD (elseIncoming.getD condBlk)
+              if ir.blocks[eB]?.map (·.term) != some (.br mb) then
+                throw s!"IF at pc {pc} else exit block {eB} terminator must br to merge {mb}"
             if isPredGuard && tOut.terminated then
               pure { env := env, terminated := false, lastBlock := some mb,
                      breakEdges := allBreaks, retEdges := allRets }
@@ -1558,6 +1743,8 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
                      lastBlock := some mb, breakEdges := allBreaks, retEdges := allRets }
       | .loopNode pc preheader header exitBlk iterPhi aLPhi countVal condInstBegin
           isLoop latch dirtyPhis exitMap body => do
+        if ir.blocks[preheader]?.map (·.term) != some (.br header) then
+          throw s!"loop at pc {pc} preheader {preheader} terminator must br to header {header}"
         let inst ← match prog.insts[pc]? with
           | some i => .ok i
           | none => .error s!"loop pc {pc} out of bounds"
@@ -1582,9 +1769,12 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           | _ => throw s!"loop at pc {pc} count nonNeg malformed"
         | _ => throw s!"loop at pc {pc} countVal malformed"
         match ir.blocks[header]? with
-        | some { term := .condBr contCond _ termExit, .. } =>
+        | some { term := .condBr contCond bodyBlk termExit, .. } =>
           if termExit != exitBlk then
             throw s!"loop at pc {pc} header exitBlock mismatch"
+          if let some b0 := firstBlockOfNodes body then
+            if bodyBlk != b0 then
+              throw s!"loop at pc {pc} header body target {bodyBlk} != {b0}"
           match ir.insts[contCond]? with
           | some { payload := .binaryOp .lt lhs rhs, .. } =>
             if lhs != iterPhi || rhs != countVal then
@@ -1637,6 +1827,11 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           loopEnv := envSet loopEnv (12, 0) alp
         loopEnv := applyRegMap loopEnv dirtyPhis
         let bodyOut ← checkLowerNodes strict prog decls ir fuel loopEnv none body
+        if let some lb := latch then
+          if ir.blocks[lb]?.map (·.term) != some (.br header) then
+            throw s!"loop at pc {pc} latch block {lb} terminator must br to header {header}"
+          if !bodyOut.terminated && bodyOut.lastBlock.isSome && bodyOut.lastBlock != some lb then
+            throw s!"loop at pc {pc} body exit block mismatch with latch {lb}"
         for (rk, ri, pid) in dirtyPhis do
           if rk == 15 && ri == 0xff00 then continue
           let laneCnt := if rk == 12 then 1 else 4
@@ -1665,6 +1860,9 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
 def validateD3dbcToIrWithReason (tr : LowerTrace) : Except String Unit := do
   let prog ← validateD3dbcDecode tr.rawWords tr.cppDecoded
   validateLowerDecls prog tr.decls tr.ir
+  validateIrWellFormed tr.ir
+  if let some b0 := firstBlockOfNodes tr.body then
+    if b0 != 0 then throw s!"lower trace entry block {b0} must be 0"
   let initEnv : LowerEnv := { regs := [], legacyTexm := none, padCount := 0 }
   let _ ← checkLowerNodes tr.strictFloat prog tr.decls tr.ir (tr.body.length + 64) initEnv none tr.body
   pure ()
@@ -1732,7 +1930,7 @@ theorem validateD3dbcToIr_step_lane_sound (O : ExtOracle) (env : RuntimeEnv)
       ← evalSymS_normLowerSymS O .strict env irE scAt act,
       hNorm]
 
-theorem validateD3dbcToIr_sound (tr : LowerTrace) (h : validateD3dbcToIr tr = true) :
+theorem validateD3dbcToIr_checks_hold (tr : LowerTrace) (h : validateD3dbcToIr tr = true) :
     (∃ dec, decodeD3dbcWords tr.rawWords = .ok dec ∧
             inlineD3dbcSubroutines dec = .ok tr.cppDecoded) ∧
     validateLowerDecls tr.cppDecoded tr.decls tr.ir = .ok () ∧
@@ -1741,20 +1939,16 @@ theorem validateD3dbcToIr_sound (tr : LowerTrace) (h : validateD3dbcToIr tr = tr
    validateD3dbcToIr_decls_sound tr h,
    (validateD3dbcToIr_ok_iff tr).mp h⟩
 
-theorem validateD3dbcToIr_obs_unique (O : ExtOracle) (mm : MathMode)
-    (tr : LowerTrace) (env : RuntimeEnv) (fuel : Nat) (o1 o2 : FinalObs)
-    (hv : validateD3dbcToIr tr = true)
-    (h1 : evalIr O mm tr.ir env fuel = .done o1)
-    (h2 : evalIr O mm tr.ir env fuel = .done o2) : o1 = o2 := by
-  let _ := hv
-  exact evalIr_deterministic O mm tr.ir env fuel o1 o2 h1 h2
+theorem validateD3dbcToIr_ir_deterministic (O : ExtOracle) (mm : MathMode)
+    (ir : IrModule) (env : RuntimeEnv) (fuel : Nat) (o1 o2 : FinalObs)
+    (h1 : evalIr O mm ir env fuel = .done o1)
+    (h2 : evalIr O mm ir env fuel = .done o2) : o1 = o2 :=
+  evalIr_deterministic O mm ir env fuel o1 o2 h1 h2
 
-theorem validateD3dbcToIr_d3dbc_obs_unique (O : ExtOracle) (tr : LowerTrace)
-    (st : D3dbcState) (pc fuel : Nat) (o1 o2 : FinalObs)
-    (hv : validateD3dbcToIr tr = true)
-    (h1 : evalD3dbc O tr.strictFloat tr.cppDecoded st pc fuel = .done o1)
-    (h2 : evalD3dbc O tr.strictFloat tr.cppDecoded st pc fuel = .done o2) : o1 = o2 := by
-  let _ := hv
-  exact evalD3dbc_deterministic O tr.strictFloat tr.cppDecoded st pc fuel o1 o2 h1 h2
+theorem validateD3dbcToIr_d3dbc_deterministic (O : ExtOracle) (strictFloat : Bool)
+    (prog : DecodedD3dbc) (st : D3dbcState) (pc fuel : Nat) (o1 o2 : FinalObs)
+    (h1 : evalD3dbc O strictFloat prog st pc fuel = .done o1)
+    (h2 : evalD3dbc O strictFloat prog st pc fuel = .done o2) : o1 = o2 :=
+  evalD3dbc_deterministic O strictFloat prog st pc fuel o1 o2 h1 h2
 
 end Dxmt9D3dbcValidator

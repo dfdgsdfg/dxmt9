@@ -14,7 +14,7 @@ EXTENDS Naturals, TLC
 \* All invariants are state-derived (zero fault-only flags).
 
 CONSTANT Mode
-ASSUME Mode \in {"Normal", "RestartBeforeRingReset", "SkipGpuDrain"}
+ASSUME Mode \in {"Normal", "RestartBeforeRingReset", "SkipGpuDrain", "SkipWaterlineSync"}
 
 MaxSeq == 3
 
@@ -131,7 +131,7 @@ SyncWaterlines ==
   /\ ~workerRunning
   /\ (gpuCompletedSeq = gpuSubmittedSeq \/ Mode = "SkipGpuDrain")
   /\ waterlinesSynced' = TRUE
-  /\ completedSeq' = admittedSeq
+  /\ completedSeq' = IF Mode = "SkipWaterlineSync" THEN completedSeq ELSE admittedSeq
   /\ recoveryPhase' = "WaterlinesSynced"
   /\ UNCHANGED <<deviceEpoch, recoveryStarted, failStop, workerRunning,
                  ringResetDone, admittedSeq, gpuSubmittedSeq, gpuCompletedSeq,
@@ -207,12 +207,21 @@ WaterlineOrder ==
 EpochAdvancesOnRecovery ==
   (recoveryPhase = "Recovered") => (deviceEpoch >= 2)
 
+WaterlinesSyncedMatchesAdmitted ==
+  (recoveryPhase = "WaterlinesSynced") => (completedSeq = admittedSeq)
+
+ResetSynchronizesGpuWaterlines ==
+  (recoveryPhase = "Resetting") =>
+    (completedSeq = admittedSeq /\ gpuSubmittedSeq = admittedSeq /\ gpuCompletedSeq = admittedSeq)
+
 Safety ==
   /\ TypeOK
   /\ NoRestartBeforeRingReset
   /\ NoResetWithUndrainedGpu
   /\ WaterlineOrder
   /\ EpochAdvancesOnRecovery
+  /\ WaterlinesSyncedMatchesAdmitted
+  /\ ResetSynchronizesGpuWaterlines
 
 FairSpec ==
   /\ Spec

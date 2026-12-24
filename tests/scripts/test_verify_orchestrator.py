@@ -249,6 +249,131 @@ class VerifyOrchestratorTests(unittest.TestCase):
             self.assertEqual(rc_strict, 1)
             self.assertEqual(rec_s["status"], "fail")
 
+    def test_tri_oracle_rejects_garbage_tla_cfg_and_comment_only_ce(self) -> None:
+        from scripts.check.verify_tla_tri_oracle import run_tri_oracle
+
+        for kind in ("garbage_tla", "garbage_cfg", "comment_only_ce"):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_root = Path(tmp)
+                shutil.copytree(ROOT / "formal/tla", tmp_root / "formal/tla")
+                shutil.copytree(ROOT / "tests/verification/fuzz", tmp_root / "tests/verification/fuzz",
+                                ignore=shutil.ignore_patterns("target"))
+                pe_dir = tmp_root / "formal/tla/pe"
+                if kind == "garbage_tla":
+                    (pe_dir / "PeStateBlockValues.tla").write_text("not valid tla\n")
+                elif kind == "garbage_cfg":
+                    (pe_dir / "PeStateBlockValues.stale-apply.counterexample.cfg").write_text(
+                        "GARBAGE DIRECTIVE foo\n"
+                    )
+                else:
+                    safe_txt = (pe_dir / "PeStateBlockValues.cfg").read_text()
+                    (pe_dir / "PeStateBlockValues.stale-apply.counterexample.cfg").write_text(
+                        safe_txt + "\n\\* comment-only diff\n"
+                    )
+                rc, receipt = run_tri_oracle(
+                    tmp_root, ROOT / "build", live_tlc=False, strict=True,
+                    model_filter="PeStateBlockValues",
+                )
+                self.assertEqual(rc, 1, f"{kind} should fail: {receipt}")
+                self.assertEqual(receipt["status"], "fail", kind)
+
+    def test_prove_audit_axioms_rejects_duplicates_and_non_dxmt9(self) -> None:
+        sys.path.insert(0, str(ROOT / "formal"))
+        try:
+            import prove
+        finally:
+            sys.path.remove(str(ROOT / "formal"))
+
+        ok_dup, _ = prove._audit_axioms(
+            "test",
+            "'Dxmt9Foo.bar' depends on axioms: [propext]\n"
+            "'Dxmt9Foo.bar' depends on axioms: [propext]\n",
+            2,
+        )
+        self.assertFalse(ok_dup)
+        ok_ext, _ = prove._audit_axioms(
+            "test",
+            "'Nat.add_comm' depends on axioms: [propext]\n",
+            1,
+        )
+        self.assertFalse(ok_ext)
+        ok_good, count = prove._audit_axioms(
+            "test",
+            "'Dxmt9Foo.a' depends on axioms: [propext]\n"
+            "'Dxmt9Foo.b' does not depend on any axioms\n",
+            2,
+        )
+        self.assertTrue(ok_good)
+        self.assertEqual(count, 2)
+
+    def test_binding_audit_rejects_if0_string_member_and_unbuilt_tu(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "formal/lean/Dxmt9Semantics").mkdir(parents=True)
+            (root / "formal/lean/Dxmt9Semantics/Real.lean").write_text(
+                "namespace Dxmt9Semantics.Real\ndef helper : Nat := 1\nend Dxmt9Semantics.Real\n"
+            )
+            (root / "formal/tla/rings").mkdir(parents=True)
+            (root / "formal/tla/rings/Model.tla").write_text("---- MODULE Model ----\n")
+            (root / "formal/tla/rings/Model.cfg").write_text("")
+            (root / "formal/tla/MANIFEST.toml").write_text(
+                '[counts]\nsafety = 1\nprogress = 0\ncounterexample = 0\ntotal = 1\n'
+                '[generated]\ndir = "generated"\ntables = []\n'
+                '[[model]]\nname = "Model"\ndomain = "rings"\n'
+            )
+            (root / "specs").mkdir()
+            (root / "specs/s.md").write_text("# s\n")
+            (root / "src/generated").mkdir(parents=True)
+            (root / "src/generated/foo.generated.hpp").write_text(
+                "#pragma once\n"
+                "// @lean-extracted: Dxmt9Semantics.Real.helper\n"
+                "[[nodiscard]] inline constexpr int deadA() noexcept { return 1; }\n"
+                "[[nodiscard]] inline int deadPlain() noexcept { return 2; }\n"
+                "[[nodiscard]] inline constexpr int liveAfterSep() noexcept { return 3; }\n"
+            )
+            (root / "src/built.cpp").write_text(
+                '#include "generated/foo.generated.hpp"\n'
+                "// @formal-binding: domain=rings lean=Dxmt9Semantics.Real tla=formal/tla/rings/Model.tla\n"
+                "#if 0\n"
+                "void f0() { deadA(); deadPlain(); }\n"
+                "#endif\n"
+                'const char* s = "deadA() deadPlain()";\n'
+                "template <class T> void f1(T& o, T* p) { o.deadA(); p->deadPlain(); }\n"
+                "int f_sep() { int x = 2'000'000'000; return x + liveAfterSep(); }\n"
+            )
+            (root / "src/orphan.cpp").write_text(
+                '#include "generated/foo.generated.hpp"\n'
+                "void f2() { (void)deadA(); (void)deadPlain(); }\n"
+            )
+            (root / "build").mkdir()
+            (root / "build/compile_commands.json").write_text(
+                json.dumps([
+                    {
+                        "directory": str(root / "build"),
+                        "file": str(root / "src/built.cpp"),
+                        "command": "c++ -c src/built.cpp",
+                    }
+                ])
+            )
+            (root / "formal/MANIFEST.toml").write_text(
+                '[meta]\nschema = "dxmt9.formal-manifest.v1"\nlean_dir = "formal/lean"\n'
+                'tla_dir = "formal/tla"\ntla_manifest = "formal/tla/MANIFEST.toml"\n'
+                '[[lean_suite]]\nname = "sem"\nrequired_files = ["Dxmt9Semantics/Real.lean"]\n'
+                '[[generated_header]]\nkey = "foo"\ntarget = "src/generated/foo.generated.hpp"\n'
+                'domain = "rings"\nlean_module = "Dxmt9Semantics.Real"\nrequirements = []\n'
+                '[[domain]]\nname = "rings"\nspec = "specs/s.md"\nrequirements = []\n'
+                'lean_modules = ["Dxmt9Semantics.Real"]\ntla_domain = "rings"\n'
+                'generated_headers = ["src/generated/foo.generated.hpp"]\n'
+                'bound_sources = ["src/built.cpp"]\n'
+                'verification_tests = []\ngpu_oracles = []\nexclusions = []\n'
+            )
+            errors = audit(root)
+            self.assertTrue(any("::deadA has 0 callers in src/" in e for e in errors), errors)
+            self.assertTrue(any("::deadPlain has 0 callers in src/" in e for e in errors), errors)
+            self.assertFalse(any("::liveAfterSep" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()

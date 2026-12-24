@@ -123,14 +123,14 @@ Test target names are stable and prefixed `dxmt9-` (e.g. `dxmt9-core-device-cove
 `dxmt9-verify-lean-semantics`, `dxmt9-ring-lean-differential-spec`,
 `dxmt9-state-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`,
 `dxmt9-semantics-lean-differential-spec`, `dxmt9-semantics-metal-gpu-oracle-spec`,
-`dxmt9-verify-tla`, `dxmt9-smoke`). Pick the smallest relevant target for the
+`dxmt9-verify-tla-inventory`, `meson test -C build --suite tla`, `dxmt9-smoke`). Pick the smallest relevant target for the
 change. For ring changes (`R-VERIF-10`), run `dxmt9-verify-lean-rings` (or
 `bash scripts/check/verify_lean_rings.sh`) and `dxmt9-ring-lean-differential-spec`.
 For queue / resource-lifetime / present / encoder / query / stateful-pass /
 shader-policy changes (`R-VERIF-1`–`6`, `R-VERIF-11`–`16`), run
 `dxmt9-verify-lean-formal` (or `bash scripts/check/verify_lean_formal.sh`),
 `dxmt9-state-lean-differential-spec` / `dxmt9-formal-lean-differential-spec`,
-and `dxmt9-verify-tla` (needs `TLA2TOOLS_JAR` set — see README). For D3D9-to-Metal
+and `meson test -C build --suite tla` (or `dxmt9-verify-tla-<domain>`; needs `TLA2TOOLS_JAR` set — see README; `dxmt9-verify-tla-inventory` checks manifest/tables only). For D3D9-to-Metal
 coordinate / rasterization / shader-lowering / format-swizzle-state semantic
 changes (`R-VERIF-18`–`21`), run `dxmt9-verify-lean-semantics` (or
 `bash scripts/check/verify_lean_semantics.sh`),

@@ -276,6 +276,10 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
               os << ' ';
               appendOptVal(os, x.ddy);
               os << ' ' << (x.projected ? 1u : 0u) << ' ' << (x.flip2D ? 1u : 0u);
+              if (x.allowPs1StageProjection || x.ps1BumpDelta.has_value()) {
+                os << ' ' << (x.allowPs1StageProjection ? 1u : 0u) << ' ';
+                appendOptVal(os, x.ps1BumpDelta);
+              }
             },
             [&](const Discard& x) {
               os << "DISC ";

@@ -16,10 +16,12 @@ EXTENDS Naturals, TLC
 
 CONSTANTS
   SkipRawWawBarrier,
+  SkipWarBarrier,
   WarDropsWrittenSet,
   ZeroSubmaskNotAll
 
 ASSUME SkipRawWawBarrier \in BOOLEAN
+ASSUME SkipWarBarrier \in BOOLEAN
 ASSUME WarDropsWrittenSet \in BOOLEAN
 ASSUME ZeroSubmaskNotAll \in BOOLEAN
 
@@ -31,10 +33,11 @@ VARIABLES
   hwRead,           \* SUBSET Subs: read inside open compute encoder
   trackedWritten,   \* SUBSET Subs: encoder shadow written set
   trackedRead,      \* SUBSET Subs: encoder shadow read set
-  unbarrieredRawWaw \* BOOLEAN: set unconditionally if write->access lacked devVis
+  unbarrieredRawWaw,\* BOOLEAN: set unconditionally if write->access lacked devVis
+  unbarrieredWar    \* BOOLEAN: set unconditionally if read->write lacked exec barrier
 
 vars == << hwDirtyExplicit, hwDirtyZeroMask, hwRead,
-           trackedWritten, trackedRead, unbarrieredRawWaw >>
+           trackedWritten, trackedRead, unbarrieredRawWaw, unbarrieredWar >>
 
 Init ==
   /\ hwDirtyExplicit = {}
@@ -43,14 +46,17 @@ Init ==
   /\ trackedWritten = {}
   /\ trackedRead = {}
   /\ unbarrieredRawWaw = FALSE
+  /\ unbarrieredWar = FALSE
 
 ApplyWrite(trueMask, effMask, isZeroMask) ==
   LET emitDevVis == ((trackedWritten \cap effMask) # {}) /\ ~SkipRawWawBarrier
-      emitWar == ~emitDevVis /\ ((trackedRead \cap effMask) # {})
+      emitWar == ~emitDevVis /\ ((trackedRead \cap effMask) # {}) /\ ~SkipWarBarrier
       hwDirtyAll == hwDirtyExplicit \cup hwDirtyZeroMask
       missedRawWaw == ((hwDirtyAll \cap trueMask) # {}) /\ ~emitDevVis
+      missedWar == ((hwRead \cap trueMask) # {}) /\ ~emitDevVis /\ ~emitWar
   IN
   /\ unbarrieredRawWaw' = (unbarrieredRawWaw \/ missedRawWaw)
+  /\ unbarrieredWar' = (unbarrieredWar \/ missedWar)
   /\ trackedWritten' = IF emitDevVis THEN effMask
                        ELSE IF emitWar /\ WarDropsWrittenSet THEN effMask
                        ELSE trackedWritten \cup effMask
@@ -80,6 +86,7 @@ ReadSub(s) ==
          missedRaw == ((hwDirtyAll \cap {s}) # {}) /\ ~emitDevVis
      IN
      /\ unbarrieredRawWaw' = (unbarrieredRawWaw \/ missedRaw)
+     /\ UNCHANGED unbarrieredWar
      /\ trackedWritten' = IF emitDevVis THEN {} ELSE trackedWritten
      /\ trackedRead' = IF emitDevVis THEN {s} ELSE trackedRead \cup {s}
      /\ hwDirtyExplicit' = IF emitDevVis THEN {} ELSE hwDirtyExplicit
@@ -93,7 +100,7 @@ CloseEncoder ==
   /\ hwRead' = {}
   /\ trackedWritten' = {}
   /\ trackedRead' = {}
-  /\ UNCHANGED unbarrieredRawWaw
+  /\ UNCHANGED << unbarrieredRawWaw, unbarrieredWar >>
 
 Next ==
   \/ WriteZeroSubmask
@@ -110,8 +117,11 @@ TypeOK ==
   /\ trackedWritten \subseteq Subs
   /\ trackedRead \subseteq Subs
   /\ unbarrieredRawWaw \in BOOLEAN
+  /\ unbarrieredWar \in BOOLEAN
 
 NoIntraRawWawHazard == ~unbarrieredRawWaw
+NoIntraWarHazard == ~unbarrieredWar
+TrackedReadCoversHwRead == hwRead \subseteq trackedRead
 WarPreservesWrittenSet == hwDirtyExplicit \subseteq trackedWritten
 ZeroSubmaskCoversAll == hwDirtyZeroMask \subseteq trackedWritten
 

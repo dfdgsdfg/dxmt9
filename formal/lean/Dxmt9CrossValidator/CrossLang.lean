@@ -139,7 +139,7 @@ def irFusedInstsCompatible (sIr fIr : IrModule) : Bool :=
   sIr.insts.toList.all fun inst =>
     if inst.dead then true
     else match inst.payload with
-      | .sampleTex sid kind _ _ _ _ _ _ =>
+      | .sampleTex sid kind _ _ _ _ _ _ _ _ =>
         match sIr.samplers[sid]?, fIr.samplers[sid]? with
         | some sdS, some sdF =>
           if eqB sdS.fusedTileSlot sdF.fusedTileSlot then true
@@ -207,10 +207,11 @@ def payloadFusedMatch (f2s : Array (Option Nat)) (sPay fPay : IrPayload) : Bool 
     (fN <= 3 || eqB (remapVal f2s f3) (some s3))
   | .writeMaskMerge sB sV sM, .writeMaskMerge fB fV fM =>
     eqB (remapVal f2s fB) (some sB) && eqB (remapVal f2s fV) (some sV) && eqB sM fM
-  | .sampleTex sSid sK sC sB sDx sDy sP sFl, .sampleTex fSid fK fC fB fDx fDy fP fFl =>
+  | .sampleTex sSid sK sC sB sDx sDy sP sFl sAp sBd,
+    .sampleTex fSid fK fC fB fDx fDy fP fFl fAp fBd =>
     eqB sSid fSid && eqB sK fK && eqB (remapVal f2s fC) (some sC) &&
     optValMatches f2s sB fB && optValMatches f2s sDx fDx && optValMatches f2s sDy fDy &&
-    eqB sP fP && eqB sFl fFl
+    eqB sP fP && eqB sFl fFl && eqB sAp fAp && optValMatches f2s sBd fBd
   | .discard sC, .discard fC => optValMatches f2s sC fC
   | .storeOutput sO sV, .storeOutput fO fV =>
     eqB sO fO && eqB (remapVal f2s fV) (some sV)
@@ -226,7 +227,7 @@ def isCanonicalFusedSample (fusedPairs : List (Nat × Nat))
     (sSamplers fSamplers : Array IrSamplerInfo) (sTy fTy : ValueType)
     (sPay fPay : IrPayload) : Bool :=
   match sPay, fPay with
-  | .sampleTex sidS kindS _ _ _ _ _ _, .sampleTex sidF kindF _ _ _ _ _ _ =>
+  | .sampleTex sidS kindS _ _ _ _ _ _ _ _, .sampleTex sidF kindF _ _ _ _ _ _ _ _ =>
     eqB sidS sidF &&
     match sSamplers[sidS]?, fSamplers[sidF]? with
     | some sdS, some sdF =>
@@ -247,7 +248,7 @@ def instFusedEquiv (fusedPairs : List (Nat × Nat))
   else
     (payloadFusedMatch f2s sInst.payload fInst.payload &&
       match fInst.payload with
-      | .sampleTex sid _ _ _ _ _ _ _ =>
+      | .sampleTex sid _ _ _ _ _ _ _ _ _ =>
         match sSamplers[sid]?, fSamplers[sid]? with
         | some sdS, some sdF => eqB sdS.fusedTileSlot sdF.fusedTileSlot
         | _, _ => false

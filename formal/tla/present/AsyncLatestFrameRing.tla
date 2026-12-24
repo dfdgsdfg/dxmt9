@@ -59,9 +59,7 @@ VARIABLES
   latestPublishedSerial,
   currentGen,
   stopped,
-  everViolatedRecycle,
-  everPresentedStaleGen,
-  everViolatedAnchorRecycle
+  everPresentedStaleGen
 
 vars ==
   << slotState,
@@ -74,9 +72,7 @@ vars ==
      latestPublishedSerial,
      currentGen,
      stopped,
-     everViolatedRecycle,
-     everPresentedStaleGen,
-     everViolatedAnchorRecycle >>
+     everPresentedStaleGen >>
 
 Init ==
   /\ slotState                 = [s \in Slots |-> "Free"]
@@ -89,9 +85,7 @@ Init ==
   /\ latestPublishedSerial     = 0
   /\ currentGen                = 1
   /\ stopped                   = FALSE
-  /\ everViolatedRecycle       = FALSE
   /\ everPresentedStaleGen     = FALSE
-  /\ everViolatedAnchorRecycle = FALSE
 
 ProducerAcquire(s) ==
   /\ ~stopped
@@ -102,16 +96,14 @@ ProducerAcquire(s) ==
   /\ slotGen' = [slotGen EXCEPT ![s] = currentGen]
   /\ nextSerial' = nextSerial + 1
   /\ UNCHANGED << readySlot, presentingSlot, prevAnchorSlot, latestPublishedSerial,
-                  currentGen, stopped, everViolatedRecycle, everPresentedStaleGen,
-                  everViolatedAnchorRecycle >>
+                  currentGen, stopped, everPresentedStaleGen >>
 
 ProducerSubmit(s) ==
   /\ slotState[s] = "Acquired"
   /\ slotState' = [slotState EXCEPT ![s] = "Submitted"]
   /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
                   nextSerial, latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen,
-                  everViolatedAnchorRecycle >>
+                  everPresentedStaleGen >>
 
 GpuCompleteOk(s) ==
   /\ slotState[s] = "Submitted"
@@ -132,16 +124,14 @@ GpuCompleteOk(s) ==
        /\ slotState' = [slotState EXCEPT ![s] = "Free"]
        /\ UNCHANGED << readySlot, latestPublishedSerial >>
   /\ UNCHANGED << slotSerial, slotGen, presentingSlot, prevAnchorSlot, nextSerial,
-                  currentGen, stopped, everViolatedRecycle, everPresentedStaleGen,
-                  everViolatedAnchorRecycle >>
+                  currentGen, stopped, everPresentedStaleGen >>
 
 GpuCompleteError(s) ==
   /\ slotState[s] = "Submitted"
   /\ slotState' = [slotState EXCEPT ![s] = "Free"]
   /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
                   nextSerial, latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen,
-                  everViolatedAnchorRecycle >>
+                  everPresentedStaleGen >>
 
 PresenterLatch ==
   /\ presentingSlot = 0
@@ -159,8 +149,7 @@ PresenterLatch ==
        /\ readySlot' = 0
        /\ UNCHANGED << presentingSlot, everPresentedStaleGen >>
   /\ UNCHANGED << slotSerial, slotGen, prevAnchorSlot, nextSerial,
-                  latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everViolatedAnchorRecycle >>
+                  latestPublishedSerial, currentGen, stopped >>
 
 PresenterFinish ==
   /\ presentingSlot # 0
@@ -179,28 +168,25 @@ PresenterFinish ==
        /\ UNCHANGED prevAnchorSlot
   /\ UNCHANGED << slotSerial, slotGen, readySlot, nextSerial,
                   latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen,
-                  everViolatedAnchorRecycle >>
+                  everPresentedStaleGen >>
 
 BuggyEarlyRecycle(s) ==
   /\ ALLOW_RECYCLE_WHILE_PRESENTING
   /\ presentingSlot = s
   /\ slotState[s] = "Presenting"
   /\ slotState' = [slotState EXCEPT ![s] = "Free"]
-  /\ everViolatedRecycle' = TRUE
   /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
                   nextSerial, latestPublishedSerial, currentGen, stopped,
-                  everPresentedStaleGen, everViolatedAnchorRecycle >>
+                  everPresentedStaleGen >>
 
 BuggyRecycleAnchor(s) ==
   /\ ALLOW_RECYCLE_ANCHOR
   /\ prevAnchorSlot = s
   /\ slotState[s] = "PrevAnchor"
   /\ slotState' = [slotState EXCEPT ![s] = "Free"]
-  /\ everViolatedAnchorRecycle' = TRUE
   /\ UNCHANGED << slotSerial, slotGen, readySlot, presentingSlot, prevAnchorSlot,
                   nextSerial, latestPublishedSerial, currentGen, stopped,
-                  everViolatedRecycle, everPresentedStaleGen >>
+                  everPresentedStaleGen >>
 
 ResizeBumpGen ==
   /\ ~stopped
@@ -217,8 +203,8 @@ ResizeBumpGen ==
        /\ readySlot' = IF retireReady THEN 0 ELSE readySlot
        /\ prevAnchorSlot' = IF retireAnchor THEN 0 ELSE prevAnchorSlot
   /\ UNCHANGED << slotSerial, slotGen, presentingSlot, nextSerial,
-                  latestPublishedSerial, stopped, everViolatedRecycle,
-                  everPresentedStaleGen, everViolatedAnchorRecycle >>
+                  latestPublishedSerial, stopped,
+                  everPresentedStaleGen >>
 
 Stop ==
   /\ ~stopped
@@ -231,8 +217,8 @@ Stop ==
   /\ readySlot' = 0
   /\ prevAnchorSlot' = 0
   /\ UNCHANGED << slotSerial, slotGen, presentingSlot, nextSerial,
-                  latestPublishedSerial, currentGen, everViolatedRecycle,
-                  everPresentedStaleGen, everViolatedAnchorRecycle >>
+                  latestPublishedSerial, currentGen,
+                  everPresentedStaleGen >>
 
 QuiescentDone ==
   /\ stopped \/ nextSerial > MAX_SERIAL
@@ -276,15 +262,13 @@ TypeOK ==
   /\ latestPublishedSerial \in 0 .. MAX_SERIAL
   /\ currentGen \in 1 .. MAX_GEN
   /\ stopped \in BOOLEAN
-  /\ everViolatedRecycle \in BOOLEAN
   /\ everPresentedStaleGen \in BOOLEAN
-  /\ everViolatedAnchorRecycle \in BOOLEAN
 
 SinglePresentingSlot ==
   /\ Cardinality({s \in Slots : slotState[s] = "Presenting"}) <= 1
   /\ IF presentingSlot = 0
      THEN \A s \in Slots : slotState[s] # "Presenting"
-     ELSE slotState[presentingSlot] = "Presenting" \/ everViolatedRecycle
+     ELSE slotState[presentingSlot] = "Presenting"
 
 SingleReadySlot ==
   /\ Cardinality({s \in Slots : slotState[s] = "ReadyLatest"}) <= 1
@@ -296,13 +280,13 @@ SinglePrevAnchorSlot ==
   /\ Cardinality({s \in Slots : slotState[s] = "PrevAnchor"}) <= 1
   /\ IF prevAnchorSlot = 0
      THEN \A s \in Slots : slotState[s] # "PrevAnchor"
-     ELSE slotState[prevAnchorSlot] = "PrevAnchor" \/ everViolatedAnchorRecycle
+     ELSE slotState[prevAnchorSlot] = "PrevAnchor"
 
 NoRecycleWhilePresenting ==
-  ~everViolatedRecycle
+  (presentingSlot # 0) => (slotState[presentingSlot] = "Presenting")
 
 NoRecycleWhileAnchor ==
-  ~everViolatedAnchorRecycle
+  (prevAnchorSlot # 0) => (slotState[prevAnchorSlot] = "PrevAnchor")
 
 AnchorDistinctFromPresentingAndReady ==
   prevAnchorSlot # 0 => (prevAnchorSlot # presentingSlot /\ prevAnchorSlot # readySlot)

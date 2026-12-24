@@ -17,13 +17,14 @@
 
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Slots, Requests, Kinds, MAX_GENERATION
+CONSTANTS Slots, Requests, Kinds, MAX_GENERATION, SkipGenerationCheck
 
 ASSUME Slots # {}
 ASSUME Requests # {}
 ASSUME Kinds # {}
 ASSUME "None" \notin Kinds
 ASSUME MAX_GENERATION \in Nat /\ MAX_GENERATION >= 2
+ASSUME SkipGenerationCheck \in BOOLEAN
 
 SlotStates == {"Free", "Live", "Retired"}
 Outcomes == {"Empty", "Pending", "Admitted", "Rejected"}
@@ -110,7 +111,7 @@ Resolve(r) ==
   /\ LET s == requestSlot[r]
          matches == /\ slotState[s] = "Live"
                     /\ requestGeneration[r] # 0
-                    /\ slotGeneration[s] = requestGeneration[r]
+                    /\ (SkipGenerationCheck \/ slotGeneration[s] = requestGeneration[r])
                     /\ slotKind[s] = requestKind[r]
      IN outcome' = [outcome EXCEPT
           ![r] = IF matches THEN "Admitted" ELSE "Rejected"]

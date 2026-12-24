@@ -15,7 +15,7 @@
 
 EXTENDS Naturals, TLC
 
-CONSTANTS MaxWrites, MaxSamples
+CONSTANTS MaxWrites, MaxSamples, SkipDirtyCheck
 
 VARIABLES dirty, lastWrite, queuedWrite, generatedWrite, requestPhase,
           sampledWrite, sampleCount, staleSample, appendFailures, fatal
@@ -89,18 +89,18 @@ SampleReady ==
   /\ sampleCount < MaxSamples
   /\ sampledWrite' = generatedWrite
   /\ sampleCount' = sampleCount + 1
-  /\ staleSample' = staleSample \/ generatedWrite # lastWrite
+  /\ staleSample' = (staleSample \/ generatedWrite # lastWrite)
   /\ requestPhase' = "Idle"
   /\ UNCHANGED <<dirty, lastWrite, queuedWrite, generatedWrite,
                   appendFailures, fatal>>
 
 SampleClean ==
   /\ requestPhase = "Idle"
-  /\ ~dirty
+  /\ (~dirty \/ SkipDirtyCheck)
   /\ sampleCount < MaxSamples
   /\ sampledWrite' = generatedWrite
   /\ sampleCount' = sampleCount + 1
-  /\ staleSample' = staleSample \/ generatedWrite # lastWrite
+  /\ staleSample' = (staleSample \/ generatedWrite # lastWrite)
   /\ UNCHANGED <<dirty, lastWrite, queuedWrite, generatedWrite,
                   requestPhase, appendFailures, fatal>>
 

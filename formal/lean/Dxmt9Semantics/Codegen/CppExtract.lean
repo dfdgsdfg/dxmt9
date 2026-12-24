@@ -152,6 +152,14 @@ private partial def reduceProjAndBeta (ctx : CompileCtx) (fuel : Nat) (e : Expr)
   | _ =>
     return e
 
+private def fixedUnsignedInfo? (ty : Expr) : Option (String × Nat) :=
+  let t := ty.consumeMData
+  if t.isConstOf ``UInt8 then some ("std::uint8_t", 8)
+  else if t.isConstOf ``UInt16 then some ("std::uint16_t", 16)
+  else if t.isConstOf ``UInt32 then some ("std::uint32_t", 32)
+  else if t.isConstOf ``UInt64 then some ("std::uint64_t", 64)
+  else none
+
 private def isSignedLeanType (ty : Expr) : Bool :=
   ty.consumeMData.isConstOf ``Int ||
   ty.consumeMData.isConstOf ``Int8 ||
@@ -386,6 +394,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
 
     -- Int / Nat literals & conversions
     if fn == ``OfNat.ofNat && args.size >= 2 then
+      if let some (cTy, bits) := fixedUnsignedInfo? args[0]! then
+        if let some n := extractRawNatLit? args[1]! then
+          let wrapped := n % (1 <<< bits)
+          return s!"static_cast<{cTy}>({wrapped}ull)"
       let s := isSignedLeanType args[0]!
       if let some n := extractRawNatLit? args[1]! then
         return formatNatLit n s ctx.opts.wideUint64
@@ -435,6 +447,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
 
     -- Arithmetic & bitwise operators
     if fn == ``HAdd.hAdd && args.size == 6 then
+      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+        let a ← compileExpr ctx (fuel - 1) false args[4]!
+        let b ← compileExpr ctx (fuel - 1) false args[5]!
+        return s!"static_cast<{cTy}>(static_cast<std::uint64_t>(static_cast<{cTy}>({a})) + static_cast<std::uint64_t>(static_cast<{cTy}>({b})))"
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
@@ -453,6 +469,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) true args[1]!
       return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) + static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HSub.hSub && args.size == 6 then
+      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+        let a ← compileExpr ctx (fuel - 1) false args[4]!
+        let b ← compileExpr ctx (fuel - 1) false args[5]!
+        return s!"static_cast<{cTy}>(static_cast<std::uint64_t>(static_cast<{cTy}>({a})) - static_cast<std::uint64_t>(static_cast<{cTy}>({b})))"
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
@@ -469,6 +489,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) true args[1]!
       return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) - static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HMul.hMul && args.size == 6 then
+      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+        let a ← compileExpr ctx (fuel - 1) false args[4]!
+        let b ← compileExpr ctx (fuel - 1) false args[5]!
+        return s!"static_cast<{cTy}>(static_cast<std::uint64_t>(static_cast<{cTy}>({a})) * static_cast<std::uint64_t>(static_cast<{cTy}>({b})))"
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
@@ -480,6 +504,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) false args[1]!
       return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
     if fn == ``HDiv.hDiv && args.size == 6 then
+      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+        let a ← compileExpr ctx (fuel - 1) false args[4]!
+        let b ← compileExpr ctx (fuel - 1) false args[5]!
+        return s!"(static_cast<{cTy}>({b}) == static_cast<{cTy}>(0) ? static_cast<{cTy}>(0) : static_cast<{cTy}>(static_cast<{cTy}>({a}) / static_cast<{cTy}>({b})))"
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
@@ -487,6 +515,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
         return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ return db == 0ll ? 0ll : (da == (-9223372036854775807ll - 1ll) && db == -1ll ? da : (da / db)); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
       return s!"((static_cast<std::uint64_t>({b})) == 0ull ? 0ull : (static_cast<std::uint64_t>({a}) / static_cast<std::uint64_t>({b})))"
     if fn == ``HMod.hMod && args.size == 6 then
+      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+        let a ← compileExpr ctx (fuel - 1) false args[4]!
+        let b ← compileExpr ctx (fuel - 1) false args[5]!
+        return s!"(static_cast<{cTy}>({b}) == static_cast<{cTy}>(0) ? static_cast<{cTy}>({a}) : static_cast<{cTy}>(static_cast<{cTy}>({a}) % static_cast<{cTy}>({b})))"
       let s := isSignedLeanType args[2]!
       let a ← compileExpr ctx (fuel - 1) s args[4]!
       let b ← compileExpr ctx (fuel - 1) s args[5]!
@@ -497,43 +529,54 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
+      if args.size == 6 then
+        if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+          return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) & static_cast<{cTy}>({b}))"
       return s!"(({a}) & ({b}))"
     if (fn == ``HOr.hOr && args.size == 6) || (fn == ``Nat.lor && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
+      if args.size == 6 then
+        if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+          return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) | static_cast<{cTy}>({b}))"
       return s!"(({a}) | ({b}))"
     if (fn == ``HXor.hXor && args.size == 6) || (fn == ``Nat.xor && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
+      if args.size == 6 then
+        if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+          return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) ^ static_cast<{cTy}>({b}))"
       return s!"(({a}) ^ ({b}))"
     if (fn == ``HShiftLeft.hShiftLeft && args.size == 6) || (fn == ``Nat.shiftLeft && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
-      let uTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
-      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
-      let maxShift : Nat := if ctx.opts.wideUint64 then 64 else 32
+      if args.size == 6 then
+        if let some (cTy, bits) := fixedUnsignedInfo? args[2]! then
+          let b ← compileExpr ctx (fuel - 1) false be
+          return s!"static_cast<{cTy}>(static_cast<std::uint64_t>(static_cast<{cTy}>({a})) << (static_cast<std::uint64_t>({b}) & {bits - 1}ull))"
       if let some k := extractRawNatLit? be then
-        if k < maxShift then
-          return s!"(static_cast<{uTy}>({a}) << {k}u)"
+        if k < 64 then
+          return s!"(static_cast<std::uint64_t>({a}) << {k}u)"
         else
-          return zeroLit
+          throwError "Nat.shiftLeft literal shift {k} >= 64 exceeds uint64_t extraction width"
       let b ← compileExpr ctx (fuel - 1) false be
-      return s!"(([&]({uTy} sh_a, std::uint64_t sh_b) constexpr noexcept -> {uTy} \{ return sh_b >= {maxShift}ull ? {zeroLit} : static_cast<{uTy}>(sh_a << sh_b); })(static_cast<{uTy}>({a}), static_cast<std::uint64_t>({b})))"
+      return s!"(([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t \{ return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>({a}), static_cast<std::uint64_t>({b})))"
     if (fn == ``HShiftRight.hShiftRight && args.size == 6) || (fn == ``Nat.shiftRight && args.size == 2) then
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
-      let uTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
-      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
-      let maxShift : Nat := if ctx.opts.wideUint64 then 64 else 32
+      if args.size == 6 then
+        if let some (cTy, bits) := fixedUnsignedInfo? args[2]! then
+          let b ← compileExpr ctx (fuel - 1) false be
+          return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) >> (static_cast<std::uint64_t>({b}) & {bits - 1}ull))"
       if let some k := extractRawNatLit? be then
-        if k < maxShift then
-          return s!"(static_cast<{uTy}>({a}) >> {k}u)"
+        if k < 64 then
+          return s!"(static_cast<std::uint64_t>({a}) >> {k}u)"
         else
-          return zeroLit
+          return "0ull"
       let b ← compileExpr ctx (fuel - 1) false be
-      return s!"(([&]({uTy} sh_a, std::uint64_t sh_b) constexpr noexcept -> {uTy} \{ return sh_b >= {maxShift}ull ? {zeroLit} : static_cast<{uTy}>(sh_a >> sh_b); })(static_cast<{uTy}>({a}), static_cast<std::uint64_t>({b})))"
+      return s!"(([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t \{ return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>({a}), static_cast<std::uint64_t>({b})))"
     if fn == ``Min.min && args.size == 4 then
       let s := isSignedLeanType args[0]!
       let a ← compileExpr ctx (fuel - 1) s args[2]!
@@ -571,6 +614,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       return ← compileExpr ctx (fuel - 1) false args[1]!
     if fn == ``Complement.complement && args.size == 3 then
       let x ← compileExpr ctx (fuel - 1) false args[2]!
+      if let some (cTy, _) := fixedUnsignedInfo? args[0]! then
+        return s!"static_cast<{cTy}>(~static_cast<{cTy}>({x}))"
       return s!"(~({x}))"
     if fn == ``UInt8.ofNat && args.size == 1 then
       let x ← compileExpr ctx (fuel - 1) false args[0]!
@@ -596,17 +641,13 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       return ← compileExpr ctx (fuel - 1) false args[1]!
     if fn == ``Nat.testBit && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
-      let uTy := if ctx.opts.wideUint64 then "std::uint64_t" else "std::uint32_t"
-      let zeroLit := if ctx.opts.wideUint64 then "0ull" else "0u"
-      let oneLit := if ctx.opts.wideUint64 then "1ull" else "1u"
-      let maxShift : Nat := if ctx.opts.wideUint64 then 64 else 32
       if let some k := extractRawNatLit? args[1]! then
-        if k < maxShift then
-          return s!"(((static_cast<{uTy}>({a}) >> {k}u) & {oneLit}) != {zeroLit})"
+        if k < 64 then
+          return s!"(((static_cast<std::uint64_t>({a}) >> {k}u) & 1ull) != 0ull)"
         else
-          return "false"
+          throwError "Nat.testBit literal bit index {k} >= 64 exceeds uint64_t extraction width"
       let b ← compileExpr ctx (fuel - 1) false args[1]!
-      return s!"(([&]({uTy} tb_a, std::uint64_t tb_b) constexpr noexcept -> bool \{ return tb_b < {maxShift}ull && (((tb_a >> tb_b) & {oneLit}) != {zeroLit}); })(static_cast<{uTy}>({a}), static_cast<std::uint64_t>({b})))"
+      return s!"(([&](std::uint64_t tb_a, std::uint64_t tb_b) constexpr noexcept -> bool \{ return tb_b < 64ull && (((tb_a >> tb_b) & 1ull) != 0ull); })(static_cast<std::uint64_t>({a}), static_cast<std::uint64_t>({b})))"
 
     -- Option primitives
     if fn == ``Option.none then
@@ -1014,5 +1055,33 @@ elab_rules : term
     let extracted ← extractCppFunction leanName cppName.getString params retTy.getString
       { callMap, ctorMap, structMap, wideUint64, defaultExpr }
     return mkStrLit extracted
+
+private def f20U32SubWrap (a b : UInt32) : Bool := (a - b) == 0
+private def f20U32AddWrap (a b : UInt32) : Bool := (a + b) < b
+private def f20U32MulWrap (a b : UInt32) : Bool := (a * b) == 0
+private def f20NatShr32 (a : Nat) : Nat := (a + 1) >>> 1
+private def f20NatTestBit32 (a : Nat) : Bool := (a + 1).testBit 32
+private def f20NatShl32 (a : Nat) : Bool := (a <<< 32) == 0
+
+private theorem f20_cpp_extract_boundary_regression :
+    (dxmt9_cpp_fn% f20U32SubWrap as "f20U32SubWrap"
+      (a : "std::uint32_t", b : "std::uint32_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32SubWrap\n[[nodiscard]] inline constexpr bool f20U32SubWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) - static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) == (0u));\n}" ∧
+    (dxmt9_cpp_fn% f20U32AddWrap as "f20U32AddWrap"
+      (a : "std::uint32_t", b : "std::uint32_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32AddWrap\n[[nodiscard]] inline constexpr bool f20U32AddWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) + static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) < (b));\n}" ∧
+    (dxmt9_cpp_fn% f20U32MulWrap as "f20U32MulWrap"
+      (a : "std::uint32_t", b : "std::uint32_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32MulWrap\n[[nodiscard]] inline constexpr bool f20U32MulWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) * static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) == (0u));\n}" ∧
+    (dxmt9_cpp_fn% f20NatShr32 as "f20NatShr32"
+      (a : "std::uint64_t") -> "std::uint64_t") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatShr32\n[[nodiscard]] inline constexpr std::uint64_t f20NatShr32(std::uint64_t a) noexcept {\n  return static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(1ull))) >> 1u));\n}" ∧
+    (dxmt9_cpp_fn% f20NatTestBit32 as "f20NatTestBit32"
+      (a : "std::uint64_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatTestBit32\n[[nodiscard]] inline constexpr bool f20NatTestBit32(std::uint64_t a) noexcept {\n  return (((static_cast<std::uint64_t>((static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(1ull))) >> 32u) & 1ull) != 0ull);\n}" ∧
+    (dxmt9_cpp_fn% f20NatShl32 as "f20NatShl32"
+      (a : "std::uint64_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatShl32\n[[nodiscard]] inline constexpr bool f20NatShl32(std::uint64_t a) noexcept {\n  return (((static_cast<std::uint64_t>(a) << 32u)) == (0ull));\n}" :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Dxmt9Semantics.Codegen.CppExtract

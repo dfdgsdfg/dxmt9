@@ -152,7 +152,7 @@ struct FormatLayoutInfo {
   if ((level) >= (32u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    const auto shifted_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(dim), static_cast<std::uint64_t>(level)));
+    const auto shifted_0 = (([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(dim), static_cast<std::uint64_t>(level)));
     if ((shifted_0) == (0u)) {
       return static_cast<std::uint32_t>(1u);
     } else {

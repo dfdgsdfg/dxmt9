@@ -26,7 +26,7 @@ Domain-owned implementation and evidence gap tracker. Rollup: [root gap index](.
 | Stateless shader transforms (`shader_transform_spec`) | D3DBC decode, semantics, no-flip contracts, flow control, modifiers, and opcode lowering verified without Wine/GPU. |
 | Stateless state-to-draw descriptors (`state_draw_transform_spec`, `direct_wire_state_spec`) | Draw args, constants, FFP keys, initial-state matrix, transforms, bindings, and clip planes verified without Wine/GPU. |
 | Backend cache keys (`backend_key_descriptor_spec`, `backend_pipeline_key_spec`) | Uniform/depth-stencil/sampler descriptors, blend/MRT keys, vertex-layout hashing, and sRGB mapping verified pure. |
-| DirectWire chunk replay & pass DAG (`direct_wire_*_spec`) | V2-only wire validation, hazard extraction, barrier boundaries, and `Conservative` vs `TBDR` lowering verified; `dxmt9-verify-tla` passes. |
+| DirectWire chunk replay & pass DAG (`direct_wire_*_spec`) | V2-only wire validation, hazard extraction, barrier boundaries, and `Conservative` vs `TBDR` lowering verified; `meson test -C build --suite tla` passes. |
 | `shader_runner_dxmt9` core & `visual.c` unit suites | Core shader-corpus suite (`264/264` passing in `MANIFEST.toml` + extended probes), upstream manifest sync/drift tools, and FFP/`ps_1_x`/`vs_1_1` oracles verified. |
 | Metal GPU semantic oracle (`dxmt9-semantics-metal-gpu-oracle-spec`) | Multi-level mipmap upload (`0..4`), pretransformed varying interpolation, and `SetStreamSourceFreq` programmable instancing readback (`divisor=1, 2`) verified on Apple Metal GPU. |
 | Core runtime & WSI integration (`tests/integration/wsi_present/`) | Core resource/clip/MSAA/Ex specs and Heroic Wine 11.5 `wsi_present_x64.exe` 180-frame smoke pass. |

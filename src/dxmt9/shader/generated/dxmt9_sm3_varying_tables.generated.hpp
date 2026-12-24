@@ -215,7 +215,7 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackZero), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
       }
     case Sm3VaryingKind::Texcoord:
-      if ((((usageIndex) < (16u))) && ((((((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(texcoordMask), static_cast<std::uint64_t>(usageIndex)))) & (1u))) != (0u)))) {
+      if ((((usageIndex) < (16u))) && ((((((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(texcoordMask), static_cast<std::uint64_t>(usageIndex)))) & (1u))) != (0u)))) {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(texcoordLocationIndex(usageIndex)), static_cast<int>((-1ll))};
       } else {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};

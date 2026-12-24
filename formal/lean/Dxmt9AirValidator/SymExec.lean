@@ -1080,7 +1080,7 @@ def symExecIrInst (mm : MathMode) (m : IrModule) (st : SymIrState) (instIdx : Na
         match rdF32? baseId, rdF32? valId with
         | some bv, some vv => bind (symWriteMaskMerge bv vv mask)
         | _, _ => { st with ok := false }
-      | .sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D =>
+      | .sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D _ _ =>
         let optV := fun (o : Option Nat) =>
           match o with
           | none => some none

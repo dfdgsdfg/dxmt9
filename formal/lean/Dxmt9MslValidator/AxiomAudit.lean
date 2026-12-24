@@ -17,7 +17,10 @@ Verifies every headline theorem depends only on standard Lean 4 kernel axioms
 
 open Dxmt9MslValidator
 
--- OptOracle (10)
+-- OptOracle (14)
+#print axioms lawfulMslOracle_inhabited
+#print axioms lawfulConstFoldOracle_inhabited
+#print axioms lawfulOptOracle_inhabited
 #print axioms evalSymS_normOptUnary_fneg_neg
 #print axioms evalSymS_normOptUnary_abs_nonNeg
 #print axioms evalSymS_normOptUnary_rcp_rsq_nonNeg
@@ -32,14 +35,14 @@ open Dxmt9MslValidator
 
 -- OptValidator (3)
 #print axioms validateIrOpt_ok_iff
-#print axioms validateIrOpt_sound
-#print axioms validateIrOpt_obs_unique
+#print axioms validateIrOpt_checks_hold
+#print axioms validateIrOpt_postIr_deterministic
 
 -- AbiContract & AbiValidator (4)
 #print axioms abiContract_halfSample_disjoint_sound
 #print axioms abiContract_resource_coverage_sound
-#print axioms validateAbiTransform_sound
-#print axioms validateRuntimeAbi_sound
+#print axioms validateAbiTransform_checks_hold
+#print axioms validateRuntimeAbi_checks_hold
 
 -- MslAbi (7)
 #print axioms vsBufferSlots_pairwise_disjoint
@@ -93,3 +96,8 @@ open Dxmt9MslValidator
 #print axioms pos_opt_div_neg_pow2_accepted
 #print axioms pos_msl_pow_neg_half_accepted
 #print axioms pos_and_neg_msl_pow_neg_three_halves
+#print axioms buggy_abi_mutated_binary_op_rejected
+#print axioms buggy_abi_swapped_operand_rejected
+#print axioms buggy_abi_killed_non_allowlisted_op_rejected
+#print axioms buggy_abi_synthesized_store_in_non_ret_block_rejected
+#print axioms buggy_abi_intra_block_use_before_def_rejected

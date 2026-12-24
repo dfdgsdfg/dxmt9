@@ -51,9 +51,9 @@ Verifies every headline theorem depends solely on Lean 4 core axioms
 #print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_decode_exact
 #print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_decls_sound
 #print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_step_lane_sound
-#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_sound
-#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_obs_unique
-#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_d3dbc_obs_unique
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_checks_hold
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_ir_deterministic
+#print axioms Dxmt9D3dbcValidator.validateD3dbcToIr_d3dbc_deterministic
 
 -- NegativeControls (14 theorems)
 #print axioms Dxmt9D3dbcValidator.nc_bad_version_vs10
@@ -70,3 +70,7 @@ Verifies every headline theorem depends solely on Lean 4 core axioms
 #print axioms Dxmt9D3dbcValidator.nc_loop_missing_dirty_phi_rejected
 #print axioms Dxmt9D3dbcValidator.nc_wrong_output_sat_rejected
 #print axioms Dxmt9D3dbcValidator.nc_wrong_loop_clamp_rejected
+#print axioms Dxmt9D3dbcValidator.nc_if_swapped_branch_targets_rejected
+#print axioms Dxmt9D3dbcValidator.nc_intra_block_use_before_def_rejected
+#print axioms Dxmt9D3dbcValidator.nc_loop_bad_preheader_target_rejected
+#print axioms Dxmt9D3dbcValidator.nc_ret_node_non_ret_term_rejected

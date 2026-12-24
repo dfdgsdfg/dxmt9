@@ -720,4 +720,48 @@ private def negInactiveFusedSubpassExtSample : LoweringTrace :=
 theorem neg_lowering_inactive_fused_subpass_ext_sample_rejected :
     (validateTbdrLoweringWithReason negInactiveFusedSubpassExtSample).isOk = false := by decide
 
+-- ── F12 / R2: MSAA clear-only resolve keeps pending clear live (Present + SurfaceOp) ──
+
+private def posDagMsaaResolveTrace : DagTrace :=
+  { tracked := [{ handle := 10, owningId := 10 }]
+    events := [
+      { kind := .pendingClearFlush,
+        rtHandles := [10, 0, 0, 0], rtOwningTex := [10, 0, 0, 0],
+        pendingClearAspects := 1,
+        claimedFlushLiveAspects := 1, claimedFlushLiveColorMask := 1 },
+      { kind := .present,
+        presentSourceHandle := 10, presentSourceOwningTex := 10,
+        presentSourceIsMsaa := true, discardBackbufferOnPresent := true },
+      { kind := .pendingClearFlush,
+        rtHandles := [10, 0, 0, 0], rtOwningTex := [10, 0, 0, 0],
+        pendingClearAspects := 1,
+        claimedFlushLiveAspects := 1, claimedFlushLiveColorMask := 1 },
+      { kind := .surfaceOp,
+        surfSrcOwningTex := 10, surfSrcIsMsaaResolve := true }
+    ] }
+
+private def negDagMsaaResolveDropTrace : DagTrace :=
+  { tracked := [{ handle := 10, owningId := 10 }]
+    events := [
+      { kind := .pendingClearFlush,
+        rtHandles := [10, 0, 0, 0], rtOwningTex := [10, 0, 0, 0],
+        pendingClearAspects := 1,
+        claimedFlushLiveAspects := 0, claimedFlushLiveColorMask := 0 },
+      { kind := .present,
+        presentSourceHandle := 10, presentSourceOwningTex := 10,
+        presentSourceIsMsaa := true, discardBackbufferOnPresent := true },
+      { kind := .pendingClearFlush,
+        rtHandles := [10, 0, 0, 0], rtOwningTex := [10, 0, 0, 0],
+        pendingClearAspects := 1,
+        claimedFlushLiveAspects := 0, claimedFlushLiveColorMask := 0 },
+      { kind := .surfaceOp,
+        surfSrcOwningTex := 10, surfSrcIsMsaaResolve := true }
+    ] }
+
+theorem pos_dag_msaa_resolve_keeps_pending_clear_live :
+    (validateDagHintsWithReason posDagMsaaResolveTrace).isOk = true := by decide
+
+theorem neg_dag_msaa_resolve_drops_pending_clear_live :
+    (validateDagHintsWithReason negDagMsaaResolveDropTrace).isOk = false := by decide
+
 end Dxmt9TbdrValidator

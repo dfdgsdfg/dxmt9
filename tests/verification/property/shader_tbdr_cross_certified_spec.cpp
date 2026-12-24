@@ -1134,6 +1134,32 @@ int main(int argc, char** argv) {
     const auto st0 = runtimeCrossCertifyStats();
     check(st0.emissionFailures == 0u && st0.skippedEmpty == 0u,
           "resetRuntimeCrossCertifyStatsForTest must clear emissionFailures and skippedEmpty");
+
+    // F4: duplicate/missing USAGE, missing TBDR_CTX, duplicate BEGIN_ABI must REJECT.
+    const auto usagePos = sm2FusedTrace.find("USAGE ");
+    check(usagePos != std::string::npos, "sm2FusedTrace must emit USAGE");
+    const auto usageEnd = sm2FusedTrace.find('\n', usagePos);
+    const std::string usageLine = sm2FusedTrace.substr(usagePos, usageEnd - usagePos + 1u);
+    auto dupUsage = sm2FusedTrace;
+    dupUsage.insert(usageEnd + 1u, usageLine);
+    verifyReject(client, dupUsage, "mut_f4_dup_usage");
+    auto noUsage = sm2FusedTrace;
+    noUsage.erase(usagePos, usageEnd - usagePos + 1u);
+    verifyReject(client, noUsage, "mut_f4_missing_usage");
+
+    const auto tbdrPos = sm2FusedTrace.find("TBDR_CTX ");
+    check(tbdrPos != std::string::npos, "sm2FusedTrace must emit TBDR_CTX");
+    auto noTbdr = sm2FusedTrace;
+    noTbdr.erase(tbdrPos, noTbdr.find('\n', tbdrPos) - tbdrPos + 1u);
+    verifyReject(client, noTbdr, "mut_f4_missing_tbdr_ctx");
+
+    const auto abiB = sm2FusedTrace.find("BEGIN_ABI\n");
+    const auto abiE = sm2FusedTrace.find("END_ABI\n", abiB);
+    check(abiB != std::string::npos && abiE != std::string::npos, "sm2FusedTrace must emit ABI");
+    auto dupAbi = sm2FusedTrace;
+    dupAbi.insert(abiE + std::string_view("END_ABI\n").size(),
+                  sm2FusedTrace.substr(abiB, (abiE + std::string_view("END_ABI\n").size()) - abiB));
+    verifyReject(client, dupAbi, "mut_f4_dup_abi");
   }
 
   client.close();

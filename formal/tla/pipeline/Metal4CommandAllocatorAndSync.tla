@@ -35,6 +35,8 @@ VARIABLES
   activeCbOpen,        \* BOOLEAN
   activeAlloc,         \* 0 or a \in Allocators
   drawableState,       \* "Idle" | "Acquired" | "Waited" | "Committed" | "Signaled" | "Presented"
+  drawableWaited,      \* BOOLEAN: set only by WaitForDrawable since AcquireDrawable
+  drawableCommitted,   \* BOOLEAN: set only by CommitCb since AcquireDrawable
   drawableSignaled,    \* BOOLEAN
   crossEventSignal,    \* 0..MaxSeq (shared MTLSharedEvent on single MTL4CommandQueue)
   producerWriteSeq,    \* 0..MaxSeq (data written by producer CB)
@@ -47,7 +49,7 @@ VARIABLES
 
 vars == <<
   allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-  activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+  activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
   crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
   resState, resRetireSeq, resBoundInRecording, resInFlightMaxSeq
 >>
@@ -63,6 +65,8 @@ Init ==
   /\ activeCbOpen = FALSE
   /\ activeAlloc = 0
   /\ drawableState = "Idle"
+  /\ drawableWaited = FALSE
+  /\ drawableCommitted = FALSE
   /\ drawableSignaled = FALSE
   /\ crossEventSignal = 0
   /\ producerWriteSeq = 0
@@ -84,13 +88,15 @@ BeginCb(a) ==
   /\ activeCbOpen' = TRUE
   /\ activeAlloc' = a
   /\ UNCHANGED <<allocLastSeq, completedSet, completedSeq, nextSeq,
-                 drawableState, drawableSignaled,
+                 drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resVars>>
 
 AcquireDrawable ==
   /\ drawableState = "Idle"
   /\ drawableState' = "Acquired"
+  /\ drawableWaited' = FALSE
+  /\ drawableCommitted' = FALSE
   /\ drawableSignaled' = FALSE
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc,
@@ -100,8 +106,9 @@ AcquireDrawable ==
 WaitForDrawable ==
   /\ drawableState = "Acquired"
   /\ drawableState' = "Waited"
+  /\ drawableWaited' = TRUE
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resVars>>
 
@@ -117,9 +124,10 @@ CommitCb ==
      /\ producerWriteSeq' = s
      /\ crossEventSignal' = IF SkipCrossQueueSignal THEN crossEventSignal ELSE s
      /\ drawableState' = IF drawableState = "Waited" THEN "Committed" ELSE drawableState
+     /\ drawableCommitted' = IF drawableState = "Waited" THEN TRUE ELSE drawableCommitted
      /\ resInFlightMaxSeq' = IF resBoundInRecording THEN s ELSE resInFlightMaxSeq
      /\ resBoundInRecording' = FALSE
-     /\ UNCHANGED <<completedSet, completedSeq, drawableSignaled,
+     /\ UNCHANGED <<completedSet, completedSeq, drawableWaited, drawableSignaled,
                     consumerWaitedVal, consumerReadSeq, resState, resRetireSeq>>
 
 SignalDrawable ==
@@ -127,7 +135,7 @@ SignalDrawable ==
   /\ drawableState' = "Signaled"
   /\ drawableSignaled' = TRUE
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc,
+                 activeCbOpen, activeAlloc, drawableWaited, drawableCommitted,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resVars>>
 
@@ -137,7 +145,7 @@ PresentDrawable ==
      ELSE drawableState = "Signaled"
   /\ drawableState' = "Presented"
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resVars>>
 
@@ -150,7 +158,7 @@ GpuCompleteAny(s) ==
                         THEN MaxWatermark(nextSet)
                         ELSE ContiguousWatermark(nextSet)
   /\ UNCHANGED <<allocState, allocLastSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resVars>>
 
@@ -159,7 +167,7 @@ CrossQueueWaitAndRead ==
   /\ consumerWaitedVal' = crossEventSignal
   /\ consumerReadSeq' = producerWriteSeq
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, resVars>>
 
 ResidencyAdd ==
@@ -167,7 +175,7 @@ ResidencyAdd ==
   /\ resState' = "Resident"
   /\ resRetireSeq' = 0
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resBoundInRecording, resInFlightMaxSeq>>
 
@@ -177,7 +185,7 @@ EncodeWithResidentAlloc ==
   /\ ~resBoundInRecording
   /\ resBoundInRecording' = TRUE
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resState, resRetireSeq, resInFlightMaxSeq>>
 
@@ -190,7 +198,7 @@ ResidencyRemove ==
      ELSE /\ resState' = "Deferred"
           /\ resRetireSeq' = IF retireW <= MaxSeq THEN retireW ELSE MaxSeq
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resBoundInRecording, resInFlightMaxSeq>>
 
@@ -200,7 +208,7 @@ ResidencyCommitDrain ==
   /\ resState' = "Absent"
   /\ resRetireSeq' = 0
   /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
-                 activeCbOpen, activeAlloc, drawableState, drawableSignaled,
+                 activeCbOpen, activeAlloc, drawableState, drawableWaited, drawableCommitted, drawableSignaled,
                  crossEventSignal, producerWriteSeq, consumerWaitedVal, consumerReadSeq,
                  resBoundInRecording, resInFlightMaxSeq>>
 
@@ -233,6 +241,8 @@ TypeOK ==
   /\ completedSeq \in 0..MaxSeq
   /\ nextSeq \in 0..MaxSeq
   /\ drawableState \in {"Idle", "Acquired", "Waited", "Committed", "Signaled", "Presented"}
+  /\ drawableWaited \in BOOLEAN
+  /\ drawableCommitted \in BOOLEAN
   /\ drawableSignaled \in BOOLEAN
   /\ crossEventSignal \in 0..MaxSeq
   /\ producerWriteSeq \in 0..MaxSeq
@@ -247,7 +257,9 @@ NoAllocatorResetWhileInFlight ==
   \A a \in Allocators :
     (allocState[a] = "Recording" /\ allocLastSeq[a] > 0) => allocLastSeq[a] \in completedSet
 DrawableSyncOrdering ==
-  (drawableState = "Presented") => drawableSignaled
+  /\ (drawableState \in {"Committed", "Signaled", "Presented"}) => drawableWaited
+  /\ (drawableState \in {"Signaled", "Presented"}) => (drawableCommitted /\ drawableSignaled)
+  /\ (drawableState = "Presented") => drawableSignaled
 CrossQueueEventOrdering ==
   consumerReadSeq <= consumerWaitedVal /\ consumerWaitedVal <= crossEventSignal
 NoResidencyEvictWhileInFlight ==

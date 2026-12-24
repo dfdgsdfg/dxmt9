@@ -75,7 +75,7 @@ def bitSetAt (mask s : Nat) : Bool :=
 def checkAbiInstCoverage (ir : IrModule) (abi : AbiContractSummary) (inst : IrInst) : Bool :=
   if inst.dead then true
   else match inst.payload with
-    | .sampleTex sid kind _ _ _ _ _ _ =>
+    | .sampleTex sid kind _ _ _ _ _ _ _ _ =>
       match ir.samplers[sid]? with
       | none => false
       | some sd =>

@@ -134,7 +134,8 @@ def irInstReads : IrPayload → List Nat
   | .extractLane src _ => [src]
   | .constructVec e0 e1 e2 e3 cnt => [e0, e1, e2, e3].take cnt
   | .writeMaskMerge b v _ => [b, v]
-  | .sampleTex _ _ coord bias ddx ddy _ _ => coord :: ([bias, ddx, ddy].filterMap id)
+  | .sampleTex _ _ coord bias ddx ddy _ _ _ bumpDelta =>
+    coord :: ([bias, ddx, ddy, bumpDelta].filterMap id)
   | .discard (some c) => [c]
   | .storeOutput _ v => [v]
 
@@ -160,7 +161,7 @@ def checkIrInstLaneWf (m : IrModule) (inst : IrInst) : Bool :=
   | .constFloat _ | .constInt _ | .constUInt _ | .constBool _
   | .loadConstBool _ | .loadFunctionConstant _ | .extractLane _ _ => l == 1
   | .constFloat4 _ _ _ _ | .loadConstFloat _ _ | .loadConstInt _
-  | .loadScratch _ _ | .writeMaskMerge _ _ _ | .sampleTex _ _ _ _ _ _ _ _
+  | .loadScratch _ _ | .writeMaskMerge _ _ _ | .sampleTex _ _ _ _ _ _ _ _ _ _
   | .loadVertexStream _ _ _ _ _ => l == 4
   | .loadInput iid =>
     match m.inputs[iid]? with

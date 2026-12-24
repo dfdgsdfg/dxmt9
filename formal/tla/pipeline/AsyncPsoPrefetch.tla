@@ -52,11 +52,12 @@ VARIABLES
   shutdown,
   destroyed,
   duplicateDetected,
-  urgentStarved,
-  admittedAfterShutdown
+  workerUrgentAtStart,
+  admittedCount,
+  admittedAtShutdown
 
 vars == <<state, compiledKey, workerKey, workerKind, shutdown, destroyed,
-          duplicateDetected, urgentStarved, admittedAfterShutdown>>
+          duplicateDetected, workerUrgentAtStart, admittedCount, admittedAtShutdown>>
 
 PrefetchPendingCount ==
   Cardinality({k \in Keys : state[k] = "QueuedPrefetch"}) +
@@ -70,8 +71,9 @@ TypeOK ==
   /\ shutdown \in BOOLEAN
   /\ destroyed \in BOOLEAN
   /\ duplicateDetected \in BOOLEAN
-  /\ urgentStarved \in BOOLEAN
-  /\ admittedAfterShutdown \in BOOLEAN
+  /\ workerUrgentAtStart \in [1..MaxWorkers -> BOOLEAN]
+  /\ admittedCount \in Nat
+  /\ admittedAtShutdown \in Nat
 
 Init ==
   /\ state = [k \in Keys |-> "Idle"]
@@ -81,8 +83,9 @@ Init ==
   /\ shutdown = FALSE
   /\ destroyed = FALSE
   /\ duplicateDetected = FALSE
-  /\ urgentStarved = FALSE
-  /\ admittedAfterShutdown = FALSE
+  /\ workerUrgentAtStart = [w \in 1..MaxWorkers |-> FALSE]
+  /\ admittedCount = 0
+  /\ admittedAtShutdown = 0
 
 SubmitPrefetch(k) ==
   /\ k \in Keys
@@ -91,19 +94,21 @@ SubmitPrefetch(k) ==
         /\ \/ /\ state[k] = "Idle"
               /\ (PrefetchPendingCount < MaxPrefetch \/ FaultPrefetchOverflow)
               /\ state' = [state EXCEPT ![k] = "QueuedPrefetch"]
-              /\ UNCHANGED <<duplicateDetected, admittedAfterShutdown>>
+              /\ admittedCount' = admittedCount + 1
+              /\ UNCHANGED duplicateDetected
            \/ /\ FaultDuplicateCompile
               /\ state[k] = "Compiling"
               /\ duplicateDetected' = TRUE
-              /\ UNCHANGED <<state, admittedAfterShutdown>>
+              /\ UNCHANGED <<state, admittedCount>>
      \/ /\ FaultAdmitAfterShutdown
         /\ shutdown
         /\ state[k] = "Idle"
         /\ PrefetchPendingCount < MaxPrefetch
         /\ state' = [state EXCEPT ![k] = "QueuedPrefetch"]
-        /\ admittedAfterShutdown' = TRUE
+        /\ admittedCount' = admittedCount + 1
         /\ UNCHANGED duplicateDetected
-  /\ UNCHANGED <<compiledKey, workerKey, workerKind, shutdown, destroyed, urgentStarved>>
+  /\ UNCHANGED <<compiledKey, workerKey, workerKind, shutdown, destroyed,
+                 workerUrgentAtStart, admittedAtShutdown>>
 
 SubmitUrgent(k) ==
   /\ k \in Keys
@@ -111,18 +116,20 @@ SubmitUrgent(k) ==
   /\ \/ /\ ~shutdown
         /\ \/ /\ state[k] \in {"Idle", "QueuedPrefetch"}
               /\ state' = [state EXCEPT ![k] = "QueuedUrgent"]
-              /\ UNCHANGED <<duplicateDetected, admittedAfterShutdown>>
+              /\ admittedCount' = admittedCount + 1
+              /\ UNCHANGED duplicateDetected
            \/ /\ FaultDuplicateCompile
               /\ state[k] = "Compiling"
               /\ duplicateDetected' = TRUE
-              /\ UNCHANGED <<state, admittedAfterShutdown>>
+              /\ UNCHANGED <<state, admittedCount>>
      \/ /\ FaultAdmitAfterShutdown
         /\ shutdown
         /\ state[k] \in {"Idle", "QueuedPrefetch"}
         /\ state' = [state EXCEPT ![k] = "QueuedUrgent"]
-        /\ admittedAfterShutdown' = TRUE
+        /\ admittedCount' = admittedCount + 1
         /\ UNCHANGED duplicateDetected
-  /\ UNCHANGED <<compiledKey, workerKey, workerKind, shutdown, destroyed, urgentStarved>>
+  /\ UNCHANGED <<compiledKey, workerKey, workerKind, shutdown, destroyed,
+                 workerUrgentAtStart, admittedAtShutdown>>
 
 WorkerStart(w) ==
   /\ w \in 1..MaxWorkers
@@ -136,14 +143,14 @@ WorkerStart(w) ==
              /\ state' = [state EXCEPT ![k] = "Compiling"]
              /\ workerKey' = [workerKey EXCEPT ![w] = k]
              /\ workerKind' = [workerKind EXCEPT ![w] = "Urgent"]
-             /\ UNCHANGED urgentStarved
+             /\ workerUrgentAtStart' = [workerUrgentAtStart EXCEPT ![w] = FALSE]
      \/ /\ urgentKeys = {}
         /\ prefetchKeys # {}
         /\ \E k \in prefetchKeys :
              /\ state' = [state EXCEPT ![k] = "Compiling"]
              /\ workerKey' = [workerKey EXCEPT ![w] = k]
              /\ workerKind' = [workerKind EXCEPT ![w] = "Prefetch"]
-             /\ UNCHANGED urgentStarved
+             /\ workerUrgentAtStart' = [workerUrgentAtStart EXCEPT ![w] = (urgentKeys # {})]
      \/ /\ FaultFifoStarvesUrgent
         /\ urgentKeys # {}
         /\ prefetchKeys # {}
@@ -151,8 +158,9 @@ WorkerStart(w) ==
              /\ state' = [state EXCEPT ![k] = "Compiling"]
              /\ workerKey' = [workerKey EXCEPT ![w] = k]
              /\ workerKind' = [workerKind EXCEPT ![w] = "Prefetch"]
-             /\ urgentStarved' = TRUE
-  /\ UNCHANGED <<compiledKey, shutdown, destroyed, duplicateDetected, admittedAfterShutdown>>
+             /\ workerUrgentAtStart' = [workerUrgentAtStart EXCEPT ![w] = (urgentKeys # {})]
+  /\ UNCHANGED <<compiledKey, shutdown, destroyed, duplicateDetected,
+                 admittedCount, admittedAtShutdown>>
 
 WorkerComplete(w) ==
   /\ w \in 1..MaxWorkers
@@ -163,15 +171,17 @@ WorkerComplete(w) ==
      /\ compiledKey' = [compiledKey EXCEPT ![k] = k]
      /\ workerKey' = [workerKey EXCEPT ![w] = 0]
      /\ workerKind' = [workerKind EXCEPT ![w] = "None"]
-  /\ UNCHANGED <<shutdown, destroyed, duplicateDetected, urgentStarved, admittedAfterShutdown>>
+     /\ workerUrgentAtStart' = [workerUrgentAtStart EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<shutdown, destroyed, duplicateDetected, admittedCount, admittedAtShutdown>>
 
 BeginShutdown ==
   /\ ~shutdown
   /\ ~destroyed
   /\ shutdown' = TRUE
+  /\ admittedAtShutdown' = admittedCount
   /\ state' = [k \in Keys |-> IF state[k] = "QueuedPrefetch" THEN "Idle" ELSE state[k]]
   /\ UNCHANGED <<compiledKey, workerKey, workerKind, destroyed,
-                 duplicateDetected, urgentStarved, admittedAfterShutdown>>
+                 duplicateDetected, workerUrgentAtStart, admittedCount>>
 
 Destroy ==
   /\ shutdown
@@ -180,7 +190,7 @@ Destroy ==
   /\ \A k \in Keys : state[k] \notin {"QueuedUrgent", "QueuedPrefetch", "Compiling"}
   /\ destroyed' = TRUE
   /\ UNCHANGED <<state, compiledKey, workerKey, workerKind, shutdown,
-                 duplicateDetected, urgentStarved, admittedAfterShutdown>>
+                 duplicateDetected, workerUrgentAtStart, admittedCount, admittedAtShutdown>>
 
 TerminalStutter ==
   /\ destroyed
@@ -204,10 +214,10 @@ PrefetchCapBounded ==
   PrefetchPendingCount <= MaxPrefetch
 
 UrgentNoHeadOfLineBlock ==
-  ~urgentStarved
+  ~(\E w \in 1..MaxWorkers : workerKind[w] = "Prefetch" /\ workerUrgentAtStart[w])
 
 NoAdmitAfterShutdown ==
-  ~admittedAfterShutdown
+  shutdown => (admittedCount = admittedAtShutdown)
 
 QuiescentShutdown ==
   destroyed =>

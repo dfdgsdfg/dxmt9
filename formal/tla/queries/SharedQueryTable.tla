@@ -13,7 +13,7 @@
 EXTENDS Naturals
 
 CONSTANT Mode
-ASSUME Mode \in {"Normal", "MissingPendingZero", "StaleGenRead"}
+ASSUME Mode \in {"Normal", "MissingPendingZero", "StaleGenRead", "StaleEpochAfterReset"}
 
 MaxGen == 2
 MaxSeq == 6
@@ -25,7 +25,8 @@ VARIABLES peEndGen, peInBeginOnly,
           tailAdded, tailDone, tailSamples,
           expectedSamples, endSeq, completedSeqId, curEpoch,
           slotToken, slotReadyGen, slotEndSeqId, slotResultValue, slotEpoch,
-          staleReadObserved, mismatchObserved, prematureGpuObserved
+          staleReadObserved, mismatchObserved, prematureGpuObserved,
+          staleEpochObserved
 
 vars == <<peEndGen, peInBeginOnly,
           activeToken, unixEndGen, unixState, pending, accumSamples,
@@ -33,7 +34,8 @@ vars == <<peEndGen, peInBeginOnly,
           tailAdded, tailDone, tailSamples,
           expectedSamples, endSeq, completedSeqId, curEpoch,
           slotToken, slotReadyGen, slotEndSeqId, slotResultValue, slotEpoch,
-          staleReadObserved, mismatchObserved, prematureGpuObserved>>
+          staleReadObserved, mismatchObserved, prematureGpuObserved,
+          staleEpochObserved>>
 
 Init ==
   /\ peEndGen = 0
@@ -61,6 +63,7 @@ Init ==
   /\ staleReadObserved = FALSE
   /\ mismatchObserved = FALSE
   /\ prematureGpuObserved = FALSE
+  /\ staleEpochObserved = FALSE
 
 IssueBegin ==
   /\ peEndGen < MaxGen
@@ -84,7 +87,8 @@ IssueBegin ==
   /\ tailSamples' = 0
   /\ UNCHANGED <<peEndGen, unixEndGen, endSeq, completedSeqId, curEpoch,
                  slotEndSeqId, slotResultValue, slotEpoch,
-                 staleReadObserved, mismatchObserved, prematureGpuObserved>>
+                 staleReadObserved, mismatchObserved, prematureGpuObserved,
+                 staleEpochObserved>>
 
 RecordPrefix(s) ==
   /\ s \in Contribs
@@ -98,7 +102,8 @@ RecordPrefix(s) ==
                  accumSamples, prefixDone, tailAdded, tailDone, tailSamples,
                  endSeq, completedSeqId, curEpoch, slotToken, slotReadyGen,
                  slotEndSeqId, slotResultValue, slotEpoch,
-                 staleReadObserved, mismatchObserved, prematureGpuObserved>>
+                 staleReadObserved, mismatchObserved, prematureGpuObserved,
+                 staleEpochObserved>>
 
 RecordTail(s) ==
   /\ s \in Contribs
@@ -113,7 +118,8 @@ RecordTail(s) ==
                  accumSamples, prefixAdded, prefixDone, prefixSamples,
                  tailDone, endSeq, completedSeqId, curEpoch, slotToken,
                  slotReadyGen, slotEndSeqId, slotResultValue, slotEpoch,
-                 staleReadObserved, mismatchObserved, prematureGpuObserved>>
+                 staleReadObserved, mismatchObserved, prematureGpuObserved,
+                 staleEpochObserved>>
 
 IssueEnd ==
   /\ peInBeginOnly
@@ -138,7 +144,7 @@ IssueEnd ==
   /\ UNCHANGED <<activeToken, accumSamples, prefixAdded, prefixDone, prefixSamples,
                  tailAdded, tailDone, tailSamples, expectedSamples, completedSeqId,
                  curEpoch, slotToken, staleReadObserved, mismatchObserved,
-                 prematureGpuObserved>>
+                 prematureGpuObserved, staleEpochObserved>>
 
 CbCompletePrefix ==
   /\ prefixAdded
@@ -158,7 +164,8 @@ CbCompletePrefix ==
   /\ UNCHANGED <<peEndGen, peInBeginOnly, activeToken, unixEndGen,
                  prefixAdded, prefixSamples, tailAdded, tailDone, tailSamples,
                  expectedSamples, endSeq, completedSeqId, curEpoch, slotToken,
-                 staleReadObserved, mismatchObserved, prematureGpuObserved>>
+                 staleReadObserved, mismatchObserved, prematureGpuObserved,
+                 staleEpochObserved>>
 
 CbCompleteTail ==
   /\ tailAdded
@@ -182,7 +189,8 @@ CbCompleteTail ==
   /\ UNCHANGED <<peEndGen, peInBeginOnly, activeToken, unixEndGen,
                  prefixAdded, prefixDone, prefixSamples, tailAdded, tailSamples,
                  expectedSamples, endSeq, completedSeqId, curEpoch, slotToken,
-                 staleReadObserved, mismatchObserved, prematureGpuObserved>>
+                 staleReadObserved, mismatchObserved, prematureGpuObserved,
+                 staleEpochObserved>>
 
 GpuComplete ==
   /\ completedSeqId < endSeq
@@ -191,7 +199,8 @@ GpuComplete ==
                  pending, accumSamples, prefixAdded, prefixDone, prefixSamples,
                  tailAdded, tailDone, tailSamples, expectedSamples, endSeq, curEpoch,
                  slotToken, slotReadyGen, slotEndSeqId, slotResultValue, slotEpoch,
-                 staleReadObserved, mismatchObserved, prematureGpuObserved>>
+                 staleReadObserved, mismatchObserved, prematureGpuObserved,
+                 staleEpochObserved>>
 
 PeGetData ==
   /\ ~peInBeginOnly
@@ -199,10 +208,14 @@ PeGetData ==
   /\ LET genMatch ==
            IF Mode = "StaleGenRead" THEN slotReadyGen > 0
            ELSE slotReadyGen = peEndGen
+         epochMatch ==
+           IF Mode = "StaleEpochAfterReset" THEN TRUE
+           ELSE slotEpoch = curEpoch
      IN /\ genMatch
-        /\ slotEpoch = curEpoch
+        /\ epochMatch
         /\ completedSeqId >= slotEndSeqId
         /\ staleReadObserved' = (staleReadObserved \/ (slotReadyGen /= peEndGen))
+        /\ staleEpochObserved' = (staleEpochObserved \/ (slotEpoch /= curEpoch))
         /\ mismatchObserved' = (mismatchObserved \/ (slotResultValue /= expectedSamples))
         /\ prematureGpuObserved' = (prematureGpuObserved \/ (completedSeqId < endSeq))
   /\ UNCHANGED <<peEndGen, peInBeginOnly, activeToken, unixEndGen, unixState,
@@ -213,15 +226,27 @@ PeGetData ==
 
 DeviceReset ==
   /\ curEpoch = 1
-  /\ unixState \in {"Idle", "Resolved"}
+  /\ unixState \in {"Idle", "Begun", "Ended", "Resolved"}
   /\ curEpoch' = 2
-  /\ slotReadyGen' = 0
-  /\ UNCHANGED <<peEndGen, peInBeginOnly, activeToken, unixEndGen, unixState,
-                 pending, accumSamples, prefixAdded, prefixDone, prefixSamples,
-                 tailAdded, tailDone, tailSamples, expectedSamples, endSeq,
+  /\ IF Mode = "StaleEpochAfterReset"
+     THEN /\ UNCHANGED slotReadyGen
+          /\ UNCHANGED <<peInBeginOnly, unixEndGen, unixState, pending, accumSamples,
+                         prefixAdded, prefixDone, tailAdded, tailDone, expectedSamples>>
+     ELSE /\ slotReadyGen' = 0
+          /\ peInBeginOnly' = FALSE
+          /\ unixEndGen' = peEndGen
+          /\ unixState' = "Idle"
+          /\ pending' = 0
+          /\ accumSamples' = 0
+          /\ prefixAdded' = FALSE
+          /\ prefixDone' = FALSE
+          /\ tailAdded' = FALSE
+          /\ tailDone' = FALSE
+          /\ expectedSamples' = 0
+  /\ UNCHANGED <<peEndGen, activeToken, prefixSamples, tailSamples, endSeq,
                  completedSeqId, slotToken, slotEndSeqId, slotResultValue,
                  slotEpoch, staleReadObserved, mismatchObserved,
-                 prematureGpuObserved>>
+                 prematureGpuObserved, staleEpochObserved>>
 
 Next ==
   \/ IssueBegin
@@ -239,10 +264,14 @@ Spec == Init /\ [][Next]_vars
 ReadExactSamples == ~mismatchObserved
 NoStaleIssueRead == ~staleReadObserved
 NoReadBeforeGpu == ~prematureGpuObserved
+NoStaleEpochRead == ~staleEpochObserved
+ResetInvalidatesReadyGen == (slotReadyGen > 0) => (slotEpoch = curEpoch)
 
 Safety ==
   /\ ReadExactSamples
   /\ NoStaleIssueRead
   /\ NoReadBeforeGpu
+  /\ NoStaleEpochRead
+  /\ ResetInvalidatesReadyGen
 
 ====

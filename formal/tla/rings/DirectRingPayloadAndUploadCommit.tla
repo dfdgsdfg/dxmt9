@@ -23,13 +23,13 @@ VARIABLES
   uploadProducerIdx,
   uploadConsumerIdx,
   encodeDoneForSlot,
-  violatedActiveSlot
+  slotOccupants
 
 vars == <<
   cmdState, cmdUploadSlice, uploadState, uploadHasDiscard,
   uploadRotationApplied, backingVer, capturedVer, peAttachedSlot,
   producerSeq, consumerSeq, uploadProducerIdx, uploadConsumerIdx,
-  encodeDoneForSlot, violatedActiveSlot
+  encodeDoneForSlot, slotOccupants
 >>
 
 Init ==
@@ -46,7 +46,7 @@ Init ==
   /\ uploadProducerIdx = 1
   /\ uploadConsumerIdx = 1
   /\ encodeDoneForSlot = [s \in SlotIds |-> TRUE]
-  /\ violatedActiveSlot = FALSE
+  /\ slotOccupants = [s \in SlotIds |-> 0]
 
 PeAttachSlot ==
   /\ peAttachedSlot = 2
@@ -56,17 +56,22 @@ PeAttachSlot ==
            /\ cmdState' = [cmdState EXCEPT ![slot] = "Recording"]
            /\ peAttachedSlot' = slot
            /\ encodeDoneForSlot' = [encodeDoneForSlot EXCEPT ![slot] = FALSE]
+           /\ slotOccupants' = [slotOccupants EXCEPT ![slot] = @ + 1]
            /\ UNCHANGED <<cmdUploadSlice, uploadState, uploadHasDiscard,
                           uploadRotationApplied, backingVer, capturedVer,
                           producerSeq, consumerSeq, uploadProducerIdx,
-                          uploadConsumerIdx, violatedActiveSlot>>
+                          uploadConsumerIdx>>
         \/ /\ AllowWriteActiveSlot
            /\ cmdState[slot] # "Free"
-           /\ violatedActiveSlot' = TRUE
-           /\ UNCHANGED <<cmdState, cmdUploadSlice, uploadState, uploadHasDiscard,
+           /\ slotOccupants[slot] < 2
+           /\ cmdState' = [cmdState EXCEPT ![slot] = "Recording"]
+           /\ peAttachedSlot' = slot
+           /\ encodeDoneForSlot' = [encodeDoneForSlot EXCEPT ![slot] = FALSE]
+           /\ slotOccupants' = [slotOccupants EXCEPT ![slot] = @ + 1]
+           /\ UNCHANGED <<cmdUploadSlice, uploadState, uploadHasDiscard,
                           uploadRotationApplied, backingVer, capturedVer,
-                          peAttachedSlot, producerSeq, consumerSeq,
-                          uploadProducerIdx, uploadConsumerIdx, encodeDoneForSlot>>
+                          producerSeq, consumerSeq, uploadProducerIdx,
+                          uploadConsumerIdx>>
 
 PeStageUploadAndEmbed ==
   /\ peAttachedSlot \in SlotIds
@@ -81,7 +86,7 @@ PeStageUploadAndEmbed ==
        /\ uploadProducerIdx' = uploadProducerIdx + 1
   /\ UNCHANGED <<cmdState, backingVer, capturedVer, peAttachedSlot,
                  producerSeq, consumerSeq, uploadConsumerIdx,
-                 encodeDoneForSlot, violatedActiveSlot>>
+                 encodeDoneForSlot, slotOccupants>>
 
 PeSubmitAttachedSlot ==
   /\ peAttachedSlot \in SlotIds
@@ -92,7 +97,7 @@ PeSubmitAttachedSlot ==
   /\ UNCHANGED <<cmdUploadSlice, uploadState, uploadHasDiscard,
                  uploadRotationApplied, backingVer, capturedVer,
                  consumerSeq, uploadProducerIdx, uploadConsumerIdx,
-                 encodeDoneForSlot, violatedActiveSlot>>
+                 encodeDoneForSlot, slotOccupants>>
 
 UnixIngestNextSlot ==
   /\ consumerSeq < producerSeq
@@ -109,7 +114,7 @@ UnixIngestNextSlot ==
                 /\ UNCHANGED <<backingVer, uploadRotationApplied>>
   /\ UNCHANGED <<cmdUploadSlice, uploadState, uploadHasDiscard, peAttachedSlot,
                  producerSeq, uploadProducerIdx, uploadConsumerIdx,
-                 encodeDoneForSlot, violatedActiveSlot>>
+                 encodeDoneForSlot, slotOccupants>>
 
 WorkerExecuteCopyAndDraw ==
   /\ \E slot \in SlotIds :
@@ -124,7 +129,7 @@ WorkerExecuteCopyAndDraw ==
   /\ UNCHANGED <<cmdState, cmdUploadSlice, uploadHasDiscard,
                  uploadRotationApplied, backingVer, capturedVer, peAttachedSlot,
                  producerSeq, consumerSeq, uploadProducerIdx, uploadConsumerIdx,
-                 violatedActiveSlot>>
+                 slotOccupants>>
 
 WorkerAdvanceUploadConsumer ==
   /\ uploadConsumerIdx \in SliceIds
@@ -138,7 +143,7 @@ WorkerAdvanceUploadConsumer ==
   /\ UNCHANGED <<cmdState, cmdUploadSlice, uploadHasDiscard,
                  uploadRotationApplied, backingVer, capturedVer, peAttachedSlot,
                  producerSeq, consumerSeq, uploadProducerIdx,
-                 encodeDoneForSlot, violatedActiveSlot>>
+                 encodeDoneForSlot, slotOccupants>>
 
 WorkerReleaseCommandSlot ==
   /\ \E slot \in SlotIds :
@@ -148,10 +153,11 @@ WorkerReleaseCommandSlot ==
           IN (IF slice = 0 THEN TRUE ELSE uploadState[slice] \in {"Copied", "Consumed"})
        /\ cmdState' = [cmdState EXCEPT ![slot] = "Free"]
        /\ cmdUploadSlice' = [cmdUploadSlice EXCEPT ![slot] = 0]
+       /\ slotOccupants' = [slotOccupants EXCEPT ![slot] = IF @ > 0 THEN @ - 1 ELSE 0]
   /\ UNCHANGED <<uploadState, uploadHasDiscard, uploadRotationApplied,
                  backingVer, capturedVer, peAttachedSlot, producerSeq,
                  consumerSeq, uploadProducerIdx, uploadConsumerIdx,
-                 encodeDoneForSlot, violatedActiveSlot>>
+                 encodeDoneForSlot>>
 
 Next ==
   \/ PeAttachSlot
@@ -171,7 +177,7 @@ TypeOK ==
   /\ consumerSeq <= producerSeq
 
 NoOverwriteActiveDirectSlot ==
-  ~violatedActiveSlot
+  \A s \in SlotIds : slotOccupants[s] <= 1
 
 NoOverwriteUnreadUploadSlice ==
   \A u \in SliceIds :

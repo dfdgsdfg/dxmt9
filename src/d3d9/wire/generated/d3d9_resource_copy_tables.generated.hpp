@@ -75,7 +75,7 @@ struct UpdateTextureMipPlan {
   if ((level) >= (32u)) {
     return static_cast<std::uint32_t>(1u);
   } else {
-    const auto v_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(base), static_cast<std::uint64_t>(level)));
+    const auto v_0 = (([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(base), static_cast<std::uint64_t>(level)));
     if ((v_0) > (0u)) {
       return static_cast<std::uint32_t>(v_0);
     } else {

@@ -132,7 +132,7 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
   if ((stream) >= (16u)) {
     return false;
   } else {
-    const auto bit_0 = (([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a << sh_b); })(static_cast<std::uint32_t>(1u), static_cast<std::uint64_t>(stream)));
+    const auto bit_0 = (([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>(1u), static_cast<std::uint64_t>(stream)));
     if ((((((nonNullMask) & (bit_0))) == (0u))) || (((((validOffsetMask) & (bit_0))) == (0u)))) {
       return false;
     } else {
@@ -240,7 +240,7 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 
 // @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
 [[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
-  const auto bits_0 = (((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(rawFvf), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(texStage) * static_cast<std::uint64_t>(2u)))))))) & (3u));
+  const auto bits_0 = (((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(rawFvf), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(texStage) * static_cast<std::uint64_t>(2u)))))))) & (3u));
   if ((bits_0) == (0u)) {
     return FvfTexcoordFormat{static_cast<std::uint8_t>(1u), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(8u)};
   } else {
@@ -670,9 +670,9 @@ inline constexpr int kDsyScreenPolarity = 1;
 // @lean-extracted: Dxmt9Semantics.ShaderBankAbi.vsDirectBankForReg
 [[nodiscard]] inline constexpr std::uint32_t vsDirectBankForReg(std::uint32_t reg) noexcept {
   if ((reg) < (32u)) {
-    return static_cast<std::uint32_t>((static_cast<std::uint32_t>(reg) >> 3u));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(reg) >> 3u));
   } else {
-    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(3u) + static_cast<std::uint64_t>((static_cast<std::uint32_t>(reg) >> 5u))));
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(3u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(reg) >> 5u))));
   }
 }
 
@@ -940,7 +940,7 @@ struct RuntimeAbiSamplerMasks {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcIsScalarBroadcastSwizzle
 [[nodiscard]] inline constexpr bool d3dbcIsScalarBroadcastSwizzle(std::uint32_t tok) noexcept {
-  return (((((static_cast<std::uint32_t>(tok) >> 16u)) & (255u))) == ((static_cast<std::uint64_t>((((static_cast<std::uint32_t>(tok) >> 16u)) & (3u))) * static_cast<std::uint64_t>(85u))));
+  return (((((static_cast<std::uint64_t>(tok) >> 16u)) & (255u))) == ((static_cast<std::uint64_t>((((static_cast<std::uint64_t>(tok) >> 16u)) & (3u))) * static_cast<std::uint64_t>(85u))));
 }
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcSsaOpcodeWritesFirstOperand

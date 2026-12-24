@@ -200,12 +200,6 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   return ((coreBufferIsManagedVersioned(corePool)) || (coreBufferIsDynamicRename(corePool, coreUsage)));
 }
 
-// Track 3a: Lock-scope prepared-draw-batch destination availability.
-// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.preparedDrawBatchDestinationAvailable
-[[nodiscard]] inline constexpr bool preparedDrawBatchDestinationAvailable(bool stopped, bool arenaActive, bool directActive) noexcept {
-  return (((((!(stopped))) && ((!(arenaActive))))) && ((!(directActive))));
-}
-
 // Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct.
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.classifyBufferHeapOrd
 [[nodiscard]] inline constexpr std::uint8_t classifyBufferHeapFamily(std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {

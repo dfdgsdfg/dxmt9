@@ -308,4 +308,88 @@ theorem nc_wrong_loop_clamp_rejected :
     }
     validateD3dbcToIr tr = false := rfl
 
+-- 15. F15: Rejects IF condBr with swapped then/else branch targets.
+theorem nc_if_swapped_branch_targets_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.bool, 1⟩, dead := false, payload := .constBool true }
+    ]
+    let blocks : Array IrBlock := #[
+      { id := 0, insts := [0], term := .condBr 0 2 1 },
+      { id := 1, insts := [], term := .br 3 },
+      { id := 2, insts := [], term := .br 3 },
+      { id := 3, insts := [], term := .ret }
+    ]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := mkEmptyIr false 3 0 insts blocks,
+      body := [
+        .ifNode 0 0 0 0 (some 3) (some 1) (some 2) false false false
+          [.block 1 []] [.block 2 []] []
+      ]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 16. F15: Rejects intra-block use-before-def in IR block inst order.
+theorem nc_intra_block_use_before_def_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0 },
+      { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .neg 0 }
+    ]
+    let ir := mkEmptyIr false 3 0 insts #[{ id := 0, insts := [1, 0], term := .ret }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.block 0 [], .retNode 0 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 17. F15: Rejects loop preheader branching to exitBlk instead of header.
+theorem nc_loop_bad_preheader_target_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.int32, 1⟩, dead := false, payload := .constInt 0 },
+      { result := 1, ty := ⟨.int32, 1⟩, dead := false, payload := .constInt 255 },
+      { result := 2, ty := ⟨.bool, 1⟩, dead := false, payload := .constBool true }
+    ]
+    let blocks : Array IrBlock := #[
+      { id := 0, insts := [0, 1], term := .br 2 },
+      { id := 1, insts := [2], term := .condBr 2 2 2 },
+      { id := 2, insts := [], term := .ret }
+    ]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := mkEmptyIr false 3 0 insts blocks,
+      body := [.loopNode 0 0 1 2 0 none 1 0 false none [] [] []]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 18. F15: Rejects retNode whose block terminator is not `.ret`.
+theorem nc_ret_node_non_ret_term_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let ir := mkEmptyIr false 3 0 #[] #[{ id := 0, insts := [], term := .br 0 }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.retNode 0 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
 end Dxmt9D3dbcValidator

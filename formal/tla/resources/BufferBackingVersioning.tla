@@ -18,10 +18,11 @@
 
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Backings, MAX_SEQID
+CONSTANTS Backings, MAX_SEQID, AllowInFlightUpload
 
 ASSUME Backings # {}
 ASSUME MAX_SEQID \in Nat /\ MAX_SEQID >= 1
+ASSUME AllowInFlightUpload \in BOOLEAN
 
 BufferStates == {"Live", "DestroyPending", "Freed"}
 
@@ -83,7 +84,7 @@ GPUComplete ==
 UploadIdle(b) ==
   /\ bufferState = "Live"
   /\ b \in allocated
-  /\ backingLastUsed[b] <= completedSeqId
+  /\ (backingLastUsed[b] <= completedSeqId \/ AllowInFlightUpload)
   /\ activeBacking' = b
   /\ lastUploadSafe' = (backingLastUsed[b] <= completedSeqId)
   /\ UNCHANGED <<bufferState, allocated, backingLastUsed, logicalLastUsed,

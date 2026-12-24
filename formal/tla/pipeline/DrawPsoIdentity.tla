@@ -12,6 +12,9 @@
 
 EXTENDS Naturals, TLC
 
+CONSTANT CollapseTileAlpha
+ASSUME CollapseTileAlpha \in BOOLEAN
+
 AlphaFunctions == 0..2
 Filters == BOOLEAN
 Formats == {0, 1}
@@ -19,7 +22,7 @@ BlendOps == 0..2
 
 PortableFfpIdentity(alphaEnabled, alphaFunction) == 0
 TileFfpIdentity(alphaEnabled, alphaFunction) ==
-  <<alphaEnabled, alphaFunction>>
+  IF CollapseTileAlpha THEN <<alphaEnabled, 0>> ELSE <<alphaEnabled, alphaFunction>>
 GeneralDrawIdentity(filter) == 0
 StretchIdentity(filter) == filter
 

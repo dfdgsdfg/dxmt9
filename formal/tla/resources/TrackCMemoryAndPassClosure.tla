@@ -46,7 +46,6 @@ VARIABLES
   recordHeapFlag,
   heapLiveMembers,
   bufferDestroyed,
-  heapLeakFault,
   \* C.3 Lock-free retire gate
   emptyHeapSeq,
   gateWatermark,
@@ -61,7 +60,7 @@ VARIABLES
 
 vars == <<
   mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-  slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+  slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
   emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
   cbInFlight, failStopped, ringMapped, ringUafFault
 >>
@@ -77,7 +76,6 @@ Init ==
   /\ recordHeapFlag = TRUE
   /\ heapLiveMembers = 1
   /\ bufferDestroyed = FALSE
-  /\ heapLeakFault = FALSE
   /\ emptyHeapSeq = Inf
   /\ gateWatermark = Inf
   /\ completedSeq = 0
@@ -99,7 +97,6 @@ TypeOK ==
   /\ recordHeapFlag \in BOOLEAN
   /\ heapLiveMembers \in 0..2
   /\ bufferDestroyed \in BOOLEAN
-  /\ heapLeakFault \in BOOLEAN
   /\ emptyHeapSeq \in {1, Inf}
   /\ gateWatermark \in {1, Inf}
   /\ completedSeq \in 0..2
@@ -116,7 +113,7 @@ EncodeMultiMipZeroInit ==
   /\ zeroInitEncoded' = TRUE
   /\ barrierEnforced' = MultiSubresourceUsesStageBarrier
   /\ UNCHANGED <<mip0Done, mip1Done, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringMapped, ringUafFault>>
 
@@ -125,7 +122,7 @@ CompleteMip1Only ==
   /\ ~mip1Done
   /\ mip1Done' = TRUE
   /\ UNCHANGED <<mip0Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringMapped, ringUafFault>>
 
@@ -134,7 +131,7 @@ CompleteMip0 ==
   /\ ~mip0Done
   /\ mip0Done' = TRUE
   /\ UNCHANGED <<mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringMapped, ringUafFault>>
 
@@ -149,7 +146,7 @@ DependentConsumerRead ==
      ELSE /\ mip1Done
           /\ consumerRaceFault' = (consumerRaceFault \/ ~mip0Done)
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringMapped, ringUafFault>>
 
@@ -159,7 +156,7 @@ RotateToDirectFallback ==
   /\ recordHeapFlag
   /\ recordHeapFlag' = FALSE
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringMapped, ringUafFault>>
 
@@ -170,11 +167,9 @@ DestroyBuffer ==
   /\ bufferDestroyed' = TRUE
   /\ IF PerSlotHeapTracking
      THEN /\ heapLiveMembers' = 0
-          /\ heapLeakFault' = heapLeakFault
           /\ emptyHeapSeq' = 1
           /\ gateWatermark' = IF UpdateRetireGateOnRelease THEN 1 ELSE gateWatermark
      ELSE /\ heapLiveMembers' = heapLiveMembers
-          /\ heapLeakFault' = TRUE
           /\ emptyHeapSeq' = emptyHeapSeq
           /\ gateWatermark' = gateWatermark
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
@@ -185,7 +180,7 @@ AdvanceCompletedSeq ==
   /\ completedSeq < 2
   /\ completedSeq' = completedSeq + 1
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringMapped, ringUafFault>>
 
@@ -203,7 +198,7 @@ CallRetireFreedHeaps ==
           /\ missedRetireFault' = TRUE
           /\ UNCHANGED <<emptyHeapSeq, gateWatermark>>
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  completedSeq, cbInFlight, failStopped, ringMapped, ringUafFault>>
 
 \* C.4: Fail-stop occurs while a Metal 4 CB with deferred ring advance is still in flight.
@@ -211,7 +206,7 @@ EnterFailStop ==
   /\ ~failStopped
   /\ failStopped' = TRUE
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, ringMapped, ringUafFault>>
 
@@ -220,7 +215,7 @@ GpuCbComplete ==
   /\ cbInFlight' = FALSE
   /\ ringUafFault' = (ringUafFault \/ ~ringMapped)
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  failStopped, ringMapped>>
 
@@ -232,7 +227,7 @@ TeardownDevice ==
           /\ ringMapped' = FALSE
      ELSE /\ ringMapped' = FALSE
   /\ UNCHANGED <<mip0Done, mip1Done, zeroInitEncoded, barrierEnforced, consumerRaceFault,
-                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed, heapLeakFault,
+                 slot0Heap, slot1Heap, recordHeapFlag, heapLiveMembers, bufferDestroyed,
                  emptyHeapSeq, gateWatermark, completedSeq, heapRetired, missedRetireFault,
                  cbInFlight, failStopped, ringUafFault>>
 
@@ -259,7 +254,7 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 NoMultiMipConsumerRace == ~consumerRaceFault
-NoHeapMemberLeak == ~heapLeakFault
+NoHeapMemberLeak == bufferDestroyed => (heapLiveMembers = 0)
 NoMissedHeapRetire == ~missedRetireFault
 NoRingTeardownUaf == ~ringUafFault
 

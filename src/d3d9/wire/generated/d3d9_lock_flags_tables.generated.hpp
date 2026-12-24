@@ -34,7 +34,7 @@ struct SurfaceLockDiscardPolicyEntry {
 // DISCARD(0x2000), DONOTWAIT(0x4000)} to a 4-bit Fin 16 table index.
 // @lean-extracted: Dxmt9Semantics.StateFormat.d3d9LockFlagTableIndex
 [[nodiscard]] inline constexpr std::uint32_t d3d9LockFlagTableIndex(std::uint32_t rawFlags) noexcept {
-  return static_cast<std::uint32_t>((((((static_cast<std::uint32_t>(rawFlags) >> 4u)) & (1u))) | ((((static_cast<std::uint32_t>(rawFlags) >> 11u)) & (14u)))));
+  return static_cast<std::uint32_t>((((((static_cast<std::uint64_t>(rawFlags) >> 4u)) & (1u))) | ((((static_cast<std::uint64_t>(rawFlags) >> 11u)) & (14u)))));
 }
 
 // Maps (hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic,

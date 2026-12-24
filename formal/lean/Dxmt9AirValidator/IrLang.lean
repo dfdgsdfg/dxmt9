@@ -206,6 +206,7 @@ inductive IrPayload where
   | writeMaskMerge (base value mask : Nat)
   | sampleTex (samplerId : Nat) (kind : SampleKind) (coord : Nat)
       (biasOrLod ddx ddy : Option Nat) (projected flip2D : Bool)
+      (allowPs1StageProjection : Bool := false) (ps1BumpDelta : Option Nat := none)
   | discard (cond : Option Nat)
   | storeOutput (outputId valueVal : Nat)
   | loadRuntimeUniform (source : RuntimeUniformSource) (field : RuntimeUniformField) (index : Nat)
@@ -862,7 +863,7 @@ def evalIrInstNonPhi (O : ExtOracle) (mm : MathMode) (cfg : IrModuleCfg)
       some (es.map fun e => (getValF32 e).getD 0 .vUndef)
     | .writeMaskMerge baseId valId mask =>
       some (writeMaskMergeVec (getValF32 baseId) (getValF32 valId) mask)
-    | .sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D =>
+    | .sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D _ _ =>
       some (evalIrSampleVal O mm cfg env inst.ty.scalar sid kind
         (getValF32 coordId) (biasOpt.map getValF32) (ddxOpt.map getValF32) (ddyOpt.map getValF32) proj flip2D)
     | .loadRuntimeUniform src field idx =>

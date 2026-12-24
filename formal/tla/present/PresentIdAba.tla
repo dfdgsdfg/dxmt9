@@ -46,17 +46,10 @@
  *
  * Generation overflow:
  *   Real implementations use a 24- or 32-bit generation counter.
- *   For tractability the model bounds the counter at MAX_GEN; setting
- *   MAX_GEN = 3 deliberately makes wrap-around reachable so TLC can
- *   demonstrate the ABA-unsafe state the wrap implies. The model
- *   PROVES that within a non-wrapping prefix (the case the C++
- *   implementation relies on), StaleResolvesNull holds; with wrap
- *   enabled the invariant is checked against the "decoded-id has
- *   never been wrapped" precondition (UnwrappedIds set). This
- *   matches the documented assumption in HandleArena that the
- *   24-bit generation domain is large enough that a process never
- *   completes 2^24 reuses of a single slot during the lifetime of
- *   any outstanding handle.
+ *   MAX_GEN  = 5   — large enough that re-registration stays unwrapped
+ *                    within MAX_OPS, so StaleResolvesNull genuinely checks
+ *                    ABA protection on recycled slots (`IgnoreGeneration`
+ *                    counterexample demonstrates a violation).
  *
  * Requirement traceability:
  *   R-VERIF-3.4    Lifetime invariants must be formally checked
@@ -69,12 +62,14 @@ CONSTANTS
   Slots,        \* finite set of slot indices, e.g. {1, 2}
   Entities,     \* finite set of presenter / record identities, e.g. {P1, P2}
   MAX_GEN,      \* upper bound on per-slot generation counter
-  MAX_OPS       \* upper bound on total register+unregister operations
+  MAX_OPS,      \* upper bound on total register+unregister operations
+  IgnoreGeneration  \* fault knob: bypass generation check in Lookup
 
 ASSUME Slots # {}
 ASSUME Entities # {}
 ASSUME MAX_GEN \in Nat /\ MAX_GEN >= 1
 ASSUME MAX_OPS \in Nat /\ MAX_OPS >= 1
+ASSUME IgnoreGeneration \in BOOLEAN
 
 (*
  * A PresentId is the (slot, generation) pair that callers carry.
@@ -133,7 +128,7 @@ Init ==
  * generation matches the slot's current generation.
  *)
 Lookup(id) ==
-  IF slotEntity[id.slot] # NULL /\ slotGen[id.slot] = id.gen
+  IF slotEntity[id.slot] # NULL /\ (IgnoreGeneration \/ slotGen[id.slot] = id.gen)
   THEN slotEntity[id.slot]
   ELSE NULL
 
@@ -327,7 +322,8 @@ GenerationMonotone ==
  *   the model; this declaration exists to attach the assumption
  *   to the spec so a reader sees it spelled out.
  *)
-GenerationOverflowDocumented == TRUE
+GenerationOverflowDocumented ==
+  \A id \in UnwrappedIds : IsStale(id) => id.gen # slotGen[id.slot]
 
 Safety ==
   /\ TypeOK

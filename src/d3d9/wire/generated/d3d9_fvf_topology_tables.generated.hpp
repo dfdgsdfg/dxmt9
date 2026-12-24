@@ -87,7 +87,7 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 
 // @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat
 [[nodiscard]] inline constexpr FvfTexcoordFormat lookupFvfTexcoordFormat(std::uint32_t rawFvf, std::uint32_t texStage) noexcept {
-  const auto bits_0 = (((([&](std::uint32_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint32_t { return sh_b >= 32ull ? 0u : static_cast<std::uint32_t>(sh_a >> sh_b); })(static_cast<std::uint32_t>(rawFvf), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(texStage) * static_cast<std::uint64_t>(2u)))))))) & (3u));
+  const auto bits_0 = (((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(rawFvf), static_cast<std::uint64_t>((static_cast<std::uint64_t>(16u) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(texStage) * static_cast<std::uint64_t>(2u)))))))) & (3u));
   if ((bits_0) == (0u)) {
     return FvfTexcoordFormat{static_cast<std::uint8_t>(1u), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(8u)};
   } else {

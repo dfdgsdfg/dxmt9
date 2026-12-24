@@ -530,4 +530,111 @@ theorem pos_and_neg_msl_pow_neg_three_halves :
     checkMslExpr .fastMath ir (fun _ _ => 0) baseAbiDecl inst (.binaryOp .powNegHalf 0 1) = false := by
   decide
 
+private def baseAbiCfgNoFlags : AbiInputConfig := {
+  isVs := false, major := 3, isRawBufferPull := false, useDirectBanks := false,
+  useCompactInt := false, useFunctionConstants := false, forceWhiteSamplerMask := 0,
+  boundTextureMask := 0, sampledDepthMask := 0, shadowCompareMask := 0,
+  halfSampleSafeMask := 0, fetch4SamplerMask := 0, x8AlphaOneMask := 0,
+  flipSample2D := false, samplerLodBias := false, fusedTileInputCount := 0,
+  fusedTilePairs := [], flipY := false, halfPixelFixup := false, clipPlaneMask := 0,
+  clampPointSize := false, alphaTestActive := false, fogActive := false, fogMode := 0,
+  colorOutputCount := 0, halfColorOutputMask := 0, writesDepth := false,
+  multisampleMaskActive := false, hasPointCoordInput := false }
+
+-- 21. F14: ABI transform rejects mutated binary opcode on a mapped instruction.
+theorem buggy_abi_mutated_binary_op_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsTwoF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .add 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsTwoF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .mul 0 1 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
+-- 22. F14: ABI transform rejects swapped operands on a mapped instruction.
+theorem buggy_abi_swapped_operand_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsTwoF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .sub 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsTwoF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .sub 1 0 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
+-- 23. F14: ABI transform rejects killing a non-allowlisted live pre-ABI instruction.
+theorem buggy_abi_killed_non_allowlisted_op_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsTwoF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .add 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsTwoF32 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := true, payload := .binaryOp .add 0 1 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
+-- 24. F14: ABI transform rejects synthesized storeOutput in a non-ret block.
+theorem buggy_abi_synthesized_store_in_non_ret_block_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+      blocks := #[
+        { id := 0, insts := [0], term := .br 1 },
+        { id := 1, insts := [], term := .ret }
+      ]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[
+        { id := 0, insts := [0, 1], term := .br 1 },
+        { id := 1, insts := [], term := .ret }
+      ]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 0 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, none], midToPreBlock := #[some 0, some 1] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
+-- 25. F14: ABI transform rejects intra-block use-before-def in midIr.
+theorem buggy_abi_intra_block_use_before_def_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [0, 1], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .neg 0 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [1, 0], term := .ret }] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
 end Dxmt9MslValidator

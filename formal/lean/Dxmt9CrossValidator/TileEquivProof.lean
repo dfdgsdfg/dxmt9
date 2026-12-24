@@ -518,7 +518,7 @@ private theorem evalIrInstNonPhi_matched_rel (O : ExtOracle) (mm : MathMode)
     (hTyEq : sInst.ty = fInst.ty)
     (hPm : payloadFusedMatch f2s sInst.payload fInst.payload = true)
     (hSampEq : (match fInst.payload with
-       | .sampleTex sid _ _ _ _ _ _ _ =>
+       | .sampleTex sid _ _ _ _ _ _ _ _ _ =>
          match sIr.samplers[sid]?, fIr.samplers[sid]? with
          | some sdS, some sdF => eqB sdS.fusedTileSlot sdF.fusedTileSlot
          | _, _ => false
@@ -774,11 +774,11 @@ private theorem evalIrInstNonPhi_matched_rel (O : ExtOracle) (mm : MathMode)
           hRel.2.2.2 _ _ (eqB_true hB), hRel.2.2.2 _ _ (eqB_true hV)]
       exact statesRel_setVal_matched hRel hNodup hMapped
     | _ => cases hPm
-  | sampleTex sSid sK sC sB sDx sDy sPr sFl =>
+  | sampleTex sSid sK sC sB sDx sDy sPr sFl _ _ =>
     cases fPay with
-    | sampleTex fSid fK fC fB fDx fDy fPr fFl =>
+    | sampleTex fSid fK fC fB fDx fDy fPr fFl _ _ =>
       simp only [Bool.and_eq_true] at hPm
-      obtain ⟨⟨⟨⟨⟨⟨⟨hSid, hK⟩, hC⟩, hB⟩, hDx⟩, hDy⟩, hPr⟩, hFl⟩ := hPm
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hSid, hK⟩, hC⟩, hB⟩, hDx⟩, hDy⟩, hPr⟩, hFl⟩, _⟩, _⟩ := hPm
       dsimp only at hSampEq
       have hSameSd : sIr.samplers[fSid]? = fIr.samplers[fSid]? := by
         have hCompat := getElem_compat_of_all hSamp fSid
@@ -1133,13 +1133,14 @@ private theorem evalIrInstNonPhi_samplers_irrel (O : ExtOracle) (mm : MathMode)
     (cfg : IrModuleCfg) (samplers' : Array IrSamplerInfo)
     (tyOf : Nat → Option ValueType) (env : RuntimeEnv) (st : IrExecState)
     (inst : IrInst)
-    (hNotSample : ∀ sid kind coord b dx dy proj flip,
-      inst.payload ≠ .sampleTex sid kind coord b dx dy proj flip) :
+    (hNotSample : ∀ sid kind coord b dx dy proj flip ap bd,
+      inst.payload ≠ .sampleTex sid kind coord b dx dy proj flip ap bd) :
     evalIrInstNonPhi O mm cfg tyOf env st inst =
     evalIrInstNonPhi O mm { cfg with samplers := samplers' } tyOf env st inst := by
   unfold evalIrInstNonPhi
   cases hPay : inst.payload with
-  | sampleTex sid kind coord b dx dy proj flip => exact absurd hPay (hNotSample _ _ _ _ _ _ _ _)
+  | sampleTex sid kind coord b dx dy proj flip ap bd =>
+    exact absurd hPay (hNotSample _ _ _ _ _ _ _ _ _ _)
   | constFloat _ | constFloat4 _ _ _ _ | constInt _ | constUInt _ | constBool _
   | loadInput _ | loadConstFloat _ _ | loadConstInt _ | loadConstBool _
   | loadScratch _ _ | storeScratch _ _ _ _ | unaryOp _ _ | binaryOp _ _ _
@@ -1159,7 +1160,7 @@ theorem evalIrInstNonPhi_fused_tile_equiv (O : ExtOracle) (mm : MathMode)
     evalIrInstNonPhi O mm sIr.toCfg tyOf env st inst =
     evalIrInstNonPhi O mm fIr.toCfg tyOf env st inst := by
   cases hPay : inst.payload with
-  | sampleTex sid kind coord biasOpt ddxOpt ddyOpt proj flip2D =>
+  | sampleTex sid kind coord biasOpt ddxOpt ddyOpt proj flip2D _ _ =>
     unfold irFusedInstsCompatible at hInsts
     have hInstOk := List.all_eq_true.mp (and_true_inv hInsts).2 inst hMem
     rw [hLive] at hInstOk
@@ -1195,7 +1196,7 @@ theorem evalIrInstNonPhi_fused_tile_equiv (O : ExtOracle) (mm : MathMode)
   | _ =>
     rw [hCfg]
     exact evalIrInstNonPhi_samplers_irrel O mm sIr.toCfg fIr.samplers tyOf env st inst
-      (by intro _ _ _ _ _ _ _ _ hc; rw [hPay] at hc; cases hc)
+      (by intro _ _ _ _ _ _ _ _ _ _ hc; rw [hPay] at hc; cases hc)
 
 theorem evalIrInst_fused_tile_equiv (O : ExtOracle) (mm : MathMode)
     (sIr fIr : IrModule) (fusedPairs : List (Nat × Nat))
@@ -1417,7 +1418,7 @@ theorem air_no_discard_of_irMayDiscard_false (O : ExtOracle) (hL : LawfulOracle 
 private def extSamplerStep (m : IrModule) (a : Nat) (i : IrInst) : Nat :=
   if i.dead then a
   else match i.payload with
-    | .sampleTex s _ _ _ _ _ _ _ =>
+    | .sampleTex s _ _ _ _ _ _ _ _ _ =>
       match m.samplers[s]? with
       | some d => if d.fusedTileSlot.isNone then a ||| irSamplerBit m.isVs d.index else a
       | none => a
@@ -1438,9 +1439,10 @@ private theorem bit_sub_and_or (x y z : Nat) (h : (x &&& y) = x) :
 theorem irLiveExternalSamplerMask_sound (m : IrModule) (inst : IrInst) (sd : IrSamplerInfo)
     (sid : Nat) (kind : SampleKind) (coord : Nat)
     (b dx dy : Option Nat) (proj flip2D : Bool) (claimedMask : Nat)
+    (allowPs1Proj : Bool := false) (bumpDelta : Option Nat := none)
     (hCov : (irLiveExternalSamplerMask m &&& claimedMask) = irLiveExternalSamplerMask m)
     (hMem : inst ∈ m.insts.toList) (hLive : inst.dead = false)
-    (hPay : inst.payload = .sampleTex sid kind coord b dx dy proj flip2D)
+    (hPay : inst.payload = .sampleTex sid kind coord b dx dy proj flip2D allowPs1Proj bumpDelta)
     (hSd : m.samplers[sid]? = some sd) (hExt : sd.fusedTileSlot = none) :
     (irSamplerBit m.isVs sd.index &&& claimedMask) = irSamplerBit m.isVs sd.index := by
   have hStepMono : ∀ (x a : Nat) (i : IrInst),
@@ -1452,7 +1454,7 @@ theorem irLiveExternalSamplerMask_sound (m : IrModule) (inst : IrInst) (sd : IrS
     · have hl : i.dead = false := Bool.eq_false_iff.mpr hd
       simp only [hl, Bool.false_eq_true, ↓reduceIte]
       cases hp : i.payload with
-      | sampleTex s _ _ _ _ _ _ _ =>
+      | sampleTex s _ _ _ _ _ _ _ _ _ =>
         dsimp only
         cases hs : m.samplers[s]? with
         | none => exact hxa
@@ -1808,7 +1810,7 @@ theorem shader_msl_tbdr_fused_sound {α : Type}
           hFusedValid hContract]
     exact hSerRun
   have hAbiContract : validateAbiContract abt.cfg abt.postIr abt.abi = true :=
-    (validateRuntimeAbi_sound abt.mode abt.cfg abt.preIr abt.midIr abt.postIr
+    (validateRuntimeAbi_checks_hold abt.mode abt.cfg abt.preIr abt.midIr abt.postIr
       abt.abi abt.abiWitness abt.optWitness hAbiV).1
   have hDisj := (abiContract_halfSample_disjoint_sound abt.cfg abt.postIr abt.abi hAbiContract).2.2.2
   have hMslSnd := validateIrToMsl_sound O hL mt.mode mt.ir mt.prog env fuelMsl obsMsl hMslV hMslRun
@@ -1855,7 +1857,7 @@ theorem shader_d3dbc_air_msl_tbdr_end_to_end_sound {α : Type}
       (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).dramMem t a s =
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
   have hS := validateCrossBundle_sound b hVal
-  have hD3dSnd := validateD3dbcToIr_sound dt (hS.1 dt hD3d)
+  have hD3dSnd := validateD3dbcToIr_checks_hold dt (hS.1 dt hD3d)
   have hAbtAir := hS.2.2.2.2.2.2.2.2.2.2.2.2.2.1 abt at' hAbi hAir
   have hAirSnd := shader_air_tbdr_fused_sound O hAirL alg b sIr at' lt env m0 fuelIr obsIr
     hVal hSer hAir hLow hContract hEnv hInLen hAirInLen hInit hSerAirRun

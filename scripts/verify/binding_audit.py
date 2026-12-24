@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import re
 import sys
 
@@ -16,16 +17,165 @@ F_OBLIGATION_DEF_RE = re.compile(r"^\s*-\s+\*\*(F-[A-Z0-9]+-[0-9]+\.[0-9]+)\b")
 INCLUDE_RE = re.compile(r'#include\s+"([^"]+)"')
 SOURCE_EXTS = {".h", ".hpp", ".c", ".cpp", ".mm", ".m"}
 _CPP_COMMENT_OR_STR_RE = re.compile(
-    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(//[^\n]*|/\*.*?\*/)',
-    re.S,
+    r'(R"([^\s()\\]*)\([\s\S]*?\)\2"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Fa-f_])\'(?:\\.|[^\'\\\n]){1,4}\')|(//[^\n]*|/\*[\s\S]*?\*/)',
 )
+_DECL_SPEC_PREFIX_RE = re.compile(
+    r"(?:^|[\s;{}])(?:void|bool|char|short|int|long|float|double|unsigned|signed|auto|constexpr|inline|static|virtual)\s+$"
+)
+
+
+_ALL_CALLS_RE = re.compile(
+    r"(?<!\.)(?<!->)(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n]+>)?\s*\("
+)
+
+
+def _collect_non_member_calls(corpus: str) -> set[str]:
+    found: set[str] = set()
+    for m in _ALL_CALLS_RE.finditer(corpus):
+        name = m.group(1)
+        if name in _CPP_KEYWORDS:
+            continue
+        line_start = corpus.rfind("\n", 0, m.start()) + 1
+        prefix = corpus[line_start : m.start()]
+        if _DECL_SPEC_PREFIX_RE.search(prefix):
+            continue
+        found.add(name)
+    return found
 
 
 def _strip_cpp_comments(text: str) -> str:
     return _CPP_COMMENT_OR_STR_RE.sub(
-        lambda m: m.group(1) if m.group(1) is not None else "",
+        lambda m: m.group(1) if m.group(1) is not None else ("\n" * m.group(0).count("\n")),
         text,
     )
+
+
+def _strip_cpp_comments_and_strings(text: str) -> str:
+    return _CPP_COMMENT_OR_STR_RE.sub(
+        lambda m: "\n" * m.group(0).count("\n"),
+        text,
+    )
+
+
+def _strip_preprocessor_if0(text: str) -> str:
+    """Drop inactive `#if 0` ... `#else`/`#elif`/`#endif` blocks while preserving line count."""
+    out: list[str] = []
+    # Stack entries: (is_if0_root, currently_dropping, seen_else)
+    stack: list[list[bool]] = []
+    dropping = 0
+    if0_re = re.compile(r"^\s*#\s*if\s*\(?\s*0\s*\)?\s*$")
+    if_re = re.compile(r"^\s*#\s*(?:if|ifdef|ifndef)\b")
+    elif_re = re.compile(r"^\s*#\s*elif\b")
+    else_re = re.compile(r"^\s*#\s*else\b")
+    endif_re = re.compile(r"^\s*#\s*endif\b")
+    for line in text.splitlines(keepends=True):
+        nl = "\n" if line.endswith("\n") else ""
+        if if0_re.match(line):
+            stack.append([True, True, False])
+            dropping += 1
+            out.append(nl)
+        elif if_re.match(line):
+            stack.append([False, False, False])
+            out.append(nl if dropping else line)
+        elif else_re.match(line) and stack:
+            top = stack[-1]
+            if top[0] and not top[2]:
+                top[2] = True
+                if top[1]:
+                    top[1] = False
+                    dropping -= 1
+            out.append(nl)
+        elif elif_re.match(line) and stack:
+            top = stack[-1]
+            if top[0] and not top[2]:
+                top[1] = False
+                dropping -= 1
+            out.append(nl)
+        elif endif_re.match(line) and stack:
+            top = stack.pop()
+            if top[1]:
+                dropping -= 1
+            out.append(nl)
+        else:
+            out.append(nl if dropping else line)
+    return "".join(out)
+
+
+def _preprocess_for_include_scan(text: str) -> str:
+    return _strip_preprocessor_if0(_strip_cpp_comments(text))
+
+
+def _preprocess_for_call_scan(text: str) -> str:
+    return _strip_preprocessor_if0(_strip_cpp_comments_and_strings(text))
+
+
+_TU_EXTS = {".c", ".cpp", ".mm", ".m"}
+_CPP_KEYWORDS = {
+    "if", "for", "while", "switch", "return", "sizeof", "alignof",
+    "static_assert", "decltype", "noexcept", "catch", "operator",
+}
+
+
+def _collect_reachable_source_files(repo_root: Path) -> set[Path] | None:
+    """Return built TUs + transitively included src/include headers if compile_commands.json exists."""
+    cc_files = sorted(repo_root.glob("build*/compile_commands.json"))
+    if not cc_files:
+        return None
+    repo_resolved = repo_root.resolve()
+    built_tus: set[Path] = set()
+    for cc_path in cc_files:
+        try:
+            entries = json.loads(cc_path.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            raw_file = entry.get("file")
+            raw_dir = entry.get("directory")
+            if not isinstance(raw_file, str):
+                continue
+            cand = Path(raw_file)
+            if not cand.is_absolute() and isinstance(raw_dir, str):
+                cand = Path(raw_dir) / cand
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                continue
+            if not resolved.is_file() or resolved.suffix not in _TU_EXTS:
+                continue
+            try:
+                rel = resolved.relative_to(repo_resolved)
+            except ValueError:
+                continue
+            if rel.parts and rel.parts[0] in ("src", "include") and "generated" not in rel.parts:
+                built_tus.add(resolved)
+    if not built_tus:
+        return None
+
+    headers_by_name: dict[str, list[Path]] = {}
+    for root_name in ("src", "include"):
+        root = repo_resolved / root_name
+        if not root.is_dir():
+            continue
+        for p in root.rglob("*"):
+            if p.is_file() and p.suffix in {".h", ".hpp"} and "generated" not in p.parts:
+                headers_by_name.setdefault(p.name, []).append(p)
+
+    reachable: set[Path] = set(built_tus)
+    queue: list[Path] = list(built_tus)
+    while queue:
+        cur = queue.pop()
+        text = _preprocess_for_include_scan(cur.read_text(encoding="utf-8", errors="replace"))
+        for match in INCLUDE_RE.finditer(text):
+            inc_name = Path(match.group(1)).name
+            for hdr in headers_by_name.get(inc_name, ()):
+                if hdr not in reachable:
+                    reachable.add(hdr)
+                    queue.append(hdr)
+    return reachable
 
 
 def _collect_qualified_lean_defs(lean_sem_dir: Path) -> set[str]:
@@ -78,7 +228,9 @@ def scan_spec_formal_obligations(repo_root: Path) -> dict[str, tuple[str, str]]:
     return obligations
 
 
-def scan_included_header_basenames(repo_root: Path) -> set[str]:
+def scan_included_header_basenames(
+    repo_root: Path, reachable_files: set[Path] | None = None
+) -> set[str]:
     included: set[str] = set()
     for root_name in ("src", "include"):
         root = repo_root / root_name
@@ -89,7 +241,9 @@ def scan_included_header_basenames(repo_root: Path) -> set[str]:
                 continue
             if "generated" in path.parts:
                 continue
-            text = _strip_cpp_comments(path.read_text(encoding="utf-8", errors="replace"))
+            if reachable_files is not None and path.resolve() not in reachable_files:
+                continue
+            text = _preprocess_for_include_scan(path.read_text(encoding="utf-8", errors="replace"))
             for match in INCLUDE_RE.finditer(text):
                 included.add(Path(match.group(1)).name)
     return included
@@ -278,7 +432,8 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                 f"domain '{name}': bound_sources is empty (every active formal domain requires >=1 @formal-binding source)"
             )
 
-    included_basenames = scan_included_header_basenames(repo_root)
+    reachable_files = _collect_reachable_source_files(repo_root)
+    included_basenames = scan_included_header_basenames(repo_root, reachable_files)
     for entry in manifest.get("generated_header", []):
         hdr_name = Path(entry["target"]).name
         if hdr_name not in included_basenames:
@@ -298,8 +453,9 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                 f"generated C++ table {cpp_rel} is not #include'd by any non-generated file in src/"
             )
 
-    # 5b. Every exported inline constexpr function in every generated header must be
-    # transitively reachable from >= 1 comment-stripped call site in non-generated src/ or include/.
+    # 5b. Every exported free function in every generated header must be
+    # transitively reachable from >= 1 built/reachable comment-, string-, and #if 0-stripped
+    # non-member call site in non-generated src/ or include/.
     non_gen_src_chunks: list[str] = []
     for root_name in ("src", "include"):
         root = repo_root / root_name
@@ -311,39 +467,43 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                 and path.suffix in {".hpp", ".h", ".cpp", ".mm", ".c"}
                 and "generated" not in path.parts
             ):
+                if reachable_files is not None and path.resolve() not in reachable_files:
+                    continue
                 non_gen_src_chunks.append(
-                    _strip_cpp_comments(path.read_text(encoding="utf-8", errors="ignore"))
+                    _preprocess_for_call_scan(path.read_text(encoding="utf-8", errors="ignore"))
                 )
     non_gen_src_corpus = "\n".join(non_gen_src_chunks)
-    fn_decl_re = re.compile(r"inline\s+constexpr\s+[^\(\n]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+    direct_calls = _collect_non_member_calls(non_gen_src_corpus)
+    fn_decl_re = re.compile(
+        r"(?:static\s+)?(?:inline\s+constexpr|constexpr\s+inline|inline|constexpr|static\s+inline)"
+        r"\s+[^\(\n;=]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\("
+    )
+    fn_split_re = re.compile(
+        r"(?=(?:static\s+)?(?:inline\s+constexpr|constexpr\s+inline|inline|constexpr|static\s+inline)\s+)"
+    )
     for entry in manifest.get("generated_header", []):
         hdr_path = repo_root / entry["target"]
         if not hdr_path.is_file():
             continue
-        hdr_text = _strip_cpp_comments(hdr_path.read_text(encoding="utf-8", errors="ignore"))
-        fns = fn_decl_re.findall(hdr_text)
-        direct: set[str] = set()
-        for fn_name in fns:
-            call_pat = re.compile(rf"\b{re.escape(fn_name)}\s*(?:<[^>\n]+>)?\s*\(")
-            if call_pat.search(non_gen_src_corpus):
-                direct.add(fn_name)
-        blocks = re.split(r"(?=inline\s+constexpr\s+)", hdr_text)
-        fn_bodies: dict[str, str] = {}
+        hdr_text = _strip_cpp_comments_and_strings(hdr_path.read_text(encoding="utf-8", errors="ignore"))
+        fns = [name for name in fn_decl_re.findall(hdr_text) if name not in _CPP_KEYWORDS]
+        fn_set = set(fns)
+        direct: set[str] = fn_set & direct_calls
+        blocks = fn_split_re.split(hdr_text)
+        fn_body_calls: dict[str, set[str]] = {}
         for block in blocks:
             m = fn_decl_re.search(block)
-            if m:
-                fn_bodies[m.group(1)] = block
+            if m and m.group(1) not in _CPP_KEYWORDS:
+                fn_body_calls[m.group(1)] = _collect_non_member_calls(block) & fn_set
         reachable = set(direct)
         changed = True
         while changed:
             changed = False
             for caller in list(reachable):
-                body = fn_bodies.get(caller, "")
-                for callee in fns:
+                for callee in fn_body_calls.get(caller, ()):
                     if callee not in reachable and callee != caller:
-                        if re.search(rf"\b{re.escape(callee)}\s*(?:<[^>\n]+>)?\s*\(", body):
-                            reachable.add(callee)
-                            changed = True
+                        reachable.add(callee)
+                        changed = True
         for fn_name in fns:
             if fn_name not in reachable:
                 errors.append(

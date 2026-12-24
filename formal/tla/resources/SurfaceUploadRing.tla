@@ -48,10 +48,10 @@ VARIABLES
   queue,
   failStop,
   drawnOk,
-  raceDetected
+  peLocked
 
 vars == <<subState, cpuEpoch, gpuEpoch, shadowOwner, poolUsed, queue,
-          failStop, drawnOk, raceDetected>>
+          failStop, drawnOk, peLocked>>
 
 TypeInvariant ==
   /\ subState \in [Subs -> {"Idle", "Locked", "UploadQueued"}]
@@ -62,7 +62,7 @@ TypeInvariant ==
   /\ Len(queue) <= MaxQueue
   /\ failStop \in BOOLEAN
   /\ drawnOk \in BOOLEAN
-  /\ raceDetected \in BOOLEAN
+  /\ peLocked \in [Subs -> BOOLEAN]
 
 Init ==
   /\ subState = [s \in Subs |-> "Idle"]
@@ -73,7 +73,7 @@ Init ==
   /\ queue = <<>>
   /\ failStop = FALSE
   /\ drawnOk = TRUE
-  /\ raceDetected = FALSE
+  /\ peLocked = [s \in Subs |-> FALSE]
 
 PeLock(s) ==
   /\ s \in Subs
@@ -84,11 +84,11 @@ PeLock(s) ==
         /\ subState' = [subState EXCEPT ![s] = "Locked"]
         /\ shadowOwner' = [shadowOwner EXCEPT ![s] = "PE"]
         /\ poolUsed' = poolUsed + 1
-        /\ UNCHANGED raceDetected
+        /\ peLocked' = [peLocked EXCEPT ![s] = TRUE]
      \/ /\ SkipLockWait
         /\ subState[s] = "UploadQueued"
         \* Injected bug: PE acquires a second concurrent access while an offload task owns s.
-        /\ raceDetected' = TRUE
+        /\ peLocked' = [peLocked EXCEPT ![s] = TRUE]
         /\ UNCHANGED <<subState, shadowOwner, poolUsed>>
   /\ UNCHANGED <<cpuEpoch, gpuEpoch, queue, failStop, drawnOk>>
 
@@ -103,7 +103,8 @@ PeUnlockOffload(s) ==
   /\ shadowOwner' = [shadowOwner EXCEPT ![s] = "Task"]
   /\ cpuEpoch' = [cpuEpoch EXCEPT ![s] = @ + 1]
   /\ queue' = Append(queue, [kind |-> "Upload", sub |-> s, ver |-> cpuEpoch[s] + 1])
-  /\ UNCHANGED <<gpuEpoch, poolUsed, failStop, drawnOk, raceDetected>>
+  /\ peLocked' = [peLocked EXCEPT ![s] = FALSE]
+  /\ UNCHANGED <<gpuEpoch, poolUsed, failStop, drawnOk>>
 
 PeEnqueueDraw(s) ==
   /\ s \in Subs
@@ -112,7 +113,7 @@ PeEnqueueDraw(s) ==
   /\ Len(queue) < MaxQueue
   /\ queue' = Append(queue, [kind |-> "Draw", sub |-> s, ver |-> cpuEpoch[s]])
   /\ UNCHANGED <<subState, cpuEpoch, gpuEpoch, shadowOwner, poolUsed, failStop,
-                 drawnOk, raceDetected>>
+                 drawnOk, peLocked>>
 
 WorkerExecuteHead ==
   /\ ~failStop
@@ -137,13 +138,13 @@ WorkerExecuteHead ==
              ELSE
                UNCHANGED drawnOk
           /\ UNCHANGED <<subState, gpuEpoch, shadowOwner, poolUsed>>
-  /\ UNCHANGED <<cpuEpoch, failStop, raceDetected>>
+  /\ UNCHANGED <<cpuEpoch, failStop, peLocked>>
 
 EnterFailStop ==
   /\ ~failStop
   /\ failStop' = TRUE
   /\ UNCHANGED <<subState, cpuEpoch, gpuEpoch, shadowOwner, poolUsed, queue,
-                 drawnOk, raceDetected>>
+                 drawnOk, peLocked>>
 
 DrainOnFailStop ==
   /\ failStop
@@ -162,7 +163,7 @@ DrainOnFailStop ==
                UNCHANGED subState
         ELSE
           UNCHANGED <<subState, shadowOwner, poolUsed>>
-  /\ UNCHANGED <<cpuEpoch, gpuEpoch, failStop, drawnOk, raceDetected>>
+  /\ UNCHANGED <<cpuEpoch, gpuEpoch, failStop, drawnOk, peLocked>>
 
 PeAbortLockedOnFailStop(s) ==
   /\ s \in Subs
@@ -174,7 +175,8 @@ PeAbortLockedOnFailStop(s) ==
        /\ poolUsed' = poolUsed - 1
      ELSE
        UNCHANGED <<shadowOwner, poolUsed>>
-  /\ UNCHANGED <<cpuEpoch, gpuEpoch, queue, failStop, drawnOk, raceDetected>>
+  /\ peLocked' = [peLocked EXCEPT ![s] = FALSE]
+  /\ UNCHANGED <<cpuEpoch, gpuEpoch, queue, failStop, drawnOk>>
 
 TerminalStutter ==
   /\ failStop
@@ -196,7 +198,8 @@ Spec == Init /\ [][Next]_vars
 
 NoStaleDrawRead == drawnOk = TRUE
 
-NoConcurrentSubresourceAccess == raceDetected = FALSE
+NoConcurrentSubresourceAccess ==
+  \A s \in Subs : ~(peLocked[s] /\ (subState[s] = "UploadQueued" \/ shadowOwner[s] = "Task"))
 
 BoundedLow4GBBudget == poolUsed <= MaxBudget
 

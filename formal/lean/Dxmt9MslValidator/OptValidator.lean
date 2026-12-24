@@ -170,11 +170,12 @@ def checkDemandedClosure (post : IrModule) (dem : Array Nat) : Bool :=
                       ((dem.getD a 0 &&& dmask) == dmask || irLanes post a == 1) &&
                       ((dem.getD b 0 &&& dmask) == dmask || irLanes post b == 1) &&
                       ((dem.getD c 0 &&& dmask) == dmask || irLanes post c == 1)
-                    | .sampleTex _ _ coord bias ddx ddy _ _ =>
+                    | .sampleTex _ _ coord bias ddx ddy _ _ _ bumpDelta =>
                       (dem.getD coord 0 != 0) &&
                       (match bias with | none => true | some b => dem.getD b 0 != 0) &&
                       (match ddx with | none => true | some d => dem.getD d 0 != 0) &&
-                      (match ddy with | none => true | some d => dem.getD d 0 != 0)
+                      (match ddy with | none => true | some d => dem.getD d 0 != 0) &&
+                      (match bumpDelta with | none => true | some d => dem.getD d 0 != 0)
                     | .loadScratch _ i => (dem.getD i 0 &&& 0x1) != 0
                     | .loadConstFloat _ (some r) => (dem.getD r 0 &&& 0x1) != 0
                     | .phi inc =>
@@ -509,9 +510,11 @@ def samePayloadMapped (mapVal : Array (Option Nat)) (preP postP : IrPayload) : B
       eqV ([a2, b2, c2, d2].getD k 0) ([a1, b1, c1, d1].getD k 0)
   | .writeMaskMerge b1 v1 m1, .writeMaskMerge b2 v2 m2 =>
     m1 == m2 && eqV b2 b1 && eqV v2 v1
-  | .sampleTex s1 k1 c1 bi1 dx1 dy1 pr1 fl1, .sampleTex s2 k2 c2 bi2 dx2 dy2 pr2 fl2 =>
+  | .sampleTex s1 k1 c1 bi1 dx1 dy1 pr1 fl1 ap1 bd1,
+    .sampleTex s2 k2 c2 bi2 dx2 dy2 pr2 fl2 ap2 bd2 =>
     s1 == s2 && k1 == k2 && eqV c2 c1 && eqOptV bi2 bi1 &&
-    eqOptV dx2 dx1 && eqOptV dy2 dy1 && pr1 == pr2 && fl1 == fl2
+    eqOptV dx2 dx1 && eqOptV dy2 dy1 && pr1 == pr2 && fl1 == fl2 &&
+    ap1 == ap2 && eqOptV bd2 bd1
   | .loadRuntimeUniform s1 f1 i1, .loadRuntimeUniform s2 f2 i2 =>
     s1 == s2 && f1 == f2 && i1 == i2
   | .loadFunctionConstant a, .loadFunctionConstant b => a == b
@@ -727,11 +730,13 @@ def checkOptLaneEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
                       recL c1 rL c2 pL
                     | _ =>
                       recL a1 rL a2 pL && recL b1 rL b2 pL && recL c1 rL c2 pL
-                | .sampleTex s1 k1 c1 bi1 dx1 dy1 pr1 fl1,
-                  .sampleTex s2 k2 c2 bi2 dx2 dy2 pr2 fl2 =>
+                | .sampleTex s1 k1 c1 bi1 dx1 dy1 pr1 fl1 ap1 bd1,
+                  .sampleTex s2 k2 c2 bi2 dx2 dy2 pr2 fl2 ap2 bd2 =>
                   rL == pL && s1 == s2 && k1 == k2 && pr1 == pr2 && fl1 == fl2 &&
+                  ap1 == ap2 &&
                   recAll c1 c2 (irLanes postIr c2) &&
-                  recOptAll bi1 bi2 && recOptAll dx1 dx2 && recOptAll dy1 dy2
+                  recOptAll bi1 bi2 && recOptAll dx1 dx2 && recOptAll dy1 dy2 &&
+                  recOptAll bd1 bd2
                 | _, _ => false
             | _, _ => false
       if congrOk then true
@@ -943,7 +948,7 @@ private theorem if_err_ok_inv {c : Bool} {msg : String} {rest : Except String Un
   | true => simp at h
   | false => exact ⟨rfl, h⟩
 
-theorem validateIrOpt_sound (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness)
+theorem validateIrOpt_checks_hold (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness)
     (h : validateIrOpt mm preIr postIr w = true) :
     irDeclsMatch preIr postIr = true ∧
     checkDomTable preIr w.domPre = true ∧
@@ -963,13 +968,11 @@ theorem validateIrOpt_sound (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
   have hTrue : ∀ b : Bool, (!b) = false → b = true := by intro b hb; cases b <;> simp at hb ⊢
   exact ⟨hTrue _ hDecls, hTrue _ hDom, hTrue _ hDem, eq_of_bne_false hEntry, hOk⟩
 
-theorem validateIrOpt_obs_unique (O : ExtOracle) (mm : MathMode)
-    (preIr postIr : IrModule) (w : OptWitness) (env : RuntimeEnv) (fuel : Nat)
+theorem validateIrOpt_postIr_deterministic (O : ExtOracle) (mm : MathMode)
+    (postIr : IrModule) (env : RuntimeEnv) (fuel : Nat)
     (obs1 obs2 : FinalObs)
-    (hv : validateIrOpt mm preIr postIr w = true)
     (h1 : evalIr O mm postIr env fuel = .done obs1)
-    (h2 : evalIr O mm postIr env fuel = .done obs2) : obs1 = obs2 := by
-  let _ := hv
-  exact evalIr_deterministic O mm postIr env fuel obs1 obs2 h1 h2
+    (h2 : evalIr O mm postIr env fuel = .done obs2) : obs1 = obs2 :=
+  evalIr_deterministic O mm postIr env fuel obs1 obs2 h1 h2
 
 end Dxmt9MslValidator

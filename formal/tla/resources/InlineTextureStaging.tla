@@ -49,13 +49,11 @@ VARIABLES
   inFlightCbs,
   retainedStagings,
   failStop,
-  writeWhileGpuReading,
-  concurrentHostRead,
   drawsOk
 
 vars == <<hostLocked, syncPending, hostVer, gpuTimelineVer, destMemVer,
           queue, activeCb, inFlightCbs, retainedStagings, failStop,
-          writeWhileGpuReading, concurrentHostRead, drawsOk>>
+          drawsOk>>
 
 RECURSIVE SeqHasDraw(_)
 SeqHasDraw(s) ==
@@ -88,6 +86,12 @@ RemainingRetained(active, inflightSeq) ==
   SeqRetainedStagings(active) \cup
   UNION {SeqRetainedStagings(inflightSeq[i]) : i \in 1..Len(inflightSeq)}
 
+RECURSIVE SeqHasOlderDraw(_, _)
+SeqHasOlderDraw(s, ver) ==
+  IF Len(s) = 0 THEN FALSE
+  ELSE IF Head(s).kind = "Draw" /\ Head(s).ver < ver THEN TRUE
+  ELSE SeqHasOlderDraw(Tail(s), ver)
+
 TypeInvariant ==
   /\ hostLocked \in BOOLEAN
   /\ syncPending \in BOOLEAN
@@ -99,8 +103,6 @@ TypeInvariant ==
   /\ Len(inFlightCbs) <= MaxInFlight
   /\ retainedStagings \subseteq (1..MaxVersion)
   /\ failStop \in BOOLEAN
-  /\ writeWhileGpuReading \in BOOLEAN
-  /\ concurrentHostRead \in BOOLEAN
   /\ drawsOk \in BOOLEAN
 
 Init ==
@@ -114,8 +116,6 @@ Init ==
   /\ inFlightCbs = <<>>
   /\ retainedStagings = {}
   /\ failStop = FALSE
-  /\ writeWhileGpuReading = FALSE
-  /\ concurrentHostRead = FALSE
   /\ drawsOk = TRUE
 
 PeLock ==
@@ -123,14 +123,12 @@ PeLock ==
   /\ ~hostLocked
   /\ \/ /\ ~syncPending
         /\ hostLocked' = TRUE
-        /\ UNCHANGED concurrentHostRead
      \/ /\ FaultSkipRelockWait
         /\ syncPending
         /\ hostLocked' = TRUE
-        /\ concurrentHostRead' = TRUE
   /\ UNCHANGED <<syncPending, hostVer, gpuTimelineVer, destMemVer, queue,
                  activeCb, inFlightCbs, retainedStagings, failStop,
-                 writeWhileGpuReading, drawsOk>>
+                 drawsOk>>
 
 PeUnlockUpload ==
   /\ ~failStop
@@ -143,8 +141,7 @@ PeUnlockUpload ==
      /\ syncPending' = TRUE
      /\ queue' = Append(queue, [kind |-> "Upload", ver |-> nextV])
   /\ UNCHANGED <<gpuTimelineVer, destMemVer, activeCb, inFlightCbs,
-                 retainedStagings, failStop, writeWhileGpuReading,
-                 concurrentHostRead, drawsOk>>
+                 retainedStagings, failStop, drawsOk>>
 
 PeEnqueueDraw ==
   /\ ~failStop
@@ -152,8 +149,7 @@ PeEnqueueDraw ==
   /\ Len(queue) < MaxQueue
   /\ queue' = Append(queue, [kind |-> "Draw", ver |-> hostVer])
   /\ UNCHANGED <<hostLocked, syncPending, hostVer, gpuTimelineVer, destMemVer,
-                 activeCb, inFlightCbs, retainedStagings, failStop,
-                 writeWhileGpuReading, concurrentHostRead, drawsOk>>
+                 activeCb, inFlightCbs, retainedStagings, failStop, drawsOk>>
 
 WorkerProcessDraw ==
   /\ ~failStop
@@ -163,8 +159,7 @@ WorkerProcessDraw ==
   /\ activeCb' = Append(activeCb, [kind |-> "Draw", ver |-> gpuTimelineVer, staging |-> 0])
   /\ queue' = Tail(queue)
   /\ UNCHANGED <<hostLocked, syncPending, hostVer, gpuTimelineVer, destMemVer,
-                 inFlightCbs, retainedStagings, failStop,
-                 writeWhileGpuReading, concurrentHostRead, drawsOk>>
+                 inFlightCbs, retainedStagings, failStop, drawsOk>>
 
 WorkerProcessUpload ==
   /\ ~failStop
@@ -177,17 +172,15 @@ WorkerProcessUpload ==
            /\ syncPending' = FALSE
            /\ gpuTimelineVer' = v
            /\ queue' = Tail(queue)
-           /\ UNCHANGED <<destMemVer, writeWhileGpuReading>>
+           /\ UNCHANGED destMemVer
         \/ /\ FaultDirectReplaceWhileGpuReading
            /\ (SeqHasDraw(activeCb) \/ InFlightHasDraw)
            /\ syncPending' = FALSE
            /\ gpuTimelineVer' = v
            /\ destMemVer' = v
-           /\ writeWhileGpuReading' = TRUE
            /\ queue' = Tail(queue)
            /\ UNCHANGED <<activeCb, retainedStagings>>
-  /\ UNCHANGED <<hostLocked, hostVer, inFlightCbs, failStop,
-                 concurrentHostRead, drawsOk>>
+  /\ UNCHANGED <<hostLocked, hostVer, inFlightCbs, failStop, drawsOk>>
 
 WorkerCommitCb ==
   /\ ~failStop
@@ -196,8 +189,7 @@ WorkerCommitCb ==
   /\ inFlightCbs' = Append(inFlightCbs, activeCb)
   /\ activeCb' = <<>>
   /\ UNCHANGED <<hostLocked, syncPending, hostVer, gpuTimelineVer, destMemVer,
-                 queue, retainedStagings, failStop, writeWhileGpuReading,
-                 concurrentHostRead, drawsOk>>
+                 queue, retainedStagings, failStop, drawsOk>>
 
 GpuCompleteHeadCb ==
   /\ Len(inFlightCbs) > 0
@@ -208,7 +200,7 @@ GpuCompleteHeadCb ==
      /\ inFlightCbs' = nextInFlight
      /\ retainedStagings' = RemainingRetained(activeCb, nextInFlight)
   /\ UNCHANGED <<hostLocked, syncPending, hostVer, gpuTimelineVer, queue,
-                 activeCb, failStop, writeWhileGpuReading, concurrentHostRead>>
+                 activeCb, failStop>>
 
 TriggerFailStop ==
   /\ ~failStop
@@ -218,8 +210,7 @@ TriggerFailStop ==
   /\ queue' = <<>>
   /\ activeCb' = <<>>
   /\ retainedStagings' = RemainingRetained(<<>>, inFlightCbs)
-  /\ UNCHANGED <<hostVer, gpuTimelineVer, destMemVer, inFlightCbs,
-                 writeWhileGpuReading, concurrentHostRead, drawsOk>>
+  /\ UNCHANGED <<hostVer, gpuTimelineVer, destMemVer, inFlightCbs, drawsOk>>
 
 IdleAfterFailStop ==
   /\ failStop
@@ -239,8 +230,10 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-NoWriteWhileGpuReading == ~writeWhileGpuReading
-NoConcurrentHostAndStagingRead == ~concurrentHostRead
+NoWriteWhileGpuReading ==
+  /\ ~SeqHasOlderDraw(activeCb, destMemVer)
+  /\ \A idx \in 1..Len(inFlightCbs) : ~SeqHasOlderDraw(inFlightCbs[idx], destMemVer)
+NoConcurrentHostAndStagingRead == ~(hostLocked /\ syncPending)
 StagingRetainedUntilGpuComplete ==
   RemainingRetained(activeCb, inFlightCbs) \subseteq retainedStagings
 DrawsObserveExactVersion == drawsOk
