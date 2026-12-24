@@ -30,7 +30,15 @@ Per-app or synthetic-probe shell launchers invoked by
 - `app-d3d9-dmc4-benchmark.sh` — Devil May Cry 4 Benchmark.
 - `app-d3d9-ffxi-bench3.sh` — Final Fantasy XI Official Benchmark 3.
 - `app-d3d9-ffxiv-arr-bench.sh` — Final Fantasy XIV: ARR Character Benchmark.
+- `app-d3d9-gothic3.sh` — Gothic 3 (GOG 1207658986).
+  The first shader cache build can exceed the default timeout. For an
+  attended first run, use `--timeout 0` and exit the game after compilation.
+  The launcher uses `tool-winctl` to confirm the English cache prompt when
+  available. Run again with the default timeout to capture a warm start.
 - `app-d3d9-heaven-benchmark.sh` — Unigine Heaven Benchmark 4.0.
+- `app-d3d9-homm5.sh` — Heroes of Might and Magic V (GOG 1207661143).
+  The default is the base game. For Hammers of Fate, pass
+  `--binary experiments/apps_3rd/app-d3d9-homm5/bina1/H5_Game.exe`.
 - `app-d3d9-oblivion.sh` — The Elder Scrolls IV: Oblivion GOTY Deluxe.
 - `app-d3d9-re5-benchmark.sh` — Resident Evil 5 Benchmark.
 - `app-d3d9-sanctuary-benchmark.sh` — Unigine Sanctuary Demo v2.3.
