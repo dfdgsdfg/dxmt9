@@ -17,7 +17,7 @@ Verifies every headline theorem depends only on standard Lean 4 kernel axioms
 
 open Dxmt9MslValidator
 
--- OptOracle (14)
+-- OptOracle (13)
 #print axioms lawfulMslOracle_inhabited
 #print axioms lawfulConstFoldOracle_inhabited
 #print axioms lawfulOptOracle_inhabited
@@ -31,7 +31,6 @@ open Dxmt9MslValidator
 #print axioms evalSymS_div_pow2_eq_mul_recip
 #print axioms evalSymS_floatToInt_round_idemp
 #print axioms evalSymS_floatToInt_floor_idemp
-#print axioms evalSymS_normOptSymS_id_eq
 
 -- OptValidator (3)
 #print axioms validateIrOpt_ok_iff
@@ -101,3 +100,7 @@ open Dxmt9MslValidator
 #print axioms buggy_abi_killed_non_allowlisted_op_rejected
 #print axioms buggy_abi_synthesized_store_in_non_ret_block_rejected
 #print axioms buggy_abi_intra_block_use_before_def_rejected
+#print axioms buggy_opt_post_use_before_def_rejected
+#print axioms buggy_opt_post_self_cycle_rejected
+#print axioms buggy_abi_unauth_synth_discard_rejected
+#print axioms buggy_abi_decl_maxconst_mismatch_rejected

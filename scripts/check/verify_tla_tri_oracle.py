@@ -12,7 +12,7 @@ Covers 36 representative core models across all 8 protocol families:
                RenderPassLoadAndMemoryless, Metal4PassFenceAndVisibility,
                TbdrPassReorderAndSubpassFusion, MultiSubpassTbdrFusion
   - Lifetime: ProducerMarkReclaim, TextureMigrationAndHeapReclaim, MemorylessResidencyPromotion,
-              LockScopeRefinement
+              NoOverwriteByteRange
   - Queries: QueryReplayReceipt, PeQuerySubmissionHints
   - Present/Lifecycle: DeviceResetDrain, AsyncLatestFrameRing, PresentFrameLatency,
                        WsiSurfaceQuiescentRelease
@@ -670,9 +670,9 @@ CORE_CASES: tuple[TriOracleCase, ...] = (
     ),
     TriOracleCase(
         family="lifetime",
-        model="LockScopeRefinement",
+        model="NoOverwriteByteRange",
         domain="resources",
-        counterexample_suffix=".stale-destination.counterexample",
+        counterexample_suffix=".counterexample",
         ephyra_driver="resource_lifetime_reclaim",
         lean_oracle="semantics",
         cpp_diff_spec="tests/verification/property/dxmt9-semantics-lean-differential-spec",
@@ -790,13 +790,11 @@ def _parse_tla_module(
     return defs, errs
 
 
-def _tla_operator_covers(defs: dict[str, str], roots: set[str], target: str) -> bool:
+def _tla_reachable_ops(defs: dict[str, str], roots: set[str]) -> set[str]:
     visited: set[str] = set()
-    stack = list(roots)
+    stack = [r for r in roots if r in defs]
     while stack:
         cur = stack.pop()
-        if cur == target:
-            return True
         if cur in visited:
             continue
         visited.add(cur)
@@ -804,7 +802,115 @@ def _tla_operator_covers(defs: dict[str, str], roots: set[str], target: str) -> 
         for ref in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", body):
             if ref in defs and ref not in visited:
                 stack.append(ref)
-    return False
+    return visited
+
+
+def _tla_operator_covers(defs: dict[str, str], roots: set[str], target: str) -> bool:
+    return target in _tla_reachable_ops(defs, roots)
+
+
+def _extract_expected_targets(expected: str) -> list[str]:
+    targets: list[str] = []
+    for m in re.finditer(r"\b(?:Invariant|Property)\s+([A-Za-z_][A-Za-z0-9_]*)\b", expected):
+        targets.append(m.group(1))
+    for m in re.finditer(r"\bInvariant\s+\(([A-Za-z_][A-Za-z0-9_|]+)\)\s+is\s+violated", expected):
+        targets.extend(m.group(1).split("|"))
+    for m in re.finditer(
+        r"\bTemporal\s+propert(?:y\s+([A-Za-z_][A-Za-z0-9_]*)\s+was|"
+        r"\(ies\s+were\|y\s+([A-Za-z_][A-Za-z0-9_]*)\s+was\))\s+violated",
+        expected,
+    ):
+        targets.append(m.group(1) or m.group(2))
+    # Preserve order while deduplicating.
+    return list(dict.fromkeys(t for t in targets if t))
+
+
+def _strip_tla_strings(body: str) -> str:
+    return re.sub(r'"(?:\\.|[^"\\])*"', '""', body)
+
+
+def _validate_tla_body_syntax(name: str, body: str) -> str | None:
+    s = _strip_tla_strings(body).strip()
+    if not s:
+        return f"operator {name!r} has an empty body"
+    if "%%" in s:
+        return f"operator {name!r} contains invalid token sequence '%%'"
+    stack: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i : i + 2] == "<<":
+            stack.append(">>")
+            i += 2
+            continue
+        if s[i : i + 2] == ">>":
+            if not stack or stack[-1] != ">>":
+                return f"operator {name!r} has unbalanced '>>'"
+            stack.pop()
+            i += 2
+            continue
+        ch = s[i]
+        if ch == "(":
+            stack.append(")")
+        elif ch == "[":
+            stack.append("]")
+        elif ch == "{":
+            stack.append("}")
+        elif ch in (")", "]", "}"):
+            if not stack or stack[-1] != ch:
+                return f"operator {name!r} has unbalanced {ch!r}"
+            stack.pop()
+        i += 1
+    if stack:
+        return f"operator {name!r} has unclosed delimiter expecting {stack[-1]!r}"
+    return None
+
+
+def _strip_outer_parens(expr: str) -> str:
+    s = expr.strip()
+    while s.startswith("(") and s.endswith(")"):
+        depth = 0
+        wraps = True
+        for i, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i != len(s) - 1:
+                    wraps = False
+                    break
+        if wraps and depth == 0:
+            s = s[1:-1].strip()
+        else:
+            break
+    return s
+
+
+def _is_trivial_true_body(body: str) -> bool:
+    s = _strip_outer_parens(_strip_tla_strings(body))
+    if not s:
+        return True
+    if s == "TRUE":
+        return True
+    conjuncts = [c.strip() for c in re.split(r"/\\", s) if c.strip()]
+    return bool(conjuncts) and all(_strip_outer_parens(c) == "TRUE" for c in conjuncts)
+
+
+def _is_trivial_next_body(body: str) -> bool:
+    s = _strip_outer_parens(_strip_tla_strings(body))
+    if s in ("", "TRUE", "FALSE"):
+        return True
+    return re.fullmatch(r"UNCHANGED\s+(?:[A-Za-z_][A-Za-z0-9_]*|<<[^>]+>>)", s) is not None
+
+
+def _find_next_operator(cfg: ParsedCfg, defs: dict[str, str]) -> str | None:
+    if cfg.next:
+        return cfg.next
+    if cfg.spec and cfg.spec in defs:
+        m = re.search(r"\[\]\s*\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]_", defs[cfg.spec])
+        if m:
+            return m.group(1)
+    return None
 
 
 @dataclass(frozen=True)
@@ -925,6 +1031,8 @@ def _validate_tla_and_cfgs(
         for ref in sorted(cfg.invariants | cfg.properties):
             if ref not in defs:
                 errs.append(f"{model}: {label} cfg references undefined check {ref!r}")
+    if errs:
+        return errs
     if not (ce_cfg.invariants | ce_cfg.properties):
         errs.append(f"{model}: counterexample cfg {ce_file.name} checks no INVARIANT or PROPERTY")
     if (
@@ -936,13 +1044,47 @@ def _validate_tla_and_cfgs(
         errs.append(
             f"{model}: counterexample cfg {ce_file.name} is identical to safe cfg {cfg_file.name}"
         )
-    exp_m = re.search(r"\b(?:Invariant|Property)\s+([A-Za-z_][A-Za-z0-9_]*)\b", expected)
-    if exp_m:
-        target = exp_m.group(1)
-        if not _tla_operator_covers(defs, ce_cfg.invariants | ce_cfg.properties, target):
+    targets = _extract_expected_targets(expected)
+    if not targets:
+        errs.append(
+            f"{model}: expected string {expected!r} does not name an Invariant or Property"
+        )
+    else:
+        for target in targets:
+            if not _tla_operator_covers(defs, ce_cfg.invariants | ce_cfg.properties, target):
+                errs.append(
+                    f"{model}: counterexample cfg {ce_file.name} does not check expected {target!r}"
+                )
+            elif target in defs and _is_trivial_true_body(defs[target]):
+                errs.append(
+                    f"{model}: target invariant/property {target!r} has trivial TRUE body"
+                )
+    safe_roots = {r for r in (safe_cfg.spec, safe_cfg.init, safe_cfg.next) if r} | safe_cfg.invariants | safe_cfg.properties
+    ce_roots = {r for r in (ce_cfg.spec, ce_cfg.init, ce_cfg.next) if r} | ce_cfg.invariants | ce_cfg.properties
+    reachable_all = _tla_reachable_ops(defs, safe_roots | ce_roots)
+    for op_name in sorted(reachable_all):
+        if syn_err := _validate_tla_body_syntax(op_name, defs[op_name]):
+            errs.append(f"{model}: {syn_err}")
+    for label, cfg in (("safe", safe_cfg), ("counterexample", ce_cfg)):
+        next_op = _find_next_operator(cfg, defs)
+        if next_op and next_op in defs and _is_trivial_next_body(defs[next_op]):
             errs.append(
-                f"{model}: counterexample cfg {ce_file.name} does not check expected {target!r}"
+                f"{model}: {label} transition operator {next_op!r} is trivial (no state change)"
             )
+    diff_consts = {
+        k
+        for k in (set(safe_cfg.constants) | set(ce_cfg.constants))
+        if safe_cfg.constants.get(k) != ce_cfg.constants.get(k)
+    }
+    if diff_consts:
+        ce_reachable = _tla_reachable_ops(defs, ce_roots)
+        ce_corpus = "\n".join(_strip_tla_strings(defs[op]) for op in ce_reachable if op in defs)
+        for const_name in sorted(diff_consts):
+            if not re.search(rf"\b{re.escape(const_name)}\b", ce_corpus):
+                errs.append(
+                    f"{model}: counterexample cfg differs on constant {const_name!r}, "
+                    f"which is unused in reachable operators"
+                )
     return errs
 
 

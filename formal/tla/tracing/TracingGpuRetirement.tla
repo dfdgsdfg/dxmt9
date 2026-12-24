@@ -214,6 +214,7 @@ NoRetireBeforeGpuCompletion == retired => ~gpuPending
 NoRetireWithCpuReaders == retired => NoUsers
 RetirementRequiresConsumedResult == retired => state = "Free"
 QuarantineRetainsLiveStorage == quarantined /\ ~CanRetireStorage => ~retired
+NoActiveSessionWhenRetired == retired => ~open
 GpuEventuallyConsumed == gpuPending ~> state = "Free"
 QuarantineEventuallyRetires == quarantined ~> retired
 

@@ -39,12 +39,13 @@ VARIABLES
   slotLive,
   slotGen,
   optInFlight,
+  optOwners,
   stepCount,
   uninitReadFault,
   commitOptsOverwriteFault
 
 vars == <<spscHead, spscTail, prodPendingNotify, consState, consumerSleeping,
-          slotInit, slotLive, slotGen, optInFlight, stepCount,
+          slotInit, slotLive, slotGen, optInFlight, optOwners, stepCount,
           uninitReadFault, commitOptsOverwriteFault>>
 
 TypeInvariant ==
@@ -58,6 +59,7 @@ TypeInvariant ==
   /\ slotLive \in BOOLEAN
   /\ slotGen \in 1..3
   /\ optInFlight \in [OptSlots -> BOOLEAN]
+  /\ optOwners \in [OptSlots -> 0..2]
   /\ stepCount \in 0..MaxSteps
   /\ uninitReadFault \in BOOLEAN
   /\ commitOptsOverwriteFault \in BOOLEAN
@@ -72,6 +74,7 @@ Init ==
   /\ slotLive = FALSE
   /\ slotGen = 1
   /\ optInFlight = [s \in OptSlots |-> FALSE]
+  /\ optOwners = [s \in OptSlots |-> 0]
   /\ stepCount = 0
   /\ uninitReadFault = FALSE
   /\ commitOptsOverwriteFault = FALSE
@@ -86,7 +89,7 @@ SpscProducerPublish ==
   /\ prodPendingNotify' = TRUE
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, consState, consumerSleeping, slotInit, slotLive,
-                 slotGen, optInFlight, uninitReadFault, commitOptsOverwriteFault>>
+                 slotGen, optInFlight, optOwners, uninitReadFault, commitOptsOverwriteFault>>
 
 SpscProducerNotifyCheck ==
   /\ stepCount < MaxSteps
@@ -99,7 +102,7 @@ SpscProducerNotifyCheck ==
        /\ UNCHANGED <<consState, consumerSleeping>>
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, slotInit, slotLive, slotGen,
-                 optInFlight, uninitReadFault, commitOptsOverwriteFault>>
+                 optInFlight, optOwners, uninitReadFault, commitOptsOverwriteFault>>
 
 SpscConsumerPrepareSleep ==
   /\ stepCount < MaxSteps
@@ -109,7 +112,7 @@ SpscConsumerPrepareSleep ==
   /\ consumerSleeping' = TRUE
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, prodPendingNotify, slotInit, slotLive,
-                 slotGen, optInFlight, uninitReadFault, commitOptsOverwriteFault>>
+                 slotGen, optInFlight, optOwners, uninitReadFault, commitOptsOverwriteFault>>
 
 SpscConsumerDekkerRecheck ==
   /\ stepCount < MaxSteps
@@ -122,7 +125,7 @@ SpscConsumerDekkerRecheck ==
        /\ UNCHANGED consumerSleeping
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, prodPendingNotify, slotInit, slotLive,
-                 slotGen, optInFlight, uninitReadFault, commitOptsOverwriteFault>>
+                 slotGen, optInFlight, optOwners, uninitReadFault, commitOptsOverwriteFault>>
 
 SpscConsumerDequeue ==
   /\ stepCount < MaxSteps
@@ -131,7 +134,7 @@ SpscConsumerDequeue ==
   /\ spscHead' = spscHead + 1
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscTail, prodPendingNotify, consState, consumerSleeping,
-                 slotInit, slotLive, slotGen, optInFlight,
+                 slotInit, slotLive, slotGen, optInFlight, optOwners,
                  uninitReadFault, commitOptsOverwriteFault>>
 
 \* 2) Paged Lock-Free HandleArena publish-after-init vs fault.
@@ -148,7 +151,7 @@ ArenaInsertSlot ==
        /\ slotLive' = TRUE
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, prodPendingNotify, consState,
-                 consumerSleeping, slotGen, optInFlight,
+                 consumerSleeping, slotGen, optInFlight, optOwners,
                  uninitReadFault, commitOptsOverwriteFault>>
 
 ArenaLockFreeFind ==
@@ -158,7 +161,7 @@ ArenaLockFreeFind ==
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, prodPendingNotify, consState,
                  consumerSleeping, slotInit, slotLive, slotGen,
-                 optInFlight, commitOptsOverwriteFault>>
+                 optInFlight, optOwners, commitOptsOverwriteFault>>
 
 ArenaRetireAndBumpGen ==
   /\ stepCount < MaxSteps
@@ -169,7 +172,7 @@ ArenaRetireAndBumpGen ==
   /\ slotGen' = IF slotGen < 3 THEN slotGen + 1 ELSE 1
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, prodPendingNotify, consState,
-                 consumerSleeping, optInFlight,
+                 consumerSleeping, optInFlight, optOwners,
                  uninitReadFault, commitOptsOverwriteFault>>
 
 \* 3) Pooled MTL4CommitOptions + Feedback Block lifecycle.
@@ -177,8 +180,10 @@ CommitAcquireOpts(s) ==
   /\ stepCount < MaxSteps
   /\ IF ~optInFlight[s] THEN
        /\ optInFlight' = [optInFlight EXCEPT ![s] = TRUE]
+       /\ optOwners' = [optOwners EXCEPT ![s] = optOwners[s] + 1]
        /\ UNCHANGED commitOptsOverwriteFault
-     ELSE IF FaultReuseInFlightCommitOpts THEN
+     ELSE IF FaultReuseInFlightCommitOpts /\ optOwners[s] < 2 THEN
+       /\ optOwners' = [optOwners EXCEPT ![s] = optOwners[s] + 1]
        /\ commitOptsOverwriteFault' = TRUE
        /\ UNCHANGED optInFlight
      ELSE
@@ -192,6 +197,7 @@ FeedbackReleaseOpts(s) ==
   /\ stepCount < MaxSteps
   /\ optInFlight[s]
   /\ optInFlight' = [optInFlight EXCEPT ![s] = FALSE]
+  /\ optOwners' = [optOwners EXCEPT ![s] = IF optOwners[s] > 0 THEN optOwners[s] - 1 ELSE 0]
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<spscHead, spscTail, prodPendingNotify, consState,
                  consumerSleeping, slotInit, slotLive, slotGen,
@@ -224,6 +230,6 @@ NoUninitializedRead ==
   ~uninitReadFault
 
 NoInFlightCommitOptsOverwrite ==
-  ~commitOptsOverwriteFault
+  \A s \in OptSlots : optOwners[s] <= 1
 
 ====

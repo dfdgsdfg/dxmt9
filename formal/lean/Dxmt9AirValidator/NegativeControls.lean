@@ -732,4 +732,27 @@ theorem neg_bc_bad_gep5_nonzero_idx0 :
     (verifyDecodedBitcodeMatchesAir mtlb bc air).isOk = false := by
   decide
 
+/-- F31: AIR validator rejects IR carrying pre-ABI `allowPs1StageProjection` or `ps1BumpDelta`. -/
+theorem neg_air_rejects_pre_abi_sample_fields :
+    let m : IrModule := {
+      isVs := false, major := 1, minor := 1,
+      inputs := #[], outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0 }],
+      samplers := #[{ index := 0, texType := .twoD, isDepth := false, isShadow := false,
+                      isHalf := false, fusedTileSlot := none }],
+      scratchCounts := #[], defFloats := [],
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }],
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .sampleTex 0 .plain 0 none none none false false true none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ],
+      extraVsPosField := none, extraFsColorField := none, outFieldCount := 1,
+      maxConstIdx := 0, hasRuntimeConstWrites := false, useDirectBanks := false,
+      useCompactInt := false, isRawBufferPull := false,
+      vertexDefaultStride := 0, vertexStreamStrides := #[]
+    }
+    checkNoPreAbiSampleFields m = false := by
+  decide
+
 end Dxmt9AirValidator

@@ -27,7 +27,7 @@ public:
   TbdrValidatorClient& operator=(const TbdrValidatorClient&) = delete;
 
   bool start(const std::string& validatorPath, std::string* outError = nullptr);
-  bool isRunning() const noexcept { return writeFp_ != nullptr && readFp_ != nullptr && pid_ > 0; }
+  bool isRunning() const noexcept { return writeFp_ != nullptr && readFd_ >= 0 && pid_ > 0; }
   const std::string& binaryPath() const noexcept { return path_; }
 
   TbdrValidatorVerdict validateDagTrace(std::string_view traceV1Text);
@@ -48,7 +48,9 @@ private:
 
   int pid_ = -1;
   std::FILE* writeFp_ = nullptr;
-  std::FILE* readFp_ = nullptr;
+  int readFd_ = -1;
+  std::string readBuf_;
+  bool lastReadTimedOut_ = false;
   std::string path_;
 };
 

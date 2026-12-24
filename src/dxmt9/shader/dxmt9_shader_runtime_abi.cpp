@@ -1086,6 +1086,8 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       }
     }
     abi.colorOutputCount = std::clamp(abi.colorOutputCount, 1u, core::kMaxRenderTargets);
+    const u8 validColorMask = static_cast<u8>((1u << abi.colorOutputCount) - 1u);
+    abi.halfColorOutputMask = static_cast<u8>(abi.halfColorOutputMask & validColorMask);
 
     bool hasBumpEnv = false;
     for (const auto& inst : mod.instructions) {

@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import re
+import shlex
 import sys
 
 from .manifest import DEFAULT_REPO_ROOT, lean_module_to_path, load_formal_manifest, load_tla_manifest
@@ -17,29 +18,159 @@ F_OBLIGATION_DEF_RE = re.compile(r"^\s*-\s+\*\*(F-[A-Z0-9]+-[0-9]+\.[0-9]+)\b")
 INCLUDE_RE = re.compile(r'#include\s+"([^"]+)"')
 SOURCE_EXTS = {".h", ".hpp", ".c", ".cpp", ".mm", ".m"}
 _CPP_COMMENT_OR_STR_RE = re.compile(
-    r'(R"([^\s()\\]*)\([\s\S]*?\)\2"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Fa-f_])\'(?:\\.|[^\'\\\n]){1,4}\')|(//[^\n]*|/\*[\s\S]*?\*/)',
+    r'(R"([^\s()\\]*)\([\s\S]*?\)\2"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-f_])\'(?:\\.|[^\'\\\n]){1,4}\'(?![0-9A-Za-f_]))|(//[^\n]*|/\*[\s\S]*?\*/)',
 )
-_DECL_SPEC_PREFIX_RE = re.compile(
-    r"(?:^|[\s;{}])(?:void|bool|char|short|int|long|float|double|unsigned|signed|auto|constexpr|inline|static|virtual)\s+$"
+_DEFAULT_KNOWN_MACROS = frozenset({
+    "_WIN32", "_WIN64", "__WIN32__", "__MINGW32__", "__MINGW64__",
+    "__APPLE__", "__MACH__", "__clang__", "__GNUC__", "__cplusplus",
+    "__x86_64__", "__aarch64__", "__i386__", "NDEBUG", "DEBUG", "_DEBUG",
+    "__OBJC__", "_MSC_VER", "WIN32", "DXMT9_NATIVE_HOST",
+})
+_NON_TYPE_PREFIX_WORDS = frozenset({
+    "return", "co_return", "co_await", "co_yield", "else", "do", "throw",
+    "case", "new", "delete", "and", "or", "not", "bitand", "bitor", "xor",
+    "if", "for", "while", "switch",
+})
+_POST_PAREN_DECL_RE = re.compile(r"^\s*(?:\{|->|const\b|noexcept\b|override\b|final\b|=\s*(?:0|default|delete)\b)")
+_IDENT_START_RE = re.compile(r"(?<!\.)(?<!->)(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)")
+_ADDR_TAKEN_RE = re.compile(
+    r"(?:^|[=(,{\[?:;]|(?:\breturn\s))[\s]*&[\s]*(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_:])"
 )
+_DEFINE_LINE_RE = re.compile(r"^([ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:\([^)]*\))?[ \t]*)(.*)$")
 
 
-_ALL_CALLS_RE = re.compile(
-    r"(?<!\.)(?<!->)(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n]+>)?\s*\("
-)
+def _skip_ws(s: str, i: int) -> int:
+    n = len(s)
+    while i < n and s[i].isspace():
+        i += 1
+    return i
+
+
+def _skip_balanced(s: str, i: int, open_ch: str, close_ch: str) -> int:
+    """Return index right after the matching close_ch, or -1 if unmatched/invalid."""
+    n = len(s)
+    if i >= n or s[i] != open_ch:
+        return -1
+    depth = 0
+    j = i
+    while j < n:
+        ch = s[j]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        elif open_ch == "<" and ch in ";{}":
+            return -1
+        j += 1
+    return -1
+
+
+def _preceded_by_template_return_type(corpus: str, gt_pos: int) -> bool:
+    """Return True if '>' at gt_pos closes a template return type like 'std::optional<X>'."""
+    if gt_pos > 0 and corpus[gt_pos - 1] in "-><=":
+        return False
+    depth = 0
+    j = gt_pos
+    while j >= 0:
+        ch = corpus[j]
+        if ch == ">":
+            depth += 1
+        elif ch == "<":
+            depth -= 1
+            if depth == 0:
+                k = j - 1
+                while k >= 0 and corpus[k].isspace():
+                    k -= 1
+                return k >= 0 and (corpus[k].isalnum() or corpus[k] == "_")
+        elif ch in ";{}":
+            return False
+        j -= 1
+    return False
+
+
+def _prev_token_is_type(corpus: str, start_pos: int) -> bool:
+    """Return True if the token immediately preceding start_pos looks like a return type."""
+    j = start_pos - 1
+    while j >= 0 and corpus[j].isspace():
+        j -= 1
+    if j < 0:
+        return False
+    # Walk backward over pointer/reference qualifiers only for declaration detection.
+    if corpus[j] == ">":
+        return _preceded_by_template_return_type(corpus, j)
+    if corpus[j].isalnum() or corpus[j] == "_":
+        end = j + 1
+        while j >= 0 and (corpus[j].isalnum() or corpus[j] == "_"):
+            j -= 1
+        word = corpus[j + 1 : end]
+        return word not in _NON_TYPE_PREFIX_WORDS
+    return False
+
+
+def _is_qualified_decl_or_def(corpus: str, name_start: int) -> bool:
+    """If name is preceded by 'Qual::', return True when 'Qual::name' starts with a return type."""
+    j = name_start - 1
+    while j >= 0 and corpus[j].isspace():
+        j -= 1
+    if j < 1 or corpus[j - 1 : j + 1] != "::":
+        return False
+    # Walk left over qualified namespace/class prefix `A::B::`.
+    pos = name_start
+    while True:
+        k = pos - 1
+        while k >= 0 and corpus[k].isspace():
+            k -= 1
+        if k < 1 or corpus[k - 1 : k + 1] != "::":
+            break
+        k -= 2
+        while k >= 0 and corpus[k].isspace():
+            k -= 1
+        while k >= 0 and (corpus[k].isalnum() or corpus[k] == "_"):
+            k -= 1
+        pos = k + 1
+    return _prev_token_is_type(corpus, pos)
+
+
+def _is_direct_decl_or_def(corpus: str, name_start: int, close_paren_end: int) -> bool:
+    if _POST_PAREN_DECL_RE.match(corpus, close_paren_end):
+        return True
+    if _is_qualified_decl_or_def(corpus, name_start):
+        return True
+    j = name_start - 1
+    while j >= 0 and corpus[j].isspace():
+        j -= 1
+    if j >= 1 and corpus[j - 1 : j + 1] == "::":
+        return False
+    return _prev_token_is_type(corpus, name_start)
 
 
 def _collect_non_member_calls(corpus: str) -> set[str]:
     found: set[str] = set()
-    for m in _ALL_CALLS_RE.finditer(corpus):
+    n = len(corpus)
+    for m in _IDENT_START_RE.finditer(corpus):
         name = m.group(1)
         if name in _CPP_KEYWORDS:
             continue
-        line_start = corpus.rfind("\n", 0, m.start()) + 1
-        prefix = corpus[line_start : m.start()]
-        if _DECL_SPEC_PREFIX_RE.search(prefix):
+        pos = _skip_ws(corpus, m.end())
+        if pos < n and corpus[pos] == "<":
+            after_tpl = _skip_balanced(corpus, pos, "<", ">")
+            if after_tpl == -1:
+                continue
+            pos = _skip_ws(corpus, after_tpl)
+        if pos >= n or corpus[pos] != "(":
+            continue
+        close_end = _skip_balanced(corpus, pos, "(", ")")
+        if close_end == -1:
+            continue
+        if _is_direct_decl_or_def(corpus, m.start(1), close_end):
             continue
         found.add(name)
+    for m in _ADDR_TAKEN_RE.finditer(corpus):
+        name = m.group(1)
+        if name not in _CPP_KEYWORDS:
+            found.add(name)
     return found
 
 
@@ -57,56 +188,265 @@ def _strip_cpp_comments_and_strings(text: str) -> str:
     )
 
 
-def _strip_preprocessor_if0(text: str) -> str:
-    """Drop inactive `#if 0` ... `#else`/`#elif`/`#endif` blocks while preserving line count."""
+def _blank_preserving_newlines(s: str) -> str:
+    return "".join("\n" if ch == "\n" else " " for ch in s)
+
+
+def _strip_unevaluated_and_dead_constexpr(text: str) -> str:
+    """Blank out decltype/sizeof/alignof/noexcept(...) arguments and dead `if constexpr (false)`."""
+    chars = list(text)
+    n = len(text)
+    uneval_re = re.compile(r"\b(?:decltype|sizeof|alignof|noexcept)\s*\(")
+    for m in uneval_re.finditer(text):
+        open_idx = m.end() - 1
+        close_end = _skip_balanced(text, open_idx, "(", ")")
+        if close_end != -1:
+            for k in range(open_idx + 1, close_end - 1):
+                if chars[k] != "\n":
+                    chars[k] = " "
+    out = "".join(chars)
+    dead_if_re = re.compile(r"\bif\s+constexpr\s*\(\s*(?:false|0)\s*\)")
+    chars2 = list(out)
+    for m in dead_if_re.finditer(out):
+        pos = _skip_ws(out, m.end())
+        if pos >= n:
+            continue
+        if out[pos] == "{":
+            close_end = _skip_balanced(out, pos, "{", "}")
+            if close_end != -1:
+                for k in range(pos + 1, close_end - 1):
+                    if chars2[k] != "\n":
+                        chars2[k] = " "
+        else:
+            semi = out.find(";", pos)
+            if semi != -1:
+                for k in range(pos, semi):
+                    if chars2[k] != "\n":
+                        chars2[k] = " "
+    return "".join(chars2)
+
+
+def _extract_define_macros(text: str) -> tuple[str, dict[str, str]]:
+    """Replace #define directives (with line continuations) with blank lines and return macro map."""
+    lines = text.splitlines(keepends=True)
     out: list[str] = []
-    # Stack entries: (is_if0_root, currently_dropping, seen_else)
-    stack: list[list[bool]] = []
-    dropping = 0
-    if0_re = re.compile(r"^\s*#\s*if\s*\(?\s*0\s*\)?\s*$")
-    if_re = re.compile(r"^\s*#\s*(?:if|ifdef|ifndef)\b")
-    elif_re = re.compile(r"^\s*#\s*elif\b")
+    macros: dict[str, str] = {}
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = _DEFINE_LINE_RE.match(line.rstrip("\r\n"))
+        if not m:
+            out.append(line)
+            i += 1
+            continue
+        name = m.group(2)
+        body_parts = [m.group(3)]
+        out.append("\n" if line.endswith("\n") else "")
+        cont = m.group(3).rstrip().endswith("\\")
+        if cont:
+            body_parts[-1] = body_parts[-1].rstrip()[:-1]
+        i += 1
+        while cont and i < len(lines):
+            nxt = lines[i]
+            stripped = nxt.rstrip("\r\n")
+            out.append("\n" if nxt.endswith("\n") else "")
+            cont = stripped.rstrip().endswith("\\")
+            body_parts.append(stripped.rstrip()[:-1] if cont else stripped)
+            i += 1
+        body = " ".join(body_parts).strip()
+        if body:
+            macros[name] = macros.get(name, "") + " " + body
+    return "".join(out), macros
+
+
+def _expand_used_macros(base_corpus: str, macros: dict[str, str]) -> str:
+    """Append bodies of macros referenced directly or transitively from base_corpus."""
+    if not macros:
+        return base_corpus
+    ident_re = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\b")
+    used: set[str] = set()
+    frontier = {tok for tok in ident_re.findall(base_corpus) if tok in macros}
+    while frontier:
+        cur = frontier.pop()
+        if cur in used:
+            continue
+        used.add(cur)
+        for tok in ident_re.findall(macros[cur]):
+            if tok in macros and tok not in used:
+                frontier.add(tok)
+    if not used:
+        return base_corpus
+    return base_corpus + "\n" + "\n".join(macros[name] for name in sorted(used))
+
+
+def _eval_pp_if_expr(expr: str) -> bool | None:
+    """Return False/True for trivially constant #if/#elif expressions, else None (unknown)."""
+    s = expr.strip()
+    while s.startswith("(") and s.endswith(")"):
+        if _skip_balanced(s, 0, "(", ")") == len(s):
+            s = s[1:-1].strip()
+        else:
+            break
+    if s in ("0", "false"):
+        return False
+    if s in ("1", "true"):
+        return True
+    if "&&" in s:
+        parts = [_eval_pp_if_expr(p) for p in s.split("&&")]
+        if any(p is False for p in parts):
+            return False
+        if all(p is True for p in parts):
+            return True
+    if "||" in s:
+        parts = [_eval_pp_if_expr(p) for p in s.split("||")]
+        if any(p is True for p in parts):
+            return True
+        if all(p is False for p in parts):
+            return False
+    return None
+
+
+def _strip_preprocessor_if0(text: str, known_defined_macros: set[str] | None = None) -> str:
+    """Drop inactive preprocessor branches while preserving line count.
+
+    Tracks known #if 0 / #if false / #if 0 && ..., #if 1 / #if true, and
+    #ifdef/#ifndef against known_defined_macros (when provided, or default
+    standard compiler/OS macros). Unknown conditions stay conservatively active.
+    """
+    effective_macros = set(_DEFAULT_KNOWN_MACROS)
+    if known_defined_macros is not None:
+        effective_macros.update(known_defined_macros)
+    out: list[str] = []
+    # Stack entries: [parent_active, branch_taken, cur_active]
+    # branch_taken: True if some earlier branch was definitely True,
+    #               False if all earlier branches were definitely False,
+    #               None if an earlier branch was unknown.
+    stack: list[list[bool | None]] = []
+    if_re = re.compile(r"^\s*#\s*if\b(.*)$")
+    ifdef_re = re.compile(r"^\s*#\s*ifdef\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+    ifndef_re = re.compile(r"^\s*#\s*ifndef\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+    elif_re = re.compile(r"^\s*#\s*elif\b(.*)$")
     else_re = re.compile(r"^\s*#\s*else\b")
     endif_re = re.compile(r"^\s*#\s*endif\b")
+    def_re = re.compile(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+
+    def parent_active() -> bool:
+        return all(bool(frame[2]) for frame in stack)
+
     for line in text.splitlines(keepends=True):
         nl = "\n" if line.endswith("\n") else ""
-        if if0_re.match(line):
-            stack.append([True, True, False])
-            dropping += 1
+        if m := ifdef_re.match(line):
+            p_act = parent_active()
+            if not p_act:
+                stack.append([False, True, False])
+            else:
+                val = m.group(1) in effective_macros
+                stack.append([True, val, val])
             out.append(nl)
-        elif if_re.match(line):
-            stack.append([False, False, False])
-            out.append(nl if dropping else line)
+        elif m := ifndef_re.match(line):
+            p_act = parent_active()
+            if not p_act:
+                stack.append([False, True, False])
+            else:
+                val = m.group(1) not in effective_macros
+                stack.append([True, val, val])
+            out.append(nl)
+        elif m := if_re.match(line):
+            p_act = parent_active()
+            if not p_act:
+                stack.append([False, True, False])
+            else:
+                cond = _eval_pp_if_expr(m.group(1))
+                if cond is True:
+                    stack.append([True, True, True])
+                elif cond is False:
+                    stack.append([True, False, False])
+                else:
+                    stack.append([True, None, True])
+            out.append(nl)
+        elif (m := elif_re.match(line)) and stack:
+            frame = stack[-1]
+            if not frame[0] or frame[1] is True:
+                frame[2] = False
+            else:
+                cond = _eval_pp_if_expr(m.group(1))
+                if cond is True:
+                    frame[2] = True
+                    frame[1] = True if frame[1] is False else None
+                elif cond is False:
+                    frame[2] = False
+                else:
+                    frame[2] = True
+                    frame[1] = None
+            out.append(nl)
         elif else_re.match(line) and stack:
-            top = stack[-1]
-            if top[0] and not top[2]:
-                top[2] = True
-                if top[1]:
-                    top[1] = False
-                    dropping -= 1
-            out.append(nl)
-        elif elif_re.match(line) and stack:
-            top = stack[-1]
-            if top[0] and not top[2]:
-                top[1] = False
-                dropping -= 1
+            frame = stack[-1]
+            if not frame[0] or frame[1] is True:
+                frame[2] = False
+            else:
+                frame[2] = True
+                frame[1] = True
             out.append(nl)
         elif endif_re.match(line) and stack:
-            top = stack.pop()
-            if top[1]:
-                dropping -= 1
+            stack.pop()
             out.append(nl)
         else:
-            out.append(nl if dropping else line)
+            if parent_active():
+                if md := def_re.match(line):
+                    effective_macros.add(md.group(1))
+                out.append(line)
+            else:
+                out.append(nl)
     return "".join(out)
 
 
-def _preprocess_for_include_scan(text: str) -> str:
-    return _strip_preprocessor_if0(_strip_cpp_comments(text))
+def _preprocess_for_include_scan(text: str, known_defined_macros: set[str] | None = None) -> str:
+    return _strip_preprocessor_if0(_strip_cpp_comments(text), known_defined_macros)
 
 
-def _preprocess_for_call_scan(text: str) -> str:
-    return _strip_preprocessor_if0(_strip_cpp_comments_and_strings(text))
+def _preprocess_for_call_scan(text: str, known_defined_macros: set[str] | None = None) -> str:
+    cleaned = _strip_preprocessor_if0(_strip_cpp_comments_and_strings(text), known_defined_macros)
+    no_defs, macros = _extract_define_macros(cleaned)
+    no_uneval = _strip_unevaluated_and_dead_constexpr(no_defs)
+    return _expand_used_macros(no_uneval, macros)
+
+
+def _collect_known_defined_macros(repo_root: Path, reachable_files: set[Path] | None) -> set[str]:
+    macros = set(_DEFAULT_KNOWN_MACROS)
+    for cc_path in sorted(repo_root.glob("build*/compile_commands.json")):
+        try:
+            entries = json.loads(cc_path.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            cmd = entry.get("command", "")
+            if not isinstance(cmd, str):
+                continue
+            try:
+                toks = shlex.split(cmd)
+            except ValueError:
+                continue
+            for tok in toks:
+                if tok.startswith("-D") and len(tok) > 2:
+                    macros.add(tok[2:].split("=", 1)[0])
+    def_re = re.compile(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\b", re.M)
+    for root_name in ("src", "include"):
+        root = repo_root / root_name
+        if not root.is_dir():
+            continue
+        for p in root.rglob("*"):
+            if not p.is_file() or p.suffix not in SOURCE_EXTS or "generated" in p.parts:
+                continue
+            if reachable_files is not None and p.resolve() not in reachable_files:
+                continue
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            for m in def_re.finditer(txt):
+                macros.add(m.group(1))
+    return macros
 
 
 _TU_EXTS = {".c", ".cpp", ".mm", ".m"}
@@ -454,9 +794,11 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             )
 
     # 5b. Every exported free function in every generated header must be
-    # transitively reachable from >= 1 built/reachable comment-, string-, and #if 0-stripped
+    # transitively reachable from >= 1 built/reachable comment-, string-, and inactive-pp-stripped
     # non-member call site in non-generated src/ or include/.
+    known_macros = _collect_known_defined_macros(repo_root, reachable_files)
     non_gen_src_chunks: list[str] = []
+    repo_macros: dict[str, str] = {}
     for root_name in ("src", "include"):
         root = repo_root / root_name
         if not root.is_dir():
@@ -469,10 +811,15 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             ):
                 if reachable_files is not None and path.resolve() not in reachable_files:
                     continue
-                non_gen_src_chunks.append(
-                    _preprocess_for_call_scan(path.read_text(encoding="utf-8", errors="ignore"))
+                cleaned = _strip_preprocessor_if0(
+                    _strip_cpp_comments_and_strings(path.read_text(encoding="utf-8", errors="ignore")),
+                    known_macros,
                 )
-    non_gen_src_corpus = "\n".join(non_gen_src_chunks)
+                no_defs, file_macros = _extract_define_macros(cleaned)
+                for mk, mv in file_macros.items():
+                    repo_macros[mk] = (repo_macros[mk] + " " + mv) if mk in repo_macros else mv
+                non_gen_src_chunks.append(_strip_unevaluated_and_dead_constexpr(no_defs))
+    non_gen_src_corpus = _expand_used_macros("\n".join(non_gen_src_chunks), repo_macros)
     direct_calls = _collect_non_member_calls(non_gen_src_corpus)
     fn_decl_re = re.compile(
         r"(?:static\s+)?(?:inline\s+constexpr|constexpr\s+inline|inline|constexpr|static\s+inline)"

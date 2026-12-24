@@ -4607,6 +4607,39 @@ void testSm30ExtraVaryingColor2AndTangentDualBackendGpuParity(id<MTLDevice> dev,
   std::cout << "  SM3.0 COLOR2 & TANGENT0 Extra Varyings Direct AIR vs MSL GPU Oracle: PASS\n";
 }
 
+void testHalfColorOutputMaskClampedR31() {
+  // R31 regression: `halfColorOutputMask` must be clamped to `(1u << colorOutputCount) - 1u`.
+  for (u32 rtCount = 1u; rtCount <= 4u; ++rtCount) {
+    std::vector<u32> psWords = {
+        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+    };
+    for (u32 r = 0u; r < rtCount; ++r) {
+      psWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+      psWords.push_back(makeDst(kD3DSPR_COLOROUT, r));
+      psWords.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+    }
+    psWords.push_back(makeInst(kD3DSIO_END, 0u));
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.pixelShader = makeShaderRef(0x931000u + rtCount, psWords);
+    ctx.halfColorOutputMask = 0x0fu;
+    const auto psDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
+    IrModule fsIr = lowerD3dbcToSsaIr(psDec);
+    optimizeSsaIr(fsIr);
+    lowerRuntimeAbi(fsIr, &psDec, ctx);
+    const u8 expectedMask = static_cast<u8>((1u << rtCount) - 1u);
+    check(fsIr.abiContract.has_value(), "R31 missing abiContract");
+    check(fsIr.abiContract->colorOutputCount == rtCount,
+          "R31 unexpected colorOutputCount=" + std::to_string(fsIr.abiContract->colorOutputCount));
+    check(fsIr.abiContract->halfColorOutputMask == expectedMask,
+          "R31 halfColorOutputMask not clamped for colorOutputCount=" + std::to_string(rtCount) +
+              " got=" + std::to_string(fsIr.abiContract->halfColorOutputMask));
+  }
+  std::cout << "  R31 halfColorOutputMask Clamping: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -4632,6 +4665,7 @@ int main() {
       testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(dev, q);
       testFlatConstRelativeDefOverlayDualBackendGpuParity(dev, q);
       testSm30ExtraVaryingColor2AndTangentDualBackendGpuParity(dev, q);
+      testHalfColorOutputMaskClampedR31();
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

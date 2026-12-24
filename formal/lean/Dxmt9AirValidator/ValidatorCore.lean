@@ -218,6 +218,14 @@ def checkNoCondDiscard (m : IrModule) : Bool :=
     if inst.dead then true
     else match inst.payload with | .discard (some _) => false | _ => true
 
+def checkNoPreAbiSampleFields (m : IrModule) : Bool :=
+  m.insts.toList.all fun inst =>
+    if inst.dead then true
+    else match inst.payload with
+      | .sampleTex _ _ _ _ _ _ _ _ allowPs1Proj bumpDelta =>
+        !allowPs1Proj && bumpDelta.isNone
+      | _ => true
+
 def checkIrBlockBodiesNoPhi (m : IrModule) : Bool :=
   m.blocks.toList.all fun bb =>
     let (_, body) := splitIrPhis m bb.insts
@@ -916,6 +924,7 @@ def validateExpIrToAirWithReason (mm : MathMode) (expIr : IrModule) (air : AirMo
   else if !checkIrLaneWf expIr then .error "ir lane well-formedness failed"
   else if !checkNoNonRetStoreOutput expIr then .error "non-ret block contains storeOutput"
   else if !checkNoCondDiscard expIr then .error "expanded ir still contains conditional discard"
+  else if !checkNoPreAbiSampleFields expIr then .error "expanded ir still contains pre-ABI SampleTex fields"
   else if !checkIrBlockBodiesNoPhi expIr then .error "ir block body contains phi"
   else if !checkEntryNoPhi expIr then .error "entry block 0 contains phi"
   else if !checkAirBlockBodiesNoPhi air then .error "air block body contains phi"
@@ -940,6 +949,7 @@ def validateExpIrToAir (mm : MathMode) (expIr : IrModule) (air : AirModule)
 def validateIrToAirWithReason (mm : MathMode) (preIr expIr : IrModule) (air : AirModule)
     (w : TranslationWitness) : Except String Unit :=
   if !checkWfAllExpand preIr then .error "pre-ir failed wfForExpand"
+  else if !checkNoPreAbiSampleFields preIr then .error "pre-ir still contains pre-ABI SampleTex fields"
   else if !checkExpandDiscards preIr expIr then .error "expandConditionalDiscards mismatch"
   else validateExpIrToAirWithReason mm expIr air w
 

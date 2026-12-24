@@ -595,6 +595,9 @@ def validateCrossChecks (b : CrossBundle) (irPrimary : IrModule) : Except String
   else
     .ok ()
 
+private def allCrossSections : List String :=
+  ["SERIAL_IR", "D3DBC", "OPT_TRACE", "ABI", "AIR_TRACE", "MSL", "LOWERING", "PS_COORD", "FUSION"]
+
 def hasCrossSection (b : CrossBundle) (name : String) : Bool :=
   match name with
   | "SERIAL_IR" => b.serialIr.isSome
@@ -608,10 +611,40 @@ def hasCrossSection (b : CrossBundle) (name : String) : Bool :=
   | "FUSION" => b.fusionTrace.isSome
   | _ => false
 
+private def listHasDupStr : List String → Bool
+  | [] => false
+  | x :: xs => xs.contains x || listHasDupStr xs
+
 def checkRequiredSections (b : CrossBundle) : Except String Unit :=
-  match b.requiredSections.find? (fun name => !hasCrossSection b name) with
-  | some missing => .error s!"cross: missing required section '{missing}'"
-  | none => .ok ()
+  if b.requiredSections.isEmpty then
+    .error "cross: requiredSections must not be empty"
+  else if listHasDupStr b.requiredSections then
+    .error "cross: duplicate entry in requiredSections"
+  else match b.requiredSections.find? (fun name => !allCrossSections.contains name) with
+  | some unk => .error s!"cross: unknown required section '{unk}'"
+  | none =>
+    match b.requiredSections.find? (fun name => !hasCrossSection b name) with
+    | some missing => .error s!"cross: missing required section '{missing}'"
+    | none =>
+      match allCrossSections.find? (fun name =>
+          hasCrossSection b name && !b.requiredSections.contains name) with
+      | some unlisted => .error s!"cross: present section '{unlisted}' missing from requiredSections"
+      | none =>
+        if b.drawOpId.isSome && b.loweringTrace.isNone then
+          .error "cross: drawOpId present without LOWERING section"
+        else if b.subpassIdx.isSome && b.fusionTrace.isNone then
+          .error "cross: subpassIdx present without FUSION section"
+        else if b.optTrace.isSome && b.d3dbcTrace.isNone then
+          .error "cross: OPT_TRACE requires D3DBC section"
+        else if b.abiTrace.isSome &&
+            (b.d3dbcTrace.isNone || b.optTrace.isNone ||
+             (b.airTrace.isNone && b.mslTrace.isNone)) then
+          .error "cross: ABI requires D3DBC, OPT_TRACE, and AIR_TRACE or MSL section"
+        else if b.fusionTrace.isSome &&
+            (b.psCoordTrace.isNone || b.loweringTrace.isNone ||
+             (!b.usageClaim.fusedTilePairs.isEmpty && b.serialIr.isNone)) then
+          .error "cross: FUSION requires PS_COORD, LOWERING, and SERIAL_IR when fusedTilePairs non-empty"
+        else .ok ()
 
 def validateCrossBundleWithReason (b : CrossBundle) : Except String Unit :=
   match checkRequiredSections b with

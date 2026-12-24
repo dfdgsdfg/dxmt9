@@ -35,12 +35,15 @@ VARIABLES
   activeAliasBound,     \* BOOLEAN: active render attachment shares backing with slot
   lastDrawSampledEpoch, \* 0..2: latest epoch sampled by ConsumeDeferredOnDraw
   devVisAuthorizedEpoch,\* 0..2: latest epoch authorized by device-visibility wait
-  passRevalidateRequired\* BOOLEAN: set unconditionally to slotSuppressed on PassTransition
+  passRevalidateRequired,\* BOOLEAN: set unconditionally to slotSuppressed on PassTransition
+  aliasOwner1,          \* owning hazard ID observed for aliased depth handle 1
+  aliasOwner2           \* owning hazard ID observed for aliased depth handle 2
 
 vars ==
   << texWriteEpoch, waitedExec, waitedDeviceVis,
      slotDeferred, slotSuppressed, slotWritable, slotDirtyOnPassOpen,
-     activeAliasBound, lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired >>
+     activeAliasBound, lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired,
+     aliasOwner1, aliasOwner2 >>
 
 OwningId(handle, group) ==
   IF IgnoreDepthAliasGroup THEN handle ELSE group
@@ -57,10 +60,14 @@ Init ==
   /\ lastDrawSampledEpoch = 0
   /\ devVisAuthorizedEpoch = 0
   /\ passRevalidateRequired = FALSE
+  /\ aliasOwner1 = 99
+  /\ aliasOwner2 = 99
 
 WriteAliasedSurface ==
   /\ texWriteEpoch < 2
   /\ texWriteEpoch' = texWriteEpoch + 1
+  /\ aliasOwner1' = OwningId(1, 99)
+  /\ aliasOwner2' = OwningId(2, 99)
   /\ UNCHANGED << waitedExec, waitedDeviceVis,
                   slotDeferred, slotSuppressed, slotWritable, slotDirtyOnPassOpen,
                   activeAliasBound, lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired >>
@@ -72,7 +79,8 @@ BindUnsampledWritable ==
   /\ slotWritable' = TRUE
   /\ UNCHANGED << texWriteEpoch, waitedExec, waitedDeviceVis,
                   slotDirtyOnPassOpen, activeAliasBound,
-                  lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired >>
+                  lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired,
+                  aliasOwner1, aliasOwner2 >>
 
 ConsumeDeferredOnDraw ==
   /\ slotDeferred
@@ -85,7 +93,7 @@ ConsumeDeferredOnDraw ==
           /\ waitedDeviceVis' = texWriteEpoch
           /\ devVisAuthorizedEpoch' = texWriteEpoch
   /\ UNCHANGED << texWriteEpoch, slotSuppressed, slotWritable, slotDirtyOnPassOpen,
-                  activeAliasBound, passRevalidateRequired >>
+                  activeAliasBound, passRevalidateRequired, aliasOwner1, aliasOwner2 >>
 
 WarBarrierOnly ==
   /\ texWriteEpoch > waitedExec
@@ -95,7 +103,8 @@ WarBarrierOnly ==
      ELSE UNCHANGED waitedDeviceVis
   /\ UNCHANGED << texWriteEpoch, slotDeferred, slotSuppressed, slotWritable,
                   slotDirtyOnPassOpen, activeAliasBound,
-                  lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired >>
+                  lastDrawSampledEpoch, devVisAuthorizedEpoch, passRevalidateRequired,
+                  aliasOwner1, aliasOwner2 >>
 
 PassTransition ==
   /\ slotSuppressed \/ slotWritable
@@ -107,7 +116,7 @@ PassTransition ==
      ELSE slotDirtyOnPassOpen' = TRUE
   /\ UNCHANGED << texWriteEpoch, waitedExec, waitedDeviceVis,
                   slotSuppressed, slotWritable,
-                  lastDrawSampledEpoch, devVisAuthorizedEpoch >>
+                  lastDrawSampledEpoch, devVisAuthorizedEpoch, aliasOwner1, aliasOwner2 >>
 
 Next ==
   \/ WriteAliasedSurface
@@ -130,10 +139,12 @@ TypeOK ==
   /\ lastDrawSampledEpoch \in 0..2
   /\ devVisAuthorizedEpoch \in 0..2
   /\ passRevalidateRequired \in BOOLEAN
+  /\ aliasOwner1 \in {1, 99}
+  /\ aliasOwner2 \in {2, 99}
 
 NoMissedDeferredRawHazard == lastDrawSampledEpoch <= waitedDeviceVis
 NoActiveAttachmentTextureAlias == passRevalidateRequired => slotDirtyOnPassOpen
-DepthAliasEquivalenceSound == (texWriteEpoch > 0) => (OwningId(1, 99) = OwningId(2, 99))
+DepthAliasEquivalenceSound == (texWriteEpoch > 0) => (aliasOwner1 = aliasOwner2)
 WarNeverSatisfiesDeviceVis == waitedDeviceVis <= devVisAuthorizedEpoch
 
 ====

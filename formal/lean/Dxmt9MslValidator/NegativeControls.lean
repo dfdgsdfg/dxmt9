@@ -637,4 +637,63 @@ theorem buggy_abi_intra_block_use_before_def_rejected :
     validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
   decide
 
+-- 26. F27: OptValidator rejects POST IR intra-block use-before-def.
+theorem buggy_opt_post_use_before_def_rejected :
+    let ir : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [1, 0], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .neg 0 }
+      ] }
+    let w : OptWitness := {
+      postToPreBlock := #[0]
+      postToPreVal := #[some 0, some 1]
+      demandedPost := #[1, 1]
+      domPre := #[[0]] }
+    validateIrOpt .strict ir ir w = false := by
+  decide
+
+-- 27. F27: OptValidator rejects self-referencing non-phi cycle.
+theorem buggy_opt_post_self_cycle_rejected :
+    let ir : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [0, 1], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .dp4 1 0 }
+      ] }
+    let w : OptWitness := {
+      postToPreBlock := #[0]
+      postToPreVal := #[some 0, some 1]
+      demandedPost := #[15, 1]
+      domPre := #[[0]] }
+    validateIrOpt .strict ir ir w = false := by
+  decide
+
+-- 28. F26: AbiValidator rejects unauthorized synthesized discard in return block.
+theorem buggy_abi_unauth_synth_discard_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      blocks := #[{ id := 0, insts := [0], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.bool, 1⟩, dead := false, payload := .constBool true }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.bool, 1⟩, dead := false, payload := .constBool true },
+        { result := 1, ty := ⟨.void, 0⟩, dead := false, payload := .discard (some 0) }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
+-- 29. F26: AbiValidator rejects mutated maxConstIdx declaration in midIr.
+theorem buggy_abi_decl_maxconst_mismatch_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      maxConstIdx := 223
+      blocks := #[{ id := 0, insts := [], term := .ret }] }
+    let midIr : IrModule := { preIr with maxConstIdx := 222 }
+    let aw : AbiWitness := { midToPreVal := #[], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
+  decide
+
 end Dxmt9MslValidator

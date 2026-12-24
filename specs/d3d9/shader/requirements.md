@@ -1148,9 +1148,9 @@ Traceability: `R-CORE-SHADER-1.*`–`2.*`, `R-CORE-SHADER-9.*`–`12.*`,
   `LABEL` rejection, and `DCL` texture-type / vertex-usage validation) and
   re-run acyclic subroutine inlining (`inlineD3dbcSubroutines`), asserting exact
   equality against the C++ decoder's `ShaderIR`.
-- **F-SHADER-5.3 (D3DBC Register-Machine Semantics & Certified SSA IR Lowering Validation)**:
-  `Dxmt9D3dbcValidator` MUST define an independent D3D9 register-machine
-  operational semantics `evalD3dbc`, a proved symbolic lowering normalizer
+- **F-SHADER-5.3 (D3DBC Reference Model & Certified SSA IR Lowering Validation)**:
+  `Dxmt9D3dbcValidator` MUST define a skeletal straight-line (`pc+1` step)
+  D3D9 reference model `evalD3dbc`, a proved symbolic lowering normalizer
   `normLowerSymS`, and an O(N) anchor-step lockstep validator
   `validateD3dbcToIr` (`LOWER_TRACE_V1`), certifying declarations (`def*`,
   `hasRuntimeConstWrites`, relative-indexed `scratches`, inputs/outputs/samplers),
@@ -1163,10 +1163,11 @@ Traceability: `R-CORE-SHADER-1.*`–`2.*`, `R-CORE-SHADER-9.*`–`12.*`,
   `validateD3dbcToIr_decls_sound`, `validateD3dbcToIr_step_lane_sound`,
   `validateD3dbcToIr_checks_hold`, `validateD3dbcToIr_ir_deterministic`, and
   `validateD3dbcToIr_d3dbc_deterministic`. *Boundary:*
-  Full mutual-induction big-step simulation (`evalD3dbc -> evalIr`) across
-  arbitrary nested loops/calls is tracked as a future strengthening, and
-  ground-truth alignment of `evalD3dbc` against Microsoft D3D9 / `vkd3d-shader`
-  rests on differential VM, GPU, and corpus oracles.
+  `evalD3dbc` is currently a skeletal `pc+1` reference model rather than a full
+  register-machine operational semantics; full mutual-induction big-step
+  simulation (`evalD3dbc -> evalIr`) across arbitrary nested loops/calls is
+  tracked as a future strengthening, and ground-truth alignment against
+  Microsoft D3D9 / `vkd3d-shader` rests on differential VM, GPU, and corpus oracles.
 - **F-SHADER-5.4 (Zero-Overhead Trace Hook, Opt-In Runtime Gate & Negative Controls)**:
   Production `lowerD3dbcToSsaIr` MUST remain zero-overhead when certification is
   off while exposing `lowerD3dbcToSsaIrWithTrace` consumed by persistent IPC

@@ -421,11 +421,14 @@ def parseIslandComposeTraceV1 (lines : List String) : Except String IslandCompos
     let mut sawC := false
     let mut sawI := false
     let mut sawO := false
+    let mut sawLB := false
+    let mut sawLC := false
     for ln in rest do
       let toks := splitToks ln
       match toks with
       | [] => pure ()
       | ["B", pq, ub, ur, blk] =>
+        if sawB then throw "duplicate B line in ISLAND_COMPOSE_TRACE_V1"
         tr := { tr with
           hasPrefixQuery := ← parseBoolE pq "B.pq"
           hasUmaBank := ← parseBoolE ub "B.ub"
@@ -433,6 +436,7 @@ def parseIslandComposeTraceV1 (lines : List String) : Except String IslandCompos
           claimedBlockerOrd := ← parseNatE blk "B.blk" }
         sawB := true
       | ["C", po, op, hv, ed, hd, pd, cd, ec, hc, pc, cc] =>
+        if sawC then throw "duplicate C line in ISLAND_COMPOSE_TRACE_V1"
         tr := { tr with
           passOpen := ← parseBoolE po "C.po"
           openedPasses := ← parseNatE op "C.op"
@@ -447,6 +451,7 @@ def parseIslandComposeTraceV1 (lines : List String) : Except String IslandCompos
           claimedColor := ← parseNatE cc "C.cc" }
         sawC := true
       | ["I", il, pos, clen, cand, evm, clmInv, clmM] =>
+        if sawI then throw "duplicate I line in ISLAND_COMPOSE_TRACE_V1"
         tr := { tr with
           islandLen := ← parseNatE il "I.il"
           pos := ← parseNatE pos "I.pos"
@@ -457,12 +462,17 @@ def parseIslandComposeTraceV1 (lines : List String) : Except String IslandCompos
           claimedMergedDsDiscardMask := ← parseNatE clmM "I.clmM" }
         sawI := true
       | "O" :: xs =>
+        if sawO then throw "duplicate O line in ISLAND_COMPOSE_TRACE_V1"
         tr := { tr with order := ← parseNatList xs "O" }
         sawO := true
       | "LB" :: xs =>
+        if sawLB then throw "duplicate LB line in ISLAND_COMPOSE_TRACE_V1"
         tr := { tr with baseLiveFlags := ← parseBoolList xs "LB" }
+        sawLB := true
       | "LC" :: xs =>
+        if sawLC then throw "duplicate LC line in ISLAND_COMPOSE_TRACE_V1"
         tr := { tr with claimedLiveFlags := ← parseBoolList xs "LC" }
+        sawLC := true
       | _ => throw s!"unexpected ISLAND_COMPOSE line: {ln}"
     if !sawB || !sawC || !sawI || !sawO then
       throw "incomplete ISLAND_COMPOSE_TRACE_V1"
@@ -477,11 +487,13 @@ def parseEagerFallbackTraceV1 (lines : List String) : Except String EagerFallbac
     let mut tr : EagerFallbackTrace := {}
     let mut sawH := false
     let mut sawK := false
+    let mut sawS := false
     for ln in rest do
       let toks := splitToks ln
       match toks with
       | [] => pure ()
       | ["H", ds, pn, cd, rl, cm, cu] =>
+        if sawH then throw "duplicate H line in EAGER_FALLBACK_TRACE_V1"
         tr := { tr with
           openDs := ← parseNatE ds "H.ds"
           perNBlocked := ← parseBoolE pn "H.pn"
@@ -491,6 +503,7 @@ def parseEagerFallbackTraceV1 (lines : List String) : Except String EagerFallbac
           claimedUndecided := ← parseBoolE cu "H.cu" }
         sawH := true
       | ["K", same, rc, vp, se, sc, pu, ra, ba] =>
+        if sawK then throw "duplicate K line in EAGER_FALLBACK_TRACE_V1"
         tr := { tr with
           clearSameNonNullDs := ← parseBoolE same "K.same"
           clearRectCount := ← parseNatE rc "K.rc"
@@ -502,7 +515,9 @@ def parseEagerFallbackTraceV1 (lines : List String) : Except String EagerFallbac
           clearBackingAspects := ← parseNatE ba "K.ba" }
         sawK := true
       | "S" :: xs =>
+        if sawS then throw "duplicate S line in EAGER_FALLBACK_TRACE_V1"
         tr := { tr with steps := ← parseNatList xs "S" }
+        sawS := true
       | _ => throw s!"unexpected EAGER_FALLBACK line: {ln}"
     if !sawH || !sawK then
       throw "incomplete EAGER_FALLBACK_TRACE_V1"
@@ -525,12 +540,14 @@ def parseGeomAlignTraceV1 (lines : List String) : Except String GeomAlignTrace :
       match toks with
       | [] => pure ()
       | ["A", en, fn, clm] =>
+        if sawA then throw "duplicate A line in GEOM_ALIGN_TRACE_V1"
         tr := { tr with
           alphaTestEnable := ← parseNatE en "A.en"
           alphaFunc := ← parseNatE fn "A.fn"
           claimedAlphaAlways := ← parseBoolE clm "A.clm" }
         sawA := true
       | ["B", en, sb, db, bo, sep, sba, dba, boa, clm] =>
+        if sawB then throw "duplicate B line in GEOM_ALIGN_TRACE_V1"
         tr := { tr with
           blendEnable := ← parseNatE en "B.en"
           srcBlend := ← parseNatE sb "B.sb"
@@ -543,6 +560,7 @@ def parseGeomAlignTraceV1 (lines : List String) : Except String GeomAlignTrace :
           claimedBlendOpaque := ← parseBoolE clm "B.clm" }
         sawB := true
       | ["F", cop, tci, ttf, ps, pvs, st, clm] =>
+        if sawF then throw "duplicate F line in GEOM_ALIGN_TRACE_V1"
         tr := { tr with
           colorOp := ← parseNatE cop "F.cop"
           texCoordIndex := ← parseNatE tci "F.tci"
@@ -553,6 +571,7 @@ def parseGeomAlignTraceV1 (lines : List String) : Except String GeomAlignTrace :
           claimedFfpTexcoordOrd := ← parseNatE clm "F.clm" }
         sawF := true
       | ["G", strip, w, h, cull, cov, opOv] =>
+        if sawG then throw "duplicate G line in GEOM_ALIGN_TRACE_V1"
         tr := { tr with
           isTriangleStrip := ← parseBoolE strip "G.strip"
           rtWidth := ← parseNatE w "G.w"

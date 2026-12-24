@@ -392,4 +392,120 @@ theorem nc_ret_node_non_ret_term_rejected :
     }
     validateD3dbcToIr tr = false := rfl
 
+-- 19. F25: Rejects unplaced live instruction in lowered IR.
+theorem nc_f25_unplaced_live_inst_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0 }
+    ]
+    let ir := mkEmptyIr false 3 0 insts #[{ id := 0, insts := [], term := .ret }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.block 0 [], .retNode 0 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 20. F25: Rejects uncovered live side-effect (extra DISCARD) in lowered IR.
+theorem nc_f25_extra_live_discard_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.bool, 1⟩, dead := false, payload := .constBool true },
+      { result := 1, ty := ⟨.void, 0⟩, dead := false, payload := .discard (some 0) }
+    ]
+    let ir := mkEmptyIr false 3 0 insts #[{ id := 0, insts := [0, 1], term := .ret }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.block 0 [], .retNode 0 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 21. F25: Rejects cross-block non-dominating operand definition.
+theorem nc_f25_non_dominating_def_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .neg 1 },
+      { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0 }
+    ]
+    let blocks : Array IrBlock := #[
+      { id := 0, insts := [0], term := .br 1 },
+      { id := 1, insts := [1], term := .ret }
+    ]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := mkEmptyIr false 3 0 insts blocks,
+      body := [.block 0 [], .block 1 [], .retNode 0 1 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 22. F25: Rejects wrong SampleTex result type (vec1 instead of f32x4).
+theorem nc_f25_sample_wrong_type_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+      { result := 1, ty := ⟨.float32, 1⟩, dead := false,
+        payload := .sampleTex 0 .plain 0 none none none false false }
+    ]
+    let ir := mkEmptyIr false 3 0 insts #[{ id := 0, insts := [0, 1], term := .ret }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.block 0 [], .retNode 0 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 23. F25: Rejects float BinaryOp returning int32.
+theorem nc_f25_bin_wrong_scalar_rejected :
+    let raw := #[0xffff0300, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0, insts := #[]
+    }
+    let insts : Array IrInst := #[
+      { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+      { result := 1, ty := ⟨.int32, 4⟩, dead := false, payload := .binaryOp .add 0 0 }
+    ]
+    let ir := mkEmptyIr false 3 0 insts #[{ id := 0, insts := [0, 1], term := .ret }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.block 0 [], .retNode 0 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
+-- 24. F25: Rejects uncovered D3D9 executable instruction (mov).
+theorem nc_f25_uncovered_d3dbc_inst_rejected :
+    let raw := #[0xffff0300, 0x03000001, 0x800f0000, 0x80e40000, 0x0000ffff]
+    let dec : DecodedD3dbc := {
+      isVs := false, major := 3, minor := 0, usesTexture := false,
+      samplerTexTypes := Array.replicate 16 0,
+      insts := #[{ opcode := 1, controls := 0, predicated := false, coissue := false,
+                   predicateToken := 0, operands := #[0x800f0000, 0x80e40000],
+                   relAddrTokens := #[0, 0] }]
+    }
+    let ir := mkEmptyIr false 3 0 #[] #[{ id := 0, insts := [], term := .ret }]
+    let tr : LowerTrace := {
+      strictFloat := false, rawWords := raw, cppDecoded := dec,
+      decls := emptyDecls, ir := ir,
+      body := [.block 0 [], .retNode 1 0 false 0]
+    }
+    validateD3dbcToIr tr = false := rfl
+
 end Dxmt9D3dbcValidator

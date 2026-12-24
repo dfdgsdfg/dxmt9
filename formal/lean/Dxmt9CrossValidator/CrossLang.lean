@@ -139,12 +139,13 @@ def irFusedInstsCompatible (sIr fIr : IrModule) : Bool :=
   sIr.insts.toList.all fun inst =>
     if inst.dead then true
     else match inst.payload with
-      | .sampleTex sid kind _ _ _ _ _ _ _ _ =>
-        match sIr.samplers[sid]?, fIr.samplers[sid]? with
-        | some sdS, some sdF =>
-          if eqB sdS.fusedTileSlot sdF.fusedTileSlot then true
-          else !eqB kind .fetch4 && !eqB inst.ty.scalar .float16
-        | _, _ => false
+      | .sampleTex sid kind _ _ _ _ _ _ ap bd =>
+        if ap || bd.isSome then false
+        else match sIr.samplers[sid]?, fIr.samplers[sid]? with
+          | some sdS, some sdF =>
+            if eqB sdS.fusedTileSlot sdF.fusedTileSlot then true
+            else !eqB kind .fetch4 && !eqB inst.ty.scalar .float16
+          | _, _ => false
       | _ => true
 
 /-- Returns `false` only for side-effecting payloads (`storeScratch`, `discard`, `storeOutput`). -/

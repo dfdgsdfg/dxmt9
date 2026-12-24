@@ -131,8 +131,12 @@ private def opM4x3 : Nat := 21
 private def opM3x4 : Nat := 22
 private def opM3x3 : Nat := 23
 private def opM3x2 : Nat := 24
+private def opCALL : Nat := 25
+private def opCALLNZ : Nat := 26
 private def opLOOP : Nat := 27
+private def opRET : Nat := 28
 private def opENDLOOP : Nat := 29
+private def opLABEL : Nat := 30
 private def opDCL : Nat := 31
 private def opPOW : Nat := 32
 private def opCRS : Nat := 33
@@ -144,6 +148,8 @@ private def opREP : Nat := 38
 private def opENDREP : Nat := 39
 private def opIF : Nat := 40
 private def opIFC : Nat := 41
+private def opELSE : Nat := 42
+private def opENDIF : Nat := 43
 private def opBREAK : Nat := 44
 private def opBREAKC : Nat := 45
 private def opMOVA : Nat := 46
@@ -1025,16 +1031,27 @@ private def prevAnchorOrDefault (prog : DecodedD3dbc) (decls : LowerDecls)
       .leaf (.f32 (if l == 3 then bitsOneF32 else bitsZeroF32))
     else .leaf (.f32 bitsZeroF32)
 
+private def symDepth (decls : LowerDecls) : Nat :=
+  max 28 (decls.inputMeta.length + 16)
+
+private def isNonStepD3dbcOpcode (op : Nat) : Bool :=
+  op == opNOP || op == opDCL || op == opDEF || op == opDEFI || op == opDEFB ||
+  op == opLABEL || op == opCALL || op == opCALLNZ || op == opRET ||
+  op == opENDLOOP || op == opENDREP || op == opELSE || op == opENDIF ||
+  op == opTEXM3x3DIFF || op == kInternalCallBegin || op == kInternalCallEnd ||
+  op == kInternalCallRet || op == 0xfffe || op == 0xfffd || op == 0xffff
+
 private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
     (ir : IrModule) (env : LowerEnv) (s : LowerStep) (readEnv : LowerEnv := env) :
-    Except String LowerEnv := do
+    Except String (LowerEnv × List Nat) := do
+  let sd := symDepth decls
   let inst ← match prog.insts[s.pc]? with
     | some i => .ok i
     | none => .error s!"step pc {s.pc} out of bounds"
   let op := inst.opcode
   if op == opNOP || op == opDCL || op == opDEF || op == opDEFI || op == opDEFB ||
      op == 0xfffe || op == 0xfffd || op == 0xffff then
-    return env
+    return (env, [])
   if op == opTEXM3x3DIFF then
     throw "TEXM3x3DIFF is unsupported"
   let legStage := min (d3dbcDecodeRegisterIndex (inst.operands.getD 0 0).toNat) 7
@@ -1054,17 +1071,17 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
     | some tid =>
       for l in List.range 4 do
         let exp := if l == padLane then legDot else prevLegTexm l
-        let act := symOfIrAt ir s.instBegin false 12 tid l
+        let act := symOfIrAt ir s.instBegin false sd tid l
         if !lowerSymEquiv exp act then
           throw s!"TEXM pad lane {l} mismatch at pc {s.pc}"
       let nextPad := if op == opTEXM3x3PAD then env.padCount + 1 else env.padCount
-      return { env with legacyTexm := some tid, padCount := nextPad }
+      return ({ env with legacyTexm := some tid, padCount := nextPad }, [])
   if op == opTEXM3x2DEPTH then
     match s.legacyTexm, s.writtenVal with
     | some tid, some dwid =>
       for l in List.range 4 do
         let exp := if l == 1 then legDot else prevLegTexm l
-        let act := symOfIrAt ir s.instBegin false 12 tid l
+        let act := symOfIrAt ir s.instBegin false sd tid l
         if !lowerSymEquiv exp act then
           throw s!"TEXM3x2DEPTH texm lane {l} mismatch at pc {s.pc}"
       let tx := prevLegTexm 0
@@ -1074,10 +1091,10 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       let d := .tri .select isZero (.leaf (.f32 bitsOneF32)) (.un .fsat ratio)
       let expD := .un .fsat d
       for l in List.range 4 do
-        let actD := symOfIrAt ir s.instBegin false 16 dwid l
+        let actD := symOfIrAt ir s.instBegin false sd dwid l
         if !lowerSymEquiv expD actD then
           throw s!"TEXM3x2DEPTH depth lane {l} mismatch at pc {s.pc}"
-      return envSet { env with legacyTexm := some tid } (9, 0) dwid
+      return (envSet { env with legacyTexm := some tid } (9, 0) dwid, [])
     | _, _ => throw s!"TEXM3x2DEPTH at pc {s.pc} missing legacyTexm or writtenVal"
   if op == opTEXDEPTH then
     match s.writtenVal with
@@ -1090,23 +1107,24 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       let d := .tri .select isZero (.leaf (.f32 bitsOneF32)) ratio
       let expD := .un .fsat d
       for l in List.range 4 do
-        let actD := symOfIrAt ir s.instBegin false 14 dwid l
+        let actD := symOfIrAt ir s.instBegin false sd dwid l
         if !lowerSymEquiv expD actD then
           throw s!"TEXDEPTH depth lane {l} mismatch at pc {s.pc}"
-      return envSet env (9, 0) dwid
+      return (envSet env (9, 0) dwid, [])
   if op == opTEXKILL then
     let tok := inst.operands.getD 0 0
     let rk := resolveReg prog tok
     let rawMask := d3dbcDecodeWriteMask tok.toNat
     let effMask := Dxmt9Semantics.D3dbc.effectiveTexkillMask prog.major rawMask
-    if effMask == 0 then return env
+    if effMask == 0 then return (env, [])
     let foundDisc := (List.range (s.instEnd - s.instBegin)).findSome? fun k =>
-      match ir.insts[s.instBegin + k]? with
-      | some ii => match ii.payload with | .discard (some c) => some c | _ => none
+      let iid := s.instBegin + k
+      match ir.insts[iid]? with
+      | some ii => if ii.dead then none else match ii.payload with | .discard (some c) => some (iid, c) | _ => none
       | none => none
     match foundDisc with
     | none => throw s!"TEXKILL at pc {s.pc} missing Discard instruction"
-    | some cid =>
+    | some (discId, cid) =>
       let expCond := (List.range 4).foldl (fun acc l =>
         if (effMask &&& (1 <<< l)) == 0 then acc
         else
@@ -1115,18 +1133,18 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
           | none => some lt
           | some prev => some (.bin .bOr prev lt)) none
       match expCond with
-      | none => return env
+      | none => return (env, [])
       | some ec =>
-        let act := symOfIrAt ir s.instBegin false 10 cid 0
+        let act := symOfIrAt ir s.instBegin false sd cid 0
         if !lowerSymEquiv ec act then
           throw s!"TEXKILL condition mismatch at pc {s.pc}"
-        return env
+        return (env, [discId])
   if op == opSETP then
     let dstTok := inst.operands.getD 0 0
     let rk := resolveReg prog dstTok
     if rk.1 != 14 then throw s!"SETP at pc {s.pc} requires predicate destination"
     let rawMask := d3dbcDecodeWriteMask dstTok.toNat
-    if rawMask == 0 then return env
+    if rawMask == 0 then return (env, [])
     match s.writtenVal with
     | none => throw s!"SETP at pc {s.pc} missing writtenVal"
     | some wid =>
@@ -1139,21 +1157,21 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
                 (readSrcLaneSym prog decls ir readEnv inst 2 l)
             else
               .bin (.fcmp .une) (readSrcLaneSym prog decls ir readEnv inst 1 l) (.leaf (.f32 bitsZeroF32))
-          let actL := symOfIrAt ir s.instBegin false 10 wid l
+          let actL := symOfIrAt ir s.instBegin false sd wid l
           if !lowerSymEquiv expL actL then
             throw s!"SETP lane {l} mismatch at pc {s.pc}"
         else
           let expPrev := prevAnchorOrDefault prog decls ir env rk l
-          let actL := symOfIrAt ir s.instBegin false 10 wid l
+          let actL := symOfIrAt ir s.instBegin false sd wid l
           if !lowerSymEquiv expPrev actL then
             throw s!"SETP preserved lane {l} mismatch at pc {s.pc}"
-      return envSet env rk wid
+      return (envSet env rk wid, [])
   if !d3dbcSsaOpcodeWritesFirstOperand op then
-    return env
+    return (env, [])
   let dstTok := inst.operands.getD 0 0
   let dstRk := resolveReg prog dstTok
   let effMask := d3dbcResolveEffectiveWriteMask (d3dbcDecodeWriteMask dstTok.toNat) dstRk.1 dstRk.2
-  if effMask == 0 then return env
+  if effMask == 0 then return (env, [])
   let dstRel := evalRelAddrSym prog decls ir readEnv inst 0
   let dstIsScratch := (findScratchByKind decls dstRk.1).isSome || dstRel.isSome
   let shiftOpt := if !prog.isVs && prog.major == 1 then ps1ShiftBits ((dstTok.toNat >>> 24) &&& 0xf) else none
@@ -1176,10 +1194,10 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
       | none => throw s!"unsupported Loop write op {op} at pc {s.pc}"
       | some core0 =>
         let exp := .un .fpToSi (.un .fround (wrapFinal core0 0))
-        let act := symOfIrAt ir s.instBegin false 10 wid 0
+        let act := symOfIrAt ir s.instBegin false sd wid 0
         if !lowerSymEquiv exp act then
           throw s!"Loop write mismatch at pc {s.pc}"
-        return envSet env (12, 0) wid
+        return (envSet env (12, 0) wid, [])
   if dstRk.1 == 3 then
     match s.writtenVal with
     | none => throw s!"Address write at pc {s.pc} missing writtenVal"
@@ -1191,22 +1209,22 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
           | none => throw s!"unsupported Address write op {op} at pc {s.pc}"
           | some coreL =>
             let exp := .un roundOp (wrapFinal coreL l)
-            let act := symOfIrAt ir s.instBegin false 10 wid l
+            let act := symOfIrAt ir s.instBegin false sd wid l
             if !lowerSymEquiv exp act then
               throw s!"Address write lane {l} mismatch at pc {s.pc}"
         else
           let expPrev := prevAnchorOrDefault prog decls ir env dstRk l
-          let actL := symOfIrAt ir s.instBegin false 10 wid l
+          let actL := symOfIrAt ir s.instBegin false sd wid l
           if !lowerSymEquiv expPrev actL then
             throw s!"Address preserved lane {l} mismatch at pc {s.pc}"
-      return envSet env dstRk wid
+      return (envSet env dstRk wid, [])
   let effDstRk := if !prog.isVs && prog.major == 1 && dstRk.1 == 8 && dstRk.2 == 0 then (0, 0) else dstRk
   let mut env' := env
   if op == opTEXM3x2TEX then
     if let some tid := s.legacyTexm then
       for l in List.range 4 do
         let exp := if l == 1 then legDot else prevLegTexm l
-        let act := symOfIrAt ir s.instBegin false 12 tid l
+        let act := symOfIrAt ir s.instBegin false sd tid l
         if !lowerSymEquiv exp act then
           throw s!"TEXM3x2TEX texm lane {l} mismatch at pc {s.pc}"
       env' := { env' with legacyTexm := some tid }
@@ -1214,7 +1232,7 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
     if let some tid := s.legacyTexm then
       for l in List.range 4 do
         let exp := if l == 2 then legDot else prevLegTexm l
-        let act := symOfIrAt ir s.instBegin false 12 tid l
+        let act := symOfIrAt ir s.instBegin false sd tid l
         if !lowerSymEquiv exp act then
           throw s!"TEXM3x3* texm lane {l} mismatch at pc {s.pc}"
       env' := { env' with legacyTexm := some tid, padCount := 0 }
@@ -1226,25 +1244,30 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
   for k in List.range (s.instEnd - s.instBegin) do
     if let some ii := ir.insts[s.instBegin + k]? then
       if !ii.dead then
-        if let .sampleTex _ _ coord _ _ _ _ _ allowPs1Proj bumpDelta := ii.payload then
+        if let .sampleTex _ _ coord _ _ _ proj flip2D allowPs1Proj bumpDelta := ii.payload then
+          if proj then
+            throw s!"SampleTex projected must be false during D3DBC lowering at pc {s.pc}"
+          if flip2D then
+            throw s!"SampleTex flip2D must be false during D3DBC lowering at pc {s.pc}"
           if allowPs1Proj != wantPs1Proj then
             throw s!"SampleTex allowPs1StageProjection mismatch at pc {s.pc} (op {op})"
           if bumpDelta.isSome != wantBumpDelta then
             throw s!"SampleTex ps1BumpDelta presence mismatch at pc {s.pc} (op {op})"
           if let some bd := bumpDelta then
             for l in [2, 3] do
-              if !lowerSymEquiv (legBase l) (symOfIrAt ir s.instBegin false 12 coord l) then
+              if !lowerSymEquiv (legBase l) (symOfIrAt ir s.instBegin false sd coord l) then
                 throw s!"TEXBEM base coord lane {l} mismatch at pc {s.pc}"
-              if !lowerSymEquiv (.leaf (.f32 bitsZeroF32)) (symOfIrAt ir s.instBegin false 12 bd l) then
+              if !lowerSymEquiv (.leaf (.f32 bitsZeroF32)) (symOfIrAt ir s.instBegin false sd bd l) then
                 throw s!"TEXBEM bump delta lane {l} mismatch at pc {s.pc}"
   if dstIsScratch then
     let foundStore := (List.range (s.instEnd - s.instBegin)).findSome? fun k =>
-      match ir.insts[s.instBegin + k]? with
-      | some ii => match ii.payload with | .storeScratch sid idx val m => some (sid, idx, val, m) | _ => none
+      let iid := s.instBegin + k
+      match ir.insts[iid]? with
+      | some ii => if ii.dead then none else match ii.payload with | .storeScratch sid idx val m => some (iid, sid, idx, val, m) | _ => none
       | none => none
     match foundStore with
     | none => throw s!"scratch write at pc {s.pc} missing StoreScratch"
-    | some (_, _, valId, stMask) =>
+    | some (stId, _, _, valId, stMask) =>
       if stMask != effMask then throw s!"StoreScratch mask mismatch at pc {s.pc}"
       for l in List.range 4 do
         if (effMask &&& (1 <<< l)) != 0 then
@@ -1252,10 +1275,10 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
           | none => throw s!"unsupported op {op} at pc {s.pc}"
           | some coreL =>
             let exp := wrapFinal coreL l
-            let act := symOfIrAt ir s.instBegin false 20 valId l
+            let act := symOfIrAt ir s.instBegin false sd valId l
             if !lowerSymEquiv exp act then
               throw s!"scratch value lane {l} mismatch at pc {s.pc} (op {op})"
-      return env'
+      return (env', [stId])
   else
     match s.writtenVal with
     | none => throw s!"step at pc {s.pc} (op {op}) missing writtenVal"
@@ -1266,15 +1289,15 @@ private def checkStep (strict : Bool) (prog : DecodedD3dbc) (decls : LowerDecls)
           | none => throw s!"unsupported op {op} at pc {s.pc}"
           | some coreL =>
             let exp := wrapFinal coreL l
-            let act := symOfIrAt ir s.instBegin false 20 wid l
+            let act := symOfIrAt ir s.instBegin false sd wid l
             if !lowerSymEquiv exp act then
               throw s!"value lane {l} mismatch at pc {s.pc} (op {op})"
         else
           let expPrev := prevAnchorOrDefault prog decls ir env effDstRk l
-          let actL := symOfIrAt ir s.instBegin false 20 wid l
+          let actL := symOfIrAt ir s.instBegin false sd wid l
           if !lowerSymEquiv expPrev actL then
             throw s!"preserved lane {l} mismatch at pc {s.pc} (op {op})"
-      return envSet env' effDstRk wid
+      return (envSet env' effDstRk wid, [])
 
 /-- Independent `prescanLoopDirtyRegs` check matching `dxmt9_shader_ssa_lower.cpp`. -/
 def prescanLoopDirtyRegs (prog : DecodedD3dbc) (decls : LowerDecls) (bodyStart : Nat) :
@@ -1312,17 +1335,18 @@ def prescanLoopDirtyRegs (prog : DecodedD3dbc) (decls : LowerDecls) (bodyStart :
   go (prog.insts.size + 1) bodyStart 1 []
 
 private def checkEpilogueOutputs (prog : DecodedD3dbc) (decls : LowerDecls)
-    (ir : IrModule) (env : LowerEnv) (bid epilogueInstBegin : Nat) : Except String Unit := do
+    (ir : IrModule) (env : LowerEnv) (bid epilogueInstBegin : Nat) : Except String (List Nat) := do
+  let sd := symDepth decls
   let bb ← match ir.blocks[bid]? with
     | some b => .ok b
     | none => .error s!"epilogue block {bid} out of bounds"
   let stores := bb.insts.filterMap fun id =>
     match ir.insts[id]? with
-    | some ii => match ii.payload with | .storeOutput oid vid => some (oid, vid) | _ => none
+    | some ii => if ii.dead then none else match ii.payload with | .storeOutput oid vid => some (id, oid, vid) | _ => none
     | none => none
   if stores.length != decls.outputMeta.length then
     throw s!"epilogue StoreOutput count mismatch at block {bid}"
-  for (oid, vid) in stores do
+  for (_, oid, vid) in stores do
     let om ← match decls.outputMeta.find? fun m => m.outId == oid with
       | some m => .ok m
       | none => .error s!"missing outputMeta for oid {oid}"
@@ -1342,9 +1366,10 @@ private def checkEpilogueOutputs (prog : DecodedD3dbc) (decls : LowerDecls)
     let laneCnt := if om.lanes == 1 then 1 else 4
     for l in List.range laneCnt do
       let exp := if needsSat then .un .fsat (srcSym l) else srcSym l
-      let act := symOfIrAt ir epilogueInstBegin false 6 vid l
+      let act := symOfIrAt ir epilogueInstBegin false sd vid l
       if !lowerSymEquiv exp act then
         throw s!"epilogue output {oid} lane {l} mismatch at block {bid}"
+  pure (stores.map (·.1))
 
 private def applyRegMap (base : LowerEnv) (m : List (Nat × Nat × Nat)) : LowerEnv :=
   m.foldl (fun e (rk, ri, vid) => envSet e (rk, ri) vid) base
@@ -1482,6 +1507,8 @@ private structure RegionOut where
   lastBlock : Option Nat
   breakEdges : List (Nat × LowerEnv)
   retEdges : List (Nat × LowerEnv)
+  coveredPcs : List Nat := []
+  allowedSideEffects : List Nat := []
 
 private def lowerNonPhiOperands : IrPayload → List Nat
   | .loadConstFloat _ (some r) => [r]
@@ -1507,6 +1534,98 @@ private def irTermSuccs : IrTerm → List Nat
   | .br t => [t]
   | .condBr _ t e => [t, e]
 
+private def lowerReachAux (ir : IrModule) : Nat → List Nat → Array Bool → Array Bool
+  | 0, _, vis => vis
+  | _, [], vis => vis
+  | fuel + 1, b :: rest, vis =>
+    match ir.blocks[b]? with
+    | none => lowerReachAux ir fuel rest vis
+    | some bb =>
+      let n := ir.blocks.size
+      let (vis', work') := (irTermSuccs bb.term).foldl
+        (fun (acc : Array Bool × List Nat) s =>
+          if s < n && !(acc.1.getD s false) then
+            (acc.1.setIfInBounds s true, s :: acc.2)
+          else acc)
+        (vis, rest)
+      lowerReachAux ir fuel work' vis'
+
+private def lowerComputeReachable (ir : IrModule) : Array Bool :=
+  let n := ir.blocks.size
+  let vis := Array.replicate n false
+  if n == 0 then vis else lowerReachAux ir (n + 1) [0] (vis.setIfInBounds 0 true)
+
+private def listIntersectNat (a b : List Nat) : List Nat :=
+  a.filter fun x => b.contains x
+
+private def computeLowerDomAux (n : Nat) (preds : Array (List Nat)) (reach : Array Bool) :
+    Nat → Array (List Nat) → Array (List Nat)
+  | 0, dom => dom
+  | fuel + 1, dom =>
+    let (dom', changed) := (List.range n).foldl (fun (acc : Array (List Nat) × Bool) b =>
+      if b == 0 || !(reach.getD b false) then acc
+      else
+        let ps := (preds.getD b []).filter fun p => reach.getD p false
+        let newDom := match ps with
+          | [] => [b]
+          | p0 :: pRest =>
+            let inter := pRest.foldl (fun d p => listIntersectNat d (acc.1.getD p [])) (acc.1.getD p0 [])
+            let filtered := (acc.1.getD b []).filter fun x => x == b || inter.contains x
+            if filtered.contains b then filtered else b :: filtered
+        if newDom.length != (acc.1.getD b []).length then
+          (acc.1.setIfInBounds b newDom, true)
+        else acc) (dom, false)
+    if changed then computeLowerDomAux n preds reach fuel dom' else dom'
+
+private def computeLowerDominators (ir : IrModule) (reach : Array Bool) : Array (List Nat) :=
+  let n := ir.blocks.size
+  let allReach := (List.range n).filter fun b => reach.getD b false
+  let preds := (List.range n).foldl (fun (acc : Array (List Nat)) p =>
+    if !(reach.getD p false) then acc
+    else match ir.blocks[p]? with
+      | none => acc
+      | some pbb =>
+        (irTermSuccs pbb.term).foldl (fun a s =>
+          if s < n then a.setIfInBounds s (p :: a.getD s []) else a) acc)
+    (Array.replicate n [])
+  let init := (List.range n).foldl (fun (acc : Array (List Nat)) b =>
+    if b == 0 then acc.setIfInBounds 0 [0]
+    else if reach.getD b false then acc.setIfInBounds b allReach
+    else acc) (Array.replicate n [])
+  computeLowerDomAux n preds reach (n * n + 1) init
+
+private def checkLowerInstTypeWf (ir : IrModule) (inst : IrInst) : Except String Unit := do
+  match inst.payload with
+  | .sampleTex _ _ _ _ _ _ _ _ _ _ =>
+    if inst.ty.scalar != .float32 || inst.ty.lanes != 4 then
+      throw s!"SampleTex result {inst.result} must be f32x4"
+  | .binaryOp op lhs _ =>
+    let lhsSc := (ir.insts[lhs]?.map (·.ty.scalar)).getD .float32
+    let isInt := lhsSc == .int32 || lhsSc == .uint32
+    match op with
+    | .eq | .ne | .lt | .le | .gt | .ge | .and | .or =>
+      if inst.ty.scalar != .bool then
+        throw s!"comparison/bool binaryOp {inst.result} must return bool"
+    | .dp2 | .dp3 | .dp4 =>
+      if !inst.ty.scalar.isFloat || inst.ty.lanes != 1 then
+        throw s!"dot binaryOp {inst.result} must return scalar float"
+    | .crs =>
+      if !inst.ty.scalar.isFloat || inst.ty.lanes != 4 then
+        throw s!"cross binaryOp {inst.result} must return float4"
+    | .slt | .sge | .pow | .div =>
+      if !inst.ty.scalar.isFloat then
+        throw s!"float binaryOp {inst.result} must return float"
+    | .bitAnd | .shr =>
+      if inst.ty.scalar != .int32 && inst.ty.scalar != .uint32 then
+        throw s!"bitwise binaryOp {inst.result} must return int/uint"
+    | .add | .sub | .mul | .min | .max =>
+      if isInt then
+        if inst.ty.scalar != lhsSc then
+          throw s!"int binaryOp {inst.result} result scalar mismatch"
+      else if !inst.ty.scalar.isFloat then
+        throw s!"float binaryOp {inst.result} must return float"
+  | _ => pure ()
+
 private def validateIrWellFormed (ir : IrModule) : Except String Unit := do
   if ir.blocks.isEmpty then throw "ir has no blocks"
   let mut instToBlock : Array (Option Nat) := Array.replicate ir.insts.size none
@@ -1522,6 +1641,8 @@ private def validateIrWellFormed (ir : IrModule) : Except String Unit := do
         match ir.insts[idx]? with
         | none => throw s!"ir block {b} inst {idx} out of bounds"
         | some inst =>
+          if inst.result != idx then
+            throw s!"ir inst {idx} has mismatched result id {inst.result}"
           if instToBlock[idx]?.join.isSome then
             throw s!"ir inst {idx} placed in multiple blocks"
           instToBlock := instToBlock.set! idx (some b)
@@ -1533,10 +1654,20 @@ private def validateIrWellFormed (ir : IrModule) : Except String Unit := do
               if seenNonPhi then throw s!"ir block {b} phi {idx} after non-phi"
             | _ => seenNonPhi := true
           pos := pos + 1
+  for idx in List.range ir.insts.size do
+    if let some inst := ir.insts[idx]? then
+      if !inst.dead then
+        if instToBlock[idx]?.join.isNone then
+          throw s!"live ir inst {idx} is not placed in any block"
+        checkLowerInstTypeWf ir inst
+  let reach := lowerComputeReachable ir
+  let dom := computeLowerDominators ir reach
+  let dominates := fun (defB useB : Nat) => (dom.getD useB []).contains defB
   for b in List.range ir.blocks.size do
     match ir.blocks[b]? with
     | none => pure ()
     | some bb =>
+      let bReach := reach.getD b false
       let mut pos := 0
       for idx in bb.insts do
         if let some inst := ir.insts[idx]? then
@@ -1553,18 +1684,29 @@ private def validateIrWellFormed (ir : IrModule) : Except String Unit := do
                 | none => throw s!"phi {idx} incoming val {val} out of bounds"
                 | some vInst =>
                   if vInst.dead then throw s!"phi {idx} incoming val {val} is dead"
+                  if bReach && reach.getD pred false then
+                    match instToBlock[val]?.join with
+                    | none => throw s!"phi {idx} incoming val {val} unplaced"
+                    | some vb =>
+                      if !dominates vb pred then
+                        throw s!"phi {idx} incoming val {val} in block {vb} does not dominate pred {pred}"
             | pay =>
               for u in lowerNonPhiOperands pay do
                 match ir.insts[u]? with
                 | none => throw s!"ir inst {idx} operand {u} out of bounds"
                 | some uInst =>
                   if uInst.dead then throw s!"ir inst {idx} references dead operand {u}"
-                  if instToBlock[u]?.join == some b then
-                    match instPos[u]?.join with
-                    | some up =>
-                      if up >= pos then
-                        throw s!"ir block {b} intra-block use-before-def: {idx} uses {u}"
-                    | none => throw s!"ir block {b} missing pos for {u}"
+                  match instToBlock[u]?.join with
+                  | none => throw s!"ir inst {idx} operand {u} is unplaced"
+                  | some ub =>
+                    if ub == b then
+                      match instPos[u]?.join with
+                      | some up =>
+                        if up >= pos then
+                          throw s!"ir block {b} intra-block use-before-def: {idx} uses {u}"
+                      | none => throw s!"ir block {b} missing pos for {u}"
+                    else if bReach && !dominates ub b then
+                      throw s!"ir inst {idx} in block {b} operand {u} in block {ub} does not dominate use"
         pos := pos + 1
       match bb.term with
       | .ret => pure ()
@@ -1577,6 +1719,11 @@ private def validateIrWellFormed (ir : IrModule) : Except String Unit := do
         | none => throw s!"ir block {b} condBr cond {c} out of bounds"
         | some cInst =>
           if cInst.dead then throw s!"ir block {b} condBr cond {c} is dead"
+          match instToBlock[c]?.join with
+          | none => throw s!"ir block {b} condBr cond {c} is unplaced"
+          | some cb =>
+            if bReach && !dominates cb b then
+              throw s!"ir block {b} condBr cond {c} in block {cb} does not dominate block {b}"
 
 private def firstBlockOfNodes : List LowerTraceNode → Option Nat
   | .block bid _ :: _ => some bid
@@ -1594,34 +1741,41 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
   | 0, _, _, _ => .error "lower trace nesting fuel exhausted"
   | _, env, lastBlk, [] =>
     .ok { env := env, terminated := false, lastBlock := lastBlk, breakEdges := [], retEdges := [] }
-  | fuel + 1, env, lastBlk, node :: rest => do
-    let out ← match node with
+  | fuel + 1, env, _lastBlk, node :: rest => do
+    let sd := symDepth decls
+    let out : RegionOut ← match node with
       | .deadSkip _ _ =>
-        pure { env := env, terminated := false, lastBlock := lastBlk, breakEdges := [], retEdges := [] }
+        throw "DEAD_SKIP encountered in reachable non-terminated position"
       | .block bid steps =>
-        let (e', _) ← steps.foldlM (fun (curEnv, prevPrePairEnv) s => do
+        let (e', _, blkPcs, blkSide) ← steps.foldlM (fun (curEnv, prevPrePairEnv, pcs, se) s => do
           let isPs1 := !prog.isVs && prog.major == 1
           let isCoissue :=
             match prog.insts[s.pc]? with
             | some inst => isPs1 && inst.coissue
             | none => false
           let readEnv := if isCoissue then prevPrePairEnv.getD curEnv else curEnv
-          let nextEnv ← checkStep strict prog decls ir curEnv s readEnv
+          let (nextEnv, stepSe) ← checkStep strict prog decls ir curEnv s readEnv
           let nextPrePair :=
             if !isPs1 || isCoissue then none else some curEnv
-          pure (nextEnv, nextPrePair)) (env, (none : Option LowerEnv))
+          pure (nextEnv, nextPrePair, s.pc :: pcs, stepSe ++ se)) (env, (none : Option LowerEnv), [], [])
         match rest with
         | .block nextB _ :: _ =>
           if bid != nextB then
             if ir.blocks[bid]?.map (·.term) != some (.br nextB) then
               throw s!"block {bid} missing br to sequential block {nextB}"
         | _ => pure ()
-        pure { env := e', terminated := false, lastBlock := some bid, breakEdges := [], retEdges := [] }
-      | .retNode _ blk isEp epInstBegin =>
+        pure { env := e', terminated := false, lastBlock := some bid,
+               breakEdges := [], retEdges := [], coveredPcs := blkPcs, allowedSideEffects := blkSide }
+      | .retNode pc blk isEp epInstBegin =>
         if ir.blocks[blk]?.map (·.term) != some .ret then
           throw s!"retNode block {blk} terminator must be ret"
-        if isEp then checkEpilogueOutputs prog decls ir env blk epInstBegin
-        pure { env := env, terminated := true, lastBlock := some blk, breakEdges := [], retEdges := [] }
+        let epSe ← if isEp then checkEpilogueOutputs prog decls ir env blk epInstBegin else pure []
+        let rPcs :=
+          if !isEp && pc < prog.insts.size then [pc]
+          else if prog.insts[pc]?.map (·.opcode) == some opRET then [pc]
+          else []
+        pure { env := env, terminated := true, lastBlock := some blk,
+               breakEdges := [], retEdges := [], coveredPcs := rPcs, allowedSideEffects := epSe }
       | .callRetNode _ predBlk exitBlk =>
         if ir.blocks[predBlk]?.map (·.term) != some (.br exitBlk) then
           throw s!"callRetNode block {predBlk} terminator must br to {exitBlk}"
@@ -1641,14 +1795,14 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
                 throw s!"BREAK at pc {pc} condBr fallthrough {contBlk} != {nextB}"
           | _ => throw s!"BREAK at pc {pc} block {cb} missing condBr"
           let expCond ← expectedBreakCondSym prog decls ir env pc
-          let actCond := symOfIrAt ir condInstBegin false 10 cv 0
+          let actCond := symOfIrAt ir condInstBegin false sd cv 0
           if !lowerSymEquiv expCond actCond then
             throw s!"BREAK condition mismatch at pc {pc}"
           pure { env := env, terminated := false, lastBlock := some cb,
-                 breakEdges := [(predBlk, env)], retEdges := [] }
+                 breakEdges := [(predBlk, env)], retEdges := [], coveredPcs := [pc] }
         | none, _ =>
           pure { env := env, terminated := true, lastBlock := some predBlk,
-                 breakEdges := [(predBlk, env)], retEdges := [] }
+                 breakEdges := [(predBlk, env)], retEdges := [], coveredPcs := [pc] }
         | some _, none => throw s!"BREAK at pc {pc} missing condBlock"
       | .callNode _ entry callBody callExit exitMap body => do
         if ir.blocks[entry]?.map (·.term) != some (.br callBody) then
@@ -1663,7 +1817,8 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
         match callExit with
         | none =>
           pure { env := inner.env, terminated := true, lastBlock := inner.lastBlock,
-                 breakEdges := inner.breakEdges, retEdges := [] }
+                 breakEdges := inner.breakEdges, retEdges := [],
+                 coveredPcs := inner.coveredPcs, allowedSideEffects := inner.allowedSideEffects }
         | some ce =>
           if !inner.terminated then
             let tailB := inner.lastBlock.getD callBody
@@ -1675,7 +1830,8 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
             | some v => envSet merged (12, 0) v
             | none => envErase merged (12, 0)
           pure { env := restored, terminated := false, lastBlock := some ce,
-                 breakEdges := inner.breakEdges, retEdges := [] }
+                 breakEdges := inner.breakEdges, retEdges := [],
+                 coveredPcs := inner.coveredPcs, allowedSideEffects := inner.allowedSideEffects }
       | .ifNode pc condBlk condVal condInstBegin mergeBlk thenExit elseIncoming
           thenTerm elseTerm isPredGuard thenBody elseBody mergeMap => do
         let hasElse := !isPredGuard && !elseBody.isEmpty
@@ -1706,16 +1862,19 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
             | none => throw s!"IF at pc {pc} missing mergeBlock for no-else branch"
         | _ => throw s!"IF at pc {pc} block {condBlk} missing condBr"
         let expCond ← expectedIfCondSym prog decls ir env pc isPredGuard
-        let actCond := symOfIrAt ir condInstBegin false 10 condVal 0
+        let actCond := symOfIrAt ir condInstBegin false sd condVal 0
         if !lowerSymEquiv expCond actCond then
           throw s!"IF condition mismatch at pc {pc}"
         let tOut ← checkLowerNodes strict prog decls ir fuel env thenExit thenBody
         let eOut ← checkLowerNodes strict prog decls ir fuel env elseIncoming elseBody
         let allBreaks := tOut.breakEdges ++ eOut.breakEdges
         let allRets := tOut.retEdges ++ eOut.retEdges
+        let allPcs := pc :: (tOut.coveredPcs ++ eOut.coveredPcs)
+        let allSe := tOut.allowedSideEffects ++ eOut.allowedSideEffects
         if thenTerm && elseTerm && mergeBlk.isNone then
           pure { env := env, terminated := true, lastBlock := none,
-                 breakEdges := allBreaks, retEdges := allRets }
+                 breakEdges := allBreaks, retEdges := allRets,
+                 coveredPcs := allPcs, allowedSideEffects := allSe }
         else
           match mergeBlk with
           | none => throw s!"IF at pc {pc} missing mergeBlock"
@@ -1730,7 +1889,8 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
                 throw s!"IF at pc {pc} else exit block {eB} terminator must br to merge {mb}"
             if isPredGuard && tOut.terminated then
               pure { env := env, terminated := false, lastBlock := some mb,
-                     breakEdges := allBreaks, retEdges := allRets }
+                     breakEdges := allBreaks, retEdges := allRets,
+                     coveredPcs := allPcs, allowedSideEffects := allSe }
             else
               let tEdge := if !tOut.terminated then [(tOut.lastBlock.getD (thenExit.getD condBlk), tOut.env)] else []
               let eEdge := if !eOut.terminated then [(eOut.lastBlock.getD (elseIncoming.getD condBlk), eOut.env)] else []
@@ -1740,7 +1900,8 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
                           else if tOut.terminated && !eOut.terminated then eOut.env
                           else env
               pure { env := applyRegMap base mergeMap, terminated := false,
-                     lastBlock := some mb, breakEdges := allBreaks, retEdges := allRets }
+                     lastBlock := some mb, breakEdges := allBreaks, retEdges := allRets,
+                     coveredPcs := allPcs, allowedSideEffects := allSe }
       | .loopNode pc preheader header exitBlk iterPhi aLPhi countVal condInstBegin
           isLoop latch dirtyPhis exitMap body => do
         if ir.blocks[preheader]?.map (·.term) != some (.br header) then
@@ -1763,7 +1924,7 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           match ir.insts[nonNeg]? with
           | some { payload := .ternaryOp .select _ _ rawC, .. } =>
             let expRC := readConstIntScalarSym decls countRegIdx 0
-            let actRC := symOfIrAt ir condInstBegin false 4 rawC 0
+            let actRC := symOfIrAt ir condInstBegin false sd rawC 0
             if !lowerSymEquiv expRC actRC then
               throw s!"loop at pc {pc} count source mismatch"
           | _ => throw s!"loop at pc {pc} count nonNeg malformed"
@@ -1810,7 +1971,7 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
             let expInitAL := readConstIntScalarSym decls countRegIdx 1
             match alInc.find? fun e => e.1 == preheader with
             | some (_, pv) =>
-              if !lowerSymEquiv expInitAL (symOfIrAt ir condInstBegin false 4 pv 0) then
+              if !lowerSymEquiv expInitAL (symOfIrAt ir condInstBegin false sd pv 0) then
                 throw s!"loop at pc {pc} aLPhi preheader init mismatch"
             | none => throw s!"loop at pc {pc} aLPhi missing preheader"
             if let some lb := latch then
@@ -1819,7 +1980,7 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
               | some (_, lv) =>
                 match ir.insts[lv]? with
                 | some { payload := .binaryOp .add a b, .. } =>
-                  if a != alp || !lowerSymEquiv expStepAL (symOfIrAt ir condInstBegin false 4 b 0) then
+                  if a != alp || !lowerSymEquiv expStepAL (symOfIrAt ir condInstBegin false sd b 0) then
                     throw s!"loop at pc {pc} aLPhi latch step mismatch"
                 | _ => throw s!"loop at pc {pc} aLPhi latch value must be Add"
               | none => throw s!"loop at pc {pc} aLPhi missing latch"
@@ -1848,14 +2009,25 @@ private def checkLowerNodes (strict : Bool) (prog : DecodedD3dbc) (decls : Lower
           match savedAL with | some v => envSet after (12, 0) v | none => envErase after (12, 0)
         else after
         pure { env := restored, terminated := false, lastBlock := some exitBlk,
-               breakEdges := [], retEdges := bodyOut.retEdges }
+               breakEdges := [], retEdges := bodyOut.retEdges,
+               coveredPcs := pc :: bodyOut.coveredPcs,
+               allowedSideEffects := bodyOut.allowedSideEffects }
     if out.terminated then
-      pure out
+      let deadPcs := match rest with
+        | [.deadSkip b e] => List.range (e - b) |>.map (b + ·)
+        | _ => []
+      match rest with
+      | [] | [.deadSkip _ _] =>
+        pure { out with coveredPcs := deadPcs ++ out.coveredPcs }
+      | _ =>
+        pure out
     else
       let tail ← checkLowerNodes strict prog decls ir fuel out.env out.lastBlock rest
       pure { tail with
              breakEdges := out.breakEdges ++ tail.breakEdges,
-             retEdges := out.retEdges ++ tail.retEdges }
+             retEdges := out.retEdges ++ tail.retEdges,
+             coveredPcs := out.coveredPcs ++ tail.coveredPcs,
+             allowedSideEffects := out.allowedSideEffects ++ tail.allowedSideEffects }
 
 def validateD3dbcToIrWithReason (tr : LowerTrace) : Except String Unit := do
   let prog ← validateD3dbcDecode tr.rawWords tr.cppDecoded
@@ -1864,7 +2036,25 @@ def validateD3dbcToIrWithReason (tr : LowerTrace) : Except String Unit := do
   if let some b0 := firstBlockOfNodes tr.body then
     if b0 != 0 then throw s!"lower trace entry block {b0} must be 0"
   let initEnv : LowerEnv := { regs := [], legacyTexm := none, padCount := 0 }
-  let _ ← checkLowerNodes tr.strictFloat prog tr.decls tr.ir (tr.body.length + 64) initEnv none tr.body
+  let res ← checkLowerNodes tr.strictFloat prog tr.decls tr.ir (tr.body.length + 64) initEnv none tr.body
+  let mut seAllowed : Array Bool := Array.replicate tr.ir.insts.size false
+  for id in res.allowedSideEffects do
+    if id < seAllowed.size then seAllowed := seAllowed.set! id true
+  for idx in List.range tr.ir.insts.size do
+    if let some inst := tr.ir.insts[idx]? then
+      if !inst.dead then
+        match inst.payload with
+        | .discard _ | .storeScratch _ _ _ _ | .storeOutput _ _ =>
+          if !(seAllowed.getD idx false) then
+            throw s!"uncovered live side-effect instruction {idx} in lowered IR"
+        | _ => pure ()
+  let mut pcCovered : Array Bool := Array.replicate prog.insts.size false
+  for pc in res.coveredPcs do
+    if pc < pcCovered.size then pcCovered := pcCovered.set! pc true
+  for pc in List.range prog.insts.size do
+    if let some inst := prog.insts[pc]? then
+      if !isNonStepD3dbcOpcode inst.opcode && !(pcCovered.getD pc false) then
+        throw s!"uncovered D3DBC instruction pc={pc} opcode={inst.opcode}"
   pure ()
 
 def validateD3dbcToIr (tr : LowerTrace) : Bool :=

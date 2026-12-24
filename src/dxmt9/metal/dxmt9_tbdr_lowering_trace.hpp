@@ -303,6 +303,7 @@ struct TbdrLoweringSession {
   std::vector<std::uint64_t> seenSurfaces{};
   std::vector<TbdrLiveCandidate> writtenLiveCandidates{};
   std::vector<TbdrLiveCandidate> discardedOnPresent{};
+  std::vector<TbdrLiveCandidate> discardableOnPresentCandidates{};
   std::vector<std::uint64_t> observedSubMasks{};
   bool sawPresent = false;
   bool activeOcclusion = false;
@@ -313,6 +314,7 @@ struct TbdrLoweringSession {
     seenSurfaces.clear();
     writtenLiveCandidates.clear();
     discardedOnPresent.clear();
+    discardableOnPresentCandidates.clear();
     observedSubMasks.clear();
     sawPresent = false;
     activeOcclusion = false;
@@ -324,6 +326,7 @@ struct TbdrLoweringSession {
     return base;
   }
   void snapshotSurfaceIfUnseen(core::Handle surface, const DirectMetalBackendOps& ops);
+  void noteDiscardableSurface(core::Handle surface, const DirectMetalBackendOps& ops);
   void snapshotInitialSurfaces(const ValidatedWireChunk& chunk, const DirectEncodeState& state,
                                const DirectMetalBackendOps& ops);
   void finalizeLiveOut();

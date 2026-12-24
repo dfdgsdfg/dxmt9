@@ -926,6 +926,7 @@ theorem validateExpIrToAir_step_sound (O : ExtOracle) (hL : LawfulOracle O) (mm 
     have ⟨hLnWfF, hRes⟩ := hBool _ _ _ hRes
     have ⟨hNoOutF, hRes⟩ := hBool _ _ _ hRes
     have ⟨_, hRes⟩ := hBool _ _ _ hRes
+    have ⟨_, hRes⟩ := hBool _ _ _ hRes
     have ⟨hIrNoPhiF, hRes⟩ := hBool _ _ _ hRes
     have ⟨hEntNoPhiF, hRes⟩ := hBool _ _ _ hRes
     have ⟨_, hRes⟩ := hBool _ _ _ hRes
@@ -1407,6 +1408,9 @@ theorem validateIrToAir_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
     by_cases hWf : (!checkWfAllExpand preIr) = true
     · simp [hWf] at hRes
     simp only [hWf, Bool.false_eq_true, ↓reduceIte] at hRes
+    by_cases hPreSmp : (!checkNoPreAbiSampleFields preIr) = true
+    · simp [hPreSmp] at hRes
+    simp only [hPreSmp, Bool.false_eq_true, ↓reduceIte] at hRes
     by_cases hExp : (!checkExpandDiscards preIr expIr) = true
     · simp [hExp] at hRes
     simp only [hExp, Bool.false_eq_true, ↓reduceIte] at hRes

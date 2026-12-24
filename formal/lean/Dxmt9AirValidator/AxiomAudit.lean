@@ -129,3 +129,4 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.neg_bc_bad_vatt_inactive
 #print axioms Dxmt9AirValidator.neg_bc_bad_alloca_align
 #print axioms Dxmt9AirValidator.neg_bc_bad_gep5_nonzero_idx0
+#print axioms Dxmt9AirValidator.neg_air_rejects_pre_abi_sample_fields

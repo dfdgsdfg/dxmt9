@@ -318,9 +318,8 @@ GenerationMonotone ==
  *   ids. In production, MAX_GEN = 2^24 (HandleArena) or 2^32
  *   (forward-looking 32-bit PresenterSlot design), and the
  *   project's assumption is that no live handle survives 2^24
- *   reuses of its slot. The invariant body is trivially TRUE in
- *   the model; this declaration exists to attach the assumption
- *   to the spec so a reader sees it spelled out.
+ *   reuses of its slot. The invariant directly checks that no stale
+ *   unwrapped id matches its slot's current generation counter.
  *)
 GenerationOverflowDocumented ==
   \A id \in UnwrappedIds : IsStale(id) => id.gen # slotGen[id.slot]

@@ -18,11 +18,14 @@
 
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1387,6 +1390,38 @@ int main(int argc, char** argv) {
     check(stats.optValidated == 1u && stats.abiValidated == 1u && stats.mslValidated == 1u &&
               stats.rejected == 1u && stats.validatorErrors == 0u,
           "runtime MSL certify stats mismatch");
+  }
+
+  // F27 regression: validator client enforces DXMT9_CERTIFY_TIMEOUT_MS and fails closed.
+  {
+    const char* tmpDir = std::getenv("TMPDIR");
+    const std::string baseTmp = (tmpDir && tmpDir[0] != '\0') ? std::string(tmpDir) : "/tmp";
+    const std::string sep = (!baseTmp.empty() && baseTmp.back() == '/') ? "" : "/";
+    const std::string mockPath =
+        baseTmp + sep + "dxmt9_mock_slow_validator_" +
+        std::to_string(static_cast<unsigned long>(::getpid())) + ".sh";
+    std::FILE* fp = std::fopen(mockPath.c_str(), "w");
+    check(fp != nullptr, "F27 failed to create mock slow validator script");
+    std::fputs("#!/bin/sh\nread line\nif [ \"$line\" = \"PING\" ]; then echo PONG; fi\nsleep 5\n",
+               fp);
+    std::fclose(fp);
+    check(::chmod(mockPath.c_str(), 0755) == 0, "F27 failed to chmod mock slow validator");
+    ScopedEnvVar savedTimeout("DXMT9_CERTIFY_TIMEOUT_MS");
+    ::setenv("DXMT9_CERTIFY_TIMEOUT_MS", "2000", 1);
+    MslValidatorClient slowClient;
+    std::string slowErr;
+    const bool started = slowClient.start(mockPath, &slowErr);
+    check(started, "F27 mock slow validator failed PING handshake: " + slowErr);
+    ::setenv("DXMT9_CERTIFY_TIMEOUT_MS", "150", 1);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto verdict = slowClient.validateOptTrace(sampleOpt.opt);
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+            .count();
+    slowClient.close();
+    ::unlink(mockPath.c_str());
+    check(!verdict.valid, "F27 timed-out validator must fail closed");
+    check(elapsedMs < 1500, "F27 client timeout took too long: " + std::to_string(elapsedMs) + "ms");
   }
 
   validator.close();

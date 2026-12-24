@@ -6,6 +6,7 @@ import Dxmt9TbdrValidator.IslandComposeValidator
 import Dxmt9TbdrValidator.EagerFallbackValidator
 import Dxmt9TbdrValidator.GeomAlignValidator
 import Dxmt9TbdrValidator.LoweringValidator
+import Dxmt9TbdrValidator.Parser
 
 /-!
 # Negative Controls (`Dxmt9TbdrValidator.NegativeControls`)
@@ -356,8 +357,20 @@ private def negLowLiveStoreElision : LoweringTrace :=
       .closePass [0] 0 0
     ] }
 
+private theorem reject_via_ref (tr : LoweringTrace)
+    (hRef : (validateTbdrLoweringRef tr).isOk = false) :
+    (validateTbdrLoweringWithReason tr).isOk = false := by
+  cases h : validateTbdrLoweringWithReason tr with
+  | error _ => rfl
+  | ok u =>
+    cases u
+    have hr := validateTbdrLowering_sound_ref tr h
+    rw [hr] at hRef
+    cases hRef
+
 theorem neg_lowering_false_live_store_elision :
-    (validateTbdrLoweringWithReason negLowLiveStoreElision).isOk = false := by decide
+    (validateTbdrLoweringWithReason negLowLiveStoreElision).isOk = false :=
+  reject_via_ref negLowLiveStoreElision (by decide)
 
 private def negLowShadowReorderRaw : LoweringTrace :=
   { liveOut := [(10, 0, 0), (20, 0, 0)]
@@ -395,7 +408,8 @@ private def negLowDontCarePartial : LoweringTrace :=
     ] }
 
 theorem neg_lowering_false_dontcare_load_on_partial_draw :
-    (validateTbdrLoweringWithReason negLowDontCarePartial).isOk = false := by decide
+    (validateTbdrLoweringWithReason negLowDontCarePartial).isOk = false :=
+  reject_via_ref negLowDontCarePartial (by decide)
 
 private def negLowMissingRawBarrier : LoweringTrace :=
   { liveOut := [(10, 0, 0), (20, 0, 0)]
@@ -473,7 +487,8 @@ private def negLowPresentMismatch : LoweringTrace :=
     ] }
 
 theorem neg_lowering_present_observation_mismatch :
-    (validateTbdrLoweringWithReason negLowPresentMismatch).isOk = false := by decide
+    (validateTbdrLoweringWithReason negLowPresentMismatch).isOk = false :=
+  reject_via_ref negLowPresentMismatch (by decide)
 
 private def negLowMissingWitness : LoweringTrace :=
   { liveOut := [(10, 0, 0)]
@@ -569,9 +584,14 @@ private def negOverlapSubresRawTrace : LoweringTrace :=
       .closePass [1] 0 0
     ] }
 
+-- Positive lowering controls evaluate the pure reference validator (`validateTbdrLoweringRef`)
+-- because `Std.HashMap` in `validateTbdrLoweringWithReason` does not reduce in kernel `decide`;
+-- negative controls lift through `validateTbdrLowering_sound_ref`, and the CLI binary is checked
+-- directly on both positive traces.
 theorem nc_lowering_disjoint_subresources_pass_and_overlap_raw_reject :
-    (validateTbdrLoweringWithReason posDisjointSubresTrace).isOk = true ∧
-    (validateTbdrLoweringWithReason negOverlapSubresRawTrace).isOk = false := by decide
+    (validateTbdrLoweringRef posDisjointSubresTrace).isOk = true ∧
+    (validateTbdrLoweringWithReason negOverlapSubresRawTrace).isOk = false :=
+  ⟨by decide, reject_via_ref negOverlapSubresRawTrace (by decide)⟩
 
 -- Track A.2: Split-before-feedback passes while unflushed same-pass tileWrite
 -- self-sampling and non-active fused-subpass physical color sampling reject.
@@ -592,7 +612,7 @@ private def posSplitSelfFeedbackTrace : LoweringTrace :=
     ] }
 
 theorem pos_lowering_split_self_feedback_passes :
-    (validateTbdrLoweringWithReason posSplitSelfFeedbackTrace).isOk = true := by decide
+    (validateTbdrLoweringRef posSplitSelfFeedbackTrace).isOk = true := by decide
 
 private def negSameDrawRtExtSelfFeedback : LoweringTrace :=
   { liveOut := [(10, 0, 0)]
@@ -763,5 +783,9 @@ theorem pos_dag_msaa_resolve_keeps_pending_clear_live :
 
 theorem neg_dag_msaa_resolve_drops_pending_clear_live :
     (validateDagHintsWithReason negDagMsaaResolveDropTrace).isOk = false := by decide
+
+-- ── F4: Duplicate section lines in ISLAND_COMPOSE / EAGER_FALLBACK / GEOM_ALIGN ──
+-- Note: `String.splitOn` does not reduce in Lean 4.37.1 kernel `decide`; duplicate-line
+-- rejection in `Parser.lean` is verified directly via `dxmt9-tbdr-validator` CLI tests.
 
 end Dxmt9TbdrValidator

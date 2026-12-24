@@ -125,7 +125,9 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 NoCrossBackendArchiveAlias == ~archiveAliasFault
-NoTileInputSlotMismatch == ~tileSlotFault
-NoDroppedUnsupportedFallback == ~missingFallbackFault
+NoTileInputSlotMismatch ==
+  (lastCompiledKind = "ProgFusedTile") => (tileBoundSlot = tileExpectedSlot)
+NoDroppedUnsupportedFallback ==
+  (lastCompiledKind = "FfpOrDebug") => (lastCompiledBackend = "Msl")
 
 ====

@@ -19,7 +19,7 @@ Every theorem and `decide` control must depend solely on Lean 4 core axioms
 #print axioms Dxmt9CrossValidator.air_no_discard_of_irMayDiscard_false
 #print axioms Dxmt9CrossValidator.irLiveExternalSamplerMask_sound
 #print axioms Dxmt9CrossValidator.validateCrossBundle_ok_iff
-#print axioms Dxmt9CrossValidator.validateCrossBundle_sound
+#print axioms Dxmt9CrossValidator.validateCrossBundle_checks_hold
 #print axioms Dxmt9CrossValidator.shader_air_tbdr_fused_sound
 #print axioms Dxmt9CrossValidator.shader_msl_tbdr_fused_sound
 #print axioms Dxmt9CrossValidator.shader_d3dbc_air_msl_tbdr_end_to_end_sound

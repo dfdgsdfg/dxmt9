@@ -30,7 +30,7 @@ bound PSO `[[color(k)]]` slot linkage in `MD2`), achieving zero rejections under
 `dxmt9-semantics-metal-gpu-oracle-spec`) +
 `Dxmt9CrossValidator` (`28` core-only theorems, `CROSS_TRACE_V1`, 5-stage composition theorem
 linking D3DBC/ABI/AIR/MSL/TBDR with `irFusedReplacementValid` discharged directly by
-`validateCrossBundle_sound`, tightened `analyzeShaderUsageForTbdr` in
+`validateCrossBundle_checks_hold`, tightened `analyzeShaderUsageForTbdr` in
 `dxmt9_tbdr_shader_usage.hpp`, runtime gate `DXMT9_CERTIFY_CROSS=strict` enabled on
 `dxmt9-pass-lowering-certified-gpu-oracle-spec` and `dxmt9-semantics-metal-gpu-oracle-spec`,
 and `dxmt9-shader-tbdr-cross-certified-spec`),

@@ -338,9 +338,23 @@ void TbdrLoweringTrace::recordPresent(std::uint64_t opId, std::uint64_t srcTex,
   metal4Ops.push_back(std::move(op));
 }
 
+void TbdrLoweringSession::noteDiscardableSurface(core::Handle surface,
+                                                 const DirectMetalBackendOps& ops) {
+  if (!surface || !ops.resolveSurfaceIsDiscardable(surface)) {
+    return;
+  }
+  const std::uint64_t owningId = ops.resolveOwningTextureId(surface);
+  if (owningId == 0u) return;
+  const std::uint64_t subMask = ops.resolveSurfaceSubresourceMask(surface);
+  noteObservedSubMask(observedSubMasks, subMask);
+  appendUniqueLiveCandidate(discardableOnPresentCandidates, owningId, 1u, subMask);
+  appendUniqueLiveCandidate(discardableOnPresentCandidates, owningId, 2u, subMask);
+}
+
 void TbdrLoweringSession::snapshotSurfaceIfUnseen(core::Handle surface,
                                                   const DirectMetalBackendOps& ops) {
   if (!surface) return;
+  noteDiscardableSurface(surface, ops);
   std::uint64_t owningId = 0u;
   std::uint8_t undefMask = 0u;
   bool isMemoryless = false;
@@ -494,6 +508,9 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             rtSubMasks[s] = ops.resolveSurfaceSubresourceMask(scratch.renderTargets[s]);
           }
         }
+        if (scratch.depthStencil) {
+          session.noteDiscardableSurface(scratch.depthStencil, ops);
+        }
         const std::uint64_t dsSubMask =
             scratch.depthStencil ? ops.resolveSurfaceSubresourceMask(scratch.depthStencil) : 0u;
         const std::uint8_t dsMask =
@@ -591,6 +608,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         }
       }
       if (scratch.depthStencil) {
+        session.noteDiscardableSurface(scratch.depthStencil, ops);
         d.ds = ops.resolveOwningTextureId(scratch.depthStencil);
         d.dsSubMask = ops.resolveSurfaceSubresourceMask(scratch.depthStencil);
       }
@@ -648,6 +666,10 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         const core::Handle dstH =
             wireHandleAt(chunk.handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
         const bool isDs = srcH && dstH && ((ops.resolveSurfaceSupportedAspectMask(dstH) & 6u) != 0u);
+        if (isDs) {
+          session.noteDiscardableSurface(srcH, ops);
+          session.noteDiscardableSurface(dstH, ops);
+        }
         d.srcTex = srcH ? ops.resolveOwningTextureId(srcH) : 0u;
         d.srcAsp = isDs ? 1u : 0u;
         d.srcSubMask = srcH ? ops.resolveSurfaceSubresourceMask(srcH) : 0u;
@@ -800,6 +822,10 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
                                                   ops.resolveSurfaceSubresourceMask(h));
           }
         };
+        for (const auto& c : session.discardableOnPresentCandidates) {
+          noteObservedSubMask(session.observedSubMasks, c.subMask);
+          appendUniqueLiveCandidate(session.discardedOnPresent, c.texId, c.aspect, c.subMask);
+        }
         noteDiscardable(scratch.depthStencil);
         noteDiscardable(scratch.autoDepthStencilHandle);
         for (const auto& ref : chunk.handles) {

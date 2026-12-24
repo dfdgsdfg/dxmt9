@@ -134,8 +134,9 @@ Append ==
 WriterDone ==
   /\ writerCount = 1
   /\ writerCount' = 0
+  /\ writerGeneration' = 0
   /\ UNCHANGED <<phase, generation, storageGeneration, requestGeneration,
-                 writerGeneration, storageSealed, receipt, lateAdmission,
+                 storageSealed, receipt, lateAdmission,
                  sealWithWriter, appendAfterSeal, reuseWithWriter,
                  staleWrite, staleAdmission, appendCount>>
 
@@ -217,7 +218,7 @@ NoReuseWithLiveWriter == ~reuseWithWriter
 NoStaleGenerationAppend == ~staleWrite
 NoStaleGenerationAdmission == ~staleAdmission
 WriterOwnsCurrentStorage == writerCount = 0 \/ writerGeneration = storageGeneration
-SuccessfulReceiptIsSealed == receipt => phase \in {"Sealed", "Idle"}
+SuccessfulReceiptIsSealed == receipt => (phase \in {"Sealed", "Idle"} /\ storageSealed)
 CaptureEventuallySeals == phase = "Preparing" ~> phase = "Sealed"
 
 =============================================================================

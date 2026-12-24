@@ -74,3 +74,9 @@ Verifies every headline theorem depends solely on Lean 4 core axioms
 #print axioms Dxmt9D3dbcValidator.nc_intra_block_use_before_def_rejected
 #print axioms Dxmt9D3dbcValidator.nc_loop_bad_preheader_target_rejected
 #print axioms Dxmt9D3dbcValidator.nc_ret_node_non_ret_term_rejected
+#print axioms Dxmt9D3dbcValidator.nc_f25_unplaced_live_inst_rejected
+#print axioms Dxmt9D3dbcValidator.nc_f25_extra_live_discard_rejected
+#print axioms Dxmt9D3dbcValidator.nc_f25_non_dominating_def_rejected
+#print axioms Dxmt9D3dbcValidator.nc_f25_sample_wrong_type_rejected
+#print axioms Dxmt9D3dbcValidator.nc_f25_bin_wrong_scalar_rejected
+#print axioms Dxmt9D3dbcValidator.nc_f25_uncovered_d3dbc_inst_rejected

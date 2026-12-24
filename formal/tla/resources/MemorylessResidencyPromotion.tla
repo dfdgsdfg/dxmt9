@@ -99,8 +99,8 @@ TypeOK ==
   /\ viewFault \in BOOLEAN
   /\ promoteMissFault \in BOOLEAN
 
-MemorylessNeverInResidency == ~residencyFault
-NoTextureViewOnMemoryless == ~viewFault
-PromotedPrivateInResidency == ~promoteMissFault
+MemorylessNeverInResidency == isMemoryless => ~inResidency
+NoTextureViewOnMemoryless == isMemoryless => ~hasTextureView
+PromotedPrivateInResidency == (promoted /\ ~isMemoryless) => inResidency
 
 ====

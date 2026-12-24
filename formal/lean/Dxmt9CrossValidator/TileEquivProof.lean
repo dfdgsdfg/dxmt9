@@ -774,11 +774,11 @@ private theorem evalIrInstNonPhi_matched_rel (O : ExtOracle) (mm : MathMode)
           hRel.2.2.2 _ _ (eqB_true hB), hRel.2.2.2 _ _ (eqB_true hV)]
       exact statesRel_setVal_matched hRel hNodup hMapped
     | _ => cases hPm
-  | sampleTex sSid sK sC sB sDx sDy sPr sFl _ _ =>
+  | sampleTex sSid sK sC sB sDx sDy sPr sFl sAp sBd =>
     cases fPay with
-    | sampleTex fSid fK fC fB fDx fDy fPr fFl _ _ =>
+    | sampleTex fSid fK fC fB fDx fDy fPr fFl fAp fBd =>
       simp only [Bool.and_eq_true] at hPm
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hSid, hK⟩, hC⟩, hB⟩, hDx⟩, hDy⟩, hPr⟩, hFl⟩, _⟩, _⟩ := hPm
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hSid, hK⟩, hC⟩, hB⟩, hDx⟩, hDy⟩, hPr⟩, hFl⟩, hAp⟩, hBd⟩ := hPm
       dsimp only at hSampEq
       have hSameSd : sIr.samplers[fSid]? = fIr.samplers[fSid]? := by
         have hCompat := getElem_compat_of_all hSamp fSid
@@ -1160,11 +1160,16 @@ theorem evalIrInstNonPhi_fused_tile_equiv (O : ExtOracle) (mm : MathMode)
     evalIrInstNonPhi O mm sIr.toCfg tyOf env st inst =
     evalIrInstNonPhi O mm fIr.toCfg tyOf env st inst := by
   cases hPay : inst.payload with
-  | sampleTex sid kind coord biasOpt ddxOpt ddyOpt proj flip2D _ _ =>
+  | sampleTex sid kind coord biasOpt ddxOpt ddyOpt proj flip2D ap bd =>
     unfold irFusedInstsCompatible at hInsts
     have hInstOk := List.all_eq_true.mp (and_true_inv hInsts).2 inst hMem
     rw [hLive] at hInstOk
     simp only [hPay, Bool.false_eq_true, ↓reduceIte] at hInstOk
+    have hPreClean : (ap || bd.isSome) = false := by
+      cases hpc : (ap || bd.isSome) with
+      | false => rfl
+      | true => rw [hpc] at hInstOk; simp at hInstOk
+    simp only [hPreClean, Bool.false_eq_true, ↓reduceIte] at hInstOk
     unfold evalIrInstNonPhi
     simp only [hPay]
     have hSub := evalIrSampleVal_fused_tile_equiv O mm sIr fIr fusedPairs env inst.ty.scalar
@@ -1591,7 +1596,7 @@ private theorem checkSubValidators_sound (b : CrossBundle)
                 · intro pct hp; rw [hp] at h6; exact h6
                 · intro ft hf; rw [hf] at h; exact h
 
-theorem validateCrossBundle_sound (b : CrossBundle)
+theorem validateCrossBundle_checks_hold (b : CrossBundle)
     (h : validateCrossBundle b = true) :
     (∀ dt, b.d3dbcTrace = some dt → validateD3dbcToIr dt = true) ∧
     (∀ ot, b.optTrace = some ot → validateIrOpt ot.mode ot.preIr ot.postIr ot.witness = true) ∧
@@ -1753,7 +1758,7 @@ theorem shader_air_tbdr_fused_sound {α : Type}
     (∀ t a s, (t, a, s) ∈ lt.liveOut →
       (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).dramMem t a s =
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
-  have hS := validateCrossBundle_sound b hVal
+  have hS := validateCrossBundle_checks_hold b hVal
   have hAirV := (hS.2.2.2.1 at' hAir).1
   have hLowV := hS.2.2.2.2.2.1 lt hLow
   have hFusedValid := hS.2.2.2.2.2.2.2.2.2.1 sIr at' hSer hAir
@@ -1798,7 +1803,7 @@ theorem shader_msl_tbdr_fused_sound {α : Type}
     (∀ t a s, (t, a, s) ∈ lt.liveOut →
       (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).dramMem t a s =
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
-  have hS := validateCrossBundle_sound b hVal
+  have hS := validateCrossBundle_checks_hold b hVal
   have hAbiV := hS.2.2.1 abt hAbi
   have hMslV := hS.2.2.2.2.1 mt hMsl
   have hLowV := hS.2.2.2.2.2.1 lt hLow
@@ -1856,7 +1861,7 @@ theorem shader_d3dbc_air_msl_tbdr_end_to_end_sound {α : Type}
     (∀ t a s, (t, a, s) ∈ lt.liveOut →
       (evalMetal4With alg (collectTraceSubs lt) lt.metal4Ops m0 lt.initMemoryless).dramMem t a s =
       (evalD3d9With alg (collectTraceSubs lt) lt.d3d9Ops m0).mem t a s) := by
-  have hS := validateCrossBundle_sound b hVal
+  have hS := validateCrossBundle_checks_hold b hVal
   have hD3dSnd := validateD3dbcToIr_checks_hold dt (hS.1 dt hD3d)
   have hAbtAir := hS.2.2.2.2.2.2.2.2.2.2.2.2.2.1 abt at' hAbi hAir
   have hAirSnd := shader_air_tbdr_fused_sound O hAirL alg b sIr at' lt env m0 fuelIr obsIr

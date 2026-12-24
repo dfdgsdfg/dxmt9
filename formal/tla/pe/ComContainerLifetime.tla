@@ -1,5 +1,5 @@
 ---- MODULE ComContainerLifetime ----
-EXTENDS Naturals
+EXTENDS Integers
 
 \* Bounded temporal safety model for F-CORE-3.2:
 \* Concurrent GetBackBuffer/GetSurfaceLevel, Release, Reset, and failed-Reset
@@ -36,7 +36,7 @@ vars == <<parentAlive, parentAppRefs, parentChildHold,
 TypeOK ==
   /\ parentAlive \in BOOLEAN
   /\ parentAppRefs \in 0..2
-  /\ parentChildHold \in 0..1
+  /\ parentChildHold \in -1..1
   /\ childAlive \in BOOLEAN
   /\ childExtRefs \in 0..MaxExtRefs
   /\ childCacheCredit \in 0..1
@@ -104,8 +104,9 @@ BuggyDoubleDecrementParent ==
   /\ UNCHANGED acquiringChild
   /\ childAlive
   /\ parentChildHold = 0
+  /\ parentChildHold' = parentChildHold - 1
   /\ doubleDecremented' = TRUE
-  /\ UNCHANGED <<parentAlive, parentAppRefs, parentChildHold, childAlive, childExtRefs, childCacheCredit>>
+  /\ UNCHANGED <<parentAlive, parentAppRefs, childAlive, childExtRefs, childCacheCredit>>
 
 \* Reset / Parent teardown drops parent's private cache credit on the child.
 \* Destroys child ONLY if childExtRefs = 0.
@@ -151,6 +152,9 @@ Spec == Init /\ [][Next]_vars
 \* Safety Invariants
 NoDanglingParentPointer == (childExtRefs > 0) => (parentAlive /\ parentChildHold = 1)
 NoPrematureChildDestroy == (~childAlive) => (childExtRefs = 0 /\ childCacheCredit = 0 /\ ~acquiringChild)
-ExactParentCreditConservation == (~doubleDecremented) /\ ((parentChildHold = 1) => parentAlive)
+ExactParentCreditConservation ==
+  /\ parentChildHold >= 0
+  /\ (parentChildHold = 1) => parentAlive
+  /\ (childExtRefs = 0 /\ ~acquiringChild) => (parentChildHold = 0)
 
 ====

@@ -3,9 +3,9 @@
 
 [counts]
 safety = 111
-progress = 16
-counterexample = 358
-total = 485
+progress = 18
+counterexample = 359
+total = 488
 
 [generated]
 dir = "generated"
@@ -471,6 +471,16 @@ config = "TracingGpuRetirement.progress.cfg"
 model = "TracingSessionLifecycle"
 domain = "tracing"
 config = "TracingSessionLifecycle.progress.cfg"
+
+[[progress]]
+model = "TracingBatchTransport"
+domain = "tracing"
+config = "TracingBatchTransport.progress.cfg"
+
+[[progress]]
+model = "SharedQueryTable"
+domain = "queries"
+config = "SharedQueryTable.progress.cfg"
 
 [[progress]]
 model = "DirectWireEncodeLifecycle"
@@ -2623,6 +2633,12 @@ model = "SharedQueryTable"
 domain = "queries"
 suffix = ".stale-epoch-after-reset.counterexample"
 expected = "Invariant NoStaleEpochRead is violated"
+
+[[counterexample]]
+model = "SharedQueryTable"
+domain = "queries"
+suffix = ".missing-reset-resync.counterexample"
+expected = "Invariant EndGensSynced is violated"
 
 [[counterexample]]
 model = "QuerySeqId"

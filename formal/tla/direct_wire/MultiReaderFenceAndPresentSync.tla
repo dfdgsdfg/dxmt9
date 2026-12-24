@@ -156,7 +156,10 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-NoWarHazardFault == ~warHazardFault
+NoWarHazardFault ==
+  /\ (reader1Active => reader1FenceTracked)
+  /\ (reader2Active => reader2FenceTracked)
+  /\ ~warHazardFault
 NoPresentRaceFault == ~presentRaceFault
 NoReadbackSyncBypassFault == ~readbackSyncFault
 

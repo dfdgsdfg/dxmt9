@@ -39,6 +39,11 @@ check_codegen = false
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Rings/AxiomAudit.lean"
 min_theorems = 61
+required_theorems = [
+  "Dxmt9Rings.CommandRing.fifo_refinement",
+  "Dxmt9Rings.UploadRing.tryAllocate_sound",
+  "Dxmt9Rings.RenameRing.computeRenameRingTrimCount_safe",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-ring-lean-oracle"
@@ -89,10 +94,20 @@ check_codegen = false
 [[lean_suite.axiom_audit]]
 file = "Dxmt9State/AxiomAudit.lean"
 min_theorems = 17
+required_theorems = [
+  "Dxmt9State.BindingShadow.resetPassPreserveMetal4Tables_sound",
+  "Dxmt9State.BindingShadow.decidePsoBind_sound",
+  "Dxmt9State.ConstDirty.dirtyRangeBelow_sound",
+]
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Formal/AxiomAudit.lean"
 min_theorems = 71
+required_theorems = [
+  "Dxmt9Pass.dontCare_store_refines_before_clear",
+  "Dxmt9Pass.blendIsOpaqueOverwrite_sound",
+  "Dxmt9Reduction.FiniteBounds.packSamplerTuple_injective",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-state-lean-oracle"
@@ -213,7 +228,12 @@ check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 557
+min_theorems = 558
+required_theorems = [
+  "Dxmt9Semantics.Coord.half_pixel_fixup_clip_div_equiv",
+  "Dxmt9Semantics.Shader.dual_backend_const_load_equiv",
+  "Dxmt9Semantics.Shader.d3d9_cmp_threshold_sound",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-semantics-lean-oracle"
@@ -442,7 +462,13 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9AirValidator/AxiomAudit.lean"
-min_theorems = 88
+min_theorems = 89
+required_theorems = [
+  "Dxmt9AirValidator.validateExpIrToAir_sound",
+  "Dxmt9AirValidator.validateIrToAir_sound",
+  "Dxmt9AirValidator.verifyMetallibMatchesTrace_sound",
+  "Dxmt9AirValidator.neg_air_rejects_pre_abi_sample_fields",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-shader-air-validator"
@@ -482,7 +508,13 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9MslValidator/AxiomAudit.lean"
-min_theorems = 71
+min_theorems = 74
+required_theorems = [
+  "Dxmt9MslValidator.validateIrOpt_checks_hold",
+  "Dxmt9MslValidator.validateAbiTransform_checks_hold",
+  "Dxmt9MslValidator.validateRuntimeAbi_checks_hold",
+  "Dxmt9MslValidator.validateIrToMsl_sound",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-shader-msl-validator"
@@ -678,7 +710,13 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9D3dbcValidator/AxiomAudit.lean"
-min_theorems = 56
+min_theorems = 62
+required_theorems = [
+  "Dxmt9D3dbcValidator.validateD3dbcToIr_decls_sound",
+  "Dxmt9D3dbcValidator.validateD3dbcToIr_step_lane_sound",
+  "Dxmt9D3dbcValidator.validateD3dbcToIr_checks_hold",
+  "Dxmt9D3dbcValidator.nc_f25_uncovered_d3dbc_inst_rejected",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-shader-d3dbc-validator"
@@ -725,6 +763,11 @@ check_codegen = false
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
 min_theorems = 90
+required_theorems = [
+  "Dxmt9TbdrValidator.validateDagHints_conforms_to_ref",
+  "Dxmt9TbdrValidator.validateTbdrLowering_obs_equiv",
+  "Dxmt9TbdrValidator.neg_lowering_unsound_shadow_reorder_raw",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-tbdr-validator"
@@ -757,6 +800,13 @@ check_codegen = false
 [[lean_suite.axiom_audit]]
 file = "Dxmt9CrossValidator/AxiomAudit.lean"
 min_theorems = 34
+required_theorems = [
+  "Dxmt9CrossValidator.validateCrossBundle_checks_hold",
+  "Dxmt9CrossValidator.shader_air_tbdr_fused_sound",
+  "Dxmt9CrossValidator.shader_msl_tbdr_fused_sound",
+  "Dxmt9CrossValidator.shader_d3dbc_air_msl_tbdr_end_to_end_sound",
+  "Dxmt9CrossValidator.nc_cross_rejects_missing_required_section",
+]
 
 [[lean_suite.oracle_smoke]]
 binary = "dxmt9-cross-validator"

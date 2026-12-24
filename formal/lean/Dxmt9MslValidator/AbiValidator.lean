@@ -258,63 +258,219 @@ private def buildInstToBlock (ir : IrModule) : Array (Option Nat) :=
       bb.insts.foldl (fun a idx =>
         if idx < a.size then a.set! idx (some b) else a) acc) init
 
-private def checkMidIrIntraBlockSsa (midIr : IrModule) : Except String Unit := do
-  let mut instToBlock : Array (Option Nat) := Array.replicate midIr.insts.size none
-  let mut instPos : Array (Option Nat) := Array.replicate midIr.insts.size none
-  for b in List.range midIr.blocks.size do
-    match midIr.blocks[b]? with
-    | none => throw s!"missing mid block {b}"
-    | some bb =>
-      if bb.id != b then throw s!"mid block id mismatch at {b}"
-      let mut seenNonPhi := false
-      let mut pos := 0
-      for idx in bb.insts do
-        match midIr.insts[idx]? with
-        | none => throw s!"mid block {b} inst {idx} out of bounds"
-        | some inst =>
-          if instToBlock[idx]?.join.isSome then
-            throw s!"mid inst {idx} placed in multiple blocks"
-          instToBlock := instToBlock.set! idx (some b)
-          instPos := instPos.set! idx (some pos)
-          if !inst.dead then
-            match inst.payload with
-            | .phi _ =>
-              if seenNonPhi then throw s!"mid block {b} phi {idx} after non-phi"
-            | _ => seenNonPhi := true
-          pos := pos + 1
-  for b in List.range midIr.blocks.size do
-    match midIr.blocks[b]? with
-    | none => pure ()
-    | some bb =>
-      let mut pos := 0
-      for idx in bb.insts do
-        if let some inst := midIr.insts[idx]? then
-          if !inst.dead then
-            for u in abiNonPhiOperands inst.payload do
-              match midIr.insts[u]? with
-              | none => throw s!"mid inst {idx} operand {u} out of bounds"
-              | some uInst =>
-                if uInst.dead then throw s!"mid inst {idx} references dead operand {u}"
-                if instToBlock[u]?.join == some b then
-                  match instPos[u]?.join with
-                  | some up =>
-                    if up >= pos then
-                      throw s!"mid block {b} intra-block use-before-def: {idx} uses {u}"
-                  | none => throw s!"mid block {b} missing pos for {u}"
-        pos := pos + 1
-      match bb.term with
-      | .ret => pure ()
-      | .br t =>
-        if t >= midIr.blocks.size then throw s!"mid block {b} br target {t} out of bounds"
-      | .condBr c t e =>
-        if t >= midIr.blocks.size || e >= midIr.blocks.size then
-          throw s!"mid block {b} condBr target out of bounds"
-        match midIr.insts[c]? with
-        | none => throw s!"mid block {b} condBr cond {c} out of bounds"
-        | some cInst =>
-          if cInst.dead then throw s!"mid block {b} condBr cond {c} is dead"
+private def checkAbiDeclsConsistent (cfg : AbiInputConfig) (preIr midIr : IrModule) :
+    Except String Unit := do
+  if preIr.isVs != midIr.isVs || preIr.major != midIr.major || preIr.minor != midIr.minor then
+    throw "abi decl stage/version mismatch"
+  if preIr.maxConstIdx != midIr.maxConstIdx then
+    throw "abi decl maxConstIdx mismatch"
+  if preIr.hasRuntimeConstWrites != midIr.hasRuntimeConstWrites then
+    throw "abi decl hasRuntimeConstWrites mismatch"
+  if preIr.defFloats != midIr.defFloats then
+    throw "abi decl defFloats mismatch"
+  if preIr.scratchCounts != midIr.scratchCounts then
+    throw "abi decl scratchCounts mismatch"
+  if midIr.useDirectBanks != cfg.useDirectBanks then
+    throw "abi decl useDirectBanks mismatch"
+  if midIr.useCompactInt != cfg.useCompactInt then
+    throw "abi decl useCompactInt mismatch"
+  if midIr.isRawBufferPull != (cfg.isVs && cfg.isRawBufferPull) then
+    throw "abi decl isRawBufferPull mismatch"
+  if preIr.samplers.size != midIr.samplers.size then
+    throw "abi decl sampler count mismatch"
+  for i in List.range preIr.samplers.size do
+    match preIr.samplers[i]?, midIr.samplers[i]? with
+    | some ps, some ms =>
+      if ms.index != ps.index || ms.texType != ps.texType then
+        throw s!"abi decl sampler {i} index/texType mismatch"
+    | _, _ => throw s!"abi decl missing sampler {i}"
+  if midIr.inputs.size < preIr.inputs.size then
+    throw "abi decl inputs shrunk"
+  for i in List.range preIr.inputs.size do
+    match preIr.inputs[i]?, midIr.inputs[i]? with
+    | some pi, some mi =>
+      if mi.id != pi.id || mi.regIdx != pi.regIdx || mi.ty != pi.ty then
+        throw s!"abi decl input {i} id/regIdx/ty mismatch"
+      if cfg.isVs then
+        if mi.kindTag != pi.kindTag then
+          throw s!"abi decl VS input {i} kindTag mismatch"
+      else if pi.kindTag == 1 || pi.kindTag == 2 || pi.kindTag == 3 then
+        if mi.kindTag != pi.kindTag then
+          throw s!"abi decl PS special input {i} kindTag mismatch"
+      else if pi.kindTag == 0 then
+        if mi.kindTag < 1 || mi.kindTag > 8 then
+          throw s!"abi decl PS input {i} resolved kindTag {mi.kindTag} invalid"
+        if mi.kindTag == 5 && mi.ty.lanes != 1 then
+          throw s!"abi decl PS scalar input {i} kindTag=5 requires lanes=1"
+        if mi.kindTag == 4 && mi.ty.lanes != 4 then
+          throw s!"abi decl PS vector input {i} kindTag=4 requires lanes=4"
+      else if mi.kindTag != pi.kindTag then
+        throw s!"abi decl PS input {i} kindTag mismatch"
+    | _, _ => throw s!"abi decl missing input {i}"
+  for i in List.range (midIr.inputs.size - preIr.inputs.size) do
+    let idx := preIr.inputs.size + i
+    if cfg.isVs then throw s!"abi decl unexpected added VS input {idx}"
+    match midIr.inputs[idx]? with
+    | none => throw s!"abi decl missing added input {idx}"
+    | some mi =>
+      if mi.id != idx then throw s!"abi decl added input {idx} id mismatch"
+      let okVpos := mi.kindTag == 1 && (cfg.fogActive || cfg.writesDepth)
+      let okPt := mi.kindTag == 3 && cfg.hasPointCoordInput
+      let okFog := cfg.fogActive && (mi.kindTag == 4 || mi.kindTag == 5 || mi.kindTag == 6 ||
+                                     mi.kindTag == 7 || mi.kindTag == 8)
+      if !okVpos && !okPt && !okFog then
+        throw s!"abi decl unauthorized added PS input {idx} kindTag={mi.kindTag}"
+  if midIr.outFieldCount != midIr.outputs.size then
+    throw "abi decl outFieldCount mismatch"
+  for i in List.range midIr.outputs.size do
+    match midIr.outputs[i]? with
+    | none => throw s!"abi decl missing output {i}"
+    | some mo =>
+      if mo.id != i || mo.outFieldIdx != i then
+        throw s!"abi decl output {i} id/outFieldIdx mismatch"
+  if !cfg.isVs then
+    let expCount := cfg.colorOutputCount + (if cfg.writesDepth then 1 else 0) +
+                    (if cfg.multisampleMaskActive then 1 else 0)
+    if midIr.outputs.size != expCount then
+      throw s!"abi decl PS output count {midIr.outputs.size} != {expCount}"
+    for i in List.range cfg.colorOutputCount do
+      match midIr.outputs[i]? with
+      | some mo =>
+        let expSc : ScalarType := if i < 4 && bitSetAt cfg.halfColorOutputMask i then .float16 else .float32
+        if mo.ty.lanes != 4 || mo.ty.scalar != expSc then
+          throw s!"abi decl PS color output {i} type mismatch"
+      | none => throw s!"abi decl missing PS color output {i}"
+    let mut nextOut := cfg.colorOutputCount
+    if cfg.writesDepth then
+      match midIr.outputs[nextOut]? with
+      | some mo =>
+        if mo.ty != ⟨.float32, 1⟩ then
+          throw s!"abi decl PS depth output {nextOut} must be f32x1"
+      | none => throw s!"abi decl missing PS depth output {nextOut}"
+      nextOut := nextOut + 1
+    if cfg.multisampleMaskActive then
+      match midIr.outputs[nextOut]? with
+      | some mo =>
+        if mo.ty != ⟨.uint32, 1⟩ then
+          throw s!"abi decl PS sampleMask output {nextOut} must be u32x1"
+      | none => throw s!"abi decl missing PS sampleMask output {nextOut}"
+  else
+    if midIr.outputs.isEmpty then throw "abi decl VS must have position output"
+    match midIr.outputs[0]? with
+    | some mo0 =>
+      if mo0.ty != ⟨.float32, 4⟩ then throw "abi decl VS output 0 must be f32x4"
+    | none => throw "abi decl missing VS output 0"
+    for i in List.range midIr.outputs.size do
+      match midIr.outputs[i]? with
+      | some mo =>
+        if mo.ty.scalar != .float32 || (mo.ty.lanes != 1 && mo.ty.lanes != 4) then
+          throw s!"abi decl VS output {i} must be f32x1 or f32x4"
+      | none => throw s!"abi decl missing VS output {i}"
 
-private def checkAbiTermMatch (cfg : AbiInputConfig) (preIr : IrModule)
+private def findSynthSampleBack (midIr : IrModule) (aw : AbiWitness) :
+    Nat → Nat → Option (Nat × SampleKind × Bool × Bool × Bool × Option Nat)
+  | 0, _ => none
+  | fuel + 1, id =>
+    if (aw.midToPreVal[id]?.join).isSome then none
+    else match midIr.insts[id]? with
+      | none => none
+      | some inst =>
+        if inst.dead then none
+        else match inst.payload with
+          | .sampleTex sid kind _ _ _ _ proj flip ap bd =>
+            some (sid, kind, proj, flip, ap, bd)
+          | .constructVec e0 e1 e2 e3 cnt =>
+            (List.range (min 4 cnt)).findSome? fun k =>
+              findSynthSampleBack midIr aw fuel ([e0, e1, e2, e3].getD k 0)
+          | .extractLane src _ => findSynthSampleBack midIr aw fuel src
+          | _ => none
+
+private def checkRewrittenSampleTex (cfg : AbiInputConfig) (preIr midIr : IrModule)
+    (aw : AbiWitness) (preId midRef : Nat) : Except String Unit := do
+  match preIr.insts[preId]?, midIr.insts[midRef]? with
+  | some pInst, some mInst =>
+    match pInst.payload with
+    | .sampleTex preSid preKind _ _ _ _ _ _ _ _ =>
+      if mInst.dead then throw s!"rewritten sample replacement {midRef} is dead"
+      match midIr.samplers[preSid]? with
+      | none => throw s!"rewritten sample pre sampler {preSid} out of bounds"
+      | some sd =>
+        let isForceWhite := bitSetAt cfg.forceWhiteSamplerMask sd.index
+        let isBound := bitSetAt cfg.boundTextureMask sd.index
+        if isForceWhite then
+          if mInst.payload != .constFloat4 0x3f800000 0x3f800000 0x3f800000 0x3f800000 then
+            throw s!"forceWhite sample {midRef} must be (1,1,1,1)"
+        else if !isBound then
+          if mInst.payload != .constFloat4 0 0 0 0x3f800000 then
+            throw s!"unbound sample {midRef} must be (0,0,0,1)"
+        else
+          match findSynthSampleBack midIr aw 6 midRef with
+          | none =>
+            throw s!"rewritten sample {midRef} (pre {preId}) has no underlying synthesized SampleTex"
+          | some (midSid, midKind, midProj, midFlip, midAp, midBd) =>
+            if midSid != preSid then
+              throw s!"rewritten sample {midRef} swapped sampler {midSid} != {preSid}"
+            if midAp || midBd.isSome then
+              throw s!"rewritten sample {midRef} retained pre-ABI fields"
+            let isFused := sd.fusedTileSlot.isSome
+            let isFetch4 := !isFused && bitSetAt cfg.fetch4SamplerMask sd.index && sd.texType == .twoD
+            let expFlip := if isFused then false else cfg.flipSample2D
+            let expProj := if isFused then false else (preKind == .project && sd.texType != .cube)
+            let expKind : SampleKind :=
+              if isFused then .plain
+              else if isFetch4 then .fetch4
+              else if !sd.isShadow && cfg.samplerLodBias &&
+                      (preKind == .plain || preKind == .project || preKind == .bias) then .bias
+              else preKind
+            if midFlip != expFlip then
+              throw s!"rewritten sample {midRef} flip2D mismatch ({midFlip} vs {expFlip})"
+            if midProj != expProj then
+              throw s!"rewritten sample {midRef} projected mismatch ({midProj} vs {expProj})"
+            if midKind != expKind then
+              throw s!"rewritten sample {midRef} kind mismatch"
+    | _ => pure ()
+  | _, _ => throw s!"rewritten sample ref out of bounds ({preId}, {midRef})"
+
+private def collectSynthConePreRoots (midIr : IrModule) (aw : AbiWitness)
+    (replacedMidToPre : Array (Option Nat)) : Nat → Nat → List Nat → List Nat
+  | 0, _, acc => acc
+  | fuel + 1, id, acc =>
+    match aw.midToPreVal[id]?.join with
+    | some preId => if acc.contains preId then acc else preId :: acc
+    | none =>
+      match replacedMidToPre[id]?.join with
+      | some preId => if acc.contains preId then acc else preId :: acc
+      | none =>
+        match midIr.insts[id]? with
+        | none => acc
+        | some inst =>
+          (abiNonPhiOperands inst.payload).foldl
+            (fun a u => collectSynthConePreRoots midIr aw replacedMidToPre fuel u a) acc
+
+private def expandAllowedPreRoots (cfg : AbiInputConfig) (preIr : IrModule) :
+    Nat → Nat → List Nat → List Nat
+  | 0, _, acc => acc
+  | fuel + 1, pId, acc =>
+    let acc1 := if acc.contains pId then acc else pId :: acc
+    match preIr.insts[pId]? with
+    | some pi =>
+      if isKilledAllowlistedValuePreInst cfg preIr pi then
+        (abiNonPhiOperands pi.payload).foldl
+          (fun a u => expandAllowedPreRoots cfg preIr fuel u a) acc1
+      else acc1
+    | none => acc1
+
+private def isAllowedAlphaTestDiscard (cfg : AbiInputConfig) (midIr : IrModule)
+    (isRet : Bool) (pay : IrPayload) : Bool :=
+  if !isRet || cfg.isVs || !cfg.alphaTestActive then false
+  else match pay with
+    | .discard (some cid) =>
+      match midIr.insts[cid]? with
+      | some ci => !ci.dead && match ci.payload with | .binaryOp .and _ _ => true | _ => false
+      | none => false
+    | _ => false
+
+private def abiCheckTermMatch (cfg : AbiInputConfig) (preIr : IrModule)
     (aw : AbiWitness) (pTerm mTerm : IrTerm) : Bool :=
   match pTerm, mTerm with
   | .ret, .ret => true
@@ -322,6 +478,50 @@ private def checkAbiTermMatch (cfg : AbiInputConfig) (preIr : IrModule)
   | .condBr c1 t1 e1, .condBr c2 t2 e2 =>
     t1 == t2 && e1 == e2 && abiValRefMatches cfg preIr aw c1 c2
   | _, _ => false
+
+private def collectUnmappedPair (preIr : IrModule) (aw : AbiWitness)
+    (preRef midRef : Nat) (acc : List (Nat × Nat)) : List (Nat × Nat) :=
+  if (aw.midToPreVal[midRef]?.join).isSome then acc
+  else match preIr.insts[preRef]? with
+    | some pInst =>
+      match pInst.payload with
+      | .sampleTex .. => if acc.contains (preRef, midRef) then acc else (preRef, midRef) :: acc
+      | _ => acc
+    | none => acc
+
+private def collectOptUnmappedPair (preIr : IrModule) (aw : AbiWitness)
+    (preRef midRef : Option Nat) (acc : List (Nat × Nat)) : List (Nat × Nat) :=
+  match preRef, midRef with
+  | some p, some m => collectUnmappedPair preIr aw p m acc
+  | _, _ => acc
+
+private def collectPayloadSamplePairs (preIr : IrModule) (aw : AbiWitness)
+    (pPay mPay : IrPayload) (acc : List (Nat × Nat)) : List (Nat × Nat) :=
+  let v := collectUnmappedPair preIr aw
+  let ov := collectOptUnmappedPair preIr aw
+  match pPay, mPay with
+  | .loadConstFloat _ r1, .loadConstFloat _ r2 => ov r1 r2 acc
+  | .loadScratch _ i1, .loadScratch _ i2 => v i1 i2 acc
+  | .storeScratch _ i1 val1 _, .storeScratch _ i2 val2 _ => v val1 val2 (v i1 i2 acc)
+  | .unaryOp _ s1, .unaryOp _ s2 => v s1 s2 acc
+  | .binaryOp _ l1 r1, .binaryOp _ l2 r2 => v r1 r2 (v l1 l2 acc)
+  | .ternaryOp _ a1 b1 c1, .ternaryOp _ a2 b2 c2 => v c1 c2 (v b1 b2 (v a1 a2 acc))
+  | .swizzle s1 .., .swizzle s2 .. => v s1 s2 acc
+  | .extractLane s1 _, .extractLane s2 _ => v s1 s2 acc
+  | .constructVec e0 e1 e2 e3 c1, .constructVec f0 f1 f2 f3 _ =>
+    let a0 := if c1 >= 1 then v e0 f0 acc else acc
+    let a1 := if c1 >= 2 then v e1 f1 a0 else a0
+    let a2 := if c1 >= 3 then v e2 f2 a1 else a1
+    if c1 >= 4 then v e3 f3 a2 else a2
+  | .writeMaskMerge b1 val1 _, .writeMaskMerge b2 val2 _ => v val1 val2 (v b1 b2 acc)
+  | .sampleTex _ _ c1 b1 dx1 dy1 _ _ _ bd1, .sampleTex _ _ c2 b2 dx2 dy2 _ _ _ bd2 =>
+    ov bd1 bd2 (ov dy1 dy2 (ov dx1 dx2 (ov b1 b2 (v c1 c2 acc))))
+  | .discard c1, .discard c2 => ov c1 c2 acc
+  | .storeOutput _ val1, .storeOutput _ val2 => v val1 val2 acc
+  | .loadVertexStream _ _ _ _ i1, .loadVertexStream _ _ _ _ i2 => v i1 i2 acc
+  | .phi inc1, .phi inc2 =>
+    (List.zip inc1 inc2).foldl (fun a ((_, pv), (_, mv)) => v pv mv a) acc
+  | _, _ => acc
 
 def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
     (preIr midIr : IrModule) (aw : AbiWitness) : Except String Unit :=
@@ -341,6 +541,8 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
   else if !checkPsReturnEpilogue cfg midIr then
     .error "abi PS return epilogue missing required sampleMask uniform"
   else do
+    -- Declaration consistency between preIr, midIr, and cfg (`F26`).
+    checkAbiDeclsConsistent cfg preIr midIr
     -- Block bijection and terminator preservation.
     for b in List.range midIr.blocks.size do
       if aw.midToPreBlock[b]?.join != some b then
@@ -348,11 +550,12 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
       match preIr.blocks[b]?, midIr.blocks[b]? with
       | some pbb, some mbb =>
         if pbb.id != b || mbb.id != b then throw s!"abi block id mismatch at {b}"
-        if !checkAbiTermMatch cfg preIr aw pbb.term mbb.term then
+        if !abiCheckTermMatch cfg preIr aw pbb.term mbb.term then
           throw s!"abi terminator mismatch at block {b}"
       | _, _ => throw s!"missing block {b} in abi check"
-    -- Intra-block SSA well-formedness & def-before-use on midIr.
-    checkMidIrIntraBlockSsa midIr
+    -- Full SSA well-formedness & dominance on preIr and midIr (`F26`/`F27`).
+    checkIrSsaWellFormed "pre" preIr
+    checkIrSsaWellFormed "mid" midIr
     let preInstToBlock := buildInstToBlock preIr
     let midInstToBlock := buildInstToBlock midIr
     -- Injectivity of midToPreVal and coverage of live pre-ABI instructions.
@@ -373,6 +576,15 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
             if !pInst.dead && !(preSeen[preId]?.getD false) then
               throw s!"live pre-ABI inst {preId} missing from midToPreVal"
     -- Verify mapped payload preservation, exact 5-site kill allowlist, and synthesized ban.
+    let mut rewrittenSamples : List (Nat × Nat) := []
+    for b in List.range midIr.blocks.size do
+      match preIr.blocks[b]?, midIr.blocks[b]? with
+      | some pbb, some mbb =>
+        match pbb.term, mbb.term with
+        | .condBr c1 _ _, .condBr c2 _ _ =>
+          rewrittenSamples := collectUnmappedPair preIr aw c1 c2 rewrittenSamples
+        | _, _ => pure ()
+      | _, _ => pure ()
     for mi in List.range midIr.insts.size do
       match aw.midToPreVal[mi]?.join, midIr.insts[mi]? with
       | none, some mInst =>
@@ -380,8 +592,13 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
           match midInstToBlock[mi]?.join with
           | some mb =>
             let isRet := (midIr.blocks[mb]?.map (·.term == .ret)).getD false
-            if isForbiddenSynthesizedPayload isRet mInst.payload then
-              throw s!"forbidden synthesized instruction at mid inst {mi} in block {mb}"
+            match mInst.payload with
+            | .discard _ =>
+              if !isAllowedAlphaTestDiscard cfg midIr isRet mInst.payload then
+                throw s!"unauthorized synthesized discard at mid inst {mi} in block {mb}"
+            | pay =>
+              if isForbiddenSynthesizedPayload isRet pay then
+                throw s!"forbidden synthesized instruction at mid inst {mi} in block {mb}"
           | none => pure ()
       | none, none => throw s!"missing mid inst {mi}"
       | some preId, some mInst =>
@@ -403,7 +620,63 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
                 throw s!"abi type mismatch at mid inst {mi} (pre {preId})"
               if !abiPayloadMatches cfg preIr aw pInst.payload mInst.payload then
                 throw s!"abi payload mismatch at mid inst {mi} (pre {preId})"
+              rewrittenSamples := collectPayloadSamplePairs preIr aw pInst.payload mInst.payload rewrittenSamples
       | some _, none => throw s!"missing mid inst {mi}"
+    -- Validate every rewritten SampleTex replacement (`F26`).
+    let mut replacedMidToPre : Array (Option Nat) := Array.replicate midIr.insts.size none
+    for (preId, midRef) in rewrittenSamples do
+      checkRewrittenSampleTex cfg preIr midIr aw preId midRef
+      if midRef < replacedMidToPre.size then
+        replacedMidToPre := replacedMidToPre.set! midRef (some preId)
+    -- Validate epilogue StoreOutput provenance in returning blocks (`F26`).
+    for b in List.range midIr.blocks.size do
+      match preIr.blocks[b]?, midIr.blocks[b]? with
+      | some pbb, some mbb =>
+        if pbb.term == .ret then
+          let killedOutVals : List (Nat × Nat) := pbb.insts.filterMap fun pId =>
+            match preIr.insts[pId]? with
+            | some pi =>
+              if pi.dead then none
+              else match pi.payload with
+                | .storeOutput oid pVal =>
+                  let surviving := (List.range midIr.insts.size).any fun mi =>
+                    aw.midToPreVal[mi]?.join == some pId &&
+                    (midIr.insts[mi]?.map (!·.dead)).getD false
+                  if surviving then none else some (oid, pVal)
+                | _ => none
+            | none => none
+          let allowedRoots := (killedOutVals.map (·.2)).foldl
+            (fun a pVal => expandAllowedPreRoots cfg preIr 8 pVal a) []
+          let synthOuts : List (Nat × Nat) := mbb.insts.filterMap fun mi =>
+            match midIr.insts[mi]? with
+            | some mInst =>
+              if mInst.dead || (aw.midToPreVal[mi]?.join).isSome then none
+              else match mInst.payload with
+                | .storeOutput oid mVal => some (oid, mVal)
+                | _ => none
+            | none => none
+          if !killedOutVals.isEmpty then
+            for (oid, mVal) in synthOuts do
+              let roots := collectSynthConePreRoots midIr aw replacedMidToPre 64 mVal []
+              for r in roots do
+                if !allowedRoots.contains r then
+                  throw s!"abi epilogue StoreOutput oid={oid} reads unrelated pre-ABI value {r}"
+            for (pOid, pVal) in killedOutVals do
+              let required := (cfg.isVs && pOid == 0) || (!cfg.isVs && pOid < cfg.colorOutputCount)
+              if required then
+                let pValRewritten :=
+                  match preIr.insts[pVal]? with
+                  | some pi => isKilledAllowlistedValuePreInst cfg preIr pi
+                  | none => false
+                let pAllowed := expandAllowedPreRoots cfg preIr 8 pVal []
+                let covered := synthOuts.any fun (mOid, mVal) =>
+                  if mOid != pOid then false
+                  else
+                    let rs := collectSynthConePreRoots midIr aw replacedMidToPre 64 mVal []
+                    rs.contains pVal || (pValRewritten && (pAllowed.isEmpty || rs.any (pAllowed.contains ·)))
+                if !covered then
+                  throw s!"abi epilogue missing required provenance for StoreOutput oid={pOid} preVal={pVal}"
+      | _, _ => pure ()
 
 def validateAbiTransform (mm : MathMode) (cfg : AbiInputConfig)
     (preIr midIr : IrModule) (aw : AbiWitness) : Bool :=

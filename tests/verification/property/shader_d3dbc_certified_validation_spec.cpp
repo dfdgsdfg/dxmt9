@@ -860,6 +860,28 @@ int main(int argc, char** argv) {
           "runtime D3DBC certify stats mismatch");
   }
 
+  // R26 regression: SM3.0 PS with >12 input declarations (`inputMeta.length == 13`, `symDepth == 29`).
+  {
+    std::vector<u32> w = {verTok(false, 3, 0)};
+    for (u32 i = 0u; i < 10u; ++i) {
+      pushDcl(w, 5u /*TEXCOORD*/, i, kD3DSPR_INPUT, i);
+    }
+    pushDcl(w, kUsageColor, 0u, kD3DSPR_INPUT, 10u);
+    pushDcl(w, kUsageColor, 1u, kD3DSPR_INPUT, 11u);
+    pushDcl(w, kUsagePos, 0u, kD3DSPR_MISCTYPE, 0u);
+    w.insert(w.end(), {
+        opTok(kD3DSIO_ADD, 3u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_INPUT, 0u),
+        srcTok(kD3DSPR_INPUT, 11u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_END, 0u),
+    });
+    ShaderCase manyInputs{"ps30_r26_13_inputs", false, false, std::move(w)};
+    const auto trace = lowerWithTraceForCase(manyInputs);
+    const auto verdict = validator.validateLowerTrace(trace.lowerTraceV1Text);
+    check(verdict.valid,
+          "R26 >12 input D3DBC shader rejected: " + verdict.reason);
+  }
+
   validator.close();
   std::printf("PASS: %zu/%zu shaders VALID across SM1/SM2/SM3 VS+PS, %zu/%zu mutations REJECT\n",
               validCount, corpus.size(), rejectCount, mutations.size());

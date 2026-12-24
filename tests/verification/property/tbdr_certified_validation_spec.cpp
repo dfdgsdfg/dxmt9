@@ -1279,6 +1279,76 @@ int main(int argc, char** argv) {
     verifyReject(client, r2Drop, 0, "mut_r2_msaa_clear_only_resolve_drop");
   }
 
+  // R32 regression: discardable depth surfaces are recorded on Present and non-discardable excluded.
+  {
+    struct R32StubOps final : public DirectMetalBackendOps {
+      bool openRenderPass(const std::array<core::Handle, 4>&, core::Handle,
+                          const PendingClearState*, ActivePassWriteTextures&, std::uint8_t,
+                          bool) override {
+        return true;
+      }
+      void closeRenderPass() override {}
+      bool emitImmediateClear(const D9CCommandChunkWireClear&, std::span<const D9CRect>,
+                              const std::array<core::Handle, 4>&, core::Handle,
+                              const D9CViewport&, const D9CRect&, bool) override {
+        return true;
+      }
+      std::uint64_t resolveOwningTextureId(core::Handle h) const override { return h.value; }
+      bool resolveSurfaceIsDiscardable(core::Handle h) const override { return h.value == 101u; }
+      std::uint64_t resolveSurfaceSubresourceMask(core::Handle) const noexcept override {
+        return 1u;
+      }
+      PendingClearEligibilityInput resolveAttachmentClearFacts(const std::array<core::Handle, 4>&,
+                                                               core::Handle, std::uint32_t,
+                                                               const D9CViewport&, const D9CRect&,
+                                                               bool) const override {
+        return {};
+      }
+      bool flushDirtyBindingsAndDraw(DirectEncodeState&, std::uint32_t,
+                                     const D9CCommandChunkWireDrawHeader&,
+                                     std::span<const DirectWireHandleRef>,
+                                     std::span<const DirectWireBufferSnapshot>,
+                                     const DirectUpData&) override {
+        return true;
+      }
+      bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
+                         std::span<const DirectWireHandleRef>,
+                         const DirectUpdateTextureDirtySnapshot*) override {
+        return true;
+      }
+      bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                          std::uint64_t) override {
+        return true;
+      }
+      bool emitReadback(std::span<const std::byte>,
+                        std::span<const DirectWireHandleRef>) override {
+        return true;
+      }
+      bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                           std::uint64_t, std::uint64_t) override {
+        return true;
+      }
+      bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override {
+        return true;
+      }
+      bool drainCommittedPrefixFence() override { return true; }
+    };
+
+    R32StubOps ops;
+    TbdrLoweringSession session{};
+    session.noteDiscardableSurface(core::Handle{101u}, ops);
+    session.noteDiscardableSurface(core::Handle{202u}, ops);
+    check(session.discardableOnPresentCandidates.size() == 2u,
+          "R32 expected depth+stencil candidates for discardable surface 101");
+    for (const auto& c : session.discardableOnPresentCandidates) {
+      check(c.texId == 101u && (c.aspect == 1u || c.aspect == 2u) && c.subMask == 1u,
+            "R32 unexpected discardable candidate");
+    }
+    session.reset();
+    check(session.discardableOnPresentCandidates.empty(),
+          "R32 session.reset() must clear discardableOnPresentCandidates");
+  }
+
   client.close();
   std::puts("tbdr_certified_validation_spec OK (positive + 48 mutation rejects)");
   return 0;

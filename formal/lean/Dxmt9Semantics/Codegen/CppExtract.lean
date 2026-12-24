@@ -160,6 +160,14 @@ private def fixedUnsignedInfo? (ty : Expr) : Option (String × Nat) :=
   else if t.isConstOf ``UInt64 then some ("std::uint64_t", 64)
   else none
 
+private def isBitVecType (ty : Expr) : Bool :=
+  ty.consumeMData.isAppOf ``BitVec
+
+private def isUnsupportedScalarProj (structName : Name) : Bool :=
+  structName == ``UInt8 || structName == ``UInt16 || structName == ``UInt32 ||
+  structName == ``UInt64 || structName == ``Int8 || structName == ``Int16 ||
+  structName == ``Int32 || structName == ``Int64 || structName == ``BitVec
+
 private def isSignedLeanType (ty : Expr) : Bool :=
   ty.consumeMData.isConstOf ``Int ||
   ty.consumeMData.isConstOf ``Int8 ||
@@ -309,6 +317,9 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
   | .proj structName idx s =>
     let env ← getEnv
     let fields := getStructureFields env structName
+    if isUnsupportedScalarProj structName then
+      let fieldName := if idx < fields.size then toString fields[idx]! else toString idx
+      throwError "dxmt9_cpp_fn%: unsupported scalar/BitVec projection `{structName}.{fieldName}`"
     if idx < fields.size then
       let sCpp ← compileExpr ctx (fuel - 1) false s
       return s!"({sCpp}).{fields[idx]!}"
@@ -423,11 +434,15 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
 
     -- Equality & ordering
     if fn == ``BEq.beq && args.size == 4 then
+      if isBitVecType args[0]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec equality in `{e}`"
       let s := isSignedLeanType args[0]!
       let a ← compileExpr ctx (fuel - 1) s args[2]!
       let b ← compileExpr ctx (fuel - 1) s args[3]!
       return s!"(({a}) == ({b}))"
     if fn == ``bne && args.size == 4 then
+      if isBitVecType args[0]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec inequality in `{e}`"
       let s := isSignedLeanType args[0]!
       let a ← compileExpr ctx (fuel - 1) s args[2]!
       let b ← compileExpr ctx (fuel - 1) s args[3]!
@@ -447,6 +462,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
 
     -- Arithmetic & bitwise operators
     if fn == ``HAdd.hAdd && args.size == 6 then
+      if isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec add in `{e}`"
       if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
         let a ← compileExpr ctx (fuel - 1) false args[4]!
         let b ← compileExpr ctx (fuel - 1) false args[5]!
@@ -469,6 +486,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) true args[1]!
       return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) + static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HSub.hSub && args.size == 6 then
+      if isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec sub in `{e}`"
       if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
         let a ← compileExpr ctx (fuel - 1) false args[4]!
         let b ← compileExpr ctx (fuel - 1) false args[5]!
@@ -489,6 +508,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) true args[1]!
       return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) - static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HMul.hMul && args.size == 6 then
+      if isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec mul in `{e}`"
       if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
         let a ← compileExpr ctx (fuel - 1) false args[4]!
         let b ← compileExpr ctx (fuel - 1) false args[5]!
@@ -503,29 +524,39 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       let b ← compileExpr ctx (fuel - 1) false args[1]!
       return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
-    if fn == ``HDiv.hDiv && args.size == 6 then
-      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
-        let a ← compileExpr ctx (fuel - 1) false args[4]!
-        let b ← compileExpr ctx (fuel - 1) false args[5]!
-        return s!"(static_cast<{cTy}>({b}) == static_cast<{cTy}>(0) ? static_cast<{cTy}>(0) : static_cast<{cTy}>(static_cast<{cTy}>({a}) / static_cast<{cTy}>({b})))"
-      let s := isSignedLeanType args[2]!
-      let a ← compileExpr ctx (fuel - 1) s args[4]!
-      let b ← compileExpr ctx (fuel - 1) s args[5]!
+    if (fn == ``HDiv.hDiv && args.size == 6) || (fn == ``Int.ediv && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec div in `{e}`"
+      if args.size == 6 then
+        if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+          let a ← compileExpr ctx (fuel - 1) false args[4]!
+          let b ← compileExpr ctx (fuel - 1) false args[5]!
+          return s!"(static_cast<{cTy}>({b}) == static_cast<{cTy}>(0) ? static_cast<{cTy}>(0) : static_cast<{cTy}>(static_cast<{cTy}>({a}) / static_cast<{cTy}>({b})))"
+      let s := fn == ``Int.ediv || isSignedLeanType args[2]!
+      let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
+      let a ← compileExpr ctx (fuel - 1) s ae
+      let b ← compileExpr ctx (fuel - 1) s be
       if s then
-        return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ return db == 0ll ? 0ll : (da == (-9223372036854775807ll - 1ll) && db == -1ll ? da : (da / db)); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
+        return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ if (db == 0ll) return 0ll; if (da == (-9223372036854775807ll - 1ll) && db == -1ll) return da; const std::int64_t q = da / db; const std::int64_t r = da % db; return r < 0ll ? (db > 0ll ? (q - 1ll) : (q + 1ll)) : q; })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
       return s!"((static_cast<std::uint64_t>({b})) == 0ull ? 0ull : (static_cast<std::uint64_t>({a}) / static_cast<std::uint64_t>({b})))"
-    if fn == ``HMod.hMod && args.size == 6 then
-      if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
-        let a ← compileExpr ctx (fuel - 1) false args[4]!
-        let b ← compileExpr ctx (fuel - 1) false args[5]!
-        return s!"(static_cast<{cTy}>({b}) == static_cast<{cTy}>(0) ? static_cast<{cTy}>({a}) : static_cast<{cTy}>(static_cast<{cTy}>({a}) % static_cast<{cTy}>({b})))"
-      let s := isSignedLeanType args[2]!
-      let a ← compileExpr ctx (fuel - 1) s args[4]!
-      let b ← compileExpr ctx (fuel - 1) s args[5]!
+    if (fn == ``HMod.hMod && args.size == 6) || (fn == ``Int.emod && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec mod in `{e}`"
+      if args.size == 6 then
+        if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
+          let a ← compileExpr ctx (fuel - 1) false args[4]!
+          let b ← compileExpr ctx (fuel - 1) false args[5]!
+          return s!"(static_cast<{cTy}>({b}) == static_cast<{cTy}>(0) ? static_cast<{cTy}>({a}) : static_cast<{cTy}>(static_cast<{cTy}>({a}) % static_cast<{cTy}>({b})))"
+      let s := fn == ``Int.emod || isSignedLeanType args[2]!
+      let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
+      let a ← compileExpr ctx (fuel - 1) s ae
+      let b ← compileExpr ctx (fuel - 1) s be
       if s then
-        return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ return db == 0ll ? da : (da == (-9223372036854775807ll - 1ll) && db == -1ll ? 0ll : (da % db)); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
+        return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ if (db == 0ll) return da; if (da == (-9223372036854775807ll - 1ll) && db == -1ll) return 0ll; const std::int64_t r = da % db; if (r >= 0ll) return r; const std::uint64_t abs_db = db > 0ll ? static_cast<std::uint64_t>(db) : (0ull - static_cast<std::uint64_t>(db)); return static_cast<std::int64_t>(static_cast<std::uint64_t>(r) + abs_db); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
       return s!"((static_cast<std::uint64_t>({b})) == 0ull ? static_cast<std::uint64_t>({a}) : (static_cast<std::uint64_t>({a}) % static_cast<std::uint64_t>({b})))"
     if (fn == ``HAnd.hAnd && args.size == 6) || (fn == ``Nat.land && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec and in `{e}`"
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
@@ -534,6 +565,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) & static_cast<{cTy}>({b}))"
       return s!"(({a}) & ({b}))"
     if (fn == ``HOr.hOr && args.size == 6) || (fn == ``Nat.lor && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec or in `{e}`"
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
@@ -542,6 +575,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) | static_cast<{cTy}>({b}))"
       return s!"(({a}) | ({b}))"
     if (fn == ``HXor.hXor && args.size == 6) || (fn == ``Nat.xor && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec xor in `{e}`"
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
@@ -550,7 +585,13 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) ^ static_cast<{cTy}>({b}))"
       return s!"(({a}) ^ ({b}))"
     if (fn == ``HShiftLeft.hShiftLeft && args.size == 6) || (fn == ``Nat.shiftLeft && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec shl in `{e}`"
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
+      if args.size == 6 && isSignedLeanType args[2]! then
+        let a ← compileExpr ctx (fuel - 1) true ae
+        let b ← compileExpr ctx (fuel - 1) false be
+        return s!"(([&](std::int64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::int64_t \{ return sh_b >= 64ull ? 0ll : static_cast<std::int64_t>(static_cast<std::uint64_t>(sh_a) << sh_b); })(static_cast<std::int64_t>({a}), static_cast<std::uint64_t>({b})))"
       let a ← compileExpr ctx (fuel - 1) false ae
       if args.size == 6 then
         if let some (cTy, bits) := fixedUnsignedInfo? args[2]! then
@@ -563,8 +604,15 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           throwError "Nat.shiftLeft literal shift {k} >= 64 exceeds uint64_t extraction width"
       let b ← compileExpr ctx (fuel - 1) false be
       return s!"(([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t \{ return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>({a}), static_cast<std::uint64_t>({b})))"
-    if (fn == ``HShiftRight.hShiftRight && args.size == 6) || (fn == ``Nat.shiftRight && args.size == 2) then
+    if (fn == ``HShiftRight.hShiftRight && args.size == 6) || (fn == ``Nat.shiftRight && args.size == 2) ||
+       (fn == ``Int.shiftRight && args.size == 2) then
+      if args.size == 6 && isBitVecType args[2]! then
+        throwError "dxmt9_cpp_fn%: unsupported BitVec shr in `{e}`"
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
+      if (args.size == 6 && isSignedLeanType args[2]!) || fn == ``Int.shiftRight then
+        let a ← compileExpr ctx (fuel - 1) true ae
+        let b ← compileExpr ctx (fuel - 1) false be
+        return s!"(([&](std::int64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::int64_t \{ return sh_b >= 64ull ? (sh_a < 0ll ? -1ll : 0ll) : (sh_a >> sh_b); })(static_cast<std::int64_t>({a}), static_cast<std::uint64_t>({b})))"
       let a ← compileExpr ctx (fuel - 1) false ae
       if args.size == 6 then
         if let some (cTy, bits) := fixedUnsignedInfo? args[2]! then
@@ -637,8 +685,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       return ← compileExpr ctx (fuel - 1) false args[0]!
     if fn == ``UInt64.toNat && args.size == 1 then
       return ← compileExpr { ctx with opts := { ctx.opts with wideUint64 := true } } (fuel - 1) false args[0]!
-    if fn == ``BitVec.ofNat && args.size >= 2 then
-      return ← compileExpr ctx (fuel - 1) false args[1]!
+    if fn == ``BitVec.ofNat then
+      throwError "dxmt9_cpp_fn%: unsupported BitVec.ofNat in `{e}`"
     if fn == ``Nat.testBit && args.size == 2 then
       let a ← compileExpr ctx (fuel - 1) false args[0]!
       if let some k := extractRawNatLit? args[1]! then
@@ -903,6 +951,7 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
        fn != ``Nat.beq && fn != ``Nat.ble && fn != ``Nat.blt &&
        fn != ``HAdd.hAdd && fn != ``HSub.hSub && fn != ``HMul.hMul &&
        fn != ``HDiv.hDiv && fn != ``HMod.hMod &&
+       fn != ``Int.ediv && fn != ``Int.emod && fn != ``Int.shiftRight &&
        fn != ``HAnd.hAnd && fn != ``HOr.hOr && fn != ``HXor.hXor &&
        fn != ``HShiftLeft.hShiftLeft && fn != ``HShiftRight.hShiftRight &&
        fn != ``Min.min && fn != ``Max.max &&
@@ -1062,6 +1111,9 @@ private def f20U32MulWrap (a b : UInt32) : Bool := (a * b) == 0
 private def f20NatShr32 (a : Nat) : Nat := (a + 1) >>> 1
 private def f20NatTestBit32 (a : Nat) : Bool := (a + 1).testBit 32
 private def f20NatShl32 (a : Nat) : Bool := (a <<< 32) == 0
+private def f20IntEdiv (a b : Int) : Int := a / b
+private def f20IntEmod (a b : Int) : Int := a % b
+private def f20IntShr (a : Int) (n : Nat) : Int := a >>> n
 
 private theorem f20_cpp_extract_boundary_regression :
     (dxmt9_cpp_fn% f20U32SubWrap as "f20U32SubWrap"
@@ -1081,7 +1133,16 @@ private theorem f20_cpp_extract_boundary_regression :
       "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatTestBit32\n[[nodiscard]] inline constexpr bool f20NatTestBit32(std::uint64_t a) noexcept {\n  return (((static_cast<std::uint64_t>((static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(1ull))) >> 32u) & 1ull) != 0ull);\n}" ∧
     (dxmt9_cpp_fn% f20NatShl32 as "f20NatShl32"
       (a : "std::uint64_t") -> "bool") =
-      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatShl32\n[[nodiscard]] inline constexpr bool f20NatShl32(std::uint64_t a) noexcept {\n  return (((static_cast<std::uint64_t>(a) << 32u)) == (0ull));\n}" :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatShl32\n[[nodiscard]] inline constexpr bool f20NatShl32(std::uint64_t a) noexcept {\n  return (((static_cast<std::uint64_t>(a) << 32u)) == (0ull));\n}" ∧
+    (dxmt9_cpp_fn% f20IntEdiv as "f20IntEdiv"
+      (a : "std::int64_t", b : "std::int64_t") -> "std::int64_t") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20IntEdiv\n[[nodiscard]] inline constexpr std::int64_t f20IntEdiv(std::int64_t a, std::int64_t b) noexcept {\n  return static_cast<std::int64_t>((([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t { if (db == 0ll) return 0ll; if (da == (-9223372036854775807ll - 1ll) && db == -1ll) return da; const std::int64_t q = da / db; const std::int64_t r = da % db; return r < 0ll ? (db > 0ll ? (q - 1ll) : (q + 1ll)) : q; })(static_cast<std::int64_t>(a), static_cast<std::int64_t>(b))));\n}" ∧
+    (dxmt9_cpp_fn% f20IntEmod as "f20IntEmod"
+      (a : "std::int64_t", b : "std::int64_t") -> "std::int64_t") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20IntEmod\n[[nodiscard]] inline constexpr std::int64_t f20IntEmod(std::int64_t a, std::int64_t b) noexcept {\n  return static_cast<std::int64_t>((([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t { if (db == 0ll) return da; if (da == (-9223372036854775807ll - 1ll) && db == -1ll) return 0ll; const std::int64_t r = da % db; if (r >= 0ll) return r; const std::uint64_t abs_db = db > 0ll ? static_cast<std::uint64_t>(db) : (0ull - static_cast<std::uint64_t>(db)); return static_cast<std::int64_t>(static_cast<std::uint64_t>(r) + abs_db); })(static_cast<std::int64_t>(a), static_cast<std::int64_t>(b))));\n}" ∧
+    (dxmt9_cpp_fn% f20IntShr as "f20IntShr"
+      (a : "std::int64_t", n : "std::uint64_t") -> "std::int64_t") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20IntShr\n[[nodiscard]] inline constexpr std::int64_t f20IntShr(std::int64_t a, std::uint64_t n) noexcept {\n  return static_cast<std::int64_t>((([&](std::int64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::int64_t { return sh_b >= 64ull ? (sh_a < 0ll ? -1ll : 0ll) : (sh_a >> sh_b); })(static_cast<std::int64_t>(a), static_cast<std::uint64_t>(n))));\n}" :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Dxmt9Semantics.Codegen.CppExtract

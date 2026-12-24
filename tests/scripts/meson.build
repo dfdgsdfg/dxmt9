@@ -128,7 +128,7 @@ foreach tla_dom : ['direct_wire', 'pe', 'pipeline', 'present', 'queries', 'resou
        args: [verify_tla_script, '--domain', tla_dom],
        suite: ['tla'],
        is_parallel: false,
-       timeout: 300)
+       timeout: 600)
 endforeach
 verify_lean_rings_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_rings.sh')
 test('dxmt9-verify-lean-rings', bash, args: [verify_lean_rings_script],

@@ -2,6 +2,7 @@
 // native-buildable: candidate pointer slots are represented as opaque values,
 // while the PE wrapper owns the corresponding COM refs at its boundaries.
 
+#include "pe/d3d9_pe_default_state.hpp"
 #include "pe/d3d9_pe_light_bank.hpp"
 #include "pe/d3d9_pe_state_shadow.hpp"
 #include "pe/d3d9_pe_recorder_state.hpp"
@@ -1253,6 +1254,63 @@ void testStateBlockCaptureRefreshApplyParityF11() {
   constexpr std::uint32_t kSampAddressU = 1u;
   constexpr std::uint32_t kSampSrgb = 11u;
 
+  // Verify production StateBlock value-plan table and frozen-set / apply predicates.
+  const auto capPlan = planPeStateBlockValue(PeStateBlockValueEvent::CaptureAccepted);
+  const auto applyPlan = planPeStateBlockValue(PeStateBlockValueEvent::ApplyAccepted);
+  const auto capFailPlan = planPeStateBlockValue(PeStateBlockValueEvent::CapturePreEffectFailed);
+  const auto applyFailPlan = planPeStateBlockValue(PeStateBlockValueEvent::ApplyBackendFailed);
+  check(capPlan.valid() && capPlan.action() == PeStateBlockValueAction::PublishCapture &&
+            capPlan.preserveTrackedSet() && capPlan.refreshSnapshot() && !capPlan.publishLive() &&
+            !capPlan.poison(),
+        "F11 CaptureAccepted value plan mismatch");
+  check(applyPlan.valid() && applyPlan.action() == PeStateBlockValueAction::PublishApply &&
+            applyPlan.preserveTrackedSet() && !applyPlan.refreshSnapshot() &&
+            applyPlan.publishLive() && !applyPlan.poison(),
+        "F11 ApplyAccepted value plan mismatch");
+  check(capFailPlan.valid() && !capFailPlan.refreshSnapshot() && !capFailPlan.poison() &&
+            applyFailPlan.valid() && applyFailPlan.poison(),
+        "F11 fail value plan mismatch");
+
+  // Exercise real production PeStateBlockTransactionState Begin/Record/End lifecycle.
+  auto noopRelease = [](auto) noexcept {};
+  SamplerIndex txSamp0{};
+  SamplerStateType txAddrU{};
+  check(samplerIndexKey(0u, txSamp0) && samplerStateTypeKey(kSampAddressU, txAddrU),
+        "F11 tx sampler key normalization");
+  PeStateBlockTransactionState tx{};
+  check(tx.beginAccepted(noopRelease) && tx.isRecording(), "F11 transaction beginAccepted failed");
+  check(tx.withRecordingWriter([&](StateBlockRecorded::Writer& writer) noexcept {
+          writer.renderStates().set(renderStateSlotKey(kRsColorWriteEnable), 0x0au);
+          writer.textureStageStates().set(textureStageIndexKey(0u),
+                                          textureStageStateTypeKey(kTssColorOp), 4u);
+          writer.samplerStates().set(txSamp0, txAddrU, 3u);
+        }),
+        "F11 transaction withRecordingWriter failed");
+  tx.enterEndPublication();
+  check(tx.isInsideEnd(), "F11 transaction enterEndPublication failed");
+  std::uint32_t txVal = 0u;
+  check(tx.recordedSnapshot().renderStates().get(renderStateSlotKey(kRsColorWriteEnable), txVal) &&
+            txVal == 0x0au,
+        "F11 recordedSnapshot lost RS write");
+  tx.finishEndPublication(true, noopRelease);
+  check(tx.phase() == PeStateBlockPhase::Idle, "F11 transaction finishEndPublication to Idle");
+
+  // Check generated scope lookup + D3D9 default-value fallback on unset slots (matching
+  // CaptureStateBlockShadowForChild initial-snapshot semantics).
+  constexpr bool kAutoDs = true;
+  check(dxmt9::d3d9::generated::lookupRenderStateScope(kRsColorWriteEnable) !=
+                dxmt9::d3d9::generated::StateBlockScope::None &&
+            dxmt9::d3d9::generated::lookupTssScope(kTssColorOp) !=
+                dxmt9::d3d9::generated::StateBlockScope::None &&
+            dxmt9::d3d9::generated::lookupSamplerStateScope(kSampAddressU) !=
+                dxmt9::d3d9::generated::StateBlockScope::None,
+        "F11 generated scope lookup must classify tracked RS/TSS/Sampler keys");
+  const std::uint32_t defCwe = dxmt9::d3d9::defaultRenderStateValue(kRsColorWriteEnable, kAutoDs);
+  const std::uint32_t defTssCol = dxmt9::d3d9::defaultTextureStageStateValue(0u, kTssColorOp);
+  const std::uint32_t defSampAddr = dxmt9::d3d9::defaultSamplerStateValue(0u, kSampAddressU);
+  check(defCwe == 0x0fu && defTssCol == 4u && defSampAddr == 1u,
+        "F11 Lean-reflected default RS/TSS/Sampler values mismatch");
+
   for (const auto disp : {StateBlockCaptureDisposition::All,
                           StateBlockCaptureDisposition::PixelState,
                           StateBlockCaptureDisposition::VertexState}) {
@@ -1273,6 +1331,76 @@ void testStateBlockCaptureRefreshApplyParityF11() {
               samplerStateTypeKey(kSampSrgb, sampSrgbType),
           "F11 sampler key normalization");
 
+    // Capture initial snapshot with unset RS/TSS/Sampler slots so D3D9 defaults are seeded.
+    auto captureInitialRs = [&](std::uint32_t key) {
+      if (dxmt9::d3d9::generated::lookupRenderStateScope(key) ==
+          dxmt9::d3d9::generated::StateBlockScope::None) {
+        return;
+      }
+      if (!stateBlockRenderStateSelected(disp, key)) return;
+      std::uint32_t v = 0u;
+      if (!live.snapshot().renderStateShadowTyped().get(renderStateSlotKey(key), v)) {
+        v = dxmt9::d3d9::defaultRenderStateValue(key, kAutoDs);
+      }
+      captured.writer().renderStates().set(renderStateSlotKey(key), v);
+    };
+    auto captureInitialTss = [&](std::uint32_t key) {
+      if (dxmt9::d3d9::generated::lookupTssScope(key) ==
+          dxmt9::d3d9::generated::StateBlockScope::None) {
+        return;
+      }
+      if (!stateBlockTextureStageStateSelected(disp, key)) return;
+      const auto typeKey = textureStageStateTypeKey(key);
+      std::uint32_t v = 0u;
+      if (!live.snapshot().tssShadowTyped().get(tssStage0, typeKey, v)) {
+        v = dxmt9::d3d9::defaultTextureStageStateValue(0u, key);
+      }
+      captured.writer().textureStageStates().set(tssStage0, typeKey, v);
+    };
+    auto captureInitialSamp = [&](std::uint32_t key) {
+      if (dxmt9::d3d9::generated::lookupSamplerStateScope(key) ==
+          dxmt9::d3d9::generated::StateBlockScope::None) {
+        return;
+      }
+      if (!stateBlockSamplerStateSelected(disp, key)) return;
+      SamplerStateType typeKey{};
+      check(samplerStateTypeKey(key, typeKey), "F11 capture sampler key invalid");
+      std::uint32_t v = 0u;
+      if (!live.snapshot().samplerStateShadowTyped().get(samp0, typeKey, v)) {
+        v = dxmt9::d3d9::defaultSamplerStateValue(0u, key);
+      }
+      captured.writer().samplerStates().set(samp0, typeKey, v);
+    };
+    captureInitialRs(kRsColorWriteEnable);
+    captureInitialRs(kRsLighting);
+    captureInitialTss(kTssColorOp);
+    captureInitialTss(kTssTexCoordIndex);
+    captureInitialSamp(kSampAddressU);
+    captureInitialSamp(kSampSrgb);
+
+    // Verify seeded defaults match Lean SB_CAPTURE_APPLY / SB_DEF_* before refresh.
+    const PeStateBlockQualifiedValue priorCwe{PeStateBlockValueCategory::RenderState,
+                                              static_cast<std::uint16_t>(kRsColorWriteEnable),
+                                              defCwe, 1u};
+    const PeStateBlockQualifiedValue candCwe{PeStateBlockValueCategory::RenderState,
+                                             static_cast<std::uint16_t>(kRsColorWriteEnable),
+                                             0x0au, 2u};
+    const PeStateBlockQualifiedValue untrackedLight{PeStateBlockValueCategory::RenderState,
+                                                    static_cast<std::uint16_t>(kRsLighting), 1u,
+                                                    2u};
+    check(peStateBlockCaptureValueMatchesFrozenSet(
+              priorCwe, candCwe, stateBlockRenderStateSelected(disp, kRsColorWriteEnable)) ==
+              stateBlockRenderStateSelected(disp, kRsColorWriteEnable),
+          "F11 frozen-set predicate mismatch for tracked CWE");
+    check(!peStateBlockCaptureValueMatchesFrozenSet(
+              priorCwe, untrackedLight, stateBlockRenderStateSelected(disp, kRsLighting)),
+          "F11 frozen-set must reject mismatched/untracked RS");
+    check(peStateBlockApplyPublishesLatest(
+              candCwe, candCwe, stateBlockRenderStateSelected(disp, kRsColorWriteEnable)) ==
+              stateBlockRenderStateSelected(disp, kRsColorWriteEnable),
+          "F11 apply-latest predicate mismatch for CWE");
+
+    // Mutate live state + write constants after creation, then refresh (Capture) and apply.
     live.transition().setRenderState(rsCweKey, 0x0au);
     live.transition().setRenderState(rsLightKey, 1u);
     live.transition().setTextureStageState(tssStage0, tssColType, 4u);
@@ -1280,39 +1408,42 @@ void testStateBlockCaptureRefreshApplyParityF11() {
     live.transition().setSamplerState(samp0, sampAddrType, 3u);
     live.transition().setSamplerState(samp0, sampSrgbType, 1u);
 
-    auto captureRs = [&](std::uint32_t key) {
-      if (stateBlockRenderStateSelected(disp, key)) {
+    auto refreshRs = [&](std::uint32_t key) {
+      if (stateBlockRenderStateSelected(disp, key) && captured.snapshot().renderStates().get(
+              renderStateSlotKey(key), txVal)) {
         std::uint32_t v = 0u;
         check(live.snapshot().renderStateShadowTyped().get(renderStateSlotKey(key), v),
-              "F11 capture RS missing");
+              "F11 refresh RS missing");
         captured.writer().renderStates().set(renderStateSlotKey(key), v);
       }
     };
-    auto captureTss = [&](std::uint32_t key) {
-      if (stateBlockTextureStageStateSelected(disp, key)) {
-        const auto typeKey = textureStageStateTypeKey(key);
+    auto refreshTss = [&](std::uint32_t key) {
+      const auto typeKey = textureStageStateTypeKey(key);
+      if (stateBlockTextureStageStateSelected(disp, key) &&
+          captured.snapshot().textureStageStates().get(tssStage0, typeKey, txVal)) {
         std::uint32_t v = 0u;
         check(live.snapshot().tssShadowTyped().get(tssStage0, typeKey, v),
-              "F11 capture TSS missing");
+              "F11 refresh TSS missing");
         captured.writer().textureStageStates().set(tssStage0, typeKey, v);
       }
     };
-    auto captureSamp = [&](std::uint32_t key) {
-      if (stateBlockSamplerStateSelected(disp, key)) {
-        SamplerStateType typeKey{};
-        check(samplerStateTypeKey(key, typeKey), "F11 capture sampler key invalid");
+    auto refreshSamp = [&](std::uint32_t key) {
+      SamplerStateType typeKey{};
+      check(samplerStateTypeKey(key, typeKey), "F11 refresh sampler key invalid");
+      if (stateBlockSamplerStateSelected(disp, key) &&
+          captured.snapshot().samplerStates().get(samp0, typeKey, txVal)) {
         std::uint32_t v = 0u;
         check(live.snapshot().samplerStateShadowTyped().get(samp0, typeKey, v),
-              "F11 capture Samp missing");
+              "F11 refresh Samp missing");
         captured.writer().samplerStates().set(samp0, typeKey, v);
       }
     };
-    captureRs(kRsColorWriteEnable);
-    captureRs(kRsLighting);
-    captureTss(kTssColorOp);
-    captureTss(kTssTexCoordIndex);
-    captureSamp(kSampAddressU);
-    captureSamp(kSampSrgb);
+    refreshRs(kRsColorWriteEnable);
+    refreshRs(kRsLighting);
+    refreshTss(kTssColorOp);
+    refreshTss(kTssTexCoordIndex);
+    refreshSamp(kSampAddressU);
+    refreshSamp(kSampSrgb);
 
     if (disp != StateBlockCaptureDisposition::PixelState) {
       sbVsF.captureFullFile(liveConsts.vsConstF, 256u, sizeof(float) * 4u);

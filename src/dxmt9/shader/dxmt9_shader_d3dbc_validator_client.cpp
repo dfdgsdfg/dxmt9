@@ -4,11 +4,16 @@
 #include "config/config.hpp"
 
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -42,6 +47,15 @@ std::atomic<std::uint64_t>& rejectedCounter() {
 std::atomic<std::uint64_t>& errorCounter() {
   static std::atomic<std::uint64_t> c{0};
   return c;
+}
+
+int validatorReadTimeoutMs() noexcept {
+  const auto val = util::getenvOptionalString("DXMT9_CERTIFY_TIMEOUT_MS");
+  if (!val || val->empty()) return 10000;
+  char* end = nullptr;
+  const long parsed = std::strtol(val->c_str(), &end, 10);
+  if (end == val->c_str() || *end != '\0') return 10000;
+  return static_cast<int>(std::clamp<long>(parsed, 50L, 600000L));
 }
 
 void setCloExec(int fd) noexcept {
@@ -116,14 +130,16 @@ bool D3dbcValidatorClient::start(const std::string& validatorPath, std::string* 
   ::close(fromChild[1]);
   pid_ = static_cast<int>(pid);
   writeFp_ = ::fdopen(toChild[1], "w");
-  readFp_ = ::fdopen(fromChild[0], "r");
-  if (!writeFp_ || !readFp_) {
-    if (!writeFp_) ::close(toChild[1]);
-    if (!readFp_) ::close(fromChild[0]);
+  if (!writeFp_) {
+    ::close(toChild[1]);
+    ::close(fromChild[0]);
     if (outError) *outError = "fdopen failed for validator pipes";
     close();
     return false;
   }
+  readFd_ = fromChild[0];
+  readBuf_.clear();
+  lastReadTimedOut_ = false;
   path_ = validatorPath;
 
   std::string pong;
@@ -152,18 +168,51 @@ bool D3dbcValidatorClient::sendLineAndRead(std::string_view line, std::string& o
 
 bool D3dbcValidatorClient::readLine(std::string& outReply) {
   outReply.clear();
-  if (!readFp_) {
-    return false;
-  }
-  char buf[4096];
+  lastReadTimedOut_ = false;
+  if (readFd_ < 0) return false;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(validatorReadTimeoutMs());
   bool sawAny = false;
-  while (std::fgets(buf, sizeof(buf), readFp_) != nullptr) {
-    sawAny = true;
-    outReply.append(buf);
-    if (!outReply.empty() && outReply.back() == '\n') {
-      outReply.pop_back();
+  char buf[4096];
+  for (;;) {
+    const std::size_t nlPos = readBuf_.find('\n');
+    if (nlPos != std::string::npos) {
+      outReply.assign(readBuf_, 0u, nlPos);
+      readBuf_.erase(0u, nlPos + 1u);
+      sawAny = true;
       break;
     }
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) {
+      lastReadTimedOut_ = true;
+      return false;
+    }
+    const int remMs = static_cast<int>(std::max<std::int64_t>(
+        1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count()));
+    struct pollfd pfd{};
+    pfd.fd = readFd_;
+    pfd.events = POLLIN;
+    const int pr = ::poll(&pfd, 1, remMs);
+    if (pr < 0) {
+      if (errno == EINTR) continue;
+      return false;
+    }
+    if (pr == 0) {
+      lastReadTimedOut_ = true;
+      return false;
+    }
+    const ssize_t n = ::read(readFd_, buf, sizeof(buf));
+    if (n > 0) {
+      sawAny = true;
+      readBuf_.append(buf, static_cast<std::size_t>(n));
+      continue;
+    }
+    if (n < 0 && errno == EINTR) continue;
+    if (!readBuf_.empty()) {
+      outReply.swap(readBuf_);
+      sawAny = true;
+    }
+    break;
   }
   if (!outReply.empty() && outReply.back() == '\r') {
     outReply.pop_back();
@@ -199,8 +248,9 @@ D3dbcValidatorVerdict D3dbcValidatorClient::sendBlock(std::string_view beginCmd,
   }
   std::string reply;
   if (!readLine(reply) || reply.empty()) {
+    const bool timedOut = lastReadTimedOut_;
     close();
-    return {false, "validator closed unexpectedly"};
+    return {false, timedOut ? "validator read timed out" : "validator closed unexpectedly"};
   }
   if (reply == "VALID") {
     return {true, {}};
@@ -217,21 +267,43 @@ D3dbcValidatorVerdict D3dbcValidatorClient::validateLowerTrace(std::string_view 
 }
 
 void D3dbcValidatorClient::close() noexcept {
+  const bool forceKill = lastReadTimedOut_;
   if (writeFp_) {
-    (void)std::fputs("QUIT\n", writeFp_);
-    (void)std::fflush(writeFp_);
+    if (!forceKill) {
+      (void)std::fputs("QUIT\n", writeFp_);
+      (void)std::fflush(writeFp_);
+    }
     (void)std::fclose(writeFp_);
     writeFp_ = nullptr;
   }
-  if (readFp_) {
-    (void)std::fclose(readFp_);
-    readFp_ = nullptr;
+  if (readFd_ >= 0) {
+    (void)::close(readFd_);
+    readFd_ = -1;
   }
+  readBuf_.clear();
   if (pid_ > 0) {
+    const pid_t pid = static_cast<pid_t>(pid_);
     int status = 0;
-    (void)::waitpid(static_cast<pid_t>(pid_), &status, 0);
+    bool reaped = false;
+    if (!forceKill) {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+      while (std::chrono::steady_clock::now() < deadline) {
+        const pid_t w = ::waitpid(pid, &status, WNOHANG);
+        if (w == pid || (w < 0 && errno != EINTR)) {
+          reaped = true;
+          break;
+        }
+        ::usleep(2000);
+      }
+    }
+    if (!reaped) {
+      (void)::kill(pid, SIGKILL);
+      while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+      }
+    }
     pid_ = -1;
   }
+  lastReadTimedOut_ = false;
   path_.clear();
 }
 

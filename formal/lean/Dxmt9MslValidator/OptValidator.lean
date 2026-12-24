@@ -792,6 +792,160 @@ def checkOptPhiEquiv (vlk : Nat → Nat → Nat) (mm : MathMode)
         checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
           isPreAnchorNonRouter 4 preVal pVal dmask (irLanes postIr pVal) true
 
+private def optNonPhiOperands : IrPayload → List Nat
+  | .loadConstFloat _ (some r) => [r]
+  | .loadScratch _ idx => [idx]
+  | .storeScratch _ idx val _ => [idx, val]
+  | .unaryOp _ s => [s]
+  | .binaryOp _ l r => [l, r]
+  | .ternaryOp _ a b c => [a, b, c]
+  | .swizzle s _ _ _ _ _ => [s]
+  | .extractLane s _ => [s]
+  | .constructVec e0 e1 e2 e3 cnt =>
+    (if cnt > 0 then [e0] else []) ++ (if cnt > 1 then [e1] else []) ++
+    (if cnt > 2 then [e2] else []) ++ (if cnt > 3 then [e3] else [])
+  | .writeMaskMerge b val _ => [b, val]
+  | .sampleTex _ _ c bias dx dy _ _ _ bd =>
+    [c] ++ bias.toList ++ dx.toList ++ dy.toList ++ bd.toList
+  | .discard (some c) => [c]
+  | .storeOutput _ val => [val]
+  | _ => []
+
+private def optListIntersect (a b : List Nat) : List Nat :=
+  a.filter fun x => b.contains x
+
+private def computeOptDomAux (n : Nat) (preds : Array (List Nat)) (reach : Array Bool) :
+    Nat → Array (List Nat) → Array (List Nat)
+  | 0, dom => dom
+  | fuel + 1, dom =>
+    let (dom', changed) := (List.range n).foldl (fun (acc : Array (List Nat) × Bool) b =>
+      if b == 0 || !(reach.getD b false) then acc
+      else
+        let ps := (preds.getD b []).filter fun p => reach.getD p false
+        let newDom := match ps with
+          | [] => [b]
+          | p0 :: pRest =>
+            let inter := pRest.foldl (fun d p => optListIntersect d (acc.1.getD p [])) (acc.1.getD p0 [])
+            let filtered := (acc.1.getD b []).filter fun x => x == b || inter.contains x
+            if filtered.contains b then filtered else b :: filtered
+        if newDom.length != (acc.1.getD b []).length then
+          (acc.1.setIfInBounds b newDom, true)
+        else acc) (dom, false)
+    if changed then computeOptDomAux n preds reach fuel dom' else dom'
+
+private def computeOptDominators (ir : IrModule) (reach : Array Bool) : Array (List Nat) :=
+  let n := ir.blocks.size
+  let allReach := (List.range n).filter fun b => reach.getD b false
+  let preds := (List.range n).foldl (fun (acc : Array (List Nat)) p =>
+    if !(reach.getD p false) then acc
+    else match ir.blocks[p]? with
+      | none => acc
+      | some pbb =>
+        (irTermSuccs pbb.term).foldl (fun a s =>
+          if s < n then a.setIfInBounds s (p :: a.getD s []) else a) acc)
+    (Array.replicate n [])
+  let init := (List.range n).foldl (fun (acc : Array (List Nat)) b =>
+    if b == 0 then acc.setIfInBounds 0 [0]
+    else if reach.getD b false then acc.setIfInBounds b allReach
+    else acc) (Array.replicate n [])
+  computeOptDomAux n preds reach (n * n + 1) init
+
+/-- Full SSA well-formedness & dominance check shared by `OptValidator` (`F27`)
+    and `AbiValidator` (`F26`). Forbids intra-block use-before-def, unplaced
+    referenced operands, cross-block non-dominating uses, and non-phi cycles. -/
+def checkIrSsaWellFormed (label : String) (ir : IrModule) : Except String Unit := do
+  if ir.blocks.isEmpty then throw s!"{label}: ir has no blocks"
+  let mut instToBlock : Array (Option Nat) := Array.replicate ir.insts.size none
+  let mut instPos : Array (Option Nat) := Array.replicate ir.insts.size none
+  for b in List.range ir.blocks.size do
+    match ir.blocks[b]? with
+    | none => throw s!"{label}: missing block {b}"
+    | some bb =>
+      if bb.id != b then throw s!"{label}: block id mismatch at {b}"
+      let mut seenNonPhi := false
+      let mut pos := 0
+      for idx in bb.insts do
+        match ir.insts[idx]? with
+        | none => throw s!"{label}: block {b} inst {idx} out of bounds"
+        | some inst =>
+          if !inst.dead && inst.result != idx then
+            throw s!"{label}: inst {idx} result id mismatch {inst.result}"
+          if instToBlock[idx]?.join.isSome then
+            throw s!"{label}: inst {idx} placed in multiple blocks"
+          instToBlock := instToBlock.set! idx (some b)
+          instPos := instPos.set! idx (some pos)
+          if !inst.dead then
+            match inst.payload with
+            | .phi _ =>
+              if b == 0 then throw s!"{label}: entry block 0 contains live phi {idx}"
+              if seenNonPhi then throw s!"{label}: block {b} phi {idx} after non-phi"
+            | _ => seenNonPhi := true
+          pos := pos + 1
+  let reach := computeReachable ir
+  let dom := computeOptDominators ir reach
+  let dominates := fun (defB useB : Nat) => (dom.getD useB []).contains defB
+  for b in List.range ir.blocks.size do
+    match ir.blocks[b]? with
+    | none => pure ()
+    | some bb =>
+      let bReach := reach.getD b false
+      let mut pos := 0
+      for idx in bb.insts do
+        if let some inst := ir.insts[idx]? then
+          if !inst.dead then
+            match inst.payload with
+            | .phi incoming =>
+              for (pred, val) in incoming do
+                match ir.blocks[pred]? with
+                | none => throw s!"{label}: phi {idx} pred block {pred} out of bounds"
+                | some pbb =>
+                  if !(irTermSuccs pbb.term).contains b then
+                    throw s!"{label}: phi {idx} pred {pred} does not branch to block {b}"
+                match ir.insts[val]? with
+                | none => throw s!"{label}: phi {idx} incoming val {val} out of bounds"
+                | some vInst =>
+                  if vInst.dead then throw s!"{label}: phi {idx} incoming val {val} is dead"
+                  if bReach && reach.getD pred false then
+                    match instToBlock[val]?.join with
+                    | none => throw s!"{label}: phi {idx} incoming val {val} is unplaced"
+                    | some vb =>
+                      if !dominates vb pred then
+                        throw s!"{label}: phi {idx} incoming val {val} in block {vb} does not dominate pred {pred}"
+            | pay =>
+              for u in optNonPhiOperands pay do
+                match ir.insts[u]? with
+                | none => throw s!"{label}: inst {idx} operand {u} out of bounds"
+                | some uInst =>
+                  if uInst.dead then throw s!"{label}: inst {idx} references dead operand {u}"
+                  match instToBlock[u]?.join with
+                  | none => throw s!"{label}: inst {idx} operand {u} is unplaced"
+                  | some ub =>
+                    if ub == b then
+                      match instPos[u]?.join with
+                      | some up =>
+                        if up >= pos then
+                          throw s!"{label}: block {b} intra-block use-before-def/cycle: {idx} uses {u}"
+                      | none => throw s!"{label}: block {b} missing pos for {u}"
+                    else if bReach && !dominates ub b then
+                      throw s!"{label}: inst {idx} in block {b} operand {u} in block {ub} does not dominate use"
+        pos := pos + 1
+      match bb.term with
+      | .ret => pure ()
+      | .br t =>
+        if t >= ir.blocks.size then throw s!"{label}: block {b} br target {t} out of bounds"
+      | .condBr c t e =>
+        if t >= ir.blocks.size || e >= ir.blocks.size then
+          throw s!"{label}: block {b} condBr target out of bounds"
+        match ir.insts[c]? with
+        | none => throw s!"{label}: block {b} condBr cond {c} out of bounds"
+        | some cInst =>
+          if cInst.dead then throw s!"{label}: block {b} condBr cond {c} is dead"
+          match instToBlock[c]?.join with
+          | none => throw s!"{label}: block {b} condBr cond {c} is unplaced"
+          | some cb =>
+            if bReach && !dominates cb b then
+              throw s!"{label}: block {b} condBr cond {c} in block {cb} does not dominate block {b}"
+
 /-- Top-level `OPT_TRACE_V1` validator. -/
 def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness) :
     Except String Unit :=
@@ -800,6 +954,8 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
   else if w.postToPreBlock.size != postIr.blocks.size then .error "postToPreBlock size mismatch"
   else if w.postToPreVal.size != postIr.insts.size then .error "postToPreVal size mismatch"
   else if w.postToPreBlock.getD 0 1 != 0 then .error "post entry block 0 does not map to pre block 0"
+  else if !(checkIrSsaWellFormed "pre" preIr).isOk then .error "invalid pre-ir SSA well-formedness"
+  else if !(checkIrSsaWellFormed "post" postIr).isOk then .error "invalid post-ir SSA well-formedness"
   else if !checkDomTable preIr w.domPre then .error "invalid pre-ir dominator table"
   else if !checkDemandedClosure postIr w.demandedPost then .error "invalid demandedPost lane closure"
   else do
@@ -951,6 +1107,8 @@ private theorem if_err_ok_inv {c : Bool} {msg : String} {rest : Except String Un
 theorem validateIrOpt_checks_hold (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness)
     (h : validateIrOpt mm preIr postIr w = true) :
     irDeclsMatch preIr postIr = true ∧
+    (checkIrSsaWellFormed "pre" preIr).isOk = true ∧
+    (checkIrSsaWellFormed "post" postIr).isOk = true ∧
     checkDomTable preIr w.domPre = true ∧
     checkDemandedClosure postIr w.demandedPost = true ∧
     w.postToPreBlock.getD 0 1 = 0 ∧
@@ -963,10 +1121,13 @@ theorem validateIrOpt_checks_hold (mm : MathMode) (preIr postIr : IrModule) (w :
   have ⟨_, hRun⟩ := if_err_ok_inv hRun
   have ⟨_, hRun⟩ := if_err_ok_inv hRun
   have ⟨hEntry, hRun⟩ := if_err_ok_inv hRun
+  have ⟨hPreSsa, hRun⟩ := if_err_ok_inv hRun
+  have ⟨hPostSsa, hRun⟩ := if_err_ok_inv hRun
   have ⟨hDom, hRun⟩ := if_err_ok_inv hRun
   have ⟨hDem, _⟩ := if_err_ok_inv hRun
   have hTrue : ∀ b : Bool, (!b) = false → b = true := by intro b hb; cases b <;> simp at hb ⊢
-  exact ⟨hTrue _ hDecls, hTrue _ hDom, hTrue _ hDem, eq_of_bne_false hEntry, hOk⟩
+  exact ⟨hTrue _ hDecls, hTrue _ hPreSsa, hTrue _ hPostSsa, hTrue _ hDom, hTrue _ hDem,
+         eq_of_bne_false hEntry, hOk⟩
 
 theorem validateIrOpt_postIr_deterministic (O : ExtOracle) (mm : MathMode)
     (postIr : IrModule) (env : RuntimeEnv) (fuel : Nat)

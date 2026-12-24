@@ -1756,14 +1756,10 @@ theorem evalSymS_div_pow2_eq_mul_recip (O : ExtOracle) (hL : LawfulOptOracle O) 
   | vF32 xv => exact hL.div_pow2_eq_mul_recip fm xv b hb
   | _ => rfl
 
-/-- Soundness contract connecting `normOptSymS` to `LawfulOptOracle`:
-    captures exact semantic preservation when `normOptSymS vlk mm a = normOptSymS vlk mm b`
-    on well-typed expressions. -/
-theorem evalSymS_normOptSymS_id_eq (O : ExtOracle) (mm : MathMode)
-    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
-    (a b : SymS) (h : a = b) :
-    evalSymS O mm env irE scAt a = evalSymS O mm env irE scAt b := by
-  rw [h]
+/-- `normOptSymS` is currently a trusted recursive normalizer backed by per-rule
+    soundness lemmas (`evalSymS_normOptUnary_*`, `evalSymS_normOptBinary_pow_const`,
+    `evalSymS_expandPowNonNeg`, `evalSymS_div_pow2_eq_mul_recip`) rather than a
+    single whole-function soundness theorem (`F30`). -/
 
 -- ============================================================================
 -- Small top-level lemmas proving `LawfulOptOracle optAlgebraWitnessOracle`

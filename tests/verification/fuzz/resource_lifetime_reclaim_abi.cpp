@@ -4,6 +4,7 @@
 #include "provider/device_c_low4gb_pool.hpp"
 #include "resources/dxmt9_mark_reclaim_predicates.hpp"
 #include "resources/dxmt9_resource_lifetime.hpp"
+#include "wire/d3d9_lock_flags.hpp"
 
 #include <array>
 #include <cstddef>
@@ -12,12 +13,6 @@
 #include <new>
 
 namespace {
-
-// Legacy arena lock-scope path was retired in cae40ca5; retain local oracle helper for fuzz ABI.
-inline constexpr bool preparedDrawBatchDestinationAvailable(bool stopped, bool arenaActive,
-                                                            bool directActive) noexcept {
-  return !stopped && !arenaActive && !directActive;
-}
 
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
@@ -134,12 +129,29 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
           r.pendingInitUpload = pendingUpload;
           r.retainedDestination = retained;
         }
-        const bool stopped = (cmd.flags & 4u) != 0u;
-        const bool arenaActive = (cmd.flags & 8u) != 0u;
-        const bool directActive = (cmd.flags & 16u) != 0u;
-        const bool destAvail =
-            preparedDrawBatchDestinationAvailable(stopped, arenaActive, directActive);
-        if (destAvail != (!stopped && !arenaActive && !directActive)) {
+        // Live D3D9 lock-flag normalization check (NoOverwriteByteRange / R-VERIF-20.4)
+        std::uint32_t rawLockFlags = 0u;
+        if ((cmd.flags & 4u) != 0u) rawLockFlags |= dxmt9::d3d9::kD3DLockReadOnly;
+        if ((cmd.flags & 8u) != 0u) rawLockFlags |= dxmt9::d3d9::kD3DLockNoOverwrite;
+        if ((cmd.flags & 16u) != 0u) rawLockFlags |= dxmt9::d3d9::kD3DLockDiscard;
+        const std::uint32_t normFlags = dxmt9::d3d9::normalizeD3d9LockFlags(rawLockFlags);
+        const bool hasReadOnly = (rawLockFlags & dxmt9::d3d9::kD3DLockReadOnly) != 0u;
+        const bool hasNoOverwrite = (rawLockFlags & dxmt9::d3d9::kD3DLockNoOverwrite) != 0u;
+        const bool hasDiscard = (rawLockFlags & dxmt9::d3d9::kD3DLockDiscard) != 0u;
+        if ((hasReadOnly || hasNoOverwrite) && (normFlags & dxmt9::d3d9::kD3DLockDiscard) != 0u) {
+          return fail(3u, i);
+        }
+        const auto intent = dxmt9::d3d9::classifyD3d9BufferLock(rawLockFlags);
+        const bool needsFlush = dxmt9::d3d9::d3d9BufferLockRequiresHazardFlush(rawLockFlags);
+        if (hasReadOnly && (intent != dxmt9::d3d9::BufferLockIntent::ReadOnly || needsFlush)) {
+          return fail(3u, i);
+        }
+        if (!hasReadOnly && hasNoOverwrite &&
+            (intent != dxmt9::d3d9::BufferLockIntent::NoOverwrite || needsFlush)) {
+          return fail(3u, i);
+        }
+        if (!hasReadOnly && !hasNoOverwrite && hasDiscard &&
+            (intent != dxmt9::d3d9::BufferLockIntent::Discard || !needsFlush)) {
           return fail(3u, i);
         }
         res.init_checks += 1u;

@@ -157,7 +157,7 @@ laws, and debug early-return modes (`forceFullscreenVertex`,
 
 | Module | Key Theorems |
 |---|---|
-| `OptOracle.lean` | `LawfulMslOracle`, `LawfulOptOracle`, `normOptSymS` & `constFold*Bits` per-rule soundness (10 theorems) |
+| `OptOracle.lean` | `LawfulMslOracle`, `LawfulOptOracle`, per-rule `normOptUnary_*` / `normOptBinary_pow_const` / `expandPowNonNeg` / `div_pow2_eq_mul_recip` soundness (13 theorems; `normOptSymS` itself is a trusted recursive normalizer, not covered by a whole-function soundness theorem) |
 | `OptValidator.lean` | `validateIrOpt_checks_hold`, `validateIrOpt_postIr_deterministic` (3 theorems) |
 | `AbiContract.lean` | `abiContract_halfSample_disjoint_sound`, `abiContract_resource_coverage_sound` (2 theorems) |
 | `AbiValidator.lean` | `validateAbiTransform_checks_hold`, `validateRuntimeAbi_checks_hold` (2 theorems) |

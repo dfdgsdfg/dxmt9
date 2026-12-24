@@ -49,7 +49,86 @@ def _find_lake() -> str | None:
     return None
 
 
-def _audit_axioms(label: str, output: str, min_theorems: int) -> tuple[bool, int]:
+def _collect_declared_theorems(lean_dir: Path, proof_modules: list[str]) -> set[str]:
+    declared: set[str] = set()
+    ns_re = re.compile(r"^\s*namespace\s+([A-Za-z0-9_.']+)\s*$")
+    sec_re = re.compile(r"^\s*section(?:\s+([A-Za-z0-9_.']+))?\s*$")
+    mutual_re = re.compile(r"^\s*mutual\s*$")
+    end_re = re.compile(r"^\s*end(?:\s+([A-Za-z0-9_.']+))?\s*$")
+    thm_re = re.compile(
+        r"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable)\s+)*"
+        r"(?:theorem|lemma)\s+([A-Za-z0-9_.']+)"
+    )
+    for rel in proof_modules:
+        mod_path = lean_dir / rel
+        if not mod_path.is_file():
+            continue
+        text = mod_path.read_text(encoding="utf-8", errors="ignore")
+        # Stack of (kind, name_parts) where kind is "ns" or "sec".
+        scopes: list[tuple[str, list[str]]] = []
+        ns_parts: list[str] = []
+        in_block_comment = 0
+        for raw_ln in text.splitlines():
+            ln = raw_ln
+            if in_block_comment > 0:
+                if "-/" in ln:
+                    in_block_comment -= ln.count("-/")
+                    if in_block_comment < 0:
+                        in_block_comment = 0
+                continue
+            stripped = ln.strip()
+            if stripped.startswith("/-"):
+                opens = stripped.count("/-")
+                closes = stripped.count("-/")
+                if opens > closes:
+                    in_block_comment += opens - closes
+                continue
+            if "--" in ln:
+                ln = ln.split("--", 1)[0]
+            m_ns = ns_re.match(ln)
+            if m_ns:
+                parts = m_ns.group(1).split(".")
+                scopes.append(("ns", parts))
+                ns_parts.extend(parts)
+                continue
+            m_sec = sec_re.match(ln)
+            if m_sec:
+                parts = m_sec.group(1).split(".") if m_sec.group(1) else []
+                scopes.append(("sec", parts))
+                continue
+            if mutual_re.match(ln):
+                scopes.append(("mutual", []))
+                continue
+            m_end = end_re.match(ln)
+            if m_end:
+                end_parts = m_end.group(1).split(".") if m_end.group(1) else []
+                if scopes:
+                    kind, sparts = scopes[-1]
+                    if not end_parts or sparts == end_parts:
+                        scopes.pop()
+                        if kind == "ns" and len(sparts) <= len(ns_parts):
+                            del ns_parts[-len(sparts) :]
+                continue
+            m_thm = thm_re.match(ln)
+            if m_thm:
+                raw_name = m_thm.group(1)
+                if raw_name.startswith("_root_."):
+                    declared.add(raw_name.removeprefix("_root_."))
+                elif ns_parts:
+                    declared.add(".".join(ns_parts + [raw_name]))
+                else:
+                    declared.add(raw_name)
+    return declared
+
+
+def _audit_axioms(
+    label: str,
+    output: str,
+    min_theorems: int,
+    *,
+    required_theorems: tuple[str, ...] | list[str] = (),
+    declared_theorems: set[str] | None = None,
+) -> tuple[bool, int]:
     collapsed = re.sub(r",\n\s+", ", ", output)
     lines = [ln.strip() for ln in collapsed.splitlines() if ln.strip()]
     seen_theorems: set[str] = set()
@@ -77,11 +156,24 @@ def _audit_axioms(label: str, output: str, min_theorems: int) -> tuple[bool, int
                 file=sys.stderr,
             )
             return False, len(seen_theorems)
+        if declared_theorems is not None and thm not in declared_theorems:
+            print(
+                f"prove(lean:{label}): audited name {thm!r} is not a declared theorem/lemma in proof_modules",
+                file=sys.stderr,
+            )
+            return False, len(seen_theorems)
         bad = sorted(axioms - ALLOWED_AXIOMS)
         if bad:
             print(f"prove(lean:{label}): forbidden axioms {bad} in {thm}", file=sys.stderr)
             return False, len(seen_theorems)
         seen_theorems.add(thm)
+    for req in required_theorems:
+        if req not in seen_theorems:
+            print(
+                f"prove(lean:{label}): missing required theorem {req!r}",
+                file=sys.stderr,
+            )
+            return False, len(seen_theorems)
     count = len(seen_theorems)
     if count < min_theorems:
         print(
@@ -152,6 +244,7 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
     # 3. Axiom audits & oracle smokes
     for name in selected:
         suite = suites[name]
+        declared_theorems = _collect_declared_theorems(lean_dir, suite["proof_modules"])
         for audit in suite.get("axiom_audit", []):
             res = subprocess.run(
                 [lake, "env", "lean", audit["file"]],
@@ -164,7 +257,13 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
             if res.returncode != 0:
                 sys.stderr.write(combined)
                 return res.returncode
-            ok, count = _audit_axioms(f"{name}:{audit['file']}", combined, audit["min_theorems"])
+            ok, count = _audit_axioms(
+                f"{name}:{audit['file']}",
+                combined,
+                audit["min_theorems"],
+                required_theorems=audit.get("required_theorems", ()),
+                declared_theorems=declared_theorems,
+            )
             if not ok:
                 return 1
             print(f"prove(lean:{name}): {audit['file']} PASS ({count} core-only theorems)")
@@ -216,8 +315,8 @@ def _resolve_tlc(temp_dir: Path, *, strict: bool) -> list[str] | int:
                     f"formal/prove(tla): TLA2TOOLS_JAR SHA-256 {digest} != pinned "
                     f"{PINNED_TLA2TOOLS_VERSION} {PINNED_TLA2TOOLS_SHA256}"
                 )
-                if strict and not allow_unpinned:
-                    print(f"{msg} (--strict; set DXMT9_ALLOW_UNPINNED_TLC=1 to override)", file=sys.stderr)
+                if not allow_unpinned:
+                    print(f"{msg} (set DXMT9_ALLOW_UNPINNED_TLC=1 to override)", file=sys.stderr)
                     return 1
                 print(f"WARNING: {msg}", file=sys.stderr)
             return [java, "-cp", env_jar, "tlc2.TLC"]
@@ -299,6 +398,8 @@ def validate_tla_inventory(tla_dir: Path, tla_manifest: dict) -> list[str]:
         if rel_cfg in expected_cfgs:
             errors.append(f"duplicate counterexample cfg: {rel_cfg}")
         expected_cfgs.add(rel_cfg)
+        if c.get("expected", "").strip() in {"Safety is violated", "Invariant Safety is violated"}:
+            errors.append(f"bare Safety counterexample expectation not allowed: {rel_cfg}")
         if not (tla_dir / rel_tla).is_file() or not (tla_dir / rel_cfg).is_file():
             errors.append(f"missing counterexample pair: {rel_tla} + {rel_cfg}")
 
