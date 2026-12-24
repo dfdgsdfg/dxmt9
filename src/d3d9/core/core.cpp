@@ -170,8 +170,8 @@ Device::~Device() {
 }
 
 HResult Device::testCooperativeLevel() const {
-  const auto phase = deviceLost_ ? dxmt9::d3d9::generated::DevicePhase::Lost
-                                 : dxmt9::d3d9::generated::DevicePhase::Active;
+  const auto phase = dxmt9::d3d9::generated::deriveDevicePhase(
+      extendedDevice_, false, false, false, deviceLost_.load(std::memory_order_acquire));
   const auto outcome = dxmt9::d3d9::generated::queryCooperativeLevel(extendedDevice_, phase);
   switch (outcome) {
     case dxmt9::d3d9::generated::LifecycleOutcome::Ok:
@@ -184,8 +184,8 @@ HResult Device::testCooperativeLevel() const {
 }
 
 HResult Device::checkDeviceState() const {
-  const auto phase = deviceLost_ ? dxmt9::d3d9::generated::DevicePhase::Lost
-                                 : dxmt9::d3d9::generated::DevicePhase::Active;
+  const auto phase = dxmt9::d3d9::generated::deriveDevicePhase(
+      extendedDevice_, false, false, false, deviceLost_.load(std::memory_order_acquire));
   const auto outcome = dxmt9::d3d9::generated::queryCheckDeviceState(phase, presentOccluded_);
   switch (outcome) {
     case dxmt9::d3d9::generated::LifecycleOutcome::Ok:

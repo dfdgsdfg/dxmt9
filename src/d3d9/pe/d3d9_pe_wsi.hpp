@@ -15,6 +15,8 @@ void dxmt9PeFinalizeAndReleaseWsiBinding(D9CSwapChain* swapChain,
 void dxmt9PeFinalizeDeviceAndReleaseWsiBinding(D9CDevice* device,
                                                D3D9PeWsiBinding& binding) noexcept;
 void dxmt9PeReleaseWsiBindingAfterQuiescence(D3D9PeWsiBinding& binding) noexcept;
+void dxmt9PeReleaseWsiBindingNeverAdopted(D3D9PeWsiBinding& binding) noexcept;
+bool dxmt9PeIsHeadlessHwnd(HWND hwnd) noexcept;
 void dxmt9PeApplyBorderlessWindowStyle(HWND hwnd) noexcept;
 void dxmt9PeApplyFullscreenWindowState(const void* ownerDevice, HWND hwnd, HMONITOR monitor,
                                        UINT width, UINT height, DWORD behaviorFlags) noexcept;

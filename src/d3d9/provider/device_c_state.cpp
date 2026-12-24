@@ -1,8 +1,11 @@
+// @formal-binding: domain=direct_wire lean=Dxmt9Semantics.DeviceLifecycleSemantics tla=formal/tla/direct_wire/DirectWireFailStopRecovery.tla
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "device_c_direct_queue.hpp"
+#include "wire/d3d9_shared_ring_abi.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -140,19 +143,40 @@ extern "C" int32_t dxmt9c_device_test_cooperative_level(D9CDevice* d) {
   if (!d || !d->coreDev) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  if (dxmt9::d3d9::directQueueTerminal(d)) {
-    // PE already short-circuits D3D9Ex to S_OK before calling across the bridge;
-    // dxmt9c_factory_create_device2 always sets extendedDevice_=true, so report
-    // DEVICENOTRESET unconditionally on a fail-stopped resettable direct queue.
-    return dxmt9::core::D3DERR_DEVICENOTRESET;
+  const auto phase = dxmt9::d3d9::generated::deriveDevicePhase(
+      d->dev().isExtended(), false, false, dxmt9::d3d9::directQueueTerminal(d),
+      d->dev().isLost());
+  const auto outcome = dxmt9::d3d9::generated::queryCooperativeLevel(d->dev().isExtended(), phase);
+  switch (outcome) {
+    case dxmt9::d3d9::generated::LifecycleOutcome::Ok:
+      return dxmt9::core::D3D_OK;
+    case dxmt9::d3d9::generated::LifecycleOutcome::DeviceNotReset:
+      return dxmt9::core::D3DERR_DEVICENOTRESET;
+    default:
+      return dxmt9::core::D3DERR_DEVICELOST;
   }
-  return d->dev().testCooperativeLevel();
 }
 
 extern "C" int32_t dxmt9c_device_check_device_state(D9CDevice* d, uint64_t w) {
-  DXMT9_TERMINAL_OR_RETURN(d);
+  if (!d || !d->coreDev) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
   (void)w;
-  return d->dev().checkDeviceState();
+  const auto phase = dxmt9::d3d9::generated::deriveDevicePhase(
+      d->dev().isExtended(), false, false, dxmt9::d3d9::directQueueTerminal(d),
+      d->dev().isLost());
+  const auto outcome =
+      dxmt9::d3d9::generated::queryCheckDeviceState(phase, d->dev().isPresentOccluded());
+  switch (outcome) {
+    case dxmt9::d3d9::generated::LifecycleOutcome::Ok:
+      return dxmt9::core::D3D_OK;
+    case dxmt9::d3d9::generated::LifecycleOutcome::PresentOccluded:
+      return dxmt9::core::S_PRESENT_OCCLUDED;
+    case dxmt9::d3d9::generated::LifecycleOutcome::DeviceNotReset:
+      return dxmt9::core::D3DERR_DEVICENOTRESET;
+    default:
+      return dxmt9::core::D3DERR_DEVICELOST;
+  }
 }
 
 namespace {
@@ -271,64 +295,188 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
   return dxmt9::core::D3D_OK;
 }
 
-}  // namespace
-
-extern "C" int32_t dxmt9c_device_prepare_reset(D9CDevice* d) {
-  return prepareDeviceForReset(d, "dxmt9c_device_prepare_reset");
+D9CPresentParams ppToC(const dxmt9::core::PresentParameters& pp) noexcept {
+  D9CPresentParams out{};
+  out.backBufferWidth = pp.backBufferWidth;
+  out.backBufferHeight = pp.backBufferHeight;
+  out.backBufferFormat = static_cast<uint32_t>(pp.backBufferFormat);
+  out.backBufferCount = pp.backBufferCount;
+  out.multiSampleType = static_cast<uint32_t>(pp.multiSampleType);
+  out.multiSampleQuality = pp.multiSampleQuality;
+  out.swapEffect = static_cast<uint32_t>(pp.swapEffect);
+  out.deviceWindow = pp.deviceWindow.value;
+  out.windowed = pp.windowed ? 1u : 0u;
+  out.enableAutoDepthStencil = pp.enableAutoDepthStencil ? 1u : 0u;
+  out.autoDepthStencilFormat = static_cast<uint32_t>(pp.autoDepthStencilFormat);
+  out.flags = pp.flags;
+  out.fullScreenRefreshRateHz = pp.fullScreenRefreshRateInHz;
+  out.presentationInterval =
+      pp.presentationIntervalRaw != 0u ? pp.presentationIntervalRaw
+                                       : static_cast<uint32_t>(pp.presentationInterval);
+  return out;
 }
 
-extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp) {
-  if (const int32_t prepHr = prepareDeviceForReset(d, "dxmt9c_device_reset");
-      prepHr != dxmt9::core::D3D_OK) {
-    return prepHr;
+uint32_t currentDeviceEpoch(D9CDevice* d) noexcept {
+  if (d && d->coreDev) {
+    if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+      return upper->directEncodeQueue()->sharedProgressEpochFast();
+    }
   }
-  if (!pp) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
+  return 0u;
+}
+
+int32_t executeDeviceResetTransaction(D9CDevice* d, const D9CResetRequest& req,
+                                      D9CResetOutcome* out) {
+  D9CResetOutcome local{};
+  local.adoptedBinding = req.hasFallbackWsi ? D9C_RESET_ADOPTED_OLD : D9C_RESET_ADOPTED_NONE;
+  local.deviceEpoch = currentDeviceEpoch(d);
+  if (!d || !d->coreDev) {
+    local.hr = dxmt9::core::D3DERR_INVALIDCALL;
+    if (out) *out = local;
+    return local.hr;
   }
+  const bool isEx = (req.flavor == D9C_RESET_FLAVOR_EX);
+  const char* op = isEx ? "dxmt9c_device_reset_ex" : "dxmt9c_device_reset";
+  // Step 1: Recover/quiesce BEFORE any WSI swapchain lookup or adoption so a
+  // fail-stopped DirectEncodeQueue never deadlocks Reset behind TERMINAL_OR_RETURN.
+  if (const int32_t prepHr = prepareDeviceForReset(d, op); prepHr != dxmt9::core::D3D_OK) {
+    local.hr = prepHr;
+    local.deviceEpoch = currentDeviceEpoch(d);
+    if (out) *out = local;
+    return local.hr;
+  }
+  // Step 2: Adopt candidate WSI binding on the recovered active queue.
+  auto implicitSc = d->dev().swapChain(0);
+  bool adoptedCandidate = false;
+  if (req.hasCandidateWsi) {
+    if (!implicitSc) {
+      local.hr = dxmt9::core::D3DERR_NOTAVAILABLE;
+      local.deviceEpoch = currentDeviceEpoch(d);
+      if (out) *out = local;
+      return local.hr;
+    }
+    int32_t adoptHr =
+        implicitSc->adoptWsiSurface(req.candidateWsi.protocol, req.candidateWsi.hwnd,
+                                    req.candidateWsi.surfaceToken, req.candidateWsi.layerToken);
+    if (adoptHr != dxmt9::core::D3D_OK && req.candidateWsi.protocol == 2u &&
+        (req.flags & D9C_RESET_REQ_ALLOW_HEADLESS_FALLBACK) != 0u) {
+      adoptHr = implicitSc->adoptWsiSurface(3u, req.candidateWsi.hwnd, 0u, 0u);
+      if (adoptHr == dxmt9::core::D3D_OK) {
+        local.flags |= D9C_RESET_OUTCOME_FLAG_CANDIDATE_HEADLESS;
+      }
+    }
+    if (adoptHr != dxmt9::core::D3D_OK) {
+      local.hr = dxmt9::core::D3DERR_NOTAVAILABLE;
+      local.deviceEpoch = currentDeviceEpoch(d);
+      if (out) *out = local;
+      return local.hr;
+    }
+    adoptedCandidate = true;
+  }
+  // Step 3: Core reset.
   d->warmPinCache.drainAll();
-  const int32_t hr = d->dev().reset(ppFromC(*pp));
+  auto params = ppFromC(req.presentParams);
+  int32_t hr = dxmt9::core::D3DERR_INVALIDCALL;
+  if (isEx) {
+    if (req.hasFullscreenMode) {
+      auto dmex = dmExFromC(req.fullscreenMode);
+      hr = d->dev().resetEx(params, &dmex);
+    } else {
+      hr = d->dev().resetEx(params, nullptr);
+    }
+  } else {
+    hr = d->dev().reset(params);
+  }
+  // Step 4: Commit or roll back WSI binding inside Unix.
   if (hr == dxmt9::core::D3D_OK) {
-    clearBoundRenderTargetCache(d);
+    clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/isEx);
     if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
       resetDirectQueryEpochState(d, /*reconcilePending=*/false);
       upper->directEncodeQueue()->bumpSharedProgressEpoch();
     }
+    if (auto sc = d->dev().swapChain(0)) {
+      local.actualPresentParams = ppToC(sc->params());
+    } else {
+      local.actualPresentParams = req.presentParams;
+    }
+    local.adoptedBinding =
+        adoptedCandidate ? D9C_RESET_ADOPTED_CANDIDATE : local.adoptedBinding;
+  } else if (adoptedCandidate) {
+    bool restoredOld = false;
+    if (req.hasFallbackWsi && implicitSc) {
+      restoredOld =
+          implicitSc->adoptWsiSurface(req.fallbackWsi.protocol, req.fallbackWsi.hwnd,
+                                      req.fallbackWsi.surfaceToken, req.fallbackWsi.layerToken) ==
+          dxmt9::core::D3D_OK;
+    }
+    if (restoredOld) {
+      local.adoptedBinding = D9C_RESET_ADOPTED_OLD;
+    } else {
+      if (implicitSc) {
+        (void)implicitSc->teardownWsiSurface();
+      }
+      local.adoptedBinding = D9C_RESET_ADOPTED_NONE;
+    }
   }
+  local.hr = hr;
+  local.deviceEpoch = currentDeviceEpoch(d);
+  if (out) *out = local;
   return hr;
+}
+
+}  // namespace
+
+extern "C" int32_t dxmt9c_device_reset_transaction(D9CDevice* d, const D9CResetRequest* req,
+                                                   D9CResetOutcome* out) {
+  if (!req || req->structSize != sizeof(D9CResetRequest) || !out) {
+    if (out) {
+      out->hr = dxmt9::core::D3DERR_INVALIDCALL;
+      out->adoptedBinding = D9C_RESET_ADOPTED_NONE;
+      out->deviceEpoch = currentDeviceEpoch(d);
+      out->flags = 0u;
+    }
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  return executeDeviceResetTransaction(d, *req, out);
+}
+
+extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp) {
+  if (!d || !d->coreDev) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (!pp) {
+    return prepareDeviceForReset(d, "dxmt9c_device_reset") == dxmt9::core::D3D_OK
+               ? dxmt9::core::D3DERR_INVALIDCALL
+               : dxmt9::core::D3DERR_DEVICELOST;
+  }
+  D9CResetRequest req{};
+  req.structSize = sizeof(req);
+  req.flavor = D9C_RESET_FLAVOR_BASE;
+  req.presentParams = *pp;
+  D9CResetOutcome out{};
+  return executeDeviceResetTransaction(d, req, &out);
 }
 
 extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* pp,
                                           const D9CDisplayModeEx* dm) {
-  if (const int32_t prepHr = prepareDeviceForReset(d, "dxmt9c_device_reset_ex");
-      prepHr != dxmt9::core::D3D_OK) {
-    return prepHr;
-  }
-  if (!pp) {
+  if (!d || !d->coreDev) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  d->warmPinCache.drainAll();
-  auto params = ppFromC(*pp);
+  if (!pp) {
+    return prepareDeviceForReset(d, "dxmt9c_device_reset_ex") == dxmt9::core::D3D_OK
+               ? dxmt9::core::D3DERR_INVALIDCALL
+               : dxmt9::core::D3DERR_DEVICELOST;
+  }
+  D9CResetRequest req{};
+  req.structSize = sizeof(req);
+  req.flavor = D9C_RESET_FLAVOR_EX;
+  req.presentParams = *pp;
   if (dm) {
-    auto dmex = dmExFromC(*dm);
-    const int32_t hr = d->dev().resetEx(params, &dmex);
-    if (hr == dxmt9::core::D3D_OK) {
-      clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/true);
-      if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
-        resetDirectQueryEpochState(d, /*reconcilePending=*/false);
-        upper->directEncodeQueue()->bumpSharedProgressEpoch();
-      }
-    }
-    return hr;
+    req.hasFullscreenMode = 1u;
+    req.fullscreenMode = *dm;
   }
-  const int32_t hr = d->dev().resetEx(params, nullptr);
-  if (hr == dxmt9::core::D3D_OK) {
-    clearBoundRenderTargetCache(d, /*preserveNonTargetState=*/true);
-    if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
-      resetDirectQueryEpochState(d, /*reconcilePending=*/false);
-      upper->directEncodeQueue()->bumpSharedProgressEpoch();
-    }
-  }
-  return hr;
+  D9CResetOutcome out{};
+  return executeDeviceResetTransaction(d, req, &out);
 }
 
 extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* d, uint64_t* outAddress) {

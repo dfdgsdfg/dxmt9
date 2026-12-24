@@ -17,13 +17,13 @@ static_assert(sizeof(D3D9DeviceImpl) ==
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
-static_assert(sizeof(D3D9DeviceImpl) == 19856);
+static_assert(sizeof(D3D9DeviceImpl) == 19840);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
               18688 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // No serialized or COM-vtable layout is affected.
-static_assert(sizeof(D3D9DeviceImpl) == 18808);
+static_assert(sizeof(D3D9DeviceImpl) == 18792);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #endif
 
@@ -718,12 +718,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShaderConstantB(UINT start, co
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  const auto* const sp =
-      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-  const bool queueLost = sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u;
-  const auto phase = queueLost ? dxmt9::d3d9::generated::DevicePhase::Lost
-                               : (deviceNotReset_ ? dxmt9::d3d9::generated::DevicePhase::NotReset
-                                                  : dxmt9::d3d9::generated::DevicePhase::Active);
+  const auto phase = currentDevicePhase();
   // F-CORE-2.2: closed BeginScene/EndScene toggle gated by device health.
   const auto step = dxmt9::d3d9::generated::stepSceneToggle(extended_, phase, inScene_, true);
   inScene_ = step.inScene;
@@ -741,12 +736,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndScene() noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  const auto* const sp =
-      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-  const bool queueLost = sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u;
-  const auto phase = queueLost ? dxmt9::d3d9::generated::DevicePhase::Lost
-                               : (deviceNotReset_ ? dxmt9::d3d9::generated::DevicePhase::NotReset
-                                                  : dxmt9::d3d9::generated::DevicePhase::Active);
+  const auto phase = currentDevicePhase();
   // F-CORE-2.2: closed BeginScene/EndScene toggle gated by device health.
   const auto step = dxmt9::d3d9::generated::stepSceneToggle(extended_, phase, inScene_, false);
   inScene_ = step.inScene;
@@ -1192,12 +1182,29 @@ void D3D9DeviceImpl::discardPreparedStateBlockApply() noexcept {
   }
 }
 
-void D3D9DeviceImpl::poisonStateBlockTransaction() noexcept {
+dxmt9::d3d9::generated::DevicePhase D3D9DeviceImpl::currentDevicePhase() const noexcept {
+  const auto* const sp =
+      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
+  const bool queueLost = sp != nullptr && dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost();
+  const bool recorderPoisoned = recorderState_.chunkTransaction.poisoned() ||
+                                recorderState_.stateBlockTransaction.isPoisoned();
+  return dxmt9::d3d9::generated::deriveDevicePhase(extended_, deviceNotReset_, recorderPoisoned,
+                                                     queueLost, /*coreLost=*/false);
+}
+
+__attribute__((noinline)) HRESULT D3D9DeviceImpl::failRecorder(HRESULT hr,
+                                                               bool enterNotReset) noexcept {
   clearSemanticRecordInput();
+  (void)recorderState_.chunkTransaction.poison();
   recorderState_.stateBlockTransaction.poison(d3d9PeReleaseStateBlockRef);
-  if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) {
+  if (enterNotReset && dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) {
     deviceNotReset_ = true;
   }
+  return hr;
+}
+
+void D3D9DeviceImpl::poisonStateBlockTransaction() noexcept {
+  (void)failRecorder(D3DERR_DEVICELOST, /*enterNotReset=*/true);
 }
 
 void D3D9DeviceImpl::releaseRecordedStateBlockRefs() noexcept {

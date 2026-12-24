@@ -273,9 +273,9 @@ void dxmt9c_alpha(D9CDevice *device);
         self.assertEqual(GENERATOR.BRIDGE_OPCODE_DETAIL["dxmt9c_device_commit_chunk"], "CommitChunk")
         self.assertEqual(GENERATOR.BRIDGE_OPCODE_CLASS["dxmt9c_device_ring_doorbell"], "Draw")
         self.assertEqual(GENERATOR.BRIDGE_OPCODE_DETAIL["dxmt9c_device_ring_doorbell"], "CommitChunk")
-        self.assertEqual(GENERATOR.BRIDGE_OPCODE_CLASS["dxmt9c_device_prepare_reset"], "Lifecycle")
+        self.assertEqual(GENERATOR.BRIDGE_OPCODE_CLASS["dxmt9c_device_reset_transaction"], "Lifecycle")
         self.assertEqual(
-            GENERATOR.BRIDGE_OPCODE_DETAIL.get("dxmt9c_device_prepare_reset", "None"),
+            GENERATOR.BRIDGE_OPCODE_DETAIL.get("dxmt9c_device_reset_transaction", "None"),
             "None",
         )
 

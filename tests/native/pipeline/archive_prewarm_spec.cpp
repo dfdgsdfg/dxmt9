@@ -7,19 +7,23 @@
 // None of these functions touch a Metal device or the filesystem, so
 // this spec runs without a GPU.
 
+#include "pipeline/dxmt9_archive_coordinator.hpp"
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "pipeline/dxmt9_metal_async_compile.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <fcntl.h>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -468,6 +472,88 @@ void testLockFileStabilityAndDeltaQuarantine() {
   cleanup();
 }
 
+void testArchiveCoordinatorDeviceIsolationAndLeanPolicies() {
+  using dxmt9::metal_base::MtlDeviceRef;
+  using dxmt9::pipeline::ArchiveCoordinator;
+  using dxmt9::pipeline::generated::ArchiveRemediationAction;
+  using dxmt9::pipeline::generated::classifyArchiveRemediation;
+
+  auto& coord = ArchiveCoordinator::instance();
+  coord.resetForTesting();
+  MtlDeviceRef devA{0x1001ull};
+  MtlDeviceRef devB{0x2002ull};
+  coord.beginAsyncLoad(devA);
+  check(coord.anyLoadInFlight() && coord.loadInFlightForDevice(devA) &&
+            !coord.loadInFlightForDevice(devB),
+        "ArchiveCoordinator scopes async load state per device");
+  coord.noteEntryCompiled(devA);
+  coord.noteEntryCompiled(devA);
+  coord.noteEntryCompiled(devB);
+  check(coord.entriesCompiledForDevice(devA) == 2u && coord.entriesCompiledForDevice(devB) == 1u &&
+            coord.entriesCompiledTotal() == 3u,
+        "ArchiveCoordinator isolates compiled counts per device");
+  coord.finishAsyncLoadWithoutAttach(devA);
+  check(!coord.anyLoadInFlight() && !coord.loadInFlightForDevice(devA),
+        "ArchiveCoordinator clears in-flight state when async load finishes");
+
+  coord.clearSessionDeltaChoice("/tmp/devA.mtla");
+  coord.clearSessionDeltaChoice("/tmp/devB.mtla");
+  const auto slotA0 = coord.pickFreshSessionDeltaSlot("/tmp/devA.mtla", 4u);
+  coord.markSessionDeltaSlotWritten("/tmp/devA.mtla", slotA0.first);
+  const auto slotB0 = coord.pickFreshSessionDeltaSlot("/tmp/devB.mtla", 4u);
+  check(slotA0.first == 0u && slotB0.first == 0u &&
+            coord.writtenDeltaSlotMask("/tmp/devA.mtla") == 1u &&
+            coord.writtenDeltaSlotMask("/tmp/devB.mtla") == 0u,
+        "ArchiveCoordinator isolates written delta slot masks per archive path");
+  coord.resetForTesting();
+
+  check(classifyArchiveRemediation(false, false, false, false, false, 0u) ==
+            ArchiveRemediationAction::None,
+        "missing archive requires no remediation");
+  check(classifyArchiveRemediation(true, true, true, true, false, 0u) ==
+            ArchiveRemediationAction::RenameCorrupt,
+        "truncated archive maps to RenameCorrupt");
+  check(classifyArchiveRemediation(true, false, true, false, false, 0u) ==
+            ArchiveRemediationAction::RenameOutdated,
+        "mismatched ABI stamp maps to RenameOutdated");
+  check(classifyArchiveRemediation(true, false, false, false, false, 1u) ==
+            ArchiveRemediationAction::RenameCorrupt,
+        "failureKind=1 maps to RenameCorrupt");
+  check(classifyArchiveRemediation(true, false, false, false, false, 2u) ==
+            ArchiveRemediationAction::RenameOutdated,
+        "failureKind=2 maps to RenameOutdated");
+  check(classifyArchiveRemediation(true, false, false, false, true, 0u) ==
+            ArchiveRemediationAction::WriteAbiStamp,
+        "valid archive missing ABI stamp maps to WriteAbiStamp");
+  check(classifyArchiveRemediation(true, false, true, true, true, 0u) ==
+            ArchiveRemediationAction::None,
+        "valid archive with matching ABI stamp requires no remediation");
+}
+
+void testExclusiveArchiveLockRaii() {
+  const std::string archPath =
+      "/tmp/dxmt9-w2-lock-raii-" + std::to_string(static_cast<unsigned long long>(::getpid())) +
+      ".metallib-archive";
+  const std::string lockPath = archPath + ".lock";
+  (void)::unlink(lockPath.c_str());
+  {
+    dxmt9::archive_prewarm::ExclusiveArchiveLock guard(archPath);
+    check(guard.locked(), "ExclusiveArchiveLock acquires immutable .lock sidecar");
+    const int peerFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT, 0600);
+    check(peerFd >= 0, "peer opens existing .lock sidecar");
+    const int rc = ::flock(peerFd, LOCK_EX | LOCK_NB);
+    check(rc != 0, "peer non-blocking LOCK_EX fails while ExclusiveArchiveLock is held");
+    ::close(peerFd);
+  }
+  const int afterFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT, 0600);
+  check(afterFd >= 0, "peer opens .lock sidecar after RAII release");
+  const int rcAfter = ::flock(afterFd, LOCK_EX | LOCK_NB);
+  check(rcAfter == 0, "peer LOCK_EX succeeds after ExclusiveArchiveLock destructor releases");
+  (void)::flock(afterFd, LOCK_UN);
+  ::close(afterFd);
+  (void)::unlink(lockPath.c_str());
+}
+
 }  // namespace
 
 int main() {
@@ -498,6 +584,8 @@ int main() {
     testRunRejectsAbiMismatchAndTruncatedWithoutLoading();
     testValidateArchiveIntegrityRejectsStaleMetaAndAcceptsHeaderOnly();
     testLockFileStabilityAndDeltaQuarantine();
+    testArchiveCoordinatorDeviceIsolationAndLeanPolicies();
+    testExclusiveArchiveLockRaii();
   } catch (const TestFailure& e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

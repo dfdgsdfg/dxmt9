@@ -142,7 +142,7 @@ void testCapacityAndRetainRemainUnattempted() {
         "retain/acquire rollback leaves the chunk collecting");
 }
 
-void testBridgeCaptureResetEnvelope() {
+void testBridgeResetEnvelope() {
   using namespace dxmt9::d3d9::pe;
   PeRecorderChunkTransaction tx;
   check(tx.beginChunk() && tx.noteRecord(7u, 16u, {}, 0u, 0u, 0u, 0u) &&
@@ -220,34 +220,6 @@ void testRetainDuplicateAndCapacityDoNotConsumeBudget() {
         "duplicate/capacity retain operations preserve the unique fault budget");
 }
 
-void testCaptureDispositions() {
-  using namespace dxmt9::d3d9::pe;
-  constexpr std::array dispositions = {
-      RecorderChunkCaptureDisposition::Materialized,
-      RecorderChunkCaptureDisposition::Rejected,
-      RecorderChunkCaptureDisposition::Skipped,
-  };
-  for (const auto disposition : dispositions) {
-    PeRecorderChunkTransaction tx;
-    check(tx.beginChunk() && tx.noteRecord(7u, 16u, {}, 0u, 0u, 0u, 0u) &&
-              tx.recordEmitResult(true) && tx.recordSealResult(true) &&
-              tx.recordSealedEvidence(1u, 0u, 0u, 0u) &&
-              tx.recordCaptureReservation(
-                  1u, 2u, disposition == RecorderChunkCaptureDisposition::Materialized) &&
-              tx.recordBridgeResult(true),
-          "capture fixture reaches bridge accepted");
-    check(disposition != RecorderChunkCaptureDisposition::Materialized || tx.captureReserved(),
-          "materialized capture requires reservation");
-    if (disposition == RecorderChunkCaptureDisposition::Skipped) {
-      // This deliberately exercises the typed disposition algebra only; the
-      // production capture owner owns the richer reserve predicate.
-      check(!tx.captureReserved(), "skipped capture has no reservation");
-    }
-    check(tx.recordCaptureResult(disposition) && tx.captureDisposition() == disposition,
-          "capture disposition settles after bridge acceptance");
-  }
-}
-
 }  // namespace
 
 int main() {
@@ -259,8 +231,7 @@ int main() {
     testRetainBoundaryRollback("retain_acquire=1", true);
     testRetainBoundaryRollback("retain_acquire=0x80004003", false);
     testRetainDuplicateAndCapacityDoNotConsumeBudget();
-    testBridgeCaptureResetEnvelope();
-    testCaptureDispositions();
+    testBridgeResetEnvelope();
   } catch (const Failure& failure) {
     return (void(std::fprintf(stderr, "FAIL: %s\n", failure.what())), 1);
   }

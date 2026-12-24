@@ -230,6 +230,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
 // pipeline-cache workers query load state without needing a reference back to
 // the owning `shaders::Archive` object.
 bool archiveLoadInFlight() noexcept;
+bool archiveLoadInFlightForDevice(metal_base::MtlDeviceRef device) noexcept;
 // Bounded wait for an in-flight async archive load before triggering cold PSO
 // compilation on early startup draws. Returns immediately if no load is active.
 void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept;
@@ -243,10 +244,11 @@ void clearLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept;
 // pipeline-cache compile-miss submission (regardless of pending/attached
 // archive state or eventual compile success) so `Archive::notePresent()`
 // can tell "new archive entries are still arriving" apart from "the
-// compile set has stabilized". Process-scoped for the same reason as the
-// backfill queue above.
+// compile set has stabilized".
 void noteArchiveEntryCompiled() noexcept;
+void noteArchiveEntryCompiled(metal_base::MtlDeviceRef device) noexcept;
 std::uint64_t archiveEntriesCompiledTotal() noexcept;
+std::uint64_t archiveEntriesCompiledForDevice(metal_base::MtlDeviceRef device) noexcept;
 
 // ---------------------------------------------------------------------
 // R-BACK-3.10 — milestone save.
@@ -318,6 +320,41 @@ bool shouldMilestoneSave(const MilestoneState& state,
 // The fd must later be passed to releaseArchiveWriteLock().
 int acquireArchiveWriteLock(const std::string& path);
 void releaseArchiveWriteLock(int fd);
+
+class ExclusiveArchiveLock {
+public:
+  explicit ExclusiveArchiveLock(const std::string& path) noexcept
+      : fd_(acquireArchiveWriteLock(path)) {}
+  ExclusiveArchiveLock(ExclusiveArchiveLock&& other) noexcept
+      : fd_(other.fd_) {
+    other.fd_ = -1;
+  }
+  ExclusiveArchiveLock& operator=(ExclusiveArchiveLock&& other) noexcept {
+    if (this != &other) {
+      reset();
+      fd_ = other.fd_;
+      other.fd_ = -1;
+    }
+    return *this;
+  }
+  ~ExclusiveArchiveLock() { reset(); }
+
+  ExclusiveArchiveLock(const ExclusiveArchiveLock&) = delete;
+  ExclusiveArchiveLock& operator=(const ExclusiveArchiveLock&) = delete;
+
+  bool locked() const noexcept { return fd_ >= 0; }
+  int fd() const noexcept { return fd_; }
+
+private:
+  void reset() noexcept {
+    if (fd_ >= 0) {
+      releaseArchiveWriteLock(fd_);
+      fd_ = -1;
+    }
+  }
+
+  int fd_ = -1;
+};
 
 // R-BACK-3.25 — cold startup shader cache clearing before prewarm/load.
 // Unlinks only dxmt9-owned shader archive artifacts (`dxmt9-shaders-v*

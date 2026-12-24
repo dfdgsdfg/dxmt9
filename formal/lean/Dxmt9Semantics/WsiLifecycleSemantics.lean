@@ -112,6 +112,7 @@ inductive WsiLifecycleEvent where
   | quiesceDone
   | releaseOk
   | releaseErr
+  | restoreOld
   deriving DecidableEq, Repr
 
 structure WsiLifecycleState where
@@ -144,6 +145,13 @@ def stepWsiLifecycle (st : WsiLifecycleState) (ev : WsiLifecycleEvent) : WsiLife
     { st with phase := .active, hasToken := true, quiescent := false }
   | .rebinding, .rebindFail =>
     { st with phase := .unbound, hasToken := false, quiescent := true }
+  | .rebinding, .restoreOld =>
+    if st.hasToken then
+      { st with phase := .active, quiescent := false }
+    else
+      { st with phase := .unbound, quiescent := true }
+  | .active, .restoreOld =>
+    st
   | .active, .beginQuiesce =>
     { st with phase := .quiescing, quiescent := false }
   | .quiescing, .quiesceDone =>
@@ -436,5 +444,14 @@ theorem borrow_layer_token_forbids_zero (hwnd tok : Nat) :
     canBorrowLayerToken hwnd tok = true ↔ (hwnd ≠ 0 ∧ tok ≠ 0) := by
   unfold canBorrowLayerToken
   simp [Bool.and_eq_true, bne_iff_ne]
+
+/-- Theorem 11 (Wave 2): Rolling back a failed rebind via `restoreOld` preserves
+    an active retained old binding instead of dropping to `unbound`. -/
+theorem restore_old_preserves_active_binding :
+    let active := stepWsiLifecycle (stepWsiLifecycle WsiLifecycleState.init .beginAcquire) .acquireOk
+    let rebinding := stepWsiLifecycle active .beginRebind
+    let restored := stepWsiLifecycle rebinding .restoreOld
+    restored.phase = .active ∧ restored.hasToken = true ∧ restored.releaseCount = 0 := by
+  decide
 
 end Dxmt9Semantics.WsiLifecycle

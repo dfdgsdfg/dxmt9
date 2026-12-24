@@ -220,6 +220,16 @@ public:
   }
 
 private:
+  struct FailStopNotification {
+    FailStopNotifierFn fn = nullptr;
+    void* ctx = nullptr;
+    void dispatch() const noexcept {
+      if (fn) fn(ctx);
+    }
+  };
+  void publishHealthWordLocked() noexcept DXMT9_REQUIRES(mutex_);
+  [[nodiscard]] FailStopNotification enterFailStopLocked(bool shutdown = false) noexcept
+      DXMT9_REQUIRES(mutex_);
   bool enqueue(DirectQueueItem& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(ScopedUniqueLock& lock, std::uint64_t target) DXMT9_REQUIRES(mutex_);

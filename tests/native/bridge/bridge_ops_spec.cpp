@@ -84,16 +84,16 @@ void testCommandChunkBridgeOpsAreGenerated() {
         "cold WSI teardown opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_set_runtime_config),
         "cold runtime config opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_prepare_reset),
-        "W0.1 prepare_reset opcode is generated");
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_reset_transaction),
+        "W2.1 reset_transaction opcode is generated");
   check(dxmt9::bridge::classifyBridgeOpcodeClass(
-            opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_prepare_reset)) ==
+            opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_reset_transaction)) ==
             dxmt9::bridge::BridgeClass::Lifecycle,
-        "W0.1 prepare_reset is classified as Lifecycle");
+        "W2.1 reset_transaction is classified as Lifecycle");
   check(dxmt9::bridge::classifyBridgeOpcodeDetail(
-            opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_prepare_reset)) ==
+            opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_reset_transaction)) ==
             dxmt9::bridge::BridgeDetail::None,
-        "W0.1 prepare_reset has no hot detail bucket");
+        "W2.1 reset_transaction has no hot detail bucket");
 }
 
 void testDodChunkBridgeOpsStaySingleCallShape() {

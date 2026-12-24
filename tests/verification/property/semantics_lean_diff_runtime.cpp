@@ -1,5 +1,8 @@
 #include "semantics_lean_diff_common.hpp"
 #include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
+#include "wire/generated/d3d9_stateblock_tables.generated.hpp"
+#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 namespace dxmt9::semantics_diff {
 
@@ -1443,6 +1446,67 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
   }
 
   CHECK_EQ(idx, responses.size());
+
+  // Wave 2 extracted Lean policy parity checks (zero oracle wire-format drift).
+  for (unsigned mask = 0u; mask < 32u; ++mask) {
+    const bool isEx = (mask & 1u) != 0u;
+    const bool notReset = (mask & 2u) != 0u;
+    const bool poisoned = (mask & 4u) != 0u;
+    const bool queueTerminal = (mask & 8u) != 0u;
+    const bool coreLost = (mask & 16u) != 0u;
+    const auto got =
+        d3d9::generated::deriveDevicePhase(isEx, notReset, poisoned, queueTerminal, coreLost);
+    auto exp = d3d9::generated::DevicePhase::Active;
+    if (coreLost) {
+      exp = d3d9::generated::DevicePhase::Lost;
+    } else if (queueTerminal || poisoned) {
+      exp = isEx ? d3d9::generated::DevicePhase::Lost : d3d9::generated::DevicePhase::NotReset;
+    } else if (notReset && !isEx) {
+      exp = d3d9::generated::DevicePhase::NotReset;
+    }
+    CHECK_EQ(static_cast<unsigned>(got), static_cast<unsigned>(exp));
+  }
+  {
+    using P = d3d9::generated::PeChunkCommitPhase;
+    using E = d3d9::generated::PeChunkCommitEvent;
+    const auto s1 = d3d9::generated::stepPeChunkCommit(P::Idle, E::BeginChunk);
+    CHECK(s1.valid && s1.next == P::Collecting);
+    const auto s2 = d3d9::generated::stepPeChunkCommit(P::Collecting, E::SealAccepted);
+    CHECK(s2.valid && s2.next == P::Sealed);
+    const auto s3 = d3d9::generated::stepPeChunkCommit(P::Sealed, E::BridgePreFailed);
+    CHECK(s3.valid && s3.next == P::Retryable);
+    const auto s4 = d3d9::generated::stepPeChunkCommit(P::Retryable, E::ReopenRetry);
+    CHECK(s4.valid && s4.next == P::Collecting);
+    const auto s5 = d3d9::generated::stepPeChunkCommit(P::Sealed, E::BridgeEffectUnknown);
+    CHECK(s5.valid && s5.next == P::Poisoned);
+    const auto s6 = d3d9::generated::stepPeChunkCommit(P::Poisoned, E::BeginChunk);
+    CHECK(!s6.valid && s6.next == P::Poisoned);
+    const auto s7 = d3d9::generated::stepPeChunkCommit(P::Poisoned, E::Discard);
+    CHECK(s7.valid && s7.next == P::Idle);
+  }
+  {
+    using pipeline::generated::ArchiveRemediationAction;
+    CHECK(!pipeline::generated::shouldEnableSessionCompaction(false, 3u, 4u, 100ull, 4096ull));
+    CHECK(pipeline::generated::shouldEnableSessionCompaction(false, 4u, 4u, 100ull, 4096ull));
+    CHECK(pipeline::generated::shouldEnableSessionCompaction(false, 1u, 4u, 4096ull, 4096ull));
+    CHECK(pipeline::generated::shouldEnableSessionCompaction(true, 0u, 4u, 0ull, 0ull));
+    CHECK(!pipeline::generated::shouldCommitCompactedBase(true, 7ull, 8ull));
+    CHECK(pipeline::generated::shouldCommitCompactedBase(true, 8ull, 8ull));
+    CHECK(!pipeline::generated::shouldMilestoneSave(true, 500ull, 1ull, 100ull, 0ull, 0ull, 300ull,
+                                                    120ull, 50ull));
+    CHECK(pipeline::generated::shouldMilestoneSave(false, 500ull, 1ull, 100ull, 0ull, 0ull, 300ull,
+                                                   120ull, 50ull));
+    CHECK(!pipeline::generated::shouldMilestoneSave(false, 500ull, 1ull, 100ull, 0ull, 2ull, 300ull,
+                                                    120ull, 50ull));
+    CHECK(pipeline::generated::classifyArchiveRemediation(false, false, false, false, false, 0u) ==
+          ArchiveRemediationAction::None);
+    CHECK(pipeline::generated::classifyArchiveRemediation(true, true, true, true, false, 0u) ==
+          ArchiveRemediationAction::RenameCorrupt);
+    CHECK(pipeline::generated::classifyArchiveRemediation(true, false, true, false, false, 0u) ==
+          ArchiveRemediationAction::RenameOutdated);
+    CHECK(pipeline::generated::classifyArchiveRemediation(true, false, false, false, true, 0u) ==
+          ArchiveRemediationAction::WriteAbiStamp);
+  }
 }
 
 }  // namespace dxmt9::semantics_diff

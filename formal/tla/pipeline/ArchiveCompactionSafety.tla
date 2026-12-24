@@ -19,11 +19,15 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
   UseAtomicTempRename,
   EnforceCoverageGuard,
-  SkipMilestoneDuringCompaction
+  SkipMilestoneDuringCompaction,
+  UseImmutableLockFile,
+  RevalidateUnderExclusive
 
 ASSUME UseAtomicTempRename \in BOOLEAN
 ASSUME EnforceCoverageGuard \in BOOLEAN
 ASSUME SkipMilestoneDuringCompaction \in BOOLEAN
+ASSUME UseImmutableLockFile \in BOOLEAN
+ASSUME RevalidateUnderExclusive \in BOOLEAN
 
 MaxDeltaSlots == 4
 MinCapturedForCommit == 2
@@ -39,11 +43,16 @@ VARIABLES
   baseCommittedCount,    \* 0..3 (pipelines present in promoted compacted base)
   sessionEnded,          \* BOOLEAN
   readerSawCorrupt,      \* BOOLEAN
-  baseTruncated          \* BOOLEAN
+  baseTruncated,         \* BOOLEAN
+  archiveGen,            \* 1 | 2 (peer archive upgrade generation)
+  observedOutdated,      \* BOOLEAN (shared-lock check saw outdated archive)
+  concurrentMutation,    \* BOOLEAN (flock on renamed/unlinked inode race)
+  staleRemediation       \* BOOLEAN (remediated stale generation without revalidate)
 
 vars == <<baseState, deltaCount, compactionActive, capturedCount,
           serializerBuffered, milestoneFlushed, baseCommittedCount,
-          sessionEnded, readerSawCorrupt, baseTruncated>>
+          sessionEnded, readerSawCorrupt, baseTruncated,
+          archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
 
 Init ==
   /\ baseState = "valid_full"
@@ -56,6 +65,10 @@ Init ==
   /\ sessionEnded = FALSE
   /\ readerSawCorrupt = FALSE
   /\ baseTruncated = FALSE
+  /\ archiveGen = 1
+  /\ observedOutdated = FALSE
+  /\ concurrentMutation = FALSE
+  /\ staleRemediation = FALSE
 
 TypeOK ==
   /\ baseState \in {"valid_full", "writing_inplace", "truncated"}
@@ -68,6 +81,10 @@ TypeOK ==
   /\ sessionEnded \in BOOLEAN
   /\ readerSawCorrupt \in BOOLEAN
   /\ baseTruncated \in BOOLEAN
+  /\ archiveGen \in {1, 2}
+  /\ observedOutdated \in BOOLEAN
+  /\ concurrentMutation \in BOOLEAN
+  /\ staleRemediation \in BOOLEAN
 
 CapturePipeline ==
   /\ ~sessionEnded
@@ -76,7 +93,8 @@ CapturePipeline ==
   /\ capturedCount' = capturedCount + 1
   /\ serializerBuffered' = serializerBuffered + 1
   /\ UNCHANGED <<baseState, deltaCount, compactionActive, milestoneFlushed,
-                 baseCommittedCount, sessionEnded, readerSawCorrupt, baseTruncated>>
+                 baseCommittedCount, sessionEnded, readerSawCorrupt, baseTruncated,
+                 archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
 
 \* Mid-session milestone save drains the Metal 4 serializer buffer into a
 \* delta slot. Under `SkipMilestoneDuringCompaction = TRUE`, `Archive::notePresent`
@@ -90,14 +108,16 @@ MilestoneSave ==
   /\ milestoneFlushed' = milestoneFlushed + serializerBuffered
   /\ serializerBuffered' = 0
   /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
-                 baseCommittedCount, sessionEnded, readerSawCorrupt, baseTruncated>>
+                 baseCommittedCount, sessionEnded, readerSawCorrupt, baseTruncated,
+                 archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
 
 \* Concurrent reader opens base archive at any time.
 ConcurrentReaderLoad ==
   /\ readerSawCorrupt' = (readerSawCorrupt \/ baseState = "writing_inplace")
   /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
                  serializerBuffered, milestoneFlushed, baseCommittedCount,
-                 sessionEnded, baseTruncated>>
+                 sessionEnded, baseTruncated,
+                 archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
 
 \* Non-atomic writer starts overwriting base in-place (broken path).
 BeginInPlaceBaseWrite ==
@@ -108,7 +128,8 @@ BeginInPlaceBaseWrite ==
   /\ baseState' = "writing_inplace"
   /\ UNCHANGED <<deltaCount, compactionActive, capturedCount,
                  serializerBuffered, milestoneFlushed, baseCommittedCount,
-                 sessionEnded, readerSawCorrupt, baseTruncated>>
+                 sessionEnded, readerSawCorrupt, baseTruncated,
+                 archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
 
 FinishInPlaceBaseWrite ==
   /\ baseState = "writing_inplace"
@@ -119,7 +140,55 @@ FinishInPlaceBaseWrite ==
   /\ serializerBuffered' = 0
   /\ milestoneFlushed' = 0
   /\ sessionEnded' = TRUE
-  /\ UNCHANGED <<capturedCount, readerSawCorrupt, baseTruncated>>
+  /\ UNCHANGED <<capturedCount, readerSawCorrupt, baseTruncated,
+                 archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
+
+\* Shared-lock read observes outdated archive (gen 1) before lock upgrade.
+ObserveOutdatedArchive ==
+  /\ ~sessionEnded
+  /\ ~observedOutdated
+  /\ archiveGen = 1
+  /\ observedOutdated' = TRUE
+  /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
+                 serializerBuffered, milestoneFlushed, baseCommittedCount,
+                 sessionEnded, readerSawCorrupt, baseTruncated,
+                 archiveGen, concurrentMutation, staleRemediation>>
+
+\* Peer upgrades archive to gen 2 while another process is between shared read
+\* and exclusive lock acquisition.
+PeerUpdatesArchive ==
+  /\ ~sessionEnded
+  /\ archiveGen = 1
+  /\ archiveGen' = 2
+  /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
+                 serializerBuffered, milestoneFlushed, baseCommittedCount,
+                 sessionEnded, readerSawCorrupt, baseTruncated,
+                 observedOutdated, concurrentMutation, staleRemediation>>
+
+\* Exclusive lock upgrade either revalidates archiveGen (safe) or blindly
+\* remediates the stale observation (broken path).
+RemediateOutdated ==
+  /\ ~sessionEnded
+  /\ observedOutdated
+  /\ observedOutdated' = FALSE
+  /\ staleRemediation' = (staleRemediation \/ (archiveGen = 2 /\ ~RevalidateUnderExclusive))
+  /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
+                 serializerBuffered, milestoneFlushed, baseCommittedCount,
+                 sessionEnded, readerSawCorrupt, baseTruncated,
+                 archiveGen, concurrentMutation>>
+
+\* Peer acquires flock on a renamed/unlinked archive inode rather than the
+\* immutable `.lock` sidecar while compaction swaps files.
+PeerMutateRenamedInode ==
+  /\ ~sessionEnded
+  /\ ~UseImmutableLockFile
+  /\ ~concurrentMutation
+  /\ capturedCount >= MinCapturedForCommit
+  /\ concurrentMutation' = TRUE
+  /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
+                 serializerBuffered, milestoneFlushed, baseCommittedCount,
+                 sessionEnded, readerSawCorrupt, baseTruncated,
+                 archiveGen, observedOutdated, staleRemediation>>
 
 \* Shutdown commit decision (atomic temp-file + rename when UseAtomicTempRename = TRUE).
 ShutdownCommit ==
@@ -140,14 +209,16 @@ ShutdownCommit ==
                /\ deltaCount' = 0
                /\ compactionActive' = FALSE
                /\ sessionEnded' = TRUE
-               /\ UNCHANGED <<capturedCount, readerSawCorrupt>>
+               /\ UNCHANGED <<capturedCount, readerSawCorrupt,
+                              archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
           ELSE /\ FALSE \* must go through BeginInPlaceBaseWrite / FinishInPlaceBaseWrite
      ELSE \* Short session falls back to delta write; base and existing deltas remain intact.
           /\ sessionEnded' = TRUE
           /\ compactionActive' = FALSE
           /\ UNCHANGED <<baseState, deltaCount, capturedCount,
                          serializerBuffered, milestoneFlushed, baseCommittedCount,
-                         readerSawCorrupt, baseTruncated>>
+                         readerSawCorrupt, baseTruncated,
+                         archiveGen, observedOutdated, concurrentMutation, staleRemediation>>
 
 Done ==
   /\ sessionEnded
@@ -159,6 +230,10 @@ Next ==
   \/ ConcurrentReaderLoad
   \/ BeginInPlaceBaseWrite
   \/ FinishInPlaceBaseWrite
+  \/ ObserveOutdatedArchive
+  \/ PeerUpdatesArchive
+  \/ RemediateOutdated
+  \/ PeerMutateRenamedInode
   \/ ShutdownCommit
   \/ Done
 
@@ -170,6 +245,8 @@ CompactedBaseRetainsAllSessionPipelines ==
   (deltaCount = 0) => (baseCommittedCount = capturedCount)
 DeltaReclaimedOnlyOnValidCompaction ==
   (deltaCount = 0) => (baseState = "valid_full" /\ capturedCount >= MinCapturedForCommit)
+NoConcurrentArchiveMutation == ~concurrentMutation
+NoStaleRemediationOverwrite == ~staleRemediation
 
 FairSpec ==
   /\ Spec

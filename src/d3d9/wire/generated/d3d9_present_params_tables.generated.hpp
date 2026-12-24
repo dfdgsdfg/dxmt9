@@ -182,6 +182,27 @@ struct SceneStepResult {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.DeviceLifecycle.deriveDevicePhase
+[[nodiscard]] inline constexpr DevicePhase deriveDevicePhase(bool isEx, bool notReset, bool recorderPoisoned, bool queueTerminal, bool coreLost) noexcept {
+  if (coreLost) {
+    return DevicePhase::Lost;
+  } else {
+    if ((queueTerminal) || (recorderPoisoned)) {
+      if (isEx) {
+        return DevicePhase::Lost;
+      } else {
+        return DevicePhase::NotReset;
+      }
+    } else {
+      if ((notReset) && ((!(isEx)))) {
+        return DevicePhase::NotReset;
+      } else {
+        return DevicePhase::Active;
+      }
+    }
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.DeviceLifecycle.stepSceneToggle
 [[nodiscard]] inline constexpr SceneStepResult stepSceneToggle(bool isEx, DevicePhase phase, bool inScene, bool isBegin) noexcept {
   const auto blocked_0 = (((phase) == DevicePhase::Active) ? (false) : ((((phase) == DevicePhase::Lost) ? (true) : ((((phase) == DevicePhase::NotReset) ? ((!(isEx))) : (false))))));

@@ -260,4 +260,211 @@ inline constexpr std::array<std::uint32_t, 16> kDefaultSamplerStateTable = {{
   return kDefaultSamplerStateTable[key];
 }
 
+// ============================================================================
+// Wave 2: 5-State PE Chunk Commit FSM (`Dxmt9Semantics.PeRecorder`)
+// ============================================================================
+
+enum class PeChunkCommitPhase : std::uint8_t {
+  Idle = 0u,
+  Collecting = 1u,
+  Sealed = 2u,
+  Retryable = 3u,
+  Poisoned = 4u,
+};
+
+enum class PeChunkCommitEvent : std::uint8_t {
+  BeginChunk = 0u,
+  EmitAccepted = 1u,
+  EmitRolledBackEmpty = 2u,
+  EmitRolledBackNonEmpty = 3u,
+  SealAccepted = 4u,
+  SealFailed = 5u,
+  BridgePreFailed = 6u,
+  ReopenRetry = 7u,
+  BridgeAccepted = 8u,
+  BridgeEffectUnknown = 9u,
+  Poison = 10u,
+  Discard = 11u,
+};
+
+struct PeChunkCommitStep {
+  bool valid = false;
+  PeChunkCommitPhase next = PeChunkCommitPhase::Idle;
+};
+
+// @lean-extracted: Dxmt9Semantics.PeRecorder.stepPeChunkCommit
+[[nodiscard]] inline constexpr PeChunkCommitStep stepPeChunkCommit(PeChunkCommitPhase phase, PeChunkCommitEvent ev) noexcept {
+  switch (ev) {
+    case PeChunkCommitEvent::BeginChunk:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::EmitAccepted:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::EmitRolledBackEmpty:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::EmitRolledBackNonEmpty:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::SealAccepted:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::SealFailed:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::BridgePreFailed:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::ReopenRetry:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Sealed)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::BridgeAccepted:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::BridgeEffectUnknown:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Retryable)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::Poison:
+      switch (phase) {
+        case PeChunkCommitPhase::Idle:
+          return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+        case PeChunkCommitPhase::Collecting:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        case PeChunkCommitPhase::Sealed:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        case PeChunkCommitPhase::Retryable:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        case PeChunkCommitPhase::Poisoned:
+          return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Poisoned)};
+        default:
+          return PeChunkCommitStep{false, phase};
+      }
+    case PeChunkCommitEvent::Discard:
+      return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
+    default:
+      return PeChunkCommitStep{false, phase};
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated

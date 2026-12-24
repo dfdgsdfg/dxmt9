@@ -3,7 +3,9 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/thread_safety.hpp"
+#include "dxmt9_archive_coordinator.hpp"
 #include "dxmt9_archive_prewarm.hpp"
+#include "generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 #include "dxmt9_metal_async_compile.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
@@ -508,63 +510,48 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   const auto sizeBytes = fileSize(archivePath);
   const FileStatToken observedArchiveStat = statFileToken(archivePath);
 
-  enum class Remediation {
-    None,
-    RenameCorrupt,
-    RenameOutdated,
-    WriteAbiStamp,
-  };
-  bool classifiedFailure = false;
-  bool needsAbiStamp = false;
-  bool outdatedFromStamp = false;
-  Remediation remediation = Remediation::None;
-
   // Validate minimum archive size and dxmt9 ABI stamp BEFORE calling
   // loadMetal4Archive: MTL4ArchiveImpl::loadFromURL can crash on corrupt,
   // zero-filled, or incompatible archive files.
   constexpr std::uint64_t kMinArchiveBytes = 64;
   const std::string abiStamp = archivePath + ".abi";
-  if (sizeBytes > 0 && sizeBytes < kMinArchiveBytes) {
-    perf::countPrewarmFailureCorrupt();
-    remediation = Remediation::RenameCorrupt;
-    classifiedFailure = true;
-  } else if (fileExists(abiStamp)) {
-    std::uint32_t stampedAbi = 0;
+  const bool fileTooSmall = (sizeBytes > 0 && sizeBytes < kMinArchiveBytes);
+  const bool abiStampPresent = !fileTooSmall && fileExists(abiStamp);
+  std::uint32_t stampedAbi = 0u;
+  if (abiStampPresent) {
     (void)readAbiStamp(abiStamp, stampedAbi);
-    if (stampedAbi != kArchiveAbiVersion) {
-      perf::countPrewarmFailureSchema();
-      remediation = Remediation::RenameOutdated;
-      outdatedFromStamp = true;
-      classifiedFailure = true;
-    }
-  } else {
-    needsAbiStamp = true;
   }
+  const bool abiMatches = !abiStampPresent || stampedAbi == kArchiveAbiVersion;
+  bool outdatedFromStamp = abiStampPresent && !abiMatches;
+  bool loadSucceeded = false;
+  std::uint32_t failureKind = 0u;
 
-  // Primary classification: load the MTL4Archive once via `loadMetal4Archive`
-  // and inspect any Metal NSError code (invalid file → corrupt, unexpected
-  // element → schema mismatch). Reuses the loaded handle directly so archive
-  // deserialization happens exactly once inside the shared-lock scope.
   metal_base::MtlArchiveHandle archiveProbe;
-  if (!classifiedFailure) {
+  if (!fileTooSmall && abiMatches) {
     int64_t probeErrorCode = 0;
     if (auto loaded = metal_async::loadMetal4Archive(device, archivePath)) {
       archiveProbe = std::move(*loaded);
+      loadSucceeded = static_cast<bool>(archiveProbe);
     } else if (loaded.error().kind == metal_async::ArchiveLoadError::Kind::MetalError) {
       probeErrorCode = loaded.error().code;
     }
     const auto failure = classifyArchiveError(probeErrorCode);
     if (failure == FailureClass::Corrupt) {
-      perf::countPrewarmFailureCorrupt();
-      remediation = Remediation::RenameCorrupt;
-      classifiedFailure = true;
+      failureKind = 1u;
     } else if (failure == FailureClass::Schema) {
-      perf::countPrewarmFailureSchema();
-      remediation = Remediation::RenameOutdated;
-      classifiedFailure = true;
-    } else if (needsAbiStamp) {
-      remediation = Remediation::WriteAbiStamp;
+      failureKind = 2u;
     }
+  }
+
+  const auto remediation = pipeline::generated::classifyArchiveRemediation(
+      /*fileExists=*/true, fileTooSmall, abiStampPresent, abiMatches, loadSucceeded, failureKind);
+  const bool classifiedFailure =
+      remediation == pipeline::generated::ArchiveRemediationAction::RenameCorrupt ||
+      remediation == pipeline::generated::ArchiveRemediationAction::RenameOutdated;
+  if (remediation == pipeline::generated::ArchiveRemediationAction::RenameCorrupt) {
+    perf::countPrewarmFailureCorrupt();
+  } else if (remediation == pipeline::generated::ArchiveRemediationAction::RenameOutdated) {
+    perf::countPrewarmFailureSchema();
   }
 
   if (!classifiedFailure) {
@@ -580,18 +567,18 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   releaseSharedLock(lockFd);
 
   // Never mutate archive/stamp files while holding LOCK_SH: upgrade to an
-  // exclusive lock after releasing LOCK_SH.
-  if (remediation != Remediation::None) {
-    const int exLockFd = acquireArchiveWriteLock(archivePath);
-    if (exLockFd >= 0) {
-      if (remediation == Remediation::RenameCorrupt) {
+  // exclusive lock on the immutable `<path>.lock` sidecar after releasing LOCK_SH.
+  if (remediation != pipeline::generated::ArchiveRemediationAction::None) {
+    ExclusiveArchiveLock exLock(archivePath);
+    if (exLock.locked()) {
+      if (remediation == pipeline::generated::ArchiveRemediationAction::RenameCorrupt) {
         // C37: re-validate under the exclusive lock so a concurrent writer that
         // finished between releasing LOCK_SH and acquiring LOCK_EX does not
         // have its newly written valid archive quarantined as `.corrupt`.
         if (!metal_async::validateArchiveFileIntegrity(archivePath)) {
           quarantineArchiveSet(archivePath, abiStamp, ".corrupt", /*includeAbiStamp=*/false);
         }
-      } else if (remediation == Remediation::RenameOutdated) {
+      } else if (remediation == pipeline::generated::ArchiveRemediationAction::RenameOutdated) {
         // W0.6: re-validate under LOCK_EX so a concurrent upgrade between
         // releasing LOCK_SH and acquiring LOCK_EX is not quarantined.
         bool stillOutdated = true;
@@ -611,7 +598,7 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
         if (stillOutdated) {
           quarantineArchiveSet(archivePath, abiStamp, ".outdated", /*includeAbiStamp=*/true);
         }
-      } else if (remediation == Remediation::WriteAbiStamp) {
+      } else if (remediation == pipeline::generated::ArchiveRemediationAction::WriteAbiStamp) {
         const std::string tmpStamp = abiStamp + ".tmp." + std::to_string(::getpid());
         if (FILE* fp = std::fopen(tmpStamp.c_str(), "w"); fp) {
           const int wrote = std::fprintf(fp, "%u", static_cast<unsigned>(kArchiveAbiVersion));
@@ -624,7 +611,6 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
           }
         }
       }
-      releaseArchiveWriteLock(exLockFd);
     }
   }
 
@@ -671,21 +657,14 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmByt
 }
 
 bool shouldEnableSessionCompaction(const CompactionTriggerInput& input) noexcept {
-  if (input.explicitRequest) {
-    return true;
-  }
-  if (input.populatedDeltaSlots >= kMaxDeltaArchiveSlots && input.totalDeltaBytes > 0u) {
-    return true;
-  }
-  if (input.baseBytes > 0u && input.totalDeltaBytes >= input.baseBytes) {
-    return true;
-  }
-  return false;
+  return pipeline::generated::shouldEnableSessionCompaction(
+      input.explicitRequest, input.populatedDeltaSlots, kMaxDeltaArchiveSlots,
+      input.totalDeltaBytes, input.baseBytes);
 }
 
 bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept {
-  return input.compactionSessionActive && input.capturedPipelines > 0u &&
-         input.capturedPipelines >= input.minCapturedForCommit;
+  return pipeline::generated::shouldCommitCompactedBase(
+      input.compactionSessionActive, input.capturedPipelines, input.minCapturedForCommit);
 }
 
 std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept {
@@ -700,79 +679,47 @@ std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept {
 }
 
 // ---------------------------------------------------------------------
-// R-BACK-3.9 — async load orchestration + backfill queue. Process-scoped
-// (see the header comment on archiveLoadInFlight()).
+// R-BACK-3.9 — async load orchestration delegated to ArchiveCoordinator.
 // ---------------------------------------------------------------------
 
-namespace {
-std::atomic<std::uint32_t> activeAsyncLoads{0u};
-std::mutex archiveLoadCvMutex;
-std::condition_variable archiveLoadCv;
-std::unordered_map<obj_handle_t, metal_base::MtlArchiveHandle> loadedArchivesByDevice
-    DXMT9_GUARDED_BY(archiveLoadCvMutex);
-std::atomic<std::uint64_t> entriesCompiledTotal{0};
-
-void finishArchiveLoadPending() noexcept {
-  {
-    std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-    const auto prev = activeAsyncLoads.load(std::memory_order_relaxed);
-    if (prev > 0u) {
-      activeAsyncLoads.store(prev - 1u, std::memory_order_release);
-    }
-  }
-  archiveLoadCv.notify_all();
-}
-}  // namespace
-
 bool archiveLoadInFlight() noexcept {
-  return activeAsyncLoads.load(std::memory_order_acquire) > 0u;
+  return pipeline::ArchiveCoordinator::instance().anyLoadInFlight();
+}
+
+bool archiveLoadInFlightForDevice(metal_base::MtlDeviceRef device) noexcept {
+  return pipeline::ArchiveCoordinator::instance().loadInFlightForDevice(device);
 }
 
 void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
-  if (!archiveLoadInFlight() || maxWaitMs == 0u) {
-    return;
-  }
-  ScopedUniqueLock lock(archiveLoadCvMutex);
-  archiveLoadCv.wait_for(lock.native(), std::chrono::milliseconds(maxWaitMs),
-                         []() { return activeAsyncLoads.load(std::memory_order_acquire) == 0u; });
+  pipeline::ArchiveCoordinator::instance().waitForInFlightLoad(maxWaitMs);
 }
 
 metal_base::MtlArchiveHandle loadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
-  if (!device) {
-    return {};
-  }
-  std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-  const auto it = loadedArchivesByDevice.find(device.handle);
-  if (it != loadedArchivesByDevice.end() && it->second) {
-    return it->second;
-  }
-  return {};
+  return pipeline::ArchiveCoordinator::instance().loadedArchiveForDevice(device);
 }
 
 void clearLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
-  if (!device) {
-    return;
-  }
-  metal_base::MtlArchiveHandle released{};
-  {
-    std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-    const auto it = loadedArchivesByDevice.find(device.handle);
-    if (it != loadedArchivesByDevice.end()) {
-      released = std::move(it->second);
-      loadedArchivesByDevice.erase(it);
-    }
-  }
+  metal_base::MtlArchiveHandle released =
+      pipeline::ArchiveCoordinator::instance().takeLoadedArchiveForDevice(device);
   if (released) {
     metal_async::releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef{released.handle});
   }
 }
 
 void noteArchiveEntryCompiled() noexcept {
-  entriesCompiledTotal.fetch_add(1, std::memory_order_relaxed);
+  pipeline::ArchiveCoordinator::instance().noteEntryCompiled();
+}
+
+void noteArchiveEntryCompiled(metal_base::MtlDeviceRef device) noexcept {
+  pipeline::ArchiveCoordinator::instance().noteEntryCompiled(device);
 }
 
 std::uint64_t archiveEntriesCompiledTotal() noexcept {
-  return entriesCompiledTotal.load(std::memory_order_relaxed);
+  return pipeline::ArchiveCoordinator::instance().entriesCompiledTotal();
+}
+
+std::uint64_t archiveEntriesCompiledForDevice(metal_base::MtlDeviceRef device) noexcept {
+  return pipeline::ArchiveCoordinator::instance().entriesCompiledForDevice(device);
 }
 
 std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string archivePath,
@@ -788,13 +735,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
     return {};
   }
   ensureParentDir(archivePath);
-  {
-    std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-    if (device) {
-      loadedArchivesByDevice.erase(device.handle);
-    }
-    activeAsyncLoads.fetch_add(1u, std::memory_order_release);
-  }
+  pipeline::ArchiveCoordinator::instance().beginAsyncLoad(device);
 
   const auto maxPrewarmBytes = resolveMaxPrewarmBytes();
   const auto sizeBytes = totalArchiveSetBytes(archivePath);
@@ -812,7 +753,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
     if (onAttach) {
       onAttach({});
     }
-    finishArchiveLoadPending();
+    pipeline::ArchiveCoordinator::instance().finishAsyncLoadWithoutAttach(device);
     return {};
   }
 
@@ -820,21 +761,14 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
       [device, archivePath = std::move(archivePath), onAttach = std::move(onAttach)]() mutable {
         const auto start = std::chrono::steady_clock::now();
         auto loaded = run(device, archivePath, Mode::Full);
-        {
-          std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
-          if (device && loaded) {
-            loadedArchivesByDevice[device.handle] = loaded;
-          } else if (device) {
-            loadedArchivesByDevice.erase(device.handle);
-          }
-        }
+        metal_base::MtlArchiveHandle coordCopy = loaded;
         if (onAttach) {
           onAttach(std::move(loaded));
         }
         const auto elapsed = std::chrono::steady_clock::now() - start;
         perf::countPrewarmAsyncCompletionCpuTime(static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
-        finishArchiveLoadPending();
+        pipeline::ArchiveCoordinator::instance().finishAsyncLoad(device, std::move(coordCopy));
       });
 }
 
@@ -845,30 +779,11 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
 bool shouldMilestoneSave(const MilestoneState& state, std::uint64_t presentMilestone,
                          std::uint64_t quiescencePresents,
                          std::uint64_t reArmBatchEntries) noexcept {
-  if (state.savePoisoned) {
-    return false;
-  }
-  if (state.entriesAddedThisSession == state.entriesAddedAtLastSave) {
-    // Nothing new to persist since the last save (or ever, if
-    // savesPerformed == 0 and no entries arrived yet).
-    return false;
-  }
-  if (state.presentCount < presentMilestone) {
-    return false;
-  }
-  if ((state.presentCount - state.lastNewEntryPresent) < quiescencePresents) {
-    // Still actively adding entries — wait for the compile set to
-    // stabilize before paying for a serialize.
-    return false;
-  }
-  if (state.savesPerformed == 0) {
-    return true;
-  }
-  if (state.savesPerformed == 1) {
-    const auto newSinceLastSave = state.entriesAddedThisSession - state.entriesAddedAtLastSave;
-    return newSinceLastSave >= reArmBatchEntries;
-  }
-  return false;  // Bounded to at most two saves per process.
+  return pipeline::generated::shouldMilestoneSave(
+      state.savePoisoned, state.presentCount, state.lastNewEntryPresent,
+      state.entriesAddedThisSession, state.entriesAddedAtLastSave,
+      static_cast<std::uint64_t>(state.savesPerformed), presentMilestone, quiescencePresents,
+      reArmBatchEntries);
 }
 
 // ---------------------------------------------------------------------

@@ -1,14 +1,7 @@
 ---- MODULE PeRecorderCommit ----
 (***************************************************************************
- * Bounded commit settlement model.  The phase/event vocabulary is the TLA+
- * twin of settleRecorderCommit in d3d9_pe_commit_transition.hpp.
- *
- * PeRecorderCommitTable is generated from that C++ algebra. Every modeled
- * action checks its exact generated row, so changing the C++ transition or
- * forgetting a capture disposition makes the freshness/isomorphism gate fail.
- * Complete deliberately clears commandAccepted and rearms the bounded token
- * sets: this models the reusable builder after WarmEpochAdvance rather than
- * ending the model at the first successful chunk.
+ * Bounded commit settlement model (Wave 2: dead Capture*/Alias*/Parent*
+ * ceremony removed; PoisonReopen negative control added).
  ***************************************************************************)
 EXTENDS Naturals, FiniteSets, Sequences, TLC, PeRecorderCommitTable
 
@@ -17,23 +10,19 @@ CONSTANTS ByteTokens, HandleTokens, PinTokens, PendingTokens, AliasTokens,
 
 ASSUME ByteTokens # {} /\ HandleTokens # {} /\ PinTokens # {} /\
        PendingTokens # {} /\ AliasTokens # {}
-ASSUME Mutation \in {"Guarded", "ParentBeforeAlias", "EarlyReset",
-                     "StuckSuccess"}
+ASSUME Mutation \in {"Guarded", "EarlyReset", "StuckSuccess", "PoisonReopen"}
 ASSUME MaxOperations \in Nat \ {0}
 
-Phases == {"Unsealed", "Sealed", "Accepted", "CaptureSettled",
-           "Draining", "Drained", "Reset", "WarmAdvanced", "Poisoned",
-           "Discarded"}
-CaptureDispositions == {"Pending", "Materialized", "Rejected", "Skipped",
-                        "None"}
+Phases == {"Unsealed", "Sealed", "Accepted", "Draining", "Drained",
+           "Reset", "WarmAdvanced", "Poisoned", "Discarded"}
 
 VARIABLES phase, bytes, sealedBytes, recordCount, handleCount, pins,
           pendingRefs, aliases, parentPending, destroyed, bridgeFailures,
-          commandAccepted, captureDisposition
+          commandAccepted, poisonSeen
 
 vars == <<phase, bytes, sealedBytes, recordCount, handleCount, pins,
           pendingRefs, aliases, parentPending, destroyed, bridgeFailures,
-          commandAccepted, captureDisposition>>
+          commandAccepted, poisonSeen>>
 
 Init ==
   /\ phase = "Unsealed"
@@ -48,7 +37,7 @@ Init ==
   /\ destroyed = <<>>
   /\ bridgeFailures = 0
   /\ commandAccepted = FALSE
-  /\ captureDisposition = "Pending"
+  /\ poisonSeen = FALSE
 
 SealSuccess ==
   /\ phase = "Unsealed"
@@ -58,7 +47,7 @@ SealSuccess ==
   /\ sealedBytes' = bytes
   /\ UNCHANGED <<bytes, recordCount, handleCount, pins, pendingRefs,
                  aliases, parentPending, destroyed, bridgeFailures,
-                 commandAccepted, captureDisposition>>
+                 commandAccepted, poisonSeen>>
 
 SealFailure ==
   /\ phase = "Unsealed"
@@ -69,7 +58,7 @@ SealFailure ==
   /\ bridgeFailures' = bridgeFailures + 1
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
                  pendingRefs, aliases, parentPending, destroyed,
-                 commandAccepted, captureDisposition>>
+                 commandAccepted, poisonSeen>>
 
 BridgePreEffectFailure ==
   /\ phase = "Sealed"
@@ -80,7 +69,7 @@ BridgePreEffectFailure ==
   /\ bridgeFailures' = bridgeFailures + 1
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
                  pendingRefs, aliases, parentPending, destroyed,
-                 commandAccepted, captureDisposition>>
+                 commandAccepted, poisonSeen>>
 
 BridgeEffectUnknown ==
   /\ phase = "Sealed"
@@ -88,10 +77,19 @@ BridgeEffectUnknown ==
   /\ CommitMatches("Sealed", "BridgeEffectUnknown", "Poisoned", "FailStop",
                    FALSE, FALSE, FALSE, FALSE, FALSE)
   /\ phase' = "Poisoned"
+  /\ poisonSeen' = TRUE
   /\ bridgeFailures' = bridgeFailures + 1
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
                  pendingRefs, aliases, parentPending, destroyed,
-                 commandAccepted, captureDisposition>>
+                 commandAccepted>>
+
+PoisonReopen ==
+  /\ Mutation = "PoisonReopen"
+  /\ phase = "Poisoned"
+  /\ phase' = "Unsealed"
+  /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
+                 pendingRefs, aliases, parentPending, destroyed,
+                 bridgeFailures, commandAccepted, poisonSeen>>
 
 BridgeSuccess ==
   /\ phase = "Sealed"
@@ -101,82 +99,27 @@ BridgeSuccess ==
   /\ commandAccepted' = TRUE
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
                  pendingRefs, aliases, parentPending, destroyed,
-                 bridgeFailures, captureDisposition>>
-
-CaptureMaterialized ==
-  /\ phase = "Accepted"
-  /\ CommitMatches("Accepted", "CaptureMaterialized", "CaptureSettled",
-                   "CaptureCommit", FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "CaptureSettled"
-  /\ captureDisposition' = "Materialized"
-  /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
-                 pendingRefs, aliases, parentPending, destroyed,
-                 bridgeFailures, commandAccepted>>
-
-CaptureRejected ==
-  /\ phase = "Accepted"
-  /\ CommitMatches("Accepted", "CaptureRejected", "CaptureSettled",
-                   "CaptureReject", FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "CaptureSettled"
-  /\ captureDisposition' = "Rejected"
-  /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
-                 pendingRefs, aliases, parentPending, destroyed,
-                 bridgeFailures, commandAccepted>>
-
-CaptureSkipped ==
-  /\ phase = "Accepted"
-  /\ CommitMatches("Accepted", "CaptureSkipped", "CaptureSettled", "NoOp",
-                   FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "CaptureSettled"
-  /\ captureDisposition' = "Skipped"
-  /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
-                 pendingRefs, aliases, parentPending, destroyed,
-                 bridgeFailures, commandAccepted>>
+                 bridgeFailures, poisonSeen>>
 
 BeginDrain ==
-  /\ phase = "CaptureSettled"
-  /\ CommitMatches("CaptureSettled", "DrainPending", "Draining", "BeginDrain",
+  /\ phase = "Accepted"
+  /\ CommitMatches("Accepted", "DrainPending", "Draining", "BeginDrain",
                    FALSE, FALSE, FALSE, FALSE, FALSE)
   /\ phase' = "Draining"
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
                  pendingRefs, aliases, parentPending, destroyed,
-                 bridgeFailures, commandAccepted, captureDisposition>>
-
-DrainAlias ==
-  /\ phase = "Draining"
-  /\ aliases # {}
-  /\ CommitMatches("Draining", "DrainAlias", "Draining", "DestroyAlias",
-                   FALSE, FALSE, TRUE, FALSE, FALSE)
-  /\ LET alias == CHOOSE a \in aliases : TRUE IN
-       /\ aliases' = aliases \ {alias}
-       /\ destroyed' = Append(destroyed, alias)
-  /\ UNCHANGED <<phase, bytes, sealedBytes, recordCount, handleCount, pins,
-                 pendingRefs, parentPending, bridgeFailures, commandAccepted,
-                 captureDisposition>>
-
-DrainParent ==
-  /\ phase = "Draining"
-  /\ (aliases = {} \/ Mutation = "ParentBeforeAlias")
-  /\ parentPending
-  /\ CommitMatches("Draining", "DrainParent", "Drained", "DestroyParent",
-                   FALSE, FALSE, TRUE, FALSE, FALSE)
-  /\ phase' = "Drained"
-  /\ parentPending' = FALSE
-  /\ pendingRefs' = {}
-  /\ destroyed' = Append(destroyed, "parent")
-  /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
-                 aliases, bridgeFailures, commandAccepted, captureDisposition>>
+                 bridgeFailures, commandAccepted, poisonSeen>>
 
 DrainComplete ==
   /\ phase = "Draining"
-  /\ aliases = {}
-  /\ ~parentPending
   /\ CommitMatches("Draining", "DrainComplete", "Drained", "FinishDrain",
                    FALSE, FALSE, FALSE, FALSE, FALSE)
   /\ phase' = "Drained"
+  /\ aliases' = {}
+  /\ parentPending' = FALSE
+  /\ pendingRefs' = {}
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pins,
-                 pendingRefs, aliases, parentPending, destroyed,
-                 bridgeFailures, commandAccepted, captureDisposition>>
+                 destroyed, bridgeFailures, commandAccepted, poisonSeen>>
 
 BuilderReset ==
   /\ ((phase = "Drained" /\
@@ -188,8 +131,7 @@ BuilderReset ==
   /\ recordCount' = 0
   /\ handleCount' = 0
   /\ UNCHANGED <<sealedBytes, pins, pendingRefs, aliases, parentPending,
-                 destroyed, bridgeFailures, commandAccepted,
-                 captureDisposition>>
+                 destroyed, bridgeFailures, commandAccepted, poisonSeen>>
 
 WarmEpochAdvance ==
   /\ phase = "Reset"
@@ -199,7 +141,7 @@ WarmEpochAdvance ==
   /\ pins' = {}
   /\ UNCHANGED <<bytes, sealedBytes, recordCount, handleCount, pendingRefs,
                  aliases, parentPending, destroyed, bridgeFailures,
-                 commandAccepted, captureDisposition>>
+                 commandAccepted, poisonSeen>>
 
 Complete ==
   /\ phase = "WarmAdvanced"
@@ -218,7 +160,7 @@ Complete ==
   /\ bridgeFailures' = 0
   /\ commandAccepted' = IF Mutation = "StuckSuccess"
                             THEN commandAccepted ELSE FALSE
-  /\ captureDisposition' = "Pending"
+  /\ poisonSeen' = FALSE
 
 Discard ==
   /\ phase # "Discarded"
@@ -236,15 +178,14 @@ Discard ==
   /\ pendingRefs' = {}
   /\ aliases' = {}
   /\ parentPending' = FALSE
-  /\ captureDisposition' = "None"
   /\ commandAccepted' = FALSE
+  /\ poisonSeen' = FALSE
   /\ UNCHANGED <<destroyed, bridgeFailures>>
 
 Next ==
   SealSuccess \/ SealFailure \/ BridgePreEffectFailure \/
-  BridgeEffectUnknown \/ BridgeSuccess \/
-  CaptureMaterialized \/ CaptureRejected \/ CaptureSkipped \/ BeginDrain \/
-  DrainAlias \/ DrainParent \/ DrainComplete \/ BuilderReset \/
+  BridgeEffectUnknown \/ PoisonReopen \/ BridgeSuccess \/
+  BeginDrain \/ DrainComplete \/ BuilderReset \/
   WarmEpochAdvance \/ Complete \/ Discard
 
 TypeOK ==
@@ -259,7 +200,7 @@ TypeOK ==
   /\ parentPending \in BOOLEAN
   /\ bridgeFailures \in Nat
   /\ commandAccepted \in BOOLEAN
-  /\ captureDisposition \in CaptureDispositions
+  /\ poisonSeen \in BOOLEAN
 
 RetryProjectionStable == phase = "Sealed" /\ bridgeFailures > 0 =>
   /\ bytes = sealedBytes
@@ -274,41 +215,31 @@ NoEarlyDrainReset == Cardinality(pendingRefs) > 0 =>
 AcceptedCommandStable == commandAccepted =>
   phase \notin {"Unsealed", "Sealed"}
 
-CaptureDispositionSettled ==
-  (phase = "Accepted" => captureDisposition = "Pending")
-  /\ (phase = "CaptureSettled" =>
-       captureDisposition \in {"Materialized", "Rejected", "Skipped"})
-
-ExactlyOnceParent ==
-  Cardinality({i \in 1..Len(destroyed) : destroyed[i] = "parent"}) <= 1
-
-AliasBeforeParent ==
-  (\E i \in 1..Len(destroyed) : destroyed[i] = "parent") => aliases = {}
+PoisonedStaysPoisoned ==
+  poisonSeen => phase \in {"Poisoned", "Discarded"}
 
 DiscardDrains == phase = "Discarded" =>
   /\ bytes = {}
   /\ pins = {}
   /\ pendingRefs = {}
-  /\ captureDisposition = "None"
 
 ReusableWarmCompletion ==
   []((phase = "WarmAdvanced") ~>
       ((phase = "Unsealed" /\ ~commandAccepted) \/ phase = "Discarded"))
 
 SuccessfulInternalSettlement ==
-  []((phase = "CaptureSettled") ~>
+  []((phase = "Accepted") ~>
       ((phase = "Unsealed" /\ ~commandAccepted) \/ phase = "Discarded"))
 
 Spec == Init /\ [][Next]_vars /\
-        WF_vars(BeginDrain) /\
-        WF_vars(DrainAlias) /\ WF_vars(DrainParent) /\
-        WF_vars(DrainComplete) /\ WF_vars(BuilderReset) /\
-        WF_vars(WarmEpochAdvance) /\ WF_vars(Complete)
+        WF_vars(BeginDrain) /\ WF_vars(DrainComplete) /\
+        WF_vars(BuilderReset) /\ WF_vars(WarmEpochAdvance) /\
+        WF_vars(Complete)
 
 Progress == [](phase = "Draining" ~> (phase = "Drained" \/ phase = "Discarded"))
 
 THEOREM Spec => []TypeOK /\ []RetryProjectionStable /\ []NoEarlyDrainReset /\
-                 []AcceptedCommandStable /\ []CaptureDispositionSettled /\
-                 []ExactlyOnceParent /\ []AliasBeforeParent /\ []DiscardDrains
+                 []AcceptedCommandStable /\ []PoisonedStaysPoisoned /\
+                 []DiscardDrains
 
 ====

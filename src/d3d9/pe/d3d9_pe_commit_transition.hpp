@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics tla=formal/tla/pe/PeRecorderSettlement.tla
+
 #include "d3d9_pe_recorder_settlement.hpp"
 
 #include <cstdint>
@@ -13,7 +15,6 @@ enum class RecorderCommitPhase : std::uint8_t {
   Unsealed,
   Sealed,
   Accepted,
-  CaptureSettled,
   Draining,
   Drained,
   Reset,
@@ -28,12 +29,7 @@ enum class RecorderCommitEvent : std::uint8_t {
   BridgeAccepted,
   BridgePreEffectFailed,
   BridgeEffectUnknown,
-  CaptureMaterialized,
-  CaptureRejected,
-  CaptureSkipped,
   DrainPending,
-  DrainAlias,
-  DrainParent,
   DrainComplete,
   BuilderReset,
   WarmEpochAdvance,
@@ -46,11 +42,7 @@ enum class RecorderCommitAction : std::uint8_t {
   Retry,
   Seal,
   AcceptCommand,
-  CaptureCommit,
-  CaptureReject,
   BeginDrain,
-  DestroyAlias,
-  DestroyParent,
   FinishDrain,
   ResetBuilder,
   AdvanceWarmEpoch,
@@ -77,10 +69,7 @@ public:
   constexpr bool commandAccepted() const noexcept {
     return action_ == RecorderCommitAction::AcceptCommand;
   }
-  constexpr bool objectDestroy() const noexcept {
-    return action_ == RecorderCommitAction::DestroyAlias ||
-           action_ == RecorderCommitAction::DestroyParent;
-  }
+  constexpr bool objectDestroy() const noexcept { return false; }
   constexpr bool resetBuilder() const noexcept {
     return action_ == RecorderCommitAction::ResetBuilder ||
            action_ == RecorderCommitAction::DiscardAll;
@@ -98,20 +87,15 @@ private:
                                           RecorderCommitAction action) noexcept {
     switch (action) {
       case RecorderCommitAction::NoOp:
-        return next == RecorderCommitPhase::CaptureSettled || next == RecorderCommitPhase::Unsealed;
+        return next == RecorderCommitPhase::Unsealed;
       case RecorderCommitAction::Retry:
         return next == RecorderCommitPhase::Unsealed || next == RecorderCommitPhase::Sealed;
       case RecorderCommitAction::Seal:
         return next == RecorderCommitPhase::Sealed;
       case RecorderCommitAction::AcceptCommand:
         return next == RecorderCommitPhase::Accepted;
-      case RecorderCommitAction::CaptureCommit:
-      case RecorderCommitAction::CaptureReject:
-        return next == RecorderCommitPhase::CaptureSettled;
       case RecorderCommitAction::BeginDrain:
-      case RecorderCommitAction::DestroyAlias:
         return next == RecorderCommitPhase::Draining;
-      case RecorderCommitAction::DestroyParent:
       case RecorderCommitAction::FinishDrain:
         return next == RecorderCommitPhase::Drained;
       case RecorderCommitAction::ResetBuilder:
@@ -201,7 +185,6 @@ inline constexpr RecorderCommitTableRow kRecorderCommitTable[] = {
 #define DXMT9_PE_COMMIT_PHASE_Unsealed false, RecorderCommitPhase::Unsealed
 #define DXMT9_PE_COMMIT_PHASE_Sealed false, RecorderCommitPhase::Sealed
 #define DXMT9_PE_COMMIT_PHASE_Accepted false, RecorderCommitPhase::Accepted
-#define DXMT9_PE_COMMIT_PHASE_CaptureSettled false, RecorderCommitPhase::CaptureSettled
 #define DXMT9_PE_COMMIT_PHASE_Draining false, RecorderCommitPhase::Draining
 #define DXMT9_PE_COMMIT_PHASE_Drained false, RecorderCommitPhase::Drained
 #define DXMT9_PE_COMMIT_PHASE_Reset false, RecorderCommitPhase::Reset
@@ -220,7 +203,6 @@ inline constexpr RecorderCommitTableRow kRecorderCommitTable[] = {
 #undef DXMT9_PE_COMMIT_PHASE_Reset
 #undef DXMT9_PE_COMMIT_PHASE_Drained
 #undef DXMT9_PE_COMMIT_PHASE_Draining
-#undef DXMT9_PE_COMMIT_PHASE_CaptureSettled
 #undef DXMT9_PE_COMMIT_PHASE_Accepted
 #undef DXMT9_PE_COMMIT_PHASE_Sealed
 #undef DXMT9_PE_COMMIT_PHASE_Unsealed

@@ -868,8 +868,8 @@ public:
       }
     }
     D9CDevice* dev = nullptr;
-    const HRESULT hr =
-        hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags, nullptr, &dev));
+    const HRESULT hr = hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags,
+                                                          nullptr, extended_ ? 1u : 0u, &dev));
     if (FAILED(hr)) {
       if (!deferWsi) {
         dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
@@ -1006,8 +1006,8 @@ public:
     D9CDisplayModeEx cdme{};
     if (pFsMode) cdme = toCdme(*pFsMode);
     D9CDevice* dev = nullptr;
-    const HRESULT hr = hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags,
-                                                          pFsMode ? &cdme : nullptr, &dev));
+    const HRESULT hr = hr32(dxmt9c_factory_create_device2(
+        f_, adapter, &cpp, behaviorFlags, pFsMode ? &cdme : nullptr, 1u, &dev));
     if (FAILED(hr)) {
       if (!deferWsi) {
         dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);

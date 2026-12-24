@@ -275,6 +275,14 @@ void dxmt9PeReleaseWsiBindingAfterQuiescence(D3D9PeWsiBinding& binding) noexcept
   binding = {};
 }
 
+void dxmt9PeReleaseWsiBindingNeverAdopted(D3D9PeWsiBinding& binding) noexcept {
+  dxmt9PeReleaseWsiBindingAfterQuiescence(binding);
+}
+
+bool dxmt9PeIsHeadlessHwnd(HWND hwnd) noexcept {
+  return isHeadlessHwnd(hwnd);
+}
+
 HRESULT dxmt9PeTeardownAndReleaseWsiBinding(D9CSwapChain* swapChain,
                                             D3D9PeWsiBinding& binding) noexcept {
   if (binding.protocol == SurfaceProtocol::Unsupported) {

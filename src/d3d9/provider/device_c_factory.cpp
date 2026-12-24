@@ -374,6 +374,7 @@ extern "C" int32_t dxmt9c_factory_get_adapter_luid(D9CFactory* f, uint32_t adapt
 extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter,
                                                  const D9CPresentParams* pp, uint32_t behaviorFlags,
                                                  const D9CDisplayModeEx* fullscreen,
+                                                 uint32_t isExtended,
                                                  D9CDevice** outDevice) {
   if (outDevice) {
     *outDevice = nullptr;
@@ -394,9 +395,11 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
 
   if (fullscreen) {
     auto dmex = dmExFromC(*fullscreen);
-    dev = f->fac().createDeviceWithStatus(adapter, params, &dmex, behaviorFlags, true, createHr);
+    dev = f->fac().createDeviceWithStatus(adapter, params, &dmex, behaviorFlags, isExtended != 0u,
+                                          createHr);
   } else {
-    dev = f->fac().createDeviceWithStatus(adapter, params, nullptr, behaviorFlags, true, createHr);
+    dev = f->fac().createDeviceWithStatus(adapter, params, nullptr, behaviorFlags, isExtended != 0u,
+                                          createHr);
   }
   if (!dev) {
     dxmt9DebugLog("factory_create_device failed hr=0x%08x", static_cast<unsigned>(createHr));
@@ -420,7 +423,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
         d);
     using namespace dxmt9;
     {
-      const std::size_t progressBytes = std::max<std::size_t>(sizeof(D9CSharedQueueProgress), 64u);
+      const std::size_t progressBytes = std::max<std::size_t>(sizeof(D9CSharedQueueProgress), 128u);
       auto low = allocateLow4GB(progressBytes);
       if (low.ptr && pointerRangeFits32Bit(low.ptr, progressBytes)) {
         std::memset(low.ptr, 0, sizeof(D9CSharedQueueProgress));

@@ -113,6 +113,7 @@ public:
   bool savePoisoned() const noexcept { return savePoisoned_.load(std::memory_order_acquire); }
 
 private:
+  bool computeWriteDelta(bool forceCompactedBase) const noexcept;
   void triggerSave(const char* reason, bool forceCompactedBase = false) DXMT9_REQUIRES(mutex_);
 
   metal_base::MtlDeviceHandle device_{};

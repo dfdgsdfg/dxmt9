@@ -64,6 +64,7 @@ inductive LifecycleOp where
   | ResetEx (validParams fsSupported backendOk : Bool)
   | ObserveLoss
   | ObserveOccluded
+  | RecoverLoss
   deriving DecidableEq, Repr
 
 /-- Closed device lifecycle state. -/
@@ -99,6 +100,18 @@ def queryCheckDeviceState (phase : DevicePhase) (occluded : Bool) : LifecycleOut
   | .Lost     => .DeviceLost
   | .NotReset => .DeviceNotReset
   | .Active   => if occluded then .PresentOccluded else .Ok
+
+/-- Unified pure device phase derivation shared across PE, Provider, and Core.
+    Core loss dominates; queue fail-stop or recorder poison becomes `Lost` on
+    D3D9Ex and resettable `NotReset` on base D3D9; `notReset` applies only to
+    base D3D9 devices. -/
+def deriveDevicePhase (isEx notReset recorderPoisoned queueTerminal coreLost : Bool) :
+    DevicePhase :=
+  if coreLost then .Lost
+  else if queueTerminal || recorderPoisoned then
+    if isEx then .Lost else .NotReset
+  else if notReset && !isEx then .NotReset
+  else .Active
 
 /-- Closed `BeginScene()` / `EndScene()` 2-state toggle (`R-CORE-3.4`). -/
 def stepSceneToggle (isEx : Bool) (phase : DevicePhase) (inScene : Bool) (isBegin : Bool) :
@@ -142,6 +155,8 @@ def stepDeviceLifecycle (s : DeviceLifecycleState) (op : LifecycleOp) :
     (.Ok, { s with phase := .Lost })
   | .ObserveOccluded =>
     (.Ok, { s with occluded := true })
+  | .RecoverLoss =>
+    (.Ok, { s with phase := if !s.isEx && s.phase == .Lost then .NotReset else s.phase })
   | .Reset validParams fsSupported backendOk =>
     if !validParams then
       (.InvalidCall, s)
@@ -249,6 +264,8 @@ theorem ex_device_never_enters_not_reset
     | EndScene => exact hNe
     | ObserveLoss => intro h; cases h
     | ObserveOccluded => exact hNe
+    | RecoverLoss =>
+      simp [stepDeviceLifecycle, hNe]
     | Reset vp fs bo =>
       cases vp <;> cases fs <;> cases bo <;>
         simp [stepDeviceLifecycle, resetFailureEntersNotReset, resetPoolDefaultBlocked, hNe]
@@ -285,5 +302,33 @@ theorem successful_reset_restores_active_clears_scene_and_advances_epoch
     | mk isEx phase occluded inScene poolDefaultCount epoch =>
       cases vp <;> cases fs <;> cases bo <;> cases isEx <;>
         simp [stepDeviceLifecycle] at hOk ⊢
+
+/-- **Theorem 9 (Wave 2)**: `deriveDevicePhase` never returns `NotReset` for D3D9Ex. -/
+theorem derive_device_phase_ex_never_not_reset (nr rp qt cl : Bool) :
+    deriveDevicePhase true nr rp qt cl ≠ .NotReset := by
+  cases nr <;> cases rp <;> cases qt <;> cases cl <;> decide
+
+/-- **Theorem 10 (Wave 2)**: On base D3D9 without core loss, a terminal queue
+    maps deterministically to resettable `NotReset`. -/
+theorem derive_device_phase_failstop_resettable (nr rp : Bool) :
+    deriveDevicePhase false nr rp true false = .NotReset := by
+  cases nr <;> cases rp <;> decide
+
+/-- **Theorem 11 (Wave 2)**: Core loss dominates all other inputs in `deriveDevicePhase`. -/
+theorem derive_device_phase_core_lost_dominates (isEx nr rp qt : Bool) :
+    deriveDevicePhase isEx nr rp qt true = .Lost := by
+  cases isEx <;> cases nr <;> cases rp <;> cases qt <;> decide
+
+/-- **Theorem 12 (Wave 2)**: `RecoverLoss` transitions a base D3D9 `Lost` device
+    to `NotReset` so subsequent `Reset()` can recover it. -/
+theorem recover_loss_transitions_base_lost_to_not_reset (s : DeviceLifecycleState)
+    (hBase : s.isEx = false) (hLost : s.phase = .Lost) :
+    (stepDeviceLifecycle s .RecoverLoss).2.phase = .NotReset := by
+  cases s with
+  | mk isEx phase occluded inScene poolDefaultCount epoch =>
+    simp only at hBase hLost
+    subst hBase
+    subst hLost
+    simp [stepDeviceLifecycle]
 
 end Dxmt9Semantics.DeviceLifecycle

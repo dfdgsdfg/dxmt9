@@ -1,3 +1,4 @@
+// @formal-binding: domain=present lean=Dxmt9Semantics.WsiLifecycleSemantics tla=formal/tla/present/WsiPresenterReplacement.tla
 // @formal-binding: domain=present lean=Dxmt9Semantics.WsiLifecycleSemantics tla=formal/tla/present/WsiSurfaceQuiescentRelease.tla
 #include "present/dxmt9_presenter.hpp"
 #include "core_format_utils.hpp"
@@ -27,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace dxmt9::core {
@@ -557,6 +559,145 @@ std::shared_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
   return {};
 }
 
+class SwapChain::UnixQuiescenceWitness {
+public:
+  static UnixQuiescenceWitness acquire(dxmt9::Device& device) noexcept {
+    const auto disp = device.beginWsiQuiescence();
+    return UnixQuiescenceWitness(dxmt9::wsi::quiescenceComplete(disp) ? &device : nullptr, disp);
+  }
+
+  UnixQuiescenceWitness(UnixQuiescenceWitness&& other) noexcept
+      : device_(std::exchange(other.device_, nullptr)), disposition_(other.disposition_) {}
+  UnixQuiescenceWitness& operator=(UnixQuiescenceWitness&& other) noexcept {
+    if (this != &other) {
+      reset();
+      device_ = std::exchange(other.device_, nullptr);
+      disposition_ = other.disposition_;
+    }
+    return *this;
+  }
+  ~UnixQuiescenceWitness() { reset(); }
+
+  UnixQuiescenceWitness(const UnixQuiescenceWitness&) = delete;
+  UnixQuiescenceWitness& operator=(const UnixQuiescenceWitness&) = delete;
+
+  bool complete() const noexcept {
+    return device_ != nullptr && dxmt9::wsi::quiescenceComplete(disposition_);
+  }
+  dxmt9::wsi::QuiescenceDisposition disposition() const noexcept { return disposition_; }
+
+private:
+  UnixQuiescenceWitness(dxmt9::Device* device,
+                        dxmt9::wsi::QuiescenceDisposition disposition) noexcept
+      : device_(device), disposition_(disposition) {}
+
+  void reset() noexcept {
+    if (auto* dev = std::exchange(device_, nullptr)) {
+      dev->endWsiQuiescence();
+    }
+  }
+
+  dxmt9::Device* device_ = nullptr;
+  dxmt9::wsi::QuiescenceDisposition disposition_ = dxmt9::wsi::QuiescenceDisposition::QueueStopped;
+};
+
+class SwapChain::RegisteredPresenterCandidate {
+public:
+  static RegisteredPresenterCandidate create(
+      dxmt9::CommandQueue& queue, std::shared_ptr<dxmt9::Presenter> presenter,
+      std::shared_ptr<dxmt9::HeadlessPresentOutput> headless = {}) noexcept {
+    if (!presenter || !presenter->valid()) {
+      return RegisteredPresenterCandidate();
+    }
+    const PresentId id = queue.registerPresenter(presenter);
+    if (!id) {
+      return RegisteredPresenterCandidate();
+    }
+    return RegisteredPresenterCandidate(&queue, std::move(presenter), std::move(headless), id);
+  }
+
+  RegisteredPresenterCandidate() noexcept = default;
+  RegisteredPresenterCandidate(RegisteredPresenterCandidate&& other) noexcept
+      : queue_(std::exchange(other.queue_, nullptr)),
+        presenter_(std::move(other.presenter_)),
+        headless_(std::move(other.headless_)),
+        presentId_(std::exchange(other.presentId_, PresentId{})) {}
+  RegisteredPresenterCandidate& operator=(RegisteredPresenterCandidate&& other) noexcept {
+    if (this != &other) {
+      reset();
+      queue_ = std::exchange(other.queue_, nullptr);
+      presenter_ = std::move(other.presenter_);
+      headless_ = std::move(other.headless_);
+      presentId_ = std::exchange(other.presentId_, PresentId{});
+    }
+    return *this;
+  }
+  ~RegisteredPresenterCandidate() { reset(); }
+
+  RegisteredPresenterCandidate(const RegisteredPresenterCandidate&) = delete;
+  RegisteredPresenterCandidate& operator=(const RegisteredPresenterCandidate&) = delete;
+
+  bool valid() const noexcept { return presenter_ != nullptr && presenter_->valid(); }
+  bool registered() const noexcept { return queue_ != nullptr && static_cast<bool>(presentId_); }
+  PresentId presentId() const noexcept { return presentId_; }
+
+  void take(std::shared_ptr<dxmt9::Presenter>& outPresenter,
+            std::shared_ptr<dxmt9::HeadlessPresentOutput>& outHeadless,
+            PresentId& outId) noexcept {
+    queue_ = nullptr;
+    outPresenter = std::move(presenter_);
+    outHeadless = std::move(headless_);
+    outId = std::exchange(presentId_, PresentId{});
+  }
+
+private:
+  RegisteredPresenterCandidate(dxmt9::CommandQueue* queue,
+                               std::shared_ptr<dxmt9::Presenter> presenter,
+                               std::shared_ptr<dxmt9::HeadlessPresentOutput> headless,
+                               PresentId id) noexcept
+      : queue_(queue),
+        presenter_(std::move(presenter)),
+        headless_(std::move(headless)),
+        presentId_(id) {}
+
+  void reset() noexcept {
+    if (queue_ && presentId_) {
+      queue_->unregisterPresenter(presentId_);
+    }
+    queue_ = nullptr;
+    presentId_ = PresentId{};
+    presenter_.reset();
+    headless_.reset();
+  }
+
+  dxmt9::CommandQueue* queue_ = nullptr;
+  std::shared_ptr<dxmt9::Presenter> presenter_{};
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> headless_{};
+  PresentId presentId_{};
+};
+
+bool SwapChain::commitPresenterReplacement(UnixQuiescenceWitness&& witness,
+                                           RegisteredPresenterCandidate&& candidate,
+                                           const WsiBindingMetadata* metadata) noexcept {
+  if (!dxmt9::wsi::presenterReplacementMayCommit(candidate.valid(), candidate.registered(),
+                                                 witness.disposition())) {
+    return false;
+  }
+  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
+  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
+  {
+    std::lock_guard wsiLock(wsiMutex_);
+    unregisterPresenter(&droppedPresenter, &droppedHeadless);
+    candidate.take(presenter_, headlessOutput_, presentId_);
+    if (metadata) {
+      wsiProtocol_ = metadata->protocol;
+      wsiHwnd_ = metadata->hwnd;
+      wsiLayerToken_ = metadata->layerToken;
+    }
+  }
+  return true;
+}
+
 bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> output) noexcept {
   std::lock_guard transitionLock(wsiTransitionMutex_);
   if (!output) {
@@ -566,38 +707,20 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
   if (!upper || !upper->metalDevice()) {
     return false;
   }
-  const auto quiescence = upper->beginWsiQuiescence();
-  if (!dxmt9::wsi::quiescenceComplete(quiescence)) {
+  auto witness = UnixQuiescenceWitness::acquire(*upper);
+  if (!witness.complete()) {
     return false;
   }
-  WsiQuiescenceScope quiescenceScope(*upper);
-  std::shared_ptr<dxmt9::Presenter> candidate;
+  std::shared_ptr<dxmt9::Presenter> presenter;
   try {
-    candidate = std::make_shared<dxmt9::Presenter>(upper->metalDevice(), std::move(output),
+    presenter = std::make_shared<dxmt9::Presenter>(upper->metalDevice(), std::move(output),
                                                    upper->shaderArchive());
   } catch (...) {
     return false;
   }
-  if (!candidate || !candidate->valid()) {
-    return false;
-  }
-  const PresentId candidateId = upper->queue().registerPresenter(candidate);
-  if (!candidateId) {
-    return false;
-  }
-  if (!dxmt9::wsi::presenterReplacementMayCommit(true, true, quiescence)) {
-    upper->queue().unregisterPresenter(candidateId);
-    return false;
-  }
-  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
-  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
-  {
-    std::lock_guard wsiLock(wsiMutex_);
-    unregisterPresenter(&droppedPresenter, &droppedHeadless);
-    presenter_ = std::move(candidate);
-    presentId_ = candidateId;
-  }
-  return true;
+  auto candidate =
+      RegisteredPresenterCandidate::create(upper->queue(), std::move(presenter), {});
+  return commitPresenterReplacement(std::move(witness), std::move(candidate), nullptr);
 }
 
 void SwapChain::restoreWindowPresenter() noexcept {
@@ -615,35 +738,16 @@ void SwapChain::restoreWindowPresenter() noexcept {
   if (!upper) {
     return;
   }
-  const auto quiescence = upper->beginWsiQuiescence();
-  if (!dxmt9::wsi::quiescenceComplete(quiescence)) {
+  auto witness = UnixQuiescenceWitness::acquire(*upper);
+  if (!witness.complete()) {
     return;
   }
-  WsiQuiescenceScope quiescenceScope(*upper);
   HResult failure = D3DERR_NOTAVAILABLE;
   std::shared_ptr<dxmt9::HeadlessPresentOutput> candidateHeadless;
-  auto candidate =
-      makeWindowPresenter(protocol, hwnd, layerToken, failure, &candidateHeadless);
-  if (!candidate || !candidate->valid()) {
-    return;
-  }
-  const PresentId candidateId = upper->queue().registerPresenter(candidate);
-  if (!candidateId) {
-    return;
-  }
-  if (!dxmt9::wsi::presenterReplacementMayCommit(true, true, quiescence)) {
-    upper->queue().unregisterPresenter(candidateId);
-    return;
-  }
-  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
-  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
-  {
-    std::lock_guard wsiLock(wsiMutex_);
-    unregisterPresenter(&droppedPresenter, &droppedHeadless);
-    presenter_ = std::move(candidate);
-    headlessOutput_ = std::move(candidateHeadless);
-    presentId_ = candidateId;
-  }
+  auto presenter = makeWindowPresenter(protocol, hwnd, layerToken, failure, &candidateHeadless);
+  auto candidate = RegisteredPresenterCandidate::create(upper->queue(), std::move(presenter),
+                                                        std::move(candidateHeadless));
+  (void)commitPresenterReplacement(std::move(witness), std::move(candidate), nullptr);
 }
 
 HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
@@ -658,19 +762,19 @@ HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
   if (!upper) {
     return D3DERR_NOTAVAILABLE;
   }
-  const auto quiescence = upper->beginWsiQuiescence();
-  if (!dxmt9::wsi::quiescenceComplete(quiescence)) {
+  auto witness = UnixQuiescenceWitness::acquire(*upper);
+  if (!witness.complete()) {
     return D3DERR_NOTAVAILABLE;
   }
-  WsiQuiescenceScope quiescenceScope(*upper);
   HResult failure = D3DERR_NOTAVAILABLE;
   std::shared_ptr<dxmt9::HeadlessPresentOutput> candidateHeadless;
-  auto candidate = makeWindowPresenter(protocol, hwnd, layerToken, failure, &candidateHeadless);
-  if (!candidate || !candidate->valid()) {
+  auto presenter = makeWindowPresenter(protocol, hwnd, layerToken, failure, &candidateHeadless);
+  if (!presenter || !presenter->valid()) {
     return failure;
   }
-  const PresentId candidateId = upper->queue().registerPresenter(candidate);
-  if (!candidateId) {
+  auto candidate = RegisteredPresenterCandidate::create(upper->queue(), std::move(presenter),
+                                                        std::move(candidateHeadless));
+  if (!candidate.registered()) {
     return E_OUTOFMEMORY;
   }
 
@@ -678,21 +782,9 @@ HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
   // the already-installed Metal view for a same-client-view rebind; the
   // LayerAcquisition claim registry keeps that one physical view alive while
   // registry ownership moves from the old Presenter to the candidate.
-  if (!dxmt9::wsi::presenterReplacementMayCommit(true, true, quiescence)) {
-    upper->queue().unregisterPresenter(candidateId);
+  const WsiBindingMetadata meta{protocol, hwnd, layerToken};
+  if (!commitPresenterReplacement(std::move(witness), std::move(candidate), &meta)) {
     return D3DERR_NOTAVAILABLE;
-  }
-  std::shared_ptr<dxmt9::Presenter> droppedPresenter;
-  std::shared_ptr<dxmt9::HeadlessPresentOutput> droppedHeadless;
-  {
-    std::lock_guard wsiLock(wsiMutex_);
-    unregisterPresenter(&droppedPresenter, &droppedHeadless);
-    presenter_ = std::move(candidate);
-    headlessOutput_ = std::move(candidateHeadless);
-    presentId_ = candidateId;
-    wsiProtocol_ = protocol;
-    wsiHwnd_ = hwnd;
-    wsiLayerToken_ = layerToken;
   }
   return D3D_OK;
 }

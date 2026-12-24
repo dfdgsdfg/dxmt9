@@ -37,6 +37,7 @@
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
+#include "wire/d3d9_shared_ring_abi.hpp"
 
 #ifndef S_PRESENT_OCCLUDED
 #define S_PRESENT_OCCLUDED ((HRESULT)0x08760878L)
@@ -675,7 +676,12 @@ private:
   StateBlockDepthStencilRef stateBlockDepthStencilRef(IDirect3DSurface9* value) const noexcept;
   void discardPreparedStateBlockApply() noexcept;
 
+  dxmt9::d3d9::generated::DevicePhase currentDevicePhase() const noexcept;
+  [[nodiscard]] HRESULT failRecorder(HRESULT hr = D3DERR_DEVICELOST,
+                                     bool enterNotReset = false) noexcept;
   void poisonStateBlockTransaction() noexcept;
+  HRESULT executeResetTransaction(D3DPRESENT_PARAMETERS* pPP, const D3DDISPLAYMODEEX* pFsMode,
+                                  bool isEx) noexcept;
 
   template <typename Table, typename Key, typename Validated>
   static void setRecordedRef(Table table, Key slot, const Validated& validated) noexcept {

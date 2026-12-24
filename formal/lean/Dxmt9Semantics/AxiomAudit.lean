@@ -658,3 +658,18 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TexturePolicyPresent.buggy_hud_div_zero_refuted
 #print axioms Dxmt9Semantics.WsiLifecycle.plausible_objc_handle_nonzero_and_aligned
 #print axioms Dxmt9Semantics.WsiLifecycle.borrow_layer_token_forbids_zero
+
+-- Wave 2: Device lifecycle derivation, WSI rollback, 5-state PE chunk FSM, Archive policies
+#print axioms Dxmt9Semantics.DeviceLifecycle.derive_device_phase_ex_never_not_reset
+#print axioms Dxmt9Semantics.DeviceLifecycle.derive_device_phase_failstop_resettable
+#print axioms Dxmt9Semantics.DeviceLifecycle.derive_device_phase_core_lost_dominates
+#print axioms Dxmt9Semantics.DeviceLifecycle.recover_loss_transitions_base_lost_to_not_reset
+#print axioms Dxmt9Semantics.WsiLifecycle.restore_old_preserves_active_binding
+#print axioms Dxmt9Semantics.PeRecorder.poisoned_only_cleared_by_discard
+#print axioms Dxmt9Semantics.PeRecorder.bridge_effect_unknown_always_poisons
+#print axioms Dxmt9Semantics.PeRecorder.bridge_pre_failed_is_retryable_not_poisoned
+#print axioms Dxmt9Semantics.PeRecorder.bridge_accepted_returns_idle
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_poisoned_never_saves
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_bounded_at_two
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.compacted_base_requires_active_and_coverage
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.remediation_never_quarantines_missing_file

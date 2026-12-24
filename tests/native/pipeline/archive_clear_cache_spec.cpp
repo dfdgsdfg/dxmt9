@@ -67,10 +67,12 @@ void testSelectiveDeletion() {
 void testContendedLockFallback() {
   TempDir dir("dxmt9_clear_cache_contended");
   const auto base = dir.path / "dxmt9-shaders-v21.apple_m1.metallib-archive";
+  const auto lockFile = dir.path / "dxmt9-shaders-v21.apple_m1.metallib-archive.lock";
   writeDummy(base, "in-use-archive");
+  writeDummy(lockFile, "");
 
-  const int fd = ::open(base.c_str(), O_RDONLY | O_CLOEXEC);
-  check(fd >= 0, "failed to open test archive for lock simulation");
+  const int fd = ::open(lockFile.c_str(), O_RDONLY | O_CLOEXEC);
+  check(fd >= 0, "failed to open test archive lock sidecar for lock simulation");
   check(::flock(fd, LOCK_SH | LOCK_NB) == 0, "failed to acquire shared lock");
 
   const auto res = dxmt9::archive_prewarm::clearShaderArchiveCache(base.string());

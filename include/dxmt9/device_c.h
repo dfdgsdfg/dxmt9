@@ -159,6 +159,43 @@ typedef struct D9CDisplayModeEx {
   uint32_t scanLineOrdering; /* D3DDISPLAYSCANLINEORDERING */
 } D9CDisplayModeEx;
 
+typedef enum D9CResetFlavor {
+  D9C_RESET_FLAVOR_BASE = 0,
+  D9C_RESET_FLAVOR_EX = 1,
+} D9CResetFlavor;
+
+typedef enum D9CResetAdoptedBinding {
+  D9C_RESET_ADOPTED_NONE = 0,
+  D9C_RESET_ADOPTED_OLD = 1,
+  D9C_RESET_ADOPTED_CANDIDATE = 2,
+} D9CResetAdoptedBinding;
+
+enum {
+  D9C_RESET_REQ_ALLOW_HEADLESS_FALLBACK = 1u,
+  D9C_RESET_OUTCOME_FLAG_CANDIDATE_HEADLESS = 1u,
+};
+
+typedef struct D9CResetRequest {
+  uint32_t structSize;
+  uint32_t flavor;
+  uint32_t hasFullscreenMode;
+  uint32_t hasCandidateWsi;
+  uint32_t hasFallbackWsi;
+  uint32_t flags;
+  D9CPresentParams presentParams;
+  D9CDisplayModeEx fullscreenMode;
+  D9CWsiSurfaceBinding candidateWsi;
+  D9CWsiSurfaceBinding fallbackWsi;
+} D9CResetRequest;
+
+typedef struct D9CResetOutcome {
+  int32_t hr;
+  uint32_t adoptedBinding;
+  uint32_t deviceEpoch;
+  uint32_t flags;
+  D9CPresentParams actualPresentParams;
+} D9CResetOutcome;
+
 typedef struct D9CAdapterIdentifier {
   char driver[512];
   char description[512];
@@ -553,6 +590,7 @@ typedef struct D9CSharedQueueProgress {
   uint32_t sharedCommandRingSlotCapacity;
   uint64_t sharedConstRingAddr;
   uint64_t sharedConstRingCapacity;
+  uint64_t healthWord;
 } D9CSharedQueueProgress;
 
 typedef struct D9CSharedQuerySlot {
@@ -1142,6 +1180,7 @@ DXMT9_NODISCARD int32_t dxmt9c_factory_create_device2(D9CFactory*, uint32_t adap
                                                       const D9CPresentParams*,
                                                       uint32_t behaviorFlags,
                                                       const D9CDisplayModeEx* fullscreenMode,
+                                                      uint32_t isExtended,
                                                       D9CDevice** outDevice);
 
 /* ── device ──────────────────────────────────────────────────────────────── */
@@ -1153,7 +1192,8 @@ DXMT9_NODISCARD int32_t dxmt9c_device_get_shared_progress(D9CDevice*, uint64_t* 
 DXMT9_NODISCARD int32_t dxmt9c_device_get_caps(D9CDevice*, D9CCaps* out);
 DXMT9_NODISCARD int32_t dxmt9c_device_test_cooperative_level(D9CDevice*);
 DXMT9_NODISCARD int32_t dxmt9c_device_check_device_state(D9CDevice*, uint64_t destWindow);
-DXMT9_NODISCARD int32_t dxmt9c_device_prepare_reset(D9CDevice*);
+DXMT9_NODISCARD int32_t dxmt9c_device_reset_transaction(D9CDevice*, const D9CResetRequest*,
+                                                        D9CResetOutcome*);
 DXMT9_NODISCARD int32_t dxmt9c_device_reset(D9CDevice*, const D9CPresentParams*);
 DXMT9_NODISCARD int32_t dxmt9c_device_reset_ex(D9CDevice*, const D9CPresentParams*,
                                                const D9CDisplayModeEx*);

@@ -14,7 +14,7 @@ bool liveQueryRing(const PeProductionSemanticRecorderState& state) noexcept {
   return state.sharedCommandRingActive.load(std::memory_order_acquire) && hdr &&
          state.sharedQueueProgress &&
          __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
-         __atomic_load_n(&state.sharedQueueProgress->failStopOrLost, __ATOMIC_ACQUIRE) == 0u;
+         !dxmt9::d3d9::loadDeviceHealthWord(state.sharedQueueProgress).failStopOrLost();
 }
 
 class PeTraceWaitScope {
@@ -119,7 +119,7 @@ HRESULT D3D9DeviceImpl::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef
   ensureSharedCommandRingInitializedLocked();
   auto& state = *semanticRecorderState_;
   if (!liveQueryRing(state) ||
-      __atomic_load_n(&state.sharedQueueProgress->deviceEpoch, __ATOMIC_ACQUIRE) != issueEpoch) {
+      dxmt9::d3d9::loadDeviceHealthWord(state.sharedQueueProgress).epoch != issueEpoch) {
     return S_FALSE;
   }
   return state.occlusionHintBudget.onQualifiedEnd(state.owner.referencesQuery(query), issueEpoch)
@@ -131,7 +131,7 @@ HRESULT D3D9DeviceImpl::submitDeferredOcclusionLocked() noexcept {
   auto& state = *semanticRecorderState_;
   const bool live = liveQueryRing(state) && state.owner.hasQueryIssue();
   const auto epoch =
-      live ? __atomic_load_n(&state.sharedQueueProgress->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
+      live ? dxmt9::d3d9::loadDeviceHealthWord(state.sharedQueueProgress).epoch : 0u;
   if (!state.occlusionHintBudget.beforeDraw(live, epoch)) return S_OK;
   // As for CapacityPre, leave pending state and constants with the new draw.
   // Later GetData can safely repeat the monotone request if necessary.
@@ -363,7 +363,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   const auto* sp = state.sharedQueueProgress;
   auto isFailStopped = [&]() noexcept {
     return (hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) ||
-           (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u);
+           (sp && dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost());
   };
   if (isFailStopped()) {
     return false;
@@ -539,7 +539,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   const auto* sp = state.sharedQueueProgress;
   auto isFailStopped = [&]() noexcept {
     return (hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) ||
-           (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u);
+           (sp && dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost());
   };
   if (isFailStopped()) {
     return false;

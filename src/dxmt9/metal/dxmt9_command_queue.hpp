@@ -335,7 +335,6 @@ private:
   // callbacks never contend with CommandQueue::mutex_.
   mutable std::mutex completionMutex_ DXMT9_ACQUIRED_AFTER(mutex_);
   std::condition_variable presentCompletedCv_;
-  std::atomic<bool> stop_{false};
   bool wsiQuiescenceActive_ DXMT9_GUARDED_BY(mutex_) = false;
   bool presentOrdinalAborted_ DXMT9_GUARDED_BY(completionMutex_) = false;
   std::uint64_t completedPresentOrdinal_ DXMT9_GUARDED_BY(completionMutex_) = 0;

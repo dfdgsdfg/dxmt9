@@ -7,6 +7,7 @@
 #include "provider/device_c_common.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "provider/device_c_direct_wire_ingress.hpp"
+#include "wire/d3d9_shared_ring_abi.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
@@ -166,7 +167,7 @@ struct Fixture {
     params.presentationInterval = 0x80000000u;
     device = ([&]() -> D9CDevice* {
       D9CDevice* _dev = nullptr;
-      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
                                                                                         : nullptr;
     }());
     check(device && device->directWireEnabled, "device lane selected explicitly");
@@ -9401,10 +9402,13 @@ int main(int argc, char** argv) {
                                        .count();
             check(elapsedMs < 1000, "C35 release returned promptly on fail-stop");
             sync->markCompleted(0u);
-            // A65: fail-stopped non-Ex device reports D3DERR_DEVICENOTRESET.
-            check(dxmt9c_device_test_cooperative_level(c35Fx.device) ==
-                      static_cast<int32_t>(core::D3DERR_DEVICENOTRESET),
-                  "A65 fail-stopped TestCooperativeLevel reports DEVICENOTRESET");
+            // A65: fail-stopped Ex device keeps TestCooperativeLevel=D3D_OK and reports
+            // DEVICELOST via CheckDeviceState; non-Ex devices are verified in W2.1 below.
+            check(dxmt9c_device_test_cooperative_level(c35Fx.device) == 0,
+                  "A65 fail-stopped Ex TestCooperativeLevel stays D3D_OK");
+            check(dxmt9c_device_check_device_state(c35Fx.device, 0u) ==
+                      static_cast<int32_t>(core::D3DERR_DEVICELOST),
+                  "A65 fail-stopped Ex CheckDeviceState reports DEVICELOST");
             std::printf("PASS: direct-wire-c35-failstop-release-and-a65-tcl\n");
           }
           {
@@ -9733,6 +9737,105 @@ int main(int argc, char** argv) {
           }
 
           dxmt9c_surface_release(w2Rt);
+        }
+        {
+          // W2.1: dxmt9c_device_reset_transaction atomic Recover -> Adopt -> CoreReset -> Commit/Rollback.
+          D9CFactory* fac = dxmt9c_factory_create();
+          check(fac != nullptr, "W2.1 factory");
+          D9CPresentParams pp{};
+          pp.backBufferWidth = 16u;
+          pp.backBufferHeight = 16u;
+          pp.backBufferFormat = 21u;
+          pp.backBufferCount = 1u;
+          pp.swapEffect = 1u;
+          pp.windowed = 1u;
+          pp.presentationInterval = 0x80000000u;
+
+          // Base device (isExtended = 0).
+          D9CDevice* baseDev = nullptr;
+          check(dxmt9c_factory_create_device2(fac, 0u, &pp, 0u, nullptr, 0u, &baseDev) == 0 &&
+                    baseDev != nullptr,
+                "W2.1 base device create");
+          baseDev->dev().upperDevice()->directEncodeQueue()->enterFailStop();
+          check(dxmt9c_device_test_cooperative_level(baseDev) ==
+                    static_cast<int32_t>(core::D3DERR_DEVICENOTRESET),
+                "W2.1 base device test_cooperative_level reports DEVICENOTRESET after fail-stop");
+          check(dxmt9::d3d9::loadDeviceHealthWord(baseDev->sharedQueueProgress).failStopOrLost(),
+                "W2.1 healthWord reports failStopOrLost after fail-stop");
+          const std::uint32_t preEpoch =
+              dxmt9::d3d9::loadDeviceHealthWord(baseDev->sharedQueueProgress).epoch;
+
+          D9CResetRequest req{};
+          req.structSize = sizeof(req);
+          req.flavor = D9C_RESET_FLAVOR_BASE;
+          req.hasCandidateWsi = 1u;
+          req.flags = D9C_RESET_REQ_ALLOW_HEADLESS_FALLBACK;
+          req.presentParams = pp;
+          req.candidateWsi.structSize = sizeof(req.candidateWsi);
+          req.candidateWsi.protocol = 3u;  // headless
+          D9CResetOutcome out{};
+          check(dxmt9c_device_reset_transaction(baseDev, &req, &out) == 0,
+                "W2.1 reset_transaction recovers base device");
+          check(out.hr == 0 && out.adoptedBinding == D9C_RESET_ADOPTED_CANDIDATE &&
+                    out.deviceEpoch > preEpoch,
+                "W2.1 reset_transaction adopts candidate and advances epoch");
+          check(!dxmt9::d3d9::loadDeviceHealthWord(baseDev->sharedQueueProgress).failStopOrLost(),
+                "W2.1 healthWord cleared after reset_transaction");
+          check(dxmt9c_device_test_cooperative_level(baseDev) == 0,
+                "W2.1 base device cooperative level healthy after reset_transaction");
+          auto* postRt = dxmt9c_device_get_render_target(baseDev, 0u, nullptr);
+          check(postRt != nullptr, "W2.1 post-reset RT");
+          Wire postWire;
+          const auto rtH = postWire.handle(postRt->wireIdentity);
+          postWire.record(28u, state({}, {section(7u, D9CCommandChunkWireRenderTargetBinding{
+                                                          0u, 1u, rtH, 0u}),
+                                          section(9u, D9CViewport{0u, 0u, 16u, 16u, 0.f, 1.f})}));
+          clear(postWire, 1u, 0xff114477u);
+          const auto postBlob = postWire.blob();
+          D9CCommandChunk postChunk{};
+          postChunk.version = D9C_COMMAND_CHUNK_VERSION;
+          postChunk.recordCount = static_cast<uint32_t>(postWire.records.size());
+          postChunk.recordBytes = static_cast<uint64_t>(postBlob.size());
+          postChunk.records = address(postBlob.data());
+          postChunk.handleCount = static_cast<uint32_t>(postWire.handles.size());
+          check(dxmt9c_device_commit_chunk(baseDev, &postChunk) == 0,
+                "W2.1 post-reset draw chunk admitted");
+          check(dxmt9c_device_present(baseDev, nullptr, nullptr, 0u, nullptr, 0u) == 0,
+                "W2.1 post-reset present succeeds");
+          dxmt9c_surface_release(postRt);
+
+          // Invalid PresentParams rolls back candidate binding cleanly.
+          D9CResetRequest badReq = req;
+          badReq.hasFallbackWsi = 1u;
+          badReq.fallbackWsi = req.candidateWsi;
+          badReq.presentParams.swapEffect = 99u;
+          D9CResetOutcome badOut{};
+          const int32_t badHr = dxmt9c_device_reset_transaction(baseDev, &badReq, &badOut);
+          check(badHr == static_cast<int32_t>(core::D3DERR_INVALIDCALL) &&
+                    badOut.adoptedBinding == D9C_RESET_ADOPTED_OLD,
+                "W2.1 invalid PresentParams rolls back to old binding");
+          dxmt9c_device_release(baseDev);
+
+          // Extended device (isExtended = 1): TestCooperativeLevel stays D3D_OK,
+          // CheckDeviceState reports DEVICELOST under fail-stop then D3D_OK after recovery.
+          D9CDevice* exDev = nullptr;
+          check(dxmt9c_factory_create_device2(fac, 0u, &pp, 0u, nullptr, 1u, &exDev) == 0 &&
+                    exDev != nullptr,
+                "W2.1 ex device create");
+          exDev->dev().upperDevice()->directEncodeQueue()->enterFailStop();
+          check(dxmt9c_device_test_cooperative_level(exDev) == 0,
+                "W2.1 ex device test_cooperative_level stays D3D_OK");
+          check(dxmt9c_device_check_device_state(exDev, 0u) ==
+                    static_cast<int32_t>(core::D3DERR_DEVICELOST),
+                "W2.1 ex device check_device_state reports DEVICELOST after fail-stop");
+          req.flavor = D9C_RESET_FLAVOR_EX;
+          out = {};
+          check(dxmt9c_device_reset_transaction(exDev, &req, &out) == 0 &&
+                    dxmt9c_device_check_device_state(exDev, 0u) == 0,
+                "W2.1 ex device reset_transaction restores check_device_state to D3D_OK");
+          dxmt9c_device_release(exDev);
+          dxmt9c_factory_release(fac);
+          std::printf("PASS: direct-wire-w21-reset-transaction-and-health\n");
         }
         std::printf("PASS: direct-wire-post-reset-failstop-and-additional-swapchain-gpu\n");
       }

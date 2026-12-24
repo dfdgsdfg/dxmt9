@@ -465,7 +465,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
   pp.windowed = 1u;
 
   D9CDevice* dev = nullptr;
-  require(dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &dev) == 0 && dev != nullptr,
+  require(dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &dev) == 0 && dev != nullptr,
           "D9CDevice creation succeeded");
   require(dev->sharedConstRing != nullptr, "sharedConstRing must be allocated on Apple Silicon");
   require(

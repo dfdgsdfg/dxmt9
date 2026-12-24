@@ -493,7 +493,7 @@ BRIDGE_OPCODE_CLASS: dict[str, str] = {
     "dxmt9c_device_get_caps": "Lifecycle",
     "dxmt9c_device_test_cooperative_level": "Lifecycle",
     "dxmt9c_device_check_device_state": "Lifecycle",
-    "dxmt9c_device_prepare_reset": "Lifecycle",
+    "dxmt9c_device_reset_transaction": "Lifecycle",
     "dxmt9c_device_reset": "Lifecycle",
     "dxmt9c_device_reset_ex": "Lifecycle",
     "dxmt9c_device_set_gamma_ramp": "Lifecycle",

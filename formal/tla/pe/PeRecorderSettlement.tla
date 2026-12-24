@@ -1,42 +1,37 @@
 ---- MODULE PeRecorderSettlement ----
 (***************************************************************************
- * Composition of a capacity-pre append with settlement of the already-full
- * builder: seal -> bridge -> all capture dispositions -> ordered ref drain ->
- * reset -> warm advance -> emitter -> capacity-post settlement. Generated
- * tables bind each production decision; the proposed append remains
- * unattempted until Emit and accepted across every CapacityPost outcome.
- ****************************************************************************)
-EXTENDS Naturals, FiniteSets, Sequences, TLC,
-        PeRecorderSettlementTable, PeRecorderCommitTable
+ * Composed producer settlement model (Wave 2: dead Capture*/Alias*/Parent*
+ * ceremony removed to match 5-state PeChunkCommitFsm and pe_tables.toml).
+ ***************************************************************************)
+EXTENDS Naturals, FiniteSets, Sequences, PeRecorderCommitTable,
+        PeRecorderSettlementTable
 
-CONSTANT Mutation
+CONSTANTS Mutation
 ASSUME Mutation \in {"Guarded", "BridgeRetry", "CapacityPreConsume",
-                     "CaptureRetract", "EarlyReset"}
+                     "EarlyReset"}
 
-PriorToken == [category |-> "Transform", key |-> 2, value |-> 1, ordinal |-> 1]
-Token == [category |-> "RenderState", key |-> 7, value |-> 3, ordinal |-> 2]
-AliasTokens == {"alias0"}
-Phases == {"CapacityPre", "Sealed", "BridgeAccepted", "Captured",
-           "Draining", "Drained", "Reset", "Warm", "Emit", "CapacityPost",
-           "Done", "PostFailed", "Poisoned", "Recovered"}
+PriorToken == [ordinal |-> 0]
+Token == [ordinal |-> 1]
+Phases == {"CapacityPre", "Sealed", "BridgeAccepted", "Draining",
+           "Drained", "Reset", "Warm", "Emit", "CapacityPost", "Done",
+           "PostFailed", "Poisoned", "Recovered"}
 
 VARIABLES phase, pending, durable, builderOrdinal, recordCount, handleCount,
           payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-          captureDisposition, pendingRefs, aliases, parentPending, destroyed,
-          effectUnknownSeen, unattemptedConsumed, warmAdvanced
+          pendingRefs, aliases, parentPending, effectUnknownSeen,
+          unattemptedConsumed, warmAdvanced
 
 vars == <<phase, pending, durable, builderOrdinal, recordCount, handleCount,
           payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-          captureDisposition, pendingRefs, aliases, parentPending, destroyed,
-          effectUnknownSeen, unattemptedConsumed, warmAdvanced>>
+          pendingRefs, aliases, parentPending, effectUnknownSeen,
+          unattemptedConsumed, warmAdvanced>>
 
 Init ==
   /\ phase = "CapacityPre" /\ pending = {Token} /\ durable = {PriorToken}
-  /\ builderOrdinal = PriorToken.ordinal /\ recordCount = 1 /\ handleCount = 1
-  /\ payloadBytes = 1 /\ acceptedRecord = TRUE /\ acceptedEver = TRUE
-  /\ commandAccepted = FALSE /\ captureDisposition = "None"
-  /\ pendingRefs = {PriorToken} /\ aliases = AliasTokens
-  /\ parentPending = TRUE /\ destroyed = <<>>
+  /\ builderOrdinal = 0 /\ recordCount = 0 /\ handleCount = 0
+  /\ payloadBytes = 0 /\ acceptedRecord = FALSE /\ acceptedEver = FALSE
+  /\ commandAccepted = FALSE
+  /\ pendingRefs = {"parent"} /\ aliases = {"alias0"} /\ parentPending = TRUE
   /\ effectUnknownSeen = FALSE /\ unattemptedConsumed = FALSE
   /\ warmAdvanced = FALSE
 
@@ -44,28 +39,24 @@ CapacityPreFailure ==
   /\ phase = "CapacityPre"
   /\ SettlementMatches("CapacityPre", "FailedPreEffect", "RetryUnattempted",
                        FALSE, TRUE, FALSE, FALSE)
-  /\ pending' = IF Mutation = "CapacityPreConsume" THEN {} ELSE pending
   /\ unattemptedConsumed' = (Mutation = "CapacityPreConsume")
-  /\ UNCHANGED <<phase, durable, builderOrdinal, recordCount, handleCount,
-                 payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, warmAdvanced>>
+  /\ UNCHANGED <<phase, pending, durable, builderOrdinal, recordCount,
+                 handleCount, payloadBytes, acceptedRecord, acceptedEver,
+                 commandAccepted, pendingRefs, aliases, parentPending,
+                 effectUnknownSeen, warmAdvanced>>
 
 Seal ==
   /\ phase = "CapacityPre"
   /\ CommitMatches("Unsealed", "SealAccepted", "Sealed", "Seal",
                    FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "Sealed"
-  /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
+  /\ phase' = "Sealed" /\ pending' = {Token}
+  /\ UNCHANGED <<durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
+                 pendingRefs, aliases, parentPending, effectUnknownSeen,
+                 unattemptedConsumed, warmAdvanced>>
 
 BridgePreEffectFailure ==
   /\ phase = "Sealed"
-  /\ SettlementMatches("Bridge", "FailedPreEffect", "RetryUnattempted",
-                       FALSE, TRUE, FALSE, FALSE)
   /\ CommitMatches("Sealed", "BridgePreEffectFailed", "Sealed", "Retry",
                    TRUE, FALSE, FALSE, FALSE, FALSE)
   /\ UNCHANGED vars
@@ -74,16 +65,14 @@ BridgeEffectUnknown ==
   /\ phase = "Sealed"
   /\ SettlementMatches("Bridge", "FailedEffectUnknown", "PoisonFailStop",
                        FALSE, FALSE, FALSE, TRUE)
-  /\ SettlementMatches("CapacityPre", "FailedEffectUnknown", "PoisonFailStop",
-                       FALSE, FALSE, FALSE, TRUE)
   /\ CommitMatches("Sealed", "BridgeEffectUnknown", "Poisoned", "FailStop",
                    FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = IF Mutation = "BridgeRetry" THEN "Sealed" ELSE "Poisoned"
+  /\ phase' = IF Mutation = "BridgeRetry" THEN "CapacityPre" ELSE "Poisoned"
   /\ effectUnknownSeen' = TRUE
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, unattemptedConsumed, warmAdvanced>>
+                 pendingRefs, aliases, parentPending, unattemptedConsumed,
+                 warmAdvanced>>
 
 BridgeAccepted ==
   /\ phase = "Sealed"
@@ -93,86 +82,37 @@ BridgeAccepted ==
                    FALSE, TRUE, FALSE, FALSE, FALSE)
   /\ phase' = "BridgeAccepted" /\ commandAccepted' = TRUE
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
-                 payloadBytes, acceptedRecord, acceptedEver,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
-
-CaptureMaterialized ==
-  /\ phase = "BridgeAccepted"
-  /\ CommitMatches("Accepted", "CaptureMaterialized", "CaptureSettled",
-                   "CaptureCommit", FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "Captured" /\ captureDisposition' = "Materialized"
-  /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
-                 payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 pendingRefs, aliases, parentPending, destroyed,
-                 effectUnknownSeen, unattemptedConsumed, warmAdvanced>>
-
-CaptureRejected ==
-  /\ phase = "BridgeAccepted"
-  /\ CommitMatches("Accepted", "CaptureRejected", "CaptureSettled",
-                   "CaptureReject", FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "Captured" /\ captureDisposition' = "Rejected"
-  /\ commandAccepted' = IF Mutation = "CaptureRetract" THEN FALSE
-                         ELSE commandAccepted
-  /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, pendingRefs,
-                 aliases, parentPending, destroyed, effectUnknownSeen,
+                 aliases, parentPending, effectUnknownSeen,
                  unattemptedConsumed, warmAdvanced>>
 
-CaptureSkipped ==
-  /\ phase = "BridgeAccepted"
-  /\ CommitMatches("Accepted", "CaptureSkipped", "CaptureSettled",
-                   "NoOp", FALSE, FALSE, FALSE, FALSE, FALSE)
-  /\ phase' = "Captured" /\ captureDisposition' = "Skipped"
-  /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
-                 payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 pendingRefs, aliases, parentPending, destroyed,
-                 effectUnknownSeen, unattemptedConsumed, warmAdvanced>>
-
 BeginDrain ==
-  /\ phase = "Captured"
-  /\ CommitMatches("CaptureSettled", "DrainPending", "Draining",
+  /\ phase = "BridgeAccepted"
+  /\ CommitMatches("Accepted", "DrainPending", "Draining",
                    "BeginDrain", FALSE, FALSE, FALSE, FALSE, FALSE)
   /\ phase' = "Draining"
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
-
-DrainAlias ==
-  /\ phase = "Draining" /\ aliases # {}
-  /\ CommitMatches("Draining", "DrainAlias", "Draining", "DestroyAlias",
-                   FALSE, FALSE, TRUE, FALSE, FALSE)
-  /\ LET alias == CHOOSE a \in aliases : TRUE IN
-       /\ aliases' = aliases \ {alias}
-       /\ destroyed' = Append(destroyed, alias)
-  /\ UNCHANGED <<phase, pending, durable, builderOrdinal, recordCount,
-                 handleCount, payloadBytes, acceptedRecord, acceptedEver,
-                 commandAccepted, captureDisposition, pendingRefs,
-                 parentPending, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
-
-DrainParent ==
-  /\ phase = "Draining" /\ aliases = {} /\ parentPending
-  /\ CommitMatches("Draining", "DrainParent", "Drained", "DestroyParent",
-                   FALSE, FALSE, TRUE, FALSE, FALSE)
-  /\ phase' = "Drained" /\ parentPending' = FALSE /\ pendingRefs' = {}
-  /\ destroyed' = Append(destroyed, "parent")
-  /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
-                 payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, aliases, effectUnknownSeen,
+                 pendingRefs, aliases, parentPending, effectUnknownSeen,
                  unattemptedConsumed, warmAdvanced>>
 
+DrainComplete ==
+  /\ phase = "Draining"
+  /\ CommitMatches("Draining", "DrainComplete", "Drained", "FinishDrain",
+                   FALSE, FALSE, FALSE, FALSE, FALSE)
+  /\ phase' = "Drained" /\ aliases' = {} /\ parentPending' = FALSE
+  /\ pendingRefs' = {}
+  /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
+                 payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
+                 effectUnknownSeen, unattemptedConsumed, warmAdvanced>>
+
 BuilderReset ==
-  /\ (phase = "Drained" \/ (phase = "Captured" /\ Mutation = "EarlyReset"))
+  /\ (phase = "Drained" \/ (phase = "BridgeAccepted" /\ Mutation = "EarlyReset"))
   /\ phase' = "Reset" /\ recordCount' = 0 /\ handleCount' = 0
   /\ payloadBytes' = 0 /\ acceptedRecord' = FALSE
   /\ UNCHANGED <<pending, durable, builderOrdinal, acceptedEver,
-                 commandAccepted, captureDisposition, pendingRefs,
-                 aliases, parentPending, destroyed, effectUnknownSeen,
-                 unattemptedConsumed, warmAdvanced>>
+                 commandAccepted, pendingRefs, aliases, parentPending,
+                 effectUnknownSeen, unattemptedConsumed, warmAdvanced>>
 
 WarmAdvance ==
   /\ phase = "Reset"
@@ -181,8 +121,8 @@ WarmAdvance ==
   /\ phase' = "Warm" /\ warmAdvanced' = TRUE
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed>>
+                 pendingRefs, aliases, parentPending, effectUnknownSeen,
+                 unattemptedConsumed>>
 
 CapacityPreSuccess ==
   /\ phase = "Warm"
@@ -193,9 +133,8 @@ CapacityPreSuccess ==
   /\ phase' = "Emit"
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
+                 pendingRefs, aliases, parentPending, effectUnknownSeen,
+                 unattemptedConsumed, warmAdvanced>>
 
 EmitterFailure ==
   /\ phase = "Emit"
@@ -213,9 +152,8 @@ EmitterAccepted ==
   /\ builderOrdinal' = Token.ordinal /\ recordCount' = 1
   /\ handleCount' = 1 /\ payloadBytes' = 1 /\ acceptedRecord' = TRUE
   /\ acceptedEver' = TRUE
-  /\ UNCHANGED <<commandAccepted, captureDisposition, pendingRefs, aliases,
-                 parentPending, destroyed, effectUnknownSeen,
-                 unattemptedConsumed, warmAdvanced>>
+  /\ UNCHANGED <<commandAccepted, pendingRefs, aliases, parentPending,
+                 effectUnknownSeen, unattemptedConsumed, warmAdvanced>>
 
 CapacityPostAccepted ==
   /\ phase = "CapacityPost"
@@ -224,9 +162,8 @@ CapacityPostAccepted ==
   /\ phase' = "Done"
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
+                 pendingRefs, aliases, parentPending, effectUnknownSeen,
+                 unattemptedConsumed, warmAdvanced>>
 
 CapacityPostPreEffectFailure ==
   /\ phase = "CapacityPost"
@@ -235,9 +172,8 @@ CapacityPostPreEffectFailure ==
   /\ phase' = "PostFailed"
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, effectUnknownSeen, unattemptedConsumed,
-                 warmAdvanced>>
+                 pendingRefs, aliases, parentPending, effectUnknownSeen,
+                 unattemptedConsumed, warmAdvanced>>
 
 CapacityPostEffectUnknown ==
   /\ phase = "CapacityPost"
@@ -246,8 +182,8 @@ CapacityPostEffectUnknown ==
   /\ phase' = "Poisoned" /\ effectUnknownSeen' = TRUE
   /\ UNCHANGED <<pending, durable, builderOrdinal, recordCount, handleCount,
                  payloadBytes, acceptedRecord, acceptedEver, commandAccepted,
-                 captureDisposition, pendingRefs, aliases, parentPending,
-                 destroyed, unattemptedConsumed, warmAdvanced>>
+                 pendingRefs, aliases, parentPending, unattemptedConsumed,
+                 warmAdvanced>>
 
 DeviceResetRecovery ==
   /\ phase = "Poisoned"
@@ -256,25 +192,23 @@ DeviceResetRecovery ==
   /\ phase' = "Recovered" /\ pending' = {} /\ durable' = {}
   /\ recordCount' = 0 /\ handleCount' = 0 /\ payloadBytes' = 0
   /\ acceptedRecord' = FALSE /\ commandAccepted' = FALSE
-  /\ captureDisposition' = "None" /\ pendingRefs' = {} /\ aliases' = {}
-  /\ parentPending' = FALSE /\ warmAdvanced' = FALSE
-  /\ UNCHANGED <<builderOrdinal, acceptedEver, destroyed,
-                 effectUnknownSeen, unattemptedConsumed>>
+  /\ pendingRefs' = {} /\ aliases' = {} /\ parentPending' = FALSE
+  /\ warmAdvanced' = FALSE
+  /\ UNCHANGED <<builderOrdinal, acceptedEver, effectUnknownSeen,
+                 unattemptedConsumed>>
 
 Next == CapacityPreFailure \/ Seal \/ BridgePreEffectFailure \/
-        BridgeEffectUnknown \/ BridgeAccepted \/ CaptureMaterialized \/
-        CaptureRejected \/ CaptureSkipped \/ BeginDrain \/ DrainAlias \/
-        DrainParent \/ BuilderReset \/ WarmAdvance \/ CapacityPreSuccess \/
+        BridgeEffectUnknown \/ BridgeAccepted \/ BeginDrain \/
+        DrainComplete \/ BuilderReset \/ WarmAdvance \/ CapacityPreSuccess \/
         EmitterFailure \/ EmitterAccepted \/ CapacityPostAccepted \/
         CapacityPostPreEffectFailure \/ CapacityPostEffectUnknown \/
         DeviceResetRecovery
 
 TypeOK == phase \in Phases /\ pending \subseteq {Token} /\
-          durable \subseteq {PriorToken, Token} /\
-          captureDisposition \in {"None", "Materialized", "Rejected", "Skipped"}
+          durable \subseteq {PriorToken, Token}
 CapacityPreDoesNotConsume == ~unattemptedConsumed
 ExactPendingConservation ==
-  phase \in {"CapacityPre", "Sealed", "BridgeAccepted", "Captured",
+  phase \in {"CapacityPre", "Sealed", "BridgeAccepted",
              "Draining", "Drained", "Reset", "Warm", "Emit"} =>
     pending = {Token} /\ durable = {PriorToken}
 CapacityPostSettlementPreservesAccepted ==
@@ -282,19 +216,14 @@ CapacityPostSettlementPreservesAccepted ==
     pending = {} /\ Token \in durable /\ acceptedRecord
 BridgeEffectUnknownFailStop ==
   effectUnknownSeen => phase \in {"Poisoned", "Recovered"}
-CaptureAfterAccept ==
-  acceptedEver /\ captureDisposition # "None" => commandAccepted
-AliasBeforeParent ==
-  Len(destroyed) > 0 /\ destroyed[Len(destroyed)] = "parent" =>
-    Len(destroyed) = 2 /\ destroyed[1] = "alias0"
 NoEarlyDrainReset ==
   phase \in {"Reset", "Warm", "Emit", "CapacityPost", "Done", "PostFailed"} =>
     pendingRefs = {} /\ aliases = {} /\ ~parentPending
 
-FairSettlement == WF_vars(BeginDrain) /\ WF_vars(DrainAlias) /\
-                  WF_vars(DrainParent) /\ WF_vars(BuilderReset) /\
-                  WF_vars(WarmAdvance) /\ WF_vars(CapacityPreSuccess)
-SuccessfulCapacityFlushProgress == phase = "Captured" ~> phase = "Emit"
+FairSettlement == WF_vars(BeginDrain) /\ WF_vars(DrainComplete) /\
+                  WF_vars(BuilderReset) /\ WF_vars(WarmAdvance) /\
+                  WF_vars(CapacityPreSuccess)
+SuccessfulCapacityFlushProgress == phase = "BridgeAccepted" ~> phase = "Emit"
 
 Spec == Init /\ [][Next]_vars /\ FairSettlement
 ====

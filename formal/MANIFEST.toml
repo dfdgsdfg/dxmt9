@@ -167,6 +167,7 @@ required_files = [
   "Dxmt9Semantics/TracingHresultSemantics.lean",
   "Dxmt9Semantics/TbdrPassKernelSemantics.lean",
   "Dxmt9Semantics/ShaderBankAbiSemantics.lean",
+  "Dxmt9Semantics/PeRecorderSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/Oracle/Common.lean",
   "Dxmt9Semantics/Oracle/CorePart.lean",
@@ -223,12 +224,13 @@ proof_modules = [
   "Dxmt9Semantics/TracingHresultSemantics.lean",
   "Dxmt9Semantics/TbdrPassKernelSemantics.lean",
   "Dxmt9Semantics/ShaderBankAbiSemantics.lean",
+  "Dxmt9Semantics/PeRecorderSemantics.lean",
 ]
 check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 558
+min_theorems = 571
 required_theorems = [
   "Dxmt9Semantics.Coord.half_pixel_fixup_clip_div_equiv",
   "Dxmt9Semantics.Shader.dual_backend_const_load_equiv",
@@ -856,6 +858,7 @@ lean_modules = [
   "Dxmt9Semantics.FlatOpcodeCodecSemantics",
   "Dxmt9Semantics.CrossPathRefinementSemantics",
   "Dxmt9Semantics.TbdrPassKernelSemantics",
+  "Dxmt9Semantics.DeviceLifecycleSemantics",
 ]
 tla_domain = "direct_wire"
 generated_headers = [
@@ -866,6 +869,7 @@ bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.cpp",
   "src/d3d9/provider/device_c_chunk_validate.cpp",
+  "src/d3d9/provider/device_c_state.cpp",
   "src/dxmt9/metal/dxmt9_command_queue.mm",
   "src/dxmt9/metal/dxmt9_direct_encode_queue.cpp",
 ]
@@ -964,6 +968,7 @@ generated_headers = ["src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.
 bound_sources = [
   "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
+  "src/dxmt9/pipeline/dxmt9_archive_coordinator.hpp",
   "src/dxmt9/pipeline/dxmt9_archive_prewarm.mm",
   "src/dxmt9/pipeline/dxmt9_shader_archive.mm",
 ]
@@ -981,6 +986,7 @@ lean_modules = [
   "Dxmt9Semantics.ApiConstants",
   "Dxmt9Semantics.ComOwnershipVramSemantics",
   "Dxmt9Semantics.FfpLightingSemantics",
+  "Dxmt9Semantics.PeRecorderSemantics",
 ]
 tla_domain = "pe"
 generated_headers = ["src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp"]
@@ -992,6 +998,8 @@ bound_sources = [
   "src/d3d9/pe/d3d9_pe_device_impl.hpp",
   "src/d3d9/pe/d3d9_pe_dual_com_lifetime.hpp",
   "src/d3d9/pe/d3d9_pe_light_bank.hpp",
+  "src/d3d9/pe/d3d9_pe_recorder_transaction.hpp",
+  "src/d3d9/pe/d3d9_pe_commit_transition.hpp",
   "src/d3d9/core/core_texture.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]

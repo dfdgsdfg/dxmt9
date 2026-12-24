@@ -498,6 +498,62 @@ def emitStateBlockTablesHeader : String :=
     , "  return kDefaultSamplerStateTable[key];"
     , "}"
     , ""
+    , "// ============================================================================"
+    , "// Wave 2: 5-State PE Chunk Commit FSM (`Dxmt9Semantics.PeRecorder`)"
+    , "// ============================================================================"
+    , ""
+    , "enum class PeChunkCommitPhase : std::uint8_t {"
+    , "  Idle = 0u,"
+    , "  Collecting = 1u,"
+    , "  Sealed = 2u,"
+    , "  Retryable = 3u,"
+    , "  Poisoned = 4u,"
+    , "};"
+    , ""
+    , "enum class PeChunkCommitEvent : std::uint8_t {"
+    , "  BeginChunk = 0u,"
+    , "  EmitAccepted = 1u,"
+    , "  EmitRolledBackEmpty = 2u,"
+    , "  EmitRolledBackNonEmpty = 3u,"
+    , "  SealAccepted = 4u,"
+    , "  SealFailed = 5u,"
+    , "  BridgePreFailed = 6u,"
+    , "  ReopenRetry = 7u,"
+    , "  BridgeAccepted = 8u,"
+    , "  BridgeEffectUnknown = 9u,"
+    , "  Poison = 10u,"
+    , "  Discard = 11u,"
+    , "};"
+    , ""
+    , "struct PeChunkCommitStep {"
+    , "  bool valid = false;"
+    , "  PeChunkCommitPhase next = PeChunkCommitPhase::Idle;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PeRecorder.stepPeChunkCommit
+        as "stepPeChunkCommit"
+        (phase : "PeChunkCommitPhase", ev : "PeChunkCommitEvent") -> "PeChunkCommitStep"
+        ctors (Dxmt9Semantics.PeRecorder.PeChunkCommitPhase.Idle => "PeChunkCommitPhase::Idle",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitPhase.Collecting => "PeChunkCommitPhase::Collecting",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitPhase.Sealed => "PeChunkCommitPhase::Sealed",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitPhase.Retryable => "PeChunkCommitPhase::Retryable",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitPhase.Poisoned => "PeChunkCommitPhase::Poisoned",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.BeginChunk => "PeChunkCommitEvent::BeginChunk",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.EmitAccepted => "PeChunkCommitEvent::EmitAccepted",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.EmitRolledBackEmpty => "PeChunkCommitEvent::EmitRolledBackEmpty",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.EmitRolledBackNonEmpty => "PeChunkCommitEvent::EmitRolledBackNonEmpty",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.SealAccepted => "PeChunkCommitEvent::SealAccepted",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.SealFailed => "PeChunkCommitEvent::SealFailed",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.BridgePreFailed => "PeChunkCommitEvent::BridgePreFailed",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.ReopenRetry => "PeChunkCommitEvent::ReopenRetry",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.BridgeAccepted => "PeChunkCommitEvent::BridgeAccepted",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.BridgeEffectUnknown => "PeChunkCommitEvent::BridgeEffectUnknown",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.Poison => "PeChunkCommitEvent::Poison",
+               Dxmt9Semantics.PeRecorder.PeChunkCommitEvent.Discard => "PeChunkCommitEvent::Discard")
+        structs (Dxmt9Semantics.PeRecorder.PeChunkCommitStep.mk => "PeChunkCommitStep"
+                   ["bool", "PeChunkCommitPhase"])
+        default "PeChunkCommitStep{false, phase}"
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
@@ -941,6 +997,14 @@ def emitPresentParamsTablesHeader : String :=
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.DeviceNotReset => "LifecycleOutcome::DeviceNotReset",
                Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome.PresentOccluded => "LifecycleOutcome::PresentOccluded")
         default "LifecycleOutcome::DeviceNotReset"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.deriveDevicePhase
+        as "deriveDevicePhase"
+        (isEx : "bool", notReset : "bool", recorderPoisoned : "bool",
+         queueTerminal : "bool", coreLost : "bool") -> "DevicePhase"
+        ctors (Dxmt9Semantics.DeviceLifecycle.DevicePhase.Active => "DevicePhase::Active",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.Lost => "DevicePhase::Lost",
+               Dxmt9Semantics.DeviceLifecycle.DevicePhase.NotReset => "DevicePhase::NotReset")
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.DeviceLifecycle.stepSceneToggle
         as "stepSceneToggle"

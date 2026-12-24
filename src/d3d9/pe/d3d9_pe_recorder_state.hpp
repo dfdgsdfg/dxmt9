@@ -74,11 +74,7 @@ struct PeRecorderState {
   bool prepareChunkRecord(std::uint32_t type, std::size_t sizeHint, bool capacityPreFlushed,
                           std::size_t recordCount, std::size_t handleCount,
                           std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
-    if (chunkTransaction.phase() == RecorderChunkTransactionPhase::RolledBack) {
-      chunkTransaction.discard();
-    }
-    if (chunkTransaction.phase() == RecorderChunkTransactionPhase::Idle ||
-        chunkTransaction.phase() == RecorderChunkTransactionPhase::Completed) {
+    if (chunkTransaction.phase() == RecorderChunkTransactionPhase::Idle) {
       if (!chunkTransaction.beginChunk()) return false;
     }
     if (capacityPreFlushed && !chunkTransaction.recordCapacityPreEvidence(true)) {
@@ -122,13 +118,13 @@ struct PeRecorderState {
 // (Includes inline alignas(16) ConstShadow storage for zero-heap SSE2 writes.)
 #if defined(_WIN64)
 static_assert(sizeof(PeRecorderState) == 17312u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 17488u);
+static_assert(sizeof(PeRecorderState) == 17472u);
 #elif defined(_WIN32)
 static_assert(sizeof(PeRecorderState) == 16656u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 16776u);
+static_assert(sizeof(PeRecorderState) == 16760u);
 #else
 static_assert(sizeof(PeRecorderState) == 17336u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 17512u);
+static_assert(sizeof(PeRecorderState) == 17496u);
 #endif
 
 }  // namespace dxmt9::d3d9::pe

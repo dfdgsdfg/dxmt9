@@ -881,5 +881,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaximumFrameLatency(UINT* p) noexce
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CheckDeviceState(HWND wnd) noexcept {
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  const auto phase = currentDevicePhase();
+  if (phase != dxmt9::d3d9::generated::DevicePhase::Active) {
+    const auto outcome = dxmt9::d3d9::generated::queryCheckDeviceState(phase, false);
+    if (outcome == dxmt9::d3d9::generated::LifecycleOutcome::DeviceNotReset) {
+      return D3DERR_DEVICENOTRESET;
+    }
+    return D3DERR_DEVICELOST;
+  }
   return hr32(dxmt9c_device_check_device_state(dev_, (uint64_t)(uintptr_t)wnd));
 }

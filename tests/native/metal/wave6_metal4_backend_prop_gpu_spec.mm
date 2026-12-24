@@ -187,7 +187,7 @@ struct Fixture {
     params.presentationInterval = 0x80000000u;
     device = ([&]() -> D9CDevice* {
       D9CDevice* _dev = nullptr;
-      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
                                                                                         : nullptr;
     }());
     check(device && device->directWireEnabled, "device with DirectWire");

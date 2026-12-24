@@ -14,11 +14,13 @@ EXTENDS Naturals, TLC
 \* All invariants are state-derived (zero fault-only flags).
 
 CONSTANT Mode
-ASSUME Mode \in {"Normal", "RestartBeforeRingReset", "SkipGpuDrain", "SkipWaterlineSync"}
+ASSUME Mode \in {"Normal", "RestartBeforeRingReset", "SkipGpuDrain", "SkipWaterlineSync", "AdoptBeforeRecover"}
 
 MaxSeq == 3
 
 RecoveryPhases == {"Active", "Joining", "Draining", "WaterlinesSynced", "Resetting", "Recovered"}
+WsiStates == {"OldBound", "CandidateAdopted", "RestoredOld", "Unbound"}
+CoreResetOutcomes == {"None", "Ok", "Failed"}
 
 VARIABLES
   deviceEpoch,
@@ -28,6 +30,9 @@ VARIABLES
   workerRunning,
   ringResetDone,
   waterlinesSynced,
+  wsiState,
+  coreResetOutcome,
+  adoptBlocked,
   admittedSeq,
   gpuSubmittedSeq,
   gpuCompletedSeq,
@@ -37,8 +42,9 @@ VARIABLES
 
 vars == <<
   deviceEpoch, recoveryPhase, recoveryStarted, failStop, workerRunning,
-  ringResetDone, waterlinesSynced, admittedSeq, gpuSubmittedSeq,
-  gpuCompletedSeq, completedSeq, postRecoveryAdmittedSeq, postRecoveryCompleted
+  ringResetDone, waterlinesSynced, wsiState, coreResetOutcome, adoptBlocked,
+  admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
+  postRecoveryAdmittedSeq, postRecoveryCompleted
 >>
 
 Init ==
@@ -49,6 +55,9 @@ Init ==
   /\ workerRunning = TRUE
   /\ ringResetDone = FALSE
   /\ waterlinesSynced = FALSE
+  /\ wsiState = "OldBound"
+  /\ coreResetOutcome = "None"
+  /\ adoptBlocked = FALSE
   /\ admittedSeq = 0
   /\ gpuSubmittedSeq = 0
   /\ gpuCompletedSeq = 0
@@ -64,6 +73,9 @@ TypeOK ==
   /\ workerRunning \in BOOLEAN
   /\ ringResetDone \in BOOLEAN
   /\ waterlinesSynced \in BOOLEAN
+  /\ wsiState \in WsiStates
+  /\ coreResetOutcome \in CoreResetOutcomes
+  /\ adoptBlocked \in BOOLEAN
   /\ admittedSeq \in 0..MaxSeq
   /\ gpuSubmittedSeq \in 0..MaxSeq
   /\ gpuCompletedSeq \in 0..MaxSeq
@@ -78,6 +90,7 @@ AdmitPreFailStop ==
   /\ admittedSeq' = admittedSeq + 1
   /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
                  workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, coreResetOutcome, adoptBlocked,
                  gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
                  postRecoveryAdmittedSeq, postRecoveryCompleted>>
 
@@ -87,7 +100,8 @@ SubmitToGpu ==
   /\ gpuSubmittedSeq < admittedSeq
   /\ gpuSubmittedSeq' = gpuSubmittedSeq + 1
   /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
-                 workerRunning, ringResetDone, waterlinesSynced, admittedSeq,
+                 workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, coreResetOutcome, adoptBlocked, admittedSeq,
                  gpuCompletedSeq, completedSeq, postRecoveryAdmittedSeq,
                  postRecoveryCompleted>>
 
@@ -102,7 +116,8 @@ GpuComplete ==
                                 postRecoveryAdmittedSeq > 0 /\
                                 gpuCompletedSeq + 1 >= postRecoveryAdmittedSeq))
   /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
-                 workerRunning, ringResetDone, waterlinesSynced, admittedSeq,
+                 workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, coreResetOutcome, adoptBlocked, admittedSeq,
                  gpuSubmittedSeq, postRecoveryAdmittedSeq>>
 
 TriggerFailStop ==
@@ -113,16 +128,19 @@ TriggerFailStop ==
   /\ recoveryStarted' = TRUE
   /\ recoveryPhase' = "Joining"
   /\ UNCHANGED <<deviceEpoch, workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, coreResetOutcome, adoptBlocked,
                  admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
                  postRecoveryAdmittedSeq, postRecoveryCompleted>>
 
 JoinWorker ==
   /\ recoveryPhase = "Joining"
   /\ workerRunning
+  /\ ~adoptBlocked
   /\ workerRunning' = FALSE
   /\ recoveryPhase' = "Draining"
   /\ UNCHANGED <<deviceEpoch, recoveryStarted, failStop, ringResetDone,
-                 waterlinesSynced, admittedSeq, gpuSubmittedSeq,
+                 waterlinesSynced, wsiState, coreResetOutcome, adoptBlocked,
+                 admittedSeq, gpuSubmittedSeq,
                  gpuCompletedSeq, completedSeq, postRecoveryAdmittedSeq,
                  postRecoveryCompleted>>
 
@@ -134,7 +152,8 @@ SyncWaterlines ==
   /\ completedSeq' = IF Mode = "SkipWaterlineSync" THEN completedSeq ELSE admittedSeq
   /\ recoveryPhase' = "WaterlinesSynced"
   /\ UNCHANGED <<deviceEpoch, recoveryStarted, failStop, workerRunning,
-                 ringResetDone, admittedSeq, gpuSubmittedSeq, gpuCompletedSeq,
+                 ringResetDone, wsiState, coreResetOutcome, adoptBlocked,
+                 admittedSeq, gpuSubmittedSeq, gpuCompletedSeq,
                  postRecoveryAdmittedSeq, postRecoveryCompleted>>
 
 ResetQueueAndRings ==
@@ -148,6 +167,7 @@ ResetQueueAndRings ==
   /\ completedSeq' = admittedSeq
   /\ recoveryPhase' = "Resetting"
   /\ UNCHANGED <<recoveryStarted, workerRunning, waterlinesSynced,
+                 wsiState, coreResetOutcome, adoptBlocked,
                  admittedSeq, postRecoveryAdmittedSeq, postRecoveryCompleted>>
 
 RestartWorker ==
@@ -157,13 +177,71 @@ RestartWorker ==
   /\ workerRunning' = TRUE
   /\ recoveryPhase' = "Recovered"
   /\ UNCHANGED <<deviceEpoch, recoveryStarted, failStop, ringResetDone,
-                 waterlinesSynced, admittedSeq, gpuSubmittedSeq,
+                 waterlinesSynced, wsiState, coreResetOutcome, adoptBlocked,
+                 admittedSeq, gpuSubmittedSeq,
                  gpuCompletedSeq, completedSeq, postRecoveryAdmittedSeq,
                  postRecoveryCompleted>>
+
+AdoptWsiCandidate ==
+  \/ /\ Mode = "AdoptBeforeRecover"
+     /\ recoveryPhase = "Joining"
+     /\ failStop
+     /\ ~adoptBlocked
+     /\ adoptBlocked' = TRUE
+     /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
+                    workerRunning, ringResetDone, waterlinesSynced,
+                    wsiState, coreResetOutcome,
+                    admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
+                    postRecoveryAdmittedSeq, postRecoveryCompleted>>
+  \/ /\ recoveryPhase = "Recovered"
+     /\ ~failStop
+     /\ ringResetDone
+     /\ wsiState \in {"OldBound", "RestoredOld"}
+     /\ wsiState' = "CandidateAdopted"
+     /\ coreResetOutcome' = "None"
+     /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
+                    workerRunning, ringResetDone, waterlinesSynced, adoptBlocked,
+                    admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
+                    postRecoveryAdmittedSeq, postRecoveryCompleted>>
+
+CoreResetOk ==
+  /\ recoveryPhase = "Recovered"
+  /\ wsiState = "CandidateAdopted"
+  /\ coreResetOutcome = "None"
+  /\ coreResetOutcome' = "Ok"
+  /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
+                 workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, adoptBlocked,
+                 admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
+                 postRecoveryAdmittedSeq, postRecoveryCompleted>>
+
+CoreResetFail ==
+  /\ recoveryPhase = "Recovered"
+  /\ wsiState = "CandidateAdopted"
+  /\ coreResetOutcome = "None"
+  /\ coreResetOutcome' = "Failed"
+  /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
+                 workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, adoptBlocked,
+                 admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
+                 postRecoveryAdmittedSeq, postRecoveryCompleted>>
+
+RestoreOldBinding ==
+  /\ recoveryPhase = "Recovered"
+  /\ wsiState = "CandidateAdopted"
+  /\ coreResetOutcome = "Failed"
+  /\ wsiState' = "RestoredOld"
+  /\ coreResetOutcome' = "None"
+  /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
+                 workerRunning, ringResetDone, waterlinesSynced, adoptBlocked,
+                 admittedSeq, gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
+                 postRecoveryAdmittedSeq, postRecoveryCompleted>>
 
 AdmitPostRecovery ==
   /\ recoveryPhase = "Recovered"
   /\ ~failStop
+  /\ wsiState = "CandidateAdopted"
+  /\ coreResetOutcome = "Ok"
   /\ postRecoveryAdmittedSeq = 0
   /\ admittedSeq < MaxSeq
   /\ LET nextSeq == admittedSeq + 1 IN
@@ -171,6 +249,7 @@ AdmitPostRecovery ==
      /\ postRecoveryAdmittedSeq' = nextSeq
   /\ UNCHANGED <<deviceEpoch, recoveryPhase, recoveryStarted, failStop,
                  workerRunning, ringResetDone, waterlinesSynced,
+                 wsiState, coreResetOutcome, adoptBlocked,
                  gpuSubmittedSeq, gpuCompletedSeq, completedSeq,
                  postRecoveryCompleted>>
 
@@ -187,6 +266,10 @@ Next ==
   \/ SyncWaterlines
   \/ ResetQueueAndRings
   \/ RestartWorker
+  \/ AdoptWsiCandidate
+  \/ CoreResetOk
+  \/ CoreResetFail
+  \/ RestoreOldBinding
   \/ AdmitPostRecovery
   \/ Done
 
@@ -214,6 +297,9 @@ ResetSynchronizesGpuWaterlines ==
   (recoveryPhase = "Resetting") =>
     (completedSeq = admittedSeq /\ gpuSubmittedSeq = admittedSeq /\ gpuCompletedSeq = admittedSeq)
 
+NoAdoptWhileFailStopped ==
+  (wsiState = "CandidateAdopted") => (~failStop /\ ringResetDone)
+
 Safety ==
   /\ TypeOK
   /\ NoRestartBeforeRingReset
@@ -222,6 +308,7 @@ Safety ==
   /\ EpochAdvancesOnRecovery
   /\ WaterlinesSyncedMatchesAdmitted
   /\ ResetSynchronizesGpuWaterlines
+  /\ NoAdoptWhileFailStopped
 
 FairSpec ==
   /\ Spec
@@ -230,6 +317,9 @@ FairSpec ==
   /\ WF_vars(SyncWaterlines)
   /\ WF_vars(ResetQueueAndRings)
   /\ WF_vars(RestartWorker)
+  /\ WF_vars(AdoptWsiCandidate)
+  /\ SF_vars(CoreResetOk)
+  /\ WF_vars(RestoreOldBinding)
   /\ WF_vars(AdmitPostRecovery)
   /\ WF_vars(SubmitToGpu)
 

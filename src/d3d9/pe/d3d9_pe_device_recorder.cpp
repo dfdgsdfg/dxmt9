@@ -727,16 +727,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
   if (dxmt9PeRecorderFaultsEnabled() &&
       dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::BridgePre, injectedFaultHr)) {
     if (!commitTransaction.recordBridgePreEffectFailure()) {
-      (void)commitTransaction.poison();
-      poisonStateBlockTransaction();
-      return D3DERR_DEVICELOST;
+      return failRecorder(D3DERR_DEVICELOST, /*enterNotReset=*/true);
     }
     return static_cast<HRESULT>(injectedFaultHr);
-  }
-  if (!commitTransaction.recordCaptureReservation(0u, 0u, false)) {
-    (void)commitTransaction.poison();
-    poisonStateBlockTransaction();
-    return D3DERR_DEVICELOST;
   }
   const bool peTraceRequested = dxmt9PeTraceEnabled();
   const bool peTraceActive = peTraceRequested && dxmt9PeTraceChunkBegin(dev_);
@@ -883,47 +876,11 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
   }
   const bool transactionBridgeSettled = commitTransaction.recordBridgeResult(true);
   if (!transactionBridgeSettled ||
-      commitTransaction.phase() != dxmt9::d3d9::pe::RecorderChunkTransactionPhase::BridgeAccepted) {
-    (void)commitTransaction.poison();
-    poisonStateBlockTransaction();
-    return D3DERR_DEVICELOST;
+      commitTransaction.phase() != dxmt9::d3d9::pe::RecorderChunkTransactionPhase::Idle ||
+      !commitTransaction.bridgeAccepted()) {
+    return failRecorder(D3DERR_DEVICELOST, /*enterNotReset=*/true);
   }
   auto settlementPhase = bridgePlan.next();
-  const auto capturePlan = dxmt9::d3d9::pe::settleRecorderCommit({
-      .phase = settlementPhase,
-      .event = dxmt9::d3d9::pe::RecorderCommitEvent::CaptureSkipped,
-  });
-  if (!capturePlan.valid()) {
-    DXMT9_ASSERT(false && "invalid capture settlement");
-    if (!commitTransaction.poison()) {
-      poisonStateBlockTransaction();
-      return D3DERR_DEVICELOST;
-    }
-    poisonStateBlockTransaction();
-    return D3DERR_DEVICELOST;
-  } else {
-    const auto disposition = dxmt9::d3d9::pe::RecorderChunkCaptureDisposition::Skipped;
-    if (!commitTransaction.captureReservationMatches(0u, 0u, false)) {
-      (void)commitTransaction.poison();
-      poisonStateBlockTransaction();
-      return D3DERR_DEVICELOST;
-    }
-    const bool transactionCaptureSettled = commitTransaction.recordCaptureResult(disposition);
-    if (!transactionCaptureSettled) {
-      (void)commitTransaction.poison();
-      poisonStateBlockTransaction();
-      return D3DERR_DEVICELOST;
-    }
-    settlementPhase = capturePlan.next();
-    const bool captureCannotRetract =
-        !dxmt9::d3d9::pe::recorderCaptureMayRetract(bridgePlan.commandAccepted());
-    DXMT9_ASSERT(captureCannotRetract);
-    if (!captureCannotRetract) {
-      (void)commitTransaction.poison();
-      poisonStateBlockTransaction();
-      return D3DERR_DEVICELOST;
-    }
-  }
   if (settledPhase) {
     *settledPhase = settlementPhase;
   }

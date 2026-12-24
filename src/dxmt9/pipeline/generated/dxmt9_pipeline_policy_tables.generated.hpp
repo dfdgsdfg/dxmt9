@@ -246,6 +246,102 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
   return (((((!(dirty))) && (((entryEpoch) == (curEpoch))))) && (((entryHash) == (curHash))));
 }
 
+// Wave 2 (W2.3): Archive compaction, milestone save, and remediation policies.
+enum class ArchiveRemediationAction : std::uint8_t {
+  None = 0u,
+  WriteAbiStamp = 1u,
+  RenameOutdated = 2u,
+  RenameCorrupt = 3u,
+};
+
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldEnableSessionCompaction
+[[nodiscard]] inline constexpr bool shouldEnableSessionCompaction(bool explicitRequest, std::uint32_t populatedDeltaSlots, std::uint32_t maxDeltaSlots, std::uint64_t totalDeltaBytes, std::uint64_t baseBytes) noexcept {
+  if (explicitRequest) {
+    return true;
+  } else {
+    if ((((populatedDeltaSlots) >= (maxDeltaSlots))) && (((totalDeltaBytes) > (0ull)))) {
+      return true;
+    } else {
+      if ((((baseBytes) > (0ull))) && (((totalDeltaBytes) >= (baseBytes)))) {
+        return true;
+      } else {
+        return false;
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldCommitCompactedBase
+[[nodiscard]] inline constexpr bool shouldCommitCompactedBase(bool compactionSessionActive, std::uint64_t capturedPipelines, std::uint64_t minCapturedForCommit) noexcept {
+  return ((((compactionSessionActive) && (((capturedPipelines) > (0ull))))) && (((capturedPipelines) >= (minCapturedForCommit))));
+}
+
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldMilestoneSave
+[[nodiscard]] inline constexpr bool shouldMilestoneSave(bool savePoisoned, std::uint64_t presentCount, std::uint64_t lastNewEntryPresent, std::uint64_t entriesAddedThisSession, std::uint64_t entriesAddedAtLastSave, std::uint64_t savesPerformed, std::uint64_t presentMilestone, std::uint64_t quiescencePresents, std::uint64_t reArmBatchEntries) noexcept {
+  if (savePoisoned) {
+    return false;
+  } else {
+    if ((entriesAddedThisSession) == (entriesAddedAtLastSave)) {
+      return false;
+    } else {
+      if ((entriesAddedThisSession) < (entriesAddedAtLastSave)) {
+        return false;
+      } else {
+        if ((presentCount) < (presentMilestone)) {
+          return false;
+        } else {
+          if ((presentCount) < (lastNewEntryPresent)) {
+            return false;
+          } else {
+            if ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(presentCount)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(lastNewEntryPresent)))) < (quiescencePresents)) {
+              return false;
+            } else {
+              if ((savesPerformed) == (0ull)) {
+                return true;
+              } else {
+                if ((savesPerformed) == (1ull)) {
+                  return ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(entriesAddedThisSession)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(entriesAddedAtLastSave)))) >= (reArmBatchEntries));
+                } else {
+                  return false;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.classifyArchiveRemediation
+[[nodiscard]] inline constexpr ArchiveRemediationAction classifyArchiveRemediation(bool fileExists, bool fileTooSmall, bool abiStampPresent, bool abiMatches, bool loadSucceeded, std::uint32_t failureKind) noexcept {
+  if (!(fileExists)) {
+    return ArchiveRemediationAction::None;
+  } else {
+    if (fileTooSmall) {
+      return ArchiveRemediationAction::RenameCorrupt;
+    } else {
+      if ((abiStampPresent) && ((!(abiMatches)))) {
+        return ArchiveRemediationAction::RenameOutdated;
+      } else {
+        if ((failureKind) == (1u)) {
+          return ArchiveRemediationAction::RenameCorrupt;
+        } else {
+          if ((failureKind) == (2u)) {
+            return ArchiveRemediationAction::RenameOutdated;
+          } else {
+            if (((!(abiStampPresent))) && (loadSucceeded)) {
+              return ArchiveRemediationAction::WriteAbiStamp;
+            } else {
+              return ArchiveRemediationAction::None;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 // Track 5: Memoryless -> Private promotion & MTLResidencySet constraints.
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfaceEligibleForMemoryless
 [[nodiscard]] inline constexpr bool surfaceEligibleForMemoryless(bool depthAliased, bool tbdrOpts, bool supportsApple3, bool discardable, bool lockable, bool shared, bool isDepthStencil, bool sampleCountGt1, bool isPrivateStorage) noexcept {

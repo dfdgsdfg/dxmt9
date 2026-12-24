@@ -39,3 +39,4 @@ import Dxmt9Semantics.CrossPathRefinementSemantics
 import Dxmt9Semantics.TracingHresultSemantics
 import Dxmt9Semantics.TbdrPassKernelSemantics
 import Dxmt9Semantics.ShaderBankAbiSemantics
+import Dxmt9Semantics.PeRecorderSemantics

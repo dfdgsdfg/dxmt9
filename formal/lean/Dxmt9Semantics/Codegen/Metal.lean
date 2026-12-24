@@ -1293,6 +1293,43 @@ def emitPipelinePolicyTablesHeader : String :=
          entryHash : "std::uint64_t", curHash : "std::uint64_t",
          dirty : "bool") -> "bool"
     , ""
+    , "// Wave 2 (W2.3): Archive compaction, milestone save, and remediation policies."
+    , "enum class ArchiveRemediationAction : std::uint8_t {"
+    , "  None = 0u,"
+    , "  WriteAbiStamp = 1u,"
+    , "  RenameOutdated = 2u,"
+    , "  RenameCorrupt = 3u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldEnableSessionCompaction
+        as "shouldEnableSessionCompaction"
+        (explicitRequest : "bool", populatedDeltaSlots : "std::uint32_t",
+         maxDeltaSlots : "std::uint32_t", totalDeltaBytes : "std::uint64_t",
+         baseBytes : "std::uint64_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldCommitCompactedBase
+        as "shouldCommitCompactedBase"
+        (compactionSessionActive : "bool", capturedPipelines : "std::uint64_t",
+         minCapturedForCommit : "std::uint64_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldMilestoneSave
+        as "shouldMilestoneSave"
+        (savePoisoned : "bool", presentCount : "std::uint64_t",
+         lastNewEntryPresent : "std::uint64_t", entriesAddedThisSession : "std::uint64_t",
+         entriesAddedAtLastSave : "std::uint64_t", savesPerformed : "std::uint64_t",
+         presentMilestone : "std::uint64_t", quiescencePresents : "std::uint64_t",
+         reArmBatchEntries : "std::uint64_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.classifyArchiveRemediation
+        as "classifyArchiveRemediation"
+        (fileExists : "bool", fileTooSmall : "bool", abiStampPresent : "bool",
+         abiMatches : "bool", loadSucceeded : "bool",
+         failureKind : "std::uint32_t") -> "ArchiveRemediationAction"
+        ctors (Dxmt9Semantics.PsoCacheNonInterference.ArchiveRemediationAction.None => "ArchiveRemediationAction::None",
+               Dxmt9Semantics.PsoCacheNonInterference.ArchiveRemediationAction.WriteAbiStamp => "ArchiveRemediationAction::WriteAbiStamp",
+               Dxmt9Semantics.PsoCacheNonInterference.ArchiveRemediationAction.RenameOutdated => "ArchiveRemediationAction::RenameOutdated",
+               Dxmt9Semantics.PsoCacheNonInterference.ArchiveRemediationAction.RenameCorrupt => "ArchiveRemediationAction::RenameCorrupt")
+    , ""
     , "// Track 5: Memoryless -> Private promotion & MTLResidencySet constraints."
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.surfaceEligibleForMemoryless
         as "surfaceEligibleForMemoryless"

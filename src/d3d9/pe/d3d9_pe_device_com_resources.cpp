@@ -480,31 +480,9 @@ UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetNumberOfSwapChains() noexcept {
   return semanticRecorderState_ ? semanticRecorderState_->implicitSwapChainCount : 1u;
 }
 
-HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  if (!pPP) return D3DERR_INVALIDCALL;
-  // Present-parameter validation (same rule as CreateDevice): invalid
-  // swap effect, BackBufferCount over the cap, COPY with > 1 back
-  // buffer, and undocumented presentation intervals are rejected with
-  // D3DERR_INVALIDCALL before any device state is torn down.
-  if (const HRESULT vhr =
-          pePresentParamsHResult(pPP->SwapEffect, pPP->BackBufferCount, pPP->PresentationInterval,
-                                 pPP->MultiSampleType, pPP->MultiSampleQuality, extended_);
-      FAILED(vhr)) {
-    return vhr;
-  }
-  if (!dxmt9PeSupportsFullscreen(factory_, adapter_, *pPP, nullptr)) {
-    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
-    return D3DERR_INVALIDCALL;
-  }
-  // Reset is the recovery edge for effect-unknown recorder failures. Keep
-  // this injectable point before any flush, release, WSI adoption, or core
-  // reset work so a failed probe cannot partially tear down the device.
-  std::int32_t injectedFaultHr = 0;
-  if (dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Reset, injectedFaultHr)) {
-    return static_cast<HRESULT>(injectedFaultHr);
-  }
+HRESULT D3D9DeviceImpl::executeResetTransaction(D3DPRESENT_PARAMETERS* pPP,
+                                                const D3DDISPLAYMODEEX* pFsMode,
+                                                bool isEx) noexcept {
   D9CPresentParams cpp{};
   cpp.backBufferWidth = pPP->BackBufferWidth;
   cpp.backBufferHeight = pPP->BackBufferHeight;
@@ -528,107 +506,152 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
     return D3DERR_INVALIDCALL;
   }
+  const auto* const sp =
+      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
   const auto* const resetCmdRingHdr =
       semanticRecorderState_
           ? semanticRecorderState_->sharedCommandRingHeader.load(std::memory_order_acquire)
           : nullptr;
   const bool resetRingFailStop =
-      resetCmdRingHdr != nullptr &&
-      __atomic_load_n(&resetCmdRingHdr->failStop, __ATOMIC_ACQUIRE) != 0u;
+      (sp != nullptr && dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost()) ||
+      (resetCmdRingHdr != nullptr &&
+       __atomic_load_n(&resetCmdRingHdr->failStop, __ATOMIC_ACQUIRE) != 0u);
   const HRESULT flushHr = flushPeRecorder(
       PeRecorderFlushReason::Reset,
       peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned() ||
                                  resetRingFailStop));
   if (FAILED(flushHr)) return flushHr;
-  // Release internal bound slots first so defaultPoolResourceRefs_ reflects
-  // only user-held POOL_DEFAULT resources (test_reset_resources_policy), while
-  // keeping implicit swapchain/backbuffer/auto-DS caches intact if Reset fails.
-  releaseBoundSlots();
-  // F-CORE-2.2: base D3D9 rejects Reset() with live user POOL_DEFAULT refs and
-  // enters DEVICENOTRESET; D3D9Ex permits POOL_DEFAULT survival and never enters
-  // DEVICENOTRESET.
-  const auto liveDefault = defaultPoolResourceRefs_.load(std::memory_order_acquire);
-  const bool resetBlocked =
-      dxmt9::util::runtimeConfig().countLosableResources
-          ? dxmt9::d3d9::generated::resetPoolDefaultBlocked(extended_, liveDefault)
-          : dxmt9::util::generated::resetBlockedWithPolicy(extended_, liveDefault, false);
-  if (resetBlocked) {
+
+  if (!isEx) {
+    // Release internal bound slots first so defaultPoolResourceRefs_ reflects
+    // only user-held POOL_DEFAULT resources, while keeping implicit swapchain
+    // caches intact if Reset fails.
+    releaseBoundSlots();
+    const auto liveDefault = defaultPoolResourceRefs_.load(std::memory_order_acquire);
+    const bool resetBlocked =
+        dxmt9::util::runtimeConfig().countLosableResources
+            ? dxmt9::d3d9::generated::resetPoolDefaultBlocked(extended_, liveDefault)
+            : dxmt9::util::generated::resetBlockedWithPolicy(extended_, liveDefault, false);
+    if (resetBlocked) {
+      if (!clearPeStateTracking()) {
+        if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
+        return D3DERR_DEVICELOST;
+      }
+      releaseRecordedStateBlockRefs();
+      recorderState_.stateBlockTransaction.resetFailed();
+      if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
+      return D3DERR_INVALIDCALL;
+    }
+  }
+
+  D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
+  if (!dxmt9::wsi::validAdoptionCandidate(candidate)) {
+    dxmt9PeReleaseWsiBindingNeverAdopted(candidate);
+    recorderState_.stateBlockTransaction.resetFailed();
+    if (!isEx && dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) {
+      deviceNotReset_ = true;
+    }
+    return D3DERR_NOTAVAILABLE;
+  }
+
+  if (!isEx) {
     if (!clearPeStateTracking()) {
+      dxmt9PeReleaseWsiBindingNeverAdopted(candidate);
+      recorderState_.stateBlockTransaction.resetFailed();
       if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
       return D3DERR_DEVICELOST;
     }
+    invalidateImplicitCachesForReset(pPP->Flags);
     releaseRecordedStateBlockRefs();
-    recorderState_.stateBlockTransaction.resetFailed();
-    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
-    return D3DERR_INVALIDCALL;
   }
-  const HRESULT prepHr = hr32(dxmt9c_device_prepare_reset(dev_));
-  if (FAILED(prepHr)) {
-    recorderState_.stateBlockTransaction.resetFailed();
-    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
-    return prepHr;
+  drainAllDeferredUnixReleasesLocked();
+
+  D9CResetRequest req{};
+  req.structSize = sizeof(req);
+  req.flavor = isEx ? D9C_RESET_FLAVOR_EX : D9C_RESET_FLAVOR_BASE;
+  req.presentParams = cpp;
+  if (pFsMode) {
+    req.hasFullscreenMode = 1u;
+    req.fullscreenMode.width = pFsMode->Width;
+    req.fullscreenMode.height = pFsMode->Height;
+    req.fullscreenMode.refreshRate = pFsMode->RefreshRate;
+    req.fullscreenMode.format = (uint32_t)pFsMode->Format;
+    req.fullscreenMode.scanLineOrdering = (uint32_t)pFsMode->ScanLineOrdering;
   }
-  D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
-  if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
-      FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
-    dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-    recorderState_.stateBlockTransaction.resetFailed();
-    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
-    return D3DERR_NOTAVAILABLE;
+  req.hasCandidateWsi = 1u;
+  req.candidateWsi = D9CWsiSurfaceBinding{
+      .structSize = sizeof(D9CWsiSurfaceBinding),
+      .protocol = static_cast<uint32_t>(candidate.protocol),
+      .hwnd = candidate.hwnd,
+      .surfaceToken = candidate.surfaceToken,
+      .layerToken = candidate.layerToken,
+  };
+  if (dxmt9PeIsHeadlessHwnd(effectiveDeviceWindow)) {
+    req.flags |= D9C_RESET_REQ_ALLOW_HEADLESS_FALLBACK;
   }
   D3D9PeWsiBinding oldBinding = std::move(implicitWsiBinding_);
-  if (!clearPeStateTracking()) {
-    if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-      implicitWsiBinding_ = std::move(oldBinding);
-    } else {
-      dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, candidate);
-      dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
-      implicitWsiBinding_ = {};
-    }
-    recorderState_.stateBlockTransaction.resetFailed();
-    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
-    return D3DERR_DEVICELOST;
+  if (dxmt9::wsi::validAdoptionCandidate(oldBinding) && oldBinding.unixAdopted) {
+    req.hasFallbackWsi = 1u;
+    req.fallbackWsi = D9CWsiSurfaceBinding{
+        .structSize = sizeof(D9CWsiSurfaceBinding),
+        .protocol = static_cast<uint32_t>(oldBinding.protocol),
+        .hwnd = oldBinding.hwnd,
+        .surfaceToken = oldBinding.surfaceToken,
+        .layerToken = oldBinding.layerToken,
+    };
   }
-  invalidateImplicitCachesForReset(pPP->Flags);
-  releaseRecordedStateBlockRefs();
-  drainAllDeferredUnixReleasesLocked();
-  const HRESULT hr = hr32(dxmt9c_device_reset(dev_, &cpp));
-  if (SUCCEEDED(hr)) {
+
+  D9CResetOutcome outcome{};
+  const HRESULT hr = hr32(dxmt9c_device_reset_transaction(dev_, &req, &outcome));
+
+  if (SUCCEEDED(hr) && outcome.adoptedBinding == D9C_RESET_ADOPTED_CANDIDATE) {
+    if ((outcome.flags & D9C_RESET_OUTCOME_FLAG_CANDIDATE_HEADLESS) != 0u) {
+      candidate.protocol = dxmt9::wsi::SurfaceProtocol::Headless;
+      candidate.surfaceToken = 0u;
+      candidate.layerToken = 0u;
+    }
+    candidate.unixAdopted = true;
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
     implicitWsiBinding_ = std::move(candidate);
+    if (isEx) {
+      for (auto& rt : rtSlots_)
+        setRef(rt, (IDirect3DSurface9*)nullptr);
+      boundAutogenRtMask_ = 0u;
+      for (auto& explicitRt : rtSlotExplicit_)
+        explicitRt = false;
+      setRef(dsSurface_, (IDirect3DSurface9*)nullptr);
+      dsSurfaceExplicit_ = false;
+      invalidateImplicitCachesForReset(pPP->Flags);
+      releaseRecordedStateBlockRefs();
+    }
     setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
     deviceNotReset_ = false;
     inScene_ = false;
     resetCursorState();
-    // reset_lockable_backbuffer_policy: capture the new
-    // PresentParameters.Flags so future GetSwapChain wrapper
-    // creations see the updated value.
     implicitSwapchainFlagsShadow_ = pPP->Flags;
     if (semanticRecorderState_) {
       semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
     }
-    // T2: query the normalized swapchain present parameters so a 0x0 windowed
-    // Reset mirrors the actual client-rect backbuffer dimensions (not 1x1).
-    D9CPresentParams actualPp = cpp;
-    if (D9CSwapChain* chain = dxmt9c_device_get_swap_chain(dev_, 0u)) {
-      D9CPresentParams queried{};
-      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &queried)))) {
-        actualPp = queried;
-        pPP->BackBufferWidth = actualPp.backBufferWidth;
-        pPP->BackBufferHeight = actualPp.backBufferHeight;
-        pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
-        pPP->BackBufferCount = actualPp.backBufferCount;
-      }
-      dxmt9c_swapchain_release(chain);
-    }
+    const D9CPresentParams actualPp = outcome.actualPresentParams;
+    pPP->BackBufferWidth = actualPp.backBufferWidth;
+    pPP->BackBufferHeight = actualPp.backBufferHeight;
+    pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
+    pPP->BackBufferCount = actualPp.backBufferCount;
     resetPrimaryPresentStats();
     const uint32_t w = std::max<uint32_t>(1u, actualPp.backBufferWidth);
     const uint32_t h = std::max<uint32_t>(1u, actualPp.backBufferHeight);
-    recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
+    if (isEx) {
+      const D9CViewport prevVp = recorderState_.peState.maintenance().viewportShadow();
+      recorderState_.peState.maintenance().viewportShadow() =
+          D9CViewport{0, 0, w, h, prevVp.minZ, prevVp.maxZ};
+      recorderState_.peState.maintenance().pendingViewport() =
+          (prevVp.minZ != 0.0f || prevVp.maxZ != 1.0f);
+    } else {
+      recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
+      recorderState_.peState.maintenance().pendingViewport() = false;
+    }
     recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
-    recorderState_.peState.maintenance().pendingViewport() = false;
     recorderState_.peState.maintenance().pendingScissor() = false;
     if (!pPP->Windowed) {
       dxmt9PeApplyFullscreenWindowState(dev_, effectiveDeviceWindow,
@@ -639,20 +662,43 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       dxmt9PeRestoreFullscreenWindowState(dev_, effectiveDeviceWindow, behaviorFlags_);
       dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
     }
-  } else {
-    if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-      implicitWsiBinding_ = std::move(oldBinding);
-    } else {
-      dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, candidate);
-      dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
-      implicitWsiBinding_ = {};
-    }
-    recorderState_.stateBlockTransaction.resetFailed();
-    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
+    return hr;
   }
 
-  return hr;
+  if (outcome.adoptedBinding == D9C_RESET_ADOPTED_OLD) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+    implicitWsiBinding_ = std::move(oldBinding);
+  } else {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+    dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
+    implicitWsiBinding_ = {};
+  }
+  recorderState_.stateBlockTransaction.resetFailed();
+  if (!isEx && dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) {
+    deviceNotReset_ = true;
+  }
+  return FAILED(hr) ? hr : D3DERR_NOTAVAILABLE;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!pPP) return D3DERR_INVALIDCALL;
+  if (const HRESULT vhr =
+          pePresentParamsHResult(pPP->SwapEffect, pPP->BackBufferCount, pPP->PresentationInterval,
+                                 pPP->MultiSampleType, pPP->MultiSampleQuality, extended_);
+      FAILED(vhr)) {
+    return vhr;
+  }
+  if (!dxmt9PeSupportsFullscreen(factory_, adapter_, *pPP, nullptr)) {
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
+    return D3DERR_INVALIDCALL;
+  }
+  std::int32_t injectedFaultHr = 0;
+  if (dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Reset, injectedFaultHr)) {
+    return static_cast<HRESULT>(injectedFaultHr);
+  }
+  return executeResetTransaction(pPP, nullptr, /*isEx=*/false);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetBackBuffer(UINT sc, UINT idx, D3DBACKBUFFER_TYPE type,
@@ -855,7 +901,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   std::uint32_t localKmtResource = 0u;
   bool machSharedHandled = false;
   // Cold adapter-scoped D3DKMT context kept out of D3D9DeviceImpl to preserve
-  // the pinned PE device layout (19856 x64 / 18808 x86).
+  // the pinned PE device layout (19840 x64 / 18792 x86).
   static std::mutex gD3dkmtMutex;
   static dxmt9::d3d9::pe::PeD3dkmtContext* const gD3dkmtCtx =
       new dxmt9::d3d9::pe::PeD3dkmtContext();
@@ -1946,10 +1992,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pPP) return D3DERR_INVALIDCALL;
-  // ResetEx windowed/fullscreen mode rules: wrong mode Size, a mode
-  // supplied for a windowed reset (or missing for a fullscreen reset),
-  // and a fullscreen mode whose dimensions do not match the requested
-  // back-buffer size are all rejected with D3DERR_INVALIDCALL.
   if (const HRESULT mhr = peResetExModeHResult(
           pPP->Windowed != FALSE, pFsMode != nullptr, pFsMode ? pFsMode->Size : 0u,
           pFsMode ? pFsMode->Width : 0u, pFsMode ? pFsMode->Height : 0u, pPP->BackBufferWidth,
@@ -1957,8 +1999,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
       FAILED(mhr)) {
     return mhr;
   }
-  // Present-parameter validation (same rule as Reset / CreateDevice),
-  // evaluated on the extended lane (FLIPEX allowed, cap 30).
   if (const HRESULT vhr =
           pePresentParamsHResult(pPP->SwapEffect, pPP->BackBufferCount, pPP->PresentationInterval,
                                  pPP->MultiSampleType, pPP->MultiSampleQuality, extended_);
@@ -1970,135 +2010,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   if (dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Reset, injectedFaultHr)) {
     return static_cast<HRESULT>(injectedFaultHr);
   }
-  D9CPresentParams cpp{};
-  cpp.backBufferWidth = pPP->BackBufferWidth;
-  cpp.backBufferHeight = pPP->BackBufferHeight;
-  cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
-  cpp.backBufferCount = dxmt9::d3d9::generated::effectiveBackBufferCountWithExtraFrontbuffer(
-      static_cast<std::uint32_t>(pPP->SwapEffect), pPP->BackBufferCount,
-      dxmt9::util::runtimeConfig().extraFrontbuffer);
-  cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
-  cpp.multiSampleQuality = pPP->MultiSampleQuality;
-  cpp.swapEffect = (uint32_t)pPP->SwapEffect;
-  HWND effectiveDeviceWindow = pPP->hDeviceWindow ? pPP->hDeviceWindow : creationWindow_;
-  cpp.deviceWindow = (uint64_t)(uintptr_t)effectiveDeviceWindow;
-  cpp.windowed = pPP->Windowed ? 1u : 0u;
-  cpp.enableAutoDepthStencil = pPP->EnableAutoDepthStencil ? 1u : 0u;
-  cpp.autoDepthStencilFormat = (uint32_t)pPP->AutoDepthStencilFormat;
-  cpp.flags = pPP->Flags;
-  cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
-  cpp.presentationInterval = pPP->PresentationInterval;
-  resolveWindowedPresentDefaults(cpp, effectiveDeviceWindow, factory_, adapter_);
-  if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u ||
-      cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
-    return D3DERR_INVALIDCALL;
-  }
-  D9CDisplayModeEx cdme{};
-  if (pFsMode) {
-    cdme.width = pFsMode->Width;
-    cdme.height = pFsMode->Height;
-    cdme.refreshRate = pFsMode->RefreshRate;
-    cdme.format = (uint32_t)pFsMode->Format;
-    cdme.scanLineOrdering = (uint32_t)pFsMode->ScanLineOrdering;
-  }
-  const auto* const resetCmdRingHdr =
-      semanticRecorderState_
-          ? semanticRecorderState_->sharedCommandRingHeader.load(std::memory_order_acquire)
-          : nullptr;
-  const bool resetRingFailStop =
-      resetCmdRingHdr != nullptr &&
-      __atomic_load_n(&resetCmdRingHdr->failStop, __ATOMIC_ACQUIRE) != 0u;
-  const HRESULT flushHr = flushPeRecorder(
-      PeRecorderFlushReason::Reset,
-      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned() ||
-                                 resetRingFailStop));
-  if (FAILED(flushHr)) return flushHr;
-  const HRESULT prepHr = hr32(dxmt9c_device_prepare_reset(dev_));
-  if (FAILED(prepHr)) {
-    recorderState_.stateBlockTransaction.resetFailed();
-    return prepHr;
-  }
-  D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
-  if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
-      FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
-    dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-    recorderState_.stateBlockTransaction.resetFailed();
-    return D3DERR_NOTAVAILABLE;
-  }
-  D3D9PeWsiBinding oldBinding = std::move(implicitWsiBinding_);
-  drainAllDeferredUnixReleasesLocked();
-  const HRESULT hr = hr32(dxmt9c_device_reset_ex(dev_, &cpp, pFsMode ? &cdme : nullptr));
-  if (SUCCEEDED(hr)) {
-    dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
-    implicitWsiBinding_ = std::move(candidate);
-    // D3D9Ex ResetEx preserves render states, constants, shaders, streams,
-    // index buffer, and viewport Z bounds (Wine d3d9ex.c:1530-1575); only RT,
-    // depth-stencil, viewport width/height, and scissor update.
-    for (auto& rt : rtSlots_)
-      setRef(rt, (IDirect3DSurface9*)nullptr);
-    boundAutogenRtMask_ = 0u;
-    for (auto& explicitRt : rtSlotExplicit_)
-      explicitRt = false;
-    setRef(dsSurface_, (IDirect3DSurface9*)nullptr);
-    dsSurfaceExplicit_ = false;
-    invalidateImplicitCachesForReset(pPP->Flags);
-    releaseRecordedStateBlockRefs();
-    setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
-    recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
-    deviceNotReset_ = false;
-    inScene_ = false;
-    resetCursorState();
-    // Same flags-capture as Reset().
-    implicitSwapchainFlagsShadow_ = pPP->Flags;
-    if (semanticRecorderState_) {
-      semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
-    }
-    // T2: query the normalized swapchain present parameters so a 0x0 windowed
-    // ResetEx mirrors the actual client-rect backbuffer dimensions (not 1x1).
-    D9CPresentParams actualPp = cpp;
-    if (D9CSwapChain* chain = dxmt9c_device_get_swap_chain(dev_, 0u)) {
-      D9CPresentParams queried{};
-      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &queried)))) {
-        actualPp = queried;
-        pPP->BackBufferWidth = actualPp.backBufferWidth;
-        pPP->BackBufferHeight = actualPp.backBufferHeight;
-        pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
-        pPP->BackBufferCount = actualPp.backBufferCount;
-      }
-      dxmt9c_swapchain_release(chain);
-    }
-    resetPrimaryPresentStats();
-    const uint32_t w = std::max<uint32_t>(1u, actualPp.backBufferWidth);
-    const uint32_t h = std::max<uint32_t>(1u, actualPp.backBufferHeight);
-    const D9CViewport prevVp = recorderState_.peState.maintenance().viewportShadow();
-    recorderState_.peState.maintenance().viewportShadow() =
-        D9CViewport{0, 0, w, h, prevVp.minZ, prevVp.maxZ};
-    recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
-    recorderState_.peState.maintenance().pendingViewport() =
-        (prevVp.minZ != 0.0f || prevVp.maxZ != 1.0f);
-    recorderState_.peState.maintenance().pendingScissor() = false;
-    if (!pPP->Windowed) {
-      dxmt9PeApplyFullscreenWindowState(dev_, effectiveDeviceWindow,
-                                        factory_ ? factory_->GetAdapterMonitor(adapter_) : nullptr,
-                                        actualPp.backBufferWidth, actualPp.backBufferHeight,
-                                        behaviorFlags_);
-    } else {
-      dxmt9PeRestoreFullscreenWindowState(dev_, effectiveDeviceWindow, behaviorFlags_);
-      dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
-    }
-  } else {
-    if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-      implicitWsiBinding_ = std::move(oldBinding);
-    } else {
-      dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, candidate);
-      dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
-      implicitWsiBinding_ = {};
-    }
-    recorderState_.stateBlockTransaction.resetFailed();
-  }
-
-  return hr;
+  return executeResetTransaction(pPP, pFsMode, /*isEx=*/true);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDisplayModeEx(UINT sc, D3DDISPLAYMODEEX* pMode,

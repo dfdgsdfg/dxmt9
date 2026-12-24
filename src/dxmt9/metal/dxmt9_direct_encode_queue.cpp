@@ -1,4 +1,5 @@
 // @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireEncodeLifecycle.tla
+#include "d3d9_shared_ring_abi.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9/assert.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
@@ -143,6 +144,32 @@ bool DirectEncodeQueue::enqueueWireChunkPreserve(ValidatedWireChunk& chunk, bool
   return false;
 }
 
+void DirectEncodeQueue::publishHealthWordLocked() noexcept {
+  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+    std::uint16_t flags = 0u;
+    if (failStopAtomic_.load(std::memory_order_acquire)) {
+      flags |= dxmt9::d3d9::kDeviceHealthFlagFailStop;
+    }
+    if (stoppedAtomic_.load(std::memory_order_acquire)) {
+      flags |= dxmt9::d3d9::kDeviceHealthFlagStopped;
+    }
+    dxmt9::d3d9::storeDeviceHealthWord(sp, deviceEpochAtomic_.load(std::memory_order_acquire),
+                                       /*phase=*/0u, flags);
+  }
+}
+
+DirectEncodeQueue::FailStopNotification DirectEncodeQueue::enterFailStopLocked(
+    bool shutdown) noexcept {
+  if (shutdown) {
+    stoppedAtomic_.store(true, std::memory_order_seq_cst);
+  } else {
+    failStopAtomic_.store(true, std::memory_order_seq_cst);
+  }
+  publishHealthWordLocked();
+  broadcast();
+  return FailStopNotification{failStopNotifierFn_, failStopNotifierCtx_};
+}
+
 void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,
                                           std::shared_ptr<void> lifetimeOwner) noexcept {
   std::lock_guard lock(mutex_);
@@ -155,19 +182,14 @@ void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,
                      __ATOMIC_RELEASE);
     __atomic_store_n(&ptr->lastAdmittedOrdinal,
                      lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire), __ATOMIC_RELEASE);
-    __atomic_store_n(&ptr->deviceEpoch, deviceEpochAtomic_.load(std::memory_order_acquire),
-                     __ATOMIC_RELEASE);
-    __atomic_store_n(&ptr->failStopOrLost, isStoppedOrFailStoppedFast() ? 1u : 0u,
-                     __ATOMIC_RELEASE);
+    publishHealthWordLocked();
   }
 }
 
 void DirectEncodeQueue::bumpSharedProgressEpoch() noexcept {
   std::lock_guard lock(mutex_);
-  const std::uint32_t next = deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
-  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->deviceEpoch, next, __ATOMIC_RELEASE);
-  }
+  (void)deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel);
+  publishHealthWordLocked();
 }
 
 bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull) {
@@ -1102,6 +1124,8 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
 
   // Cold path: out-of-order, duplicate, terminal failure, or ring full.
   std::uint64_t completed = 0u;
+  FailStopNotification failStopNotify{};
+  bool inserted = false;
   {
     std::lock_guard lock(mutex_);
     // Reject duplicates already living in pendingRing_.
@@ -1146,14 +1170,14 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
             break;
           }
         }
-        failStopAtomic_.store(true, std::memory_order_release);
-        if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-          __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
-        }
-        broadcast();
+        failStopNotify = enterFailStopLocked(/*shutdown=*/false);
       }
-      return true;
+      inserted = true;
     }
+  }
+  if (inserted) {
+    failStopNotify.dispatch();
+    return true;
   }
   const bool ok = completion.retire(completed);
   retiringCompletionsAtomic_.fetch_sub(1u, std::memory_order_release);
@@ -1172,57 +1196,58 @@ bool DirectEncodeQueue::markFailedPrefixDrained(std::uint64_t chunkSeqId) {
 }
 
 void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
-  std::lock_guard lock(mutex_);
-  std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_acquire);
-  while (prevFail == 0u || firstSeqId < prevFail) {
-    if (failedSeqIdAtomic_.compare_exchange_weak(prevFail, firstSeqId, std::memory_order_acq_rel,
-                                                 std::memory_order_acquire)) {
-      break;
+  FailStopNotification failStopNotify{};
+  {
+    std::lock_guard lock(mutex_);
+    std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_acquire);
+    while (prevFail == 0u || firstSeqId < prevFail) {
+      if (failedSeqIdAtomic_.compare_exchange_weak(prevFail, firstSeqId, std::memory_order_acq_rel,
+                                                   std::memory_order_acquire)) {
+        break;
+      }
     }
-  }
-  failStopAtomic_.store(true, std::memory_order_release);
-  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
-  }
-  // Migrate any matching fast-ring records into cold pending_ so terminal
-  // failure drainage retires them cleanly under mutex_.
-  const std::uint64_t fastHead = pendingHead_.load(std::memory_order_acquire);
-  const std::uint64_t fastTail = pendingTail_.load(std::memory_order_acquire);
-  for (std::uint64_t idx = fastHead; idx < fastTail; ++idx) {
-    auto& slot = pendingRing_[static_cast<std::size_t>(idx & kPendingRingMask)];
-    auto st = slot.state.load(std::memory_order_acquire);
-    if (st == PendingRingSlot::ready(idx) &&
-        slot.chunkSeqId.load(std::memory_order_relaxed) >= firstSeqId) {
-      if (slot.state.compare_exchange_strong(st, PendingRingSlot::claimed(idx),
-                                             std::memory_order_acq_rel,
-                                             std::memory_order_relaxed)) {
-        DirectWireCompletionRecord rec = std::move(*slot.rec);
-        slot.rec.reset();
-        fastPendingCountAtomic_.fetch_sub(1u, std::memory_order_release);
-        slot.state.store(PendingRingSlot::retired(idx), std::memory_order_seq_cst);
-        rec.terminalFailure = true;
-        rec.prefixDrained = true;
-        auto pos = std::lower_bound(pending_.begin(), pending_.end(), rec.chunkSeqId,
-                                    [](const DirectWireCompletionRecord& r, std::uint64_t target) {
-                                      return r.chunkSeqId < target;
-                                    });
-        if (pos == pending_.end() || pos->chunkSeqId != rec.chunkSeqId) {
-          pending_.insert(pos, std::move(rec));
+    failStopNotify = enterFailStopLocked(/*shutdown=*/false);
+    // Migrate any matching fast-ring records into cold pending_ so terminal
+    // failure drainage retires them cleanly under mutex_.
+    const std::uint64_t fastHead = pendingHead_.load(std::memory_order_acquire);
+    const std::uint64_t fastTail = pendingTail_.load(std::memory_order_acquire);
+    for (std::uint64_t idx = fastHead; idx < fastTail; ++idx) {
+      auto& slot = pendingRing_[static_cast<std::size_t>(idx & kPendingRingMask)];
+      auto st = slot.state.load(std::memory_order_acquire);
+      if (st == PendingRingSlot::ready(idx) &&
+          slot.chunkSeqId.load(std::memory_order_relaxed) >= firstSeqId) {
+        if (slot.state.compare_exchange_strong(st, PendingRingSlot::claimed(idx),
+                                               std::memory_order_acq_rel,
+                                               std::memory_order_relaxed)) {
+          DirectWireCompletionRecord rec = std::move(*slot.rec);
+          slot.rec.reset();
+          fastPendingCountAtomic_.fetch_sub(1u, std::memory_order_release);
+          slot.state.store(PendingRingSlot::retired(idx), std::memory_order_seq_cst);
+          rec.terminalFailure = true;
+          rec.prefixDrained = true;
+          auto pos = std::lower_bound(pending_.begin(), pending_.end(), rec.chunkSeqId,
+                                      [](const DirectWireCompletionRecord& r, std::uint64_t target) {
+                                        return r.chunkSeqId < target;
+                                      });
+          if (pos == pending_.end() || pos->chunkSeqId != rec.chunkSeqId) {
+            pending_.insert(pos, std::move(rec));
+          }
         }
       }
     }
+    advancePendingRingHead();
+    auto it = std::lower_bound(pending_.begin(), pending_.end(), firstSeqId,
+                               [](const DirectWireCompletionRecord& rec, std::uint64_t target) {
+                                 return rec.chunkSeqId < target;
+                               });
+    for (; it != pending_.end(); ++it) {
+      it->terminalFailure = true;
+      it->prefixDrained = true;
+    }
+    coldPendingActiveAtomic_.store(pending_.size(), std::memory_order_seq_cst);
+    broadcast();
   }
-  advancePendingRingHead();
-  auto it = std::lower_bound(pending_.begin(), pending_.end(), firstSeqId,
-                             [](const DirectWireCompletionRecord& rec, std::uint64_t target) {
-                               return rec.chunkSeqId < target;
-                             });
-  for (; it != pending_.end(); ++it) {
-    it->terminalFailure = true;
-    it->prefixDrained = true;
-  }
-  coldPendingActiveAtomic_.store(pending_.size(), std::memory_order_seq_cst);
-  broadcast();
+  failStopNotify.dispatch();
 }
 
 bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
@@ -1458,21 +1483,12 @@ void DirectEncodeQueue::broadcast() {
   drainCv_.notify_all();
 }
 void DirectEncodeQueue::enterFailStop() {
-  FailStopNotifierFn notifyFn = nullptr;
-  void* notifyCtx = nullptr;
+  FailStopNotification notify{};
   {
     std::lock_guard lock(mutex_);
-    failStopAtomic_.store(true, std::memory_order_seq_cst);
-    if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-      __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
-    }
-    notifyFn = failStopNotifierFn_;
-    notifyCtx = failStopNotifierCtx_;
-    broadcast();
+    notify = enterFailStopLocked(/*shutdown=*/false);
   }
-  if (notifyFn) {
-    notifyFn(notifyCtx);
-  }
+  notify.dispatch();
 }
 bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
                                                                   const DirectBufferPatchTask&) noexcept,
@@ -1556,33 +1572,23 @@ bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
   flushThroughSeqAtomic_.store(0u, std::memory_order_release);
   flushRequestedAtomic_.store(false, std::memory_order_release);
   failStopAtomic_.store(false, std::memory_order_seq_cst);
-  const std::uint32_t nextEpoch = deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+  (void)deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
     __atomic_store_n(&sp->completedSeqId, lastSeq, __ATOMIC_RELEASE);
     __atomic_store_n(&sp->encodedOrdinal, lastOrd, __ATOMIC_RELEASE);
     __atomic_store_n(&sp->lastAdmittedOrdinal, lastOrd, __ATOMIC_RELEASE);
-    __atomic_store_n(&sp->deviceEpoch, nextEpoch, __ATOMIC_RELEASE);
-    __atomic_store_n(&sp->failStopOrLost, 0u, __ATOMIC_RELEASE);
   }
+  publishHealthWordLocked();
   broadcast();
   return true;
 }
 void DirectEncodeQueue::requestShutdown() {
-  FailStopNotifierFn notifyFn = nullptr;
-  void* notifyCtx = nullptr;
+  FailStopNotification notify{};
   {
     std::lock_guard lock(mutex_);
-    stoppedAtomic_.store(true, std::memory_order_seq_cst);
-    if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-      __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
-    }
-    notifyFn = failStopNotifierFn_;
-    notifyCtx = failStopNotifierCtx_;
-    broadcast();
+    notify = enterFailStopLocked(/*shutdown=*/true);
   }
-  if (notifyFn) {
-    notifyFn(notifyCtx);
-  }
+  notify.dispatch();
 }
 DirectQueueProgress DirectEncodeQueue::progress() const {
   std::lock_guard lock(mutex_);

@@ -152,7 +152,7 @@ struct Fixture {
     params.swapEffect = 1u;
     params.windowed = 1u;
     params.presentationInterval = 0x80000000u;
-    check(dxmt9c_factory_create_device2(factory, 0u, &params, 0u, nullptr, &device) == 0 && device,
+    check(dxmt9c_factory_create_device2(factory, 0u, &params, 0u, nullptr, 1u, &device) == 0 && device,
           "create production D3D9 device");
     check(device->directWireEnabled && device->sharedCommandRing &&
               device->sharedCommandRing->header && device->sharedCommandRing->data,

@@ -44,7 +44,7 @@ int main() {
   require(factory);
   auto* legacy = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
                                                                                       : nullptr;
   }());
   require(legacy && legacy->directWireEnabled);
@@ -56,7 +56,7 @@ int main() {
   require(factory);
   auto* device = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
                                                                                       : nullptr;
   }());
   require(device && device->directWireEnabled);
@@ -470,7 +470,7 @@ int main() {
   managedTex->sharedOpened = false;
   upper->directEncodeQueue()->enterFailStop();
   require(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
-  require(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICENOTRESET);
+  require(dxmt9c_device_test_cooperative_level(device) == core::D3D_OK);
   require(dxmt9c_device_check_device_state(device, 0) == core::D3DERR_DEVICELOST);
   require(dxmt9c_device_get_swap_chain_count(device) == 0);
   require(dxmt9c_device_get_swap_chain(device, 0) == nullptr);
@@ -508,7 +508,7 @@ int main() {
   require(factory);
   auto* conflict = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
                                                                                       : nullptr;
   }());
   require(conflict && conflict->directWireEnabled);

@@ -14,14 +14,14 @@ configuration = "release"
 # Hot-only recorder state: cold StateBlockRecorded (~50 KB), transforms_
 # (~17.1 KB), PeSparseScratch (~9.5 KB) lazily heap-allocated; sized inline
 # ConstShadow storage (8.3 KB vs 24.6 KB).
-sizeof_x64 = 17488
-sizeof_x86 = 16776
-sizeof_host = 17512
+sizeof_x64 = 17472
+sizeof_x86 = 16760
+sizeof_host = 17496
 
 [device_layout]
-sizeof_x64 = 19856
+sizeof_x64 = 19840
 alignof_x64 = 8
-sizeof_x86 = 18808
+sizeof_x86 = 18792
 alignof_x86 = 8
 
 [layout]

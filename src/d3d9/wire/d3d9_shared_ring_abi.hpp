@@ -21,7 +21,7 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
               "shared rings require lock-free 64-bit atomics across PE and Unix");
 
 static_assert(std::is_trivially_copyable_v<D9CSharedQueueProgress>);
-static_assert(sizeof(D9CSharedQueueProgress) == 96u);
+static_assert(sizeof(D9CSharedQueueProgress) == 104u);
 static_assert(offsetof(D9CSharedQueueProgress, completedSeqId) == 0u);
 static_assert(offsetof(D9CSharedQueueProgress, encodedOrdinal) == 8u);
 static_assert(offsetof(D9CSharedQueueProgress, lastAdmittedOrdinal) == 16u);
@@ -37,6 +37,63 @@ static_assert(offsetof(D9CSharedQueueProgress, sharedCommandRingSlotCount) == 72
 static_assert(offsetof(D9CSharedQueueProgress, sharedCommandRingSlotCapacity) == 76u);
 static_assert(offsetof(D9CSharedQueueProgress, sharedConstRingAddr) == 80u);
 static_assert(offsetof(D9CSharedQueueProgress, sharedConstRingCapacity) == 88u);
+static_assert(offsetof(D9CSharedQueueProgress, healthWord) == 96u);
+
+inline constexpr std::uint16_t kDeviceHealthFlagFailStop = 1u << 0u;
+inline constexpr std::uint16_t kDeviceHealthFlagStopped = 1u << 1u;
+inline constexpr std::uint16_t kDeviceHealthFlagCoreLost = 1u << 2u;
+
+struct DeviceHealthSnapshot {
+  std::uint32_t epoch = 0u;
+  std::uint16_t phase = 0u;
+  std::uint16_t flags = 0u;
+
+  [[nodiscard]] constexpr bool failStopOrLost() const noexcept {
+    return (flags & (kDeviceHealthFlagFailStop | kDeviceHealthFlagStopped |
+                     kDeviceHealthFlagCoreLost)) != 0u;
+  }
+  [[nodiscard]] constexpr bool failStop() const noexcept {
+    return (flags & kDeviceHealthFlagFailStop) != 0u;
+  }
+  [[nodiscard]] constexpr bool stopped() const noexcept {
+    return (flags & kDeviceHealthFlagStopped) != 0u;
+  }
+  [[nodiscard]] constexpr bool coreLost() const noexcept {
+    return (flags & kDeviceHealthFlagCoreLost) != 0u;
+  }
+};
+
+static_assert(std::is_trivially_copyable_v<DeviceHealthSnapshot>);
+
+[[nodiscard]] constexpr std::uint64_t packDeviceHealthWord(DeviceHealthSnapshot snap) noexcept {
+  return static_cast<std::uint64_t>(snap.epoch) |
+         (static_cast<std::uint64_t>(snap.phase) << 32u) |
+         (static_cast<std::uint64_t>(snap.flags) << 48u);
+}
+
+[[nodiscard]] constexpr DeviceHealthSnapshot unpackDeviceHealthWord(std::uint64_t word) noexcept {
+  return DeviceHealthSnapshot{
+      .epoch = static_cast<std::uint32_t>(word & 0xffffffffull),
+      .phase = static_cast<std::uint16_t>((word >> 32u) & 0xffffull),
+      .flags = static_cast<std::uint16_t>((word >> 48u) & 0xffffull),
+  };
+}
+
+[[nodiscard]] inline DeviceHealthSnapshot loadDeviceHealthWord(
+    const D9CSharedQueueProgress* sp) noexcept {
+  if (!sp) return {};
+  return unpackDeviceHealthWord(__atomic_load_n(&sp->healthWord, __ATOMIC_ACQUIRE));
+}
+
+inline void storeDeviceHealthWord(D9CSharedQueueProgress* sp, std::uint32_t epoch,
+                                  std::uint16_t phase, std::uint16_t flags) noexcept {
+  if (!sp) return;
+  const DeviceHealthSnapshot snap{epoch, phase, flags};
+  // Mirror legacy 32-bit fields for read-only callers that have not migrated yet.
+  __atomic_store_n(&sp->deviceEpoch, epoch, __ATOMIC_RELEASE);
+  __atomic_store_n(&sp->failStopOrLost, snap.failStopOrLost() ? 1u : 0u, __ATOMIC_RELEASE);
+  __atomic_store_n(&sp->healthWord, packDeviceHealthWord(snap), __ATOMIC_RELEASE);
+}
 
 static_assert(std::is_trivially_copyable_v<D9CSharedQuerySlot>);
 static_assert(sizeof(D9CSharedQuerySlot) == 64u);

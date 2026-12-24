@@ -100,12 +100,11 @@ bool persistArchiveSerialized(metal_base::MtlDeviceRef device, const std::string
   if (!device || path.empty()) {
     return false;
   }
-  const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
-  if (lockFd < 0) {
+  archive_prewarm::ExclusiveArchiveLock lock(path);
+  if (!lock.locked()) {
     return false;
   }
   const auto res = metal_async::serializeMetal4Archive(device, path, writeDelta);
-  archive_prewarm::releaseArchiveWriteLock(lockFd);
   if (!res) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
                       "serializeMetal4Archive failed: path=\"%s\" delta=%u err=\"%s\"",
@@ -158,7 +157,8 @@ Archive::~Archive() {
           .compactionSessionActive = compactionActive,
           .capturedPipelines = pendingCount,
       });
-  if (archive_prewarm::archiveEntriesCompiledTotal() == 0u && !commitCompactedBase) {
+  if (archive_prewarm::archiveEntriesCompiledForDevice(devRef) == 0u &&
+      archive_prewarm::archiveEntriesCompiledTotal() == 0u && !commitCompactedBase) {
     return;
   }
   if (savePoisoned_.load(std::memory_order_acquire)) {
@@ -172,11 +172,7 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  const bool writeDelta =
-      (commitCompactedBase || demotedBySize_.load(std::memory_order_acquire))
-          ? false
-          : (baseExistedOnLoad_.load(std::memory_order_acquire) || archiveFileExistsOnDisk(path_));
-  (void)persistArchiveSerialized(devRef, path_, writeDelta);
+  (void)persistArchiveSerialized(devRef, path_, computeWriteDelta(commitCompactedBase));
 }
 
 void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string path) {
@@ -210,7 +206,8 @@ void Archive::notePresent() {
   // The next Present after attach picks the tracker back up; the
   // presentCount undercount this causes is bounded by how long the load
   // itself takes, which R-BACK-3.9's size guard already bounds.
-  if (archive_prewarm::archiveLoadInFlight() || saveInFlight_.load(std::memory_order_acquire)) {
+  if (archive_prewarm::archiveLoadInFlightForDevice(metal_base::MtlDeviceRef{device_.handle}) ||
+      saveInFlight_.load(std::memory_order_acquire)) {
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
@@ -222,7 +219,10 @@ void Archive::notePresent() {
       ref_ && metal_async::isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
   milestone_.presentCount++;
   milestone_.savePoisoned = savePoisoned_.load(std::memory_order_acquire);
-  const auto totalEntries = archive_prewarm::archiveEntriesCompiledTotal();
+  const auto devRef = metal_base::MtlDeviceRef{device_.handle};
+  const auto deviceEntries = archive_prewarm::archiveEntriesCompiledForDevice(devRef);
+  const auto totalEntries =
+      deviceEntries != 0u ? deviceEntries : archive_prewarm::archiveEntriesCompiledTotal();
   if (totalEntries != milestone_.entriesAddedThisSession) {
     milestone_.entriesAddedThisSession = totalEntries;
     milestone_.lastNewEntryPresent = milestone_.presentCount;
@@ -260,16 +260,20 @@ void Archive::poisonSave() {
   savePoisoned_.store(true, std::memory_order_release);
 }
 
+bool Archive::computeWriteDelta(bool forceCompactedBase) const noexcept {
+  return (forceCompactedBase || demotedBySize_.load(std::memory_order_acquire))
+             ? false
+             : (baseExistedOnLoad_.load(std::memory_order_acquire) ||
+                archiveFileExistsOnDisk(path_));
+}
+
 void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
   // notePresent() skips whenever saveInFlight_ is true, so join() only reaps an
   // already-finished std::thread handle before reassigning it.
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
-  const bool writeDelta =
-      (forceCompactedBase || demotedBySize_.load(std::memory_order_acquire))
-          ? false
-          : (baseExistedOnLoad_.load(std::memory_order_acquire) || archiveFileExistsOnDisk(path_));
+  const bool writeDelta = computeWriteDelta(forceCompactedBase);
   saveInFlight_.store(true, std::memory_order_release);
   saveThread_ = std::thread([this, writeDelta, forceCompactedBase,
                              reasonTag = std::string(reason)]() {

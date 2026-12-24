@@ -4,8 +4,8 @@
 [counts]
 safety = 111
 progress = 18
-counterexample = 359
-total = 488
+counterexample = 361
+total = 490
 
 [generated]
 dir = "generated"
@@ -112,12 +112,10 @@ domain = "direct_wire"
 [[model]]
 name = "PeRecorderCommit"
 domain = "pe"
-unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeRecorderSettlement"
 domain = "pe"
-unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeRecorderTransition"
@@ -226,7 +224,6 @@ unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primar
 [[model]]
 name = "WsiPresenterReplacement"
 domain = "present"
-unbound_reason = "Present/WSI sub-protocol verified by TLC; Wave 2 consolidates ResetTransaction and present-ordinal lifecycle bindings."
 
 [[model]]
 name = "VsConstantBankSplit"
@@ -496,7 +493,6 @@ unbound_reason = "Archive async save join protocol; Wave 2 ArchiveCoordinator an
 [[model]]
 name = "ArchiveCompactionSafety"
 domain = "pipeline"
-unbound_reason = "Archive compaction delta-unlink safety protocol; Wave 2 ArchiveCoordinator anchor pending."
 
 [[model]]
 name = "TrackCMemoryAndPassClosure"
@@ -1201,8 +1197,8 @@ expected = "Invariant DurableTokenMatchesPayload is violated"
 [[counterexample]]
 model = "PeRecorderCommit"
 domain = "pe"
-suffix = ".parent-before-alias.counterexample"
-expected = "Invariant AliasBeforeParent is violated"
+suffix = ".poison-reopen.counterexample"
+expected = "Invariant PoisonedStaysPoisoned is violated"
 
 [[counterexample]]
 model = "PeRecorderCommit"
@@ -1227,12 +1223,6 @@ model = "PeRecorderSettlement"
 domain = "pe"
 suffix = ".capacity-pre-consume.counterexample"
 expected = "Invariant CapacityPreDoesNotConsume is violated"
-
-[[counterexample]]
-model = "PeRecorderSettlement"
-domain = "pe"
-suffix = ".capture-retract.counterexample"
-expected = "Invariant CaptureAfterAccept is violated"
 
 [[counterexample]]
 model = "PeRecorderSettlement"
@@ -2787,3 +2777,21 @@ model = "DirectWireFailStopRecovery"
 domain = "direct_wire"
 suffix = ".skip-waterline-sync.counterexample"
 expected = "Invariant WaterlinesSyncedMatchesAdmitted is violated"
+
+[[counterexample]]
+model = "DirectWireFailStopRecovery"
+domain = "direct_wire"
+suffix = ".adopt-before-recover.counterexample"
+expected = "Temporal propert(ies were|y FailStopEventuallyRecovers was) violated"
+
+[[counterexample]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+suffix = ".flock-on-renamed-inode.counterexample"
+expected = "Invariant NoConcurrentArchiveMutation is violated"
+
+[[counterexample]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+suffix = ".skip-lock-upgrade-revalidate.counterexample"
+expected = "Invariant NoStaleRemediationOverwrite is violated"

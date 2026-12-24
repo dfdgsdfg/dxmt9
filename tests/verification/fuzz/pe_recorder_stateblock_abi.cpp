@@ -147,28 +147,19 @@ bool verifyCommitCycle(uint32_t mode, Dxmt9PeStateBlockResult& res) noexcept {
   if (!step(RecorderCommitEvent::BridgeAccepted, false, false, RecorderCommitPhase::Accepted,
             RecorderCommitAction::AcceptCommand))
     return false;
-  if (!step(RecorderCommitEvent::CaptureMaterialized, false, false,
-            RecorderCommitPhase::CaptureSettled, RecorderCommitAction::CaptureCommit))
-    return false;
   if (!step(RecorderCommitEvent::DrainPending, true, true, RecorderCommitPhase::Draining,
             RecorderCommitAction::BeginDrain))
     return false;
-  // Parent destruction MUST fail while aliasesRemain==true.
-  const auto blocked = settleRecorderCommit({phase, RecorderCommitEvent::DrainParent, true, true});
-  ++res.commit_transitions;
-  if (blocked.valid()) return false;
-  if (!step(RecorderCommitEvent::DrainAlias, true, true, RecorderCommitPhase::Draining,
-            RecorderCommitAction::DestroyAlias))
+  // Drain completion MUST fail while aliases or parent remain pending.
+  const auto blockedAlias =
+      settleRecorderCommit({phase, RecorderCommitEvent::DrainComplete, true, false});
+  const auto blockedParent =
+      settleRecorderCommit({phase, RecorderCommitEvent::DrainComplete, false, true});
+  res.commit_transitions += 2u;
+  if (blockedAlias.valid() || blockedParent.valid()) return false;
+  if (!step(RecorderCommitEvent::DrainComplete, false, false, RecorderCommitPhase::Drained,
+            RecorderCommitAction::FinishDrain))
     return false;
-  if (mode == 3u) {
-    if (!step(RecorderCommitEvent::DrainParent, false, true, RecorderCommitPhase::Drained,
-              RecorderCommitAction::DestroyParent))
-      return false;
-  } else {
-    if (!step(RecorderCommitEvent::DrainComplete, false, false, RecorderCommitPhase::Drained,
-              RecorderCommitAction::FinishDrain))
-      return false;
-  }
   if (!step(RecorderCommitEvent::BuilderReset, false, false, RecorderCommitPhase::Reset,
             RecorderCommitAction::ResetBuilder))
     return false;

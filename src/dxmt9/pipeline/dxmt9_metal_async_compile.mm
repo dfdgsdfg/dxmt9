@@ -3,6 +3,7 @@
 
 #include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9/thread_safety.hpp"
+#include "dxmt9_archive_coordinator.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
@@ -260,24 +261,6 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
 // prior warm sessions' delta archives.
 constexpr std::uint32_t kMaxDeltaArchiveSlots = archive_prewarm::kMaxDeltaArchiveSlots;
 
-struct API_AVAILABLE(macos(26.0)) ArchiveDeltaState {
-  std::string basePath;
-  std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> deltas;
-  bool compactionActive = false;
-};
-
-API_AVAILABLE(macos(26.0))
-std::mutex& deltaArchiveMutex() {
-  static std::mutex m;
-  return m;
-}
-
-API_AVAILABLE(macos(26.0))
-std::unordered_map<const void*, ArchiveDeltaState>& deltaArchiveMap() {
-  static std::unordered_map<const void*, ArchiveDeltaState> map;
-  return map;
-}
-
 std::string deltaSlotPath(const std::string& basePath, std::uint32_t slot) {
   return basePath + ".delta." + std::to_string(slot);
 }
@@ -291,105 +274,44 @@ std::uint64_t regularFileSize(const std::string& path) noexcept {
   return static_cast<std::uint64_t>(st.st_size);
 }
 
-struct SessionDeltaChoiceState {
-  std::mutex mutex;
-  // Bitmask of delta slots already written during this process session for a
-  // given `basePath`. Because Metal 4's `serializeAsArchiveAndFlushToURL:`
-  // drains its internal buffer AND overwrites the target file (never merging),
-  // each non-compacting flush in the same session picks a distinct delta slot
-  // so milestone and shutdown flushes never overwrite each other.
-  std::unordered_map<std::string, std::uint32_t> writtenSlotMasks DXMT9_GUARDED_BY(mutex);
-};
-
-SessionDeltaChoiceState& sessionDeltaChoiceState() {
-  static SessionDeltaChoiceState state;
-  return state;
-}
-
 void clearSessionDeltaChoice(const std::string& basePath) {
-  auto& state = sessionDeltaChoiceState();
-  std::lock_guard lock(state.mutex);
-  state.writtenSlotMasks.erase(basePath);
+  pipeline::ArchiveCoordinator::instance().clearSessionDeltaChoice(basePath);
 }
 
 void markSessionDeltaSlotWritten(const std::string& basePath, std::uint32_t slot) {
-  auto& state = sessionDeltaChoiceState();
-  std::lock_guard lock(state.mutex);
-  state.writtenSlotMasks[basePath] |= (std::uint32_t{1u} << slot);
+  pipeline::ArchiveCoordinator::instance().markSessionDeltaSlotWritten(basePath, slot);
 }
 
-// Picks a rolling delta slot for one flush of `basePath`, preferring:
-//  1) an empty slot not yet written in this session,
-//  2) the oldest on-disk slot not yet written in this session,
-//  3) otherwise the oldest on-disk slot overall.
 std::pair<std::uint32_t, std::string> pickFreshSessionDeltaSlot(const std::string& basePath) {
-  auto& state = sessionDeltaChoiceState();
-  std::lock_guard lock(state.mutex);
-  const std::uint32_t writtenMask =
-      state.writtenSlotMasks.contains(basePath) ? state.writtenSlotMasks[basePath] : 0u;
-  auto pickPass = [&](bool skipWrittenInSession, std::uint32_t& outSlot) -> bool {
-    bool foundCandidate = false;
-    std::time_t oldestMtime = std::numeric_limits<std::time_t>::max();
-    for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
-      if (skipWrittenInSession && ((writtenMask & (std::uint32_t{1u} << slot)) != 0u)) {
-        continue;
-      }
-      const std::string candidate = deltaSlotPath(basePath, slot);
-      struct stat st{};
-      if (::stat(candidate.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
-        outSlot = slot;
-        return true;
-      }
-      if (!foundCandidate || st.st_mtime < oldestMtime) {
-        oldestMtime = st.st_mtime;
-        outSlot = slot;
-        foundCandidate = true;
-      }
-    }
-    return foundCandidate;
-  };
-  std::uint32_t chosenSlot = 0u;
-  if (!pickPass(/*skipWrittenInSession=*/true, chosenSlot)) {
-    (void)pickPass(/*skipWrittenInSession=*/false, chosenSlot);
-  }
-  return {chosenSlot, deltaSlotPath(basePath, chosenSlot)};
+  return pipeline::ArchiveCoordinator::instance().pickFreshSessionDeltaSlot(basePath,
+                                                                            kMaxDeltaArchiveSlots);
 }
 
 API_AVAILABLE(macos(26.0))
 std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> lookupDeltaArchives(id<MTL4Archive> base) {
   if (!base) return {};
-  std::lock_guard lock(deltaArchiveMutex());
-  if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
-      it != deltaArchiveMap().end()) {
-    std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> out;
-    out.reserve(it->second.deltas.size());
-    for (const auto& entry : it->second.deltas) {
-      if (entry.get()) {
-        out.push_back(metal_direct::ScopedObjC<id<MTL4Archive>>::retain(entry.get()));
-      }
+  const auto handles =
+      pipeline::ArchiveCoordinator::instance().lookupDeltas(metal_direct::objcConstRawPtr(base));
+  std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> out;
+  out.reserve(handles.size());
+  for (const auto& h : handles) {
+    if (id<MTL4Archive> arc = metal_direct::objcCast<id<MTL4Archive>>(h.handle)) {
+      out.push_back(metal_direct::ScopedObjC<id<MTL4Archive>>::retain(arc));
     }
-    return out;
   }
-  return {};
+  return out;
 }
 
 API_AVAILABLE(macos(26.0))
 bool isCompactionActiveForBase(id<MTL4Archive> base) {
-  if (!base) return false;
-  std::lock_guard lock(deltaArchiveMutex());
-  if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
-      it != deltaArchiveMap().end()) {
-    return it->second.compactionActive;
-  }
-  return false;
+  return base && pipeline::ArchiveCoordinator::instance().isCompactionActive(
+                     metal_direct::objcConstRawPtr(base));
 }
 
 void clearCompactionActiveForBase(id<MTL4Archive> base) {
-  if (!base) return;
-  std::lock_guard lock(deltaArchiveMutex());
-  if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
-      it != deltaArchiveMap().end()) {
-    it->second.compactionActive = false;
+  if (base) {
+    pipeline::ArchiveCoordinator::instance().clearCompactionActive(
+        metal_direct::objcConstRawPtr(base));
   }
 }
 
@@ -783,7 +705,7 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
         const std::int64_t code = err ? static_cast<std::int64_t>(err.code) : 0;
         return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::MetalError, code});
       }
-      std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> loadedDeltas;
+      std::vector<metal_base::MtlArchiveHandle> loadedDeltas;
       std::uint32_t populatedDeltaSlots = 0u;
       std::uint64_t totalDeltaBytes = 0u;
       const std::uint64_t baseBytes = regularFileSize(path);
@@ -794,10 +716,10 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
         NSURL* deltaUrl = nsDelta ? [NSURL fileURLWithPath:nsDelta] : nil;
         if (!deltaUrl) return;
         NSError* deltaErr = nil;
-        auto delta = metal_direct::adoptObjC([mtlDevice newArchiveWithURL:deltaUrl
-                                                                    error:&deltaErr]);
+        id<MTL4Archive> delta = [mtlDevice newArchiveWithURL:deltaUrl error:&deltaErr];
         if (delta) {
-          loadedDeltas.push_back(std::move(delta));
+          loadedDeltas.push_back(
+              metal_direct::adoptNewRetained<metal_base::MtlArchiveHandle>(delta));
           ++populatedDeltaSlots;
           totalDeltaBytes += deltaSize;
         }
@@ -814,12 +736,8 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
               .explicitRequest = false,
           });
       if (!loadedDeltas.empty() || compactionActive) {
-        std::lock_guard lock(deltaArchiveMutex());
-        ArchiveDeltaState state{};
-        state.basePath = path;
-        state.deltas = std::move(loadedDeltas);
-        state.compactionActive = compactionActive;
-        deltaArchiveMap()[metal_direct::objcConstRawPtr(base)] = std::move(state);
+        pipeline::ArchiveCoordinator::instance().registerDeltas(
+            metal_direct::objcConstRawPtr(base), path, std::move(loadedDeltas), compactionActive);
       }
       return metal_direct::adoptNewRetained<metal_base::MtlArchiveHandle>(base);
     }
@@ -832,17 +750,9 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> toRelease;
-    {
-      std::lock_guard lock(deltaArchiveMutex());
-      auto& map = deltaArchiveMap();
-      if (auto it =
-              map.find(metal_direct::objcConstRawPtr(metal_direct::objcCast<id>(base.handle)));
-          it != map.end()) {
-        toRelease = std::move(it->second.deltas);
-        map.erase(it);
-      }
-    }
+    auto toRelease = pipeline::ArchiveCoordinator::instance().takeDeltas(
+        metal_direct::objcConstRawPtr(metal_direct::objcCast<id>(base.handle)));
+    toRelease.clear();
   }
 }
 
@@ -1045,19 +955,8 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           // C30: detach in-process delta handles before unlinking superseded
           // `.delta.N` files so sibling MTL4Archive instances never lazily open
           // an unlinked file inside AGX convertBinaryArchives.
-          std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> detachedDeltas;
-          {
-            std::lock_guard lock(deltaArchiveMutex());
-            for (auto& [_, entry] : deltaArchiveMap()) {
-              if (entry.basePath == path) {
-                detachedDeltas.insert(detachedDeltas.end(),
-                                      std::make_move_iterator(entry.deltas.begin()),
-                                      std::make_move_iterator(entry.deltas.end()));
-                entry.deltas.clear();
-                entry.compactionActive = false;
-              }
-            }
-          }
+          auto detachedDeltas =
+              pipeline::ArchiveCoordinator::instance().detachDeltasForBasePath(path);
           detachedDeltas.clear();
           // Fresh or compacted base archive supersedes any older delta files.
           for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {

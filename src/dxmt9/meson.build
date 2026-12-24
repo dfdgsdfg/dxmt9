@@ -104,6 +104,7 @@ dxmt9_runtime_srcs = files(
   'resources/dxmt9_resource_pool.mm',
   'resources/dxmt9_resource_pool_buffer.mm',
   'resources/dxmt9_resource_pool_texture.mm',
+  'pipeline/dxmt9_archive_coordinator.mm',
   'pipeline/dxmt9_archive_prewarm.mm',
   'shader/dxmt9_draw_state.cpp',
   'pipeline/dxmt9_metal_async_compile.mm',

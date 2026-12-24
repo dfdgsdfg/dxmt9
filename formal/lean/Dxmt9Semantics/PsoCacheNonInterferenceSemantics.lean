@@ -342,4 +342,89 @@ theorem buggy_snapshot_cache_ignoring_wrap_epoch_refuted :
     buggySnapshotCacheIgnoringEpoch 1 2 42 42 false = true := by
   decide
 
+-- ============================================================================
+-- Wave 2 (W2.3): Archive Compaction, Milestone & Remediation Policies
+-- ============================================================================
+
+def shouldEnableSessionCompaction (explicitRequest : Bool)
+    (populatedDeltaSlots maxDeltaSlots : UInt32)
+    (totalDeltaBytes baseBytes : UInt64) : Bool :=
+  if explicitRequest then true
+  else if populatedDeltaSlots >= maxDeltaSlots && totalDeltaBytes > 0 then true
+  else if baseBytes > 0 && totalDeltaBytes >= baseBytes then true
+  else false
+
+def shouldCommitCompactedBase (compactionSessionActive : Bool)
+    (capturedPipelines minCapturedForCommit : UInt64) : Bool :=
+  compactionSessionActive && capturedPipelines > 0 && capturedPipelines >= minCapturedForCommit
+
+def shouldMilestoneSave (savePoisoned : Bool)
+    (presentCount lastNewEntryPresent entriesAddedThisSession entriesAddedAtLastSave
+     savesPerformed presentMilestone quiescencePresents reArmBatchEntries : UInt64) : Bool :=
+  if savePoisoned then false
+  else if entriesAddedThisSession == entriesAddedAtLastSave then false
+  else if entriesAddedThisSession < entriesAddedAtLastSave then false
+  else if presentCount < presentMilestone then false
+  else if presentCount < lastNewEntryPresent then false
+  else if (presentCount - lastNewEntryPresent) < quiescencePresents then false
+  else if savesPerformed == 0 then true
+  else if savesPerformed == 1 then
+    (entriesAddedThisSession - entriesAddedAtLastSave) >= reArmBatchEntries
+  else false
+
+inductive ArchiveRemediationAction where
+  | None
+  | WriteAbiStamp
+  | RenameOutdated
+  | RenameCorrupt
+  deriving DecidableEq, Repr
+
+/-- `failureKind`: 0 = none/other, 1 = corrupt, 2 = schema mismatch. -/
+def classifyArchiveRemediation (fileExists fileTooSmall abiStampPresent abiMatches
+    loadSucceeded : Bool) (failureKind : UInt32) : ArchiveRemediationAction :=
+  if !fileExists then .None
+  else if fileTooSmall then .RenameCorrupt
+  else if abiStampPresent && !abiMatches then .RenameOutdated
+  else if failureKind == 1 then .RenameCorrupt
+  else if failureKind == 2 then .RenameOutdated
+  else if !abiStampPresent && loadSucceeded then .WriteAbiStamp
+  else .None
+
+theorem milestone_save_poisoned_never_saves
+    (pc lnep eas eal sp pm qp rb : UInt64) :
+    shouldMilestoneSave true pc lnep eas eal sp pm qp rb = false := by
+  simp [shouldMilestoneSave]
+
+theorem milestone_save_bounded_at_two
+    (poison : Bool) (pc lnep eas eal sp pm qp rb : UInt64) (hGe : sp >= 2) :
+    shouldMilestoneSave poison pc lnep eas eal sp pm qp rb = false := by
+  have h0 : (sp == 0) = false := by
+    have : sp ≠ 0 := by intro h; subst h; exact absurd hGe (by decide)
+    simp [this]
+  have h1 : (sp == 1) = false := by
+    have : sp ≠ 1 := by intro h; subst h; exact absurd hGe (by decide)
+    simp [this]
+  unfold shouldMilestoneSave
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  simp [h0, h1]
+
+theorem compacted_base_requires_active_and_coverage
+    (act : Bool) (cap minCap : UInt64) :
+    shouldCommitCompactedBase act cap minCap = true →
+      act = true ∧ cap > 0 ∧ cap >= minCap := by
+  intro h
+  unfold shouldCommitCompactedBase at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+theorem remediation_never_quarantines_missing_file
+    (ts ap am ls : Bool) (fk : UInt32) :
+    classifyArchiveRemediation false ts ap am ls fk = .None := by
+  simp [classifyArchiveRemediation]
+
 end Dxmt9Semantics.PsoCacheNonInterference

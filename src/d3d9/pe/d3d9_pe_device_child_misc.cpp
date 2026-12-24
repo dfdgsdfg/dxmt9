@@ -342,7 +342,7 @@ public:
         inBeginOnly_ = false;
         const auto previousEpoch = peIssueEpoch_;
         const auto currentEpoch =
-            sharedProgress_ ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
+            sharedProgress_ ? dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_).epoch : 0u;
         // C19: re-anchor per-epoch generation counter when deviceEpoch changes so
         // reused queries match Unix's post-recovery unixEndGen reset (gen=1).
         if (previousEpoch != currentEpoch) {
@@ -392,7 +392,7 @@ public:
       }
       resolved_ = true;
       resolvedEpoch_ = sharedProgress_
-                           ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE)
+                           ? dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_).epoch
                            : peIssueEpoch_;
       waitKind_ = 0u;
       waitTarget_ = 0u;
@@ -402,9 +402,10 @@ public:
     if (resolved_ && (size == 0u || pData != nullptr)) {
       const bool epochValid =
           isConstantQuery() ||
-          (sharedProgress_ != nullptr &&
-           __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE) == 0u &&
-           __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) == resolvedEpoch_);
+          (sharedProgress_ != nullptr && [&]() noexcept {
+            const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
+            return !health.failStopOrLost() && health.epoch == resolvedEpoch_;
+          }());
       if (epochValid) {
         const DWORD copyLen = std::min<DWORD>(argCheck.copyBytes, resolvedSize_);
         if (copyLen > 0u && pData != nullptr) {
@@ -430,9 +431,9 @@ public:
     if (sharedSlot_ != nullptr && sharedProgress_ != nullptr && peEndGen_ > 0u && !inBeginOnly_ &&
         (size == 0u || (pData != nullptr && size >= dataSize_)) &&
         (flags & ~D3DGETDATA_FLUSH) == 0u) {
-      const auto failStop = __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE);
-      const auto devEpoch = __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE);
-      if (failStop == 0u && devEpoch == peIssueEpoch_) {
+      const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
+      if (!health.failStopOrLost() && health.epoch == peIssueEpoch_) {
+        const auto devEpoch = health.epoch;
         const auto readyGen = __atomic_load_n(&sharedSlot_->readyGen, __ATOMIC_ACQUIRE);
         if (readyGen == peEndGen_) {
           const auto slotEpoch = __atomic_load_n(&sharedSlot_->epoch, __ATOMIC_RELAXED);
@@ -499,9 +500,9 @@ public:
       }
     }
     if (!isConstantQuery() && sharedProgress_ && waitKind_ != 0u) {
-      const auto failStop = __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE);
-      const auto epoch = __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE);
-      if (failStop == 0u && epoch == waitEpoch_) {
+      const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
+      if (!health.failStopOrLost() && health.epoch == waitEpoch_) {
+        const auto epoch = health.epoch;
         if (waitKind_ == 1u && ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) &&
             __atomic_load_n(&sharedProgress_->encodedOrdinal, __ATOMIC_ACQUIRE) < waitTarget_) {
           return S_FALSE;
@@ -544,8 +545,10 @@ public:
         stalls_.notePending(
             true,
             peEndGen_ != 0u && !inBeginOnly_ && nextEpoch == peIssueEpoch_ &&
-                __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE) == 0u &&
-                __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) == peIssueEpoch_);
+                [&]() noexcept {
+                  const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
+                  return !health.failStopOrLost() && health.epoch == peIssueEpoch_;
+                }());
       }
       waitTarget_ = nextTarget;
       waitKind_ = nextKind;
@@ -570,7 +573,7 @@ public:
           resolvedSize_ = 0u;
         }
         resolvedEpoch_ =
-            sharedProgress_ ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
+            sharedProgress_ ? dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_).epoch : 0u;
         resolved_ = isConstantQuery() || (sharedProgress_ != nullptr);
       }
     }

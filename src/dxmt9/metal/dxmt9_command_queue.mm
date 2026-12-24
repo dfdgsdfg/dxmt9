@@ -157,8 +157,7 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
   const auto target = presentOrdinalBoundaryTarget(ordinal, latency);
   if (target == 0) return;
   ScopedUniqueLock lock(completionMutex_);
-  if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
-      stop_.load(std::memory_order_acquire)) {
+  if (completedPresentOrdinal_ >= target || presentOrdinalAborted_) {
     return;
   }
   perf::countPresentOrdinalBoundaryWait();
@@ -171,8 +170,7 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
                                 target, tracing::owner_id(this));
   }
   presentCompletedCv_.wait(lock.native(), [&]() DXMT9_REQUIRES(completionMutex_) {
-    return completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
-           stop_.load(std::memory_order_acquire);
+    return completedPresentOrdinal_ >= target || presentOrdinalAborted_;
   });
   perf::countPresentOrdinalBoundaryWaitNs(static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin)
@@ -212,7 +210,9 @@ void CommandQueue::requestSchedulingStopLocked() noexcept {
 wsi::QuiescenceDisposition CommandQueue::beginWsiQuiescence() noexcept {
   {
     std::lock_guard lock(mutex_);
-    if (stop_.load(std::memory_order_acquire)) return wsi::QuiescenceDisposition::QueueStopped;
+    if (directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      return wsi::QuiescenceDisposition::QueueStopped;
+    }
     if (wsiQuiescenceActive_) return wsi::QuiescenceDisposition::AlreadyActive;
     wsiQuiescenceActive_ = true;
   }

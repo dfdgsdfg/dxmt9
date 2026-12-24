@@ -493,6 +493,17 @@ private:
       std::shared_ptr<dxmt9::Presenter>* outDropped = nullptr,
       std::shared_ptr<dxmt9::HeadlessPresentOutput>* outDroppedHeadless = nullptr)
       DXMT9_REQUIRES(wsiMutex_);
+  class UnixQuiescenceWitness;
+  class RegisteredPresenterCandidate;
+  struct WsiBindingMetadata {
+    u32 protocol = 0u;
+    u64 hwnd = 0u;
+    u64 layerToken = 0u;
+  };
+  bool commitPresenterReplacement(UnixQuiescenceWitness&& witness,
+                                  RegisteredPresenterCandidate&& candidate,
+                                  const WsiBindingMetadata* metadata) noexcept
+      DXMT9_REQUIRES(wsiTransitionMutex_);
 
   std::weak_ptr<Device> owner_;
   // Kept separately so SwapChain member destruction can unregister before
@@ -565,6 +576,9 @@ public:
   HResult composeRects();
   void setDeviceLost(bool lost) noexcept { deviceLost_ = lost; }
   void setPresentOccluded(bool occluded) noexcept { presentOccluded_ = occluded; }
+  bool isExtended() const noexcept { return extendedDevice_; }
+  bool isLost() const noexcept { return deviceLost_.load(std::memory_order_acquire); }
+  bool isPresentOccluded() const noexcept { return presentOccluded_; }
 
   HResult clear(const ClearDesc& desc);
   HResult present();
