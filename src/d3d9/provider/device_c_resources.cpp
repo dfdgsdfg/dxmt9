@@ -186,6 +186,15 @@ void expandP8SubresourceToBackend(D9CTexture* texture, uint32_t subresource) {
     }
   }
   texture->obj->unlockRect(subresource);
+  if (texture->device &&
+      (desc.pool == dxmt9::core::Pool::SystemMem || desc.pool == dxmt9::core::Pool::Managed)) {
+    if (const auto upper = texture->device->dev().upperDevice()) {
+      const uint32_t slice =
+          desc.type == dxmt9::core::TextureType::Cube ? subresource / mipLevels : 0u;
+      upper->addTextureDirtyBox(texture->obj->handle(), slice, level, false, 0u, 0u, 0u, width,
+                                height, depth);
+    }
+  }
 }
 
 }  // namespace dxmt9::d3d9::devicec::resources_detail

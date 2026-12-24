@@ -51,7 +51,7 @@ const std::vector<FormatEntry>& formatEntries() {
         false, true}},
       {{Format::X1R5G5B5, BackendPixelFormat::BGR5A1Unorm, FormatClass::Required, 2, true, false,
         false, true}},
-      {{Format::A4R4G4B4, BackendPixelFormat::ABGR4Unorm, FormatClass::Required, 2, true, false,
+      {{Format::A4R4G4B4, BackendPixelFormat::ABGR4Unorm, FormatClass::Required, 2, false, false,
         false, true}},
       {{Format::A8, BackendPixelFormat::A8Unorm, FormatClass::Required, 1, false, false, false,
         true}},

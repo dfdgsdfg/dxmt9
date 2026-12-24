@@ -1195,6 +1195,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, 
   if (srcDesc.Format != dstDesc.Format) {
     return D3DERR_INVALIDCALL;
   }
+  if (srcDesc.MultiSampleType != D3DMULTISAMPLE_NONE ||
+      dstDesc.MultiSampleType != D3DMULTISAMPLE_NONE) {
+    return D3DERR_INVALIDCALL;
+  }
   if (source.localMetadata() != 0u || destination.localMetadata() != 0u) {
     return D3DERR_INVALIDCALL;
   }
@@ -1224,6 +1228,19 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, 
     cd.top = dstPt->y;
     cd.right = dstPt->x;
     cd.bottom = dstPt->y;
+  }
+  // A40: palettized UpdateSurface copies index shadows and expands with dst's
+  // palette synchronously rather than queueing an invalid GPU surface copy.
+  if (srcDesc.Format == D3DFMT_P8 || srcDesc.Format == D3DFMT_A8P8) {
+    const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Readback);
+    if (FAILED(flushHr)) return flushHr;
+    const HRESULT syncHr = dxmt9c_device_update_surface(
+        dev_, source.raw(), srcRect ? &cs : nullptr, destination.raw(), dstPt ? &cd : nullptr);
+    if (SUCCEEDED(syncHr)) {
+      D3D9PeMarkSurfaceAutogenDirty(dst);
+      D3D9PeMarkSurfaceExternallyWritten(dst);
+    }
+    return syncHr;
   }
   // Fire-and-forget copy records stay queued until the normal chunk
   // boundary. The raw D9C wrappers are AddRef'd by the pending chunk
@@ -1571,6 +1588,41 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
       if ((srcIsCompressed || dstIsCompressed) && sdSrc.Format != sdDst.Format) {
         return D3DERR_INVALIDCALL;
       }
+      if (srcIsCompressed) {
+        const auto info =
+            dxmt9::d3d9::generated::lookupD3d9FormatLayout(static_cast<std::uint32_t>(sdSrc.Format));
+        const UINT srcW = srcRect ? static_cast<UINT>(srcRect->right - srcRect->left) : sdSrc.Width;
+        const UINT srcH =
+            srcRect ? static_cast<UINT>(srcRect->bottom - srcRect->top) : sdSrc.Height;
+        const UINT dstW = dstRect ? static_cast<UINT>(dstRect->right - dstRect->left) : sdDst.Width;
+        const UINT dstH =
+            dstRect ? static_cast<UINT>(dstRect->bottom - dstRect->top) : sdDst.Height;
+        // A41: BC* formats are not color-renderable on Metal; reject scaled or
+        // unaligned compressed blits before recording.
+        if (srcW != dstW || srcH != dstH) {
+          return D3DERR_INVALIDCALL;
+        }
+        if (info.has_value() && info->blockWidth > 1u && info->blockHeight > 1u) {
+          const UINT bw = info->blockWidth;
+          const UINT bh = info->blockHeight;
+          const auto rectAligned = [bw, bh](const RECT* rc, UINT w, UINT h) noexcept {
+            if (!rc) return true;
+            if ((static_cast<UINT>(rc->left) % bw) != 0u ||
+                (static_cast<UINT>(rc->top) % bh) != 0u) {
+              return false;
+            }
+            const bool rightOk =
+                static_cast<UINT>(rc->right) == w || (static_cast<UINT>(rc->right) % bw) == 0u;
+            const bool bottomOk =
+                static_cast<UINT>(rc->bottom) == h || (static_cast<UINT>(rc->bottom) % bh) == 0u;
+            return rightOk && bottomOk;
+          };
+          if (!rectAligned(srcRect, sdSrc.Width, sdSrc.Height) ||
+              !rectAligned(dstRect, sdDst.Width, sdDst.Height)) {
+            return D3DERR_INVALIDCALL;
+          }
+        }
+      }
     }
     // Wine d3d9 test_multisample_stretch_rect (visual.c:4494)
     // contract: the destination of a StretchRect must not be
@@ -1638,6 +1690,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, co
       const auto info =
           dxmt9::d3d9::generated::lookupD3d9FormatLayout(static_cast<std::uint32_t>(sd.Format));
       if (info.has_value() && info->compressed) return D3DERR_INVALIDCALL;
+      if (dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(sd.Format))) {
+        return D3DERR_INVALIDCALL;
+      }
+      if (sd.Format == D3DFMT_P8 || sd.Format == D3DFMT_A8P8) return D3DERR_INVALIDCALL;
     }
   }
   dxmt9DeviceDebugLog("device_color_fill device=%p surf=%p rect=%s color=0x%08x", this, pSurf,

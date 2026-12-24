@@ -1422,6 +1422,14 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "  return color;\n";
     out << "}\n";
   }
+  if (context.floatRtOneFillPacked != 0u) {
+    out << "inline float4 dxmt9_r_one_fill(float4 color) {\n";
+    out << "  return float4(color.r, 1.0f, 1.0f, 1.0f);\n";
+    out << "}\n";
+    out << "inline float4 dxmt9_rg_one_fill(float4 color) {\n";
+    out << "  return float4(color.r, color.g, 1.0f, 1.0f);\n";
+    out << "}\n";
+  }
   // POINTSPRITEENABLE: per D3D9, the FFP point primitive emits an
   // auto-generated [0,1]² texcoord at every fragment. Metal exposes the
   // same value via the [[point_coord]] attribute. We bind it as a
@@ -1454,8 +1462,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       const u8 slot = context.fusedTileLogicalSlots[ti];
       if (samp < core::kMaxFragmentSamplers && slot < 8u && !emittedSlot[slot]) {
         emittedSlot[slot] = true;
-        out << ", float4 dxmt9_tile_color_in_" << static_cast<u32>(slot) << " [[color("
-            << static_cast<u32>(slot) << ")]]";
+        const bool tileIsHalf = (slot == 0u && halfColor0);
+        out << ", " << (tileIsHalf ? "half4 " : "float4 ") << "dxmt9_tile_color_in_"
+            << static_cast<u32>(slot) << " [[color(" << static_cast<u32>(slot) << ")]]";
       }
     }
   };
@@ -1521,6 +1530,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   const auto sampleExpr = [&](size_t stage, std::string coord) {
     if (const auto tileSlot = fusedTileSlotForStage(stage); tileSlot.has_value()) {
       std::string sample = "dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(*tileSlot));
+      if (*tileSlot == 0u && halfColor0) {
+        sample = "float4(" + sample + ")";
+      }
       if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
         sample = "dxmt9_x8_alpha_one(" + sample + ")";
       }
@@ -1549,6 +1561,14 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
       sample = "dxmt9_x8_alpha_one(" + sample + ")";
     }
+    if (stage < kMaxTextureStages && (context.fetch4SamplerMask & (1u << stage)) == 0u) {
+      const u32 floatFill = (context.floatRtOneFillPacked >> (stage * 2u)) & 0x3u;
+      if (floatFill == 1u) {
+        sample = "dxmt9_r_one_fill(" + sample + ")";
+      } else if (floatFill == 2u) {
+        sample = "dxmt9_rg_one_fill(" + sample + ")";
+      }
+    }
     return sample;
   };
   if (hasEnabledStages) {
@@ -1576,7 +1596,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       const auto bumpMode =
           shaders::generated::resolveFfpStageBumpMode(static_cast<u32>(stage), prevColorOp);
       const u32 projLane =
-          shaders::generated::ffpPsProjDivisorLane(stageKey.texTransformFlags, stageKey.texType);
+          drawshader::resolveProjectedDivisorLane(key.programmableVertexShader,
+                                                  stageKey.texTransformFlags, stageKey.texType);
       if (hasTexture) {
         const std::string s = std::to_string(stage);
         if (key.pointSpriteEnable && bumpMode == shaders::generated::FfpStageBumpMode::None &&

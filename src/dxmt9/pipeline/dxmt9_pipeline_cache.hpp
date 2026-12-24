@@ -191,6 +191,7 @@ struct ShaderVariantKey {
   // separate from textureTypes because it is format/contract state, not Metal
   // dimensionality state.
   u32 x8AlphaOneTextureMask = 0;
+  u32 floatRtOneFillPacked = 0;
   std::uint16_t halfSampleSafeMask = 0u;
   std::uint16_t ps1ProjectedDivisorPacked = 0u;
   bool useStageInVertexFetch = false;

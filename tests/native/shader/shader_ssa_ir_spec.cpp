@@ -3,6 +3,8 @@
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 
@@ -1982,6 +1984,129 @@ void testWave4aShaderRegressions() {
     const auto usage = dxmt9::translator::detail_::collectConstantUsage(dec);
     check(usage.floatCount >= 6u,
           "R24: collectConstantUsage must include BREAKC first constant c5");
+  }
+
+  // 7c) R35 / R36: unified projected divisor lane helper & makeShaderSourceContext.
+  {
+    check(dxmt9::drawshader::resolveProjectedDivisorLane(true, 0x102u, 0u) == 3u,
+          "R35: programmable VS + COUNT2+PROJECTED must divide by w");
+    check(dxmt9::drawshader::resolveProjectedDivisorLane(true, 0x103u, 0u) == 3u,
+          "R35: programmable VS + COUNT3+PROJECTED must divide by w");
+    check(dxmt9::drawshader::resolveProjectedDivisorLane(true, 0x102u, 1u) == 0u,
+          "R35: cube texture must never project");
+    check(dxmt9::drawshader::resolveProjectedDivisorLane(false, 0x100u, 0u) == 3u,
+          "R36: FFP VS + COUNT0+PROJECTED must divide by w");
+    check(dxmt9::drawshader::resolveProjectedDivisorLane(false, 0x102u, 0u) == 1u,
+          "R35: FFP VS + COUNT2+PROJECTED must divide by y");
+
+    DrawShaderLayoutContext layout{};
+    layout.vertexShader = makeShaderRef(0x942bu, {makeVersionToken(true, 2u, 0u), kD3DSIO_END});
+    layout.pixelShader = makeShaderRef(0x942cu, {makeVersionToken(false, 1u, 1u),
+                                                 makeInst(kD3DSIO_TEX, 1u),
+                                                 makeDst(kD3DSPR_TEXTURE, 0u),
+                                                 makeInst(kD3DSIO_END, 0u)});
+    FlatDrawStateRecord hot{};
+    hot.textures[0] = Handle{1u};
+    hot.textureMask = 1u;
+    if (TSS_TEXTURE_TRANSFORM_FLAGS < TSS_TEXTURE_TYPE) {
+      hot.textureStageStates[0].entries[hot.textureStageStates[0].count++] = {
+          TSS_TEXTURE_TRANSFORM_FLAGS, 0x102u};
+      hot.textureStageStates[0].entries[hot.textureStageStates[0].count++] = {TSS_TEXTURE_TYPE, 0u};
+    } else {
+      hot.textureStageStates[0].entries[hot.textureStageStates[0].count++] = {TSS_TEXTURE_TYPE, 0u};
+      hot.textureStageStates[0].entries[hot.textureStageStates[0].count++] = {
+          TSS_TEXTURE_TRANSFORM_FLAGS, 0x102u};
+    }
+    const auto ctx = dxmt9::drawshader::makeShaderSourceContext(layout, hot);
+    check((ctx.ps1ProjectedDivisorPacked & 0x3u) == 3u,
+          "R35: makeShaderSourceContext must pick lane 3 (.w) for programmable VS");
+  }
+
+  // 7d) R30: texldl/texldd must apply SamplerLodBias in lowerRuntimeAbi.
+  {
+    const std::vector<u32> psLodGrad = {
+        makeVersionToken(false, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u, 2u),
+        makeDst(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_TEXLDL, 3u),
+        makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_TEXLDD, 5u),
+        makeDst(kD3DSPR_TEMP, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_ADD, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_TEMP, 1u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x942du, psLodGrad), false, DrawDesc{});
+    IrModule ir = lowerD3dbcToSsaIr(dec);
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.textures[0] = true;
+    ctx.samplerLodBias = true;
+    lowerRuntimeAbi(ir, &dec, ctx);
+    check(verifyIr(ir).has_value(), "R30: lowered IR must verify");
+    bool sawLodBiasAdd = false;
+    bool sawGradExp2Scale = false;
+    for (const auto& inst : ir.instructions) {
+      if (inst.dead) continue;
+      if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
+        if (st->kind == SampleKind::Lod && st->biasOrLod.has_value()) {
+          if (const auto* bin = std::get_if<BinaryOp>(&ir.instructions[st->biasOrLod->id].payload)) {
+            sawLodBiasAdd = (bin->op == BinaryKind::Add);
+          }
+        } else if (st->kind == SampleKind::Grad && st->ddx.has_value()) {
+          if (const auto* bin = std::get_if<BinaryOp>(&ir.instructions[st->ddx->id].payload)) {
+            sawGradExp2Scale = (bin->op == BinaryKind::Mul);
+          }
+        }
+      }
+    }
+    check(sawLodBiasAdd && sawGradExp2Scale,
+          "R30: texldl must add bias and texldd must scale derivatives by exp2(bias)");
+  }
+
+  // 7e) R22: MSL fused tile input must match half4 output attachment type.
+  {
+    const std::vector<u32> psMrt = {
+        makeVersionToken(false, 2u, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u, 2u),
+        makeDst(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_TEX, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x942eu, psMrt), false, DrawDesc{});
+    IrModule ir = lowerD3dbcToSsaIr(dec);
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.textures[0] = true;
+    ctx.halfColorOutputMask = 0x3u;
+    ctx.fusedTileInputSamplers[0] = 0u;
+    ctx.fusedTileLogicalSlots[0] = 1u;
+    lowerRuntimeAbi(ir, &dec, ctx);
+    const auto msl = tryEmitRuntimeMsl(ir);
+    check(msl.has_value() && msl->find("half4 dxmt9_tile_color_in [[color(1)]]") != std::string::npos,
+          "R22: MSL fused tile input on half4 color(1) must be declared half4");
   }
 
   // 8) Decoder rejects stage mismatch, OOB register index, and mismatched IF/ENDLOOP.

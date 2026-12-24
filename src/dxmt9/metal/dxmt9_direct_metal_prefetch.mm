@@ -375,7 +375,10 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) {
       return SubpassFusionDiagReason::RejectTexFormat;
     }
-    if (texRec->desc.format == Format::X8R8G8B8 || texRec->desc.format == Format::X8B8G8R8) {
+    // R28: do not fuse tile reads for formats whose shader-read swizzle view
+    // alters channel routing or missing-channel constants (X8, X1R5G5B5,
+    // G16R16, float R/RG, A4R4G4B4, L8/L16/A8L8, ATI2).
+    if (convert::formatNeedsShaderReadSwizzle(texRec->desc.format)) {
       return SubpassFusionDiagReason::RejectTexFormat;
     }
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
@@ -1395,9 +1398,19 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         u32 fetch4Mask = 0u;
         u32 depthMask = 0u;
         u16 shadowMask = 0u;
+        u32 x8AlphaMask = 0u;
+        u32 floatOneFillPacked = 0u;
         for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
           const u32 bit = 1u << stage;
           if ((key.textureMask & bit) == 0u) continue;
+          const std::uint8_t supSwz = boundTexSuppressedSwizzle_[stage];
+          if (supSwz == 1u) {
+            x8AlphaMask |= bit;
+          } else if (supSwz == 2u) {
+            floatOneFillPacked |= (1u << (stage * 2u));
+          } else if (supSwz == 3u) {
+            floatOneFillPacked |= (2u << (stage * 2u));
+          }
           const std::uint8_t shape = boundTexShapes_[stage];
           if ((shape & 1u) == 0u) continue;
           const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
@@ -1414,6 +1427,11 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
           }
         }
+        key.x8AlphaOneTextureMask = x8AlphaMask;
+        key.floatRtOneFillPacked = floatOneFillPacked;
+        if (x8AlphaMask) key.hash = mix(mix(key.hash, 0x7838616c70686131ull), x8AlphaMask);
+        if (floatOneFillPacked)
+          key.hash = mix(mix(key.hash, 0x666c743166696c6cull), floatOneFillPacked);
         key.fetch4SamplerMask = fetch4Mask;
         if (key.fetch4SamplerMask)
           key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
@@ -1528,6 +1546,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             source.vertexDescriptor = prefetchStageInSpec;
           }
           source.fetch4SamplerMask = key.fetch4SamplerMask;
+          source.x8AlphaOneTextureMask = key.x8AlphaOneTextureMask;
+          source.floatRtOneFillPacked = key.floatRtOneFillPacked;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
           source.shadowCompareMask = key.shadowCompareMask;
           source.samplerLodBias = key.samplerLodBias;

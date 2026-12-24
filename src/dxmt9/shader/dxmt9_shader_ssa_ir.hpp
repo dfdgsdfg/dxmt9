@@ -560,6 +560,7 @@ struct IrAbiContract {
   u16 usedSamplerMask = 0u;
   u16 fetch4SamplerMask = 0u;
   u16 x8AlphaOneTextureMask = 0u;
+  u32 floatRtOneFillPacked = 0u;
   u16 sampledDepthTextureMask = 0u;
   u16 sampledDepthUsedMask = 0u;
   u16 shadowCompareMask = 0u;

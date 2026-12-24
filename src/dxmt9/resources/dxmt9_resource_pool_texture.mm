@@ -267,6 +267,24 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
           metal_base::MtlTextureRef{record.texture.handle}, info.pixel_format, info.type, 0,
           info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
           formatPolicy.shaderReadSwizzle);
+    } else if (record.texture && canShaderSample &&
+               convert::formatNeedsShaderReadSwizzle(desc.format)) {
+      switch (desc.format) {
+        case core::Format::X8R8G8B8:
+        case core::Format::X8B8G8R8:
+          record.suppressedReadSwizzle = 1u;
+          break;
+        case core::Format::R16F:
+        case core::Format::R32F:
+          record.suppressedReadSwizzle = 2u;
+          break;
+        case core::Format::G16R16F:
+        case core::Format::G32R32F:
+          record.suppressedReadSwizzle = 3u;
+          break;
+        default:
+          break;
+      }
     }
     if (record.texture && canSrgbSample && formatPolicy.supportsSrgbView) {
       record.srgbShaderReadTexture = metal_direct::newTextureViewDirect(

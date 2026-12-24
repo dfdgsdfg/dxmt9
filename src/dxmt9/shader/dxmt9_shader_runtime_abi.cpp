@@ -320,18 +320,39 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     st.ddx.reset();
     st.ddy.reset();
   } else if (!isFusedTileInput && !isShadowCompare) {
-    if (abi.samplerLodBias && stage < core::kMaxFragmentSamplers &&
-        (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
-         st.kind == SampleKind::Bias)) {
-      ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
-                                RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
-      if (st.biasOrLod.has_value()) {
-        st.biasOrLod =
-            b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU});
-      } else {
-        st.biasOrLod = biasU;
+    if (abi.samplerLodBias && stage < core::kMaxFragmentSamplers) {
+      if (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
+          st.kind == SampleKind::Bias) {
+        ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
+                                  RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
+        if (st.biasOrLod.has_value()) {
+          st.biasOrLod =
+              b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU});
+        } else {
+          st.biasOrLod = biasU;
+        }
+        st.kind = SampleKind::Bias;
+      } else if (st.kind == SampleKind::Lod) {
+        // R30: D3DSAMP_MIPMAPLODBIAS applies to texldl explicit LOD as well.
+        ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
+                                  RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
+        st.biasOrLod = st.biasOrLod.has_value()
+                           ? b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU})
+                           : biasU;
+      } else if (st.kind == SampleKind::Grad) {
+        // R30: D3DSAMP_MIPMAPLODBIAS scales texldd derivatives by 2^bias.
+        ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
+                                  RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
+        ValueId scale1 = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, biasU});
+        ValueId scale4 =
+            b.emit(ValueType::f32Ty(4u), ConstructVec{{scale1, scale1, scale1, scale1}, 4u});
+        if (st.ddx.has_value()) {
+          st.ddx = b.emit(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, *st.ddx, scale4});
+        }
+        if (st.ddy.has_value()) {
+          st.ddy = b.emit(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, *st.ddy, scale4});
+        }
       }
-      st.kind = SampleKind::Bias;
     }
   }
 
@@ -350,6 +371,19 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
     ValueId one = b.constF32(1.0f);
     res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
+  }
+  if (!isFetch4 && stage < core::kMaxFragmentSamplers) {
+    const u32 floatFill = (abi.floatRtOneFillPacked >> (stage * 2u)) & 0x3u;
+    if (floatFill == 1u) {
+      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+      ValueId one = b.constF32(1.0f);
+      res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, one, one, one}, 4u}, origPrecision);
+    } else if (floatFill == 2u) {
+      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+      ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
+      ValueId one = b.constF32(1.0f);
+      res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, one, one}, 4u}, origPrecision);
+    }
   }
   return res;
 }
@@ -897,6 +931,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.fragmentDebugMode = (mod.stage == D3DShaderStage::Pixel) ? parseFragmentDebugMode() : 0u;
   abi.sanitizeNonFinite = (mod.stage == D3DShaderStage::Pixel) && isSanitizeNonFiniteDebugMode();
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
+  abi.floatRtOneFillPacked = ctx.floatRtOneFillPacked;
   abi.shadowCompareMask = static_cast<u16>(ctx.shadowCompareMask & 0xffffu);
   u16 fusedTileMask = 0u;
   if (mod.stage == D3DShaderStage::Pixel) {

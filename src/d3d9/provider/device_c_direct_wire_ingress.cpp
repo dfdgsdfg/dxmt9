@@ -745,12 +745,20 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
               std::max(1u, srcTex->obj->subresourceCount() / srcFaces);
           const std::uint32_t dstLevels =
               std::max(1u, dstTex->obj->subresourceCount() / dstFaces);
+          const bool syncPalettized =
+              srcTex->palettized && dstTex->palettized && srcTex->d3dFormat == dstTex->d3dFormat;
           if (const auto mipPlan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
                   sDesc.width, sDesc.height, std::max(1u, sDesc.depth), srcLevels, dDesc.width,
                   dDesc.height, std::max(1u, dDesc.depth), dstLevels)) {
             for (std::uint32_t face = 0u; face < std::min(srcFaces, dstFaces); ++face) {
               for (std::uint32_t m = 0u; m < mipPlan->copyLevels; ++m) {
+                const std::uint32_t srcSub = face * srcLevels + mipPlan->srcBase + m;
                 const std::uint32_t dstSub = face * dstLevels + mipPlan->dstBase + m;
+                if (syncPalettized && srcSub < srcTex->p8Levels.size() &&
+                    dstSub < dstTex->p8Levels.size()) {
+                  // A57: keep DEFAULT P8/A8P8 index shadow synchronized on DirectWire UpdateTexture.
+                  dstTex->p8Levels[dstSub] = srcTex->p8Levels[srcSub];
+                }
                 dstTex->obj->markExternalGpuUpload(dstSub);
                 if (dstSub < 64u) {
                   dstTex->writtenLevelMask.fetch_or(1ull << dstSub, std::memory_order_release);
@@ -758,6 +766,11 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
               }
             }
             markedPlan = true;
+          } else if (syncPalettized) {
+            const std::size_t n = std::min(srcTex->p8Levels.size(), dstTex->p8Levels.size());
+            for (std::size_t sub = 0u; sub < n; ++sub) {
+              dstTex->p8Levels[sub] = srcTex->p8Levels[sub];
+            }
           }
         }
       }

@@ -493,6 +493,9 @@ struct TextureRecord {
   // Precomputed DirectWire texture shape byte (bits: 0=bound, 1..3=TextureType,
   // 4=shadowDepth, 5=halfSafe, 6=depth, 7=fetch4). Immutable after create.
   std::uint8_t directShape = 0u;
+  // Suppressed shader-read swizzle mode when PixelFormatView is omitted on a
+  // render target (0=none, 1=X8(.a=1), 2=R16F/R32F(.gba=1), 3=G16R16F/G32R32F(.ba=1)).
+  std::uint8_t suppressedReadSwizzle = 0u;
   metal_base::MtlHeapRef heap{};
   u64 gpuResourceId = 0u;
   u64 shaderReadGpuResourceId = 0u;

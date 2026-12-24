@@ -972,6 +972,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(
     }
     if (stretchPath == convert::generated::StretchRectPath::Invalid)
       return logDirectWireFailure(activeSeqId_);
+    if (core::isCompressedFormat(dst->desc.format) || core::isCompressedFormat(src->desc.format)) {
+      // A41: BC* formats are not color-renderable on Metal; never fall into
+      // the render-pipeline StretchRect path and trigger a Metal assertion.
+      return true;
+    }
     closeComputeEncoder();
     if (src->isMemoryless && !src->resolveTexture) {
       if (!promoteMemorylessSurfaceChecked(srcH)) return false;

@@ -212,6 +212,7 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
   hash = mix(hash, static_cast<u64>(key.pointSpriteEnable));
   hash = mix(hash, static_cast<u64>(key.specularEnabled));
   hash = mix(hash, static_cast<u64>(key.flatShading));
+  hash = mix(hash, static_cast<u64>(key.programmableVertexShader));
   return hash;
 }
 
@@ -454,6 +455,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.usesColorAttachmentMapping));
   hash = mix(hash, key.vsOutLayoutKey);
   hash = mix(hash, key.x8AlphaOneTextureMask);
+  hash = mix(hash, key.floatRtOneFillPacked);
   hash = mix(hash, static_cast<u64>(key.halfSampleSafeMask));
   hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
   hash = mix(hash, key.vertexDescriptorHash);

@@ -231,12 +231,9 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
           hot.textureStageStates[i], TSS_TEXTURE_TYPE, static_cast<u32>(TextureType::TwoD)));
       if (i < 8u && context.textures[i] && layout.pixelShader.isBytecode()) {
         const u32 tf = flatStateOr(hot.textureStageStates[i], TSS_TEXTURE_TRANSFORM_FLAGS, 0u);
-        if ((tf & 0x100u) != 0u) {
-          u32 lane =
-              shaders::generated::ffpPsProjDivisorLane(tf, static_cast<u32>(context.textureTypes[i]));
-          if (lane == 0u && context.textureTypes[i] != TextureType::Cube) lane = 3u;
-          context.ps1ProjectedDivisorPacked |= static_cast<std::uint16_t>((lane & 0x3u) << (i * 2u));
-        }
+        const u32 lane = resolveProjectedDivisorLane(layout.vertexShader.isBytecode(), tf,
+                                                     static_cast<u32>(context.textureTypes[i]));
+        context.ps1ProjectedDivisorPacked |= static_cast<std::uint16_t>((lane & 0x3u) << (i * 2u));
       }
     }
   }

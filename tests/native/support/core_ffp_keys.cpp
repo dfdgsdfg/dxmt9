@@ -334,6 +334,7 @@ u64 hashFfpPixelKey(const FfpPixelKey& key) {
   hash = hashCombine(hash, static_cast<u64>(key.pointSpriteEnable));
   hash = hashCombine(hash, static_cast<u64>(key.specularEnabled));
   hash = hashCombine(hash, static_cast<u64>(key.flatShading));
+  hash = hashCombine(hash, static_cast<u64>(key.programmableVertexShader));
   return hash;
 }
 
@@ -548,6 +549,7 @@ FfpPixelKey makeFfpPixelKey(const DeviceState& state) {
                         state.renderStates.at(RS_SPECULAR_ENABLE) != 0;
   key.flatShading = state.renderStates.contains(RS_SHADE_MODE) &&
                     state.renderStates.at(RS_SHADE_MODE) == static_cast<u32>(ShadeMode::Flat);
+  key.programmableVertexShader = state.vertexShader.isBytecode();
   key.hash = hashFfpPixelKey(key);
   return key;
 }

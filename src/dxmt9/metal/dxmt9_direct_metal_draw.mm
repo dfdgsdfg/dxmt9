@@ -762,8 +762,12 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
     return IndexedRepeatResult::Declined;
   }
   const bool wide = cachedIbType_ == IndexType::UInt32;
-  if (!indexedTrianglesFit(draw.primitiveCount, draw.startIndex, cachedIbSize_, wide) ||
-      cachedIbOffset_ > UINT64_MAX - cachedIbSize_ ||
+  if (!indexedTrianglesFit(draw.primitiveCount, draw.startIndex, cachedIbSize_, wide)) {
+    // A42: decline out-of-range indexed repeats so the normal path skips the
+    // draw cleanly instead of fail-stopping the device.
+    return IndexedRepeatResult::Declined;
+  }
+  if (cachedIbOffset_ > UINT64_MAX - cachedIbSize_ ||
       cachedIbGpuAddr_ > UINT64_MAX - (cachedIbOffset_ + cachedIbSize_)) {
     (void)logDirectWireFailure(activeSeqId_);
     return IndexedRepeatResult::Failed;
@@ -992,9 +996,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       mask &= mask - 1;
       const auto* t = lookedUpTextures[i] = findCachedTexture(s.textures[i].value);
       const std::uint8_t shape = t ? t->directShape : 0u;
-      if (shape != boundTexShapes_[i]) {
+      const std::uint8_t supSwz = t ? t->suppressedReadSwizzle : 0u;
+      if (shape != boundTexShapes_[i] || supSwz != boundTexSuppressedSwizzle_[i]) {
         const bool shadowFlipped = ((shape ^ boundTexShapes_[i]) & 0x10u) != 0u;
         boundTexShapes_[i] = shape;
+        boundTexSuppressedSwizzle_[i] = supSwz;
         dirty = dirty | DirectDirtyMask::Pipeline;
         if (!s.pixelShader) dirty = dirty | DirectDirtyMask::FfpPs;
         if (shadowFlipped && static_cast<u32>(i) < kMaxFragmentSamplers) {
@@ -1268,7 +1274,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         .psBanks = useDirectPsBanks};
     const auto& rtCfg = util::runtimeConfig();
     memoInputs.emplace(s, context, boundTexShapes_, up, draw.stride, rtCfg.samplerLodBias,
-                       rtCfg.clampNegativeLodBias);
+                       rtCfg.clampNegativeLodBias, &boundTexSuppressedSwizzle_);
     if (countersEnabled_) ++drawCounters_.psoMemoProbes;
     if (const auto* ready = psoMemo_.find(*memoInputs)) {
       bool memoCrossOk = true;
@@ -2494,9 +2500,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   };
   BufferView vertex;
   if (up) {
-    if (upVertexBytes.empty() || !draw.stride ||
-        (!indexed && count > upVertexBytes.size() / draw.stride))
-      return logDirectWireFailure(activeSeqId_);
+    if (upVertexBytes.empty() || !draw.stride) return logDirectWireFailure(activeSeqId_);
+    if (!indexed && count > upVertexBytes.size() / draw.stride) {
+      clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
+      s.dirtyStreamMask |= 1;
+      s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams;
+      return true;
+    }
     if (!bindUp(upVertexBytes, upData.vertexOffset, vertex))
       return logDirectWireFailure(activeSeqId_);
     const auto upAction =
@@ -2554,6 +2564,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const u32 bindMask =
       consumedStreams & (allStreamsEncDirty ? consumedStreams : u32(s.dirtyStreamMask));
   if (bindMask != 0u || allStreamsEncDirty) {
+    bool skipOobStreamDraw = false;
     for (u32 m = bindMask; m != 0u; m &= m - 1u) {
       const unsigned i = static_cast<unsigned>(std::countr_zero(m));
       if (up && i == 0) continue;
@@ -2577,11 +2588,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if ((preResolvedStreamMask & (1u << i)) != 0u && !shiftedBaseVertexToStreams &&
           !shiftedStartVertexToStreams && preResolvedStreams[i].view.sliceBaseDstOffset == 0u) {
         b = preResolvedStreams[i].view;
-      } else if (s.streams[i].handle &&
-                 (!bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
-                              inStreamBufferOverrides_, b, logicalReadOff, streamHintBytes) ||
-                  (b.sliceBaseDstOffset == 0u && logicalReadOff > b.size))) {
-        return logDirectWireFailure(activeSeqId_);
+      } else if (s.streams[i].handle) {
+        if (!bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
+                        inStreamBufferOverrides_, b, logicalReadOff, streamHintBytes)) {
+          return logDirectWireFailure(activeSeqId_);
+        }
+        // A42: out-of-bounds stream offset skips this draw without fail-stop.
+        if (b.sliceBaseDstOffset == 0u && (b.size == 0u || logicalReadOff >= b.size)) {
+          skipOobStreamDraw = true;
+          continue;
+        }
       }
       const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
       const u64 streamOffset = b.sliceBaseDstOffset != 0u ? b.offset : (b.offset + logicalReadOff);
@@ -2591,6 +2607,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         encoder.setVertexBufferWithStride(b.buffer, streamOffset, stStride, slot, b.gpuAddress);
       }
       s.dirtyStreamMask &= ~(1u << i);
+    }
+    if (skipOobStreamDraw) {
+      clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
+      if (up) {
+        s.dirtyStreamMask |= 1;
+        s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams;
+        if (indexed) s.encoderDirty = s.encoderDirty | DirectDirtyMask::IndexBuffer;
+      }
+      return true;
     }
     s.encoderDirty = static_cast<DirectDirtyMask>(static_cast<u32>(s.encoderDirty) &
                                                   ~static_cast<u32>(DirectDirtyMask::Streams));
@@ -2659,9 +2684,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       type = cachedIbType_;
     }
     const u64 width = type == IndexType::UInt32 ? 4 : 2;
-    if (effectiveStartIndex * width > indices.size ||
-        count * width > indices.size - effectiveStartIndex * width)
-      return logDirectWireFailure(activeSeqId_);
+    const u64 maxIndices = indices.size / width;
+    if (effectiveStartIndex > maxIndices || count > maxIndices - effectiveStartIndex) {
+      // A42: out-of-range StartIndex or index count skips this draw cleanly.
+      clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
+      if (up) {
+        s.dirtyStreamMask |= 1;
+        s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams;
+        s.encoderDirty = s.encoderDirty | DirectDirtyMask::IndexBuffer;
+      }
+      return true;
+    }
   }
   if (has(dirty, DirectDirtyMask::VsConstB)) {
     const auto& r = s.constDirtyRanges[2];
@@ -3172,9 +3205,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   u32 fetch4Mask = 0u;
   u32 depthMask = 0u;
   u16 shadowMask = 0u;
+  u32 x8AlphaMask = 0u;
+  u32 floatOneFillPacked = 0u;
   for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
     const u32 bit = 1u << stage;
     if ((key.textureMask & bit) == 0u) continue;
+    const std::uint8_t supSwz = boundTexSuppressedSwizzle_[stage];
+    if (supSwz == 1u) {
+      x8AlphaMask |= bit;
+    } else if (supSwz == 2u) {
+      floatOneFillPacked |= (1u << (stage * 2u));
+    } else if (supSwz == 3u) {
+      floatOneFillPacked |= (2u << (stage * 2u));
+    }
     const std::uint8_t shape = boundTexShapes_[stage];
     if ((shape & 1u) == 0u) continue;
     const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
@@ -3193,6 +3236,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   key.fetch4SamplerMask = fetch4Mask;
   if (key.fetch4SamplerMask)
     key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
+  key.x8AlphaOneTextureMask = x8AlphaMask;
+  key.floatRtOneFillPacked = floatOneFillPacked;
+  if (x8AlphaMask) key.hash = mix(mix(key.hash, 0x7838616c70686131ull), x8AlphaMask);
+  if (floatOneFillPacked)
+    key.hash = mix(mix(key.hash, 0x666c743166696c6cull), floatOneFillPacked);
   key.sampledDepthTextureMask = depthMask;
   if (key.sampledDepthTextureMask)
     key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
@@ -3274,6 +3322,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       source.vertexDescriptor = stageInSpec;
     }
     source.fetch4SamplerMask = key.fetch4SamplerMask;
+    source.x8AlphaOneTextureMask = key.x8AlphaOneTextureMask;
+    source.floatRtOneFillPacked = key.floatRtOneFillPacked;
     source.sampledDepthTextureMask = key.sampledDepthTextureMask;
     source.shadowCompareMask = key.shadowCompareMask;
     source.samplerLodBias = key.samplerLodBias;

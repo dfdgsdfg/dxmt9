@@ -289,6 +289,14 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   desc.usage = usageFromD3D(usage);
   desc.type = dxmt9::core::TextureType::TwoD;
   desc.shared = (sharedHandle != nullptr);
+  if ((desc.usage & dxmt9::core::UsageRenderTarget) != 0u) {
+    const auto* fmtInfo = dxmt9::core::findFormatInfo(desc.format);
+    if (!fmtInfo || !fmtInfo->renderTarget || fmtInfo->depthStencil || fmtInfo->compressed) {
+      dxmt9DebugLog("device_create_texture rejected non-RT format=%u(%s)", fmt,
+                    dxmt9::core::formatName(desc.format).c_str());
+      return nullptr;
+    }
+  }
   const SharedTextureSignature sharedSignature{w,     h,   1u,   desc.levels,
                                                usage, fmt, pool, static_cast<uint32_t>(desc.type)};
   if (invalidCompressedTextureDimensions(desc.format, desc.width, desc.height)) {
@@ -519,6 +527,12 @@ extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t
   desc.shared = sharedHandle != nullptr;
   desc.discardable = (desc.multiSampleType != dxmt9::core::MultiSampleType::None) &&
                      !desc.lockable && !desc.shared;
+  {
+    const auto* fmtInfo = dxmt9::core::findFormatInfo(desc.format);
+    if (!fmtInfo || !fmtInfo->renderTarget || fmtInfo->depthStencil || fmtInfo->compressed) {
+      return nullptr;
+    }
+  }
   const SharedSurfaceSignature sharedSignature{w, h, fmt, msType, msQuality, lockable, 0u, 1u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
@@ -873,6 +887,8 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
       out->bits = nullptr;
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
+    flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+    const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
     const uint32_t mipLevel =
         desc.type == dxmt9::core::TextureType::Cube ? level % std::max(1u, desc.levels) : level;
     const uint32_t width = mipDimension(desc.width, mipLevel);
@@ -884,12 +900,47 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     const uint32_t top =
         r ? static_cast<uint32_t>(std::clamp(r->top, 0, static_cast<int32_t>(height))) : 0u;
     const uint32_t texelBytes = palettizedTexelBytes(t->d3dFormat);
-    if (t->p8Levels[level].size() < static_cast<size_t>(width) * height * depth * texelBytes) {
-      t->p8Levels[level].assign(static_cast<size_t>(width) * height * depth * texelBytes, 0);
+    const size_t totalBytes = static_cast<size_t>(width) * height * depth * texelBytes;
+    if (t->p8Levels[level].size() < totalBytes) {
+      t->p8Levels[level].assign(totalBytes, 0);
     }
-    out->pitch = static_cast<int32_t>(width * texelBytes);
-    out->bits = t->p8Levels[level].data() + static_cast<size_t>(top) * out->pitch +
-                static_cast<size_t>(left) * texelBytes;
+    const uint32_t rowPitch = width * texelBytes;
+    const size_t byteOffset =
+        static_cast<size_t>(top) * rowPitch + static_cast<size_t>(left) * texelBytes;
+    uint8_t* nativeBase = t->p8Levels[level].data();
+    out->pitch = static_cast<int32_t>(rowPitch);
+    // A39: WoW64/x86 callers encode the returned pointer as 32-bit; route
+    // palettized locks through a low-4GB shadow when p8Levels sits above 4 GiB.
+    if (requiresWow64PointerShadow() && !pointerRangeFits32Bit(nativeBase, totalBytes)) {
+      auto& shadow = t->acquireWow64Lock(level);
+      const size_t allocBytes = std::max<size_t>(totalBytes, 64u);
+      if (!shadow.shadow || shadow.shadow.size < allocBytes) {
+        releaseShadowLock(shadow);
+        shadow.shadow = acquireLow4GB(allocBytes);
+      }
+      if (!shadow.shadow) {
+        out->pitch = 0;
+        out->bits = nullptr;
+        return dxmt9::core::D3DERR_INVALIDCALL;
+      }
+      shadow.nativePtr = nativeBase;
+      shadow.nativePitch = rowPitch;
+      shadow.rowBytes = rowPitch;
+      shadow.rows = height;
+      shadow.slices = depth;
+      shadow.nativeSlicePitch = static_cast<size_t>(rowPitch) * height;
+      shadow.shadowSlicePitch = shadow.nativeSlicePitch;
+      shadow.active = true;
+      shadow.readOnly = isReadOnly;
+      shadow.deferredNativeBacking = false;
+      shadow.shadowOffset = 0u;
+      if (totalBytes != 0u) {
+        std::memcpy(shadow.shadow.ptr, nativeBase, totalBytes);
+      }
+      out->bits = static_cast<uint8_t*>(shadow.shadow.ptr) + byteOffset;
+    } else {
+      out->bits = nativeBase + byteOffset;
+    }
     if ((flags & (kD3DLockReadOnly | dxmt9::d3d9::kD3DLockNoDirtyUpdate)) == 0u && t->device &&
         t->obj) {
       if (const auto upper = t->device->dev().upperDevice()) {
@@ -906,7 +957,7 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
                                   bottom, depth);
       }
     }
-    t->markLevelLocked(level, false);
+    t->markLevelLocked(level, isReadOnly);
     dxmt9DebugLog("texture_lock_rect p8 texture=%p level=%u pitch=%d bits=%p",
                   static_cast<void*>(t), level, out->pitch, out->bits);
     return dxmt9::core::D3D_OK;
@@ -1159,6 +1210,23 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   if (t->palettized) {
+    const auto pool = t->obj->desc().pool;
+    const bool cpuPool =
+        (pool == dxmt9::core::Pool::SystemMem || pool == dxmt9::core::Pool::Scratch);
+    auto* shadow = t->findWow64Lock(level);
+    if (shadow && shadow->active) {
+      if (isReadOnly && cpuPool && shadowDiffersFromNative(*shadow)) {
+        isReadOnly = false;
+        shadow->readOnly = false;
+      }
+      if (!isReadOnly && !shadow->readOnly) {
+        copyShadowToNative(*shadow);
+      }
+      shadow->active = false;
+      shadow->readOnly = false;
+    } else if (isReadOnly && cpuPool) {
+      isReadOnly = false;
+    }
     if (!isReadOnly) {
       expandP8SubresourceToBackend(t, level);
     }

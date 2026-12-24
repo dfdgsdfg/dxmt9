@@ -1,4 +1,5 @@
 #include "device_c_provider.hpp"
+#include "device_c_resources_internal.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
@@ -152,10 +153,85 @@ extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
   // Falling through restores exactly the pre-fix behaviour for that exotic
   // pair (wrong pixels, app survives) while the ordinary matched pair still
   // takes the correct branch. Strictly no worse than before, for every input.
-  if (src->ownerTex && dst->ownerTex && src->ownerTex->palettized && dst->ownerTex->palettized &&
-      dxmt9c_copy_palettized_subresource(src->ownerTex, src->ownerLevel, dst->ownerTex,
-                                         dst->ownerLevel, srcRect, dstPoint)) {
+  if (src->ownerTex && dst->ownerTex && src->ownerTex->palettized && dst->ownerTex->palettized) {
+    return dxmt9c_copy_palettized_subresource(src->ownerTex, src->ownerLevel, dst->ownerTex,
+                                              dst->ownerLevel, srcRect, dstPoint)
+               ? dxmt9::core::D3D_OK
+               : dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  // A40: standalone P8/A8P8 SYSTEMMEM offscreen -> palettized texture copies
+  // index bytes into p8Levels and re-expands with dst's palette instead of
+  // routing Format::P8 (BackendPixelFormat::Unknown) to GPU SurfaceCopy.
+  if (!src->ownerTex && src->obj &&
+      (src->obj->desc().format == dxmt9::core::Format::P8 ||
+       src->obj->desc().format == dxmt9::core::Format::A8P8)) {
+    const auto srcFmt = src->obj->desc().format;
+    const bool matchedDst =
+        dst->ownerTex && dst->ownerTex->palettized &&
+        ((srcFmt == dxmt9::core::Format::P8 &&
+          dst->ownerTex->d3dFormat == dxmt9::d3d9::devicec::resources_detail::kD3DFmtP8) ||
+         (srcFmt == dxmt9::core::Format::A8P8 &&
+          dst->ownerTex->d3dFormat == dxmt9::d3d9::devicec::resources_detail::kD3DFmtA8P8));
+    if (!matchedDst || !dst->ownerTex->obj || !dst->ownerTex->obj->valid() ||
+        dst->ownerLevel >= dst->ownerTex->p8Levels.size()) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    const auto& sDesc = src->obj->desc();
+    const auto& dDesc = dst->ownerTex->obj->desc();
+    const uint32_t mipLevels = std::max(1u, dDesc.levels);
+    const uint32_t dstLevel = dDesc.type == dxmt9::core::TextureType::Cube
+                                  ? dst->ownerLevel % mipLevels
+                                  : dst->ownerLevel;
+    const uint32_t dstW =
+        dxmt9::d3d9::devicec::resources_detail::mipDimension(dDesc.width, dstLevel);
+    const uint32_t dstH =
+        dxmt9::d3d9::devicec::resources_detail::mipDimension(dDesc.height, dstLevel);
+    const uint32_t texelBytes =
+        dxmt9::d3d9::devicec::resources_detail::palettizedTexelBytes(dst->ownerTex->d3dFormat);
+    if (srcRect && (srcRect->left < 0 || srcRect->top < 0 || srcRect->right <= srcRect->left ||
+                    srcRect->bottom <= srcRect->top ||
+                    static_cast<uint32_t>(srcRect->right) > sDesc.width ||
+                    static_cast<uint32_t>(srcRect->bottom) > sDesc.height)) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    if (dstPoint && (dstPoint->left < 0 || dstPoint->top < 0)) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    const uint32_t sx = srcRect ? static_cast<uint32_t>(srcRect->left) : 0u;
+    const uint32_t sy = srcRect ? static_cast<uint32_t>(srcRect->top) : 0u;
+    const uint32_t w = srcRect ? static_cast<uint32_t>(srcRect->right - srcRect->left) : sDesc.width;
+    const uint32_t h = srcRect ? static_cast<uint32_t>(srcRect->bottom - srcRect->top) : sDesc.height;
+    const uint32_t dx = dstPoint ? static_cast<uint32_t>(dstPoint->left) : 0u;
+    const uint32_t dy = dstPoint ? static_cast<uint32_t>(dstPoint->top) : 0u;
+    if (dx + w > dstW || dy + h > dstH) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    auto& dstIndices = dst->ownerTex->p8Levels[dst->ownerLevel];
+    const size_t minDstBytes = static_cast<size_t>(dstW) * dstH * texelBytes;
+    if (dstIndices.size() < minDstBytes) {
+      dstIndices.assign(minDstBytes, 0u);
+    }
+    auto locked = src->obj->lockRect(nullptr, dxmt9::core::UsageReadOnly);
+    if (!locked.data || locked.pitch == 0u) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    const size_t rowBytes = static_cast<size_t>(w) * texelBytes;
+    for (uint32_t y = 0u; y < h; ++y) {
+      const auto* srcRow = static_cast<const uint8_t*>(locked.data) +
+                           static_cast<size_t>(sy + y) * locked.pitch +
+                           static_cast<size_t>(sx) * texelBytes;
+      auto* dstRow = dstIndices.data() + (static_cast<size_t>(dy + y) * dstW + dx) * texelBytes;
+      std::memcpy(dstRow, srcRow, rowBytes);
+    }
+    src->obj->unlockRectReadOnly();
+    if (!dst->ownerTex->isLevelLocked(dst->ownerLevel)) {
+      dxmt9c_expand_palettized_subresource(dst->ownerTex, dst->ownerLevel);
+    }
     return dxmt9::core::D3D_OK;
+  }
+  if ((src->ownerTex && src->ownerTex->palettized) ||
+      (dst->ownerTex && dst->ownerTex->palettized)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
   }
 
   const dxmt9::core::Rect sourceArea =

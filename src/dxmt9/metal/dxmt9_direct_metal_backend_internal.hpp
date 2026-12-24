@@ -533,6 +533,7 @@ private:
   std::array<core::Handle, core::kMaxTextures> cachedTexLodHandles_{};
   std::array<std::uint32_t, core::kMaxTextures> cachedTexLods_{};
   std::array<std::uint8_t, core::kMaxTextures> boundTexShapes_{};
+  std::array<std::uint8_t, core::kMaxTextures> boundTexSuppressedSwizzle_{};
   std::uint32_t boundWritableTexMask_ = 0u;
   std::uint32_t suppressedAliasTexMask_ = 0u;
   std::uint32_t passTexRevalidateMask_ = 0u;

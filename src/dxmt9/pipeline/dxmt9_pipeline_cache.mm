@@ -119,7 +119,9 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
       .sampledDepthShapeHash =
           key.sampledDepthTextureMask | (static_cast<u64>(key.shadowCompareMask) << 32u),
       .fetch4ShapeHash = key.fetch4SamplerMask,
-      .x8ShapeHash = key.x8AlphaOneTextureMask | (static_cast<u64>(key.halfSampleSafeMask) << 32u),
+      .x8ShapeHash = key.x8AlphaOneTextureMask ^
+                     (static_cast<u64>(key.floatRtOneFillPacked) << 16u) ^
+                     (static_cast<u64>(key.halfSampleSafeMask) << 32u),
       .sampleCount = key.sampleCount,
       .colorFormatShapeHash = hashValues(key.colorFormats),
       .blendShapeHash = blendShapeHash,
@@ -640,6 +642,15 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
       m(samplerAxes.halfSampleSafeMask);
       m(samplerAxes.fetch4SamplerMask);
       m(samplerAxes.x8AlphaOneTextureMask);
+      {
+        u32 maskedFloatFill = 0u;
+        for (u32 st = 0u; st < 16u; ++st) {
+          if ((samplerAxes.sampledSamplers & (1u << st)) != 0u) {
+            maskedFloatFill |= (ctx.floatRtOneFillPacked & (0x3u << (st * 2u)));
+          }
+        }
+        m(maskedFloatFill);
+      }
       m(samplerAxes.sampledDepthTextureMask);
       m(samplerAxes.shadowCompareMask);
       if (pixelShaderModel1) {
@@ -660,6 +671,7 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
           ctx.fetch4SamplerMask, 0xffffu));
       m(ctx.fetch4SamplerMask);
       m(ctx.x8AlphaOneTextureMask);
+      m(ctx.floatRtOneFillPacked);
       m(shaders::generated::normalizeSampledDepthMask(ctx.sampledDepthTextureMask,
                                                       ctx.shadowCompareMask, 0xffffu));
       m(ctx.shadowCompareMask);

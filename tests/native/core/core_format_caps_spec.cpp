@@ -82,6 +82,14 @@ void testFormatAndCaps() {
   check(l8 != nullptr, "L8 format info missing");
   check(!l8->renderTarget, "L8 must not be reported as a render target");
 
+  const auto* a4r4g4b4 = findFormatInfo(Format::A4R4G4B4);
+  check(a4r4g4b4 != nullptr, "A4R4G4B4 format info missing");
+  check(!a4r4g4b4->renderTarget, "R29: A4R4G4B4 must not be reported as a render target");
+  check(formatSupportsUsage(Format::A4R4G4B4, UsageTexture, BackendLimits{}),
+        "R29: A4R4G4B4 must remain usable as a sampled texture");
+  check(!formatSupportsUsage(Format::A4R4G4B4, UsageRenderTarget, BackendLimits{}),
+        "R29: A4R4G4B4 must reject UsageRenderTarget");
+
   const auto* r8g8b8 = findFormatInfo(Format::R8G8B8);
   check(r8g8b8 != nullptr, "R8G8B8 format info missing");
   checkEq(r8g8b8->support, FormatClass::Unsupported, "R8G8B8 support class");

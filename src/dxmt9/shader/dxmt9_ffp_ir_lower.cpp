@@ -312,6 +312,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   abi.shadowCompareUsedMask = context.shadowCompareMask;
   abi.fetch4SamplerMask = static_cast<u16>(context.fetch4SamplerMask);
   abi.x8AlphaOneTextureMask = static_cast<u16>(context.x8AlphaOneTextureMask);
+  abi.floatRtOneFillPacked = context.floatRtOneFillPacked;
   abi.halfColorOutputMask = context.halfColorOutputMask;
   abi.samplerLodBias = emitLodBias;
   abi.useFunctionConstants = fcEnabled;
@@ -537,6 +538,14 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
       sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0x8u);
     }
+    if (!isFetch4 && stage < core::kMaxFragmentSamplers) {
+      const u32 floatFill = (context.floatRtOneFillPacked >> (stage * 2u)) & 0x3u;
+      if (floatFill == 1u) {
+        sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0xeu);
+      } else if (floatFill == 2u) {
+        sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0xcu);
+      }
+    }
     return sampled;
   };
 
@@ -553,7 +562,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       const u32 prevColorOp = st > 0u ? key.stages[st - 1u].colorOp : 0u;
       const auto bumpMode = shaders::generated::resolveFfpStageBumpMode(st, prevColorOp);
       const u32 projLane =
-          shaders::generated::ffpPsProjDivisorLane(sk.texTransformFlags, sk.texType);
+          drawshader::resolveProjectedDivisorLane(key.programmableVertexShader,
+                                                  sk.texTransformFlags, sk.texType);
 
       ValueId texColor{};
       if (hasTexture) {

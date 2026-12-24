@@ -11,6 +11,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
+#include "generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>
@@ -111,6 +112,10 @@ struct ShaderSourceContext {
   // when the backend binds the raw Metal texture instead of a swizzled
   // PixelFormatView.
   std::uint32_t x8AlphaOneTextureMask = 0;
+  // Packed 2-bit per-stage (0..15) missing-channel 1.0 fill for float render
+  // targets whose swizzled PixelFormatView was suppressed for FBC
+  // (0=none, 1=R->(r,1,1,1), 2=RG->(r,g,1,1)).
+  std::uint32_t floatRtOneFillPacked = 0u;
   // Emit Metal [[function_constant(0..2)]] specialization points for
   // x8AlphaOneTextureMask, alphaTestActive, and fogActive so distinct L2 PSO
   // variants share one L1 MTLLibrary compilation.
@@ -148,6 +153,17 @@ struct ShaderSourceContext {
   std::array<std::uint8_t, kMaxFusedTileInputs> fusedTileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<std::uint8_t, kMaxFusedTileInputs> fusedTileLogicalSlots{0xffu, 0xffu, 0xffu, 0xffu};
 };
+
+// Shared D3D9 projected texture-coordinate divisor lane resolver for FFP PS,
+// ps_1_x, DirectPsoMemo, and makeShaderSourceContext (R25, R35, R36).
+// Returns 0=none, 1=y, 2=z, 3=w.
+[[nodiscard]] inline constexpr std::uint32_t resolveProjectedDivisorLane(
+    bool programmableVs, std::uint32_t rawFlags, std::uint32_t rawTexType) noexcept {
+  if ((rawFlags & 0x100u) == 0u || rawTexType == 1u) return 0u;
+  if (programmableVs) return 3u;
+  const std::uint32_t lane = shaders::generated::ffpPsProjDivisorLane(rawFlags, rawTexType);
+  return lane == 0u ? 3u : lane;
+}
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,
                                             const core::FlatDrawStateRecord& hot);

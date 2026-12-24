@@ -657,12 +657,15 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
     for (u8 ti = 0u; ti < abi.fusedTileInputCount && ti < abi.fusedTileInputSamplers.size(); ++ti) {
       if (abi.fusedTileInputSamplers[ti] < core::kMaxFragmentSamplers &&
           abi.fusedTileLogicalSlots[ti] < 8u) {
-        fsParams.push_back("float4 " + tileInputVarName(ti) + " [[color(" +
-                           std::to_string(static_cast<u32>(abi.fusedTileLogicalSlots[ti])) + ")]]");
+        const u8 slot = abi.fusedTileLogicalSlots[ti];
+        const bool tileIsHalf =
+            slot < abi.colorOutputCount && slot < 4u && ((abi.halfColorOutputMask & (1u << slot)) != 0u);
+        fsParams.push_back(std::string(tileIsHalf ? "half4 " : "float4 ") + tileInputVarName(ti) +
+                           " [[color(" + std::to_string(static_cast<u32>(slot)) + ")]]");
         if (trace != nullptr) {
           trace->paramLines.push_back(
               "PARAM TILE " + std::to_string(static_cast<u32>(abi.fusedTileInputSamplers[ti])) +
-              " " + std::to_string(static_cast<u32>(abi.fusedTileLogicalSlots[ti])));
+              " " + std::to_string(static_cast<u32>(slot)));
         }
       }
     }
@@ -1610,11 +1613,14 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
               const u32 stage = sDecl.index;
               const i32 fusedIdx = abi.findFusedTileInputIndex(stage);
               if (fusedIdx >= 0) {
+                const u8 slot = abi.fusedTileLogicalSlots[fusedIdx];
+                const bool tileIsHalf = slot < abi.colorOutputCount && slot < 4u &&
+                                        ((abi.halfColorOutputMask & (1u << slot)) != 0u);
                 std::string tileExpr =
                     (fusedIdx == 0)
                         ? std::string("dxmt9_tile_color_in")
                         : ("dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(fusedIdx)));
-                if (dstScalar == ScalarType::Float16) {
+                if (tileIsHalf != (dstScalar == ScalarType::Float16)) {
                   tileExpr = dstTypeStr + "(" + tileExpr + ")";
                 }
                 out << indent << decl << tileExpr << ";\n";

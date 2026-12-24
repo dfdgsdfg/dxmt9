@@ -7,6 +7,7 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
@@ -47,15 +48,8 @@ struct DirectPsoDrawContext {
     const std::uint8_t shape = boundShapes[st];
     const std::uint32_t rawType =
         (shape & 1u) != 0u ? static_cast<std::uint32_t>((shape >> 1) & 0x7u) : 0u;
-    // D3D9 / Wine / DXVK: programmable VS ignores D3DTTFF_COUNT* and divides by .w (lane 3)
-    // for non-cube textures; FFP VS uses ffpPsProjDivisorLane(tf, rawType).
-    std::uint32_t lane = 0u;
-    if (programmableVs) {
-      lane = (rawType == 1u) ? 0u : 3u;
-    } else {
-      lane = shaders::generated::ffpPsProjDivisorLane(tf, rawType);
-      if (lane == 0u && rawType != 1u) lane = 3u;
-    }
+    const std::uint32_t lane =
+        drawshader::resolveProjectedDivisorLane(programmableVs, tf, rawType);
     projPacked |= static_cast<std::uint16_t>((lane & 0x3u) << (st * 2u));
   }
   return projPacked;
@@ -100,6 +94,7 @@ struct DirectPsoInputs {
   std::uint16_t fetch4BiasMask = 0u;
   std::uint16_t pointFilters = 0u;
   std::uint16_t ps1ProjectedDivisorPacked = 0u;
+  std::uint32_t suppressedSwizzlePacked = 0u;
   std::array<std::uint32_t, core::kMaxRenderTargets> colorWrite{};
   std::array<std::uint8_t, core::kMaxFragmentSamplers> shapes{};
   // Populated/compared only when (packedFlags & kFlagBlendEnable) != 0.
@@ -111,7 +106,8 @@ struct DirectPsoInputs {
     if (vs != rhs.vs || ps != rhs.ps || decl != rhs.decl || packedFlags != rhs.packedFlags ||
         textures != rhs.textures || fetch4BiasMask != rhs.fetch4BiasMask ||
         pointFilters != rhs.pointFilters ||
-        ps1ProjectedDivisorPacked != rhs.ps1ProjectedDivisorPacked || clipMask != rhs.clipMask ||
+        ps1ProjectedDivisorPacked != rhs.ps1ProjectedDivisorPacked ||
+        suppressedSwizzlePacked != rhs.suppressedSwizzlePacked || clipMask != rhs.clipMask ||
         resetGeneration != rhs.resetGeneration || context != rhs.context) {
       return false;
     }
@@ -144,6 +140,7 @@ struct DirectPsoInputs {
         fetch4BiasMask(o.fetch4BiasMask),
         pointFilters(o.pointFilters),
         ps1ProjectedDivisorPacked(o.ps1ProjectedDivisorPacked),
+        suppressedSwizzlePacked(o.suppressedSwizzlePacked),
         colorWrite(o.colorWrite),
         shapes(o.shapes) {
     if ((o.packedFlags & kFlagBlendEnable) != 0u) {
@@ -166,6 +163,7 @@ struct DirectPsoInputs {
     fetch4BiasMask = o.fetch4BiasMask;
     pointFilters = o.pointFilters;
     ps1ProjectedDivisorPacked = o.ps1ProjectedDivisorPacked;
+    suppressedSwizzlePacked = o.suppressedSwizzlePacked;
     colorWrite = o.colorWrite;
     shapes = o.shapes;
     if ((o.packedFlags & kFlagBlendEnable) != 0u) {
@@ -180,7 +178,9 @@ struct DirectPsoInputs {
   DirectPsoInputs(const DirectEncodeState& s, const DirectPsoDrawContext& draw,
                   const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
                   std::uint32_t upStride, float globalLodBias = 0.0f,
-                  bool clampNegativeLodBias = false) noexcept
+                  bool clampNegativeLodBias = false,
+                  const std::array<std::uint8_t, core::kMaxTextures>* boundSuppressedSwizzle =
+                      nullptr) noexcept
       : vs(s.vertexShader),
         ps(s.pixelShader),
         decl(s.vertexDeclaration),
@@ -274,6 +274,10 @@ struct DirectPsoInputs {
       if (s.samplerStates[i][core::SAMP_MAG_FILTER] == 1u) {
         pointFilters |= static_cast<std::uint16_t>(1u << i);
       }
+      if (boundSuppressedSwizzle && ((textures & (1u << i)) != 0u)) {
+        suppressedSwizzlePacked |=
+            (static_cast<std::uint32_t>((*boundSuppressedSwizzle)[i] & 0x3u) << (i * 2u));
+      }
     }
     ps1ProjectedDivisorPacked = computePs1ProjectedDivisorPacked(s, textures, boundShapes);
     packedFlags = flags;
@@ -314,6 +318,8 @@ public:
                               std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
                               std::rotl(static_cast<std::uint64_t>(input.ps1ProjectedDivisorPacked),
                                         41) ^
+                              std::rotl(static_cast<std::uint64_t>(input.suppressedSwizzlePacked),
+                                        11) ^
                               std::rotl(stateWord, 23) ^ input.context.descriptorHash;
     return raw * 0x9e3779b97f4a7c15ull;
   }

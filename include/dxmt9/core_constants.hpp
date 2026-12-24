@@ -1081,6 +1081,7 @@ struct FfpPixelKey {
   bool pointSpriteEnable = false;
   bool specularEnabled = false;
   bool flatShading = false;
+  bool programmableVertexShader = false;
   u64 hash = 0;
 
   friend constexpr bool operator==(const FfpPixelKey&, const FfpPixelKey&) = default;
