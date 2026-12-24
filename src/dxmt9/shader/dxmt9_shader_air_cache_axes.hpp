@@ -17,6 +17,8 @@ struct AirSamplerCacheAxes {
   std::uint16_t halfSampleSafeMask = 0u;
   std::uint16_t fetch4SamplerMask = 0u;
   std::uint16_t x8AlphaOneTextureMask = 0u;
+  std::uint32_t floatRtOneFillPacked = 0u;
+  std::uint16_t ps1ProjectedDivisorPacked = 0u;
   std::uint16_t sampledDepthTextureMask = 0u;
   std::uint16_t shadowCompareMask = 0u;
   bool unboundTextureFallback = false;
@@ -49,10 +51,13 @@ inline AirSamplerCacheAxes makeAirSamplerCacheAxes(const drawshader::ShaderSourc
   axes.fetch4SamplerMask = static_cast<std::uint16_t>(context.fetch4SamplerMask & declaredSamplers);
   axes.x8AlphaOneTextureMask =
       static_cast<std::uint16_t>(context.x8AlphaOneTextureMask & sampledSamplers);
+  axes.floatRtOneFillPacked = shaders::generated::maskFloatRtOneFill16(
+      static_cast<std::uint32_t>(context.floatRtOneFillPacked), sampledSamplers);
   axes.sampledDepthTextureMask = shaders::generated::normalizeSampledDepthMask(
       context.sampledDepthTextureMask, context.shadowCompareMask, sampledSamplers);
   axes.shadowCompareMask = static_cast<std::uint16_t>(context.shadowCompareMask & sampledSamplers);
   if (pixelShaderModel1) {
+    axes.ps1ProjectedDivisorPacked = context.ps1ProjectedDivisorPacked;
     for (std::uint32_t sampler = 0u; sampler < core::kMaxFragmentSamplers; ++sampler) {
       if ((declaredSamplers & (1u << sampler)) != 0u) {
         axes.legacyTextureTypes[sampler] = static_cast<std::uint8_t>(context.textureTypes[sampler]);

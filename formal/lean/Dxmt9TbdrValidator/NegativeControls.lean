@@ -788,4 +788,43 @@ theorem neg_dag_msaa_resolve_drops_pending_clear_live :
 -- Note: `String.splitOn` does not reduce in Lean 4.37.1 kernel `decide`; duplicate-line
 -- rejection in `Parser.lean` is verified directly via `dxmt9-tbdr-validator` CLI tests.
 
+-- ── Wave 3 (W3.2): sRGB tile-read rejection in fused subpasses ───────────────
+
+private def negLowSetSubpassSrgbTileRead : LoweringTrace :=
+  { liveOut := [(20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 7 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 0, clearOpId := 1, clearTag := 7,
+                   pixelFormat := 81, isSrgb := true },
+                 { texId := 20, loadAct := 0, storeAct := 1, pixelFormat := 80, isSrgb := false }]
+        none [0, 255, 255, 255, 255, 255, 255, 255],
+      .setSubpassMap [1, 255, 255, 255, 0, 255, 255, 255] [0],
+      .draw 2 1 false false 0 false false false false [] [10] false (some [(0, 4)]),
+      .closePass [0, 1] 0 0
+    ] }
+
+theorem neg_lowering_set_subpass_map_srgb_tile_read_rejected :
+    (validateTbdrLoweringWithReason negLowSetSubpassSrgbTileRead).isOk = false := by decide
+
+private def negLowDrawSrgbTileRead : LoweringTrace :=
+  { liveOut := [(20, 0, 0)]
+    d3d9Ops := [
+      .clear 1 [10, 0, 0, 0] 0 1 true 7 0 0,
+      .draw 2 [20, 0, 0, 0] 0 1 false false 0 false false false false [(10, 0, 0)] false
+    ]
+    metal4Ops := [
+      .openPass [{ texId := 10, loadAct := 2, storeAct := 0, clearOpId := 1, clearTag := 7,
+                   pixelFormat := 81, isSrgb := true },
+                 { texId := 20, loadAct := 0, storeAct := 1, pixelFormat := 80, isSrgb := false }]
+        none [0, 255, 255, 255, 255, 255, 255, 255],
+      .draw 2 1 false false 0 false false false false [] [10] false (some [(0, 4)]),
+      .closePass [0, 1] 0 0
+    ] }
+
+theorem neg_lowering_draw_srgb_tile_read_rejected :
+    (validateTbdrLoweringWithReason negLowDrawSrgbTileRead).isOk = false := by decide
+
 end Dxmt9TbdrValidator

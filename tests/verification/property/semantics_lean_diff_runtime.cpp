@@ -1507,6 +1507,74 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK(pipeline::generated::classifyArchiveRemediation(true, false, false, false, true, 0u) ==
           ArchiveRemediationAction::WriteAbiStamp);
   }
+
+  // Wave 3 (W3.1 + W3.2): extracted float-RT one-fill mask & unified pass engine kernels.
+  {
+    CHECK_EQ(shaders::generated::maskFloatRtOneFill16(0xffffffffu, 0x0001u), 0x3u);
+    CHECK_EQ(shaders::generated::maskFloatRtOneFill16(0xffffffffu, 0x0009u), 0xc3u);
+    CHECK_EQ(shaders::generated::maskFloatRtOneFill16(0xffffffffu, 0x8000u), 0xc0000000u);
+    CHECK_EQ(shaders::generated::maskFloatRtOneFill16(0xffffffffu, 0x0000u), 0u);
+
+    CHECK_EQ(direct_wire::generated::tbdrPassColorStripMask(false, true, 0xfu, 0u, 0u, true), 0u);
+    CHECK_EQ(direct_wire::generated::tbdrPassColorStripMask(true, true, 0x3u, 0x0u, 0x0u, false),
+             0x2u);
+    CHECK_EQ(direct_wire::generated::tbdrPassColorStripMask(true, true, 0x3u, 0x2u, 0x0u, false),
+             0x1u);
+    CHECK_EQ(direct_wire::generated::tbdrPassColorStripMask(true, true, 0x3u, 0x0u, 0x0u, true),
+             0x3u);
+    CHECK(direct_wire::generated::tbdrCanElideUnwrittenStencil(true, true, false, true, false,
+                                                               false));
+    CHECK(!direct_wire::generated::tbdrCanElideUnwrittenStencil(true, true, false, true, false,
+                                                                true));
+    CHECK(direct_wire::generated::tbdrCanElideDeferredUnwrittenStencil(true, true, false));
+    CHECK(!direct_wire::generated::tbdrCanElideDeferredUnwrittenStencil(true, true, true));
+
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorLoadActionOrd(true, true, false, false, false),
+             2u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorLoadActionOrd(false, true, true, false, false),
+             0u);
+    CHECK_EQ(
+        direct_wire::generated::tbdrResolveColorLoadActionOrd(false, false, true, true, false), 1u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(true, true, true), 2u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(false, true, true), 3u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(false, true, false), 4u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(false, false, true), 0u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(false, false, false), 1u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveDsLoadActionOrd(true, true, false), 2u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveDsLoadActionOrd(false, true, true), 0u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveDsLoadActionOrd(false, false, true), 1u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveDsStoreActionOrd(true, true), 2u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveDsStoreActionOrd(false, true), 0u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveDsStoreActionOrd(false, false), 1u);
+
+    CHECK(!direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(0u, 0u, false));
+    CHECK(!direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(0u, 3u, false));
+    CHECK(direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(1u, 0u, false));
+    CHECK(direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(0u, 1u, false));
+    CHECK(direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(0u, 2u, false));
+    CHECK(direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(0u, 4u, false));
+    CHECK(direct_wire::generated::tbdrAttachmentNeedsPrivateBacking(0u, 0u, true));
+
+    CHECK(!direct_wire::generated::tbdrDsWrittenInPass(true, true, false, true, false, false, true,
+                                                       false, false, 0u, 0u));
+    CHECK(direct_wire::generated::tbdrDsWrittenInPass(true, true, false, true, false, false, true,
+                                                      false, false, 1u, 0u));
+    CHECK(direct_wire::generated::tbdrDsWrittenInPass(true, false, true, true, false, true, true,
+                                                      false, false, 0u, 0u));
+
+    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(true, false, true, false, true,
+                                                              false),
+             1u);
+    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(false, true, false, false, true,
+                                                              false),
+             2u);
+    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(false, true, true, false, false,
+                                                              false),
+             4u);
+    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(false, true, false, false, false,
+                                                              false),
+             6u);
+  }
 }
 
 }  // namespace dxmt9::semantics_diff

@@ -229,6 +229,8 @@ structure M4ColorAttach where
   isMemoryless : Bool := false
   subMask : Nat := 0
   resolveTexId : Nat := 0
+  pixelFormat : Nat := 0
+  isSrgb : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 structure M4DsAttach where

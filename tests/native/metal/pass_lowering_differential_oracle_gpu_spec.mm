@@ -1844,8 +1844,9 @@ SceneOutput runScene23FusedSubpassMultiDrawNonDirtyTex(PassLoweringMode mode) {
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.0625f, 0.1875f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},          {core::RS_LIGHTING, 0u},      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},     {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_SCISSOR_TEST_ENABLE, 0u},
   };
   Wire w;
   // Pass 0 (Producer): clear inter RT dark blue, draw warm left half.

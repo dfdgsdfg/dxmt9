@@ -62,7 +62,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 24u;
+inline constexpr u32 kShaderEmitterVersion = 25u;
 inline constexpr u32 kShaderSourceLayoutVersion = 6u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -208,8 +208,48 @@ struct ShaderVariantKey {
   std::array<u32, 4> fusedTilePixelFormats{};
   bool usesColorAttachmentMapping = false;
 
-  friend bool operator==(const ShaderVariantKey&, const ShaderVariantKey&) = default;
+  bool operator==(const ShaderVariantKey& rhs) const noexcept {
+    // Exclude cached `hash` so equality and hashing obey the canonical contract
+    // over semantic fields only.
+    return vsIdentityHash == rhs.vsIdentityHash && psIdentityHash == rhs.psIdentityHash &&
+           declLayoutHash == rhs.declLayoutHash && fvf == rhs.fvf &&
+           clipPlaneMask == rhs.clipPlaneMask && vertexSourceHash == rhs.vertexSourceHash &&
+           fragmentSourceHash == rhs.fragmentSourceHash && emitterVersion == rhs.emitterVersion &&
+           sourceLayoutVersion == rhs.sourceLayoutVersion &&
+           debugEnvSchemaVersion == rhs.debugEnvSchemaVersion && debugEnvKey == rhs.debugEnvKey &&
+           textured == rhs.textured && textureMask == rhs.textureMask &&
+           sampledDepthTextureMask == rhs.sampledDepthTextureMask &&
+           shadowCompareMask == rhs.shadowCompareMask && linear == rhs.linear &&
+           clipPlanes == rhs.clipPlanes && fogActive == rhs.fogActive &&
+           alphaTestActive == rhs.alphaTestActive && fogConfig == rhs.fogConfig &&
+           alphaTestFunc == rhs.alphaTestFunc && alphaToCoverage == rhs.alphaToCoverage &&
+           multisampleMaskActive == rhs.multisampleMaskActive &&
+           vsDirectBankedFloat == rhs.vsDirectBankedFloat &&
+           psDirectBankedFloat == rhs.psDirectBankedFloat &&
+           samplerLodBias == rhs.samplerLodBias && airBackend == rhs.airBackend &&
+           fetch4SamplerMask == rhs.fetch4SamplerMask &&
+           pointSpriteActive == rhs.pointSpriteActive && flatShading == rhs.flatShading &&
+           fragmentlessDepthOnly == rhs.fragmentlessDepthOnly &&
+           vsOutLayoutKey == rhs.vsOutLayoutKey &&
+           x8AlphaOneTextureMask == rhs.x8AlphaOneTextureMask &&
+           floatRtOneFillPacked == rhs.floatRtOneFillPacked &&
+           halfSampleSafeMask == rhs.halfSampleSafeMask &&
+           ps1ProjectedDivisorPacked == rhs.ps1ProjectedDivisorPacked &&
+           useStageInVertexFetch == rhs.useStageInVertexFetch &&
+           vertexDescriptorHash == rhs.vertexDescriptorHash && sampleCount == rhs.sampleCount &&
+           textureTypes == rhs.textureTypes && colorFormats == rhs.colorFormats &&
+           blend == rhs.blend && depthFormat == rhs.depthFormat &&
+           stencilFormat == rhs.stencilFormat &&
+           fusedTileInputSamplers == rhs.fusedTileInputSamplers &&
+           fusedTileLogicalSlots == rhs.fusedTileLogicalSlots &&
+           fusedTilePixelFormats == rhs.fusedTilePixelFormats &&
+           usesColorAttachmentMapping == rhs.usesColorAttachmentMapping;
+  }
 };
+
+// Canonical hash over every semantic field of ShaderVariantKey (excluding `key.hash`).
+u64 computeCanonicalShaderVariantKeyHash(const ShaderVariantKey& key) noexcept;
+void finalizeShaderVariantKeyHash(ShaderVariantKey& key) noexcept;
 
 struct ShaderVariantKeyHash {
   std::size_t operator()(const ShaderVariantKey& key) const noexcept;

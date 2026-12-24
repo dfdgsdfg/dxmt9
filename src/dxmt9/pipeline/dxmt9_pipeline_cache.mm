@@ -643,20 +643,10 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
       m(samplerAxes.halfSampleSafeMask);
       m(samplerAxes.fetch4SamplerMask);
       m(samplerAxes.x8AlphaOneTextureMask);
-      {
-        u64 maskedFloatFill = 0ull;
-        for (u32 st = 0u; st < 16u; ++st) {
-          if ((samplerAxes.sampledSamplers & (1u << st)) != 0u) {
-            maskedFloatFill |= (ctx.floatRtOneFillPacked & (0x3ull << (st * 2u)));
-          }
-        }
-        m(maskedFloatFill);
-      }
+      m(samplerAxes.floatRtOneFillPacked);
       m(samplerAxes.sampledDepthTextureMask);
       m(samplerAxes.shadowCompareMask);
-      if (pixelShaderModel1) {
-        m(ctx.ps1ProjectedDivisorPacked);
-      }
+      m(samplerAxes.ps1ProjectedDivisorPacked);
     } else {
       u32 texMask = 0u;
       for (std::size_t s = 0u; s < ctx.textures.size() && s < 16u; ++s) {
@@ -676,6 +666,7 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
       m(shaders::generated::normalizeSampledDepthMask(ctx.sampledDepthTextureMask,
                                                       ctx.shadowCompareMask, 0xffffu));
       m(ctx.shadowCompareMask);
+      m(pixelShaderModel1 ? ctx.ps1ProjectedDivisorPacked : 0u);
     }
     m(ctx.halfColorOutputMask);
     const bool specializeFc = ctx.useFunctionConstants;
@@ -1251,6 +1242,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
                  },
              },
              *artifact);
+  finalizeShaderVariantKeyHash(sourceKey);
   // Pre-materialize any raw-byte AIR stage strictly outside `cache.mutex`.
   if (auto* airPair = std::get_if<AirShaderPair>(&*artifact)) {
     if (!airPair->vertex.preloadedLibrary && !airPair->vertex.metallibBytes.empty()) {

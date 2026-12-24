@@ -105,3 +105,5 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_lowering_inactive_fused_subpass_ext_sample_rejected
 #print axioms Dxmt9TbdrValidator.pos_dag_msaa_resolve_keeps_pending_clear_live
 #print axioms Dxmt9TbdrValidator.neg_dag_msaa_resolve_drops_pending_clear_live
+#print axioms Dxmt9TbdrValidator.neg_lowering_set_subpass_map_srgb_tile_read_rejected
+#print axioms Dxmt9TbdrValidator.neg_lowering_draw_srgb_tile_read_rejected

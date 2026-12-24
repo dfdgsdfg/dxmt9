@@ -1128,6 +1128,58 @@ def emitTbdrPassTablesHeader : String :=
         (stateEligible : "bool", hasDepth : "bool", zEnable : "std::uint32_t",
          zWriteEnable : "std::uint32_t", zFunc : "std::uint32_t") -> "bool"
     , ""
+    , "// Wave 3 (W3.2): Unified regular/fused pass engine & state-transition kernels."
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrPassColorStripMask
+        as "tbdrPassColorStripMask"
+        (tbdr : "bool", hintsValid : "bool",
+         presentColorMask : "std::uint8_t", writtenColorMask : "std::uint8_t",
+         clearedColorMask : "std::uint8_t", hasDepthOrStencil : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrCanElideUnwrittenStencil
+        as "tbdrCanElideUnwrittenStencil"
+        (tbdr : "bool", stencilUndefinedBefore : "bool", clearsStencil : "bool",
+         hintsValid : "bool", passWritesStencil : "bool",
+         openAtChunkEnd : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrCanElideDeferredUnwrittenStencil
+        as "tbdrCanElideDeferredUnwrittenStencil"
+        (tbdr : "bool", stencilUndefinedAtOpen : "bool",
+         passEverWroteStencil : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrResolveColorLoadActionOrd
+        as "tbdrResolveColorLoadActionOrd"
+        (clearing : "bool", tbdr : "bool", undefinedBefore : "bool",
+         fullscreenOverwrite : "bool", undefinedLegacy : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrResolveColorStoreActionOrd
+        as "tbdrResolveColorStoreActionOrd"
+        (deferColor : "bool", hasResolve : "bool", discardColor : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrResolveDsLoadActionOrd
+        as "tbdrResolveDsLoadActionOrd"
+        (clearing : "bool", tbdr : "bool", allowDontCare : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrResolveDsStoreActionOrd
+        as "tbdrResolveDsStoreActionOrd"
+        (deferStore : "bool", eagerDiscard : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrAttachmentNeedsPrivateBacking
+        as "tbdrAttachmentNeedsPrivateBacking"
+        (loadActOrd : "std::uint32_t", storeActOrd : "std::uint32_t",
+         needPrivateForSrgb : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrDsWrittenInPass
+        as "tbdrDsWrittenInPass"
+        (hasDs : "bool", hasDepth : "bool", hasStencil : "bool", tbdr : "bool",
+         clearDepth : "bool", clearStencil : "bool", hintsValid : "bool",
+         passWritesDepth : "bool", passWritesStencil : "bool",
+         depthStoreOrd : "std::uint32_t", stencilStoreOrd : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.tbdrStateChangeDirtyBits
+        as "tbdrStateChangeDirtyBits"
+        (declOrFvfChanged : "bool", vsChanged : "bool", hasVs : "bool",
+         psChanged : "bool", hasPs : "bool", fogTableActive : "bool") -> "std::uint8_t"
+    , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
 

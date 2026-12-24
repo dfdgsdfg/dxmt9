@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
 
+#include "dxmt9_direct_draw_variant.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_metal_draw_internal.hpp"
 #include "dxmt9_tbdr_shader_usage.hpp"
@@ -1371,134 +1372,48 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           keyInput.psUsesTextureTypes = usesTypes;
         }
         keyInput.airBackendOverride = airBackendEnabled_;
-        auto key = pipeline::makeDirectShaderVariantKey(keyInput);
+        auto baseKey = pipeline::makeDirectShaderVariantKey(keyInput);
         const bool isPointPrim = (drawHdr.primitiveType == 1u);
-        shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-        if (shouldTrimVsOut(vsRef.hash, psRef.hash)) {
-          if (currentState.pixelShader && psUsagePtr->hasPsLiveness) {
-            resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
-                                ? psUsagePtr->psLivenessWithFog
-                                : psUsagePtr->psLivenessNoFog;
-            resolvedVsOut.pointSize = isPointPrim;
-          } else if (!currentState.pixelShader && psRef.pixelKey() != nullptr) {
-            resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
-                *psRef.pixelKey(), currentState.nonNullTextureMask, key.fogActive,
-                debug::disableFog());
-            resolvedVsOut.pointSize = isPointPrim;
-          }
-        } else if (currentState.pixelShader && psUsagePtr->hasPsLiveness) {
-          resolvedVsOut = shaders::mergeUntrimmedVsOutLayout(psUsagePtr->psLivenessNoFog);
-        }
-        key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-        key.pointSpriteActive =
-            isPointPrim && (currentState.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
-        if (key.pointSpriteActive) {
-          key.hash = mix(key.hash, 0x70737072697465ull);
-        }
-        u32 fetch4Mask = 0u;
-        u32 depthMask = 0u;
-        u16 shadowMask = 0u;
-        u32 x8AlphaMask = 0u;
-        u64 floatOneFillPacked = 0ull;
-        for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-          const u32 bit = 1u << stage;
-          if ((key.textureMask & bit) == 0u) continue;
-          const std::uint8_t supSwz = boundTexSuppressedSwizzle_[stage];
-          if (supSwz == 1u) {
-            x8AlphaMask |= bit;
-          } else if (supSwz == 2u) {
-            floatOneFillPacked |= (1ull << (stage * 2u));
-          } else if (supSwz == 3u) {
-            floatOneFillPacked |= (2ull << (stage * 2u));
-          }
-          const std::uint8_t shape = boundTexShapes_[stage];
-          if ((shape & 1u) == 0u) continue;
-          const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
-          const bool isFetch4 =
-              (shape & 0x80u) != 0u &&
-              (type == TextureType::TwoD || type == TextureType::Array2D) &&
-              currentState.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
-              currentState.samplerStates[stage][SAMP_MAG_FILTER] == 1u;
-          if (isFetch4) {
-            fetch4Mask |= bit;
-          }
-          if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
-            depthMask |= bit;
-            if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
-          }
-        }
+        auto pfSuppressedSwizzles = boundTexSuppressedSwizzle_;
         for (u32 stage = core::kMaxFragmentSamplers; stage < core::kMaxSamplers; ++stage) {
           if (!currentState.textures[stage]) continue;
           const auto* texRec = findCachedTexture(currentState.textures[stage].value);
-          const std::uint8_t supSwz = texRec ? texRec->suppressedReadSwizzle : 0u;
-          if (supSwz == 1u) {
-            x8AlphaMask |= (1u << stage);
-          } else if (supSwz == 2u) {
-            floatOneFillPacked |= (1ull << (stage * 2u));
-          } else if (supSwz == 3u) {
-            floatOneFillPacked |= (2ull << (stage * 2u));
-          }
+          pfSuppressedSwizzles[stage] = texRec ? texRec->suppressedReadSwizzle : 0u;
         }
-        key.x8AlphaOneTextureMask = x8AlphaMask;
-        key.floatRtOneFillPacked = floatOneFillPacked;
-        if (x8AlphaMask) key.hash = mix(mix(key.hash, 0x7838616c70686131ull), x8AlphaMask);
-        if (floatOneFillPacked)
-          key.hash = mix(mix(key.hash, 0x666c743166696c6cull), floatOneFillPacked);
-        key.fetch4SamplerMask = fetch4Mask;
-        if (key.fetch4SamplerMask)
-          key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
-        key.sampledDepthTextureMask = depthMask;
-        if (key.sampledDepthTextureMask)
-          key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-        key.shadowCompareMask = shadowMask;
-        if (key.shadowCompareMask) {
-          key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
-          for (u32 tc = 0u; tc < shaders::kMaxVsOutTexcoords; ++tc) {
-            if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u &&
-                resolvedVsOut.texcoordWidth[tc] < 3u) {
-              resolvedVsOut.texcoordWidth[tc] = 3u;
-            }
-          }
-          key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-        }
-        key.vsDirectBankedFloat = !vsUsagePtr->constants.indexedFloat &&
-                                  !vsUsagePtr->constants.unknown && ensureDirectVsBankDummy();
-        key.psDirectBankedFloat = !psUsagePtr->constants.indexedFloat &&
-                                  !psUsagePtr->constants.unknown && ensureDirectVsBankDummy();
-        if (currentState.pixelShader.value != 0u) {
-          u16 halfMask = 0u;
-          u32 psSamp = psUsagePtr->samplerMask & 0xffffu;
-          while (psSamp != 0u) {
-            const u32 st = std::countr_zero(psSamp);
-            psSamp &= psSamp - 1u;
-            const std::uint8_t shape = boundTexShapes_[st];
-            if ((shape & 0x20u) != 0u && (shape & 0x40u) == 0u &&
-                (key.fetch4SamplerMask & (1u << st)) == 0u) {
-              halfMask |= static_cast<u16>(1u << st);
-            }
-          }
-          key.halfSampleSafeMask = halfMask;
-        }
-        bool allColorWritesMasked = true;
-        for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
-          if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
-            allColorWritesMasked = false;
-            break;
-          }
-        }
-        const bool psSideEffectFree = !key.alphaTestActive && !key.alphaToCoverage &&
-                                      !key.multisampleMaskActive &&
-                                      !debug::forceFragmentShaderColor() &&
-                                      (!psUsagePtr->psWritesDepth && !psUsagePtr->psUsesDiscard);
-        if (allColorWritesMasked && psSideEffectFree &&
+        DirectDrawVariantFacts variantFacts{};
+        variantFacts.state = &currentState;
+        variantFacts.vertexShader = &vsRef;
+        variantFacts.pixelShader = &psRef;
+        variantFacts.boundTexShapes = &boundTexShapes_;
+        variantFacts.boundTexSuppressedSwizzle = &pfSuppressedSwizzles;
+        variantFacts.colorFormats = formats;
+        variantFacts.hasDepthOrStencil =
             (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
-             activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
-          key.fragmentlessDepthOnly = true;
-          resolvedVsOut = shaders::positionOnlyVSOutLayout();
-          resolvedVsOut.pointSize = isPointPrim;
-          key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+             activeStencilFormat() != metal_base::PixelFormat::Invalid);
+        variantFacts.isPointPrimitive = isPointPrim;
+        variantFacts.hasProgrammableVertexShader = static_cast<bool>(specVs);
+        variantFacts.hasProgrammablePixelShader = static_cast<bool>(specPs);
+        variantFacts.vsDirectBankedFloat = !vsUsagePtr->constants.indexedFloat &&
+                                           !vsUsagePtr->constants.unknown &&
+                                           ensureDirectVsBankDummy();
+        variantFacts.psDirectBankedFloat = !psUsagePtr->constants.indexedFloat &&
+                                           !psUsagePtr->constants.unknown &&
+                                           ensureDirectVsBankDummy();
+        variantFacts.trimVsOut = shouldTrimVsOut(vsRef.hash, psRef.hash);
+        variantFacts.disableFog = debug::disableFog();
+        variantFacts.forceFragmentShaderColor = debug::forceFragmentShaderColor();
+        if (specPs.value != 0u) {
+          variantFacts.psHasLiveness = psUsagePtr->hasPsLiveness;
+          variantFacts.psLivenessWithFog = psUsagePtr->psLivenessWithFog;
+          variantFacts.psLivenessNoFog = psUsagePtr->psLivenessNoFog;
+          variantFacts.psUsedSamplerMask = psUsagePtr->samplerMask & 0xffffu;
+          variantFacts.psWritesDepth = psUsagePtr->psWritesDepth;
+          variantFacts.psUsesDiscard = psUsagePtr->psUsesDiscard;
         }
-        const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
+        const ResolvedDrawVariant resolvedVariant =
+            resolveDirectDrawVariant(std::move(baseKey), variantFacts);
+        const auto& key = resolvedVariant.key;
+        const auto& probeKey = key;
         if (!localPsoCache_.find(probeKey) && !cache.findCachedDrawPipeline(key) &&
             prefetchedPsoKeys_.insert(probeKey)) {
           (void)pool;
@@ -1512,14 +1427,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             layout.vertexDecl.streams[sidx].stride = currentState.streams[sidx].stride;
           }
           FlatDrawStateRecord hot{};
-          constexpr u32 renderKeys[]{
-              7,   8,   9,   14,  15,  16,  19,  20,  22,  23,  24,  25,  26,  27,  28,  29,  34,
-              35,  36,  37,  38,  48,  52,  53,  54,  55,  56,  57,  58,  59,  60,  128, 129, 130,
-              131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151,
-              152, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 166, 167, 168, 170, 171, 172,
-              173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
-              191, 192, 193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
-          for (u32 rs : renderKeys) {
+          for (u32 rs : kDirectDrawHotRenderStateKeys) {
             hot.renderStates.entries[hot.renderStates.count++] = {rs,
                                                                   currentState.renderStates[rs]};
           }
@@ -1549,25 +1457,10 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             }
           }
           auto source = drawshader::makeShaderSourceContext(layout, hot);
-          source.vsOutLayout = resolvedVsOut;
-          source.isPointPrimitive = isPointPrim;
-          source.pointSpriteEnable = key.pointSpriteActive;
-          source.flatShading = key.flatShading;
-          source.useStageInVertexFetch = key.useStageInVertexFetch;
-          if (key.useStageInVertexFetch) {
-            source.vertexDescriptor = prefetchStageInSpec;
-          }
-          source.fetch4SamplerMask = key.fetch4SamplerMask;
-          source.x8AlphaOneTextureMask = key.x8AlphaOneTextureMask;
-          source.floatRtOneFillPacked = key.floatRtOneFillPacked;
-          source.sampledDepthTextureMask = key.sampledDepthTextureMask;
-          source.shadowCompareMask = key.shadowCompareMask;
-          source.samplerLodBias = key.samplerLodBias;
-          source.vsDirectBankedFloat = key.vsDirectBankedFloat;
-          source.psDirectBankedFloat = key.psDirectBankedFloat;
-          source.halfSampleSafeMask = key.halfSampleSafeMask;
-          source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
-          source.multisampleMaskActive = key.multisampleMaskActive;
+          applyResolvedVariantToSourceContext(source, resolvedVariant, isPointPrim,
+                                              key.useStageInVertexFetch,
+                                              key.useStageInVertexFetch ? &prefetchStageInSpec
+                                                                        : nullptr);
           auto& archive = queue_.shaderArchive();
           auto dev = metal_base::MtlDeviceHandle(queue_.device());
           if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {

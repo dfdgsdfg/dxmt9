@@ -119,6 +119,16 @@ private def handleLine (st : Session) (line : String) : Session × Option String
           | some r => (st, some s!"some {r.handle} {bool01 r.samplerLodBias}")
         | _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
+    | "memo_find_ex" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some setB, some kid =>
+          match PsoMemo.Memo.find MemoKey.setBucket st.memo { setBucket := setB, keyId := kid } with
+          | none => (st, some "none")
+          | some r =>
+            (st, some s!"some {r.handle} {bool01 r.samplerLodBias} {bool01 r.fragmentlessDepthOnly}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "memo_insert" =>
       if toks.size == 5 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with
@@ -128,6 +138,15 @@ private def handleLine (st : Session) (line : String) : Session × Option String
             { handle := handle, samplerLodBias := lod != 0 }
           ({ st with memo := m' }, some "ok")
         | _, _, _, _ => (st, some "error bad_args")
+      else if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]! with
+        | some setB, some kid, some handle, some lod, some fragless =>
+          let m' := PsoMemo.Memo.insert MemoKey.setBucket st.memo
+            { setBucket := setB, keyId := kid }
+            { handle := handle, samplerLodBias := lod != 0, fragmentlessDepthOnly := fragless != 0 }
+          ({ st with memo := m' }, some "ok")
+        | _, _, _, _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
     -- ConstDirty commands
     | "cd_clear" => ({ st with cd := {} }, some "0 0")

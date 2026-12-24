@@ -450,6 +450,10 @@ def emitShaderSemanticsHeader : String :=
         (depthMask : "std::uint16_t", shadowMask : "std::uint16_t",
          sampledMask : "std::uint16_t") -> "std::uint16_t"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.AirCacheFp16.maskFloatRtOneFill16
+        as "maskFloatRtOneFill16"
+        (packed : "std::uint32_t", sampledSamplers : "std::uint16_t") -> "std::uint32_t"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.AirCacheFp16.encodePixelAirFlagBits
         as "encodePixelAirFlagBits"
         (useFunctionConstants : "bool", fcFogEligible : "bool", alphaTestActive : "bool",

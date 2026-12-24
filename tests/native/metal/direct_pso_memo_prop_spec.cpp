@@ -1,10 +1,13 @@
 #include "metal/dxmt9_direct_binding_shadow.hpp"
+#include "metal/dxmt9_direct_draw_variant.hpp"
 #include "metal/dxmt9_direct_pso_memo.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "shader/dxmt9_shader_air_cache_axes.hpp"
 
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 
 namespace {
 
@@ -222,9 +225,239 @@ void testCollisionsAndRestarts() {
   std::printf("46656 PSO histories, %u hits, %u required rebinds\n", hits, rebinds);
 }
 
+void testResolvedDrawVariantAndCanonicalKey() {
+  DirectEncodeState state;
+  state.bindToCurrentThread();
+  state.vertexShader = {101u};
+  state.pixelShader = {202u};
+  state.vertexDeclaration = {303u};
+  state.nonNullTextureMask = 0x7u;
+  state.textures[0] = {10u};
+  state.textures[1] = {11u};
+  state.textures[2] = {12u};
+  state.textures[16] = {20u};
+  state.renderStates[core::RS_POINT_SPRITE_ENABLE] = 1u;
+  state.renderStates[core::RS_COLOR_WRITE_ENABLE] = 0xfu;
+  state.samplerStates[1][core::SAMP_MIPMAP_LOD_BIAS] = core::kFourCcGet4;
+  state.samplerStates[1][core::SAMP_MAG_FILTER] = 1u;
+  state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0x103u;
+
+  Shapes shapes{};
+  shapes[0] = 1u | 0x20u;                   // 2D, half-safe
+  shapes[1] = 1u | 0x80u;                   // 2D, fetch4-capable
+  shapes[2] = 1u | 0x40u | 0x10u | 0x20u;   // 2D depth+shadow (must exclude half-safe)
+  std::array<std::uint8_t, core::kMaxSamplers> supSwz{};
+  supSwz[0] = 1u;   // X8 alpha one-fill on PS slot 0
+  supSwz[1] = 2u;   // float R one-fill on PS slot 1
+  supSwz[16] = 3u;  // float RG one-fill on VS slot 16
+
+  const core::ShaderRef vsRef = core::ShaderRef::makeBytecode(state.vertexShader.value, {});
+  const core::ShaderRef psRef = core::ShaderRef::makeBytecode(state.pixelShader.value, {});
+  std::array<std::uint32_t, 4> fmts{80u, 0u, 0u, 0u};
+  pipeline::DirectShaderVariantKeyInput keyInput{};
+  keyInput.renderStates = state.renderStates;
+  keyInput.samplerStates = &state.samplerStates;
+  keyInput.boundTexShapes = &shapes;
+  keyInput.nonNullTextureMask = state.nonNullTextureMask;
+  keyInput.vertexShader = vsRef;
+  keyInput.pixelShader = psRef;
+  keyInput.declLayoutHash = 0x999u;
+  keyInput.sampleCount = 1u;
+  keyInput.colorFormats = fmts;
+  keyInput.psUsedSamplerMask = 0x7u;
+  keyInput.psUsesTextureTypes = true;
+  auto baseKey = pipeline::makeDirectShaderVariantKey(keyInput);
+
+  DirectDrawVariantFacts facts{};
+  facts.state = &state;
+  facts.vertexShader = &vsRef;
+  facts.pixelShader = &psRef;
+  facts.boundTexShapes = &shapes;
+  facts.boundTexSuppressedSwizzle = &supSwz;
+  facts.colorFormats = fmts;
+  facts.hasDepthOrStencil = true;
+  facts.isPointPrimitive = true;
+  facts.hasProgrammableVertexShader = static_cast<bool>(state.vertexShader);
+  facts.hasProgrammablePixelShader = static_cast<bool>(state.pixelShader);
+  facts.psUsedSamplerMask = 0x7u;
+
+  const auto rDraw = resolveDirectDrawVariant(baseKey, facts);
+  DirectEncodeState ffpState;
+  ffpState.copyLogicalStateFrom(state);
+  ffpState.samplerStates = state.samplerStates;
+  ffpState.textureStageStates = state.textureStageStates;
+  ffpState.vertexShader = {};
+  ffpState.pixelShader = {};
+  DirectDrawVariantFacts pfFacts = facts;
+  pfFacts.state = &ffpState;
+  pfFacts.hasProgrammableVertexShader = true;
+  pfFacts.hasProgrammablePixelShader = true;
+  auto rPrefetch = resolveDirectDrawVariant(baseKey, pfFacts);
+  require(rDraw.key == rPrefetch.key, "draw and prefetch resolved keys match");
+  require(rDraw.key.hash == rPrefetch.key.hash, "draw and prefetch canonical hashes match");
+  require(rDraw.key.pointSpriteActive, "pointSpriteActive resolved");
+  require((rDraw.key.fetch4SamplerMask & 0x2u) != 0u, "fetch4SamplerMask resolved");
+  require((rDraw.key.x8AlphaOneTextureMask & 0x1u) != 0u, "x8AlphaOneTextureMask resolved");
+  require(((rDraw.key.floatRtOneFillPacked >> 2u) & 0x3ull) == 1ull, "PS float one-fill resolved");
+  require(((rDraw.key.floatRtOneFillPacked >> 32u) & 0x3ull) == 2ull, "VS float one-fill resolved");
+  require((rDraw.key.sampledDepthTextureMask & 0x4u) != 0u, "sampledDepthTextureMask resolved");
+  require((rDraw.key.shadowCompareMask & 0x4u) != 0u, "shadowCompareMask resolved");
+  require(rDraw.key.halfSampleSafeMask == 0x1u, "depth+shadow excluded from halfSampleSafeMask");
+  require((rDraw.key.ps1ProjectedDivisorPacked & 0x3u) == 3u, "ps1ProjectedDivisorPacked resolved");
+
+  // operator== and ShaderVariantKeyHash must ignore stale/tampered key.hash.
+  auto tampered = rDraw.key;
+  tampered.hash ^= 0xdeadbeefcafebabeull;
+  require(tampered == rDraw.key, "ShaderVariantKey::operator== ignores stale hash");
+  require(pipeline::ShaderVariantKeyHash{}(tampered) ==
+              pipeline::ShaderVariantKeyHash{}(rDraw.key),
+          "ShaderVariantKeyHash ignores stale hash");
+
+  // Helper keys must carry full semantic identity outside key.hash.
+  auto makeStretchKey = [](core::Format srcFmt) {
+    core::StretchRectDesc desc{};
+    desc.sourceFormat = srcFmt;
+    desc.destinationSampleCount = 1u;
+    return pipeline::detail::makeStretchPipelineKey(desc, 80u);
+  };
+  const auto skX8 = makeStretchKey(core::Format::X8R8G8B8);
+  const auto skA4 = makeStretchKey(core::Format::A4R4G4B4);
+  const auto skL8 = makeStretchKey(core::Format::L8);
+  const auto skYuy2 = makeStretchKey(core::Format::YUY2);
+  require(skX8 != skA4 && skX8 != skL8 && skX8 != skYuy2 && skA4 != skL8 && skA4 != skYuy2 &&
+              skL8 != skYuy2,
+          "makeStretchPipelineKey distinguishes source formats semantically");
+  const auto fk = pipeline::detail::makeFillPipelineKey(80u, 1u);
+  const auto dkD = pipeline::detail::makeDepthStencilClearPipelineKey(0u, 0u, 1u, true, false);
+  const auto dkS = pipeline::detail::makeDepthStencilClearPipelineKey(0u, 0u, 1u, false, true);
+  require(fk != dkD, "makeFillPipelineKey distinct from makeDepthStencilClearPipelineKey");
+  require(dkD != dkS, "makeDepthStencilClearPipelineKey distinguishes writeDepth/writeStencil");
+
+  // Fragmentless depth-only resolution and SourceContext propagation.
+  state.renderStates[core::RS_COLOR_WRITE_ENABLE] = 0u;
+  auto fraglessBase = pipeline::makeDirectShaderVariantKey(keyInput);
+  const auto rFragless = resolveDirectDrawVariant(fraglessBase, facts);
+  require(rFragless.fragmentlessDepthOnly && rFragless.key.fragmentlessDepthOnly,
+          "fragmentlessDepthOnly resolved when color writes masked");
+  drawshader::ShaderSourceContext srcCtx{};
+  applyResolvedVariantToSourceContext(srcCtx, rDraw, true, false, nullptr);
+  require(srcCtx.fetch4SamplerMask == rDraw.key.fetch4SamplerMask &&
+              srcCtx.x8AlphaOneTextureMask == rDraw.key.x8AlphaOneTextureMask &&
+              srcCtx.floatRtOneFillPacked == rDraw.key.floatRtOneFillPacked &&
+              srcCtx.ps1ProjectedDivisorPacked == rDraw.key.ps1ProjectedDivisorPacked &&
+              srcCtx.shadowCompareMask == rDraw.key.shadowCompareMask &&
+              srcCtx.halfSampleSafeMask == rDraw.key.halfSampleSafeMask &&
+              srcCtx.pointSpriteEnable == rDraw.key.pointSpriteActive,
+          "applyResolvedVariantToSourceContext forwards every axis");
+
+  // AirSamplerCacheAxes masks floatRtOneFill16 by sampledSamplers and gates ps1ProjectedDivisor.
+  drawshader::ShaderSourceContext airCtx{};
+  airCtx.floatRtOneFillPacked = (1ull << 0u) | (2ull << 6u);  // slot 0 & slot 3
+  airCtx.ps1ProjectedDivisorPacked = 0x0003u;
+  const auto airSm1 = ir::makeAirSamplerCacheAxes(airCtx, 0x1u, 0x9u, /*pixelShaderModel1=*/true);
+  require(airSm1.floatRtOneFillPacked == 1u, "maskFloatRtOneFill16 drops unsampled slot 3");
+  require(airSm1.ps1ProjectedDivisorPacked == 0x0003u, "SM1 retains ps1ProjectedDivisorPacked");
+  const auto airSm2 = ir::makeAirSamplerCacheAxes(airCtx, 0x1u, 0x9u, /*pixelShaderModel1=*/false);
+  require(airSm2.ps1ProjectedDivisorPacked == 0u, "SM2+ zeroes ps1ProjectedDivisorPacked");
+
+  // 250 randomized DirectPsoInputs refinement completeness pairs.
+  std::mt19937 rng(0x57330001u);
+  const std::array<std::uint32_t, 5> kFmts{0u, 80u, 81u, 70u, 113u};
+  for (int pair = 0; pair < 250; ++pair) {
+    auto makeRandom = [&](DirectEncodeState& st, DirectPsoDrawContext& dc, Shapes& sh,
+                          std::array<std::uint8_t, core::kMaxSamplers>& sw) {
+      st.reset();
+      st.vertexShader = {10u + (rng() % 2u)};
+      st.pixelShader = {20u + (rng() % 2u)};
+      st.vertexDeclaration = {30u + (rng() % 2u)};
+      st.nonNullTextureMask = static_cast<std::uint32_t>(rng() & 0xfu);
+      st.renderStates[core::RS_ALPHA_TEST_ENABLE] = rng() & 1u;
+      st.renderStates[core::RS_ALPHA_FUNC] = 1u + (rng() % 8u);
+      st.renderStates[core::RS_FOG_ENABLE] = rng() & 1u;
+      st.renderStates[core::RS_FOG_TABLE_MODE] = rng() % 4u;
+      st.renderStates[core::RS_ALPHABLEND_ENABLE] = rng() & 1u;
+      st.renderStates[core::RS_SRC_BLEND] = 1u + (rng() % 14u);
+      st.renderStates[core::RS_DEST_BLEND] = 1u + (rng() % 14u);
+      st.renderStates[core::RS_COLOR_WRITE_ENABLE] = rng() & 0xfu;
+      st.renderStates[core::RS_POINT_SPRITE_ENABLE] = rng() & 1u;
+      st.renderStates[core::RS_SHADE_MODE] = 1u + (rng() % 2u);
+      st.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] =
+          (rng() & 1u) ? (0x100u | (rng() % 5u)) : 0u;
+      dc = {};
+      dc.formats = {kFmts[rng() % kFmts.size()], kFmts[rng() % kFmts.size()], 0u, 0u};
+      dc.sampleCount = (rng() & 1u) ? 4u : 1u;
+      dc.usedSamplers = static_cast<std::uint32_t>(rng() & 0xfu);
+      dc.stageIn = (rng() & 1u) != 0u;
+      dc.point = (rng() & 1u) != 0u;
+      dc.depthOrStencil = (rng() & 1u) != 0u;
+      sh = {};
+      sw = {};
+      for (unsigned i = 0u; i < 4u; ++i) {
+        sh[i] = static_cast<std::uint8_t>(rng() & 0xfbu);
+        sw[i] = static_cast<std::uint8_t>(rng() % 4u);
+        st.textures[i] = (st.nonNullTextureMask & (1u << i)) ? core::Handle{100u + i}
+                                                             : core::Handle{};
+        st.samplerStates[i][core::SAMP_MAG_FILTER] = 1u + (rng() % 2u);
+        st.samplerStates[i][core::SAMP_MIPMAP_LOD_BIAS] = (rng() & 3u) == 0u ? core::kFourCcGet4
+                                                                              : 0u;
+      }
+      st.streams[0].stride = 16u + (rng() % 3u) * 16u;
+    };
+    DirectEncodeState stA, stB;
+    DirectPsoDrawContext dcA, dcB;
+    Shapes shA, shB;
+    std::array<std::uint8_t, core::kMaxSamplers> swA, swB;
+    makeRandom(stA, dcA, shA, swA);
+    makeRandom(stB, dcB, shB, swB);
+    if ((pair & 1) == 0) {
+      stB.copyLogicalStateFrom(stA);
+      dcB = dcA;
+      shB = shA;
+      swB = swA;
+      stB.streams[0].offset += 64u;
+      stB.renderStates[core::RS_Z_FUNC] = 1u + (rng() % 8u);
+    }
+    const DirectPsoInputs pA{stA, dcA, shA, false, 0u, 0.0f, false, &swA};
+    const DirectPsoInputs pB{stB, dcB, shB, false, 0u, 0.0f, false, &swB};
+    if (pA == pB) {
+      const auto vsA = core::ShaderRef::makeBytecode(stA.vertexShader.value, {});
+      const auto psA = core::ShaderRef::makeBytecode(stA.pixelShader.value, {});
+      const auto vsB = core::ShaderRef::makeBytecode(stB.vertexShader.value, {});
+      const auto psB = core::ShaderRef::makeBytecode(stB.pixelShader.value, {});
+      DirectDrawVariantFacts fA{.state = &stA,
+                                .vertexShader = &vsA,
+                                .pixelShader = &psA,
+                                .boundTexShapes = &shA,
+                                .boundTexSuppressedSwizzle = &swA,
+                                .colorFormats = dcA.formats,
+                                .hasDepthOrStencil = dcA.depthOrStencil,
+                                .isPointPrimitive = dcA.point,
+                                .hasProgrammableVertexShader = static_cast<bool>(stA.vertexShader),
+                                .hasProgrammablePixelShader = static_cast<bool>(stA.pixelShader),
+                                .psUsedSamplerMask = dcA.usedSamplers};
+      DirectDrawVariantFacts fB{.state = &stB,
+                                .vertexShader = &vsB,
+                                .pixelShader = &psB,
+                                .boundTexShapes = &shB,
+                                .boundTexSuppressedSwizzle = &swB,
+                                .colorFormats = dcB.formats,
+                                .hasDepthOrStencil = dcB.depthOrStencil,
+                                .isPointPrimitive = dcB.point,
+                                .hasProgrammableVertexShader = static_cast<bool>(stB.vertexShader),
+                                .hasProgrammablePixelShader = static_cast<bool>(stB.pixelShader),
+                                .psUsedSamplerMask = dcB.usedSamplers};
+      const auto vA = resolveDirectDrawVariant(serial(stA, dcA, shA), fA);
+      const auto vB = resolveDirectDrawVariant(serial(stB, dcB, shB), fB);
+      require(vA.key == vB.key && vA.fragmentlessDepthOnly == vB.fragmentlessDepthOnly,
+              "equal DirectPsoInputs imply equal ResolvedDrawVariant");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
   testProjection();
   testCollisionsAndRestarts();
+  testResolvedDrawVariantAndCanonicalKey();
 }

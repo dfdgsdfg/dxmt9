@@ -519,4 +519,115 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
   return ((((((((stateEligible) && (hasDepth))) && (((zEnable) != (0u))))) && (((zWriteEnable) != (0u))))) && (((zFunc) == (8u))));
 }
 
+// Wave 3 (W3.2): Unified regular/fused pass engine & state-transition kernels.
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrPassColorStripMask
+[[nodiscard]] inline constexpr std::uint8_t tbdrPassColorStripMask(bool tbdr, bool hintsValid, std::uint8_t presentColorMask, std::uint8_t writtenColorMask, std::uint8_t clearedColorMask, bool hasDepthOrStencil) noexcept {
+  if (((!(tbdr))) || ((!(hintsValid)))) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    const auto present_0 = ((presentColorMask) & (15u));
+    const auto active_1 = ((((present_0) & (((writtenColorMask) | (clearedColorMask))))) & (15u));
+    const auto strip_2 = ((present_0) & (((15u) ^ (active_1))));
+    if (((((!(hasDepthOrStencil))) && (((active_1) == (0u))))) && (((strip_2) != (0u)))) {
+      const auto keepBit_3 = ((((((strip_2) & (1u))) != (0u))) ? (1u) : (((((((strip_2) & (2u))) != (0u))) ? (2u) : (((((((strip_2) & (4u))) != (0u))) ? (4u) : (8u))))));
+      return static_cast<std::uint8_t>(((strip_2) & (((15u) ^ (keepBit_3)))));
+    } else {
+      return static_cast<std::uint8_t>(strip_2);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrCanElideUnwrittenStencil
+[[nodiscard]] inline constexpr bool tbdrCanElideUnwrittenStencil(bool tbdr, bool stencilUndefinedBefore, bool clearsStencil, bool hintsValid, bool passWritesStencil, bool openAtChunkEnd) noexcept {
+  return ((((((((((tbdr) && (stencilUndefinedBefore))) && ((!(clearsStencil))))) && (hintsValid))) && ((!(passWritesStencil))))) && ((!(openAtChunkEnd))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrCanElideDeferredUnwrittenStencil
+[[nodiscard]] inline constexpr bool tbdrCanElideDeferredUnwrittenStencil(bool tbdr, bool stencilUndefinedAtOpen, bool passEverWroteStencil) noexcept {
+  return ((((tbdr) && (stencilUndefinedAtOpen))) && ((!(passEverWroteStencil))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrResolveColorLoadActionOrd
+[[nodiscard]] inline constexpr std::uint32_t tbdrResolveColorLoadActionOrd(bool clearing, bool tbdr, bool undefinedBefore, bool fullscreenOverwrite, bool undefinedLegacy) noexcept {
+  if (clearing) {
+    return static_cast<std::uint32_t>(2u);
+  } else {
+    if (tbdr) {
+      if ((undefinedBefore) || (fullscreenOverwrite)) {
+        return static_cast<std::uint32_t>(0u);
+      } else {
+        return static_cast<std::uint32_t>(1u);
+      }
+    } else {
+      if (undefinedLegacy) {
+        return static_cast<std::uint32_t>(0u);
+      } else {
+        return static_cast<std::uint32_t>(1u);
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrResolveColorStoreActionOrd
+[[nodiscard]] inline constexpr std::uint32_t tbdrResolveColorStoreActionOrd(bool deferColor, bool hasResolve, bool discardColor) noexcept {
+  if (deferColor) {
+    return static_cast<std::uint32_t>(2u);
+  } else {
+    if (hasResolve) {
+      if (discardColor) {
+        return static_cast<std::uint32_t>(3u);
+      } else {
+        return static_cast<std::uint32_t>(4u);
+      }
+    } else {
+      if (discardColor) {
+        return static_cast<std::uint32_t>(0u);
+      } else {
+        return static_cast<std::uint32_t>(1u);
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrResolveDsLoadActionOrd
+[[nodiscard]] inline constexpr std::uint32_t tbdrResolveDsLoadActionOrd(bool clearing, bool tbdr, bool allowDontCare) noexcept {
+  if (clearing) {
+    return static_cast<std::uint32_t>(2u);
+  } else {
+    if ((tbdr) && (allowDontCare)) {
+      return static_cast<std::uint32_t>(0u);
+    } else {
+      return static_cast<std::uint32_t>(1u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrResolveDsStoreActionOrd
+[[nodiscard]] inline constexpr std::uint32_t tbdrResolveDsStoreActionOrd(bool deferStore, bool eagerDiscard) noexcept {
+  if (deferStore) {
+    return static_cast<std::uint32_t>(2u);
+  } else {
+    if (eagerDiscard) {
+      return static_cast<std::uint32_t>(0u);
+    } else {
+      return static_cast<std::uint32_t>(1u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrAttachmentNeedsPrivateBacking
+[[nodiscard]] inline constexpr bool tbdrAttachmentNeedsPrivateBacking(std::uint32_t loadActOrd, std::uint32_t storeActOrd, bool needPrivateForSrgb) noexcept {
+  return ((((((loadActOrd) == (1u))) || (((((storeActOrd) != (0u))) && (((storeActOrd) != (3u))))))) || (needPrivateForSrgb));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDsWrittenInPass
+[[nodiscard]] inline constexpr bool tbdrDsWrittenInPass(bool hasDs, bool hasDepth, bool hasStencil, bool tbdr, bool clearDepth, bool clearStencil, bool hintsValid, bool passWritesDepth, bool passWritesStencil, std::uint32_t depthStoreOrd, std::uint32_t stencilStoreOrd) noexcept {
+  return ((((hasDs) && (((hasDepth) || (hasStencil))))) && ((((((((((((((((!(tbdr))) || (clearDepth))) || (clearStencil))) || ((!(hintsValid))))) || (passWritesDepth))) || (passWritesStencil))) || (((hasDepth) && (((depthStoreOrd) != (0u))))))) || (((hasStencil) && (((stencilStoreOrd) != (0u))))))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrStateChangeDirtyBits
+[[nodiscard]] inline constexpr std::uint8_t tbdrStateChangeDirtyBits(bool declOrFvfChanged, bool vsChanged, bool hasVs, bool psChanged, bool hasPs, bool fogTableActive) noexcept {
+  return static_cast<std::uint8_t>(((((((declOrFvfChanged) ? (1u) : (0u))) | (((((vsChanged) && ((!(hasVs))))) ? (2u) : (0u))))) | (((((((((vsChanged) && ((!(hasPs))))) || (((((declOrFvfChanged) || (vsChanged))) && (fogTableActive))))) || (((psChanged) && ((!(hasPs))))))) ? (4u) : (0u)))));
+}
+
 }  // namespace dxmt9::direct_wire::generated

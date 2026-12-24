@@ -343,16 +343,9 @@ constexpr std::uint8_t computePassColorStripMask(bool tbdr, bool hintsValid,
                                                  std::uint8_t writtenColorMask,
                                                  std::uint8_t clearedColorMask,
                                                  bool hasDepthOrStencilAttachment) noexcept {
-  if (!tbdr || !hintsValid) return 0u;
-  const std::uint8_t present = static_cast<std::uint8_t>(presentColorMask & 0xfu);
-  const std::uint8_t active =
-      static_cast<std::uint8_t>(present & (writtenColorMask | clearedColorMask) & 0xfu);
-  std::uint8_t strip = static_cast<std::uint8_t>(present & ~active);
-  if (!hasDepthOrStencilAttachment && active == 0u && strip != 0u) {
-    const std::uint8_t keepBit = static_cast<std::uint8_t>(strip & (~strip + 1u));
-    strip = static_cast<std::uint8_t>(strip & ~keepBit);
-  }
-  return strip;
+  return static_cast<std::uint8_t>(
+      generated::tbdrPassColorStripMask(tbdr, hintsValid, presentColorMask, writtenColorMask,
+                                        clearedColorMask, hasDepthOrStencilAttachment));
 }
 
 // Gate 1 (PassElisionRulesRefinement.ObservedMemoryMatchesReference): elide
@@ -361,13 +354,14 @@ constexpr std::uint8_t computePassColorStripMask(bool tbdr, bool hintsValid,
 constexpr bool canElideUnwrittenStencil(bool tbdr, bool stencilUndefinedBefore, bool clearsStencil,
                                         bool hintsValid, bool passWritesStencil,
                                         bool openAtChunkEnd) noexcept {
-  return tbdr && stencilUndefinedBefore && !clearsStencil && hintsValid && !passWritesStencil &&
-         !openAtChunkEnd;
+  return generated::tbdrCanElideUnwrittenStencil(tbdr, stencilUndefinedBefore, clearsStencil,
+                                                 hintsValid, passWritesStencil, openAtChunkEnd);
 }
 
 constexpr bool canElideDeferredUnwrittenStencil(bool tbdr, bool stencilUndefinedAtOpen,
                                                 bool passEverWroteStencil) noexcept {
-  return tbdr && stencilUndefinedAtOpen && !passEverWroteStencil;
+  return generated::tbdrCanElideDeferredUnwrittenStencil(tbdr, stencilUndefinedAtOpen,
+                                                         passEverWroteStencil);
 }
 
 // Rules F & I (PassElisionRulesRefinement.FlushPendingClear): drop pending

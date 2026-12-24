@@ -31,6 +31,47 @@ bool drawActuallyUsesDepth(const DirectEncodeState& state) noexcept {
   if (state.renderStates[core::RS_Z_WRITE_ENABLE] != 0u) return true;
   return state.renderStates[core::RS_Z_FUNC] != 8u /* D3DCMP_ALWAYS */;
 }
+void applyDirectStateTransitionDirtyRules(DirectEncodeState& state, core::Handle oldVs,
+                                          core::Handle oldPs, core::Handle oldDecl,
+                                          std::uint32_t oldFvf) noexcept {
+  const bool declOrFvfChanged = (oldDecl != state.vertexDeclaration || oldFvf != state.fvf);
+  const bool vsChanged = (oldVs != state.vertexShader);
+  const bool psChanged = (oldPs != state.pixelShader);
+  const bool fogTableActive =
+      (state.renderStates[core::RS_FOG_ENABLE] != 0u &&
+       state.renderStates[core::RS_FOG_TABLE_MODE] != 0u);
+  const std::uint8_t bits = generated::tbdrStateChangeDirtyBits(
+      declOrFvfChanged, vsChanged, static_cast<bool>(state.vertexShader), psChanged,
+      static_cast<bool>(state.pixelShader), fogTableActive);
+  if ((bits & 1u) != 0u) {
+    state.stateDirty = state.stateDirty | DirectDirtyMask::Streams;
+    state.dirtyStreamMask = 0xffff;
+  }
+  if ((bits & 2u) != 0u) {
+    state.stateDirty = state.stateDirty | DirectDirtyMask::FfpVs;
+  }
+  if ((bits & 4u) != 0u) {
+    state.stateDirty = state.stateDirty | DirectDirtyMask::FfpPs;
+  }
+}
+
+void mergeFusedPassDagHints(PassDagHints& mergedHints, const ChunkPassDag::DagEvent& ev,
+                            bool hasInvertedTail) noexcept {
+  if (ev.dsHandle != 0u) {
+    mergedHints.passUsesDepth = mergedHints.passUsesDepth || ev.usesDepth;
+    mergedHints.passUsesStencil = mergedHints.passUsesStencil || ev.usesStencil;
+    mergedHints.passWritesDepth = mergedHints.passWritesDepth || ev.writesDepth;
+    mergedHints.passWritesStencil = mergedHints.passWritesStencil || ev.writesStencil;
+    mergedHints.dsDiscardMask =
+        generated::mergedFusionDsDiscardMask(hasInvertedTail, ev.hints.dsDiscardMask);
+  }
+  mergedHints.readsAllTextures = mergedHints.readsAllTextures || ev.readsAllTextures;
+  mergedHints.hasVertexSampledTex = mergedHints.hasVertexSampledTex || ev.hasVertexSampledTex;
+  for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size(); ++k) {
+    ChunkPassDag::insertSampledTextureId(mergedHints.sampledTexIds, mergedHints.sampledTexCount,
+                                         mergedHints.readsAllTextures, ev.sampledTexIds[k]);
+  }
+}
 }  // namespace
 
 struct DirectMetalEncoder::ChunkSession {
@@ -295,21 +336,7 @@ struct DirectMetalEncoder::ChunkSession {
         return false;
       // Metal preserves resource bindings across pipeline switches. Only a
       // layout change can expose streams that were not previously consumed.
-      if (oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf) {
-        state_.stateDirty = state_.stateDirty | DirectDirtyMask::Streams;
-        state_.dirtyStreamMask = 0xffff;
-      }
-      if (oldVs != state_.vertexShader && !state_.vertexShader)
-        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpVs;
-      if (oldVs != state_.vertexShader && !state_.pixelShader)
-        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
-      if ((oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf ||
-           oldVs != state_.vertexShader) &&
-          state_.renderStates[core::RS_FOG_ENABLE] != 0u &&
-          state_.renderStates[core::RS_FOG_TABLE_MODE] != 0u)
-        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
-      if (oldPs != state_.pixelShader && !state_.pixelShader)
-        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
+      applyDirectStateTransitionDirtyRules(state_, oldVs, oldPs, oldDecl, oldFvf);
       if (kind == DirectWireOpcodeClass::Draw) {
         if (state_.drawPredicatesDirty) {
           std::uint8_t rtMask = 0u;
@@ -975,6 +1002,7 @@ struct DirectMetalEncoder::ChunkSession {
             };
 
             req.stages[0].pass = ev0;
+            req.stages[0].hasSrgbWrite = segInfo[orig0].hasSrgbWrite;
             for (std::uint8_t s = 0u; s < 4u; ++s) {
               if (ev0.rtHandles[s] == 0u) continue;
               SubpassSurfaceMeta meta{};
@@ -1063,6 +1091,7 @@ struct DirectMetalEncoder::ChunkSession {
                     SubpassFusionDiagReason::RejectSurfaceIneligible;
                 req.stages[sp] = {};
                 req.stages[sp].pass = candEv;
+                req.stages[sp].hasSrgbWrite = segInfo[candOrig].hasSrgbWrite;
                 for (std::uint8_t s = 0u; s < 4u; ++s) {
                   if (candEv.rtHandles[s] == 0u) continue;
                   SubpassSurfaceMeta meta{};
@@ -1243,22 +1272,8 @@ struct DirectMetalEncoder::ChunkSession {
                 const auto& ev = islandEvents[activeOrder.order[pos + sp]];
                 if (ev.dsHandle != 0u) {
                   sharedDs = core::Handle{ev.dsHandle};
-                  mergedHints.passUsesDepth = mergedHints.passUsesDepth || ev.usesDepth;
-                  mergedHints.passUsesStencil = mergedHints.passUsesStencil || ev.usesStencil;
-                  mergedHints.passWritesDepth = mergedHints.passWritesDepth || ev.writesDepth;
-                  mergedHints.passWritesStencil = mergedHints.passWritesStencil || ev.writesStencil;
-                  mergedHints.dsDiscardMask = generated::mergedFusionDsDiscardMask(
-                      bestHasInvertedTail, ev.hints.dsDiscardMask);
                 }
-                mergedHints.readsAllTextures = mergedHints.readsAllTextures || ev.readsAllTextures;
-                mergedHints.hasVertexSampledTex =
-                    mergedHints.hasVertexSampledTex || ev.hasVertexSampledTex;
-                for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size();
-                     ++k) {
-                  ChunkPassDag::insertSampledTextureId(
-                      mergedHints.sampledTexIds, mergedHints.sampledTexCount,
-                      mergedHints.readsAllTextures, ev.sampledTexIds[k]);
-                }
+                mergeFusedPassDagHints(mergedHints, ev, bestHasInvertedTail);
               }
 
               // Compute proven fullscreen opaque overwrite masks per fused subpass so
@@ -1410,19 +1425,7 @@ struct DirectMetalEncoder::ChunkSession {
                               pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
                         return false;
                       }
-                      if (oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf) {
-                        state_.stateDirty = state_.stateDirty | DirectDirtyMask::Streams;
-                        state_.dirtyStreamMask = 0xffff;
-                      }
-                      if (oldVs != state_.vertexShader && !state_.vertexShader)
-                        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpVs;
-                      if ((oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf ||
-                           oldVs != state_.vertexShader) &&
-                          state_.renderStates[core::RS_FOG_ENABLE] != 0u &&
-                          state_.renderStates[core::RS_FOG_TABLE_MODE] != 0u)
-                        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
-                      if (oldPs != state_.pixelShader && !state_.pixelShader)
-                        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
+                      applyDirectStateTransitionDirtyRules(state_, oldVs, oldPs, oldDecl, oldFvf);
                       if (rKind == DirectWireOpcodeClass::Draw) {
                         std::uint8_t fusedRtMask = 0u;
                         for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {

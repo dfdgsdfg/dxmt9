@@ -38,6 +38,25 @@ def normalizeHalfSampleSafeMask (rawHalf depthMask shadowMask fetch4Mask declare
 def normalizeSampledDepthMask (depthMask shadowMask sampledMask : Nat) : Nat :=
   mask16 (depthMask ||| shadowMask) &&& mask16 sampledMask
 
+/-- Mask packed 16x2-bit PS float-RT one-fill modes to sampled sampler slots only. -/
+def maskFloatRtOneFill16 (packed sampledSamplers : Nat) : Nat :=
+  (if (sampledSamplers &&& 0x0001) != 0 then packed &&& (0x3 <<< 0) else 0) |||
+  (if (sampledSamplers &&& 0x0002) != 0 then packed &&& (0x3 <<< 2) else 0) |||
+  (if (sampledSamplers &&& 0x0004) != 0 then packed &&& (0x3 <<< 4) else 0) |||
+  (if (sampledSamplers &&& 0x0008) != 0 then packed &&& (0x3 <<< 6) else 0) |||
+  (if (sampledSamplers &&& 0x0010) != 0 then packed &&& (0x3 <<< 8) else 0) |||
+  (if (sampledSamplers &&& 0x0020) != 0 then packed &&& (0x3 <<< 10) else 0) |||
+  (if (sampledSamplers &&& 0x0040) != 0 then packed &&& (0x3 <<< 12) else 0) |||
+  (if (sampledSamplers &&& 0x0080) != 0 then packed &&& (0x3 <<< 14) else 0) |||
+  (if (sampledSamplers &&& 0x0100) != 0 then packed &&& (0x3 <<< 16) else 0) |||
+  (if (sampledSamplers &&& 0x0200) != 0 then packed &&& (0x3 <<< 18) else 0) |||
+  (if (sampledSamplers &&& 0x0400) != 0 then packed &&& (0x3 <<< 20) else 0) |||
+  (if (sampledSamplers &&& 0x0800) != 0 then packed &&& (0x3 <<< 22) else 0) |||
+  (if (sampledSamplers &&& 0x1000) != 0 then packed &&& (0x3 <<< 24) else 0) |||
+  (if (sampledSamplers &&& 0x2000) != 0 then packed &&& (0x3 <<< 26) else 0) |||
+  (if (sampledSamplers &&& 0x4000) != 0 then packed &&& (0x3 <<< 28) else 0) |||
+  (if (sampledSamplers &&& 0x8000) != 0 then packed &&& (0x3 <<< 30) else 0)
+
 def bitAt (m : Nat) (s : Fin 16) : Bool :=
   m.testBit s.val
 
@@ -105,6 +124,8 @@ structure PixelAirContext where
   rawHalfSampleSafeMask : Nat
   fetch4SamplerMask : Nat
   x8AlphaOneTextureMask : Nat
+  floatRtOneFillPacked : Nat := 0
+  ps1ProjectedDivisorPacked : Nat := 0
   sampledDepthTextureMask : Nat
   shadowCompareMask : Nat
   legacyTextureTypes : Fin 16 → Nat
@@ -131,6 +152,8 @@ structure EffectivePixelAirAbi where
   effectiveHalfSafeMask : Nat
   effectiveFetch4Mask : Nat
   effectiveX8Mask : Nat
+  effectiveFloatRtOneFillPacked : Nat := 0
+  effectivePs1ProjectedDivisorPacked : Nat := 0
   effectiveDepthMask : Nat
   effectiveShadowMask : Nat
   effectiveLegacyTypes : Fin 16 → Nat
@@ -159,6 +182,9 @@ def computeEffectivePixelAirAbi (c : PixelAirContext) : EffectivePixelAirAbi :=
         c.shadowCompareMask c.fetch4SamplerMask c.declaredSamplers
   , effectiveFetch4Mask := mask16 c.fetch4SamplerMask &&& mask16 c.declaredSamplers
   , effectiveX8Mask := mask16 c.x8AlphaOneTextureMask &&& mask16 c.sampledSamplers
+  , effectiveFloatRtOneFillPacked := maskFloatRtOneFill16 c.floatRtOneFillPacked c.sampledSamplers
+  , effectivePs1ProjectedDivisorPacked :=
+      if c.pixelShaderModel1 then c.ps1ProjectedDivisorPacked &&& 0xffff else 0
   , effectiveDepthMask :=
       normalizeSampledDepthMask c.sampledDepthTextureMask c.shadowCompareMask c.sampledSamplers
   , effectiveShadowMask := mask16 c.shadowCompareMask &&& mask16 c.sampledSamplers
@@ -196,6 +222,8 @@ structure ProjectedPixelAirKey where
   halfSampleSafeMask : Nat
   fetch4SamplerMask : Nat
   x8AlphaOneTextureMask : Nat
+  floatRtOneFillPacked : Nat := 0
+  ps1ProjectedDivisorPacked : Nat := 0
   sampledDepthTextureMask : Nat
   shadowCompareMask : Nat
   legacyTextureTypes : Fin 16 → Nat
@@ -219,6 +247,9 @@ def projectPixelAirKey (c : PixelAirContext) : ProjectedPixelAirKey :=
         c.shadowCompareMask c.fetch4SamplerMask c.declaredSamplers
   , fetch4SamplerMask := mask16 c.fetch4SamplerMask &&& mask16 c.declaredSamplers
   , x8AlphaOneTextureMask := mask16 c.x8AlphaOneTextureMask &&& mask16 c.sampledSamplers
+  , floatRtOneFillPacked := maskFloatRtOneFill16 c.floatRtOneFillPacked c.sampledSamplers
+  , ps1ProjectedDivisorPacked :=
+      if c.pixelShaderModel1 then c.ps1ProjectedDivisorPacked &&& 0xffff else 0
   , sampledDepthTextureMask :=
       normalizeSampledDepthMask c.sampledDepthTextureMask c.shadowCompareMask c.sampledSamplers
   , shadowCompareMask := mask16 c.shadowCompareMask &&& mask16 c.sampledSamplers
@@ -324,10 +355,12 @@ theorem air_cache_key_non_interference (c1 c2 : PixelAirContext)
   have hHalf := congrArg ProjectedPixelAirKey.halfSampleSafeMask hKey
   have hF4 := congrArg ProjectedPixelAirKey.fetch4SamplerMask hKey
   have hX8 := congrArg ProjectedPixelAirKey.x8AlphaOneTextureMask hKey
+  have hFlFill := congrArg ProjectedPixelAirKey.floatRtOneFillPacked hKey
+  have hPs1Proj := congrArg ProjectedPixelAirKey.ps1ProjectedDivisorPacked hKey
   have hDep := congrArg ProjectedPixelAirKey.sampledDepthTextureMask hKey
   have hShd := congrArg ProjectedPixelAirKey.shadowCompareMask hKey
   have hLeg := congrArg ProjectedPixelAirKey.legacyTextureTypes hKey
-  dsimp only [projectPixelAirKey] at hFlags hFogAllow hHco hSamp hDecl hUnb hBnd hHalf hF4 hX8 hDep hShd hLeg
+  dsimp only [projectPixelAirKey] at hFlags hFogAllow hHco hSamp hDecl hUnb hBnd hHalf hF4 hX8 hFlFill hPs1Proj hDep hShd hLeg
   have ⟨hu, _, hAlpha, hFog, hsa, hsf, hlb, hdb, hms, hfw, hfdw, hps, hfl⟩ :=
     encodePixelAirFlagBits_determines_abi _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hFlags
   unfold computeEffectivePixelAirAbi
@@ -440,5 +473,89 @@ theorem sm3_fog_irrelevant_for_air_cache (c : PixelAirContext)
     computeEffectivePixelAirAbi { c with fogActive := false } =
       computeEffectivePixelAirAbi { c with fogActive := true } := by
   constructor <;> simp [projectPixelAirKey, encodePixelAirFlagBits, computeEffectivePixelAirAbi, hNoFog]
+
+private theorem testBit_float_lane_xor (packed delta s i : Nat) (hDelta : delta < 4)
+    (hNot : i ≠ s * 2 ∧ i ≠ s * 2 + 1) :
+    (packed ^^^ (delta <<< (s * 2))).testBit i = packed.testBit i := by
+  rw [Nat.testBit_xor, Nat.testBit_shiftLeft]
+  by_cases hle : s * 2 ≤ i
+  · have hge : 2 ≤ i - s * 2 := by omega
+    have hlt : delta < 2 ^ (i - s * 2) :=
+      Nat.lt_of_lt_of_le hDelta (by
+        have : 2 ^ 2 ≤ 2 ^ (i - s * 2) := Nat.pow_le_pow_right (by decide) hge
+        omega)
+    simp [hle, Nat.testBit_lt_two_pow hlt]
+  · simp [hle]
+
+private theorem maskFloatRtOneFill16_lane_irrel (packed sampled s delta : Nat)
+    (k bit i : Nat) (hDelta : delta < 4) (hLane : k = s → sampled.testBit s = false)
+    (hMask : bit = 1 <<< k) :
+    (if (sampled &&& bit) != 0 then (packed ^^^ (delta <<< (s * 2))) &&& (0x3 <<< (k * 2)) else 0).testBit i =
+    (if (sampled &&& bit) != 0 then packed &&& (0x3 <<< (k * 2)) else 0).testBit i := by
+  subst hMask
+  by_cases hks : k = s
+  · subst hks
+    have hz : (sampled &&& (1 <<< k)) = 0 := by
+      apply Nat.eq_of_testBit_eq
+      intro j
+      rw [Nat.testBit_and, Nat.zero_testBit, Nat.testBit_shiftLeft]
+      by_cases hjk : j = k
+      · subst hjk; simp [hLane rfl]
+      · by_cases hlt : k ≤ j
+        · have hsub : j - k ≥ 1 := by omega
+          have h1 : (1 : Nat).testBit (j - k) = false := by
+            apply Nat.testBit_lt_two_pow
+            have : 2 ^ 1 ≤ 2 ^ (j - k) := Nat.pow_le_pow_right (by decide) hsub
+            omega
+          simp [hlt, h1]
+        · simp [hlt]
+    simp [hz]
+  · split
+    · rw [Nat.testBit_and, Nat.testBit_and]
+      by_cases hi : i = k * 2 ∨ i = k * 2 + 1
+      · rw [testBit_float_lane_xor packed delta s i hDelta (by omega)]
+      · have h3 : (0x3 <<< (k * 2)).testBit i = false := by
+          rw [Nat.testBit_shiftLeft]
+          by_cases hle : k * 2 ≤ i
+          · have hge : 2 ≤ i - k * 2 := by omega
+            have hlt : 3 < 2 ^ (i - k * 2) :=
+              Nat.lt_of_lt_of_le (by decide : 3 < 2 ^ 2)
+                (Nat.pow_le_pow_right (by decide) hge)
+            simp [hle, Nat.testBit_lt_two_pow hlt]
+          · simp [hle]
+        simp [h3]
+    · rfl
+
+/-- **Wave 3 (W3.1)**: Modifying the 2-bit float-RT one-fill lane of any unsampled
+    sampler slot `s : Fin 16` leaves `maskFloatRtOneFill16`, `projectPixelAirKey`,
+    and `computeEffectivePixelAirAbi` unchanged. -/
+theorem float_rt_one_fill_unsampled_non_interference (c : PixelAirContext)
+    (s : Fin 16) (delta : Nat) (hDelta : delta < 4)
+    (hUnsamp : bitAt c.sampledSamplers s = false) :
+    let p' := c.floatRtOneFillPacked ^^^ (delta <<< (s.val * 2))
+    maskFloatRtOneFill16 p' c.sampledSamplers =
+      maskFloatRtOneFill16 c.floatRtOneFillPacked c.sampledSamplers ∧
+    projectPixelAirKey { c with floatRtOneFillPacked := p' } = projectPixelAirKey c ∧
+    computeEffectivePixelAirAbi { c with floatRtOneFillPacked := p' } =
+      computeEffectivePixelAirAbi c := by
+  have hMaskEq :
+      maskFloatRtOneFill16 (c.floatRtOneFillPacked ^^^ (delta <<< (s.val * 2))) c.sampledSamplers =
+      maskFloatRtOneFill16 c.floatRtOneFillPacked c.sampledSamplers := by
+    apply Nat.eq_of_testBit_eq
+    intro i
+    unfold maskFloatRtOneFill16
+    simp only [Nat.testBit_or]
+    have hL := fun k bit (hb : bit = 1 <<< k) =>
+      maskFloatRtOneFill16_lane_irrel c.floatRtOneFillPacked c.sampledSamplers s.val delta k bit i
+        hDelta (fun _ => hUnsamp) hb
+    rw [hL 0 0x0001 (by decide), hL 1 0x0002 (by decide), hL 2 0x0004 (by decide),
+        hL 3 0x0008 (by decide), hL 4 0x0010 (by decide), hL 5 0x0020 (by decide),
+        hL 6 0x0040 (by decide), hL 7 0x0080 (by decide), hL 8 0x0100 (by decide),
+        hL 9 0x0200 (by decide), hL 10 0x0400 (by decide), hL 11 0x0800 (by decide),
+        hL 12 0x1000 (by decide), hL 13 0x2000 (by decide), hL 14 0x4000 (by decide),
+        hL 15 0x8000 (by decide)]
+  exact ⟨hMaskEq,
+    by simp [projectPixelAirKey, hMaskEq],
+    by simp [computeEffectivePixelAirAbi, hMaskEq]⟩
 
 end Dxmt9Semantics.AirCacheFp16

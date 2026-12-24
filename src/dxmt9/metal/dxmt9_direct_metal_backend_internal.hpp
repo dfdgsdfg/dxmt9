@@ -952,6 +952,8 @@ private:
     std::uint8_t descIndex = 0u;
     bool clearing = false;
     bool isMemoryless = false;
+    std::uint32_t pixelFormat = 0u;
+    bool isSrgb = false;
     double clearR = 0.0, clearG = 0.0, clearB = 0.0, clearA = 0.0;
     std::uint64_t clearOpId = 0u;
     std::uint32_t clearTag = 0u;
@@ -1004,6 +1006,11 @@ private:
     std::uint32_t stageTimestampBucket = 1u;
   };
 
+  struct OpenedPassCommitData;
+  bool commitOpenMetal4Pass(
+      Metal4PassOpenSpec& openSpec, PassVisibility& visibility,
+      const OpenedPassCommitData& commit,
+      const std::array<std::uint8_t, kMaxPhysicalColorAttachments>* initialColorMap);
   bool promoteMemorylessSurfaceChecked(core::Handle surface);
   void* beginMetal4RenderPassFromSpec(void* desc4, const Metal4PassOpenSpec& spec);
   void finalizeMetal4RenderPassClose(void* enc4, const Metal4PassCloseSpec& spec) noexcept;

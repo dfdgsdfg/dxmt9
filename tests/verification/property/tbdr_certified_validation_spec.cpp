@@ -1180,7 +1180,7 @@ int main(int argc, char** argv) {
     verifyReject(client, l11, 7, "mut_low_bad_shader_tile_alias_out");
 
     auto l12 = lowDisjointSubresGood;
-    replaceFirstOrFail(l12, "MC 10 2 1 2 22 0 2 0\n", "MC 10 2 1 2 22 0 0 0\n",
+    replaceFirstOrFail(l12, "MC 10 2 1 2 22 0 2 0 0 0\n", "MC 10 2 1 2 22 0 0 0 0 0\n",
                        "low_overlap_subres_waw");
     verifyReject(client, l12, 7, "mut_low_overlap_subres_waw");
   }
@@ -1349,7 +1349,91 @@ int main(int argc, char** argv) {
           "R32 session.reset() must clear discardableOnPresentCandidates");
   }
 
+  // Wave 3 (W3.2): sRGB tile-read rejection in Lean LOWERING_TRACE_V1 and fusion planner/verifier.
+  {
+    auto makeSrgbTrace = [&](bool isSrgb) {
+      TbdrLoweringTrace tr{};
+      tr.liveOut.push_back({20u, 0u, 0u});
+      tr.d3d9Ops.push_back(TbdrD3d9Op{
+          .kind = TbdrD3d9Op::Kind::Clear,
+          .opId = 1u,
+          .rts = {10u, 0u, 0u, 0u},
+          .aspects = 1u,
+          .fullCov = true,
+          .cTag = 7u,
+      });
+      tr.d3d9Ops.push_back(TbdrD3d9Op{
+          .kind = TbdrD3d9Op::Kind::Draw,
+          .opId = 2u,
+          .rts = {20u, 0u, 0u, 0u},
+          .colorWriteMask = 1u,
+          .sampled = {{10u, 0u, 0u}},
+      });
+      TbdrMetal4Op openOp{.kind = TbdrMetal4Op::Kind::OpenPass};
+      openOp.colors.push_back(TbdrM4ColorAttach{
+          .texId = 10u,
+          .loadAct = 2u,
+          .storeAct = 0u,
+          .clearOpId = 1u,
+          .clearTag = 7u,
+          .pixelFormat = isSrgb ? 81u : 80u,
+          .isSrgb = isSrgb,
+      });
+      openOp.colors.push_back(TbdrM4ColorAttach{
+          .texId = 20u,
+          .loadAct = 1u,
+          .storeAct = 1u,
+          .pixelFormat = 80u,
+          .isSrgb = false,
+      });
+      openOp.logToPhys = {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u};
+      tr.metal4Ops.push_back(openOp);
+      TbdrMetal4Op mapOp{.kind = TbdrMetal4Op::Kind::SetSubpassMap};
+      mapOp.logToPhys = {1u, 255u, 255u, 255u, 0u, 255u, 255u, 255u};
+      mapOp.tileReadPhys = {0u};
+      tr.metal4Ops.push_back(mapOp);
+      TbdrMetal4Op drawOp{.kind = TbdrMetal4Op::Kind::Draw, .opId = 2u, .colorWriteMask = 1u};
+      drawOp.tileReads = {10u};
+      drawOp.hasShaderTileInputs = true;
+      drawOp.shaderTileInputs = {{0u, 4u}};
+      tr.metal4Ops.push_back(drawOp);
+      TbdrMetal4Op closeOp{.kind = TbdrMetal4Op::Kind::ClosePass};
+      closeOp.finalColorStores = {0u, 1u};
+      tr.metal4Ops.push_back(closeOp);
+      return serializeLoweringTraceV1(tr);
+    };
+    const auto vAccept = client.validateLoweringTrace(makeSrgbTrace(false));
+    check(vAccept.valid, "W3.2 non-sRGB fused tile-read must be accepted: " + vAccept.reason);
+    const auto vReject = client.validateLoweringTrace(makeSrgbTrace(true));
+    check(!vReject.valid && vReject.reason.find("sRGB") != std::string::npos,
+          "W3.2 sRGB fused tile-read must be rejected for sRGB reason, got: " + vReject.reason);
+
+    MultiSubpassFusionRequest req{};
+    req.stageCount = 2u;
+    req.stages[0].pass.kind = ChunkPassDag::EventKind::Pass;
+    req.stages[0].pass.rtHandles = {10u, 0u, 0u, 0u};
+    req.stages[0].pass.rtOwningTex = {10u, 0u, 0u, 0u};
+    req.stages[0].rts[0] = {10u, 10u, 64u, 64u, 1u, true, false};
+    req.stages[1].pass.kind = ChunkPassDag::EventKind::Pass;
+    req.stages[1].pass.rtHandles = {20u, 0u, 0u, 0u};
+    req.stages[1].pass.rtOwningTex = {20u, 0u, 0u, 0u};
+    req.stages[1].pass.sampledTexIds[0] = 10u;
+    req.stages[1].pass.sampledTexCount = 1u;
+    req.stages[1].rts[0] = {20u, 20u, 64u, 64u, 1u, true, true};
+    req.stages[1].tileReadOwningIds[0] = 10u;
+    req.stages[1].tileReadCount = 1u;
+    req.stages[1].readsOnlyPixelAligned1To1 = true;
+    const auto goodPlan = planMultiSubpassTbdrFusion(req);
+    check(goodPlan.eligible && verifyMultiSubpassFusionPlan(req, goodPlan),
+          "W3.2 baseline fusion plan must succeed");
+    req.stages[0].hasSrgbWrite = true;
+    check(!planMultiSubpassTbdrFusion(req).eligible,
+          "W3.2 planner must reject hasSrgbWrite stage");
+    check(!verifyMultiSubpassFusionPlan(req, goodPlan),
+          "W3.2 verifier must reject hasSrgbWrite stage");
+  }
+
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 48 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 49 mutation rejects)");
   return 0;
 }

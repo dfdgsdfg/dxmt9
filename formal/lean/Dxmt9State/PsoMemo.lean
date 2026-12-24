@@ -17,6 +17,7 @@ def kSets : Nat := 128
 structure DirectPsoReady where
   handle : Nat := 0
   samplerLodBias : Bool := false
+  fragmentlessDepthOnly : Bool := false
   deriving Repr, DecidableEq, BEq
 
 structure Way (Input : Type) where

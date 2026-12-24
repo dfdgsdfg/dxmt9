@@ -10,6 +10,7 @@
 #include "wire/d3d9_shared_ring_abi.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_command_queue.hpp"
+#include "metal/dxmt9_direct_draw_variant.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -3241,6 +3242,61 @@ int main(int argc, char** argv) {
       check(direct_wire::directWireVerifyDirectPsoKeyParityForTest(),
             "direct ShaderVariantKey builder matches canonical makeShaderVariantKey");
       std::printf("PASS: wave-i-direct-pso-key-parity\n");
+      {
+        direct_wire::DirectEncodeState vState;
+        vState.bindToCurrentThread();
+        vState.vertexShader = {0x111u};
+        vState.pixelShader = {0x222u};
+        vState.vertexDeclaration = {0x333u};
+        vState.nonNullTextureMask = 0x7u;
+        vState.textures[0] = {10u};
+        vState.textures[1] = {11u};
+        vState.textures[2] = {12u};
+        vState.textures[16] = {20u};
+        vState.samplerStates[1][core::SAMP_MIPMAP_LOD_BIAS] = core::kFourCcGet4;
+        vState.samplerStates[1][core::SAMP_MAG_FILTER] = 1u;
+        vState.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0x103u;
+        std::array<std::uint8_t, core::kMaxSamplers> shapes{};
+        shapes[0] = 1u | 0x20u;
+        shapes[1] = 1u | 0x80u;
+        shapes[2] = 1u | 0x40u | 0x10u;
+        std::array<std::uint8_t, core::kMaxSamplers> supSwz{};
+        supSwz[0] = 1u;
+        supSwz[1] = 2u;
+        supSwz[16] = 3u;
+        const auto vsRef = core::ShaderRef::makeBytecode(vState.vertexShader.value, {});
+        const auto psRef = core::ShaderRef::makeBytecode(vState.pixelShader.value, {});
+        std::array<std::uint32_t, 4> fmts{80u, 0u, 0u, 0u};
+        pipeline::DirectShaderVariantKeyInput ki{};
+        ki.renderStates = vState.renderStates;
+        ki.samplerStates = &vState.samplerStates;
+        ki.boundTexShapes = &shapes;
+        ki.nonNullTextureMask = vState.nonNullTextureMask;
+        ki.vertexShader = vsRef;
+        ki.pixelShader = psRef;
+        ki.declLayoutHash = 0x444u;
+        ki.colorFormats = fmts;
+        ki.psUsedSamplerMask = 0x7u;
+        const auto base = pipeline::makeDirectShaderVariantKey(ki);
+        direct_wire::DirectDrawVariantFacts vf{.state = &vState,
+                                               .vertexShader = &vsRef,
+                                               .pixelShader = &psRef,
+                                               .boundTexShapes = &shapes,
+                                               .boundTexSuppressedSwizzle = &supSwz,
+                                               .colorFormats = fmts,
+                                               .hasDepthOrStencil = true,
+                                               .hasProgrammableVertexShader = true,
+                                               .hasProgrammablePixelShader = true,
+                                               .psUsedSamplerMask = 0x7u};
+        const auto rv = direct_wire::resolveDirectDrawVariant(base, vf);
+        check((rv.key.fetch4SamplerMask & 0x2u) != 0u &&
+                  (rv.key.x8AlphaOneTextureMask & 0x1u) != 0u &&
+                  ((rv.key.floatRtOneFillPacked >> 2u) & 0x3ull) == 1ull &&
+                  ((rv.key.floatRtOneFillPacked >> 32u) & 0x3ull) == 2ull &&
+                  (rv.key.ps1ProjectedDivisorPacked & 0x3u) == 3u,
+              "wave3 resolveDirectDrawVariant fetch4/x8/floatRtOneFill/ps1Proj");
+        std::printf("PASS: wave3-draw-variant-parity\n");
+      }
       {
         // Wave 1 GPU oracle: dynamic texture (UsageDynamic) Draw(RED) -> Lock/Unlock(GREEN)
         // -> Draw(GREEN) without queue drain or waitForTextureGpuIdle must inline-stage

@@ -970,6 +970,26 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           pendingColors := #[]
           pendingDs := none
           pendingLp := []
+      | ["MC", tid, la, sa, co, ct, ml, sm, rtid, pfmt, srgb] =>
+        if !pendingOpen then throw "MC without preceding MO"
+        pendingColors := pendingColors.push {
+          texId := ← parseNatE tid "MC.tid"
+          loadAct := ← parseNatE la "MC.la"
+          storeAct := ← parseNatE sa "MC.sa"
+          clearOpId := ← parseNatE co "MC.co"
+          clearTag := ← parseNatE ct "MC.ct"
+          isMemoryless := ← parseBoolE ml "MC.ml"
+          subMask := ← parseNatE sm "MC.sm"
+          resolveTexId := ← parseNatE rtid "MC.rtid"
+          pixelFormat := ← parseNatE pfmt "MC.pfmt"
+          isSrgb := ← parseBoolE srgb "MC.srgb" }
+        if pendingColors.size == pendingNeedColors then
+          m4 := m4.push (.openPass pendingColors.toList pendingDs pendingLp)
+          pendingOpen := false
+          pendingNeedColors := 0
+          pendingColors := #[]
+          pendingDs := none
+          pendingLp := []
       | "MS" :: nLpS :: restToks =>
         let nLp ← parseNatE nLpS "MS.nLp"
         if restToks.length < nLp + 1 then throw "MS truncated"

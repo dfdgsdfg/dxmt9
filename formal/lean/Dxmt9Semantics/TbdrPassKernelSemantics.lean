@@ -965,4 +965,161 @@ theorem buggy_defer_writable_alias_slot_refuted :
     tbdrDeferredTexBindMask eff 0 0 writable 1 = 0 := by
   decide
 
+-- ============================================================================
+-- Wave 3 (W3.2): Unified Regular/Fused Pass Engine & State-Transition Kernels
+-- ============================================================================
+
+def tbdrPassColorStripMask
+    (tbdr hintsValid : Bool)
+    (presentColorMask writtenColorMask clearedColorMask : Nat)
+    (hasDepthOrStencil : Bool) : Nat :=
+  if !tbdr || !hintsValid then 0
+  else
+    let present := presentColorMask &&& 0xf
+    let active := present &&& (writtenColorMask ||| clearedColorMask) &&& 0xf
+    let strip := present &&& (0xf ^^^ active)
+    if !hasDepthOrStencil && active == 0 && strip != 0 then
+      let keepBit :=
+        if (strip &&& 1) != 0 then 1
+        else if (strip &&& 2) != 0 then 2
+        else if (strip &&& 4) != 0 then 4
+        else 8
+      strip &&& (0xf ^^^ keepBit)
+    else
+      strip
+
+def tbdrCanElideUnwrittenStencil
+    (tbdr stencilUndefinedBefore clearsStencil hintsValid
+     passWritesStencil openAtChunkEnd : Bool) : Bool :=
+  tbdr && stencilUndefinedBefore && !clearsStencil && hintsValid &&
+  !passWritesStencil && !openAtChunkEnd
+
+def tbdrCanElideDeferredUnwrittenStencil
+    (tbdr stencilUndefinedAtOpen passEverWroteStencil : Bool) : Bool :=
+  tbdr && stencilUndefinedAtOpen && !passEverWroteStencil
+
+/-- Load action ordinals: `0=DontCare`, `1=Load`, `2=Clear`. -/
+def tbdrResolveColorLoadActionOrd
+    (clearing tbdr undefinedBefore fullscreenOverwrite undefinedLegacy : Bool) : Nat :=
+  if clearing then 2
+  else if tbdr then
+    if undefinedBefore || fullscreenOverwrite then 0 else 1
+  else
+    if undefinedLegacy then 0 else 1
+
+/-- Store action ordinals: `0=DontCare`, `1=Store`, `2=Unknown`, `3=MsaaResolve`, `4=StoreAndResolve`. -/
+def tbdrResolveColorStoreActionOrd (deferColor hasResolve discardColor : Bool) : Nat :=
+  if deferColor then 2
+  else if hasResolve then (if discardColor then 3 else 4)
+  else if discardColor then 0 else 1
+
+def tbdrResolveDsLoadActionOrd (clearing tbdr allowDontCare : Bool) : Nat :=
+  if clearing then 2
+  else if tbdr && allowDontCare then 0 else 1
+
+def tbdrResolveDsStoreActionOrd (deferStore eagerDiscard : Bool) : Nat :=
+  if deferStore then 2
+  else if eagerDiscard then 0 else 1
+
+/-- Color MSAA resolve-only (`storeActOrd = 3`) and `DontCare` (`0`) may remain memoryless
+    when load is not `Load` (`1`) and no sRGB private view is required. -/
+def tbdrAttachmentNeedsPrivateBacking
+    (loadActOrd storeActOrd : Nat) (needPrivateForSrgb : Bool) : Bool :=
+  loadActOrd == 1 || (storeActOrd != 0 && storeActOrd != 3) || needPrivateForSrgb
+
+def tbdrDsWrittenInPass
+    (hasDs hasDepth hasStencil tbdr clearDepth clearStencil hintsValid
+     passWritesDepth passWritesStencil : Bool)
+    (depthStoreOrd stencilStoreOrd : Nat) : Bool :=
+  hasDs && (hasDepth || hasStencil) &&
+    (!tbdr || clearDepth || clearStencil || !hintsValid ||
+     passWritesDepth || passWritesStencil ||
+     (hasDepth && depthStoreOrd != 0) ||
+     (hasStencil && stencilStoreOrd != 0))
+
+/-- State-transition dirty bits: bit0=`Streams` (1), bit1=`FfpVs` (2), bit2=`FfpPs` (4). -/
+def tbdrStateChangeDirtyBits
+    (declOrFvfChanged vsChanged hasVs psChanged hasPs fogTableActive : Bool) : Nat :=
+  (if declOrFvfChanged then 1 else 0) |||
+  (if vsChanged && !hasVs then 2 else 0) |||
+  (if (vsChanged && !hasPs) ||
+      ((declOrFvfChanged || vsChanged) && fogTableActive) ||
+      (psChanged && !hasPs) then 4 else 0)
+
+theorem tbdr_color_strip_keeps_attachment_when_no_ds
+    (tbdr hintsValid : Bool) (present written cleared : Nat)
+    (hPresent : (present &&& 0xf) ≠ 0) :
+    tbdrPassColorStripMask tbdr hintsValid present written cleared false ≠ (present &&& 0xf) := by
+  unfold tbdrPassColorStripMask
+  cases tbdr <;> cases hintsValid
+  · simp [hPresent.symm]
+  · simp [hPresent.symm]
+  · simp [hPresent.symm]
+  · simp only [Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    have hp : ∀ p w c : Fin 16,
+        (p.val ≠ 0) →
+        (let active := p.val &&& (w.val ||| c.val) &&& 0xf
+         let strip := p.val &&& (0xf ^^^ active)
+         (if active == 0 && strip != 0 then
+            let keepBit :=
+              if (strip &&& 1) != 0 then 1
+              else if (strip &&& 2) != 0 then 2
+              else if (strip &&& 4) != 0 then 4
+              else 8
+            strip &&& (0xf ^^^ keepBit)
+          else strip) ≠ p.val) := by
+      decide
+    have hmodP : present &&& 0xf < 16 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+    have hmodW : written &&& 0xf < 16 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+    have hmodC : cleared &&& 0xf < 16 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+    have hActEq : (present &&& 0xf) &&& (written ||| cleared) &&& 0xf =
+        (present &&& 0xf) &&& ((written &&& 0xf) ||| (cleared &&& 0xf)) &&& 0xf := by
+      apply Nat.eq_of_testBit_eq
+      intro i
+      simp only [Nat.testBit_and, Nat.testBit_or]
+      cases (0xf : Nat).testBit i <;> cases present.testBit i <;>
+        cases written.testBit i <;> cases cleared.testBit i <;> rfl
+    rw [hActEq]
+    exact hp ⟨present &&& 0xf, hmodP⟩ ⟨written &&& 0xf, hmodW⟩ ⟨cleared &&& 0xf, hmodC⟩ hPresent
+
+theorem tbdr_clear_forces_clear_load_action
+    (tbdr undefBefore fullscreenOverwrite undefLegacy allowDontCare : Bool) :
+    tbdrResolveColorLoadActionOrd true tbdr undefBefore fullscreenOverwrite undefLegacy = 2 ∧
+    tbdrResolveDsLoadActionOrd true tbdr allowDontCare = 2 := by
+  simp [tbdrResolveColorLoadActionOrd, tbdrResolveDsLoadActionOrd]
+
+theorem tbdr_store_or_load_requires_private_backing
+    (loadActOrd storeActOrd : Nat) (needSrgb : Bool)
+    (h : loadActOrd = 1 ∨ storeActOrd = 1 ∨ storeActOrd = 2 ∨ storeActOrd = 4) :
+    tbdrAttachmentNeedsPrivateBacking loadActOrd storeActOrd needSrgb = true := by
+  unfold tbdrAttachmentNeedsPrivateBacking
+  rcases h with rfl | rfl | rfl | rfl <;> simp
+
+theorem tbdr_ds_written_when_stored_or_cleared
+    (hasDepth hasStencil tbdr clearDepth clearStencil hintsValid
+     passWritesDepth passWritesStencil : Bool)
+    (dStore sStore : Nat)
+    (hHas : hasDepth = true ∨ hasStencil = true)
+    (hWrite : clearDepth = true ∨ clearStencil = true ∨
+              (hasDepth = true ∧ dStore ≠ 0) ∨ (hasStencil = true ∧ sStore ≠ 0)) :
+    tbdrDsWrittenInPass true hasDepth hasStencil tbdr clearDepth clearStencil
+      hintsValid passWritesDepth passWritesStencil dStore sStore = true := by
+  unfold tbdrDsWrittenInPass
+  have hAny : (hasDepth || hasStencil) = true := by rcases hHas with h | h <;> simp [h]
+  simp only [hAny, Bool.true_and]
+  rcases hWrite with h | h | ⟨hd, hds⟩ | ⟨hs, hss⟩
+  · simp [h]
+  · simp [h]
+  · have hne : (dStore != 0) = true := bne_iff_ne.mpr hds
+    simp [hd, hne]
+  · have hne : (sStore != 0) = true := bne_iff_ne.mpr hss
+    simp [hs, hne]
+
+theorem tbdr_vs_change_marks_ffp_ps_dirty
+    (declOrFvf hasVs psChanged fogTable : Bool) :
+    (tbdrStateChangeDirtyBits declOrFvf true hasVs psChanged false fogTable &&& 4) ≠ 0 := by
+  unfold tbdrStateChangeDirtyBits
+  simp only [Bool.not_false, Bool.and_true, Bool.true_or, ↓reduceIte]
+  cases declOrFvf <;> cases hasVs <;> decide
+
 end Dxmt9Semantics.TbdrPassKernel

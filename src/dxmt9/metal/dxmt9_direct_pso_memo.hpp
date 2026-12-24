@@ -17,6 +17,8 @@
 
 namespace dxmt9::direct_wire {
 
+inline constexpr std::uint32_t kDirectPsoMemoCoveredEmitterVersion = 25u;
+
 // Programmable shader usage, bytecode versions and declaration elements are
 // immutable within an adapter metadata epoch. The backend discards all ways
 // on metadata invalidation. FFP, diagnostic projections and fused subpasses
@@ -36,10 +38,9 @@ struct DirectPsoDrawContext {
   bool operator==(const DirectPsoDrawContext&) const = default;
 };
 
-[[nodiscard]] inline std::uint16_t computePs1ProjectedDivisorPacked(
-    const DirectEncodeState& s, std::uint32_t textureMask,
+[[nodiscard]] inline std::uint16_t computePs1ProjectedDivisorPackedForVs(
+    const DirectEncodeState& s, bool programmableVs, std::uint32_t textureMask,
     const std::array<std::uint8_t, core::kMaxTextures>& boundShapes) noexcept {
-  const bool programmableVs = static_cast<bool>(s.vertexShader);
   std::uint16_t projPacked = 0u;
   for (std::uint32_t st = 0u; st < 8u; ++st) {
     if ((textureMask & (1u << st)) == 0u) continue;
@@ -53,6 +54,13 @@ struct DirectPsoDrawContext {
     projPacked |= static_cast<std::uint16_t>((lane & 0x3u) << (st * 2u));
   }
   return projPacked;
+}
+
+[[nodiscard]] inline std::uint16_t computePs1ProjectedDivisorPacked(
+    const DirectEncodeState& s, std::uint32_t textureMask,
+    const std::array<std::uint8_t, core::kMaxTextures>& boundShapes) noexcept {
+  return computePs1ProjectedDivisorPackedForVs(s, static_cast<bool>(s.vertexShader), textureMask,
+                                               boundShapes);
 }
 
 struct DirectPsoInputs {

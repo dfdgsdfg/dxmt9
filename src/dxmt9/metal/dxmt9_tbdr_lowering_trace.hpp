@@ -162,6 +162,8 @@ struct TbdrM4ColorAttach {
   bool isMemoryless = false;
   std::uint64_t subMask = 0u;  // 0 = all subresources
   std::uint64_t resolveTexId = 0u;
+  std::uint32_t pixelFormat = 0u;
+  bool isSrgb = false;
 };
 
 struct TbdrM4DsAttach {

@@ -301,6 +301,7 @@ struct MultiSubpassStageInput {
   std::uint8_t clearAspects = 0u;
   bool readsOnlyPixelAligned1To1 = false;
   bool usesVertexSampleOnFused = false;
+  bool hasSrgbWrite = false;
 };
 
 struct MultiSubpassFusionRequest {
@@ -416,7 +417,8 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
     const auto& st = req.stages[sp];
     const auto& ev = st.pass;
     if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.readsAllTextures ||
-        ev.isLookahead || ev.splitByPerN || (sp + 1u < req.stageCount && ev.openAtChunkEnd)) {
+        ev.isLookahead || ev.splitByPerN || st.hasSrgbWrite ||
+        (sp + 1u < req.stageCount && ev.openAtChunkEnd)) {
       return MultiSubpassFusionPlan{};
     }
     if (ev.dsHandle != 0u) {
@@ -588,6 +590,7 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
   }
   std::uint64_t sharedDsOwningId = 0u;
   for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
+    if (req.stages[sp].hasSrgbWrite) return false;
     const auto& ev = req.stages[sp].pass;
     if (ev.dsHandle != 0u) {
       const std::uint64_t dsOwn = (ev.dsOwningTex != 0u) ? ev.dsOwningTex : ev.dsHandle;

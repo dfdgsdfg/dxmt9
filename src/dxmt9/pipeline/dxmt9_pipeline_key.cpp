@@ -142,6 +142,7 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
 ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
   key.vertexSourceHash = 0;
   key.fragmentSourceHash = 0;
+  finalizeShaderVariantKeyHash(key);
   return key;
 }
 
@@ -323,13 +324,12 @@ BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(BlendAttachmentKey key
 
 ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat, u32 sampleCount) noexcept {
   ShaderVariantKey key{};
-  key.hash = kFnvOffset;
-  key.hash = mix(key.hash, kFillPipelineKeyTag);
-  key.hash = mix(key.hash, pixelFormat);
-  key.hash = mix(key.hash, std::max(1u, sampleCount));
+  key.vsIdentityHash = kFillPipelineKeyTag;
+  key.psIdentityHash = kFillPipelineKeyTag;
   key.colorFormats[0] = pixelFormat;
   key.blend[0].pixelFormat = pixelFormat;
   key.sampleCount = std::max(1u, sampleCount);
+  finalizeShaderVariantKeyHash(key);
   return key;
 }
 
@@ -338,16 +338,13 @@ ShaderVariantKey detail::makeDepthStencilClearPipelineKey(u32 depthFormat, u32 s
                                                           bool writeStencil) noexcept {
   constexpr u64 kDepthStencilClearPipelineKeyTag = 0x6473636c725f7073ull;
   ShaderVariantKey key{};
-  key.hash = kFnvOffset;
-  key.hash = mix(key.hash, kDepthStencilClearPipelineKeyTag);
-  key.hash = mix(key.hash, depthFormat);
-  key.hash = mix(key.hash, stencilFormat);
-  key.hash = mix(key.hash, std::max(1u, sampleCount));
-  key.hash = mix(key.hash, static_cast<u64>(writeDepth));
-  key.hash = mix(key.hash, static_cast<u64>(writeStencil));
+  key.vsIdentityHash = kDepthStencilClearPipelineKeyTag;
+  key.psIdentityHash = kDepthStencilClearPipelineKeyTag ^
+                       ((static_cast<u64>(writeDepth) << 1u) | static_cast<u64>(writeStencil));
   key.sampleCount = std::max(1u, sampleCount);
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
+  finalizeShaderVariantKeyHash(key);
   // Like the color-fill key, the write mask and attachment formats already
   // identify the generated source. Keep this noexcept value transform
   // allocation-free; materialize MSL only on the cache-miss path.
@@ -356,6 +353,7 @@ ShaderVariantKey detail::makeDepthStencilClearPipelineKey(u32 depthFormat, u32 s
 
 ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& stretch,
                                                 u32 pixelFormat) noexcept {
+  constexpr u64 kStretchPipelineKeyTag = 0x737472657463685full;
   ShaderVariantKey key{};
   u64 h = stretch.linear ? 1u : 0u;
   if (core::isYuvFormat(stretch.sourceFormat)) {
@@ -368,12 +366,14 @@ ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& str
                        ((static_cast<u64>(static_cast<std::uint8_t>(swz->a)) & 0x7ull) << 9u);
     h |= (1ull << 24u) | (packed << 8u);
   }
-  key.hash = h;
+  key.vsIdentityHash = kStretchPipelineKeyTag;
+  key.psIdentityHash = h;
   key.textured = true;
   key.linear = stretch.linear;
   key.sampleCount = std::max(1u, stretch.destinationSampleCount);
   key.colorFormats[0] = pixelFormat;
   key.blend[0].pixelFormat = pixelFormat;
+  finalizeShaderVariantKeyHash(key);
   return key;
 }
 
@@ -403,11 +403,8 @@ std::size_t StencilFaceKeyHash::operator()(const StencilFaceKey& key) const noex
   return static_cast<std::size_t>(hash);
 }
 
-std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const noexcept {
-  const bool measure = perf::enabled() && perf::psoCacheDiagnosticsEnabled();
-  const auto started =
-      measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-  u64 hash = key.hash;
+u64 computeCanonicalShaderVariantKeyHash(const ShaderVariantKey& key) noexcept {
+  u64 hash = kFnvOffset;
   hash = mix(hash, key.vsIdentityHash);
   hash = mix(hash, key.psIdentityHash);
   hash = mix(hash, key.declLayoutHash);
@@ -486,6 +483,18 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   }
   hash = mix(hash, key.depthFormat);
   hash = mix(hash, key.stencilFormat);
+  return hash;
+}
+
+void finalizeShaderVariantKeyHash(ShaderVariantKey& key) noexcept {
+  key.hash = computeCanonicalShaderVariantKeyHash(key);
+}
+
+std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const noexcept {
+  const bool measure = perf::enabled() && perf::psoCacheDiagnosticsEnabled();
+  const auto started =
+      measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  const u64 hash = computeCanonicalShaderVariantKeyHash(key);
   if (measure) {
     perf::countShaderVariantKeyHashCpuTime(
         static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -668,6 +677,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
   key.airBackend = airBackendOverride ? *airBackendOverride : shaders::useAirShaderBackend();
+  finalizeShaderVariantKeyHash(key);
   return key;
 }
 
@@ -788,6 +798,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   }
   key.depthFormat = input.depthFormat;
   key.stencilFormat = input.stencilFormat;
+  finalizeShaderVariantKeyHash(key);
   return key;
 }
 

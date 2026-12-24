@@ -443,6 +443,27 @@ private def isTileReadableTex (cols : List M4ColorAttach) (tp : List Nat) (texId
     | some c => c.texId == texId
     | none => false)
 
+private def isSrgbTileReadPhys (cols : List M4ColorAttach) (tp : List Nat) : Bool :=
+  tp.any (fun p =>
+    match getColorAttachAt cols p with
+    | some c => c.isSrgb
+    | none => false)
+
+private def isSrgbTileReadInDraw (cols : List M4ColorAttach) (lp tp : List Nat)
+    (tileReads : List Nat) (shaderTileInputs : Option (List (Nat × Nat))) : Bool :=
+  tileReads.any (fun tid =>
+    tp.any (fun p =>
+      match getColorAttachAt cols p with
+      | some c => c.texId == tid && c.isSrgb
+      | none => false)) ||
+  match shaderTileInputs with
+  | none => false
+  | some sti =>
+    sti.any (fun (_samp, logSlot) =>
+      match getColorAttachAt cols (getNatAt lp logSlot 255) with
+      | some c => c.isSrgb
+      | none => false)
+
 private def isBoundDsSub (dsOpt : Option M4DsAttach) (texId asp sub : Nat) : Bool :=
   match dsOpt with
   | none => false
@@ -692,6 +713,8 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
       m4Fail st "setSubpassMap invalid logToPhys"
     else if !tileReadPhysValid st.physColors.length tp then
       m4Fail st "setSubpassMap invalid tileReadPhys"
+    else if isSrgbTileReadPhys st.physColors tp then
+      m4Fail st "setSubpassMap tile-read from sRGB color attachment"
     else
       { st with logToPhys := lp, tileReadPhys := tp }
   | .draw opId colorWriteMask writesDepth writesStencil
@@ -709,6 +732,8 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
       let missingStencil := (writesStencil || readsStencil) &&
         !(st.physDs.map (·.hasStencil)).getD false
       let badTile := tileReads.any (fun tid => !isTileReadableTex st.physColors st.tileReadPhys tid)
+      let badTileSrgb := isSrgbTileReadInDraw st.physColors st.logToPhys st.tileReadPhys
+        tileReads shaderTileInputs
       let badShaderTile :=
         match shaderTileInputs with
         | none => false
@@ -729,6 +754,7 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
       else if missingDepth then m4Fail st "draw accesses omitted depth attachment"
       else if missingStencil then m4Fail st "draw accesses omitted stencil attachment"
       else if badTile then m4Fail st "draw tileRead not in active tileReadPhys"
+      else if badTileSrgb then m4Fail st "draw tile-read from sRGB color attachment"
       else if badShaderTile then
         m4Fail st "draw shader [[color(k)]] binding mismatch with active colorAttachmentMap"
       else if badExt then m4Fail st "draw external sample alias, memoryless, or unsynced RAW"
@@ -2136,6 +2162,8 @@ def stepMetal4Dag (initUndef : List (Nat × Nat)) (subs : List Nat)
       (dagM4Fail st "setSubpassMap invalid logToPhys", ds)
     else if !tileReadPhysValid st.physColors.length tp then
       (dagM4Fail st "setSubpassMap invalid tileReadPhys", ds)
+    else if isSrgbTileReadPhys st.physColors tp then
+      (dagM4Fail st "setSubpassMap tile-read from sRGB color attachment", ds)
     else ({ st with logToPhys := lp, tileReadPhys := tp }, ds)
   | .draw opId colorWriteMask writesDepth writesStencil
           fullOverColorMask fullOverDepth fullOverStencil readsDepth readsStencil
@@ -2150,6 +2178,8 @@ def stepMetal4Dag (initUndef : List (Nat × Nat)) (subs : List Nat)
       let missingDepth := (writesDepth || readsDepth) && !(st.physDs.map (·.hasDepth)).getD false
       let missingStencil := (writesStencil || readsStencil) && !(st.physDs.map (·.hasStencil)).getD false
       let badTile := tileReads.any (fun tid => !isTileReadableTex st.physColors st.tileReadPhys tid)
+      let badTileSrgb := isSrgbTileReadInDraw st.physColors st.logToPhys st.tileReadPhys
+        tileReads shaderTileInputs
       let badShaderTile :=
         match shaderTileInputs with
         | none => false
@@ -2169,6 +2199,7 @@ def stepMetal4Dag (initUndef : List (Nat × Nat)) (subs : List Nat)
       else if missingDepth then (dagM4Fail st "draw accesses omitted depth attachment", ds)
       else if missingStencil then (dagM4Fail st "draw accesses omitted stencil attachment", ds)
       else if badTile then (dagM4Fail st "draw tileRead not in active tileReadPhys", ds)
+      else if badTileSrgb then (dagM4Fail st "draw tile-read from sRGB color attachment", ds)
       else if badShaderTile then
         (dagM4Fail st "draw shader [[color(k)]] binding mismatch with active colorAttachmentMap", ds)
       else if badExt then (dagM4Fail st "draw external sample alias, memoryless, or unsynced RAW", ds)

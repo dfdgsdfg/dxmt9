@@ -230,7 +230,7 @@ check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
-min_theorems = 571
+min_theorems = 580
 required_theorems = [
   "Dxmt9Semantics.Coord.half_pixel_fixup_clip_div_equiv",
   "Dxmt9Semantics.Shader.dual_backend_const_load_equiv",
@@ -771,7 +771,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
-min_theorems = 90
+min_theorems = 92
 required_theorems = [
   "Dxmt9TbdrValidator.validateDagHints_conforms_to_ref",
   "Dxmt9TbdrValidator.validateTbdrLowering_obs_equiv",
@@ -968,6 +968,7 @@ generated_headers = ["src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.
 bound_sources = [
   "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
+  "src/dxmt9/metal/dxmt9_direct_draw_variant.hpp",
   "src/dxmt9/pipeline/dxmt9_archive_coordinator.hpp",
   "src/dxmt9/pipeline/dxmt9_archive_prewarm.mm",
   "src/dxmt9/pipeline/dxmt9_shader_archive.mm",

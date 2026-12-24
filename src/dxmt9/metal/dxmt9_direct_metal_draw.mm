@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #include "config/generated/dxmt9_config_policy_tables.generated.hpp"
+#include "dxmt9_direct_draw_variant.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_metal_draw_internal.hpp"
 #include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
@@ -30,6 +31,8 @@
 #include <limits>
 
 namespace dxmt9::direct_wire {
+static_assert(kDirectPsoMemoCoveredEmitterVersion == pipeline::kShaderEmitterVersion,
+              "DirectPsoInputs/DirectPsoMemo must be audited when kShaderEmitterVersion changes");
 // Native oracle seam: keep the production diagnostics interfaces unchanged.
 __attribute__((visibility("default"))) std::array<std::uint64_t, 2>
 directWireUniformUploadBytesForTest() noexcept {
@@ -63,14 +66,7 @@ __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityFo
       layout.vertexDecl.streams[i].stride = s.streams[i].stride;
     }
     FlatDrawStateRecord hot{};
-    constexpr u32 renderKeys[]{
-        7,   8,   9,   14,  15,  16,  19,  20,  22,  23,  24,  25,  26,  27,  28,  29,  34,
-        35,  36,  37,  38,  48,  52,  53,  54,  55,  56,  57,  58,  59,  60,  128, 129, 130,
-        131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151,
-        152, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 166, 167, 168, 170, 171, 172,
-        173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
-        191, 192, 193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
-    for (auto i : renderKeys) {
+    for (auto i : kDirectDrawHotRenderStateKeys) {
       hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
     }
     for (unsigned i = 0; i < kMaxTextureStages; ++i) {
@@ -3023,14 +3019,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       layout.vertexDecl.streams[i].stride = up && i == 0 ? draw.stride : s.streams[i].stride;
     }
     auto& hot = hotStorage.emplace();
-    constexpr u32 renderKeys[]{
-        7,   8,   9,   14,  15,  16,  19,  20,  22,  23,  24,  25,  26,  27,  28,  29,  34,
-        35,  36,  37,  38,  48,  52,  53,  54,  55,  56,  57,  58,  59,  60,  128, 129, 130,
-        131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142, 143, 145, 146, 147, 148, 151,
-        152, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 166, 167, 168, 170, 171, 172,
-        173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190,
-        191, 192, 193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
-    for (auto i : renderKeys)
+    for (auto i : kDirectDrawHotRenderStateKeys)
       hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
     for (unsigned i = 0; i < kMaxTextureStages; ++i) {
       auto& target = hot.textureStageStates[i];
@@ -3179,176 +3168,51 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     keyInput.airBackendOverride = airBackendEnabled_;
     return pipeline::makeDirectShaderVariantKey(keyInput);
   };
-  pipeline::ShaderVariantKey key = makeKey();
-
-  shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
-  if (shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash)) {
-    if (s.pixelShader && cachedPsUsage_->hasPsLiveness) {
-      resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
-                          ? cachedPsUsage_->psLivenessWithFog
-                          : cachedPsUsage_->psLivenessNoFog;
-      resolvedVsOut.pointSize = isPointPrim;
-    } else if (!s.pixelShader && psRefPtr->pixelKey() != nullptr) {
-      resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
-          *psRefPtr->pixelKey(), s.nonNullTextureMask, key.fogActive, debug::disableFog());
-      resolvedVsOut.pointSize = isPointPrim;
-    }
-  } else if (s.pixelShader && cachedPsUsage_->hasPsLiveness) {
-    resolvedVsOut = shaders::mergeUntrimmedVsOutLayout(cachedPsUsage_->psLivenessNoFog);
-  }
-  key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-  key.pointSpriteActive = shaders::generated::pointSpriteActive(
-      isPointPrim, s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
-  if (key.pointSpriteActive) {
-    key.hash = mix(key.hash, 0x70737072697465ull);
-  }
-  u32 fetch4Mask = 0u;
-  u32 depthMask = 0u;
-  u16 shadowMask = 0u;
-  u32 x8AlphaMask = 0u;
-  u64 floatOneFillPacked = 0ull;
-  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-    const u32 bit = 1u << stage;
-    if ((key.textureMask & bit) == 0u) continue;
-    const std::uint8_t supSwz = boundTexSuppressedSwizzle_[stage];
-    if (supSwz == 1u) {
-      x8AlphaMask |= bit;
-    } else if (supSwz == 2u) {
-      floatOneFillPacked |= (1ull << (stage * 2u));
-    } else if (supSwz == 3u) {
-      floatOneFillPacked |= (2ull << (stage * 2u));
-    }
-    const std::uint8_t shape = boundTexShapes_[stage];
-    if ((shape & 1u) == 0u) continue;
-    const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
-    const bool isFetch4 = (shape & 0x80u) != 0u &&
-                          (type == TextureType::TwoD || type == TextureType::Array2D) &&
-                          s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
-                          s.samplerStates[stage][SAMP_MAG_FILTER] == 1u;
-    if (isFetch4) {
-      fetch4Mask |= bit;
-    }
-    if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
-      depthMask |= bit;
-      if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
-    }
-  }
-  // R37: include vertex texture slots 16..19 for float-RT / X8 suppressed swizzles.
-  for (u32 stage = core::kMaxFragmentSamplers; stage < core::kMaxSamplers; ++stage) {
-    if (!s.textures[stage]) continue;
-    const std::uint8_t supSwz = boundTexSuppressedSwizzle_[stage];
-    if (supSwz == 1u) {
-      x8AlphaMask |= (1u << stage);
-    } else if (supSwz == 2u) {
-      floatOneFillPacked |= (1ull << (stage * 2u));
-    } else if (supSwz == 3u) {
-      floatOneFillPacked |= (2ull << (stage * 2u));
-    }
-  }
-  key.fetch4SamplerMask = fetch4Mask;
-  if (key.fetch4SamplerMask)
-    key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
-  key.x8AlphaOneTextureMask = x8AlphaMask;
-  key.floatRtOneFillPacked = floatOneFillPacked;
-  if (x8AlphaMask) key.hash = mix(mix(key.hash, 0x7838616c70686131ull), x8AlphaMask);
-  if (floatOneFillPacked)
-    key.hash = mix(mix(key.hash, 0x666c743166696c6cull), floatOneFillPacked);
-  key.sampledDepthTextureMask = depthMask;
-  if (key.sampledDepthTextureMask)
-    key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-  key.shadowCompareMask = shadowMask;
-  if (key.shadowCompareMask) {
-    key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
-    for (u32 tc = 0u; tc < shaders::kMaxVsOutTexcoords; ++tc) {
-      if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u && resolvedVsOut.texcoordWidth[tc] < 3u) {
-        resolvedVsOut.texcoordWidth[tc] = 3u;
-      }
-    }
-    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
-  }
-  key.vsDirectBankedFloat = useDirectVsBanks;
-  key.psDirectBankedFloat = useDirectPsBanks;
-  if (s.pixelShader) {
-    u16 halfMask = 0u;
-    u32 psSamp = cachedPsUsage_->samplerMask & 0xffffu;
-    while (psSamp != 0u) {
-      const u32 st = std::countr_zero(psSamp);
-      psSamp &= psSamp - 1u;
-      const std::uint8_t shape = boundTexShapes_[st];
-      if ((shape & 0x20u) != 0u && (shape & 0x40u) == 0u &&
-          (key.fetch4SamplerMask & (1u << st)) == 0u) {
-        halfMask |= static_cast<u16>(1u << st);
-      }
-    }
-    key.halfSampleSafeMask = halfMask;
-    const u16 projPacked = computePs1ProjectedDivisorPacked(s, key.textureMask, boundTexShapes_);
-    key.ps1ProjectedDivisorPacked = projPacked;
-    if (projPacked != 0u) {
-      key.hash = mix(mix(key.hash, 0x70733170726f6a31ull), projPacked);
-    }
-  }
-  // Enable fragmentless depth-only PSOs when every attached color target has
-  // colorWriteMask == 0 and the fragment stage has no discard / depth-write /
-  // alpha-test / A2C side effects (shadow maps, Z-prepass).
-  bool allColorWritesMasked = true;
-  for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
-    if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
-      allColorWritesMasked = false;
-      break;
-    }
-  }
-  const bool psSideEffectFree =
-      !key.alphaTestActive && !key.alphaToCoverage && !key.multisampleMaskActive &&
-      !debug::forceFragmentShaderColor() &&
-      (!s.pixelShader || (!cachedPsUsage_->psWritesDepth && !cachedPsUsage_->psUsesDiscard));
-  if (allColorWritesMasked && psSideEffectFree &&
-      (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
-       activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
-    key.fragmentlessDepthOnly = true;
-    resolvedVsOut = shaders::positionOnlyVSOutLayout();
-    resolvedVsOut.pointSize = isPointPrim;
-    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+  pipeline::ShaderVariantKey baseKey = makeKey();
+  DirectDrawVariantFacts variantFacts{};
+  variantFacts.state = &s;
+  variantFacts.vertexShader = vsRefPtr;
+  variantFacts.pixelShader = psRefPtr;
+  variantFacts.boundTexShapes = &boundTexShapes_;
+  variantFacts.boundTexSuppressedSwizzle = &boundTexSuppressedSwizzle_;
+  variantFacts.colorFormats = formats;
+  variantFacts.hasDepthOrStencil = (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
+                                    activeStencilFormat() != metal_base::PixelFormat::Invalid);
+  variantFacts.isPointPrimitive = isPointPrim;
+  variantFacts.hasProgrammableVertexShader = static_cast<bool>(s.vertexShader);
+  variantFacts.hasProgrammablePixelShader = static_cast<bool>(s.pixelShader);
+  variantFacts.vsDirectBankedFloat = useDirectVsBanks;
+  variantFacts.psDirectBankedFloat = useDirectPsBanks;
+  variantFacts.trimVsOut = shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash);
+  variantFacts.disableFog = debug::disableFog();
+  variantFacts.forceFragmentShaderColor = debug::forceFragmentShaderColor();
+  if (s.pixelShader && cachedPsUsage_) {
+    variantFacts.psHasLiveness = cachedPsUsage_->hasPsLiveness;
+    variantFacts.psLivenessWithFog = cachedPsUsage_->psLivenessWithFog;
+    variantFacts.psLivenessNoFog = cachedPsUsage_->psLivenessNoFog;
+    variantFacts.psUsedSamplerMask = cachedPsUsage_->samplerMask & 0xffffu;
+    variantFacts.psWritesDepth = cachedPsUsage_->psWritesDepth;
+    variantFacts.psUsesDiscard = cachedPsUsage_->psUsesDiscard;
   }
   if (activeFusedSubpassActive_) {
-    key.usesColorAttachmentMapping = true;
-    key.fusedTileInputSamplers = activeSubpassFusedTileSamplers_;
-    key.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
-    key.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
+    variantFacts.fusedSubpassActive = true;
+    variantFacts.fusedTileInputSamplers = activeSubpassFusedTileSamplers_;
+    variantFacts.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
+    variantFacts.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
   }
-  key.vertexSourceHash = 0u;
-  key.fragmentSourceHash = 0u;
+  const ResolvedDrawVariant resolvedVariant =
+      resolveDirectDrawVariant(std::move(baseKey), variantFacts);
+  const pipeline::ShaderVariantKey& key = resolvedVariant.key;
   const auto& probeKey = key;
   outLodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
   outSamplerLodBias = key.samplerLodBias;
-  outFragmentlessDepthOnly = key.fragmentlessDepthOnly;
+  outFragmentlessDepthOnly = resolvedVariant.fragmentlessDepthOnly;
   lastBoundSamplerLodBias_ = key.samplerLodBias;
   auto buildShaderSourceContext = [&]() -> drawshader::ShaderSourceContext {
     populateHotAndLayout(/*fullTssAndSamplers=*/true);
     auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
-    source.vsOutLayout = resolvedVsOut;
-    source.isPointPrimitive = isPointPrim;
-    source.pointSpriteEnable = key.pointSpriteActive;
-    source.flatShading = key.flatShading;
-    source.useStageInVertexFetch = useStageIn;
-    if (useStageIn) {
-      source.vertexDescriptor = stageInSpec;
-    }
-    source.fetch4SamplerMask = key.fetch4SamplerMask;
-    source.x8AlphaOneTextureMask = key.x8AlphaOneTextureMask;
-    source.floatRtOneFillPacked = key.floatRtOneFillPacked;
-    source.sampledDepthTextureMask = key.sampledDepthTextureMask;
-    source.shadowCompareMask = key.shadowCompareMask;
-    source.samplerLodBias = key.samplerLodBias;
-    source.vsDirectBankedFloat = key.vsDirectBankedFloat;
-    source.psDirectBankedFloat = key.psDirectBankedFloat;
-    source.halfSampleSafeMask = key.halfSampleSafeMask;
-    source.ps1ProjectedDivisorPacked = key.ps1ProjectedDivisorPacked;
-    source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
-    source.multisampleMaskActive = key.multisampleMaskActive;
-    if (activeFusedSubpassActive_) {
-      source.fusedTileInputSamplers = key.fusedTileInputSamplers;
-      source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
-    }
+    applyResolvedVariantToSourceContext(source, resolvedVariant, isPointPrim, useStageIn,
+                                        useStageIn ? &stageInSpec : nullptr);
     return source;
   };
   if (crossCertifyCapture_ != nullptr) {

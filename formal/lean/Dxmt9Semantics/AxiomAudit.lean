@@ -673,3 +673,11 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_bounded_at_two
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.compacted_base_requires_active_and_coverage
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.remediation_never_quarantines_missing_file
+
+-- Wave 3: Float-RT one-fill non-interference & unified regular/fused pass engine kernels
+#print axioms Dxmt9Semantics.AirCacheFp16.float_rt_one_fill_unsampled_non_interference
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_color_strip_keeps_attachment_when_no_ds
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_clear_forces_clear_load_action
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_store_or_load_requires_private_backing
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_ds_written_when_stored_or_cleared
+#print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_vs_change_marks_ffp_ps_dirty

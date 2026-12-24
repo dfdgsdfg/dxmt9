@@ -959,7 +959,8 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
         for (const auto& c : m.colors) {
           os << "MC " << c.texId << ' ' << static_cast<unsigned>(c.loadAct) << ' '
              << static_cast<unsigned>(c.storeAct) << ' ' << c.clearOpId << ' ' << c.clearTag << ' '
-             << (c.isMemoryless ? 1u : 0u) << ' ' << c.subMask << ' ' << c.resolveTexId << '\n';
+             << (c.isMemoryless ? 1u : 0u) << ' ' << c.subMask << ' ' << c.resolveTexId << ' '
+             << c.pixelFormat << ' ' << (c.isSrgb ? 1u : 0u) << '\n';
         }
         break;
       case TbdrMetal4Op::Kind::SetSubpassMap:

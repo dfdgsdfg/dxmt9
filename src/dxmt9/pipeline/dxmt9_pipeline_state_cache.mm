@@ -297,7 +297,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretch
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Stretch);
   const u32 sampleCountVal = key.sampleCount;
-  const u64 stretchHash = shaders::makeHash("stretch") ^ key.hash;
+  const u64 stretchHash = shaders::makeHash("stretch") ^ key.psIdentityHash;
   const auto vsSrc = shaders::makeTexturedVertexSource(stretchHash);
   const auto fsSrc = [&]() {
     if (core::isYuvFormat(stretch.sourceFormat)) {
