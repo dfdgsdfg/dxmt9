@@ -274,14 +274,17 @@ std::vector<ShaderCase> buildCorpus() {
     cases.push_back({"ps20_scalar_fast_and_vec_transcendentals", false, false, std::move(w)});
   }
 
-  // 5. vs_1_1 EXPP + LOG + Address a0 floor rounding + implicit rel-addr c[a0+4]
+  // 5. vs_1_1 EXPP + LOG (scalar) + LOGP (4-component) + Address a0 floor + rel-addr c[a0+4]
   {
     std::vector<u32> w = {verTok(true, 1, 1)};
     w.insert(w.end(), {
         opTok(kD3DSIO_EXPP, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
         opTok(kD3DSIO_LOG, 0), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
+        opTok(kD3DSIO_LOGP, 0), dstTok(kD3DSPR_TEMP, 3), srcTok(kD3DSPR_INPUT, 0, swz(2, 2, 2, 2)),
         opTok(kD3DSIO_MOV, 0), dstTok(kD3DSPR_ADDR, 0, 0x1u), srcTok(kD3DSPR_TEMP, 0),
         opTok(kD3DSIO_MOV, 0), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_CONST, 4, 0xe4u, 0u, true),
+        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 1),
+        srcTok(kD3DSPR_TEMP, 3),
         opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 1),
         srcTok(kD3DSPR_TEMP, 2),
         opTok(kD3DSIO_END, 0),

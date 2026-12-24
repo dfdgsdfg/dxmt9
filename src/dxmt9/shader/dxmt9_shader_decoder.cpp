@@ -852,31 +852,7 @@ ConstantUsage collectConstantUsage(const ShaderIR& module) {
       }
     }
 
-    size_t sourceBegin = 1;
-    switch (instruction.opcode) {
-      case kD3DSIO_IF:
-      case kD3DSIO_IFC:
-      case kD3DSIO_BREAKP:
-      case kD3DSIO_TEXDEPTH:
-        sourceBegin = 0;
-        break;
-      case kD3DSIO_LOOP:
-        sourceBegin = instruction.operands.size() > 1 ? 1u : 0u;
-        break;
-      case kD3DSIO_REP:
-        sourceBegin = 0u;
-        break;
-      case kD3DSIO_DEF:
-      case kD3DSIO_DEFI:
-      case kD3DSIO_DEFB:
-      case kD3DSIO_DCL:
-      case kD3DSIO_LABEL:
-      case kD3DSIO_CALL:
-        sourceBegin = instruction.operands.size();
-        break;
-      default:
-        break;
-    }
+    const size_t sourceBegin = d3dbcSourceOperandBegin(instruction.opcode, instruction.operands.size());
 
     for (size_t i = sourceBegin; i < instruction.operands.size(); ++i) {
       const auto src = decodeRegisterRef(instruction.operands[i], module.stage);

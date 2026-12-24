@@ -64,6 +64,7 @@ struct ShadowLock {
   bool active = false;
   bool readOnly = false;
   bool deferredNativeBacking = false;
+  size_t shadowOffset = 0;
   Low4GBAllocation shadow{};
 };
 

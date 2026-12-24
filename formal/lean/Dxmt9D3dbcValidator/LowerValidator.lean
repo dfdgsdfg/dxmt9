@@ -834,7 +834,7 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
           | 2 => .un .fexp2 s
           | _ => .leaf (.f32 bitsOneF32))
   else if op == opEXP || op == opEXPP then some (.un .fexp2 (src 1 lane))
-  else if op == opLOG && prog.major < 2 then
+  else if op == opLOGP && prog.major < 2 then
     let absS := .un .fabs (src 1 0)
     let isSub := .bin (.fcmp .olt) absS (.leaf (.f32 bitsMinNormalF32))
     let scaledS := .tri .select isSub (.bin (.fbin .mul false) absS (.leaf (.f32 bitsScale24F32))) absS

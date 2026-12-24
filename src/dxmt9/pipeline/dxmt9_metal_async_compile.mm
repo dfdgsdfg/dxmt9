@@ -11,8 +11,10 @@
 #include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
+#include <array>
 #include <atomic>
 #include <cerrno>
+#include <cinttypes>
 #include <condition_variable>
 #include <cstdio>
 #include <fcntl.h>
@@ -36,6 +38,103 @@ bool regularFileExists(const std::string& path) noexcept {
   if (path.empty()) return false;
   struct stat st{};
   return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+std::string archiveMetaPath(const std::string& archiveFilePath) {
+  return archiveFilePath + ".meta";
+}
+
+bool computeFileSizeAndFnv1a64(const std::string& filePath, std::uint64_t& outSize,
+                               std::uint64_t& outHash,
+                               std::array<std::uint8_t, 8>& outHeader) noexcept {
+  outSize = 0u;
+  outHash = 14695981039346656037ull;
+  outHeader.fill(0u);
+  const int fd = ::open(filePath.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  std::array<std::uint8_t, 65536u> buf{};
+  std::size_t headerCaptured = 0u;
+  for (;;) {
+    const ssize_t n = ::read(fd, buf.data(), buf.size());
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      ::close(fd);
+      return false;
+    }
+    if (n == 0) break;
+    const auto count = static_cast<std::size_t>(n);
+    if (headerCaptured < outHeader.size()) {
+      const std::size_t toCopy = std::min(outHeader.size() - headerCaptured, count);
+      std::memcpy(outHeader.data() + headerCaptured, buf.data(), toCopy);
+      headerCaptured += toCopy;
+    }
+    for (std::size_t i = 0u; i < count; ++i) {
+      outHash ^= static_cast<std::uint64_t>(buf[i]);
+      outHash *= 1099511628211ull;
+    }
+    outSize += count;
+  }
+  ::close(fd);
+  return true;
+}
+
+void writeArchiveIntegritySidecar(const std::string& archiveFilePath) noexcept {
+  static std::atomic<std::uint64_t> sMetaTempSeq{0u};
+  std::uint64_t size = 0u;
+  std::uint64_t hash = 0u;
+  std::array<std::uint8_t, 8> header{};
+  if (!computeFileSizeAndFnv1a64(archiveFilePath, size, hash, header) || size < 64u) {
+    return;
+  }
+  const std::string metaPath = archiveMetaPath(archiveFilePath);
+  const std::string tmpPath =
+      metaPath + ".tmp." + std::to_string(::getpid()) + "." +
+      std::to_string(sMetaTempSeq.fetch_add(1u, std::memory_order_relaxed));
+  FILE* fp = std::fopen(tmpPath.c_str(), "w");
+  if (!fp) return;
+  const int wrote =
+      std::fprintf(fp, "v1 %" PRIu64 " %016" PRIx64 "\n", size, hash);
+  const int flushed = std::fflush(fp);
+  std::fclose(fp);
+  if (wrote > 0 && flushed == 0 && ::rename(tmpPath.c_str(), metaPath.c_str()) == 0) {
+    return;
+  }
+  (void)::unlink(tmpPath.c_str());
+}
+
+// C33: validate minimum size, Metal 4 archive magic (0xCBFEBABE), and optional
+// `.meta` size + FNV-1a64 sidecar before handing the file to MTL4Archive so
+// truncated or corrupted files are quarantined instead of crashing inside AGX.
+bool validateArchiveFileIntegrity(const std::string& archiveFilePath) noexcept {
+  constexpr std::uint64_t kMinArchiveBytes = 64u;
+  constexpr std::array<std::uint8_t, 4> kMetalArchiveMagic{0xcbu, 0xfeu, 0xbau, 0xbeu};
+  std::uint64_t size = 0u;
+  std::uint64_t hash = 0u;
+  std::array<std::uint8_t, 8> header{};
+  if (!computeFileSizeAndFnv1a64(archiveFilePath, size, hash, header)) {
+    return false;
+  }
+  if (size < kMinArchiveBytes) {
+    return false;
+  }
+  if (header[0] != kMetalArchiveMagic[0] || header[1] != kMetalArchiveMagic[1] ||
+      header[2] != kMetalArchiveMagic[2] || header[3] != kMetalArchiveMagic[3]) {
+    return false;
+  }
+  const std::string metaPath = archiveMetaPath(archiveFilePath);
+  struct stat st{};
+  if (::stat(metaPath.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+    FILE* fp = std::fopen(metaPath.c_str(), "r");
+    if (!fp) return false;
+    std::uint64_t expectedSize = 0u;
+    std::uint64_t expectedHash = 0u;
+    const int parsed = std::fscanf(fp, "v1 %" PRIu64 " %" PRIx64, &expectedSize, &expectedHash);
+    std::fclose(fp);
+    if (parsed != 2 || expectedSize != size || expectedHash != hash) {
+      return false;
+    }
+  }
+  return true;
 }
 
 MTLPixelFormat toMetalPixelFormat(metal_base::PixelFormat format) noexcept {
@@ -197,6 +296,7 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
 constexpr std::uint32_t kMaxDeltaArchiveSlots = archive_prewarm::kMaxDeltaArchiveSlots;
 
 struct API_AVAILABLE(macos(26.0)) ArchiveDeltaState {
+  std::string basePath;
   std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> deltas;
   bool compactionActive = false;
 };
@@ -495,20 +595,32 @@ id<MTLRenderPipelineState> tryLookupMetal4Archive(metal_base::MtlArchiveRef arch
   if (!base) {
     return nil;
   }
-  NSError* err = nil;
-  id<MTLRenderPipelineState> pso = [base newRenderPipelineStateWithDescriptor:desc error:&err];
-  if (pso) {
-    return pso;
-  }
-  const auto deltas = lookupDeltaArchives(base);
-  for (const auto& deltaRef : deltas) {
-    id<MTL4Archive> delta = deltaRef.get();
-    if (!delta) continue;
-    NSError* deltaErr = nil;
-    pso = [delta newRenderPipelineStateWithDescriptor:desc error:&deltaErr];
+  id<MTLRenderPipelineState> pso = nil;
+  bool caughtException = false;
+  @try {
+    NSError* err = nil;
+    pso = [base newRenderPipelineStateWithDescriptor:desc error:&err];
     if (pso) {
       return pso;
     }
+    const auto deltas = lookupDeltaArchives(base);
+    for (const auto& deltaRef : deltas) {
+      id<MTL4Archive> delta = deltaRef.get();
+      if (!delta) continue;
+      NSError* deltaErr = nil;
+      pso = [delta newRenderPipelineStateWithDescriptor:desc error:&deltaErr];
+      if (pso) {
+        return pso;
+      }
+    }
+  } @catch (NSException* ex) {
+    caughtException = true;
+    util::logf(util::LogLevel::Warn, "dxmt9-metal4-compiler",
+               "archive lookup raised exception (%s); releasing delta archives",
+               ex && ex.reason ? ex.reason.UTF8String : "unknown");
+  }
+  if (caughtException) {
+    releaseMetal4ArchiveDeltas(archive);
   }
   return nil;
 }
@@ -661,6 +773,10 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
       if (!url) {
         return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::Unavailable, 0});
       }
+      if (!validateArchiveFileIntegrity(path)) {
+        return std::unexpected(
+            ArchiveLoadError{ArchiveLoadError::Kind::MetalError, 1 /*InvalidFile*/});
+      }
       NSError* err = nil;
       id<MTL4Archive> base = [mtlDevice newArchiveWithURL:url error:&err];
       if (!base) {
@@ -673,7 +789,7 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
       const std::uint64_t baseBytes = regularFileSize(path);
       auto tryLoadDelta = [&](const std::string& deltaPath) {
         const std::uint64_t deltaSize = regularFileSize(deltaPath);
-        if (deltaSize == 0u) return;
+        if (deltaSize == 0u || !validateArchiveFileIntegrity(deltaPath)) return;
         NSString* nsDelta = [NSString stringWithUTF8String:deltaPath.c_str()];
         NSURL* deltaUrl = nsDelta ? [NSURL fileURLWithPath:nsDelta] : nil;
         if (!deltaUrl) return;
@@ -700,6 +816,7 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
       if (!loadedDeltas.empty() || compactionActive) {
         std::lock_guard lock(deltaArchiveMutex());
         ArchiveDeltaState state{};
+        state.basePath = path;
         state.deltas = std::move(loadedDeltas);
         state.compactionActive = compactionActive;
         deltaArchiveMap()[metal_direct::objcConstRawPtr(base)] = std::move(state);
@@ -811,11 +928,34 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
                               : metal_direct::ScopedObjC<MTL4CompilerTaskOptions*>{};
       NSError* compileError = nil;
       id<MTLRenderPipelineState> compiledPso = nil;
+      bool retryWithoutArchive = false;
       {
         SerializerReadGuard readGuard(bundle->serializerGate);
-        compiledPso = [bundle->compiler.get() newRenderPipelineStateWithDescriptor:desc.get()
-                                                               compilerTaskOptions:taskOpts.get()
-                                                                             error:&compileError];
+        @try {
+          compiledPso = [bundle->compiler.get() newRenderPipelineStateWithDescriptor:desc.get()
+                                                                 compilerTaskOptions:taskOpts.get()
+                                                                               error:&compileError];
+        } @catch (NSException* ex) {
+          util::logf(util::LogLevel::Warn, "dxmt9-metal4-compiler",
+                     "render PSO compile raised exception (%s); retrying without lookup archives",
+                     ex && ex.reason ? ex.reason.UTF8String : "unknown");
+          retryWithoutArchive = (taskOpts.get() != nil);
+          compiledPso = nil;
+        }
+        if (retryWithoutArchive) {
+          releaseMetal4ArchiveDeltas(archive);
+          compileError = nil;
+          @try {
+            compiledPso = [bundle->compiler.get() newRenderPipelineStateWithDescriptor:desc.get()
+                                                                   compilerTaskOptions:nil
+                                                                                 error:&compileError];
+          } @catch (NSException* ex2) {
+            util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler",
+                       "render PSO retry without archives raised exception (%s)",
+                       ex2 && ex2.reason ? ex2.reason.UTF8String : "unknown");
+            compiledPso = nil;
+          }
+        }
       }
       if (compiledPso) {
         bundle->capturedPipelines.fetch_add(1u, std::memory_order_release);
@@ -894,13 +1034,32 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
                                  std::strerror(savedErrno));
         }
         bundle->lastFlushedCaptured.store(capturedNow, std::memory_order_release);
+        writeArchiveIntegritySidecar(targetPath);
         if (writeDelta) {
           markSessionDeltaSlotWritten(path, chosenDeltaSlot);
         } else {
+          // C30: detach in-process delta handles before unlinking superseded
+          // `.delta.N` files so sibling MTL4Archive instances never lazily open
+          // an unlinked file inside AGX convertBinaryArchives.
+          std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> detachedDeltas;
+          {
+            std::lock_guard lock(deltaArchiveMutex());
+            for (auto& [_, entry] : deltaArchiveMap()) {
+              if (entry.basePath == path) {
+                detachedDeltas.insert(detachedDeltas.end(),
+                                      std::make_move_iterator(entry.deltas.begin()),
+                                      std::make_move_iterator(entry.deltas.end()));
+                entry.deltas.clear();
+                entry.compactionActive = false;
+              }
+            }
+          }
+          detachedDeltas.clear();
           // Fresh or compacted base archive supersedes any older delta files.
           for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
             const std::string dp = deltaSlotPath(path, slot);
             (void)::unlink(dp.c_str());
+            (void)::unlink(archiveMetaPath(dp).c_str());
           }
           clearSessionDeltaChoice(path);
         }

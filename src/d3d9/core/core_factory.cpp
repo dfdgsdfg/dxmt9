@@ -219,6 +219,16 @@ HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage
        resolveAdapterIdentity(util::runtimeConfig()).vendorId == 0x10deu)) {
     return D3DERR_NOTAVAILABLE;
   }
+  if ((usage & UsageAutoGenMipmap) != 0u) {
+    if (formatSupportsUsage(format, usage, limits_)) {
+      return D3D_OK;
+    }
+    if (!isYuvFormat(format) && format != Format::NullRt &&
+        formatSupportsUsage(format, usage & ~UsageAutoGenMipmap, limits_)) {
+      return D3DOK_NOAUTOGEN;
+    }
+    return D3DERR_NOTAVAILABLE;
+  }
   return formatSupportsUsage(format, usage, limits_) ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 

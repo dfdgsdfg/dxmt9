@@ -1309,11 +1309,12 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
       return;
     }
 
-    case kD3DSIO_LOG:
-      // D3D9 vs_1_1 LOG produces the 4-component decomposition:
+    case kD3DSIO_LOGP:
+      // D3D9 vs_1_1 LOGP produces the 4-component decomposition (Wine
+      // d3d8/tests/visual.c:2606-2648, R23/A49):
       //   x = floor(log2(|s|)), y = |s| / 2^floor(log2(|s|)), z = log2(|s|), w = 1.0
       // (with x = z = -FLT_MAX, y = w = 1.0 when |s| == 0).
-      // From SM 2.0 onward LOG is scalar log2(|s|), identical to LOGP.
+      // From SM 2.0 onward LOGP is scalar log2(|s|), identical to LOG.
       if (shaders::generated::resolveExppLoweringMode(decoded.major) ==
           shaders::generated::ExppLoweringMode::Sm1FourComponent) {
         ValueId s0 =
@@ -1366,7 +1367,7 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
         return;
       }
       [[fallthrough]];
-    case kD3DSIO_LOGP: {
+    case kD3DSIO_LOG: {
       const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 1u &&

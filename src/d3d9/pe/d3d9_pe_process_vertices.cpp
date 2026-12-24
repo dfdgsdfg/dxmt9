@@ -474,7 +474,7 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
           out[0] = out[1] = out[2] = out[3] = v;
         }
         break;
-      case D3DSIO_LOG:
+      case D3DSIO_LOGP:
         if (io.major < 2u) {
           const float s = std::fabs(a[0]);
           if (s == 0.0f) {
@@ -493,7 +493,7 @@ static SimpleVsExecResult executeSimpleProcessVertexShaderRange(
           break;
         }
         [[fallthrough]];
-      case D3DSIO_LOGP: {
+      case D3DSIO_LOG: {
         const float s = std::fabs(a[0]);
         const float v = s > 0.0f ? std::log2(s) : -std::numeric_limits<float>::max();
         out[0] = out[1] = out[2] = out[3] = v;
@@ -1106,6 +1106,12 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
     dstStaging.resize(dstLockSize, 0u);
   } catch (...) {
     return E_OUTOFMEMORY;
+  }
+  // A46: preserve existing destination bytes (e.g. unused vertex gaps) before
+  // encoding only the elements declared in the output declaration.
+  hr = D3D9PeReadVertexBufferRange(dstBuffer, dstLockOffset, dstLockSize, dstStaging.data());
+  if (FAILED(hr)) {
+    return hr;
   }
   void* dstBytes = dstStaging.data();
   const uint8_t* srcBase[D9C_DRAW_PACKET_MAX_STREAMS]{};

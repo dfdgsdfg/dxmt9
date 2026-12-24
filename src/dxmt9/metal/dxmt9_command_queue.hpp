@@ -212,6 +212,11 @@ public:
   void notePresentDequeued(std::uint64_t seqId);
   void noteOrphanBlitSubmitted() noexcept;
   void completeOrphanBlit(bool succeeded) noexcept;
+  [[nodiscard]] bool hasInFlightOrphanBlits() const noexcept {
+    return orphanCbActive_.load(std::memory_order_acquire) ||
+           orphanBlitCompleted_.load(std::memory_order_acquire) <
+               orphanBlitSubmitted_.load(std::memory_order_acquire);
+  }
   wsi::QuiescenceDisposition beginWsiQuiescence() noexcept;
   wsi::QuiescenceDisposition beginFinalWsiQuiescence() noexcept;
   void endWsiQuiescence() noexcept;

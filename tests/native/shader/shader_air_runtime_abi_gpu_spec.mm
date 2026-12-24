@@ -1413,18 +1413,48 @@ void testUnifiedMslVsDirectAirRuntimeAbiParity(id<MTLDevice> dev, id<MTLCommandQ
     ctx.halfColorOutputMask = 0x1u;
     ctx.sampleCount = 4u;
     ctx.multisampleMaskActive = true;
-    ctx.clipPlaneMask = 0x3u;
+    ctx.clipPlaneMask = 0x1u;
     HostProgVsFixup fixClip = fix;
-    fixClip.clipPlaneMask = 0x3u;
+    fixClip.clipPlaneMask = 0x1u;
     fixClip.clipPlanes[0][0] = 1.0f;
     fixClip.clipPlanes[0][3] = 0.0f;
-    fixClip.clipPlanes[1][1] = 1.0f;
-    fixClip.clipPlanes[1][3] = 0.25f;
     HostFfpPsConsts ffpExp2 = ffp;
     ffpExp2.fogMode = 3u;
     HostFsVolatile fsvMask = fsv;
     fsvMask.sampleMask = 0x3u;
     runAirVsMslCase("air_vs_msl_clip_half4_msaa_exp2", ctx, fixClip, ffpExp2, fsvMask);
+  }
+  {
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = makeShaderRef(0xda000001u, vsWords);
+    ctx.useStageInVertexFetch = true;
+    ctx.fogActive = true;
+    ctx.alphaTestActive = true;
+    ctx.halfColorOutputMask = 0x1u;
+    ctx.sampleCount = 4u;
+    ctx.multisampleMaskActive = true;
+    ctx.clipPlaneMask = 0x3u;
+    ctx.vertexDecl.elements = {
+        {0u, 0u, 3u, 0u, 0u, 0u},
+        {0u, 16u, 3u, 0u, 10u, 0u},
+        {0u, 32u, 3u, 0u, 5u, 0u},
+    };
+    ctx.vertexDescriptor.attributeCount = 3u;
+    for (u8 i = 0u; i < 3u; ++i) {
+      ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+          i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+    }
+    ctx.vertexDescriptor.layoutCount = 1u;
+    ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+        1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+    const auto vsDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
+    IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+    optimizeSsaIr(vsIr);
+    lowerRuntimeAbi(vsIr, &vsDec, ctx);
+    const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+    check(!vsAir.has_value() && vsAir.error().find("multi-clip-plane") != std::string::npos,
+          "multi-clip-plane VS must fall back to MSL emitter");
   }
 
   std::cout << "  Wave 3 Unified MSL vs Direct AIR runtime ABI parity: PASS\n";
@@ -3179,9 +3209,103 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     (void)::unlink(freshPath.c_str());
   }
 
+  // C33: integrity validation rejects truncated/garbage/corrupt-meta archives
+  // before handing them to MTL4Archive/AGX.
+  {
+    const std::string badMetaPath = std::string(tmpDir) + "/bad_meta.metallib-archive";
+    const std::string badTruncPath = std::string(tmpDir) + "/bad_trunc.metallib-archive";
+    const std::string badGarbagePath = std::string(tmpDir) + "/bad_garbage.metallib-archive";
+    const std::string baseMetaPath = basePath + ".meta";
+    check(::access(baseMetaPath.c_str(), F_OK) == 0,
+          "C33: serializeMetal4Archive must write integrity .meta sidecar");
+    auto copyFile = [](const std::string& src, const std::string& dst, std::size_t limit) {
+      FILE* in = std::fopen(src.c_str(), "rb");
+      if (!in) return false;
+      std::vector<std::uint8_t> data(65536u);
+      std::vector<std::uint8_t> all;
+      for (;;) {
+        const std::size_t n = std::fread(data.data(), 1u, data.size(), in);
+        if (n == 0u) break;
+        all.insert(all.end(), data.begin(), data.begin() + static_cast<std::ptrdiff_t>(n));
+      }
+      std::fclose(in);
+      if (limit > 0u && limit < all.size()) all.resize(limit);
+      FILE* out = std::fopen(dst.c_str(), "wb");
+      if (!out) return false;
+      const std::size_t w = std::fwrite(all.data(), 1u, all.size(), out);
+      std::fclose(out);
+      return w == all.size();
+    };
+    check(copyFile(basePath, badMetaPath, 0u), "C33 copy badMetaPath");
+    if (FILE* mfp = std::fopen((badMetaPath + ".meta").c_str(), "w")) {
+      std::fprintf(mfp, "v1 999 deadbeefdeadbeef\n");
+      std::fclose(mfp);
+    }
+    const auto badMetaRes = dxmt9::metal_async::loadMetal4Archive(mtlDev, badMetaPath);
+    check(!badMetaRes.has_value() && badMetaRes.error().code == 1,
+          "C33: mismatched .meta sidecar must be rejected as InvalidFile");
+    check(copyFile(basePath, badTruncPath, 32u), "C33 copy badTruncPath");
+    const auto badTruncRes = dxmt9::metal_async::loadMetal4Archive(mtlDev, badTruncPath);
+    check(!badTruncRes.has_value() && badTruncRes.error().code == 1,
+          "C33: truncated archive must be rejected as InvalidFile");
+    if (FILE* gfp = std::fopen(badGarbagePath.c_str(), "wb")) {
+      std::vector<std::uint8_t> garbage(256u, 0x5au);
+      std::fwrite(garbage.data(), 1u, garbage.size(), gfp);
+      std::fclose(gfp);
+    }
+    const auto badGarbageRes = dxmt9::metal_async::loadMetal4Archive(mtlDev, badGarbagePath);
+    check(!badGarbageRes.has_value() && badGarbageRes.error().code == 1,
+          "C33: garbage archive must be rejected as InvalidFile");
+    (void)::unlink(badMetaPath.c_str());
+    (void)::unlink((badMetaPath + ".meta").c_str());
+    (void)::unlink(badTruncPath.c_str());
+    (void)::unlink(badGarbagePath.c_str());
+  }
+
+  // C30: sibling MTL4Archive loaded before compaction must stay safe when
+  // compaction rewrites base and unlinks `.delta.N`.
+  {
+    const std::string sibPath = std::string(tmpDir) + "/sibling_compact.metallib-archive";
+    const auto sibA = makeStageFn(30u);
+    const auto sibB = makeStageFn(31u);
+    const auto sibC = makeStageFn(32u);
+    bool sibTmpHit = false;
+    check(bool(dxmt9::metal_async::compileRenderPipelineSync(mtlDev, sibA, info, {}, sibTmpHit)),
+          "C30 compile sibA");
+    check(dxmt9::metal_async::serializeMetal4Archive(mtlDev, sibPath, /*writeDelta=*/false)
+              .has_value(),
+          "C30 base serialize failed");
+    check(bool(dxmt9::metal_async::compileRenderPipelineSync(mtlDev, sibB, info, {}, sibTmpHit)),
+          "C30 compile sibB");
+    check(dxmt9::metal_async::serializeMetal4Archive(mtlDev, sibPath, /*writeDelta=*/true)
+              .has_value(),
+          "C30 delta serialize failed");
+    const std::string sibDelta0 = sibPath + ".delta.0";
+    check(::access(sibDelta0.c_str(), F_OK) == 0, "C30 delta.0 must exist before compaction");
+    auto sibArc = dxmt9::metal_async::loadMetal4Archive(mtlDev, sibPath);
+    check(sibArc.has_value() && bool(*sibArc), "C30 sibling load failed");
+    const dxmt9::metal_base::MtlArchiveRef sibRef{sibArc->handle};
+    // Trigger base rewrite which unlinks `.delta.N` on disk while sibArc is unopened.
+    check(bool(dxmt9::metal_async::compileRenderPipelineSync(mtlDev, sibC, info, {}, sibTmpHit)),
+          "C30 compile sibC");
+    auto serRes = dxmt9::metal_async::serializeMetal4Archive(mtlDev, sibPath, /*writeDelta=*/false);
+    check(serRes.has_value(), "C30 compact rewrite failed");
+    check(::access(sibDelta0.c_str(), F_OK) != 0,
+          "C30 delta.0 must be unlinked after compact rewrite");
+    bool sibHit = false;
+    auto sibPso =
+        dxmt9::metal_async::compileRenderPipelineSync(mtlDev, sibC, info, sibRef, sibHit);
+    check(bool(sibPso), "C30: sibling compile after compaction unlink must succeed without abort");
+    dxmt9::metal_async::releaseMetal4ArchiveDeltas(sibRef);
+    sibArc->reset();
+    (void)::unlink(sibPath.c_str());
+    (void)::unlink((sibPath + ".meta").c_str());
+  }
+
   dxmt9::metal_async::releaseMetal4ArchiveDeltas(reloadedRef);
   reloaded->reset();
   (void)::unlink(basePath.c_str());
+  (void)::unlink((basePath + ".meta").c_str());
   (void)::rmdir(tmpDir);
   std::cout << "  Metal 4 Rolling Delta Archive Compaction & Atomic Base Swap: PASS\n";
 }

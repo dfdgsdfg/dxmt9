@@ -1217,10 +1217,12 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
        (core::isCompressedFormat(target.desc.format) && normalized.size() > 8u * 1024u));
 
   // Fast Path A: small unified-memory Shared texture that is completely idle
-  // (either never referenced on the GPU yet or retired past completedSeqId) and
-  // untouched by any open CB can be written directly via replaceRegion.
+  // (either never referenced on the GPU yet or retired past completedSeqId),
+  // untouched by any open CB, and with no in-flight orphan blits (C26: orphan
+  // uploads stamp the previous chunk's seqId, so lastUsedSeqId alone can lag).
   if (!preferGpuRingDma && !target.needsStagingBlit && !activeCbHasEncodedWork_ &&
-      !hasActiveCommandBuffer() && target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
+      !hasActiveCommandBuffer() && !queue_.hasInFlightOrphanBlits() &&
+      target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
     [metal_direct::mtlTexture(metal_base::MtlTextureRef{target.texture.handle})
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:target.mipLevel

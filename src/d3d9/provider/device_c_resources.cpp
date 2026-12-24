@@ -44,6 +44,7 @@ void clearShadowLockState(ShadowLock& lock) noexcept {
   lock.active = false;
   lock.readOnly = false;
   lock.deferredNativeBacking = false;
+  lock.shadowOffset = 0;
 }
 
 uint32_t lockFlagsToCore(uint32_t flags) {

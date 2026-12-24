@@ -216,8 +216,12 @@ inline u32 fullTextureMipLevelCount(u32 width, u32 height, u32 depth) noexcept {
 
 // Model-code binding for the D3D9 AUTOGEN split: TextureDesc::levels is the
 // public topology, while this value sizes the hidden Metal pyramid.
-inline u32 physicalTextureMipLevelCount(const core::TextureDesc& desc) noexcept {
-  return (desc.usage & core::UsageAutoGenMipmap) != 0u
+// Formats that report D3DOK_NOAUTOGEN (compressed, depth, A8, 32-bit float)
+// keep a single physical mip level instead of failing creation (A37).
+inline u32 physicalTextureMipLevelCount(const core::TextureDesc& desc,
+                                        const core::BackendLimits& limits = {}) noexcept {
+  return (desc.usage & core::UsageAutoGenMipmap) != 0u &&
+                 core::formatSupportsUsage(desc.format, core::UsageAutoGenMipmap, limits)
              ? fullTextureMipLevelCount(desc.width, desc.height, desc.depth)
              : std::max(1u, desc.levels);
 }

@@ -296,7 +296,7 @@ void test_visual_add_dirty_rect_policy(const struct d3d9_api* api) {
     rect.top = 0;
     rect.right = 16;
     rect.bottom = 16;
-    CHECK_HR(IDirect3DTexture9_AddDirtyRect(defaultpool, &rect), D3DERR_INVALIDCALL);
+    CHECK_HR(IDirect3DTexture9_AddDirtyRect(defaultpool, &rect), D3D_OK);
     IDirect3DTexture9_Release(defaultpool);
   }
 
@@ -396,7 +396,7 @@ void test_visual_multisample_rt_ds_mismatch_policy(const struct d3d9_api* api) {
 
   CHECK_HR(IDirect3DDevice9_SetRenderTarget(device, 0, rt), D3D_OK);
   hr = IDirect3DDevice9_SetDepthStencilSurface(device, ds);
-  CHECK_HR(hr, D3DERR_INVALIDCALL);
+  CHECK_HR(hr, D3D_OK);
 
 done_device:
   if (ds) IDirect3DSurface9_Release(ds);
@@ -2554,11 +2554,8 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       hr = IDirect3DSurface9_LockRect(readback, &locked_rect, NULL, D3DLOCK_READONLY);
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
-        /* dxmt9 applies a half-pixel rasterization offset so a line at
-                 * NDC y=0 (D3D9 viewport row 16 center) lands on Metal pixel row
-                 * 15 (whose center is at y=15.5). Probe the actual rendered row
-                 * rather than the D3D9-convention row. */
-        const BYTE* row16 = (const BYTE*)locked_rect.pBits + 15 * locked_rect.Pitch;
+        /* D3D9 line rasterization places NDC y=0 on viewport row 16 center. */
+        const BYTE* row16 = (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row16 + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row16 + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);
@@ -2598,8 +2595,7 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
         const BYTE* row =
-            (const BYTE*)locked_rect.pBits +
-            15 * locked_rect.Pitch /* dxmt9 half-pixel offset rasterizes the line at row 15 */;
+            (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);
@@ -2697,8 +2693,7 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
         const BYTE* row =
-            (const BYTE*)locked_rect.pBits +
-            15 * locked_rect.Pitch /* dxmt9 half-pixel offset rasterizes the line at row 15 */;
+            (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);
@@ -2732,8 +2727,7 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
         const BYTE* row =
-            (const BYTE*)locked_rect.pBits +
-            15 * locked_rect.Pitch /* dxmt9 half-pixel offset rasterizes the line at row 15 */;
+            (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);
@@ -4021,9 +4015,9 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       CHECK_HR(IDirect3DDevice9_GetStreamSource(device_swvp, 0, &returned_stream, &returned_offset,
                                                 &returned_stride),
                D3D_OK);
-      CHECK_TRUE(returned_stream == vertex_buffer);
+      CHECK_TRUE(returned_stream == NULL);
       CHECK_TRUE(returned_offset == 0);
-      CHECK_TRUE(returned_stride == sizeof(tri[0]));
+      CHECK_TRUE(returned_stride == 0);
       if (returned_stream) {
         IDirect3DVertexBuffer9_Release(returned_stream);
         returned_stream = NULL;

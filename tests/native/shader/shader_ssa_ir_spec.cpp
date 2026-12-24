@@ -1907,19 +1907,20 @@ void testWave4aShaderRegressions() {
     check(storeCount >= 8u, "vs_2_0 relative oT[a0.x] must emit StoreOutputs for texcoords");
   }
 
-  // 7) vs_1_1 LOG must emit -FLT_MAX for 0 and y=1.0 for subnormal 2^-128.
+  // 7) vs_1_1 LOGP (4-component, R23/A49) emits -FLT_MAX for 0 and normalizes
+  // subnormal 2^-128; vs_1_1 LOG is scalar log2(|s|).
   {
-    const std::vector<u32> words = {
+    const std::vector<u32> logpWords = {
         makeVersionToken(true, 1u, 1u),
-        kD3DSIO_LOG,
+        kD3DSIO_LOGP,
         makeDst(kD3DSPR_RASTOUT, 0u),
         makeSrc(kD3DSPR_INPUT, 0u, makeSwizzle(0, 0, 0, 0)),
         kD3DSIO_END,
     };
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-        makeShaderRef(0x9424u, words), true, DrawDesc{});
+        makeShaderRef(0x9424u, logpWords), true, DrawDesc{});
     const IrModule ir = lowerD3dbcToSsaIr(dec);
-    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(), "vs_1_1 LOG must verify");
+    check(!ir.hasUnsupportedLowering && verifyIr(ir).has_value(), "vs_1_1 LOGP must verify");
     bool sawNegFltMax = false;
     bool sawMinNormal = false;
     for (const auto& inst : ir.instructions) {
@@ -1929,8 +1930,58 @@ void testWave4aShaderRegressions() {
         if (bits == 0x00800000u) sawMinNormal = true;
       }
     }
-    check(sawNegFltMax, "vs_1_1 LOG must select -FLT_MAX when |s| == 0");
-    check(sawMinNormal, "vs_1_1 LOG must normalize subnormals below 2^-126");
+    check(sawNegFltMax, "vs_1_1 LOGP must select -FLT_MAX when |s| == 0");
+    check(sawMinNormal, "vs_1_1 LOGP must normalize subnormals below 2^-126");
+
+    const std::vector<u32> logWords = {
+        makeVersionToken(true, 1u, 1u),
+        kD3DSIO_LOG,
+        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u, makeSwizzle(0, 0, 0, 0)),
+        kD3DSIO_END,
+    };
+    const auto logDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x9429u, logWords), true, DrawDesc{});
+    const IrModule logIr = lowerD3dbcToSsaIr(logDec);
+    check(!logIr.hasUnsupportedLowering && verifyIr(logIr).has_value(), "vs_1_1 LOG must verify");
+    bool logSawNegFltMax = false;
+    bool logSawMinNormal = false;
+    bool logSawLog2 = false;
+    for (const auto& inst : logIr.instructions) {
+      if (const auto* cf = std::get_if<ConstFloat>(&inst.payload)) {
+        const u32 bits = std::bit_cast<u32>(cf->value);
+        if (bits == 0xff7fffffu) logSawNegFltMax = true;
+        if (bits == 0x00800000u) logSawMinNormal = true;
+      } else if (const auto* un = std::get_if<UnaryOp>(&inst.payload)) {
+        if (un->op == UnaryKind::Log2) logSawLog2 = true;
+      }
+    }
+    check(logSawLog2 && !logSawNegFltMax && !logSawMinNormal,
+          "vs_1_1 LOG must lower to scalar Log2(|s|) without 4-component decomposition");
+  }
+
+  // 7b) R24: BREAKC operand 0 must be tracked as a source constant read.
+  {
+    const std::vector<u32> breakcWords = {
+        makeVersionToken(false, 3u, 0u),
+        makeInst(kD3DSIO_REP, 1u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_BREAKC, 2u, 1u /* D3DSPC_GT */),
+        makeSrc(kD3DSPR_CONST, 5u),
+        makeSrc(kD3DSPR_CONST, 1u),
+        makeInst(kD3DSIO_ENDREP, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    check(d3dbcSourceOperandBegin(kD3DSIO_BREAKC, 2u) == 0u,
+          "R24: d3dbcSourceOperandBegin(BREAKC) must start at operand 0");
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(0x942au, breakcWords), false, DrawDesc{});
+    const auto usage = dxmt9::translator::detail_::collectConstantUsage(dec);
+    check(usage.floatCount >= 6u,
+          "R24: collectConstantUsage must include BREAKC first constant c5");
   }
 
   // 8) Decoder rejects stage mismatch, OOB register index, and mismatched IF/ENDLOOP.

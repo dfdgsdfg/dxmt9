@@ -43,6 +43,7 @@ constexpr HRESULT D3DERR_DEVICELOST = static_cast<HRESULT>(0x88760868);
 constexpr HRESULT D3DERR_DEVICENOTRESET = static_cast<HRESULT>(0x88760869);
 constexpr HRESULT D3DERR_NOTFOUND = static_cast<HRESULT>(0x88760866);
 constexpr HRESULT S_PRESENT_OCCLUDED = static_cast<HRESULT>(0x08760878);
+constexpr HRESULT D3DOK_NOAUTOGEN = static_cast<HRESULT>(0x0876086f);
 
 inline constexpr u32 kMaxAdapters = 4;
 inline constexpr u32 kMaxRenderTargets = 4;

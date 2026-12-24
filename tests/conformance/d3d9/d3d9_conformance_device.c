@@ -847,7 +847,7 @@ void test_get_set_vertex_shader(const struct d3d9_api* api) {
 
   CHECK_HR(IDirect3DDevice9_SetVertexShader(device, shader), D3D_OK);
   ref = get_refcount((IUnknown*)shader);
-  CHECK_TRUE(ref == 2);
+  CHECK_TRUE(ref == 1);
 
   current = NULL;
   hr = IDirect3DDevice9_GetVertexShader(device, &current);
@@ -855,7 +855,7 @@ void test_get_set_vertex_shader(const struct d3d9_api* api) {
   CHECK_TRUE(current == shader);
   if (current) {
     ref = get_refcount((IUnknown*)shader);
-    CHECK_TRUE(ref == 3);
+    CHECK_TRUE(ref == 2);
     IDirect3DVertexShader9_Release(current);
   }
 
@@ -1025,7 +1025,7 @@ void test_get_set_pixel_shader(const struct d3d9_api* api) {
 
   CHECK_HR(IDirect3DDevice9_SetPixelShader(device, shader), D3D_OK);
   ref = get_refcount((IUnknown*)shader);
-  CHECK_TRUE(ref == 2);
+  CHECK_TRUE(ref == 1);
 
   current = NULL;
   hr = IDirect3DDevice9_GetPixelShader(device, &current);
@@ -1033,7 +1033,7 @@ void test_get_set_pixel_shader(const struct d3d9_api* api) {
   CHECK_TRUE(current == shader);
   if (current) {
     ref = get_refcount((IUnknown*)shader);
-    CHECK_TRUE(ref == 3);
+    CHECK_TRUE(ref == 2);
     IDirect3DPixelShader9_Release(current);
   }
 
@@ -2178,7 +2178,7 @@ void test_set_stream_source_state(const struct d3d9_api* api) {
 
   CHECK_HR(IDirect3DDevice9_SetStreamSource(device, 0, vertex_buffer, 4, 12), D3D_OK);
   refs_bound = get_refcount((IUnknown*)vertex_buffer);
-  CHECK_TRUE(refs_bound == refs_before + 1);
+  CHECK_TRUE(refs_bound == refs_before);
 
   stream = NULL;
   offset = 0;
@@ -2621,7 +2621,7 @@ void test_get_set_texture(const struct d3d9_api* api) {
 
   CHECK_HR(IDirect3DDevice9_SetTexture(device, 0, (IDirect3DBaseTexture9*)texture), D3D_OK);
   ref = get_refcount((IUnknown*)texture);
-  CHECK_TRUE(ref == 2);
+  CHECK_TRUE(ref == 1);
 
   current = NULL;
   hr = IDirect3DDevice9_GetTexture(device, 0, &current);
@@ -2629,7 +2629,7 @@ void test_get_set_texture(const struct d3d9_api* api) {
   CHECK_TRUE(current == (IDirect3DBaseTexture9*)texture);
   if (current) {
     ref = get_refcount((IUnknown*)texture);
-    CHECK_TRUE(ref == 3);
+    CHECK_TRUE(ref == 2);
     IDirect3DBaseTexture9_Release(current);
   }
 

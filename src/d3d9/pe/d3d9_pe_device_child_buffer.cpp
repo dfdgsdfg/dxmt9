@@ -170,6 +170,7 @@ struct D3D9PeNestedBufferLock {
   DWORD flags = 0u;
   bool writable = false;
   std::vector<std::byte> storage{};
+  std::vector<std::byte> baseline{};
 };
 
 struct D3D9PeBufferLockState {
@@ -295,6 +296,7 @@ struct D3D9PeBufferLockState {
             overlayRange(prior.offset, prior.size, prior.storage.data());
           }
         }
+        entry.baseline = entry.storage;
       }
       *pp = entry.storage.data();
     } else {
@@ -503,8 +505,17 @@ struct D3D9PeBufferLockState {
   // Fill the PE READONLY cache from the complete managed backing. The public
   // lock range was validated above and remains the range reported to capture
   // and diagnostics; only the internal cache-fill lock is widened.
-  const UINT backendOff = cacheEligible ? 0u : off;
-  const UINT backendSize = cacheEligible ? desc.size : size;
+  // A38 / A58: widen non-DISCARD synchronous locks on small/CPU-backed buffers
+  // to the full buffer so overlapping nested locks share a single base pointer
+  // and WoW64 subrange re-locks stay address-stable.
+  const bool widenFullLock =
+      cacheEligible ||
+      (descValid && desc.size > 0u && (flags & D3DLOCK_DISCARD) == 0u &&
+       (desc.pool == D3DPOOL_SYSTEMMEM ||
+        (desc.pool == D3DPOOL_DEFAULT && desc.size <= 4u * 1024u * 1024u &&
+         ((desc.usage & D3DUSAGE_DYNAMIC) != 0u || desc.size <= 256u * 1024u))));
+  const UINT backendOff = widenFullLock ? 0u : off;
+  const UINT backendSize = widenFullLock ? desc.size : size;
   const UINT backendEffectiveSize =
       descValid ? dxmt9::util::generated::effectiveBufferLockSize(desc.size, backendOff,
                                                                   backendSize,
@@ -530,12 +541,12 @@ struct D3D9PeBufferLockState {
     state.mappedOffset = backendOff;
     state.mappedSize = backendEffectiveSize;
     state.mappingWritable = (flags & D3DLOCK_READONLY) == 0u;
-    if (cacheEligible && *pp) *pp = static_cast<std::byte*>(*pp) + off;
+    if (widenFullLock && *pp) *pp = static_cast<std::byte*>(*pp) + off;
     state.data = *pp;
     state.offset = off;
     state.size = effectiveSize;
     if ((flags & D3DLOCK_READONLY) == 0) state.readonlyCache.invalidate();
-    void* const backendData = cacheEligible && *pp ? static_cast<std::byte*>(*pp) - off : *pp;
+    void* const backendData = cacheEligible ? rawBackendPtr : *pp;
     if (cacheEligible && backendData && state.readonlyCache.refresh(desc.size, backendData)) {
       const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
       if (SUCCEEDED(unlockHr)) {
@@ -622,7 +633,16 @@ struct D3D9PeBufferLockState {
         (void)dxmt9c_buffer_unlock(buffer);
         return D3DERR_INVALIDCALL;
       }
-      std::memcpy(dstPtr, entry.storage.data(), entry.size);
+      if (entry.baseline.size() == entry.size && (entry.flags & D3DLOCK_DISCARD) == 0u) {
+        auto* dstBytes = static_cast<std::byte*>(dstPtr);
+        for (UINT k = 0u; k < entry.size; ++k) {
+          if (entry.storage[k] != entry.baseline[k]) {
+            dstBytes[k] = entry.storage[k];
+          }
+        }
+      } else {
+        std::memcpy(dstPtr, entry.storage.data(), entry.size);
+      }
       const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
       if (FAILED(unlockHr)) return unlockHr;
     }
@@ -735,6 +755,10 @@ public:
     if (size == 0u) return S_OK;
     if (!dst || !b_) return D3DERR_INVALIDCALL;
     auto& state = lockState_;
+    if (context_) {
+      const HRESULT stagedHr = context_->FlushStagedBufferUploadsIfPendingForChild();
+      if (FAILED(stagedHr)) return stagedHr;
+    }
     if (state.lockCount > 0u && state.servedFromReadonlyCache &&
         state.readonlyCache.dataFor(offset) && offset <= state.mappedSize &&
         size <= state.mappedSize - offset) {
@@ -747,7 +771,8 @@ public:
       if (FAILED(seedHr)) return seedHr;
     }
     if (state.lockCount > 0u) {
-      auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf) noexcept {
+      auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf,
+                              const std::byte* baselineBuf) noexcept {
         if (!srcBuf || srcSize == 0u) return;
         const std::uint64_t dStart = offset;
         const std::uint64_t dEnd = dStart + size;
@@ -756,17 +781,30 @@ public:
         const std::uint64_t oStart = std::max(dStart, sStart);
         const std::uint64_t oEnd = std::min(dEnd, sEnd);
         if (oEnd > oStart) {
-          std::memcpy(static_cast<std::byte*>(dst) + (oStart - dStart),
-                      srcBuf + (oStart - sStart), static_cast<std::size_t>(oEnd - oStart));
+          auto* dstBytes = static_cast<std::byte*>(dst) + (oStart - dStart);
+          const auto* srcBytes = srcBuf + (oStart - sStart);
+          const auto n = static_cast<std::size_t>(oEnd - oStart);
+          if (baselineBuf) {
+            const auto* baseBytes = baselineBuf + (oStart - sStart);
+            for (std::size_t k = 0u; k < n; ++k) {
+              if (srcBytes[k] != baseBytes[k]) dstBytes[k] = srcBytes[k];
+            }
+          } else {
+            std::memcpy(dstBytes, srcBytes, n);
+          }
         }
       };
       if (state.mappingWritable && state.mappedPtr) {
         overlayRange(state.mappedOffset, state.mappedSize,
-                     static_cast<const std::byte*>(state.mappedPtr));
+                     static_cast<const std::byte*>(state.mappedPtr), nullptr);
       }
       for (const auto& prior : state.nestedLocks) {
         if (prior.writable && prior.size > 0u) {
-          overlayRange(prior.offset, prior.size, prior.storage.data());
+          const std::byte* baselinePtr =
+              (prior.baseline.size() == prior.size && (prior.flags & D3DLOCK_DISCARD) == 0u)
+                  ? prior.baseline.data()
+                  : nullptr;
+          overlayRange(prior.offset, prior.size, prior.storage.data(), baselinePtr);
         }
       }
     }

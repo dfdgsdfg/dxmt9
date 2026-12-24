@@ -690,15 +690,8 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE AddDirtyRect(const RECT* pRect) noexcept override {
-    // visual_add_dirty_rect_policy: AddDirtyRect is only valid for
-    // D3DPOOL_MANAGED textures (and SYSTEMMEM-backed Ex-defaultpool). For
-    // DEFAULT-pool textures, Wine returns D3DERR_INVALIDCALL.
-    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
-        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
-      return D3DERR_INVALIDCALL;
-    }
-    // Inverted / empty rect rejection (Wine d3d9: AddDirtyRect validates
-    // rect bounds before recording).
+    // Inverted / empty / out-of-bounds rect rejection (Wine d3d9: AddDirtyRect
+    // validates rect bounds before recording).
     if (pRect) {
       if (pRect->left < 0 || pRect->top < 0 || pRect->right <= pRect->left ||
           pRect->bottom <= pRect->top) {
@@ -711,6 +704,12 @@ public:
       if (haveDesc && !rectWithinExtents(pRect, desc.width, desc.height)) {
         return D3DERR_INVALIDCALL;
       }
+      // Wine visual.c:19010 (A53): AddDirtyRect on DEFAULT/non-managed
+      // textures succeeds as a no-op after bounds validation.
+      if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+          level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+        return S_OK;
+      }
       if (context_ && wireObject_.valid()) {
         const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
         if (FAILED(flushHr)) return flushHr;
@@ -719,6 +718,10 @@ public:
                                                static_cast<uint32_t>(pRect->top), 0u,
                                                static_cast<uint32_t>(pRect->right),
                                                static_cast<uint32_t>(pRect->bottom), 1u));
+    }
+    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+      return S_OK;
     }
     if (context_ && wireObject_.valid()) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
@@ -1171,10 +1174,6 @@ public:
   }
   HRESULT STDMETHODCALLTYPE AddDirtyRect(D3DCUBEMAP_FACES face,
                                          const RECT* pRect) noexcept override {
-    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
-        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
-      return D3DERR_INVALIDCALL;
-    }
     if (static_cast<UINT>(face) >= 6u) return D3DERR_INVALIDCALL;
     D9CSurfaceDesc desc{};
     const bool haveDesc =
@@ -1184,6 +1183,11 @@ public:
       if (pRect && !rectWithinExtents(pRect, desc.width, desc.height)) {
         return D3DERR_INVALIDCALL;
       }
+    }
+    // Wine visual.c:19010 (A53): succeed as a no-op on non-managed pools.
+    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+      return S_OK;
     }
     if (context_ && wireObject_.valid()) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
@@ -1559,10 +1563,6 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE AddDirtyBox(const D3DBOX* pBox) noexcept override {
-    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
-        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
-      return D3DERR_INVALIDCALL;
-    }
     if (pBox) {
       if (pBox->Right <= pBox->Left || pBox->Bottom <= pBox->Top || pBox->Back <= pBox->Front) {
         return D3DERR_INVALIDCALL;
@@ -1574,6 +1574,11 @@ public:
       if (haveDesc && !boxWithinExtents(pBox, desc.width, desc.height, desc.depth)) {
         return D3DERR_INVALIDCALL;
       }
+      // Wine visual.c:19010 (A53): succeed as a no-op on non-managed pools.
+      if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+          level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+        return S_OK;
+      }
       if (context_ && wireObject_.valid()) {
         const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
         if (FAILED(flushHr)) return flushHr;
@@ -1584,6 +1589,10 @@ public:
                                                static_cast<uint32_t>(pBox->Right),
                                                static_cast<uint32_t>(pBox->Bottom),
                                                static_cast<uint32_t>(pBox->Back)));
+    }
+    if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
+        level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
+      return S_OK;
     }
     if (context_ && wireObject_.valid()) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);

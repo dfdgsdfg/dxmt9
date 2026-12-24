@@ -207,11 +207,15 @@ void testFormatAndCaps() {
                                     UsageTexture | UsageRenderTarget | UsageAutoGenMipmap),
           D3D_OK, "RGBA16Float render-target AUTOGEN support");
   checkEq(factory.checkDeviceFormat(0, Format::DXT1, UsageTexture | UsageAutoGenMipmap),
-          D3DERR_NOTAVAILABLE, "compressed AUTOGEN rejects unsupported Metal generation");
+          D3DOK_NOAUTOGEN, "compressed AUTOGEN reports D3DOK_NOAUTOGEN (A37)");
+  checkEq(factory.checkDeviceFormat(0, Format::DXT1, UsageRenderTarget | UsageAutoGenMipmap),
+          D3DERR_NOTAVAILABLE, "compressed render-target AUTOGEN remains unavailable");
   checkEq(factory.checkDeviceFormat(0, Format::D24S8, UsageTexture | UsageAutoGenMipmap),
-          D3DERR_NOTAVAILABLE, "depth AUTOGEN rejects unsupported color pyramid");
+          D3DOK_NOAUTOGEN, "depth AUTOGEN reports D3DOK_NOAUTOGEN (A37)");
   checkEq(factory.checkDeviceFormat(0, Format::A32B32G32R32F, UsageTexture | UsageAutoGenMipmap),
-          D3DERR_NOTAVAILABLE, "non-filterable 32-bit float AUTOGEN rejects");
+          D3DOK_NOAUTOGEN, "non-filterable 32-bit float AUTOGEN reports D3DOK_NOAUTOGEN (A37)");
+  checkEq(factory.checkDeviceFormat(0, Format::YV12, UsageTexture | UsageAutoGenMipmap),
+          D3DERR_NOTAVAILABLE, "YUV AUTOGEN remains unavailable");
   checkEq(factory.checkDeviceFormat(0, Format::L8, UsageRenderTarget), D3DERR_NOTAVAILABLE,
           "L8 render-target support");
   checkEq(factory.checkDeviceFormat(0, Format::A8R8G8B8,

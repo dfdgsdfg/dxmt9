@@ -466,6 +466,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
               b->wow64Lock.nativePtr = nativeDst;
               b->wow64Lock.rowBytes = actualSize;
               b->wow64Lock.rows = 1u;
+              b->wow64Lock.shadowOffset = 0u;
               b->wow64Lock.active = true;
               const bool unwrittenFullWrite =
                   !isReadOnly && !b->written && offset == 0u && actualSize == desc.size;
@@ -514,16 +515,23 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   std::uint64_t shadowAllocNs = 0;
   std::uint64_t shadowCopyNs = 0;
   if (lock.data && requiresWow64PointerShadow() && !pointerRangeFits32Bit(lock.data, actualSize)) {
-    if (!b->wow64Lock.shadow || b->wow64Lock.shadow.size < actualSize) {
-      releaseShadowLock(b->wow64Lock);
-      const auto allocStart =
-          perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-      b->wow64Lock.shadow = acquireLow4GB(actualSize);
-      if (perfEnabled) {
-        shadowAllocNs +=
-            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                           std::chrono::steady_clock::now() - allocStart)
-                                           .count());
+    const uint32_t desiredShadowSize =
+        (desc.size > 0u && desc.size <= 64u * 1024u * 1024u) ? desc.size : actualSize;
+    if (!b->wow64Lock.shadow || b->wow64Lock.shadow.size < desiredShadowSize) {
+      if (!b->wow64Lock.shadow || b->wow64Lock.shadow.size < actualSize) {
+        releaseShadowLock(b->wow64Lock);
+        const auto allocStart = perfEnabled ? std::chrono::steady_clock::now()
+                                            : std::chrono::steady_clock::time_point{};
+        b->wow64Lock.shadow = acquireLow4GB(desiredShadowSize);
+        if (!b->wow64Lock.shadow && desiredShadowSize != actualSize) {
+          b->wow64Lock.shadow = acquireLow4GB(actualSize);
+        }
+        if (perfEnabled) {
+          shadowAllocNs +=
+              static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now() - allocStart)
+                                             .count());
+        }
       }
     }
     if (!b->wow64Lock.shadow) {
@@ -533,9 +541,14 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
       *data = nullptr;
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
+    const bool useOffsetShadow =
+        b->wow64Lock.shadow.size >= static_cast<std::size_t>(offset) + actualSize;
+    const std::size_t shadowOffset = useOffsetShadow ? static_cast<std::size_t>(offset) : 0u;
+    void* const shadowDst = static_cast<std::uint8_t*>(b->wow64Lock.shadow.ptr) + shadowOffset;
     b->wow64Lock.nativePtr = lock.data;
     b->wow64Lock.rowBytes = actualSize;
     b->wow64Lock.rows = 1;
+    b->wow64Lock.shadowOffset = shadowOffset;
     b->wow64Lock.active = true;
     const bool isDynamic = (b->desc.usage & 0x00000200u) != 0u;
     const bool isWriteOnly = (b->desc.usage & 0x00000008u) != 0u;
@@ -550,7 +563,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
     if (!skipShadowPreCopy) {
       const auto copyStart =
           perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-      std::memcpy(b->wow64Lock.shadow.ptr, lock.data, actualSize);
+      std::memcpy(shadowDst, lock.data, actualSize);
       if (perfEnabled) {
         shadowCopyNs +=
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -559,7 +572,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
       }
     }
     shadowCopy = true;
-    *data = b->wow64Lock.shadow.ptr;
+    *data = shadowDst;
     dxmt9DebugLog("buffer_lock shadow buffer=%p native=%p shadow=%p size=%u", static_cast<void*>(b),
                   lock.data, *data, actualSize);
   }
@@ -663,8 +676,12 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
     if (b->wow64Lock.active) {
       if (!wasReadOnly && b->wow64Lock.nativePtr && b->wow64Lock.shadow.ptr &&
           b->wow64Lock.rowBytes != 0u) {
-        std::memcpy(b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr, b->wow64Lock.rowBytes);
+        std::memcpy(b->wow64Lock.nativePtr,
+                    static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) +
+                        b->wow64Lock.shadowOffset,
+                    b->wow64Lock.rowBytes);
       }
+      b->wow64Lock.shadowOffset = 0u;
       b->wow64Lock.active = false;
     }
     if (b->managedUmaRemap) {
@@ -693,31 +710,32 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   std::uint64_t coreNs = 0;
   bool directRangeUnlocked = false;
   if (b->wow64Lock.active) {
+    const auto* shadowSrc = static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) +
+                            b->wow64Lock.shadowOffset;
     if (!b->lastLockReadOnly) {
       if (b->obj->canDirectUnlockRange(b->wow64Lock.rowBytes)) {
         const auto coreStart = std::chrono::steady_clock::now();
-        b->obj->unlockDirectRange(std::span<const std::uint8_t>(
-            static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr), b->wow64Lock.rowBytes));
+        b->obj->unlockDirectRange(std::span<const std::uint8_t>(shadowSrc, b->wow64Lock.rowBytes));
         coreNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                 std::chrono::steady_clock::now() - coreStart)
                                                 .count());
         directRangeUnlocked = true;
       } else {
         const auto writebackStart = std::chrono::steady_clock::now();
-        std::memcpy(b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr, b->wow64Lock.rowBytes);
+        std::memcpy(b->wow64Lock.nativePtr, shadowSrc, b->wow64Lock.rowBytes);
         writebackNs =
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                            std::chrono::steady_clock::now() - writebackStart)
                                            .count());
         writebackBytes = b->wow64Lock.rowBytes;
         dxmt9DebugLog("buffer_unlock shadow writeback buffer=%p native=%p shadow=%p size=%u",
-                      static_cast<void*>(b), b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr,
-                      b->wow64Lock.rowBytes);
+                      static_cast<void*>(b), b->wow64Lock.nativePtr,
+                      static_cast<const void*>(shadowSrc), b->wow64Lock.rowBytes);
       }
     } else {
       dxmt9DebugLog("buffer_unlock shadow readonly buffer=%p native=%p shadow=%p size=%u",
-                    static_cast<void*>(b), b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr,
-                    b->wow64Lock.rowBytes);
+                    static_cast<void*>(b), b->wow64Lock.nativePtr,
+                    static_cast<const void*>(shadowSrc), b->wow64Lock.rowBytes);
     }
     clearShadowLockState(b->wow64Lock);
   }
@@ -763,6 +781,20 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
     std::memcpy(dst, src + offset, size);
     return dxmt9::core::D3D_OK;
   }
+  const auto& desc = b->obj->desc();
+  // C27 / A28: flush pending MANAGED patches and drain the DirectWire queue
+  // before reading active GPU-visible contents so queued/in-flight patches and
+  // DYNAMIC DISCARD/NOOVERWRITE slab switches are visible to ProcessVertices.
+  if (b->device != nullptr && desc.pool != dxmt9::core::Pool::SystemMem) {
+    if (desc.pool == dxmt9::core::Pool::Managed && !b->directUmaManagedLock && !b->obj->locked()) {
+      if (!dxmt9::d3d9::flushManagedBufferDirtyPatches(b)) {
+        return dxmt9::core::D3DERR_DEVICELOST;
+      }
+    }
+    if (!dxmt9::d3d9::drainDirectQueue(b->device, "dxmt9c_buffer_read_subrange")) {
+      return dxmt9::core::D3DERR_DEVICELOST;
+    }
+  }
   if (b->directUmaManagedLock) {
     if (b->managedPartialPatchActive && b->managedPartialPatchBackingPtr) {
       if (b->device) {
@@ -779,7 +811,6 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
       return dxmt9::core::D3D_OK;
     }
   }
-  const auto& desc = b->obj->desc();
   if (!b->obj->locked() && desc.pool == dxmt9::core::Pool::Managed && !b->obj->hasCpuStorage()) {
     if (const auto upper = b->obj->backend(); upper && desc.size > 0u) {
       std::vector<std::uint8_t> backing(static_cast<std::size_t>(desc.size));

@@ -123,7 +123,8 @@ CHUNKED_EXECUTABLES: set[str] = {"dxmt9-d3d9-conformance.exe"}
 KNOWN_HANGS: set[str] = set()
 
 RUN_RE = re.compile(r"^RUN\s+\[(\d+):([^\]]+)\]\s*$")
-RESULT_RE = re.compile(r"^(PASS|FAIL|SKIP)\s+\[([^\]]+)\]\s*$")
+RESULT_RE = re.compile(r"^(PASS|FAIL|SKIP)\s+\[([^\]]+)\](?:\s+.*)?$")
+VERDICT_PRIORITY = {"pass": 0, "skip": 1, "fail": 2}
 
 
 def parse_args() -> argparse.Namespace:
@@ -724,7 +725,9 @@ def run_chunk(args: argparse.Namespace, start: int, end: int,
         if m:
             kind = m.group(1).lower()  # pass | fail | skip
             name = m.group(2)
-            verdicts[name] = kind
+            prev = verdicts.get(name)
+            if prev is None or VERDICT_PRIORITY[kind] > VERDICT_PRIORITY[prev]:
+                verdicts[name] = kind
             last_running = None
             continue
     # If chunk timed out mid-test, last_running has no result line.

@@ -4893,7 +4893,7 @@ arches = ["x64", "x86"]
 area = "texture-update"
 owner = "core/resources"
 requirements = ["R-TEST-12.13", "R-TEST-12.14"]
-acceptance = ["AddDirtyRect on MANAGED textures accepts NULL and valid rects, rejects inverted rects with D3DERR_INVALIDCALL, and rejects DEFAULT-pool textures with D3DERR_INVALIDCALL"]
+acceptance = ["AddDirtyRect on MANAGED textures accepts NULL and valid rects, rejects inverted rects with D3DERR_INVALIDCALL, and returns D3D_OK as a no-op on DEFAULT-pool textures"]
 status = "partial"
 
 [[case.evidence]]
@@ -4941,7 +4941,7 @@ arches = ["x64", "x86"]
 area = "render-target"
 owner = "core/resources"
 requirements = ["R-TEST-12.13", "R-TEST-12.14"]
-acceptance = ["binding a multisampled depth-stencil to a non-multisampled render target is rejected with D3DERR_INVALIDCALL when 2x multisample is supported"]
+acceptance = ["binding a multisampled depth-stencil to a non-multisampled render target succeeds with D3D_OK when 2x multisample is supported"]
 status = "partial"
 
 [[case.evidence]]

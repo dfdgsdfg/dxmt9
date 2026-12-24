@@ -518,8 +518,10 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
     if (exLockFd >= 0) {
       if (remediation == Remediation::RenameCorrupt) {
         renameAside(archivePath, ".corrupt");
+        renameAside(archivePath + ".meta", ".corrupt");
       } else if (remediation == Remediation::RenameOutdated) {
         renameAside(archivePath, ".outdated");
+        renameAside(archivePath + ".meta", ".outdated");
         renameAside(abiStamp, ".outdated");
       } else if (remediation == Remediation::WriteAbiStamp) {
         const std::string tmpStamp = abiStamp + ".tmp." + std::to_string(::getpid());

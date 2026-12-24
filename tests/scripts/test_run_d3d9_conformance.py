@@ -203,6 +203,21 @@ class ChunkProcessFailureTests(unittest.TestCase):
         self.assertFalse(timed_out)
         self.assertEqual(verdicts, {"run_fault": "skip"})
 
+    def test_run_chunk_parses_reason_skip_and_preserves_priority(self):
+        args = SimpleNamespace(wine=Path("/wine"), exe=Path("/suite.exe"))
+        cases = [
+            ("RUN  [0:foo]\nSKIP [foo] CreateDevice failed\nPASS [foo]\n", {"foo": "skip"}),
+            ("RUN  [0:foo]\nSKIP [foo] CreateDevice failed\nSKIP [foo]\n", {"foo": "skip"}),
+            ("RUN  [0:foo]\nSKIP [foo] CreateDevice failed\nFAIL [foo]\n", {"foo": "fail"}),
+        ]
+        for stdout, expected in cases:
+            completed = SimpleNamespace(stdout=stdout, stderr="", returncode=0)
+            with patch.object(runner, "build_env", return_value={}), \
+                    patch.object(runner.subprocess, "run", return_value=completed):
+                verdicts, _, timed_out, _ = runner.run_chunk(args, 0, 1, 1.0)
+            self.assertFalse(timed_out)
+            self.assertEqual(verdicts, expected)
+
 
 class BuiltinStagingArchitectureTests(unittest.TestCase):
     @staticmethod

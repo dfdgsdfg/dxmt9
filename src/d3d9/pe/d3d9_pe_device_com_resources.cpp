@@ -663,8 +663,7 @@ namespace {
 bool peFormatAllowedForCreation(IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE deviceType,
                                 D3DRESOURCETYPE rtype, DWORD usage, D3DFORMAT fmt,
                                 D3DPOOL pool) noexcept {
-  constexpr DWORD kNonQueryUsageMask =
-      D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_AUTOGENMIPMAP;
+  constexpr DWORD kNonQueryUsageMask = D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL;
   const bool isDepth =
       dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt));
   if ((rtype == D3DRTYPE_VOLUMETEXTURE || rtype == D3DRTYPE_CUBETEXTURE) && isDepth) {
@@ -681,7 +680,12 @@ bool peFormatAllowedForCreation(IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE 
     return true;
   }
   if (!factory) return true;
-  const DWORD queryUsage = usage & (kNonQueryUsageMask | D3DUSAGE_DYNAMIC);
+  // A37: exclude D3DUSAGE_AUTOGENMIPMAP from the creation format gate so
+  // formats that report D3DOK_NOAUTOGEN (DXT1-5, A8, 32-bit float, ATI1/2)
+  // still create single-level textures; peAutogenTextureCreationHResult
+  // enforces volume/SYSTEMMEM/levels>1 rules right after.
+  const DWORD queryUsage =
+      usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_DYNAMIC);
   return SUCCEEDED(
       factory->CheckDeviceFormat(adapter, deviceType, D3DFMT_X8R8G8B8, queryUsage, rtype, fmt));
 }

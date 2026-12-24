@@ -292,15 +292,23 @@ int main(int argc, char** argv) {
 
   for (i = start_idx; i < end_idx; ++i) {
     unsigned int failures_before;
+    unsigned int skips_before;
 
     if (name_substr && !strstr(tests[i].name, name_substr)) continue;
 
     failures_before = checks_failed;
+    skips_before = tests_skipped;
     current_test = tests[i].name;
     printf("RUN  [%u:%s]\n", i, current_test);
     tests[i].func(&api);
     pump_window_messages();
-    printf("%s [%s]\n", checks_failed == failures_before ? "PASS" : "FAIL", current_test);
+    if (checks_failed != failures_before) {
+      printf("FAIL [%s]\n", current_test);
+    } else if (tests_skipped != skips_before) {
+      printf("SKIP [%s]\n", current_test);
+    } else {
+      printf("PASS [%s]\n", current_test);
+    }
   }
 
   printf("SUMMARY checks=%u failures=%u skips=%u\n", checks_run, checks_failed, tests_skipped);

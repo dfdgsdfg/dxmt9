@@ -231,7 +231,11 @@ static inline IDirect3DDevice9* create_base_device(IDirect3D9* d3d9, HWND window
   if (FAILED(hr)) {
     char hr_buffer[16];
     print_hr(hr_buffer, sizeof(hr_buffer), hr);
-    skip_current_test("CreateDevice failed with %s", hr_buffer);
+    if (hr == D3DERR_NOTAVAILABLE) {
+      skip_current_test("CreateDevice failed with %s", hr_buffer);
+    } else {
+      report_failure(__FILE__, __LINE__, "CreateDevice failed with %s", hr_buffer);
+    }
     return NULL;
   }
 
@@ -270,7 +274,11 @@ static inline IDirect3DDevice9Ex* create_ex_device(IDirect3D9Ex* d3d9ex, HWND wi
   if (FAILED(hr)) {
     char hr_buffer[16];
     print_hr(hr_buffer, sizeof(hr_buffer), hr);
-    skip_current_test("CreateDeviceEx failed with %s", hr_buffer);
+    if (hr == D3DERR_NOTAVAILABLE) {
+      skip_current_test("CreateDeviceEx failed with %s", hr_buffer);
+    } else {
+      report_failure(__FILE__, __LINE__, "CreateDeviceEx failed with %s", hr_buffer);
+    }
     return NULL;
   }
 

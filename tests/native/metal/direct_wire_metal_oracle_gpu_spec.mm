@@ -7938,6 +7938,35 @@ int main(int argc, char** argv) {
           std::printf("PASS: direct-wire-c24-failstop-reset-preserves-managed-patches\n");
         }
         {
+          // C27: dxmt9c_buffer_read_subrange must wait for queued/in-flight
+          // MANAGED GPU patches instead of returning stale bytes.
+          Fixture c27Fx;
+          auto* vb = dxmt9c_device_create_vertex_buffer_shared(c27Fx.device, 256u, 0u, 0u,
+                                                               1u /*MANAGED*/, nullptr, nullptr);
+          check(vb != nullptr, "C27 create MANAGED VB");
+          void* ptr = nullptr;
+          check(dxmt9c_buffer_lock(vb, 0u, 256u, &ptr, 0u) == 0 && ptr != nullptr,
+                "C27 initial lock");
+          std::memset(ptr, 0x11, 256u);
+          check(dxmt9c_buffer_unlock(vb) == 0, "C27 initial unlock");
+          for (std::uint32_t iter = 0u; iter < 32u; ++iter) {
+            const std::uint8_t val = static_cast<std::uint8_t>(0x20u + iter);
+            const std::array<resources::ManagedPatchSlice, 1> slices{
+                {{.dstOffset = 16u, .srcOffset = 0u, .size = 16u}}};
+            const std::vector<std::uint8_t> patch(16u, val);
+            check(c27Fx.upper()->patchManagedBufferRangesGpu(vb->obj->handle(), slices, patch,
+                                                             /*waitIfFull=*/true),
+                  "C27 enqueue GPU patch");
+            std::array<std::uint8_t, 16> rb{};
+            check(dxmt9c_buffer_read_subrange(vb, 16u, 16u, rb.data()) == 0, "C27 read_subrange");
+            for (std::uint8_t b : rb) {
+              check(b == val, "C27 read_subrange returned stale MANAGED bytes");
+            }
+          }
+          dxmt9c_buffer_release(vb);
+          std::printf("PASS: direct-wire-c27-read-subrange-waits-managed-patch\n");
+        }
+        {
           // R17 / R18 / R19 / R20 FFP math regressions on both AIR and MSL backends.
           constexpr std::uint32_t kFfpSize = 64u;
           Fixture ffpFx;

@@ -165,7 +165,7 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
   TextureRecord record;
   record.desc = desc;
   record.directShape = computeDirectTextureShape(desc.type, desc.format);
-  record.physicalMipLevels = physicalTextureMipLevelCount(desc);
+  record.physicalMipLevels = physicalTextureMipLevelCount(desc, limits);
   if (desc.pool == core::Pool::SystemMem || desc.pool == core::Pool::Managed) {
     const u32 slices = desc.type == core::TextureType::Cube ? 6u : 1u;
     const u32 levels = std::max(1u, std::min(desc.levels, record.physicalMipLevels));

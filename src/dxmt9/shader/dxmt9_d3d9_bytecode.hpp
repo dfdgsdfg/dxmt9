@@ -7,6 +7,7 @@
 #include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -313,5 +314,32 @@ static_assert(kD3DSPR_TEMPFLOAT16 == ::dxmt9::api_constants::kD3DSPR_TEMPFLOAT16
 static_assert(kD3DSPR_MISCTYPE == ::dxmt9::api_constants::kD3DSPR_MISCTYPE);
 static_assert(kD3DSPR_LABEL == ::dxmt9::api_constants::kD3DSPR_LABEL);
 static_assert(kD3DSPR_PREDICATE == ::dxmt9::api_constants::kD3DSPR_PREDICATE);
+
+// Single source of truth for which operand index begins source registers in
+// D3DBC instructions (R24): control-flow ops (including BREAKC) read operand 0
+// as a source, while DEF/DEFI/DEFB/DCL/LABEL/CALL carry non-register literals.
+[[nodiscard]] inline constexpr std::size_t d3dbcSourceOperandBegin(
+    u32 opcode, std::size_t operandCount) noexcept {
+  switch (opcode) {
+    case kD3DSIO_IF:
+    case kD3DSIO_IFC:
+    case kD3DSIO_BREAKC:
+    case kD3DSIO_BREAKP:
+    case kD3DSIO_TEXDEPTH:
+    case kD3DSIO_REP:
+      return 0u;
+    case kD3DSIO_LOOP:
+      return operandCount > 1u ? 1u : 0u;
+    case kD3DSIO_DEF:
+    case kD3DSIO_DEFI:
+    case kD3DSIO_DEFB:
+    case kD3DSIO_DCL:
+    case kD3DSIO_LABEL:
+    case kD3DSIO_CALL:
+      return operandCount;
+    default:
+      return 1u;
+  }
+}
 
 }  // namespace dxmt9::d3d9bc

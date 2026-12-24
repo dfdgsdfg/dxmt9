@@ -306,6 +306,30 @@ void testPartialFillColorAndPackedYuvBlockGeometry() {
         "YUY2 block geometry must be 2x1 @ 4 bytes");
   check(formatBlockWidth(Format::UYVY) == 2u && formatBlockBytes(Format::UYVY) == 4u,
         "UYVY block geometry must be 2x1 @ 4 bytes");
+
+  // A36: COPY/FLIP/DISCARD must succeed with MultiSampleType::None (mapped to 0
+  // for the 0-based generated validator), and COPY/FLIP must reject MSAA > None.
+  for (u32 swapEffect : {1u, 2u, 3u}) {
+    PresentParameters pp{};
+    pp.backBufferWidth = 16;
+    pp.backBufferHeight = 16;
+    pp.backBufferFormat = Format::A8R8G8B8;
+    pp.backBufferCount = 1;
+    pp.swapEffect = swapEffect;
+    pp.multiSampleType = MultiSampleType::None;
+    pp.windowed = true;
+    pp.deviceWindow = Handle{12u + swapEffect};
+    check(factory.createDevice(0, pp) != nullptr,
+          "A36: SwapEffect with MultiSampleType::None must succeed");
+    if (swapEffect != 1u) {
+      pp.multiSampleType = MultiSampleType::Two;
+      check(factory.createDevice(0, pp) == nullptr,
+            "A36: COPY/FLIP with MultiSampleType::Two must be rejected");
+      pp.multiSampleType = MultiSampleType::Four;
+      check(factory.createDevice(0, pp) == nullptr,
+            "A36: COPY/FLIP with MultiSampleType::Four must be rejected");
+    }
+  }
 }
 
 }  // namespace

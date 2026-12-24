@@ -137,31 +137,10 @@ const MetalDirectBackendOps::CachedShaderUsage& MetalDirectBackendOps::resolveSh
       noteConstantUsage(hostReads, kind, index);
     };
     for (const auto& instruction : module.instructions) {
-      // Keep source classification identical to collectConstantUsage: control
-      // flow can read operand zero, while DEF operands are literal bits.
-      std::size_t sourceBegin = 1;
-      switch (instruction.opcode) {
-        case kD3DSIO_IF:
-        case kD3DSIO_IFC:
-        case kD3DSIO_BREAKP:
-        case kD3DSIO_TEXDEPTH:
-        case kD3DSIO_REP:
-          sourceBegin = 0;
-          break;
-        case kD3DSIO_LOOP:
-          sourceBegin = instruction.operands.size() > 1 ? 1u : 0u;
-          break;
-        case kD3DSIO_DEF:
-        case kD3DSIO_DEFI:
-        case kD3DSIO_DEFB:
-        case kD3DSIO_DCL:
-        case kD3DSIO_LABEL:
-        case kD3DSIO_CALL:
-          sourceBegin = instruction.operands.size();
-          break;
-        default:
-          break;
-      }
+      // Share source classification with collectConstantUsage (R24): control
+      // flow (including BREAKC) reads operand 0, while DEF operands are literals.
+      const std::size_t sourceBegin =
+          d3dbcSourceOperandBegin(instruction.opcode, instruction.operands.size());
       for (std::size_t i = sourceBegin; i < instruction.operands.size(); ++i) {
         const auto src = decodeRegisterRef(instruction.operands[i], module.stage);
         noteHostRead(src.kind, src.index);
