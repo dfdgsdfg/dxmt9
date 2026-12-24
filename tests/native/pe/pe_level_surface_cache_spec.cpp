@@ -206,6 +206,33 @@ void testContainerSubresourceTableCanonicalIdentityAndDelegatedRefcount() {
   check(container.destroyedChildren == 3, "destroyAll is idempotent");
 }
 
+void testInitialManagedTextureLock() {
+  using namespace dxmt9::api_constants;
+  dxmt9::d3d9::pe::PeSubresourceLockTable<2u> table;
+  const auto* level = table.slot(0u);
+  constexpr auto read = kD3DLOCK_READONLY;
+  constexpr auto managed = kD3DPOOL_MANAGED;
+  check(level->initialLockFlags(read, managed, true, true) == 0u,
+        "Gothic 3 can initialize a fresh managed mip through a full READONLY lock");
+  check(level->initialLockFlags(read, managed, true, false) == read,
+        "normal profiles preserve READONLY");
+  check(level->initialLockFlags(read, managed, false, true) == read,
+        "partial reads retain their original intent");
+  for (auto pool : {kD3DPOOL_DEFAULT, kD3DPOOL_SYSTEMMEM, kD3DPOOL_SCRATCH}) {
+    check(level->initialLockFlags(read, pool, true, true) == read,
+          "other resource pools preserve READONLY");
+  }
+  for (auto flags : {0u, kD3DLOCK_NOSYSLOCK, read | kD3DLOCK_NOSYSLOCK}) {
+    check(level->initialLockFlags(flags, managed, true, true) == flags,
+          "unrelated lock combinations remain unchanged");
+  }
+  table.markWritten(0u);
+  check(level->initialLockFlags(read, managed, true, true) == read,
+        "repeated reads of initialized levels stay read-only");
+  check(table.slot(1u)->initialLockFlags(read, managed, true, true) == 0u,
+        "an unwritten sibling mip still needs initialization");
+}
+
 void testSubresourceLockTableAndGdiDibLayout() {
   dxmt9::d3d9::pe::PeSubresourceLockTable<4u> table;
   check(table.allowFreshOrDiscardUma(0u, false), "fresh subresource allows non-DISCARD UMA");
@@ -275,6 +302,7 @@ int main() {
   testReleaseAllVisitsEveryResolvedEntryOnce();
   testReuseAfterRelease();
   testContainerSubresourceTableCanonicalIdentityAndDelegatedRefcount();
+  testInitialManagedTextureLock();
   testSubresourceLockTableAndGdiDibLayout();
 
   if (failures != 0) {

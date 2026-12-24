@@ -25,6 +25,7 @@
 
 #include <cstdlib>
 #include <new>
+#include <string_view>
 
 namespace {
 
@@ -55,9 +56,11 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
   dxmt9::d3d9::pe::dxmt9PeEnsureHotKnobsInitialized();
   // A second device can be created while the first reads these cached
   // flags without locking. Only the first constructor may publish them.
-  static std::once_flag loggingFlags;
-  std::call_once(loggingFlags, [] {
+  static std::once_flag deviceFlags;
+  std::call_once(deviceFlags, [] {
     dxmt9::d3d9::pe::peHotKnobs.debugLog = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
+    dxmt9::d3d9::pe::peHotKnobs.writableInitialManagedLock =
+        std::string_view(dxmt9::util::runtimeConfig().detectedAppProfileName) == "gothic-3";
   });
   stateBlockContext_.device = this;
   bufferContext_.device = this;

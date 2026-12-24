@@ -27,6 +27,19 @@ struct PeSubresourceLockSlot {
   std::uint32_t lockFlags = 0u;
   void* lockBits = nullptr;
   PeUmaTexLockSlot umaSlot{};
+
+  // Gothic 3 initializes managed mip levels through full READONLY locks.
+  // Correct the intent before choosing UMA or the WoW64 shadow path. Keep
+  // subsequent reads read-only.
+  [[nodiscard]] std::uint32_t initialLockFlags(std::uint32_t flags, std::uint32_t pool,
+                                               bool fullLevel,
+                                               bool writableInitialLock) const noexcept {
+    if (writableInitialLock && !written && fullLevel && pool == api_constants::kD3DPOOL_MANAGED &&
+        flags == api_constants::kD3DLOCK_READONLY) {
+      return 0u;
+    }
+    return flags;
+  }
 };
 
 struct PeTextureUmaSyncState {

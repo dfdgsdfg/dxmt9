@@ -541,6 +541,11 @@ public:
       return S_OK;
     }
     flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
+    if (context_ && haveDesc && lockSlot) {
+      flags = lockSlot->initialLockFlags(flags, desc.pool,
+                                         isFullExtentRect(pRect, desc.width, desc.height),
+                                         dxmt9::d3d9::pe::peHotKnobs.writableInitialManagedLock);
+    }
     // Zero-copy in-stream UMA upload fast path: full-level write-only locks on
     // non-RT/DS direct-format MANAGED or DEFAULT|DYNAMIC textures allocate
     // directly from the low-4GB shared UMA upload ring with 0 bridge crossings.

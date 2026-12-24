@@ -519,6 +519,11 @@ public:
     } else {
       flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
     }
+    if (context_ && haveDesc && ownerIsTexture2D_) {
+      flags = lockSlot_->initialLockFlags(flags, desc.pool,
+                                          isFullExtentRect(pRect, desc.width, desc.height),
+                                          dxmt9::d3d9::pe::peHotKnobs.writableInitialManagedLock);
+    }
     // Zero-copy in-stream UMA upload fast path for texture/cube level surfaces
     // (D3DXCreateTextureFromFileInMemoryEx / D3DXLoadSurfaceFromMemory lock
     // levels via GetSurfaceLevel -> Surface::LockRect).

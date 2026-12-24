@@ -33,6 +33,7 @@ struct PeHotKnobs {
   bool perfFrameSampling = false;
   std::uint64_t perfQpcFrequency = 0u;
   bool debugLog = false;
+  bool writableInitialManagedLock = false;
   bool recorderChunkLog = false;
   bool recorderFaultsEnabled = false;
   std::uint32_t maxPendingCommandRecords = kDefaultMaxPendingCommandRecords;
