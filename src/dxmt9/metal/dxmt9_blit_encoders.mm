@@ -101,12 +101,24 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
   }
   const u32 width = static_cast<u32>(sourceRect.right - sourceRect.left);
   const u32 height = static_cast<u32>(sourceRect.bottom - sourceRect.top);
-  const u32 bpp = core::bytesPerPixel(format);
-  if (!sourceTexture || bpp == 0 || width > std::numeric_limits<u32>::max() / bpp) {
+  const u32 bw = core::formatBlockWidth(format);
+  const u32 bh = core::formatBlockHeight(format);
+  const u32 blockBytes = core::formatBlockBytes(format);
+  if (!sourceTexture || blockBytes == 0u) {
     return false;
   }
-  const u32 pitch = width * bpp;
-  const std::uint64_t byteCount = static_cast<std::uint64_t>(pitch) * height;
+  if ((bw > 1u || bh > 1u) &&
+      ((static_cast<u32>(sourceRect.left) % bw) != 0u ||
+       (static_cast<u32>(sourceRect.top) % bh) != 0u)) {
+    return false;
+  }
+  const u32 pitch = core::formatRowPitch(format, width);
+  const u32 rows = core::formatRowCount(format, height);
+  if (pitch == 0u || rows == 0u ||
+      rows > std::numeric_limits<std::uint64_t>::max() / pitch) {
+    return false;
+  }
+  const std::uint64_t byteCount = static_cast<std::uint64_t>(pitch) * rows;
   if (byteCount == 0u || byteCount > std::numeric_limits<std::size_t>::max()) {
     return false;
   }

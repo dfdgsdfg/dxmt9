@@ -458,6 +458,32 @@ bool CommandQueue::drainDirectEncodeQueue() {
          !directEncodeQueue_.progress().failStop;
 }
 
+namespace {
+void mergeDirtySnapshotIntoPool(
+    resources::Pool& pool, const direct_wire::DirectUpdateTextureDirtySnapshot& snap) noexcept {
+  if (!snap.srcTextureHandle) return;
+  try {
+    resources::TextureDirtySnapshot resSnap{};
+    resSnap.allDirty = snap.allDirty;
+    resSnap.slices = snap.slices;
+    resSnap.levels = snap.levels;
+    resSnap.subresources.resize(snap.subresources.size());
+    for (std::size_t i = 0u; i < snap.subresources.size(); ++i) {
+      auto& dstBoxes = resSnap.subresources[i].boxes;
+      dstBoxes.reserve(snap.subresources[i].boxes.size());
+      for (const auto& b : snap.subresources[i].boxes) {
+        dstBoxes.push_back({b.left, b.top, b.front, b.right, b.bottom, b.back, b.dirty});
+      }
+    }
+    pool.mergeTextureDirtySnapshot(snap.srcTextureHandle, resSnap);
+  } catch (...) {
+    resources::TextureDirtySnapshot fallback{};
+    fallback.allDirty = true;
+    pool.mergeTextureDirtySnapshot(snap.srcTextureHandle, fallback);
+  }
+}
+}  // namespace
+
 bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
     void (*beforeWorkerRestart)(void*) noexcept, void* ctx) {
   const auto p0 = directEncodeQueue_.progress();
@@ -503,8 +529,29 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
     if (!pool || !patch.buffer || patch.slices.empty() || patch.bytes.empty()) return;
     (void)pool->applyManagedBufferPatchCpu(patch.buffer.value, patch.slices, patch.bytes);
   };
-  if (!directEncodeQueue_.resetAfterFailStop(applyDroppedPatch, &pool_)) {
+  direct_wire::FailStopDroppedWork dropped{};
+  if (!directEncodeQueue_.resetAfterFailStop(applyDroppedPatch, &pool_, &dropped)) {
     return false;
+  }
+  // C29: replay dropped offloaded texture uploads and restore consumed
+  // UpdateTexture dirty snapshots once GPU is idle and queue lock is released.
+  std::vector<direct_wire::DirectTextureUploadTask> failedUploads;
+  {
+    std::lock_guard lock(failedTexUploadsMutex_);
+    failedUploads.swap(failedTexUploads_);
+  }
+  for (auto& task : failedUploads) {
+    if (task.recoverOnFailStopFn) {
+      (void)task.recoverOnFailStopFn(task.applyCtx);
+    }
+  }
+  for (auto& task : dropped.textureUploads) {
+    if (task.recoverOnFailStopFn) {
+      (void)task.recoverOnFailStopFn(task.applyCtx);
+    }
+  }
+  for (const auto& snap : dropped.dirtySnapshots) {
+    mergeDirtySnapshotIntoPool(pool_, snap);
   }
   if (beforeWorkerRestart) {
     beforeWorkerRestart(ctx);
@@ -824,6 +871,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
         if (!flushDeferred()) return;
         succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
       }
+      if (!succeeded && texUpload->recoverOnFailStopFn != nullptr) {
+        std::lock_guard lock(failedTexUploadsMutex_);
+        failedTexUploads_.push_back(std::move(*texUpload));
+      }
     } else if (auto* bufPatch = std::get_if<direct_wire::DirectBufferPatchTask>(&item.payload)) {
       succeeded = ops.encodeInlineBufferPatch(
           bufPatch->buffer, bufPatch->dstMetalHandle, bufPatch->dstSubOffset, bufPatch->dstOffset,
@@ -1071,6 +1122,12 @@ void CommandQueue::runDirectWireEncodeLoop() {
       const bool drained = succeeded || result.prefixDrained || ops.drainCommittedPrefixFence();
       if (!chunk.splitForCompletion(completion)) std::terminate();
       if (!succeeded) {
+        // C29: restore consumed UpdateTexture dirty snapshots on chunk encode failure
+        // so a subsequent Reset + UpdateTexture does not silently drop source changes.
+        for (const auto& snap : chunk.updateTextureDirtySnapshots) {
+          mergeDirtySnapshotIntoPool(pool_, snap);
+        }
+        chunk.updateTextureDirtySnapshots.clear();
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                    "worker encode failed seq=%llu prefixDrained=%u committed=%u draws=%u passes=%u",
                    static_cast<unsigned long long>(seq), drained, result.committedSubCbs,

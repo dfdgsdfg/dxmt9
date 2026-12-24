@@ -189,6 +189,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDisplayMode(UINT sc, D3DDISPLAYMODE
     dxmt9DeviceDebugLog("device_get_display_mode -> hr=0x%08x", (unsigned)hr);
     return hr;
   }
+  if (cpp.windowed && factory_ && SUCCEEDED(factory_->GetAdapterDisplayMode(adapter_, pMode))) {
+    dxmt9DeviceDebugLog("device_get_display_mode (windowed) -> %ux%u fmt=%u hz=%u", pMode->Width,
+                        pMode->Height, (unsigned)pMode->Format, pMode->RefreshRate);
+    return S_OK;
+  }
   pMode->Width = cpp.backBufferWidth;
   pMode->Height = cpp.backBufferHeight;
   pMode->RefreshRate = cpp.fullScreenRefreshRateHz;
@@ -1471,6 +1476,20 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFrontBufferData(UINT sc,
   return hr;
 }
 
+namespace {
+bool peSurfaceIsTextureLevel(IDirect3DSurface9* surface) noexcept {
+  if (!surface) return false;
+  IUnknown* container = nullptr;
+  if (SUCCEEDED(surface->GetContainer(IID_IDirect3DBaseTexture9,
+                                      reinterpret_cast<void**>(&container))) &&
+      container) {
+    container->Release();
+    return true;
+  }
+  return false;
+}
+}  // namespace
+
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, const RECT* srcRect,
                                                       IDirect3DSurface9* dst, const RECT* dstRect,
                                                       D3DTEXTUREFILTERTYPE filter) noexcept {
@@ -1529,6 +1548,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
               static_cast<std::uint32_t>(sdSrc.Pool), static_cast<std::uint32_t>(sdDst.Pool))) {
         return D3DERR_INVALIDCALL;
       }
+      if (peSurfaceIsTextureLevel(dst) &&
+          (sdDst.Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) == 0u) {
+        return D3DERR_INVALIDCALL;
+      }
       const bool srcIsDepth = isDepth(sdSrc.Format);
       const bool dstIsDepth = isDepth(sdDst.Format);
       const bool compatibleDepthPair =
@@ -1541,9 +1564,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
         return D3DERR_INVALIDCALL;
       }
       if (srcIsDepth || dstIsDepth) {
-        // Wine depth_blit_test (visual.c:14800-14825) & A27: depth StretchRect
-        // requires full matching-size non-MSAA surfaces; rejecting here prevents
-        // Unix StretchRectPath::Invalid from fail-stopping the device.
+        // Wine depth_blit_test (visual.c:14800-14825) & A27/A56: depth StretchRect
+        // requires outside-scene full matching-size non-MSAA surfaces; rejecting here
+        // prevents Unix StretchRectPath::Invalid from fail-stopping the device.
+        if (inScene_) {
+          return D3DERR_INVALIDCALL;
+        }
         const bool fullSrc = !srcRect || (srcRect->left == 0 && srcRect->top == 0 &&
                                           static_cast<UINT>(srcRect->right) == sdSrc.Width &&
                                           static_cast<UINT>(srcRect->bottom) == sdSrc.Height);
@@ -1682,6 +1708,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, co
     D3DSURFACE_DESC sd{};
     if (SUCCEEDED(pSurf->GetDesc(&sd))) {
       if (sd.Pool != D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL;
+      if (peSurfaceIsTextureLevel(pSurf) && (sd.Usage & D3DUSAGE_RENDERTARGET) == 0u) {
+        return D3DERR_INVALIDCALL;
+      }
       if (pRect &&
           (pRect->left < 0 || pRect->top < 0 || static_cast<UINT>(pRect->right) > sd.Width ||
            static_cast<UINT>(pRect->bottom) > sd.Height)) {
@@ -1732,6 +1761,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
   // height of zero is rejected with D3DERR_INVALIDCALL.
   if (w == 0 || h == 0) return D3DERR_INVALIDCALL;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (pool == D3DPOOL_DEFAULT && !peFormatAllowedForCreation(factory_, adapter_, deviceType_,
+                                                             D3DRTYPE_SURFACE, 0u, fmt, pool)) {
+    return D3DERR_INVALIDCALL;
+  }
   const HRESULT poolHr = peResourcePoolUsageHResult(
       dxmt9::d3d9::generated::ResourceKind::OffscreenPlainSurface, extended_, pool, 0u);
   if (FAILED(poolHr)) return poolHr;

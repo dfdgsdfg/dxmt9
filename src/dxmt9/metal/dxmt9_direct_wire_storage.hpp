@@ -191,12 +191,17 @@ struct DirectUpdateTextureDirtyBox {
   bool dirty = false;
 };
 
+struct DirectUpdateTextureDirtySubresource {
+  std::vector<DirectUpdateTextureDirtyBox> boxes;
+};
+
 struct DirectUpdateTextureDirtySnapshot {
   std::uint32_t recordIndex = 0u;
+  core::Handle srcTextureHandle{};
   bool allDirty = false;
   std::uint32_t slices = 0u;
   std::uint32_t levels = 0u;
-  std::vector<DirectUpdateTextureDirtyBox> subresources;
+  std::vector<DirectUpdateTextureDirtySubresource> subresources;
 };
 
 [[nodiscard]] inline const DirectUpdateTextureDirtySnapshot* findUpdateTextureDirtySnapshot(

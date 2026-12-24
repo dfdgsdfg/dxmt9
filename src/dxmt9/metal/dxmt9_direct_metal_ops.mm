@@ -567,7 +567,17 @@ bool MetalDirectBackendOps::emitSurfaceOp(
       bt = std::min(((bt + bh - 1u) / bh) * bh, mipH);
       bk = std::min(bk, mipD);
       if (r > l && bt > t && bk > f) {
-        regions.push_back({slice, srcLevel, dstLevel, l, t, f, r - l, bt - t, bk - f});
+        const PendingCopyRegion cand{slice, srcLevel, dstLevel, l, t, f, r - l, bt - t, bk - f};
+        bool dup = false;
+        for (const auto& e : regions) {
+          if (e.slice == cand.slice && e.srcLevel == cand.srcLevel && e.dstLevel == cand.dstLevel &&
+              e.x == cand.x && e.y == cand.y && e.z == cand.z && e.w == cand.w && e.h == cand.h &&
+              e.d == cand.d) {
+            dup = true;
+            break;
+          }
+        }
+        if (!dup) regions.push_back(cand);
       }
     };
     auto collectFromBoxes = [&](bool allDirty, std::uint32_t trkSlices, std::uint32_t trkLevels,
@@ -586,31 +596,26 @@ bool MetalDirectBackendOps::emitSurfaceOp(
             pushRegion(s, srcLevel, dstLevel, 0u, 0u, 0u, mipW, mipH, mipD);
             continue;
           }
-          bool any = false;
-          std::uint32_t uL = mipW, uT = mipH, uF = mipD, uR = 0u, uB = 0u, uK = 0u;
-          auto merge = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df, std::uint32_t dr,
-                           std::uint32_t db, std::uint32_t dk) {
-            any = true;
-            uL = std::min(uL, dl);
-            uT = std::min(uT, dt);
-            uF = std::min(uF, df);
-            uR = std::max(uR, dr);
-            uB = std::max(uB, db);
-            uK = std::max(uK, dk);
-          };
           if (s < trkSlices && srcLevel < trkLevels) {
-            const auto& d = subresources[static_cast<std::size_t>(s) * trkLevels + srcLevel];
-            if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
+            for (const auto& d :
+                 subresources[static_cast<std::size_t>(s) * trkLevels + srcLevel].boxes) {
+              if (d.dirty) {
+                pushRegion(s, srcLevel, dstLevel, d.left, d.top, d.front, d.right, d.bottom,
+                           d.back);
+              }
+            }
           }
-          if (srcLevel > 0u && lvl0 && lvl0->dirty) {
+          if (srcLevel > 0u && lvl0) {
             const std::uint32_t sh = std::min(srcLevel, 31u);
-            const std::uint32_t scaleR = (lvl0->right + ((1u << sh) - 1u)) >> sh;
-            const std::uint32_t scaleB = (lvl0->bottom + ((1u << sh) - 1u)) >> sh;
-            const std::uint32_t scaleK = (lvl0->back + ((1u << sh) - 1u)) >> sh;
-            merge(lvl0->left >> sh, lvl0->top >> sh, lvl0->front >> sh, scaleR, scaleB, scaleK);
-          }
-          if (any) {
-            pushRegion(s, srcLevel, dstLevel, uL, uT, uF, uR, uB, uK);
+            const std::uint32_t roundMask = (1u << sh) - 1u;
+            for (const auto& d : lvl0->boxes) {
+              if (!d.dirty) continue;
+              const std::uint32_t scaleR = (d.right + roundMask) >> sh;
+              const std::uint32_t scaleB = (d.bottom + roundMask) >> sh;
+              const std::uint32_t scaleK = (d.back + roundMask) >> sh;
+              pushRegion(s, srcLevel, dstLevel, d.left >> sh, d.top >> sh, d.front >> sh, scaleR,
+                         scaleB, scaleK);
+            }
           }
         }
       }
@@ -682,7 +687,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(
     if (usedLiveTracker && src->dirtyTracker) {
       std::lock_guard dirtyLock(src->dirtyTracker->mutex);
       src->dirtyTracker->allDirty = false;
-      for (auto& d : src->dirtyTracker->subresources) d.dirty = false;
+      for (auto& d : src->dirtyTracker->subresources) d.clear();
     }
     activeCbHasEncodedWork_ = true;
     return true;

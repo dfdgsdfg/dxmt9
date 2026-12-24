@@ -1007,8 +1007,8 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
     } else if (dstLayout.specular && srcLayout.specular) {
       (void)requireSpecularRead();
     }
-    if (dstLayout.psize && !requirePSizeRead()) {
-      return invalid("psize passthrough missing");
+    if (dstLayout.psize && srcLayout.psize) {
+      (void)requirePSizeRead();
     }
     if (processLighting) {
       if (!requireMaterialColorRead(renderStateValue(D3DRS_DIFFUSEMATERIALSOURCE))) {
@@ -1026,7 +1026,7 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       }
     }
     for (UINT i = 0; i < dstLayout.texCount; ++i) {
-      if (dstLayout.texBytes[i] == 0u) continue;
+      if (dstLayout.texBytes[i] == 0u || srcLayout.texBytes[i] == 0u) continue;
       if (!requireTexRead(i, true)) return invalid("texcoord passthrough mismatch");
     }
   }
@@ -1634,7 +1634,7 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       fixedPosition[0] = in[0];
       fixedPosition[1] = in[1];
       fixedPosition[2] = in[2];
-      if (dstLayout.psize) {
+      if (dstLayout.psize && srcLayout.psize) {
         const auto* psizeSource = srcBase[srcLayout.psizeStream] +
                                   sourceOffset(srcLayout.psizeStream, i) + srcLayout.psizeOffset;
         std::memcpy(&psizeOut, psizeSource, sizeof(psizeOut));
@@ -1728,7 +1728,7 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
         invW,
     };
     std::memcpy(dstVertex + dstLayout.positionOffset, out, sizeof(out));
-    if (dstLayout.psize) {
+    if (dstLayout.psize && (programmable || srcLayout.psize)) {
       std::memcpy(dstVertex + dstLayout.psizeOffset, &psizeOut, sizeof(psizeOut));
     }
     ProcessFixedFunctionLightingColors lightingColors{};
@@ -1837,22 +1837,19 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
       }
     }
     if (dstLayout.specular) {
+      DWORD specularColor = 0u;
       if (programmable) {
-        const DWORD color = packD3DColor(specularOut);
-        std::memcpy(dstVertex + dstLayout.specularOffset, &color, sizeof(color));
+        specularColor = packD3DColor(specularOut);
       } else if (processSpecularLighting) {
-        const DWORD color = fixedFunctionLightingColors().specular;
-        std::memcpy(dstVertex + dstLayout.specularOffset, &color, sizeof(color));
+        specularColor = fixedFunctionLightingColors().specular;
       } else if (!srcLayout.specular) {
-        constexpr DWORD kDefaultSpecular = 0x00000000u;
-        std::memcpy(dstVertex + dstLayout.specularOffset, &kDefaultSpecular,
-                    sizeof(kDefaultSpecular));
+        specularColor = 0x00000000u;
       } else {
         const auto* specularSource = srcBase[srcLayout.specularStream] +
                                      sourceOffset(srcLayout.specularStream, i) +
                                      srcLayout.specularOffset;
         if (srcLayout.specularType == D3DDECLTYPE_D3DCOLOR) {
-          std::memcpy(dstVertex + dstLayout.specularOffset, specularSource, 4u);
+          std::memcpy(&specularColor, specularSource, 4u);
         } else {
           std::array<float, 4> decoded{};
           if (!decodeProcessDeclVector(specularSource, srcLayout.specularType,
@@ -1860,10 +1857,45 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
             hr = D3DERR_INVALIDCALL;
             break;
           }
-          const DWORD color = packD3DColor(decoded.data());
-          std::memcpy(dstVertex + dstLayout.specularOffset, &color, sizeof(color));
+          specularColor = packD3DColor(decoded.data());
         }
       }
+      if (!programmable && renderStateValue(D3DRS_FOGENABLE) != 0u) {
+        const DWORD fogMode = renderStateValue(D3DRS_FOGVERTEXMODE);
+        if (fogMode >= D3DFOG_EXP && fogMode <= D3DFOG_LINEAR) {
+          const float fogPos[4] = {fixedPosition[0], fixedPosition[1], fixedPosition[2], 1.0f};
+          float cameraPos[4]{};
+          transformPoint(fogPos, viewMatrix, cameraPos);
+          const bool rangeFog = renderStateValue(D3DRS_RANGEFOGENABLE) != 0u;
+          const float fogDepth =
+              rangeFog ? std::sqrt(cameraPos[0] * cameraPos[0] + cameraPos[1] * cameraPos[1] +
+                                   cameraPos[2] * cameraPos[2])
+                       : std::fabs(cameraPos[2]);
+          const DWORD startBits = renderStateValue(D3DRS_FOGSTART);
+          const DWORD endBits = renderStateValue(D3DRS_FOGEND);
+          const DWORD densityBits = renderStateValue(D3DRS_FOGDENSITY);
+          float fogStart = 0.0f;
+          float fogEnd = 0.0f;
+          float fogDensity = 0.0f;
+          std::memcpy(&fogStart, &startBits, sizeof(fogStart));
+          std::memcpy(&fogEnd, &endBits, sizeof(fogEnd));
+          std::memcpy(&fogDensity, &densityBits, sizeof(fogDensity));
+          float fogFactor = 1.0f;
+          if (fogMode == D3DFOG_EXP) {
+            fogFactor = std::exp(-fogDensity * fogDepth);
+          } else if (fogMode == D3DFOG_EXP2) {
+            const float d = fogDensity * fogDepth;
+            fogFactor = std::exp(-(d * d));
+          } else {
+            fogFactor = (fogEnd == fogStart) ? (fogDepth < fogEnd ? 1.0f : 0.0f)
+                                             : ((fogEnd - fogDepth) / (fogEnd - fogStart));
+          }
+          fogFactor = clamp01(fogFactor);
+          specularColor =
+              (specularColor & 0x00ffffffu) | (static_cast<DWORD>(floatColorByte(fogFactor)) << 24u);
+        }
+      }
+      std::memcpy(dstVertex + dstLayout.specularOffset, &specularColor, sizeof(specularColor));
     }
     for (UINT tex = 0; tex < dstLayout.texCount; ++tex) {
       if (dstLayout.texBytes[tex] == 0u) continue;
@@ -1873,7 +1905,7 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
           hr = D3DERR_INVALIDCALL;
           break;
         }
-      } else {
+      } else if (srcLayout.texBytes[tex] != 0u) {
         const auto* texSource = srcBase[srcLayout.texStream[tex]] +
                                 sourceOffset(srcLayout.texStream[tex], i) +
                                 srcLayout.texOffset[tex];

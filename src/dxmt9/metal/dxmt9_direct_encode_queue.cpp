@@ -1466,7 +1466,8 @@ void DirectEncodeQueue::enterFailStop() {
 }
 bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
                                                                   const DirectBufferPatchTask&) noexcept,
-                                           void* onDroppedPatchCtx) {
+                                           void* onDroppedPatchCtx,
+                                           FailStopDroppedWork* outDropped) {
   std::lock_guard lock(mutex_);
   if (stoppedAtomic_.load(std::memory_order_acquire)) {
     return false;
@@ -1476,7 +1477,7 @@ bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
   }
   const std::uint64_t lastOrd = lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
   const std::uint64_t lastSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
-  if (onDroppedPatch != nullptr) {
+  if (onDroppedPatch != nullptr || outDropped != nullptr) {
     const std::uint64_t head = spscHead_.load(std::memory_order_acquire);
     const std::uint64_t tail = spscTail_.load(std::memory_order_acquire);
     const std::uint64_t count =
@@ -1484,9 +1485,32 @@ bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
     for (std::uint64_t i = 0u; i < count; ++i) {
       const std::uint64_t pos = head + i;
       auto& slot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];
-      if (slot.item.has_value()) {
-        if (const auto* patch = std::get_if<DirectBufferPatchTask>(&slot.item->payload)) {
+      if (!slot.item.has_value()) continue;
+      if (auto* patch = std::get_if<DirectBufferPatchTask>(&slot.item->payload)) {
+        if (onDroppedPatch != nullptr) {
           onDroppedPatch(onDroppedPatchCtx, *patch);
+        } else if (outDropped != nullptr) {
+          try {
+            outDropped->bufferPatches.push_back(std::move(*patch));
+          } catch (...) {
+          }
+        }
+      } else if (outDropped != nullptr) {
+        if (auto* texUpload = std::get_if<DirectTextureUploadTask>(&slot.item->payload)) {
+          if (texUpload->recoverOnFailStopFn != nullptr) {
+            try {
+              outDropped->textureUploads.push_back(std::move(*texUpload));
+            } catch (...) {
+            }
+          }
+        } else if (auto* chunk = std::get_if<ValidatedWireChunk>(&slot.item->payload)) {
+          for (auto& snap : chunk->updateTextureDirtySnapshots) {
+            try {
+              outDropped->dirtySnapshots.push_back(std::move(snap));
+            } catch (...) {
+            }
+          }
+          chunk->updateTextureDirtySnapshots.clear();
         }
       }
     }

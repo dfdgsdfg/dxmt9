@@ -2356,7 +2356,8 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
   std::uint32_t transformSlotIndex = 0u;
   if (!FixedTransformTable::slotForState(stateKey, transformSlotIndex)) {
     if (semanticRecorderState_) {
-      if (recorderState_.stateBlockTransaction.isRecording()) {
+      if (recorderState_.stateBlockTransaction.isRecording() &&
+          origin != WriteOrigin::PriorValueOperation) {
         semanticRecorderState_->recordedColdTransforms[stateKey] = wireM;
       } else {
         semanticRecorderState_->coldTransforms[stateKey] = wireM;
@@ -2387,8 +2388,16 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
     if (FAILED(barrierHr)) return barrierHr;
   }
 
-  if (plan.directOrderedCall() && recorderState_.peState.pendingTransformsTyped().contains(key)) {
-    return D3DERR_INVALIDCALL;
+  if (plan.directOrderedCall()) {
+    // A47: MultiplyTransform during StateBlock recording updates live + pending
+    // state directly (matching Wine) without touching the recorded snapshot.
+    if (!recorderState_.peState.pendingTransformsTyped().contains(key) &&
+        recorderState_.peState.pendingTransformsTyped().size() >= D9C_DRAW_PACKET_MAX_TRANSFORMS) {
+      const HRESULT barrierHr = chunkBarrierFlush();
+      if (FAILED(barrierHr)) return barrierHr;
+    }
+    recorderState_.peState.transition().setTransform(key, wireM);
+    return S_OK;
   }
   if (plan.writeRecorded()) {
     recorderState_.stateBlockTransaction.withRecordingWriter(

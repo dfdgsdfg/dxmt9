@@ -49,6 +49,7 @@ struct DirectTextureUploadTask {
   bool (*applyFn)(void* ctx) noexcept = nullptr;
   bool (*inlineApplyFn)(void* ctx, DirectInlineTextureEncodeFn encodeFn,
                         void* encoderCtx) noexcept = nullptr;
+  bool (*recoverOnFailStopFn)(void* ctx) noexcept = nullptr;
   void* applyCtx = nullptr;
   std::size_t uploadBytes = 0u;
 };
@@ -66,6 +67,12 @@ struct DirectBufferPatchTask {
   std::vector<resources::ManagedPatchSlice> slices;
   std::vector<std::uint8_t> bytes;
   std::shared_ptr<void> completionToken;
+};
+
+struct FailStopDroppedWork {
+  std::vector<DirectBufferPatchTask> bufferPatches;
+  std::vector<DirectTextureUploadTask> textureUploads;
+  std::vector<DirectUpdateTextureDirtySnapshot> dirtySnapshots;
 };
 
 struct DirectQueueItem {
@@ -170,7 +177,8 @@ public:
   void enterFailStop();
   bool resetAfterFailStop(void (*onDroppedPatch)(void*, const DirectBufferPatchTask&) noexcept =
                               nullptr,
-                          void* onDroppedPatchCtx = nullptr);
+                          void* onDroppedPatchCtx = nullptr,
+                          FailStopDroppedWork* outDropped = nullptr);
   void requestShutdown();
   DirectQueueProgress progress() const;
   DirectQueryFastProgress queryProgressFast() const noexcept DXMT9_NONBLOCKING {

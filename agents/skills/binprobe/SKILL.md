@@ -38,7 +38,7 @@ flow, struct layouts, or multi-branch capability checks require decompilation.
 3. **Correlate statically found paths with runtime evidence.** Static
    reachability never proves a branch executed or how often it ran. Cross-check
    against `DXMT9_DUMP_SHADER_DIR`, `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS=1`,
-   `DXMT9_SHADER_BACKEND=msl` A/B, `dxmt9-bridge-perf-opcodes`, screenshots, or
+   `DXMT9_SHADER_AIR_BACKEND=0` A/B, `dxmt9-bridge-perf-opcodes`, screenshots, or
    [gputrace](../gputrace/SKILL.md) / [cputrace](../cputrace/SKILL.md).
 4. **Lock findings into dxmt9 tests.** Convert confirmed bugs or missing paths
    into minimal native unit tests or Metal 4 GPU oracle regression tests under

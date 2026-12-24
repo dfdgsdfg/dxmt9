@@ -416,10 +416,13 @@ public:
       out.slices = snap.slices;
       out.levels = snap.levels;
       out.subresources.clear();
-      out.subresources.reserve(snap.subresources.size());
-      for (const auto& b : snap.subresources) {
-        out.subresources.push_back(
-            {b.left, b.top, b.front, b.right, b.bottom, b.back, b.dirty});
+      out.subresources.resize(snap.subresources.size());
+      for (std::size_t i = 0u; i < snap.subresources.size(); ++i) {
+        auto& dstBoxes = out.subresources[i].boxes;
+        dstBoxes.reserve(snap.subresources[i].boxes.size());
+        for (const auto& b : snap.subresources[i].boxes) {
+          dstBoxes.push_back({b.left, b.top, b.front, b.right, b.bottom, b.back, b.dirty});
+        }
       }
       return true;
     } catch (...) {

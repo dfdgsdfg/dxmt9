@@ -840,6 +840,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
         if (!srcTex || !srcTex->obj) continue;
         direct_wire::DirectUpdateTextureDirtySnapshot snap{};
         snap.recordIndex = ri;
+        snap.srcTextureHandle = srcTex->obj->handle();
         if (upper->takeTextureDirtySnapshot(srcTex->obj->handle(), snap)) {
           candidate.updateTextureDirtySnapshots.push_back(std::move(snap));
         }

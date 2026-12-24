@@ -956,6 +956,19 @@ public:
     if (SUCCEEDED(hr)) recordLocalPresentStats();
     return hr;
   }
+  HRESULT queryAdapterDisplayMode(D3DDISPLAYMODE* out) noexcept {
+    if (!device_ || !out) return D3DERR_INVALIDCALL;
+    IDirect3D9* d3d = nullptr;
+    D3DDEVICE_CREATION_PARAMETERS cp{};
+    HRESULT hr = device_->GetDirect3D(&d3d);
+    if (FAILED(hr) || !d3d) return FAILED(hr) ? hr : D3DERR_INVALIDCALL;
+    hr = device_->GetCreationParameters(&cp);
+    if (SUCCEEDED(hr)) {
+      hr = d3d->GetAdapterDisplayMode(cp.AdapterOrdinal, out);
+    }
+    d3d->Release();
+    return hr;
+  }
   HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* destination) noexcept override {
     D3D9PeChildOperationGuard operation(context_);
     if (!destination || !device_) return D3DERR_INVALIDCALL;
@@ -965,8 +978,12 @@ public:
         destinationDesc.Pool != D3DPOOL_SYSTEMMEM || destinationDesc.Format != D3DFMT_A8R8G8B8)
       return D3DERR_INVALIDCALL;
 
+    D9CPresentParams cpp{};
+    HRESULT hr = getPresentParamsCached(cpp);
+    if (FAILED(hr)) return hr;
+
     IDirect3DSurface9* backBuffer = nullptr;
-    HRESULT hr = GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
+    hr = GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
     if (FAILED(hr) || !backBuffer) return hr;
 
     D3DSURFACE_DESC backBufferDesc{};
@@ -974,6 +991,28 @@ public:
     if (FAILED(hr)) {
       backBuffer->Release();
       return hr;
+    }
+
+    POINT origin{0, 0};
+    if (cpp.windowed) {
+      D3DDISPLAYMODE dm{};
+      hr = queryAdapterDisplayMode(&dm);
+      if (FAILED(hr) || destinationDesc.Width < dm.Width || destinationDesc.Height < dm.Height) {
+        backBuffer->Release();
+        return D3DERR_INVALIDCALL;
+      }
+      HWND targetWnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(cpp.deviceWindow));
+      if (!targetWnd) {
+        D3DDEVICE_CREATION_PARAMETERS cp{};
+        if (SUCCEEDED(device_->GetCreationParameters(&cp))) targetWnd = cp.hFocusWindow;
+      }
+      if (targetWnd && IsWindow(targetWnd)) {
+        ClientToScreen(targetWnd, &origin);
+      }
+    } else if (destinationDesc.Width < backBufferDesc.Width ||
+               destinationDesc.Height < backBufferDesc.Height) {
+      backBuffer->Release();
+      return D3DERR_INVALIDCALL;
     }
 
     IDirect3DSurface9* readbackSource = backBuffer;
@@ -987,13 +1026,13 @@ public:
       if (SUCCEEDED(hr)) readbackSource = resolved;
     }
     if (SUCCEEDED(hr)) {
-      if (backBufferDesc.Width == destinationDesc.Width &&
+      if (origin.x == 0 && origin.y == 0 && backBufferDesc.Width == destinationDesc.Width &&
           backBufferDesc.Height == destinationDesc.Height) {
         hr = device_->GetRenderTargetData(readbackSource, destination);
       } else {
         // Windowed GetFrontBufferData supplies a desktop-sized SYSTEMMEM A8R8G8B8
-        // surface whose dimensions differ from the window backbuffer. Read back
-        // into a matching-size staging surface and copy the intersecting region.
+        // surface; place the backbuffer copy at the window client screen origin
+        // clipped to both surfaces (A55).
         IDirect3DSurface9* staging = nullptr;
         hr = device_->CreateOffscreenPlainSurface(backBufferDesc.Width, backBufferDesc.Height,
                                                   D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &staging,
@@ -1001,32 +1040,49 @@ public:
         if (SUCCEEDED(hr) && staging) {
           hr = device_->GetRenderTargetData(readbackSource, staging);
           if (SUCCEEDED(hr)) {
-            D3DLOCKED_RECT srcLr{};
-            D3DLOCKED_RECT dstLr{};
-            hr = staging->LockRect(&srcLr, nullptr, D3DLOCK_READONLY);
-            if (SUCCEEDED(hr)) {
-              hr = destination->LockRect(&dstLr, nullptr, 0);
+            const UINT srcX0 = origin.x < 0 ? static_cast<UINT>(-origin.x) : 0u;
+            const UINT srcY0 = origin.y < 0 ? static_cast<UINT>(-origin.y) : 0u;
+            const UINT dstX0 = origin.x > 0 ? static_cast<UINT>(origin.x) : 0u;
+            const UINT dstY0 = origin.y > 0 ? static_cast<UINT>(origin.y) : 0u;
+            if (srcX0 < backBufferDesc.Width && srcY0 < backBufferDesc.Height &&
+                dstX0 < destinationDesc.Width && dstY0 < destinationDesc.Height) {
+              D3DLOCKED_RECT srcLr{};
+              D3DLOCKED_RECT dstLr{};
+              hr = staging->LockRect(&srcLr, nullptr, D3DLOCK_READONLY);
               if (SUCCEEDED(hr)) {
-                const UINT copyW = std::min(backBufferDesc.Width, destinationDesc.Width);
-                const UINT copyH = std::min(backBufferDesc.Height, destinationDesc.Height);
-                const std::size_t rowBytes = static_cast<std::size_t>(copyW) * 4u;
-                if (!srcLr.pBits || !dstLr.pBits || srcLr.Pitch < static_cast<INT>(rowBytes) ||
-                    dstLr.Pitch < static_cast<INT>(rowBytes)) {
-                  hr = D3DERR_INVALIDCALL;
-                } else {
-                  const auto* srcBytes = static_cast<const std::uint8_t*>(srcLr.pBits);
-                  auto* dstBytes = static_cast<std::uint8_t*>(dstLr.pBits);
-                  for (UINT y = 0u; y < copyH; ++y) {
-                    std::memcpy(dstBytes + static_cast<std::size_t>(y) *
-                                               static_cast<std::size_t>(dstLr.Pitch),
-                                srcBytes + static_cast<std::size_t>(y) *
-                                               static_cast<std::size_t>(srcLr.Pitch),
-                                rowBytes);
+                hr = destination->LockRect(&dstLr, nullptr, 0);
+                if (SUCCEEDED(hr)) {
+                  const UINT copyW =
+                      std::min(backBufferDesc.Width - srcX0, destinationDesc.Width - dstX0);
+                  const UINT copyH =
+                      std::min(backBufferDesc.Height - srcY0, destinationDesc.Height - dstY0);
+                  const std::size_t rowBytes = static_cast<std::size_t>(copyW) * 4u;
+                  if (!srcLr.pBits || !dstLr.pBits ||
+                      srcLr.Pitch < static_cast<INT>(static_cast<std::size_t>(srcX0) * 4u +
+                                                     rowBytes) ||
+                      dstLr.Pitch < static_cast<INT>(static_cast<std::size_t>(dstX0) * 4u +
+                                                     rowBytes)) {
+                    hr = D3DERR_INVALIDCALL;
+                  } else {
+                    const auto* srcBytes = static_cast<const std::uint8_t*>(srcLr.pBits);
+                    auto* dstBytes = static_cast<std::uint8_t*>(dstLr.pBits);
+                    for (UINT y = 0u; y < copyH; ++y) {
+                      std::memcpy(
+                          dstBytes +
+                              static_cast<std::size_t>(dstY0 + y) *
+                                  static_cast<std::size_t>(dstLr.Pitch) +
+                              static_cast<std::size_t>(dstX0) * 4u,
+                          srcBytes +
+                              static_cast<std::size_t>(srcY0 + y) *
+                                  static_cast<std::size_t>(srcLr.Pitch) +
+                              static_cast<std::size_t>(srcX0) * 4u,
+                          rowBytes);
+                    }
                   }
+                  destination->UnlockRect();
                 }
-                destination->UnlockRect();
+                staging->UnlockRect();
               }
-              staging->UnlockRect();
             }
           }
           staging->Release();
@@ -1138,6 +1194,11 @@ public:
     if (FAILED(hr)) {
       dxmt9DeviceDebugLog("swapchain_get_display_mode -> hr=0x%08x", (unsigned)hr);
       return hr;
+    }
+    if (cpp.windowed && SUCCEEDED(queryAdapterDisplayMode(p))) {
+      dxmt9DeviceDebugLog("swapchain_get_display_mode (windowed) -> %ux%u fmt=%u hz=%u", p->Width,
+                          p->Height, (unsigned)p->Format, p->RefreshRate);
+      return S_OK;
     }
     p->Width = cpp.backBufferWidth;
     p->Height = cpp.backBufferHeight;

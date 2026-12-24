@@ -420,23 +420,30 @@ struct TextureDirtyBox {
   bool dirty = false;
 };
 
+struct TextureDirtySubresource {
+  std::vector<TextureDirtyBox> boxes{};
+  [[nodiscard]] bool dirty() const noexcept { return !boxes.empty(); }
+  void clear() noexcept { boxes.clear(); }
+};
+
 struct TextureDirtySnapshot {
   bool allDirty = false;
   u32 slices = 0u;
   u32 levels = 0u;
-  std::vector<TextureDirtyBox> subresources{};
+  std::vector<TextureDirtySubresource> subresources{};
 };
 
 struct TextureDirtyTracker {
+  static constexpr std::size_t kMaxSubresourceDirtyBoxes = 16u;
+
   mutable std::mutex mutex{};
   bool allDirty = true;
   u32 slices = 1u;
   u32 levels = 1u;
-  std::vector<TextureDirtyBox> subresources{};
+  std::vector<TextureDirtySubresource> subresources{};
 
-  void mark(u32 slice, u32 level, u32 mipW, u32 mipH, u32 mipD, bool hasBox, u32 left, u32 top,
-            u32 front, u32 right, u32 bottom, u32 back) noexcept {
-    std::lock_guard lock(mutex);
+  void markLocked(u32 slice, u32 level, u32 mipW, u32 mipH, u32 mipD, bool hasBox, u32 left,
+                  u32 top, u32 front, u32 right, u32 bottom, u32 back) noexcept {
     if (allDirty) return;
     if (slice >= slices || level >= levels) return;
     const std::size_t idx = static_cast<std::size_t>(slice) * levels + level;
@@ -448,17 +455,45 @@ struct TextureDirtyTracker {
     const u32 bt = hasBox ? std::min(std::max(t, bottom), mipH) : mipH;
     const u32 bk = hasBox ? std::min(std::max(f, back), mipD) : mipD;
     if (r <= l || bt <= t || bk <= f) return;
-    auto& d = subresources[idx];
-    if (!d.dirty) {
-      d = {l, t, f, r, bt, bk, true};
-    } else {
-      d.left = std::min(d.left, l);
-      d.top = std::min(d.top, t);
-      d.front = std::min(d.front, f);
-      d.right = std::max(d.right, r);
-      d.bottom = std::max(d.bottom, bt);
-      d.back = std::max(d.back, bk);
+    auto& boxes = subresources[idx].boxes;
+    for (const auto& b : boxes) {
+      if (b.left <= l && b.top <= t && b.front <= f && b.right >= r && b.bottom >= bt &&
+          b.back >= bk) {
+        return;
+      }
     }
+    try {
+      std::erase_if(boxes, [&](const TextureDirtyBox& b) noexcept {
+        return l <= b.left && t <= b.top && f <= b.front && r >= b.right && bt >= b.bottom &&
+               bk >= b.back;
+      });
+      if (boxes.size() < kMaxSubresourceDirtyBoxes) {
+        boxes.push_back({l, t, f, r, bt, bk, true});
+        return;
+      }
+    } catch (...) {
+      // Fall through to single bounding box collapse below without losing dirtiness.
+    }
+    if (boxes.empty()) {
+      allDirty = true;
+      return;
+    }
+    TextureDirtyBox merged{l, t, f, r, bt, bk, true};
+    for (const auto& b : boxes) {
+      merged.left = std::min(merged.left, b.left);
+      merged.top = std::min(merged.top, b.top);
+      merged.front = std::min(merged.front, b.front);
+      merged.right = std::max(merged.right, b.right);
+      merged.bottom = std::max(merged.bottom, b.bottom);
+      merged.back = std::max(merged.back, b.back);
+    }
+    boxes.assign(1u, merged);
+  }
+
+  void mark(u32 slice, u32 level, u32 mipW, u32 mipH, u32 mipD, bool hasBox, u32 left, u32 top,
+            u32 front, u32 right, u32 bottom, u32 back) noexcept {
+    std::lock_guard lock(mutex);
+    markLocked(slice, level, mipW, mipH, mipD, hasBox, left, top, front, right, bottom, back);
   }
 };
 
@@ -1625,6 +1660,7 @@ public:
   void addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool hasBox, u32 left,
                           u32 top, u32 front, u32 right, u32 bottom, u32 back) noexcept;
   bool takeTextureDirtySnapshot(core::Handle handle, TextureDirtySnapshot& out) noexcept;
+  void mergeTextureDirtySnapshot(core::Handle handle, const TextureDirtySnapshot& snap) noexcept;
   void markSurfaceUse(core::Handle handle, u64 seqId);
   u64 textureLastUsedSeqId(core::Handle handle) const noexcept;
   u64 surfaceLastUsedSeqId(core::Handle handle) const noexcept;

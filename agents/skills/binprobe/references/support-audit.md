@@ -62,7 +62,7 @@ Never ship a fix or claim a gap from static disassembly alone. Cross-check every
 finding against a real run of the title:
 - `DXMT9_DUMP_SHADER_DIR` + `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS=1` (confirms exact
   shaders, FFP keys, vertex layouts, and texture shapes actually reached)
-- `DXMT9_SHADER_BACKEND=msl` A/B (isolates Direct AIR vs shared state/encoder bugs)
+- `DXMT9_SHADER_AIR_BACKEND=0` A/B (isolates Direct AIR vs shared state/encoder bugs)
 - `dxmt9-bridge-perf-opcodes` and `result.json` (`dxmt9_perf_counters`)
 - Mid-scene screenshot capture or [gputrace](../../gputrace/SKILL.md)
 

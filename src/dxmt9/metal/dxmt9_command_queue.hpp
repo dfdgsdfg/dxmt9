@@ -359,6 +359,9 @@ private:
   shaders::Archive shaderArchive_;
   pipeline::Cache pipelineCache_;
   std::unique_ptr<resources::Initializer> initializer_;
+  std::mutex failedTexUploadsMutex_;
+  std::vector<direct_wire::DirectTextureUploadTask> failedTexUploads_
+      DXMT9_GUARDED_BY(failedTexUploadsMutex_);
   std::thread directEncodeThread_;
 
   struct PresenterSlot {

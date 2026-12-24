@@ -75,7 +75,7 @@ received and compiled:
    to verify whether the draw hit FFP (`ffp-vs-*` / `ffp-fs-*`) or bytecode
    (`translated-*`), what `VSIn` layout was decoded, and what render/stage ops
    were generated.
-2. **Backend A/B**: test `DXMT9_SHADER_BACKEND=msl` vs default Direct AIR to
+2. **Backend A/B**: test `DXMT9_SHADER_AIR_BACKEND=0` vs default Direct AIR to
    immediately separate Direct AIR emission issues from shared PE/DirectWire/FFP
    state bugs.
 3. **Bridge / counter check**: inspect `dxmt9-bridge-perf-opcodes` and

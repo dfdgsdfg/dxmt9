@@ -131,7 +131,23 @@ bool shaderSkipComment(const std::vector<DWORD>& words, size_t& index, DWORD tok
   return true;
 }
 
+static void clearProcessShaderInputReg(ProcessShaderIo& io, int reg) {
+  if (io.inputPosition == reg) io.inputPosition = -1;
+  if (io.inputNormal == reg) io.inputNormal = -1;
+  if (io.inputTangent == reg) io.inputTangent = -1;
+  if (io.inputBinormal == reg) io.inputBinormal = -1;
+  if (io.inputBlendWeight == reg) io.inputBlendWeight = -1;
+  if (io.inputBlendIndices == reg) io.inputBlendIndices = -1;
+  if (io.inputPSize == reg) io.inputPSize = -1;
+  if (io.inputDiffuse == reg) io.inputDiffuse = -1;
+  if (io.inputSpecular == reg) io.inputSpecular = -1;
+  for (int& tex : io.inputTex) {
+    if (tex == reg) tex = -1;
+  }
+}
+
 static void noteProcessShaderInput(ProcessShaderIo& io, UINT usage, UINT usageIndex, UINT reg) {
+  clearProcessShaderInputReg(io, static_cast<int>(reg));
   if (usage == D3DDECLUSAGE_POSITION && usageIndex == 0) {
     io.inputPosition = static_cast<int>(reg);
   } else if (usage == D3DDECLUSAGE_NORMAL && usageIndex == 0) {
@@ -189,13 +205,17 @@ bool analyzeSimpleProcessVertexShader(const std::vector<DWORD>& words, ProcessSh
     tex = -1;
   if (words.empty() || (words[0] >> 16u) != kShaderHeaderVS) return false;
   io.major = (words[0] >> 8u) & 0xffu;
-  if (io.major < 3u) {
+  if (io.major < 2u) {
     io.inputPosition = 0;
     io.inputDiffuse = 5;
     io.inputSpecular = 6;
     for (UINT i = 0; i < 8; ++i)
       io.inputTex[i] = static_cast<int>(7u + i);
+  }
+  if (io.major < 3u) {
     io.outputPosition = {D3DSPR_RASTOUT, D3DSRO_POSITION};
+    io.outputPSize = {D3DSPR_RASTOUT, D3DSRO_POINT_SIZE};
+    io.hasOutputPSize = true;
     io.outputDiffuse = {D3DSPR_ATTROUT, 0};
     io.outputSpecular = {D3DSPR_ATTROUT, 1};
     io.hasOutputPosition = true;

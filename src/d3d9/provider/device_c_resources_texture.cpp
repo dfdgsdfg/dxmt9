@@ -734,6 +734,7 @@ bool executeTextureUploadTask(void* ctx) noexcept {
       releaseLow4GB(state->shadow.shadow);
       state->shadow.shadow = {};
     }
+    state->hasShadow = false;
   }
   state->texture->finishOffloadedUnlock(state->subresource);
   state->markCompletedOnce();
@@ -761,11 +762,26 @@ bool executeTextureUploadInlineTask(void* ctx,
       ok = encodeFn(encoderCtx, state->texture->handle(), state->subresource, direct->width,
                     direct->height, direct->depth, direct->pitch, direct->slicePitch,
                     direct->bytes.data(), direct->bytes.size());
+      if (ok) {
+        releaseLow4GB(state->shadow.shadow);
+        state->shadow.shadow = {};
+        state->shadow.deferredNativeBacking = false;
+        state->hasShadow = false;
+        state->markCompletedOnce();
+        return true;
+      }
+      // C29: preserve the written bytes on native backing when inline encoding
+      // fails (fail-stop) so fail-stop recovery can re-upload the level cleanly.
+      state->shadow.nativePtr = state->texture->ensureAndGetLevelData(state->subresource);
+      state->shadow.deferredNativeBacking = false;
+      if (state->shadow.nativePtr) {
+        copyShadowToNative(state->shadow);
+      }
       releaseLow4GB(state->shadow.shadow);
       state->shadow.shadow = {};
-      state->shadow.deferredNativeBacking = false;
+      state->hasShadow = false;
       state->markCompletedOnce();
-      return ok;
+      return false;
     }
   }
   if (state->hasShadow) {
@@ -780,6 +796,7 @@ bool executeTextureUploadInlineTask(void* ctx,
       releaseLow4GB(state->shadow.shadow);
       state->shadow.shadow = {};
     }
+    state->hasShadow = false;
   }
   if (const auto prepared = state->texture->prepareInlineUpload(state->subresource);
       prepared && encodeFn) {
@@ -837,6 +854,7 @@ bool tryEnqueueOffloadedTextureUnlock(D9CTexture* tex, uint32_t level, ShadowLoc
 
   dxmt9::direct_wire::DirectTextureUploadTask task;
   task.applyFn = &executeTextureUploadTask;
+  task.recoverOnFailStopFn = &executeTextureUploadTask;
   if ((tex->obj->desc().usage &
        (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u) {
     task.inlineApplyFn = &executeTextureUploadInlineTask;

@@ -652,37 +652,36 @@ bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
         const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
         const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
         const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
-        bool any = false;
-        std::uint32_t uL = mipW, uT = mipH, uF = mipD, uR = 0u, uB = 0u, uK = 0u;
-        auto merge = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df, std::uint32_t dr,
-                         std::uint32_t db, std::uint32_t dk) noexcept {
-          any = true;
-          uL = std::min(uL, dl);
-          uT = std::min(uT, dt);
-          uF = std::min(uF, df);
-          uR = std::max(uR, dr);
-          uB = std::max(uB, db);
-          uK = std::max(uK, dk);
+        auto boxNonEmpty = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df,
+                               std::uint32_t dr, std::uint32_t db,
+                               std::uint32_t dk) noexcept -> bool {
+          const std::uint32_t al = std::min((dl / bw) * bw, mipW);
+          const std::uint32_t at = std::min((dt / bh) * bh, mipH);
+          const std::uint32_t af = std::min(df, mipD);
+          const std::uint32_t ar = std::min(((dr + bw - 1u) / bw) * bw, mipW);
+          const std::uint32_t ab = std::min(((db + bh - 1u) / bh) * bh, mipH);
+          const std::uint32_t ak = std::min(dk, mipD);
+          return ar > al && ab > at && ak > af;
         };
         if (s < trkSlices && srcLevel < trkLevels) {
-          const auto& d = subresources[static_cast<std::size_t>(s) * trkLevels + srcLevel];
-          if (d.dirty) merge(d.left, d.top, d.front, d.right, d.bottom, d.back);
+          for (const auto& d :
+               subresources[static_cast<std::size_t>(s) * trkLevels + srcLevel].boxes) {
+            if (d.dirty && boxNonEmpty(d.left, d.top, d.front, d.right, d.bottom, d.back)) {
+              return true;
+            }
+          }
         }
-        if (srcLevel > 0u && lvl0 && lvl0->dirty) {
+        if (srcLevel > 0u && lvl0) {
           const std::uint32_t sh = std::min(srcLevel, 31u);
-          const std::uint32_t scaleR = (lvl0->right + ((1u << sh) - 1u)) >> sh;
-          const std::uint32_t scaleB = (lvl0->bottom + ((1u << sh) - 1u)) >> sh;
-          const std::uint32_t scaleK = (lvl0->back + ((1u << sh) - 1u)) >> sh;
-          merge(lvl0->left >> sh, lvl0->top >> sh, lvl0->front >> sh, scaleR, scaleB, scaleK);
+          const std::uint32_t roundMask = (1u << sh) - 1u;
+          for (const auto& d : lvl0->boxes) {
+            if (!d.dirty) continue;
+            if (boxNonEmpty(d.left >> sh, d.top >> sh, d.front >> sh, (d.right + roundMask) >> sh,
+                            (d.bottom + roundMask) >> sh, (d.back + roundMask) >> sh)) {
+              return true;
+            }
+          }
         }
-        if (!any) continue;
-        const std::uint32_t al = std::min((uL / bw) * bw, mipW);
-        const std::uint32_t at = std::min((uT / bh) * bh, mipH);
-        const std::uint32_t af = std::min(uF, mipD);
-        const std::uint32_t ar = std::min(((uR + bw - 1u) / bw) * bw, mipW);
-        const std::uint32_t ab = std::min(((uB + bh - 1u) / bh) * bh, mipH);
-        const std::uint32_t ak = std::min(uK, mipD);
-        if (ar > al && ab > at && ak > af) return true;
       }
     }
     return false;

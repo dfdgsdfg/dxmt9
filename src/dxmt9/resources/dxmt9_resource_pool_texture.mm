@@ -1431,13 +1431,42 @@ bool Pool::takeTextureDirtySnapshot(core::Handle handle, TextureDirtySnapshot& o
       out.levels = rec.dirtyTracker->levels;
       out.subresources = rec.dirtyTracker->subresources;
       rec.dirtyTracker->allDirty = false;
-      for (auto& d : rec.dirtyTracker->subresources) d.dirty = false;
+      for (auto& d : rec.dirtyTracker->subresources) d.clear();
       captured = true;
     } catch (...) {
       captured = false;
     }
   });
   return captured;
+}
+
+void Pool::mergeTextureDirtySnapshot(core::Handle handle,
+                                     const TextureDirtySnapshot& snap) noexcept {
+  if (!handle) return;
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    if (!rec.dirtyTracker) return;
+    std::lock_guard lock(rec.dirtyTracker->mutex);
+    if (snap.allDirty) {
+      rec.dirtyTracker->allDirty = true;
+      return;
+    }
+    const u32 slices = std::min(snap.slices, rec.dirtyTracker->slices);
+    const u32 levels = std::min(snap.levels, rec.dirtyTracker->levels);
+    for (u32 s = 0u; s < slices; ++s) {
+      for (u32 l = 0u; l < levels; ++l) {
+        const std::size_t srcIdx = static_cast<std::size_t>(s) * snap.levels + l;
+        if (srcIdx >= snap.subresources.size()) continue;
+        const u32 mipW = std::max(1u, rec.desc.width >> std::min(l, 31u));
+        const u32 mipH = std::max(1u, rec.desc.height >> std::min(l, 31u));
+        const u32 mipD = std::max(1u, rec.desc.depth >> std::min(l, 31u));
+        for (const auto& b : snap.subresources[srcIdx].boxes) {
+          if (!b.dirty) continue;
+          rec.dirtyTracker->markLocked(s, l, mipW, mipH, mipD, true, b.left, b.top, b.front,
+                                       b.right, b.bottom, b.back);
+        }
+      }
+    }
+  });
 }
 
 void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {

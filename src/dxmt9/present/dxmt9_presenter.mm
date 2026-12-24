@@ -1014,9 +1014,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     };
     if (!output_) {
       if (!configureLayer(acquireParams, /*forceNonFramebufferOnly=*/metalFxSupported)) {
-        // C23: skip frame if async ring barrier timed out while reconfiguring layer.
+        // C23/C31: skip frame if async ring barrier timed out while reconfiguring layer.
         result.acquired = true;
-        result.encoded = true;
+        result.encoded = false;
+        result.skipped = true;
+        outPresent.skipped = true;
         return result;
       }
       if (attachedMetal4Queue_ != m4ctx.queueHandle()) {
@@ -1093,25 +1095,31 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         const auto acquiredSlot = asyncRing_->acquireFreeSlot(asyncSerial, asyncGeneration);
         if (!acquiredSlot) {
           // All 5 private ring slots busy: skip producer encode cleanly rather
-          // than stalling on Core Animation's drawable queue (R-BACK-6.17).
+          // than stalling on Core Animation's drawable queue (R-BACK-6.17, C31).
           result.acquired = true;
-          result.encoded = true;
+          result.encoded = false;
+          result.skipped = true;
+          outPresent.skipped = true;
           return result;
         }
         asyncSlot = *acquiredSlot;
         useAsyncRing = true;
       } else if (asyncSetupTimedOut) {
-        // C23: barrier timeout means async present is still draining; skip frame
+        // C23/C31: barrier timeout means async present is still draining; skip frame
         // instead of racing synchronous nextDrawable with stale layer state.
         result.acquired = true;
-        result.encoded = true;
+        result.encoded = false;
+        result.skipped = true;
+        outPresent.skipped = true;
         return result;
       }
     } else if (asyncRing_) {
       asyncRing_->bumpGenerationAndRetireReady();
       if (!asyncRing_->waitIdleForBarrier()) {
         result.acquired = true;
-        result.encoded = true;
+        result.encoded = false;
+        result.skipped = true;
+        outPresent.skipped = true;
         return result;
       }
     }
@@ -1703,7 +1711,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
     return false;
   }
   if (present.notifyPresentationStatus) present.notifyPresentationStatus(false);
-  return presentResult.encoded;
+  return presentResult.encoded && !presentResult.skipped;
 }
 
 }  // namespace dxmt9

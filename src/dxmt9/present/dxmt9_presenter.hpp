@@ -229,6 +229,7 @@ public:
   struct EncodeResult {
     bool acquired = false;  // nextDrawable succeeded
     bool encoded = false;   // render encoder was opened + committed
+    bool skipped = false;   // frame intentionally skipped (no barrier/encode emitted)
   };
 
   struct Metal4PresentStageSync {
@@ -250,6 +251,7 @@ public:
     double minPresentDuration = 0.0;
     double presentAtTime = 0.0;
     bool encoded = false;
+    bool skipped = false;
     bool usedBlit = false;
     bool usedMetalFx = false;
     bool usedMirrorRender = false;
