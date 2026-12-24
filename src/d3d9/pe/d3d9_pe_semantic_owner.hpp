@@ -23,6 +23,13 @@ struct PeSemanticBatchStorage {
   std::array<PeSemanticPhysicalPin<D9CVertexDecl, PeSemanticDeclarationIdentity>, MaxPins>
       declarations{};
   std::array<PeSemanticPhysicalPin<D9CQuery, PeSemanticQueryIdentity>, MaxPins> queries{};
+  // A62: track owning TextureRefs for surfaces referenced by queued
+  // UpdateSurface / StretchRect / ColorFill / RT/DS records so staging texture
+  // LockRect flushes pending surface-level ops without touching child TUs.
+  static constexpr std::size_t kMaxSurfaceOwnerTextures = 64u;
+  std::array<TextureRef, kMaxSurfaceOwnerTextures> surfaceOwnerTextures{};
+  std::size_t surfaceOwnerTextureCount = 0u;
+  bool surfaceOwnerTextureOverflow = false;
   // Each kind-local table is keyed by objectId.  The typed pin prefix is the
   // authority; a table entry is only a locator checked against that prefix.
   // There is intentionally no second exact-identity table whose consistency
@@ -1028,6 +1035,10 @@ private:
     sparseCounts_ = {};
     surfaceCount_ = textureCount_ = bufferCount_ = shaderCount_ = declarationCount_ = queryCount_ =
         0u;
+    if (storage_) {
+      storage_->surfaceOwnerTextureCount = 0u;
+      storage_->surfaceOwnerTextureOverflow = false;
+    }
   }
 
 public:
@@ -1070,6 +1081,36 @@ public:
       return false;
     }
     return true;
+  }
+
+  void noteSurfaceOwnerTexture(const TextureRef& ref) noexcept {
+    if (!ready_ || !storage_ || !ref.valid()) return;
+    if (storage_->surfaceOwnerTextureOverflow) return;
+    for (std::size_t i = 0u; i < storage_->surfaceOwnerTextureCount; ++i) {
+      const auto& existing = storage_->surfaceOwnerTextures[i];
+      if (existing.object == ref.object && existing.identity.objectId == ref.identity.objectId &&
+          existing.identity.generation == ref.identity.generation) {
+        return;
+      }
+    }
+    if (storage_->surfaceOwnerTextureCount >= storage_->kMaxSurfaceOwnerTextures) {
+      storage_->surfaceOwnerTextureOverflow = true;
+      return;
+    }
+    storage_->surfaceOwnerTextures[storage_->surfaceOwnerTextureCount++] = ref;
+  }
+
+  bool referencesSurfaceOwnerTexture(const TextureRef& ref) const noexcept {
+    if (!ready_ || !storage_ || !ref.valid()) return false;
+    if (storage_->surfaceOwnerTextureOverflow) return true;
+    for (std::size_t i = 0u; i < storage_->surfaceOwnerTextureCount; ++i) {
+      const auto& existing = storage_->surfaceOwnerTextures[i];
+      if (existing.object == ref.object && existing.identity.objectId == ref.identity.objectId &&
+          existing.identity.generation == ref.identity.generation) {
+        return true;
+      }
+    }
+    return false;
   }
 
   bool referencesSurface(const SurfaceRef& ref) const noexcept {

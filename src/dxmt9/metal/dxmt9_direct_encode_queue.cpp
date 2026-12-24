@@ -1457,12 +1457,21 @@ void DirectEncodeQueue::broadcast() {
   drainCv_.notify_all();
 }
 void DirectEncodeQueue::enterFailStop() {
-  std::lock_guard lock(mutex_);
-  failStopAtomic_.store(true, std::memory_order_seq_cst);
-  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
+  FailStopNotifierFn notifyFn = nullptr;
+  void* notifyCtx = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    failStopAtomic_.store(true, std::memory_order_seq_cst);
+    if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+      __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
+    }
+    notifyFn = failStopNotifierFn_;
+    notifyCtx = failStopNotifierCtx_;
+    broadcast();
   }
-  broadcast();
+  if (notifyFn) {
+    notifyFn(notifyCtx);
+  }
 }
 bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
                                                                   const DirectBufferPatchTask&) noexcept,
@@ -1558,12 +1567,21 @@ bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
   return true;
 }
 void DirectEncodeQueue::requestShutdown() {
-  std::lock_guard lock(mutex_);
-  stoppedAtomic_.store(true, std::memory_order_seq_cst);
-  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
+  FailStopNotifierFn notifyFn = nullptr;
+  void* notifyCtx = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    stoppedAtomic_.store(true, std::memory_order_seq_cst);
+    if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+      __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
+    }
+    notifyFn = failStopNotifierFn_;
+    notifyCtx = failStopNotifierCtx_;
+    broadcast();
   }
-  broadcast();
+  if (notifyFn) {
+    notifyFn(notifyCtx);
+  }
 }
 DirectQueueProgress DirectEncodeQueue::progress() const {
   std::lock_guard lock(mutex_);

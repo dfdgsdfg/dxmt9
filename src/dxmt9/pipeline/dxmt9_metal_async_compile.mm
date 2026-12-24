@@ -102,41 +102,6 @@ void writeArchiveIntegritySidecar(const std::string& archiveFilePath) noexcept {
   (void)::unlink(tmpPath.c_str());
 }
 
-// C33: validate minimum size, Metal 4 archive magic (0xCBFEBABE), and optional
-// `.meta` size + FNV-1a64 sidecar before handing the file to MTL4Archive so
-// truncated or corrupted files are quarantined instead of crashing inside AGX.
-bool validateArchiveFileIntegrity(const std::string& archiveFilePath) noexcept {
-  constexpr std::uint64_t kMinArchiveBytes = 64u;
-  constexpr std::array<std::uint8_t, 4> kMetalArchiveMagic{0xcbu, 0xfeu, 0xbau, 0xbeu};
-  std::uint64_t size = 0u;
-  std::uint64_t hash = 0u;
-  std::array<std::uint8_t, 8> header{};
-  if (!computeFileSizeAndFnv1a64(archiveFilePath, size, hash, header)) {
-    return false;
-  }
-  if (size < kMinArchiveBytes) {
-    return false;
-  }
-  if (header[0] != kMetalArchiveMagic[0] || header[1] != kMetalArchiveMagic[1] ||
-      header[2] != kMetalArchiveMagic[2] || header[3] != kMetalArchiveMagic[3]) {
-    return false;
-  }
-  const std::string metaPath = archiveMetaPath(archiveFilePath);
-  struct stat st{};
-  if (::stat(metaPath.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-    FILE* fp = std::fopen(metaPath.c_str(), "r");
-    if (!fp) return false;
-    std::uint64_t expectedSize = 0u;
-    std::uint64_t expectedHash = 0u;
-    const int parsed = std::fscanf(fp, "v1 %" PRIu64 " %" PRIx64, &expectedSize, &expectedHash);
-    std::fclose(fp);
-    if (parsed != 2 || expectedSize != size || expectedHash != hash) {
-      return false;
-    }
-  }
-  return true;
-}
-
 MTLPixelFormat toMetalPixelFormat(metal_base::PixelFormat format) noexcept {
   return static_cast<MTLPixelFormat>(
       std::to_underlying(format & ~metal_base::PixelFormat::CustomSwizzle));
@@ -672,6 +637,41 @@ struct AsyncLibContext {
 
 }  // namespace
 
+// C33: validate minimum size, Metal 4 archive magic (0xCBFEBABE), and optional
+// `.meta` size + FNV-1a64 sidecar before handing the file to MTL4Archive so
+// truncated or corrupted files are quarantined instead of crashing inside AGX.
+bool validateArchiveFileIntegrity(const std::string& archiveFilePath) noexcept {
+  constexpr std::uint64_t kMinArchiveBytes = 64u;
+  constexpr std::array<std::uint8_t, 4> kMetalArchiveMagic{0xcbu, 0xfeu, 0xbau, 0xbeu};
+  std::uint64_t size = 0u;
+  std::uint64_t hash = 0u;
+  std::array<std::uint8_t, 8> header{};
+  if (!computeFileSizeAndFnv1a64(archiveFilePath, size, hash, header)) {
+    return false;
+  }
+  if (size < kMinArchiveBytes) {
+    return false;
+  }
+  if (header[0] != kMetalArchiveMagic[0] || header[1] != kMetalArchiveMagic[1] ||
+      header[2] != kMetalArchiveMagic[2] || header[3] != kMetalArchiveMagic[3]) {
+    return false;
+  }
+  const std::string metaPath = archiveMetaPath(archiveFilePath);
+  struct stat st{};
+  if (::stat(metaPath.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+    FILE* fp = std::fopen(metaPath.c_str(), "r");
+    if (!fp) return false;
+    std::uint64_t expectedSize = 0u;
+    std::uint64_t expectedHash = 0u;
+    const int parsed = std::fscanf(fp, "v1 %" PRIu64 " %" PRIx64, &expectedSize, &expectedHash);
+    std::fclose(fp);
+    if (parsed != 2 || expectedSize != size || expectedHash != hash) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool useDirectAsyncMetalCompile() noexcept {
   static const bool enabled =
       !util::getenvFlag("MTL_CAPTURE_ENABLED") && !util::getenvFlag("METAL_CAPTURE_ENABLED") &&
@@ -1027,6 +1027,10 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           }
           return std::unexpected(errStr);
         }
+        // C37: drop any stale `.meta` sidecar before replacing the archive so a
+        // crash between rename and sidecar write never pairs the new valid
+        // archive with an old mismatched checksum.
+        (void)::unlink(archiveMetaPath(targetPath).c_str());
         if (::rename(tempPath.c_str(), targetPath.c_str()) != 0) {
           const int savedErrno = errno;
           (void)::unlink(tempPath.c_str());

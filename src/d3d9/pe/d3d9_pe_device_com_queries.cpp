@@ -426,6 +426,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPaletteEntries(UINT palette,
     return E_OUTOFMEMORY;
   }
   if (currentPaletteSet_ && currentPaletteIndex_ == palette) {
+    const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Child);
+    if (FAILED(flushHr)) return flushHr;
     applyCurrentPaletteToBoundTextures();
   }
   return S_OK;
@@ -452,6 +454,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCurrentTexturePalette(UINT palette)
   }
   currentPaletteIndex_ = palette;
   currentPaletteSet_ = true;
+  const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Child);
+  if (FAILED(flushHr)) return flushHr;
   applyCurrentPaletteToBoundTextures();
   return S_OK;
 }

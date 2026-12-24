@@ -69,6 +69,21 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
   return std::make_unique<MetalDirectBackendOps>(queue);
 }
 
+void MetalDirectBackendOps::stampActiveCbInlineResources(std::uint64_t seq) noexcept {
+  if (seq == 0u) return;
+  if (!activeCbInlineTextures_.empty()) {
+    queue_.pool().markTextureUsesBatch(activeCbInlineTextures_, seq);
+  }
+  for (const auto& patch : activeCbInlineBufferPatches_) {
+    if (!patch.buffer) continue;
+    queue_.pool().markBufferSnapshotUse(
+        patch.buffer,
+        core::DrawBufferBindingSnapshot{.metalHandle = patch.metalHandle,
+                                        .baseOffset = patch.baseOffset},
+        seq);
+  }
+}
+
 void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
                                        PassLoweringMode passLoweringMode) {
   passLoweringMode_ = passLoweringMode;
@@ -147,6 +162,12 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
       releasePrefixFailLatch(chunkPrefixFailed_);
       chunkPrefixFailed_ = nullptr;
     }
+  }
+  if (activeMetal4_.valid()) {
+    // C34: adopting an open CB (notably an orphan upload CB) transfers every
+    // inline-uploaded texture/buffer in that CB under this chunk's seqId before
+    // orphanCbActive_ is cleared or Fast Path A / GC evaluates liveness.
+    stampActiveCbInlineResources(seq);
   }
   if (activeMetal4_.valid() && queue_.hasPendingInitializerUploads()) {
     if (!drainPendingInitializerOpsInline()) {
@@ -1127,9 +1148,13 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   }
   prepareGpuTrace(payload, 0u);
   retireUmaConstRingAtCbCommit(payload);
-  retireCbRingSpans(0u, false, false);
+  // C36: tag orphan CB ring spans/segments with the monotonic orphan blit ID so
+  // they are reclaimed as soon as this orphan CB finishes, even without chunks.
+  const std::uint64_t orphanId = queue_.noteOrphanBlitSubmitted();
+  retireCbRingSpansForOrphan(orphanId);
+  activeCbInlineTextures_.clear();
+  activeCbInlineBufferPatches_.clear();
   queue_.commitResidencySetIfDirty();
-  queue_.noteOrphanBlitSubmitted();
   auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
   lastCommittedMetal4Seq_ =
       m4->commitCommandBuffer(activeMetal4_, kNullObjHandle, 0.0,
@@ -1198,6 +1223,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       payload->recordPerf = countersEnabled_;
       payload->seq = seq;
       prepareGpuTrace(payload, seq);
+      stampActiveCbInlineResources(seq);
+      activeCbInlineTextures_.clear();
+      activeCbInlineBufferPatches_.clear();
       retireUmaConstRingAtCbCommit(payload);
       retireCbRingSpans(seq, false, false);
       m4->endCommandBuffer(activeMetal4_);
@@ -1402,6 +1430,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     payload->asyncPresentGeneration = presentOut.asyncGeneration;
   }
   prepareGpuTrace(payload, seq);
+  stampActiveCbInlineResources(seq);
+  activeCbInlineTextures_.clear();
+  activeCbInlineBufferPatches_.clear();
   retireUmaConstRingAtCbCommit(payload);
   retireCbRingSpans(seq, true, false);
   if (presentOut.drawable.handle == kNullObjHandle && !tracing::gpu_enabled()) {
@@ -1487,6 +1518,8 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   activeComputeStageId_ = 0u;
   unpinInlineStagingResidency(queue_.residencySet(), cbInlineStagingCopies_);
   cbCompletionTokens_.clear();
+  activeCbInlineTextures_.clear();
+  activeCbInlineBufferPatches_.clear();
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;

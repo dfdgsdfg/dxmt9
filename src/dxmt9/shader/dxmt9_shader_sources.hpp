@@ -46,6 +46,10 @@ std::string makeTexturedVertexSource(u64 variantHash);
 // 1.0 (used for X8R8G8B8 / X8B8G8R8 present paths).
 std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha = false);
 
+// Swizzled StretchRect fragment shader honoring D3D9 channel remaps
+// (0=Zero, 1=One, 2=Red, 3=Green, 4=Blue, 5=Alpha — matching TextureSwizzle).
+std::string makeStretchFragmentSource(u64 variantHash, std::array<std::uint8_t, 4> swizzle);
+
 // Limited-range BT.601 YUV->RGB StretchRect decoding fragment shader.
 //   YV12: tex0=Y(R8Unorm), tex1=V(R8Unorm), tex2=U(R8Unorm)
 //   NV12: tex0=Y(R8Unorm), tex1=UV(RG8Unorm)

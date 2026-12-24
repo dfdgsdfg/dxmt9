@@ -1340,6 +1340,10 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
         if (activeSeqId_ != 0) {
           pool.markTextureUse(handle, activeSeqId_);
         }
+        // C34: remember inline-uploaded textures encoded into the active CB so
+        // adopting an orphan CB (or committing a deferred tail CB) stamps them
+        // with the adopting/tail chunk's seqId.
+        activeCbInlineTextures_.push_back(handle);
         // Keep the destination texture (and its heap, if heap-backed) retained
         // and resident until this unretained CB completes: DirectTextureUploadTask
         // runs outside beginChunk() while activeSeqId_ still holds the prior
@@ -1425,6 +1429,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   if (activeSeqId_ != 0) {
     pool.markTextureUse(handle, activeSeqId_);
   }
+  activeCbInlineTextures_.push_back(handle);
   cbInlineStagingCopies_.push_back(std::move(sc));
   activeCbHasEncodedWork_ = true;
   return true;
@@ -1629,6 +1634,7 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(
         core::DrawBufferBindingSnapshot{.metalHandle = dstMetalHandle, .baseOffset = dstSubOffset},
         activeSeqId_);
   }
+  activeCbInlineBufferPatches_.push_back({buffer, dstMetalHandle, dstSubOffset});
   if (ownedStagingToken) {
     cbCompletionTokens_.push_back(std::move(ownedStagingToken));
   }

@@ -19,6 +19,7 @@
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -142,11 +143,37 @@ extern "C" obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t devi
     return kNullObjHandle;
   }
 
-  macdrv_metal_view metal_view = pfn_create_metal_view(
-      win_data->client_cocoa_view, reinterpret_cast<macdrv_metal_device>(device));
+  macdrv_metal_view metal_view = nullptr;
+  obj_handle_t layer_handle = kNullObjHandle;
+  @autoreleasepool {
+    // A60: macdrv's newMetalViewWithDevice: returns an existing WineMetalView
+    // without retaining it when winemac (e.g. its EGL/GL client surface)
+    // already attached one. Take our own retain so dxmt9's later
+    // ReleaseMetalView balances without over-releasing winemac's view.
+    std::vector<const void*> existingViews;
+    id clientView = reinterpret_cast<id>(win_data->client_cocoa_view);
+    if ([clientView respondsToSelector:@selector(subviews)]) {
+      NSArray* subviews = (NSArray*)[clientView performSelector:@selector(subviews)];
+      for (id sub in subviews) {
+        if ([NSStringFromClass([sub class]) isEqualToString:@"WineMetalView"]) {
+          existingViews.push_back(reinterpret_cast<const void*>(sub));
+        }
+      }
+    }
+    metal_view = pfn_create_metal_view(win_data->client_cocoa_view,
+                                       reinterpret_cast<macdrv_metal_device>(device));
+    if (metal_view) {
+      const void* returnedPtr = reinterpret_cast<const void*>(metal_view);
+      for (const void* existing : existingViews) {
+        if (existing == returnedPtr) {
+          CFRetain(reinterpret_cast<CFTypeRef>(metal_view));
+          break;
+        }
+      }
+      layer_handle = reinterpret_cast<obj_handle_t>(pfn_get_metal_layer(metal_view));
+    }
+  }
   obj_handle_t view_handle = reinterpret_cast<obj_handle_t>(metal_view);
-  obj_handle_t layer_handle =
-      metal_view ? reinterpret_cast<obj_handle_t>(pfn_get_metal_layer(metal_view)) : kNullObjHandle;
   pfn_release_win_data(win_data);
 
   if (layer) {

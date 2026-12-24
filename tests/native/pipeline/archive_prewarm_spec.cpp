@@ -8,6 +8,7 @@
 // this spec runs without a GPU.
 
 #include "pipeline/dxmt9_archive_prewarm.hpp"
+#include "pipeline/dxmt9_metal_async_compile.hpp"
 
 #include <array>
 #include <cstdint>
@@ -341,6 +342,47 @@ void testRunRejectsAbiMismatchAndTruncatedWithoutLoading() {
   cleanup();
 }
 
+void testValidateArchiveIntegrityRejectsStaleMetaAndAcceptsHeaderOnly() {
+  // C37: stale mismatched `.meta` sidecar must fail validation, while a valid
+  // Metal 4 archive header without `.meta` (e.g. crash after unlinking old
+  // `.meta` and renaming the new archive) must pass integrity validation.
+  const std::string base =
+      "/tmp/dxmt9-c37-spec-" + std::to_string(static_cast<unsigned long long>(::getpid()));
+  const std::string archPath = base + ".mtla";
+  const std::string metaPath = archPath + ".meta";
+  auto cleanup = [&]() {
+    (void)::unlink(archPath.c_str());
+    (void)::unlink(metaPath.c_str());
+  };
+  cleanup();
+  try {
+    std::array<std::uint8_t, 128> validHeader{};
+    validHeader[0] = 0xcbu;
+    validHeader[1] = 0xfeu;
+    validHeader[2] = 0xbau;
+    validHeader[3] = 0xbeu;
+    if (FILE* fp = std::fopen(archPath.c_str(), "wb")) {
+      std::fwrite(validHeader.data(), 1u, validHeader.size(), fp);
+      std::fclose(fp);
+    }
+    check(dxmt9::metal_async::validateArchiveFileIntegrity(archPath),
+          "C37: valid header without stale .meta must pass integrity validation");
+    if (FILE* fp = std::fopen(metaPath.c_str(), "w")) {
+      std::fprintf(fp, "v1 128 deadbeefdeadbeef\n");
+      std::fclose(fp);
+    }
+    check(!dxmt9::metal_async::validateArchiveFileIntegrity(archPath),
+          "C37: valid header paired with stale mismatched .meta must fail validation");
+    (void)::unlink(metaPath.c_str());
+    check(dxmt9::metal_async::validateArchiveFileIntegrity(archPath),
+          "C37: unlinking stale .meta restores valid archive acceptance");
+  } catch (...) {
+    cleanup();
+    throw;
+  }
+  cleanup();
+}
+
 }  // namespace
 
 int main() {
@@ -369,6 +411,7 @@ int main() {
     testCompactionTriggerAndCommitPolicy();
     testPerAppArchivePathScoping();
     testRunRejectsAbiMismatchAndTruncatedWithoutLoading();
+    testValidateArchiveIntegrityRejectsStaleMetaAndAcceptsHeaderOnly();
   } catch (const TestFailure& e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

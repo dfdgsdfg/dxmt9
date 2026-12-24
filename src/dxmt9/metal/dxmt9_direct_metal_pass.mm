@@ -1266,9 +1266,11 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
             }
           }
         }
-        const bool dsWrittenInPass = ds && (dsHasDepth || dsHasStencil) &&
-                                     (!tbdr || dsClearDepth || dsClearStencil || !hints.valid ||
-                                      hints.passWritesDepth || hints.passWritesStencil);
+        const bool dsWrittenInPass =
+            ds && (dsHasDepth || dsHasStencil) &&
+            (!tbdr || dsClearDepth || dsClearStencil || !hints.valid || hints.passWritesDepth ||
+             hints.passWritesStencil || (dsHasDepth && depthStore != MTLStoreActionDontCare) ||
+             (dsHasStencil && stencilStore != MTLStoreActionDontCare));
         std::uint64_t hazardDsReadId = 0u;
         if (ds) {
           const std::uint64_t dsOwnId = resolveOwningTextureId(ds);
@@ -2138,9 +2140,11 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
       fusedHazardWriteSubMasks[idx] = resolveSubresourceMask(physAttach[p].rtHandle);
     }
   }
-  const bool dsWrittenInPass = sharedDs && (dsHasDepth || dsHasStencil) &&
-                               (dsClearDepth || dsClearStencil || !mergedHints.valid ||
-                                mergedHints.passWritesDepth || mergedHints.passWritesStencil);
+  const bool dsWrittenInPass =
+      sharedDs && (dsHasDepth || dsHasStencil) &&
+      (dsClearDepth || dsClearStencil || !mergedHints.valid || mergedHints.passWritesDepth ||
+       mergedHints.passWritesStencil || (dsHasDepth && depthStore != MTLStoreActionDontCare) ||
+       (dsHasStencil && stencilStore != MTLStoreActionDontCare));
   std::uint64_t hazardDsReadId = 0u;
   if (sharedDs) {
     const std::uint64_t dsOwnId = resolveOwningTextureId(sharedDs);

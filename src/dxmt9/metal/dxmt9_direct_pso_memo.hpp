@@ -94,7 +94,7 @@ struct DirectPsoInputs {
   std::uint16_t fetch4BiasMask = 0u;
   std::uint16_t pointFilters = 0u;
   std::uint16_t ps1ProjectedDivisorPacked = 0u;
-  std::uint32_t suppressedSwizzlePacked = 0u;
+  std::uint64_t suppressedSwizzlePacked = 0ull;
   std::array<std::uint32_t, core::kMaxRenderTargets> colorWrite{};
   std::array<std::uint8_t, core::kMaxFragmentSamplers> shapes{};
   // Populated/compared only when (packedFlags & kFlagBlendEnable) != 0.
@@ -276,7 +276,15 @@ struct DirectPsoInputs {
       }
       if (boundSuppressedSwizzle && ((textures & (1u << i)) != 0u)) {
         suppressedSwizzlePacked |=
-            (static_cast<std::uint32_t>((*boundSuppressedSwizzle)[i] & 0x3u) << (i * 2u));
+            (static_cast<std::uint64_t>((*boundSuppressedSwizzle)[i] & 0x3u) << (i * 2u));
+      }
+    }
+    if (boundSuppressedSwizzle) {
+      for (std::uint32_t i = core::kMaxFragmentSamplers; i < core::kMaxSamplers; ++i) {
+        if (s.textures[i]) {
+          suppressedSwizzlePacked |=
+              (static_cast<std::uint64_t>((*boundSuppressedSwizzle)[i] & 0x3u) << (i * 2u));
+        }
       }
     }
     ps1ProjectedDivisorPacked = computePs1ProjectedDivisorPacked(s, textures, boundShapes);
@@ -318,8 +326,7 @@ public:
                               std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
                               std::rotl(static_cast<std::uint64_t>(input.ps1ProjectedDivisorPacked),
                                         41) ^
-                              std::rotl(static_cast<std::uint64_t>(input.suppressedSwizzlePacked),
-                                        11) ^
+                              std::rotl(input.suppressedSwizzlePacked, 11) ^
                               std::rotl(stateWord, 23) ^ input.context.descriptorHash;
     return raw * 0x9e3779b97f4a7c15ull;
   }

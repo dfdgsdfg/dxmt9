@@ -139,9 +139,20 @@ public:
   void markSeqCommitted(std::uint64_t committedSeqId);
   bool isFlushRequestedForSeq(std::uint64_t seqId) const;
   using SharedCommandIngestFn = bool (*)(void* ctx) noexcept;
+  using FailStopNotifierFn = void (*)(void* ctx) noexcept;
   void setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
                                       D9CSharedCommandRingHeader* hdr) noexcept;
   void clearSharedCommandIngestCallback() noexcept;
+  void setFailStopNotifier(FailStopNotifierFn fn, void* ctx) noexcept {
+    std::lock_guard lock(mutex_);
+    failStopNotifierFn_ = fn;
+    failStopNotifierCtx_ = ctx;
+  }
+  void clearFailStopNotifier() noexcept {
+    std::lock_guard lock(mutex_);
+    failStopNotifierFn_ = nullptr;
+    failStopNotifierCtx_ = nullptr;
+  }
   bool pollSharedCommandIngest(DirectQueueItem* directOut = nullptr,
                                bool* tookDirect = nullptr) noexcept;
   void syncSharedFlushRequestNow() noexcept {
@@ -306,6 +317,8 @@ private:
   std::atomic<std::uint32_t> ingestActiveCount_{0u};
   SharedCommandIngestFn ingestFn_ = nullptr;
   void* ingestCtx_ = nullptr;
+  FailStopNotifierFn failStopNotifierFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
+  void* failStopNotifierCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};
   std::shared_ptr<void> sharedProgressOwner_;
   std::atomic<D9CSharedQueueProgress*> sharedProgressAtomic_{nullptr};

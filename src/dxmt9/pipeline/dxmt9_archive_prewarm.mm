@@ -517,8 +517,13 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
     const int exLockFd = acquireArchiveWriteLock(archivePath);
     if (exLockFd >= 0) {
       if (remediation == Remediation::RenameCorrupt) {
-        renameAside(archivePath, ".corrupt");
-        renameAside(archivePath + ".meta", ".corrupt");
+        // C37: re-validate under the exclusive lock so a concurrent writer that
+        // finished between releasing LOCK_SH and acquiring LOCK_EX does not
+        // have its newly written valid archive quarantined as `.corrupt`.
+        if (!metal_async::validateArchiveFileIntegrity(archivePath)) {
+          renameAside(archivePath, ".corrupt");
+          renameAside(archivePath + ".meta", ".corrupt");
+        }
       } else if (remediation == Remediation::RenameOutdated) {
         renameAside(archivePath, ".outdated");
         renameAside(archivePath + ".meta", ".outdated");

@@ -112,10 +112,11 @@ struct ShaderSourceContext {
   // when the backend binds the raw Metal texture instead of a swizzled
   // PixelFormatView.
   std::uint32_t x8AlphaOneTextureMask = 0;
-  // Packed 2-bit per-stage (0..15) missing-channel 1.0 fill for float render
-  // targets whose swizzled PixelFormatView was suppressed for FBC
+  // Packed 2-bit per-stage (0..19, including vertex textures 16..19)
+  // missing-channel 1.0 fill for float render targets whose swizzled
+  // PixelFormatView was suppressed for FBC
   // (0=none, 1=R->(r,1,1,1), 2=RG->(r,g,1,1)).
-  std::uint32_t floatRtOneFillPacked = 0u;
+  std::uint64_t floatRtOneFillPacked = 0ull;
   // Emit Metal [[function_constant(0..2)]] specialization points for
   // x8AlphaOneTextureMask, alphaTestActive, and fogActive so distinct L2 PSO
   // variants share one L1 MTLLibrary compilation.

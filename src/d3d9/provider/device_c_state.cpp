@@ -9,6 +9,67 @@
 
 using namespace dxmt9::d3d9::devicec;
 
+bool D9CDevice::isDirectQueueFailStopped() const noexcept {
+  if (!directWireEnabled) {
+    return false;
+  }
+  if (cachedDirectEncodeQueue) {
+    return cachedDirectEncodeQueue->isStoppedOrFailStoppedFast();
+  }
+  if (coreDev) {
+    if (auto upper = coreDev->upperDevice()) {
+      if (auto* q = upper->directEncodeQueue()) {
+        return q->isStoppedOrFailStoppedFast();
+      }
+    }
+  }
+  return false;
+}
+
+void D9CDevice::registerUploadSync(const std::shared_ptr<TextureUploadSyncState>& sync) noexcept {
+  if (!sync) {
+    return;
+  }
+  try {
+    std::lock_guard lock(uploadWaitersMutex);
+    std::size_t write = 0u;
+    for (std::size_t i = 0u; i < uploadWaiters.size(); ++i) {
+      if (!uploadWaiters[i].expired()) {
+        if (write != i) {
+          uploadWaiters[write] = std::move(uploadWaiters[i]);
+        }
+        ++write;
+      }
+    }
+    uploadWaiters.resize(write);
+    uploadWaiters.push_back(sync);
+  } catch (...) {
+  }
+}
+
+void D9CDevice::wakeUploadWaitersOnFailStop() noexcept {
+  std::vector<std::shared_ptr<TextureUploadSyncState>> live;
+  try {
+    std::lock_guard lock(uploadWaitersMutex);
+    live.reserve(uploadWaiters.size());
+    std::size_t write = 0u;
+    for (std::size_t i = 0u; i < uploadWaiters.size(); ++i) {
+      if (auto s = uploadWaiters[i].lock()) {
+        live.push_back(std::move(s));
+        if (write != i) {
+          uploadWaiters[write] = std::move(uploadWaiters[i]);
+        }
+        ++write;
+      }
+    }
+    uploadWaiters.resize(write);
+  } catch (...) {
+  }
+  for (const auto& s : live) {
+    s->notifyFailStop();
+  }
+}
+
 // Queue work must settle while adapters and core device are still alive.
 D9CDevice::~D9CDevice() {
   if (directWireEnabled) {
@@ -16,6 +77,7 @@ D9CDevice::~D9CDevice() {
     if (auto upper = dev().upperDevice()) {
       if (auto* q = upper->directEncodeQueue()) {
         q->clearSharedCommandIngestCallback();
+        q->clearFailStopNotifier();
       }
       if (!upper->drainDirectEncodeQueue()) {
         // Track C.4: even after fail-stop, wait for all in-flight Metal 4 CBs
@@ -75,7 +137,15 @@ extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* d, D9CCaps* out) {
 }
 
 extern "C" int32_t dxmt9c_device_test_cooperative_level(D9CDevice* d) {
-  DXMT9_TERMINAL_OR_RETURN(d);
+  if (!d || !d->coreDev) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (dxmt9::d3d9::directQueueTerminal(d)) {
+    // PE already short-circuits D3D9Ex to S_OK before calling across the bridge;
+    // dxmt9c_factory_create_device2 always sets extendedDevice_=true, so report
+    // DEVICENOTRESET unconditionally on a fail-stopped resettable direct queue.
+    return dxmt9::core::D3DERR_DEVICENOTRESET;
+  }
   return d->dev().testCooperativeLevel();
 }
 

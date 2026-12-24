@@ -24,6 +24,30 @@
 /* ── helpers ─────────────────────────────────────────────────────────────── */
 
 static constexpr uint32_t kD9CDeviceTypeHal = 0u;
+static constexpr UINT kPeMaxTextureExtent = 16384u;
+
+static void resolveWindowedPresentDefaults(D9CPresentParams& cpp, HWND effectiveHwnd,
+                                           IDirect3D9* factory, UINT adapter) noexcept {
+  if (cpp.windowed == 0u) return;
+  if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u) {
+    RECT r{};
+    const bool haveRect = effectiveHwnd && GetClientRect(effectiveHwnd, &r) != FALSE;
+    const uint32_t clientW = (haveRect && r.right > r.left) ? static_cast<uint32_t>(r.right - r.left) : 8u;
+    const uint32_t clientH = (haveRect && r.bottom > r.top) ? static_cast<uint32_t>(r.bottom - r.top) : 8u;
+    if (cpp.backBufferWidth == 0u) cpp.backBufferWidth = clientW;
+    if (cpp.backBufferHeight == 0u) cpp.backBufferHeight = clientH;
+  }
+  if (cpp.backBufferFormat == static_cast<uint32_t>(D3DFMT_UNKNOWN)) {
+    D3DFORMAT resolved = D3DFMT_X8R8G8B8;
+    if (factory) {
+      D3DDISPLAYMODE dm{};
+      if (SUCCEEDED(factory->GetAdapterDisplayMode(adapter, &dm)) && dm.Format != D3DFMT_UNKNOWN) {
+        resolved = dm.Format;
+      }
+    }
+    cpp.backBufferFormat = static_cast<uint32_t>(resolved);
+  }
+}
 
 static HRESULT adoptInitialWsiBinding(D9CDevice* device, D3D9PeWsiBinding& binding) noexcept {
   if (!device || !dxmt9::wsi::validAdoptionCandidate(binding)) {
@@ -824,8 +848,14 @@ public:
     }
     if (!supportsFullscreen(adapter, *pPP, nullptr)) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp = toCpp(*pPP);
+    HWND effectiveHwnd = pPP->hDeviceWindow ? pPP->hDeviceWindow : hwnd;
     if (!cpp.deviceWindow) {
       cpp.deviceWindow = (uint64_t)(uintptr_t)hwnd;
+    }
+    resolveWindowedPresentDefaults(cpp, effectiveHwnd, this, adapter);
+    if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u ||
+        cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
+      return D3DERR_INVALIDCALL;
     }
     const bool deferWsi = dxmt9::util::runtimeConfig().deferSurfaceCreation;
     D3D9PeWsiBinding wsiBinding{};
@@ -866,9 +896,11 @@ public:
       dxmt9FactoryDebugLog("CreateDevice -> command chunk negotiation failed");
       return createFailure;
     }
+    D9CPresentParams actualPp = cpp;
     if (D9CSwapChain* chain = dxmt9c_device_get_swap_chain(dev, 0u)) {
-      D9CPresentParams actualPp{};
-      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &actualPp)))) {
+      D9CPresentParams queried{};
+      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &queried)))) {
+        actualPp = queried;
         pPP->BackBufferWidth = actualPp.backBufferWidth;
         pPP->BackBufferHeight = actualPp.backBufferHeight;
         pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
@@ -876,8 +908,13 @@ public:
       }
       dxmt9c_swapchain_release(chain);
     }
-    dxmt9PeApplyBorderlessWindowStyle(
-        reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
+    if (!pPP->Windowed) {
+      dxmt9PeApplyFullscreenWindowState(dev, effectiveHwnd, GetAdapterMonitor(adapter),
+                                        actualPp.backBufferWidth, actualPp.backBufferHeight,
+                                        behaviorFlags);
+    } else {
+      dxmt9PeApplyBorderlessWindowStyle(effectiveHwnd);
+    }
     dxmt9FactoryDebugLog("CreateDevice -> device=%p", *ppDevice);
     return S_OK;
   }
@@ -947,8 +984,14 @@ public:
     }
     if (!supportsFullscreen(adapter, *pPP, pFsMode)) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp = toCpp(*pPP);
+    HWND effectiveHwnd = pPP->hDeviceWindow ? pPP->hDeviceWindow : hwnd;
     if (!cpp.deviceWindow) {
       cpp.deviceWindow = (uint64_t)(uintptr_t)hwnd;
+    }
+    resolveWindowedPresentDefaults(cpp, effectiveHwnd, this, adapter);
+    if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u ||
+        cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
+      return D3DERR_INVALIDCALL;
     }
     const bool deferWsi = dxmt9::util::runtimeConfig().deferSurfaceCreation;
     D3D9PeWsiBinding wsiBinding{};
@@ -991,9 +1034,11 @@ public:
       dxmt9FactoryDebugLog("CreateDeviceEx -> command chunk negotiation failed");
       return createFailure;
     }
+    D9CPresentParams actualPp = cpp;
     if (D9CSwapChain* chain = dxmt9c_device_get_swap_chain(dev, 0u)) {
-      D9CPresentParams actualPp{};
-      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &actualPp)))) {
+      D9CPresentParams queried{};
+      if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &queried)))) {
+        actualPp = queried;
         pPP->BackBufferWidth = actualPp.backBufferWidth;
         pPP->BackBufferHeight = actualPp.backBufferHeight;
         pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
@@ -1001,8 +1046,13 @@ public:
       }
       dxmt9c_swapchain_release(chain);
     }
-    dxmt9PeApplyBorderlessWindowStyle(
-        reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
+    if (!pPP->Windowed) {
+      dxmt9PeApplyFullscreenWindowState(dev, effectiveHwnd, GetAdapterMonitor(adapter),
+                                        actualPp.backBufferWidth, actualPp.backBufferHeight,
+                                        behaviorFlags);
+    } else {
+      dxmt9PeApplyBorderlessWindowStyle(effectiveHwnd);
+    }
     dxmt9FactoryDebugLog("CreateDeviceEx -> device=%p", *ppDevice);
     return S_OK;
   }

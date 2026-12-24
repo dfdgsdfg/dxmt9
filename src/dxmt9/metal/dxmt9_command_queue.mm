@@ -257,6 +257,11 @@ void CommandQueue::uploadSurface(core::SurfaceHandle handle, std::uint32_t rowPi
   pool_.uploadSurface(handle, bytes.data(), rowPitch, bytes.size());
 }
 
+bool CommandQueue::isOnDirectEncodeThread() const noexcept {
+  const std::uintptr_t tok = directEncodeThreadToken_.load(std::memory_order_acquire);
+  return tok != 0u && tok == reinterpret_cast<std::uintptr_t>(::pthread_self());
+}
+
 bool CommandQueue::readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
                                                std::uint32_t width, std::uint32_t height,
                                                std::uint32_t depth, std::uint32_t pitch,
@@ -264,6 +269,18 @@ bool CommandQueue::readbackManagedTextureLevel(core::TextureHandle handle, std::
                                                std::span<std::uint8_t> dst) {
   if (!handle || !metal4_) {
     return false;
+  }
+  // A63: when hydration runs inside the encode worker (e.g. inline managed
+  // texture upload fallback), never wait on drainDirectEncodeQueue() — flush
+  // the open CB directly on this thread and wait GPU idle instead.
+  if (isOnDirectEncodeThread()) {
+    if (encodeThreadFlushFn_ && !encodeThreadFlushFn_(encodeThreadFlushCtx_)) {
+      return false;
+    }
+    (void)flushInitializerUploads();
+    metal4_->waitUntilIdle();
+    return pool_.readbackSharedTextureLevel(handle, level, width, height, depth, pitch, slicePitch,
+                                            dst);
   }
   if (!drainDirectEncodeQueue()) {
     return false;
@@ -560,8 +577,8 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
   return true;
 }
 
-void CommandQueue::noteOrphanBlitSubmitted() noexcept {
-  orphanBlitSubmitted_.fetch_add(1, std::memory_order_acq_rel);
+std::uint64_t CommandQueue::noteOrphanBlitSubmitted() noexcept {
+  return orphanBlitSubmitted_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
 }
 
 void CommandQueue::completeOrphanBlit(bool succeeded) noexcept {
@@ -770,6 +787,24 @@ void CommandQueue::runDirectWireEncodeLoop() {
     certifyAndResetSession();
     return true;
   };
+  auto flushDeferredTrampoline = [](void* ctx) -> bool {
+    return (*static_cast<const decltype(flushDeferred)*>(ctx))();
+  };
+  struct EncodeThreadScope {
+    CommandQueue* self;
+    EncodeThreadScope(CommandQueue* q, bool (*fn)(void*), void* ctx) noexcept : self(q) {
+      self->encodeThreadFlushFn_ = fn;
+      self->encodeThreadFlushCtx_ = ctx;
+      self->directEncodeThreadToken_.store(reinterpret_cast<std::uintptr_t>(::pthread_self()),
+                                           std::memory_order_release);
+    }
+    ~EncodeThreadScope() noexcept {
+      self->directEncodeThreadToken_.store(0u, std::memory_order_release);
+      self->encodeThreadFlushFn_ = nullptr;
+      self->encodeThreadFlushCtx_ = nullptr;
+    }
+  } encodeThreadScope(this, flushDeferredTrampoline,
+                      const_cast<void*>(static_cast<const void*>(&flushDeferred)));
   while (true) {
     const auto dequeueStart = perf::PresentWork::start(work);
     if (lastDeferredSeq != 0 || ops.hasActiveCommandBuffer()) {

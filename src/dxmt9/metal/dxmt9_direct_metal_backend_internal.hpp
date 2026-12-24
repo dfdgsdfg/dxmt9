@@ -54,6 +54,7 @@ public:
     std::uint64_t gpuAddress = 0;
     std::size_t capacity = 0;
     std::uint64_t seqId = 0;
+    std::uint64_t orphanId = 0;
   };
   struct PooledRingBuffer {
     metal_base::MtlBufferHandle buffer{};
@@ -109,8 +110,10 @@ public:
     std::uint32_t cbReusedSpanCount = 0u;
     std::uint64_t wrapEpoch = 1u;
     std::uint64_t lastCommittedSeq = 0;
+    std::uint64_t lastCommittedOrphanId = 0;
     std::vector<RingSpan> currentCbSpans{};
     std::deque<RingSpan> inFlight{};
+    std::deque<RingSpan> orphanInFlight{};
     std::vector<PooledRingBuffer> currentCbRetired{};
     std::deque<RetiredRingBuffer> retired{};
     std::vector<PooledRingBuffer> freePool{};
@@ -861,6 +864,17 @@ private:
   PrefixFailLatch* acquirePrefixFailLatch() noexcept;
   static void retainPrefixFailLatch(PrefixFailLatch* latch) noexcept;
   void releasePrefixFailLatch(PrefixFailLatch* latch) noexcept;
+
+  struct ActiveCbInlineBufferPatch {
+    core::Handle buffer{};
+    std::uint64_t metalHandle = 0u;
+    std::uint64_t baseOffset = 0u;
+  };
+  std::vector<core::Handle> activeCbInlineTextures_;
+  std::vector<ActiveCbInlineBufferPatch> activeCbInlineBufferPatches_;
+  void stampActiveCbInlineResources(std::uint64_t seq) noexcept;
+  void retireRingCbSpansForOrphan(SharedBumpRingState& ring, std::uint64_t orphanId) noexcept;
+  void retireCbRingSpansForOrphan(std::uint64_t orphanId) noexcept;
 
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
   std::vector<std::shared_ptr<void>> cbCompletionTokens_;

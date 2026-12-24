@@ -1195,6 +1195,9 @@ void D3D9DeviceImpl::discardPreparedStateBlockApply() noexcept {
 void D3D9DeviceImpl::poisonStateBlockTransaction() noexcept {
   clearSemanticRecordInput();
   recorderState_.stateBlockTransaction.poison(d3d9PeReleaseStateBlockRef);
+  if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) {
+    deviceNotReset_ = true;
+  }
 }
 
 void D3D9DeviceImpl::releaseRecordedStateBlockRefs() noexcept {
@@ -1808,7 +1811,7 @@ HRESULT D3D9DeviceImpl::FlushPeRecorderForTextureHazardForChild(
   if (!owner || owner->size() == 0u) {
     return S_OK;
   }
-  bool hazard = owner->referencesTexture(texture);
+  bool hazard = owner->referencesTexture(texture) || owner->referencesSurfaceOwnerTexture(texture);
   if (!hazard) {
     for (const auto& bound : recorderState_.peBindingView.textures) {
       if (sameWireRef(bound, texture)) {
@@ -2022,6 +2025,21 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
       recorderState_.peBindingView.renderTargets[idx] = validatedSurface.wire();
       recorderState_.peBindingView.rtExplicitMask = currentRtExplicitMask();
     });
+    if (pSurf) {
+      IUnknown* container = nullptr;
+      if (SUCCEEDED(pSurf->GetContainer(IID_IDirect3DBaseTexture9,
+                                        reinterpret_cast<void**>(&container))) &&
+          container) {
+        D3D9PeValidatedTexture validatedTex{};
+        if (SUCCEEDED(D3D9PeValidateTexture(static_cast<IDirect3DBaseTexture9*>(container),
+                                            static_cast<IDirect3DDevice9*>(this), &validatedTex))) {
+          if (auto* owner = semanticBatchOwner()) {
+            owner->noteSurfaceOwnerTexture(validatedTex.wire());
+          }
+        }
+        container->Release();
+      }
+    }
   } else {
     rtSlotExplicit_[idx] = true;
   }
@@ -2080,6 +2098,21 @@ D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
       if (valueChanged) setRef(dsSurface_, pSurf);
       recorderState_.peBindingView.depthStencil = validatedSurface.wire();
     });
+    if (pSurf) {
+      IUnknown* container = nullptr;
+      if (SUCCEEDED(pSurf->GetContainer(IID_IDirect3DBaseTexture9,
+                                        reinterpret_cast<void**>(&container))) &&
+          container) {
+        D3D9PeValidatedTexture validatedTex{};
+        if (SUCCEEDED(D3D9PeValidateTexture(static_cast<IDirect3DBaseTexture9*>(container),
+                                            static_cast<IDirect3DDevice9*>(this), &validatedTex))) {
+          if (auto* owner = semanticBatchOwner()) {
+            owner->noteSurfaceOwnerTexture(validatedTex.wire());
+          }
+        }
+        container->Release();
+      }
+    }
   } else {
     dsSurfaceExplicit_ = true;
   }

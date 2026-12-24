@@ -77,6 +77,10 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     const metal_base::RenderPipelineDesc& info, metal_base::MtlArchiveRef archive,
     bool& outArchiveHit, const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr);
 
+// Validates minimum size, Metal 4 archive magic (0xCBFEBABE), and optional
+// `.meta` size + FNV-1a64 sidecar without mutating files.
+bool validateArchiveFileIntegrity(const std::string& archiveFilePath) noexcept;
+
 // Serializes the per-device MTL4PipelineDataSetSerializer binaries atomically
 // via a sibling `.tmp.<pid>` file + rename to `path` (or a rolling
 // `path + ".delta.N"` slot when `writeDelta` is true so existing base entries

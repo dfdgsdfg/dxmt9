@@ -373,7 +373,7 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
   }
   if (!isFetch4 && stage < core::kMaxFragmentSamplers) {
-    const u32 floatFill = (abi.floatRtOneFillPacked >> (stage * 2u)) & 0x3u;
+    const u32 floatFill = static_cast<u32>((abi.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
     if (floatFill == 1u) {
       ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
       ValueId one = b.constF32(1.0f);
@@ -930,7 +930,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       (mod.stage == D3DShaderStage::Pixel) && debug::forceFragmentShaderColor();
   abi.fragmentDebugMode = (mod.stage == D3DShaderStage::Pixel) ? parseFragmentDebugMode() : 0u;
   abi.sanitizeNonFinite = (mod.stage == D3DShaderStage::Pixel) && isSanitizeNonFiniteDebugMode();
-  abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
+  abi.x8AlphaOneTextureMask = ctx.x8AlphaOneTextureMask;
   abi.floatRtOneFillPacked = ctx.floatRtOneFillPacked;
   abi.shadowCompareMask = static_cast<u16>(ctx.shadowCompareMask & 0xffffu);
   u16 fusedTileMask = 0u;
@@ -1350,6 +1350,52 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
           remap[idx] = rep;
           mod.instructions[idx].dead = true;
           continue;
+        }
+      }
+
+      if (mod.stage == D3DShaderStage::Vertex) {
+        if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
+          if (st->sampler.valid() && st->sampler.id < mod.samplers.size()) {
+            const u32 stage = mod.samplers[st->sampler.id].index;
+            const u32 globalStage = core::kMaxFragmentSamplers + stage;
+            const bool needsX8 = globalStage < core::kMaxSamplers &&
+                                 ((abi.x8AlphaOneTextureMask & (1u << globalStage)) != 0u);
+            const u32 floatFill =
+                globalStage < core::kMaxSamplers
+                    ? static_cast<u32>((abi.floatRtOneFillPacked >> (globalStage * 2u)) & 0x3ull)
+                    : 0u;
+            if (needsX8 || floatFill != 0u) {
+              SampleTex copy = *st;
+              copy.allowPs1StageProjection = false;
+              copy.ps1BumpDelta.reset();
+              const PrecisionHint origPrecision = inst.precision;
+              ValueId rep = builder.emit(ValueType::f32Ty(4u), copy, origPrecision);
+              if (needsX8) {
+                ValueId r = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 0u}, origPrecision);
+                ValueId g = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 1u}, origPrecision);
+                ValueId bl =
+                    builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 2u}, origPrecision);
+                ValueId one = builder.constF32(1.0f);
+                rep = builder.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u},
+                                   origPrecision);
+              }
+              if (floatFill == 1u) {
+                ValueId r = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 0u}, origPrecision);
+                ValueId one = builder.constF32(1.0f);
+                rep = builder.emit(ValueType::f32Ty(4u), ConstructVec{{r, one, one, one}, 4u},
+                                   origPrecision);
+              } else if (floatFill == 2u) {
+                ValueId r = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 0u}, origPrecision);
+                ValueId g = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 1u}, origPrecision);
+                ValueId one = builder.constF32(1.0f);
+                rep = builder.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, one, one}, 4u},
+                                   origPrecision);
+              }
+              remap[idx] = rep;
+              mod.instructions[idx].dead = true;
+              continue;
+            }
+          }
         }
       }
 

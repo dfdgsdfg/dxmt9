@@ -470,7 +470,7 @@ int main() {
   managedTex->sharedOpened = false;
   upper->directEncodeQueue()->enterFailStop();
   require(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
-  require(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICELOST);
+  require(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICENOTRESET);
   require(dxmt9c_device_check_device_state(device, 0) == core::D3DERR_DEVICELOST);
   require(dxmt9c_device_get_swap_chain_count(device) == 0);
   require(dxmt9c_device_get_swap_chain(device, 0) == nullptr);

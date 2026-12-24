@@ -553,13 +553,14 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
     const bool isDynamic = (b->desc.usage & 0x00000200u) != 0u;
     const bool isWriteOnly = (b->desc.usage & 0x00000008u) != 0u;
     const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
-    const bool isNoOverwrite = (flags & kD3DLockNoOverwrite) != 0u;
     const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
     const bool unwrittenFullWriteOnly = !isReadOnly && !isDynamic && isWriteOnly && !b->written &&
                                         !b->sharedOpened && offset == 0u && actualSize == desc.size;
+    // C40: widened DYNAMIC|WRITEONLY NOOVERWRITE fallback locks must still
+    // pre-copy existing bytes into the WoW64 shadow because Unlock writes back
+    // the full widened span.
     const bool skipShadowPreCopy =
-        unwrittenFullWriteOnly ||
-        (!isReadOnly && isDynamic && (isDiscard || (isWriteOnly && isNoOverwrite)));
+        unwrittenFullWriteOnly || (!isReadOnly && isDynamic && isDiscard);
     if (!skipShadowPreCopy) {
       const auto copyStart =
           perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};

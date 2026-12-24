@@ -6,6 +6,9 @@
 #include "log/log.hpp"
 
 #include <atomic>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
 
 namespace {
 
@@ -82,6 +85,48 @@ bool isHeadlessHwnd(HWND hwnd) noexcept {
   const auto hwndVal = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(hwnd));
   const auto desktopVal = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(desktop));
   return dxmt9::wsi::isHeadlessWindowTarget(hwndVal, desktopVal, isMessageOnlyHwnd(hwnd, desktop));
+}
+
+struct SavedFullscreenWindowState {
+  LONG style = 0;
+  LONG exStyle = 0;
+  RECT windowRect{};
+  bool hasRect = false;
+  HWND hwnd = nullptr;
+  DWORD behaviorFlags = 0u;
+  const void* ownerDevice = nullptr;
+};
+
+std::mutex& fullscreenWindowMutex() noexcept {
+  static std::mutex mutex;
+  return mutex;
+}
+
+std::unordered_map<HWND, SavedFullscreenWindowState>& savedFullscreenWindows() noexcept {
+  static std::unordered_map<HWND, SavedFullscreenWindowState> map;
+  return map;
+}
+
+bool isValidTopLevelWindow(HWND hwnd) noexcept {
+  const HWND desktop = GetDesktopWindow();
+  return hwnd && IsWindow(hwnd) && hwnd != desktop && !isMessageOnlyHwnd(hwnd, desktop);
+}
+
+void restoreFullscreenWindowStateUnlocked(SavedFullscreenWindowState& saved,
+                                          bool allowChanges) noexcept {
+  if (!allowChanges || !isValidTopLevelWindow(saved.hwnd)) {
+    return;
+  }
+  SetWindowLongW(saved.hwnd, GWL_STYLE, saved.style);
+  SetWindowLongW(saved.hwnd, GWL_EXSTYLE, saved.exStyle);
+  if (saved.hasRect) {
+    SetWindowPos(saved.hwnd, HWND_NOTOPMOST, saved.windowRect.left, saved.windowRect.top,
+                 saved.windowRect.right - saved.windowRect.left,
+                 saved.windowRect.bottom - saved.windowRect.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+  } else {
+    SetWindowPos(saved.hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+  }
 }
 
 }  // namespace
@@ -283,19 +328,23 @@ void dxmt9PeFinalizeAndReleaseWsiBinding(D9CSwapChain* swapChain,
 
 void dxmt9PeFinalizeDeviceAndReleaseWsiBinding(D9CDevice* device,
                                                D3D9PeWsiBinding& binding) noexcept {
+  const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd));
   HRESULT hr = D3D_OK;
   std::uint32_t attempts = 0u;
   do {
     hr = dxmt9PeTeardownDeviceAndReleaseWsiBinding(device, binding);
     ++attempts;
     if (SUCCEEDED(hr)) {
-      return;
+      break;
     }
     SwitchToThread();
   } while (dxmt9::wsi::mayRetryFinalWsiTeardown(attempts));
-  logWsiFailure("unix-device-finalize-abandoned",
-                reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)),
-                static_cast<int>(hr));
+  if (FAILED(hr)) {
+    logWsiFailure("unix-device-finalize-abandoned", hwnd, static_cast<int>(hr));
+  }
+  // A68: restore saved fullscreen window state when tearing down the owning
+  // D9CDevice without needing to touch D3D9DeviceImpl's layout or destructor TU.
+  dxmt9PeRestoreFullscreenWindowState(device, hwnd, 0u);
 }
 
 void dxmt9PeApplyBorderlessWindowStyle(HWND hwnd) noexcept {
@@ -336,4 +385,86 @@ void dxmt9PeApplyBorderlessWindowStyle(HWND hwnd) noexcept {
   dxmt9::util::logf(
       dxmt9::util::LogLevel::Info, "dxmt9-wsi", "borderless style applied hwnd=0x%llx client=%dx%d",
       static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)), clientW, clientH);
+}
+
+void dxmt9PeApplyFullscreenWindowState(const void* ownerDevice, HWND hwnd, HMONITOR monitor,
+                                       UINT width, UINT height, DWORD behaviorFlags) noexcept {
+  if ((behaviorFlags & D3DCREATE_NOWINDOWCHANGES) != 0u || !isValidTopLevelWindow(hwnd)) {
+    return;
+  }
+  const LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+  const LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+  if ((style & WS_CHILD) != 0) {
+    return;
+  }
+  {
+    std::lock_guard lock(fullscreenWindowMutex());
+    auto& map = savedFullscreenWindows();
+    if (map.find(hwnd) == map.end()) {
+      SavedFullscreenWindowState saved{};
+      saved.style = style;
+      saved.exStyle = exStyle;
+      saved.hasRect = GetWindowRect(hwnd, &saved.windowRect) != FALSE;
+      saved.hwnd = hwnd;
+      saved.behaviorFlags = behaviorFlags;
+      saved.ownerDevice = ownerDevice;
+      map.emplace(hwnd, saved);
+    } else {
+      map[hwnd].ownerDevice = ownerDevice;
+      map[hwnd].behaviorFlags = behaviorFlags;
+    }
+  }
+  int originX = 0;
+  int originY = 0;
+  HMONITOR resolvedMonitor = monitor ? monitor : MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+  if (resolvedMonitor) {
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(resolvedMonitor, &mi)) {
+      originX = mi.rcMonitor.left;
+      originY = mi.rcMonitor.top;
+    }
+  }
+  constexpr LONG kFrameStyleMask =
+      WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+  constexpr LONG kFrameExStyleMask =
+      WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE | WS_EX_STATICEDGE;
+  const LONG fsStyle = (style & ~kFrameStyleMask) | WS_POPUP;
+  const LONG fsExStyle = exStyle & ~kFrameExStyleMask;
+  SetWindowLongW(hwnd, GWL_STYLE, fsStyle);
+  SetWindowLongW(hwnd, GWL_EXSTYLE, fsExStyle);
+  SetWindowPos(hwnd, HWND_TOPMOST, originX, originY, static_cast<int>(width),
+               static_cast<int>(height), SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void dxmt9PeRestoreFullscreenWindowState(const void* ownerDevice, HWND hwnd,
+                                         DWORD behaviorFlags) noexcept {
+  std::optional<SavedFullscreenWindowState> toRestore;
+  {
+    std::lock_guard lock(fullscreenWindowMutex());
+    auto& map = savedFullscreenWindows();
+    if (hwnd) {
+      if (auto it = map.find(hwnd); it != map.end()) {
+        if (ownerDevice == nullptr || it->second.ownerDevice == ownerDevice) {
+          toRestore = it->second;
+          map.erase(it);
+        }
+      }
+    }
+    if (!toRestore.has_value() && ownerDevice != nullptr) {
+      for (auto it = map.begin(); it != map.end(); ++it) {
+        if (it->second.ownerDevice == ownerDevice) {
+          toRestore = it->second;
+          map.erase(it);
+          break;
+        }
+      }
+    }
+  }
+  if (!toRestore.has_value()) {
+    return;
+  }
+  const DWORD effectiveFlags = behaviorFlags != 0u ? behaviorFlags : toRestore->behaviorFlags;
+  const bool allowChanges = (effectiveFlags & D3DCREATE_NOWINDOWCHANGES) == 0u;
+  restoreFullscreenWindowStateUnlocked(*toRestore, allowChanges);
 }

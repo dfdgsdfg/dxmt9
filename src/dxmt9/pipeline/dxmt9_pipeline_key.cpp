@@ -360,6 +360,13 @@ ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& str
   u64 h = stretch.linear ? 1u : 0u;
   if (core::isYuvFormat(stretch.sourceFormat)) {
     h |= (static_cast<u64>(stretch.sourceFormat) << 8u);
+  } else if (const auto swz = convert::generated::lookupShaderReadSwizzle(stretch.sourceFormat);
+             swz.has_value()) {
+    const u64 packed = (static_cast<u64>(static_cast<std::uint8_t>(swz->r)) & 0x7ull) |
+                       ((static_cast<u64>(static_cast<std::uint8_t>(swz->g)) & 0x7ull) << 3u) |
+                       ((static_cast<u64>(static_cast<std::uint8_t>(swz->b)) & 0x7ull) << 6u) |
+                       ((static_cast<u64>(static_cast<std::uint8_t>(swz->a)) & 0x7ull) << 9u);
+    h |= (1ull << 24u) | (packed << 8u);
   }
   key.hash = h;
   key.textured = true;

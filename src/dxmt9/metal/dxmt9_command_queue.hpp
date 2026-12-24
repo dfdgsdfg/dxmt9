@@ -210,8 +210,11 @@ public:
   void abortPresentOrdinalWaits();
   void syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept;
   void notePresentDequeued(std::uint64_t seqId);
-  void noteOrphanBlitSubmitted() noexcept;
+  std::uint64_t noteOrphanBlitSubmitted() noexcept;
   void completeOrphanBlit(bool succeeded) noexcept;
+  [[nodiscard]] std::uint64_t orphanBlitCompletedAcquire() const noexcept {
+    return orphanBlitCompleted_.load(std::memory_order_acquire);
+  }
   [[nodiscard]] bool hasInFlightOrphanBlits() const noexcept {
     return orphanCbActive_.load(std::memory_order_acquire) ||
            orphanBlitCompleted_.load(std::memory_order_acquire) <
@@ -362,6 +365,11 @@ private:
   std::mutex failedTexUploadsMutex_;
   std::vector<direct_wire::DirectTextureUploadTask> failedTexUploads_
       DXMT9_GUARDED_BY(failedTexUploadsMutex_);
+  bool isOnDirectEncodeThread() const noexcept;
+  std::atomic<std::uintptr_t> directEncodeThreadToken_{0u};
+  // Only accessed while isOnDirectEncodeThread() is true (no lock needed).
+  bool (*encodeThreadFlushFn_)(void*) = nullptr;
+  void* encodeThreadFlushCtx_ = nullptr;
   std::thread directEncodeThread_;
 
   struct PresenterSlot {

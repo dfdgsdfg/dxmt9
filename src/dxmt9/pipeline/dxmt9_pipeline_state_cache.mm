@@ -299,10 +299,20 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretch
   const u32 sampleCountVal = key.sampleCount;
   const u64 stretchHash = shaders::makeHash("stretch") ^ key.hash;
   const auto vsSrc = shaders::makeTexturedVertexSource(stretchHash);
-  const auto fsSrc =
-      core::isYuvFormat(stretch.sourceFormat)
-          ? shaders::makeYuvStretchFragmentSource(stretchHash, stretch.sourceFormat, stretch.linear)
-          : shaders::makeTexturedFragmentSource(stretchHash);
+  const auto fsSrc = [&]() {
+    if (core::isYuvFormat(stretch.sourceFormat)) {
+      return shaders::makeYuvStretchFragmentSource(stretchHash, stretch.sourceFormat,
+                                                   stretch.linear);
+    }
+    if (const auto swz = convert::generated::lookupShaderReadSwizzle(stretch.sourceFormat);
+        swz.has_value()) {
+      return shaders::makeStretchFragmentSource(
+          stretchHash,
+          {static_cast<std::uint8_t>(swz->r), static_cast<std::uint8_t>(swz->g),
+           static_cast<std::uint8_t>(swz->b), static_cast<std::uint8_t>(swz->a)});
+    }
+    return shaders::makeTexturedFragmentSource(stretchHash);
+  }();
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
   metal_base::MtlArchiveHandle archiveSnapshot =

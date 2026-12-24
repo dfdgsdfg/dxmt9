@@ -23,6 +23,51 @@ namespace {
 }  // namespace
 
 namespace {
+constexpr UINT kPeMaxTextureExtent = 16384u;
+constexpr UINT kPeMaxVolumeExtent = 2048u;
+
+void resolveWindowedPresentDefaults(D9CPresentParams& cpp, HWND effectiveHwnd,
+                                    IDirect3D9* factory, UINT adapter) noexcept {
+  if (cpp.windowed == 0u) return;
+  if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u) {
+    RECT r{};
+    const bool haveRect = effectiveHwnd && GetClientRect(effectiveHwnd, &r) != FALSE;
+    const uint32_t clientW =
+        (haveRect && r.right > r.left) ? static_cast<uint32_t>(r.right - r.left) : 8u;
+    const uint32_t clientH =
+        (haveRect && r.bottom > r.top) ? static_cast<uint32_t>(r.bottom - r.top) : 8u;
+    if (cpp.backBufferWidth == 0u) cpp.backBufferWidth = clientW;
+    if (cpp.backBufferHeight == 0u) cpp.backBufferHeight = clientH;
+  }
+  if (cpp.backBufferFormat == static_cast<uint32_t>(D3DFMT_UNKNOWN)) {
+    D3DFORMAT resolved = D3DFMT_X8R8G8B8;
+    if (factory) {
+      D3DDISPLAYMODE dm{};
+      if (SUCCEEDED(factory->GetAdapterDisplayMode(adapter, &dm)) && dm.Format != D3DFMT_UNKNOWN) {
+        resolved = dm.Format;
+      }
+    }
+    cpp.backBufferFormat = static_cast<uint32_t>(resolved);
+  }
+}
+
+void noteSurfaceOwnerTextureInBatch(IDirect3DDevice9* device,
+                                    PeProductionSemanticBatchOwner* owner,
+                                    IDirect3DSurface9* surface) noexcept {
+  if (!device || !owner || !surface) return;
+  IUnknown* container = nullptr;
+  if (SUCCEEDED(surface->GetContainer(IID_IDirect3DBaseTexture9,
+                                      reinterpret_cast<void**>(&container))) &&
+      container) {
+    auto* tex = static_cast<IDirect3DBaseTexture9*>(container);
+    D3D9PeValidatedTexture validatedTex{};
+    if (SUCCEEDED(D3D9PeValidateTexture(tex, device, &validatedTex))) {
+      owner->noteSurfaceOwnerTexture(validatedTex.wire());
+    }
+    container->Release();
+  }
+}
+
 inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) noexcept {
   const auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(static_cast<std::uint32_t>(fmt));
   if (!info.has_value() || info->compressed || info->blockWidth != 1u || info->blockHeight != 1u) {
@@ -340,6 +385,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
   cpp.flags = pPP->Flags;
   cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
   cpp.presentationInterval = pPP->PresentationInterval;
+  resolveWindowedPresentDefaults(cpp, effectiveDeviceWindow, factory_, adapter_);
+  if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u ||
+      cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
+    return D3DERR_INVALIDCALL;
+  }
   D3D9PeWsiBinding wsiBinding = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
   if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
     return D3DERR_NOTAVAILABLE;
@@ -371,6 +421,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
   //     zeroed.
   // Tests: test_additional_swapchain_backbuffer_bounds at
   // tests/conformance/d3d9/d3d9_conformance_swapchain.c:443-444.
+  D9CPresentParams actualPp = cpp;
+  if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(sc, &actualPp)))) {
+    pPP->BackBufferWidth = actualPp.backBufferWidth;
+    pPP->BackBufferHeight = actualPp.backBufferHeight;
+    pPP->BackBufferFormat = static_cast<D3DFORMAT>(actualPp.backBufferFormat);
+  }
   pPP->BackBufferCount = peNormalizeBackBufferCount(pPP->BackBufferCount);
   pPP->hDeviceWindow = nullptr;
   return S_OK;
@@ -467,6 +523,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
   cpp.flags = pPP->Flags;
   cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
   cpp.presentationInterval = pPP->PresentationInterval;
+  resolveWindowedPresentDefaults(cpp, effectiveDeviceWindow, factory_, adapter_);
+  if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u ||
+      cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
+    return D3DERR_INVALIDCALL;
+  }
   const HRESULT flushHr = flushPeRecorder(
       PeRecorderFlushReason::Reset,
       peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
@@ -555,7 +616,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
     recorderState_.peState.maintenance().pendingViewport() = false;
     recorderState_.peState.maintenance().pendingScissor() = false;
-    dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
+    if (!pPP->Windowed) {
+      dxmt9PeApplyFullscreenWindowState(dev_, effectiveDeviceWindow,
+                                        factory_ ? factory_->GetAdapterMonitor(adapter_) : nullptr,
+                                        actualPp.backBufferWidth, actualPp.backBufferHeight,
+                                        behaviorFlags_);
+    } else {
+      dxmt9PeRestoreFullscreenWindowState(dev_, effectiveDeviceWindow, behaviorFlags_);
+      dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
+    }
   } else {
     if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
       dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
@@ -713,6 +782,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
     return hr;
   };
   if (isUnknownFormat(fmt)) return warnReject("unknown_format", D3DERR_INVALIDCALL);
+  if (w == 0u || h == 0u || w > kPeMaxTextureExtent || h > kPeMaxTextureExtent) {
+    return warnReject("oversized_dimensions", D3DERR_INVALIDCALL);
+  }
   if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_TEXTURE, usage, fmt,
                                   pool)) {
     return warnReject("unsupported_format", D3DERR_INVALIDCALL);
@@ -877,6 +949,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (w == 0u || h == 0u || d == 0u || w > kPeMaxVolumeExtent || h > kPeMaxVolumeExtent ||
+      d > kPeMaxVolumeExtent) {
+    return D3DERR_INVALIDCALL;
+  }
   if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_VOLUMETEXTURE, usage,
                                   fmt, pool)) {
     return D3DERR_INVALIDCALL;
@@ -926,6 +1002,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (size == 0u || size > kPeMaxTextureExtent) return D3DERR_INVALIDCALL;
   if (!peFormatAllowedForCreation(factory_, adapter_, deviceType_, D3DRTYPE_CUBETEXTURE, usage, fmt,
                                   pool)) {
     return D3DERR_INVALIDCALL;
@@ -1052,7 +1129,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
-  if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (w == 0u || h == 0u || w > kPeMaxTextureExtent || h > kPeMaxTextureExtent ||
+      isUnknownFormat(fmt)) {
+    return D3DERR_INVALIDCALL;
+  }
   // create_rt_ds_failure_policy: depth-stencil formats cannot be RTs
   // (backed by Lean 4 SSOT `isDepthStencilD3dFormat`, R-VERIF-34.3).
   if (dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
@@ -1119,7 +1199,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
   *ppS = nullptr;
-  if (w == 0u || h == 0u || isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  if (w == 0u || h == 0u || w > kPeMaxTextureExtent || h > kPeMaxTextureExtent ||
+      isUnknownFormat(fmt)) {
+    return D3DERR_INVALIDCALL;
+  }
   // create_rt_ds_failure_policy: only depth-stencil formats are valid
   // as a DS surface (backed by Lean 4 SSOT `isDepthStencilD3dFormat`, R-VERIF-34.3).
   if (!dxmt9::d3d9::generated::isDepthStencilD3dFormat(static_cast<std::uint32_t>(fmt))) {
@@ -1269,6 +1352,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, 
   const HRESULT appendHr =
       appendRecord(D9C_COMMAND_RECORD_UPDATE_SURFACE, kStableUpdateSurfaceCadenceBytes);
   if (SUCCEEDED(appendHr)) {
+    noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(), src);
+    noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(), dst);
     D3D9PeMarkSurfaceAutogenDirty(dst);
     D3D9PeMarkSurfaceExternallyWritten(dst);
   }
@@ -1457,6 +1542,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTargetData(IDirect3DSurface9*
                                                            .surface1 = readbackBatch.destination});
   const HRESULT appendHr = appendRecord(D9C_COMMAND_RECORD_READBACK, kStableReadbackCadenceBytes);
   if (FAILED(appendHr)) return appendHr;
+  noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(), rt);
+  noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(), dst);
   // Sync semantics: commit the chunk now and wait for completion.
   // flushPendingCommandChunk routes through commit_chunk -> server's
   // record dispatcher -> readback record handler.
@@ -1684,6 +1771,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
   const HRESULT appendHr =
       appendRecord(D9C_COMMAND_RECORD_STRETCH_RECT, kStableStretchRectCadenceBytes);
   if (SUCCEEDED(appendHr)) {
+    noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(), src);
+    noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(), dst);
     D3D9PeMarkSurfaceAutogenDirty(dst);
     D3D9PeMarkSurfaceExternallyWritten(dst);
   }
@@ -1744,6 +1833,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, co
   const HRESULT appendHr =
       appendRecord(D9C_COMMAND_RECORD_COLOR_FILL, kStableColorFillCadenceBytes);
   if (SUCCEEDED(appendHr)) {
+    noteSurfaceOwnerTextureInBatch(static_cast<IDirect3DDevice9*>(this), semanticBatchOwner(),
+                                   pSurf);
     D3D9PeMarkSurfaceAutogenDirty(pSurf);
     D3D9PeMarkSurfaceExternallyWritten(pSurf);
   }
@@ -1759,7 +1850,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
   *ppS = nullptr;
   // Wine D3D9 contract from test_surface_dimensions: width or
   // height of zero is rejected with D3DERR_INVALIDCALL.
-  if (w == 0 || h == 0) return D3DERR_INVALIDCALL;
+  if (w == 0u || h == 0u || w > kPeMaxTextureExtent || h > kPeMaxTextureExtent) {
+    return D3DERR_INVALIDCALL;
+  }
   if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
   if (pool == D3DPOOL_DEFAULT && !peFormatAllowedForCreation(factory_, adapter_, deviceType_,
                                                              D3DRTYPE_SURFACE, 0u, fmt, pool)) {
@@ -1881,6 +1974,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   cpp.flags = pPP->Flags;
   cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
   cpp.presentationInterval = pPP->PresentationInterval;
+  resolveWindowedPresentDefaults(cpp, effectiveDeviceWindow, factory_, adapter_);
+  if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u ||
+      cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
+    return D3DERR_INVALIDCALL;
+  }
   D9CDisplayModeEx cdme{};
   if (pFsMode) {
     cdme.width = pFsMode->Width;
@@ -1952,7 +2050,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     recorderState_.peState.maintenance().pendingViewport() =
         (prevVp.minZ != 0.0f || prevVp.maxZ != 1.0f);
     recorderState_.peState.maintenance().pendingScissor() = false;
-    dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
+    if (!pPP->Windowed) {
+      dxmt9PeApplyFullscreenWindowState(dev_, effectiveDeviceWindow,
+                                        factory_ ? factory_->GetAdapterMonitor(adapter_) : nullptr,
+                                        actualPp.backBufferWidth, actualPp.backBufferHeight,
+                                        behaviorFlags_);
+    } else {
+      dxmt9PeRestoreFullscreenWindowState(dev_, effectiveDeviceWindow, behaviorFlags_);
+      dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
+    }
   } else {
     if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
       dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);

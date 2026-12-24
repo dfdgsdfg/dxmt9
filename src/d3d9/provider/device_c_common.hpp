@@ -291,6 +291,15 @@ struct D9CDevice {
   std::mutex pendingReadbackMutex;
   std::vector<PendingReadbackDestination> pendingReadbackDestinations
       DXMT9_GUARDED_BY(pendingReadbackMutex);
+  // C35: weak registry of TextureUploadSyncState instances woken on fail-stop
+  // or shutdown so single-threaded Reset->drainAllDeferredUnixReleasesLocked()
+  // cannot deadlock waiting for queued texture uploads.
+  std::mutex uploadWaitersMutex;
+  std::vector<std::weak_ptr<struct TextureUploadSyncState>> uploadWaiters
+      DXMT9_GUARDED_BY(uploadWaitersMutex);
+  bool isDirectQueueFailStopped() const noexcept;
+  void registerUploadSync(const std::shared_ptr<struct TextureUploadSyncState>& sync) noexcept;
+  void wakeUploadWaitersOnFailStop() noexcept;
   struct PendingManagedPatchFlush {
     std::shared_ptr<dxmt9::core::Buffer> obj;
     std::vector<dxmt9::resources::ManagedPatchSlice> slices;
@@ -388,8 +397,16 @@ struct TextureUploadSyncState {
     cv.notify_all();
   }
 
-  void waitSubresource(uint32_t subresource) noexcept {
-    if (totalPending.load(std::memory_order_acquire) == 0u) {
+  void notifyFailStop() noexcept {
+    {
+      std::lock_guard lock(mutex);
+    }
+    cv.notify_all();
+  }
+
+  void waitSubresource(uint32_t subresource, const D9CDevice* device = nullptr) noexcept {
+    if (totalPending.load(std::memory_order_acquire) == 0u ||
+        (device && device->isDirectQueueFailStopped())) {
       return;
     }
     dxmt9::ScopedUniqueLock lock(mutex);
@@ -401,13 +418,15 @@ struct TextureUploadSyncState {
           static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitEnd), 0u, subresource);
     }
     cv.wait(lock.native(), [&]() DXMT9_REQUIRES(mutex) {
-      return subresource < 64u ? (pendingSubresourceMask & (1ull << subresource)) == 0u
-                               : pendingOverflowCount == 0u;
+      return (subresource < 64u ? (pendingSubresourceMask & (1ull << subresource)) == 0u
+                                : pendingOverflowCount == 0u) ||
+             (device && device->isDirectQueueFailStopped());
     });
   }
 
-  void waitAll() noexcept {
-    if (totalPending.load(std::memory_order_acquire) == 0u) {
+  void waitAll(const D9CDevice* device = nullptr) noexcept {
+    if (totalPending.load(std::memory_order_acquire) == 0u ||
+        (device && device->isDirectQueueFailStopped())) {
       return;
     }
     std::unique_lock lock(mutex);
@@ -418,7 +437,10 @@ struct TextureUploadSyncState {
           static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitBegin),
           static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitEnd), 0u, 0u);
     }
-    cv.wait(lock, [&] { return totalPending.load(std::memory_order_acquire) == 0u; });
+    cv.wait(lock, [&] {
+      return totalPending.load(std::memory_order_acquire) == 0u ||
+             (device && device->isDirectQueueFailStopped());
+    });
   }
 };
 
@@ -518,17 +540,20 @@ struct D9CTexture {
   std::shared_ptr<TextureUploadSyncState> ensureUploadSync() {
     if (!uploadSync) {
       uploadSync = std::make_shared<TextureUploadSyncState>();
+      if (device) {
+        device->registerUploadSync(uploadSync);
+      }
     }
     return uploadSync;
   }
   void waitPendingSubresourceUpload(uint32_t level) const noexcept {
     if (uploadSync) {
-      uploadSync->waitSubresource(level);
+      uploadSync->waitSubresource(level, device);
     }
   }
   void waitAllPendingUploads() const noexcept {
     if (uploadSync) {
-      uploadSync->waitAll();
+      uploadSync->waitAll(device);
     }
   }
 

@@ -311,7 +311,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   abi.sampledDepthUsedMask = static_cast<u16>(context.sampledDepthTextureMask);
   abi.shadowCompareUsedMask = context.shadowCompareMask;
   abi.fetch4SamplerMask = static_cast<u16>(context.fetch4SamplerMask);
-  abi.x8AlphaOneTextureMask = static_cast<u16>(context.x8AlphaOneTextureMask);
+  abi.x8AlphaOneTextureMask = context.x8AlphaOneTextureMask;
   abi.floatRtOneFillPacked = context.floatRtOneFillPacked;
   abi.halfColorOutputMask = context.halfColorOutputMask;
   abi.samplerLodBias = emitLodBias;
@@ -539,7 +539,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0x8u);
     }
     if (!isFetch4 && stage < core::kMaxFragmentSamplers) {
-      const u32 floatFill = (context.floatRtOneFillPacked >> (stage * 2u)) & 0x3u;
+      const u32 floatFill = static_cast<u32>((context.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
       if (floatFill == 1u) {
         sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0xeu);
       } else if (floatFill == 2u) {

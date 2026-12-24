@@ -256,6 +256,38 @@ std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha) {
   return out.str();
 }
 
+std::string makeStretchFragmentSource(u64 variantHash, std::array<std::uint8_t, 4> swizzle) {
+  auto laneExpr = [](std::uint8_t code) noexcept -> const char* {
+    switch (code) {
+      case 0u:
+        return "0.0f";
+      case 1u:
+        return "1.0f";
+      case 2u:
+        return "color.r";
+      case 3u:
+        return "color.g";
+      case 4u:
+        return "color.b";
+      case 5u:
+        return "color.a";
+      default:
+        return "0.0f";
+    }
+  };
+  std::ostringstream out;
+  out << "#include <metal_stdlib>\nusing namespace metal;\n";
+  out << "struct VSOut { float4 position [[position, invariant]]; float2 uv; };\n";
+  out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]], texture2d<float> tex0 [[texture(0)]], "
+         "sampler samp0 [[sampler(0)]]) {\n";
+  out << "  float4 color = tex0.sample(samp0, in.uv);\n";
+  out << "  return float4(" << laneExpr(swizzle[0]) << ", " << laneExpr(swizzle[1]) << ", "
+      << laneExpr(swizzle[2]) << ", " << laneExpr(swizzle[3]) << ");\n";
+  out << "}\n";
+  out << "// variant " << variantHash << "\n";
+  return out.str();
+}
+
 std::string makeYuvStretchFragmentSource(u64 variantHash, core::Format yuvFormat, bool linear) {
   std::ostringstream out;
   out << "#include <metal_stdlib>\nusing namespace metal;\n";

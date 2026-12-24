@@ -411,6 +411,13 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   auto upper = d->dev().upperDevice();
   if (upper && upper->directEncodeQueue()) {
     d->directWireEnabled = true;
+    upper->directEncodeQueue()->setFailStopNotifier(
+        [](void* ctx) noexcept {
+          if (ctx) {
+            static_cast<D9CDevice*>(ctx)->wakeUploadWaitersOnFailStop();
+          }
+        },
+        d);
     using namespace dxmt9;
     {
       const std::size_t progressBytes = std::max<std::size_t>(sizeof(D9CSharedQueueProgress), 64u);

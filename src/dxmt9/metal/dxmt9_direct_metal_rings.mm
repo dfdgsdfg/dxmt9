@@ -74,6 +74,9 @@ void MetalDirectBackendOps::recomputeRingSafeEnd(SharedBumpRingState& ring) noex
   for (const auto& s : ring.inFlight) {
     clampSpan(s.begin, s.end);
   }
+  for (const auto& s : ring.orphanInFlight) {
+    clampSpan(s.begin, s.end);
+  }
   for (const auto& s : ring.currentCbSpans) {
     clampSpan(s.begin, s.end);
   }
@@ -85,7 +88,9 @@ void MetalDirectBackendOps::recomputeRingSafeEnd(SharedBumpRingState& ring) noex
 
 void MetalDirectBackendOps::drainCompletedRingSegments(SharedBumpRingState& ring,
                                                        std::uint64_t completedSeq) noexcept {
-  while (!ring.retired.empty() && ring.retired.front().seqId <= completedSeq) {
+  const std::uint64_t completedOrphanId = queue_.orphanBlitCompletedAcquire();
+  while (!ring.retired.empty() && ring.retired.front().seqId <= completedSeq &&
+         ring.retired.front().orphanId <= completedOrphanId) {
     auto entry = std::move(ring.retired.front());
     ring.retired.pop_front();
     if (shouldPoolCompletedRingSegment(entry.capacity, ring.capacity, ring.initialCapacity,
@@ -129,6 +134,7 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
     }
     ring.freePool.clear();
     ring.inFlight.clear();
+    ring.orphanInFlight.clear();
     ring.cbStart = ring.cursor;
     ring.cbHasSpan = false;
     ring.cbReusedSpanCount = 0u;
@@ -170,7 +176,7 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
     for (auto& oldSeg : ring.currentCbRetired) {
       if (oldSeg.buffer) {
         ring.retired.push_back({std::move(oldSeg.buffer), oldSeg.contents, oldSeg.gpuAddress,
-                                oldSeg.capacity, committedSeq});
+                                oldSeg.capacity, committedSeq, 0u});
       }
     }
     ring.lastCommittedSeq = std::max(ring.lastCommittedSeq, committedSeq);
@@ -184,6 +190,61 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
     drainCompletedRingSegments(ring, queue_.completedSeqIdAcquire());
   }
   recomputeRingSafeEnd(ring);
+}
+
+void MetalDirectBackendOps::retireRingCbSpansForOrphan(SharedBumpRingState& ring,
+                                                       std::uint64_t orphanId) noexcept {
+  if (orphanId != 0u) {
+    for (auto& span : ring.currentCbSpans) {
+      if (span.end > span.begin) {
+        ring.orphanInFlight.push_back({span.begin, span.end, orphanId});
+      }
+    }
+    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+      const auto& sp = ring.cbReusedSpans[i];
+      if (sp.end > sp.begin) {
+        ring.orphanInFlight.push_back({sp.begin, sp.end, orphanId});
+      }
+    }
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+      ring.orphanInFlight.push_back({ring.cbStart, ring.cursor, orphanId});
+    }
+    for (auto& oldSeg : ring.currentCbRetired) {
+      if (oldSeg.buffer) {
+        ring.retired.push_back({std::move(oldSeg.buffer), oldSeg.contents, oldSeg.gpuAddress,
+                                oldSeg.capacity, 0u, orphanId});
+      }
+    }
+    ring.lastCommittedOrphanId = std::max(ring.lastCommittedOrphanId, orphanId);
+  }
+  ring.currentCbSpans.clear();
+  ring.currentCbRetired.clear();
+  ring.cbStart = ring.cursor;
+  ring.cbHasSpan = false;
+  ring.cbReusedSpanCount = 0u;
+  if (!ring.retired.empty() || !ring.freePool.empty()) {
+    drainCompletedRingSegments(ring, queue_.completedSeqIdAcquire());
+  }
+  recomputeRingSafeEnd(ring);
+}
+
+void MetalDirectBackendOps::retireCbRingSpansForOrphan(std::uint64_t orphanId) noexcept {
+  retireRingCbSpansForOrphan(constRing_, orphanId);
+  retireRingCbSpansForOrphan(texUploadRing_, orphanId);
+  ++activeCbEpoch_;
+  fastConstClean_ = {};
+  if (lastConstShadowWrapEpoch_ != constRing_.wrapEpoch) {
+    bindingShadow_.invalidateAllConsts();
+    lastConstShadowWrapEpoch_ = constRing_.wrapEpoch;
+  }
+  hasBoundFfpVs_ = false;
+  hasBoundFfpPs_ = false;
+  lastFfpPsPreTransformed_ = false;
+  hasBoundLodBias_ = false;
+  hasBoundVsVolatile_ = false;
+  hasBoundFsVolatile_ = false;
+  deferredLodBiasDirty_ = false;
+  deferredFsVolatileDirty_ = false;
 }
 
 void MetalDirectBackendOps::syncSharedConstRingBinding() noexcept {
@@ -403,8 +464,12 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
   auto* const work = &ring == &constRing_ ? presentWork_ : nullptr;
   const auto start = perf::PresentWork::start(work);
   const auto completedSeq = queue_.completedSeqIdAcquire();
+  const auto completedOrphanId = queue_.orphanBlitCompletedAcquire();
   while (!ring.inFlight.empty() && ring.inFlight.front().seqId <= completedSeq) {
     ring.inFlight.pop_front();
+  }
+  while (!ring.orphanInFlight.empty() && ring.orphanInFlight.front().seqId <= completedOrphanId) {
+    ring.orphanInFlight.pop_front();
   }
   drainCompletedRingSegments(ring, completedSeq);
 
@@ -424,6 +489,8 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     heapSpans.push_back({begin, end});
   };
   for (const auto& s : ring.inFlight)
+    pushSpan(s.begin, s.end);
+  for (const auto& s : ring.orphanInFlight)
     pushSpan(s.begin, s.end);
   for (const auto& s : ring.currentCbSpans)
     pushSpan(s.begin, s.end);
@@ -521,9 +588,12 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
       } else {
         const std::uint64_t retireSeq =
             !ring.inFlight.empty() ? ring.inFlight.back().seqId : ring.lastCommittedSeq;
-        if (retireSeq > completedSeq) {
-          ring.retired.push_back(
-              {std::move(ring.buffer), ring.contents, ring.gpuAddress, ring.capacity, retireSeq});
+        const std::uint64_t retireOrphan = !ring.orphanInFlight.empty()
+                                               ? ring.orphanInFlight.back().seqId
+                                               : ring.lastCommittedOrphanId;
+        if (retireSeq > completedSeq || retireOrphan > completedOrphanId) {
+          ring.retired.push_back({std::move(ring.buffer), ring.contents, ring.gpuAddress,
+                                  ring.capacity, retireSeq, retireOrphan});
         } else if (shouldPoolCompletedRingSegment(ring.capacity, nextCap, ring.initialCapacity,
                                                   ring.maxSegmentCapacity, ring.freePool.size(),
                                                   kDefaultMaxPooledRingSegments)) {
@@ -535,6 +605,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
       }
     }
     ring.inFlight.clear();
+    ring.orphanInFlight.clear();
     ring.currentCbSpans.clear();
     ring.contents = nextContents;
     ring.gpuAddress = nextGpuAddr;

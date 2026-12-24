@@ -1733,14 +1733,15 @@ std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upp
       if (firstError == dxmt9::core::D3D_OK) firstError = dxmt9::core::D3DERR_DEVICELOST;
       continue;
     }
-    const std::uint32_t bpp = dxmt9::core::bytesPerPixel(desc.format);
-    const std::size_t rowBytes = static_cast<std::size_t>(desc.width) * bpp;
+    const std::uint32_t rowBytes = dxmt9::core::formatRowPitch(desc.format, desc.width);
+    const std::uint32_t rowCount = dxmt9::core::formatRowCount(desc.format, desc.height);
     bool copyOk = false;
-    if (bpp != 0u && pixels.pitch >= rowBytes &&
-        pixels.bytes.size() >= static_cast<std::size_t>(pixels.pitch) * desc.height) {
-      for (std::uint32_t y = 0u; y < desc.height; ++y) {
+    if (rowBytes != 0u && rowCount != 0u && pixels.pitch >= rowBytes &&
+        dstRegion.pitch >= rowBytes &&
+        pixels.bytes.size() >= static_cast<std::size_t>(pixels.pitch) * rowCount) {
+      for (std::uint32_t y = 0u; y < rowCount; ++y) {
         std::memcpy(static_cast<std::uint8_t*>(dstRegion.data) +
-                        static_cast<std::size_t>(y) * dstRegion.pitch,
+                        static_cast<std::size_t>(y) * static_cast<std::size_t>(dstRegion.pitch),
                     pixels.bytes.data() + static_cast<std::size_t>(y) * pixels.pitch, rowBytes);
       }
       copyOk = true;

@@ -162,6 +162,17 @@ std::shared_ptr<DepthAliasBacking> Pool::acquireOrCreateDepthAliasBacking(
 core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
                                         const core::BackendLimits& limits,
                                         const core::TextureDesc& desc) {
+  const u32 maxTex = limits.maxTextureSize != 0u ? limits.maxTextureSize : 16384u;
+  constexpr u32 kMaxVolumeExtent = 2048u;
+  if (desc.type == core::TextureType::Volume) {
+    if (desc.width == 0u || desc.height == 0u || desc.depth == 0u ||
+        desc.width > kMaxVolumeExtent || desc.height > kMaxVolumeExtent ||
+        desc.depth > kMaxVolumeExtent) {
+      return {};
+    }
+  } else if (desc.width == 0u || desc.height == 0u || desc.width > maxTex || desc.height > maxTex) {
+    return {};
+  }
   TextureRecord record;
   record.desc = desc;
   record.directShape = computeDirectTextureShape(desc.type, desc.format);
@@ -570,6 +581,11 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
 core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
                                         const core::BackendLimits& limits,
                                         const core::SurfaceDesc& desc) {
+  const u32 maxTex = limits.maxTextureSize != 0u ? limits.maxTextureSize : 16384u;
+  if (desc.format != core::Format::NullRt &&
+      (desc.width == 0u || desc.height == 0u || desc.width > maxTex || desc.height > maxTex)) {
+    return {};
+  }
   SurfaceRecord record;
   record.desc = desc;
   // R-FORMAT-12: a D3DFMT_NULL render target is colorless — it has no

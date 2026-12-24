@@ -1399,7 +1399,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         u32 depthMask = 0u;
         u16 shadowMask = 0u;
         u32 x8AlphaMask = 0u;
-        u32 floatOneFillPacked = 0u;
+        u64 floatOneFillPacked = 0ull;
         for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
           const u32 bit = 1u << stage;
           if ((key.textureMask & bit) == 0u) continue;
@@ -1407,9 +1407,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           if (supSwz == 1u) {
             x8AlphaMask |= bit;
           } else if (supSwz == 2u) {
-            floatOneFillPacked |= (1u << (stage * 2u));
+            floatOneFillPacked |= (1ull << (stage * 2u));
           } else if (supSwz == 3u) {
-            floatOneFillPacked |= (2u << (stage * 2u));
+            floatOneFillPacked |= (2ull << (stage * 2u));
           }
           const std::uint8_t shape = boundTexShapes_[stage];
           if ((shape & 1u) == 0u) continue;
@@ -1425,6 +1425,18 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
             depthMask |= bit;
             if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
+          }
+        }
+        for (u32 stage = core::kMaxFragmentSamplers; stage < core::kMaxSamplers; ++stage) {
+          if (!currentState.textures[stage]) continue;
+          const auto* texRec = findCachedTexture(currentState.textures[stage].value);
+          const std::uint8_t supSwz = texRec ? texRec->suppressedReadSwizzle : 0u;
+          if (supSwz == 1u) {
+            x8AlphaMask |= (1u << stage);
+          } else if (supSwz == 2u) {
+            floatOneFillPacked |= (1ull << (stage * 2u));
+          } else if (supSwz == 3u) {
+            floatOneFillPacked |= (2ull << (stage * 2u));
           }
         }
         key.x8AlphaOneTextureMask = x8AlphaMask;

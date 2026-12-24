@@ -323,6 +323,44 @@ void compactTraceUsesRealPlanAdapter() {
   check(accepted && owner.size() == 1u, "compact adapter drives real owner admission");
 }
 
+void surfaceOwnerTextureHazardTracking() {
+  // A62: PeSemanticBatchOwner must track owning TextureRefs for surfaces
+  // referenced by queued UpdateSurface/StretchRect/ColorFill/RT/DS records,
+  // avoid false positives for unrelated textures, handle overflow safely, and
+  // clear tracking on reset()/settle().
+  pe::PeSemanticBatchOwner<4u, 8u> owner;
+  check(owner.constructionSucceeded(), "owner constructed");
+  D9CTexture t1{};
+  D9CTexture t2{};
+  D9CTexture tOther{};
+  const pe::TextureRef ref1{{{D9C_CHUNK_HANDLE_KIND_TEXTURE, 1u, 10u}, &t1}};
+  const pe::TextureRef ref2{{{D9C_CHUNK_HANDLE_KIND_TEXTURE, 1u, 11u}, &t2}};
+  const pe::TextureRef refOther{{{D9C_CHUNK_HANDLE_KIND_TEXTURE, 1u, 99u}, &tOther}};
+  const pe::TextureRef ref1StaleGen{{{D9C_CHUNK_HANDLE_KIND_TEXTURE, 2u, 10u}, &t1}};
+  check(!owner.referencesSurfaceOwnerTexture(ref1), "empty owner has no surface owner textures");
+  owner.noteSurfaceOwnerTexture(ref1);
+  owner.noteSurfaceOwnerTexture(ref1);  // dedup
+  owner.noteSurfaceOwnerTexture(ref2);
+  check(owner.referencesSurfaceOwnerTexture(ref1), "A62: noted owner texture 1 matches");
+  check(owner.referencesSurfaceOwnerTexture(ref2), "A62: noted owner texture 2 matches");
+  check(!owner.referencesSurfaceOwnerTexture(ref1StaleGen),
+        "A62: generation mismatch must not match");
+  check(!owner.referencesSurfaceOwnerTexture(refOther),
+        "A62: unrelated texture must not false-positive");
+  owner.reset();
+  check(!owner.referencesSurfaceOwnerTexture(ref1) && !owner.referencesSurfaceOwnerTexture(ref2),
+        "A62: reset clears tracked surface owner textures");
+  for (std::uint64_t i = 0u; i < 70u; ++i) {
+    const pe::TextureRef r{{{D9C_CHUNK_HANDLE_KIND_TEXTURE, 1u, 1000u + i}, &t1}};
+    owner.noteSurfaceOwnerTexture(r);
+  }
+  check(owner.referencesSurfaceOwnerTexture(refOther),
+        "A62: overflow falls back conservatively to hazard=true");
+  owner.reset();
+  check(!owner.referencesSurfaceOwnerTexture(refOther),
+        "A62: reset clears overflow flag");
+}
+
 }  // namespace
 
 int main() {
@@ -332,6 +370,7 @@ int main() {
     genericTraceMatchesCapacityAndFailureEdges();
     constantDifferentialAndSettlement();
     compactTraceUsesRealPlanAdapter();
+    surfaceOwnerTextureHazardTracking();
   } catch (const Failure& failure) {
     std::cerr << "pe_append_preparation_spec failed: " << failure.what() << '\n';
     return 1;
