@@ -2,6 +2,7 @@
 #include "core/core_private.hpp"
 #include "dxmt9/core.hpp"
 #include "log/log.hpp"
+#include "wire/d3d9_vidmem_accounting.hpp"
 
 #include <iostream>
 #include <map>
@@ -568,6 +569,59 @@ void testDxvkOptionsAndProfileCatalog() {
         "all DXVK compatibility env overrides must apply");
 }
 
+void testTextureVidmemAccounting() {
+  using dxmt9::d3d9::chargedDefaultPoolTexture2DVidmemBytes;
+  using dxmt9::d3d9::estimateTexture2DVidmemBytes;
+  constexpr std::uint32_t kD3dFmtX8R8G8B8 = 22u;
+  constexpr std::uint32_t kD3dFmtA8R8G8B8 = 21u;
+  constexpr std::uint32_t kD3dFmtDxt1 = 0x31545844u;
+  constexpr std::uint32_t kD3dFmtDxt5 = 0x35545844u;
+  constexpr std::uint32_t kD3dFmtAti1 = 0x31495441u;
+  constexpr std::uint32_t kD3dFmtAti2 = 0x32495441u;
+
+  check(estimateTexture2DVidmemBytes(2048u, 2048u, 12u, kD3dFmtDxt1) == 2796216ull,
+        "2048x2048 12-mip DXT1 must match exact block-compressed mip-chain size");
+  check(estimateTexture2DVidmemBytes(2048u, 2048u, 0u, kD3dFmtDxt1) == 2796216ull,
+        "levels=0 must resolve to the full mip-chain size");
+  check(estimateTexture2DVidmemBytes(2048u, 2048u, 10u, kD3dFmtAti1) == 2796200ull,
+        "2048x2048 10-mip ATI1 must match exact block-compressed mip-chain size");
+  check(estimateTexture2DVidmemBytes(2048u, 2048u, 10u, kD3dFmtAti2) == 5592400ull,
+        "2048x2048 10-mip ATI2 must match exact block-compressed mip-chain size");
+  check(estimateTexture2DVidmemBytes(2048u, 2048u, 12u, kD3dFmtDxt5) == 5592432ull,
+        "2048x2048 12-mip DXT5 must match exact block-compressed mip-chain size");
+  check(estimateTexture2DVidmemBytes(1024u, 1024u, 1u, kD3dFmtX8R8G8B8) == 4194304ull,
+        "1024x1024 1-mip X8R8G8B8 must charge 4 MiB");
+  check(estimateTexture2DVidmemBytes(1u, 1u, 1u, kD3dFmtDxt1) == 8ull,
+        "1x1 DXT1 must charge one 8-byte block");
+  check(estimateTexture2DVidmemBytes(256u, 256u, 1u, 0xDEADBEEFu) == 262144ull,
+        "unknown format must fall back to 4 bytes per pixel");
+  check(chargedDefaultPoolTexture2DVidmemBytes(true, true, 2048u, 2048u, 12u, kD3dFmtDxt1) == 0ull,
+        "D3D9Ex textures must charge 0 bytes");
+  check(chargedDefaultPoolTexture2DVidmemBytes(false, false, 2048u, 2048u, 12u, kD3dFmtDxt1) == 0ull,
+        "non-DEFAULT pool textures must charge 0 bytes");
+
+  const std::uint64_t heavenPairBytes =
+      chargedDefaultPoolTexture2DVidmemBytes(false, true, 2048u, 2048u, 12u, kD3dFmtDxt1) +
+      chargedDefaultPoolTexture2DVidmemBytes(false, true, 2048u, 2048u, 12u, kD3dFmtAti2);
+  const std::uint64_t heavenTotalBytes = heavenPairBytes * 250ull;
+  const std::uint64_t rtBytes =
+      chargedDefaultPoolTexture2DVidmemBytes(false, true, 1280u, 720u, 1u, kD3dFmtA8R8G8B8);
+  check(rtBytes == 3686400ull, "1280x720 A8R8G8B8 RT must charge 3,686,400 bytes");
+  check(dxmt9::util::allowsDefaultPoolVidmemAlloc(false, true, 2048u, heavenTotalBytes, rtBytes),
+        "250 DXT1+ATI2 2048x2048 mip-chain pairs must still leave headroom for a 1280x720 RT");
+
+  const std::uint64_t probeBytes =
+      chargedDefaultPoolTexture2DVidmemBytes(false, true, 256u, 256u, 1u, kD3dFmtA8R8G8B8);
+  std::uint64_t usedBytes = 0ull;
+  std::uint32_t accepted = 0u;
+  while (dxmt9::util::allowsDefaultPoolVidmemAlloc(false, true, 2048u, usedBytes, probeBytes)) {
+    usedBytes += probeBytes;
+    ++accepted;
+    check(accepted <= 8192u, "256x256 A8R8G8B8 DEFAULT probes must terminate at 2048 MiB");
+  }
+  check(accepted == 8192u, "exactly 8192 256 KiB probes must fit in 2048 MiB");
+}
+
 }  // namespace
 
 int main() {
@@ -576,6 +630,7 @@ int main() {
     testBuiltInAppProfileAndOverride();
     testMalformedIsolationAndDefaults();
     testCompatibilityHelpers();
+    testTextureVidmemAccounting();
     testHdrAndClockPacingConfig();
     testCompatWorkaroundsAndSteamOptionalDetection();
     testDxvkOptionsAndProfileCatalog();

@@ -7,6 +7,7 @@
 #include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
+#include "wire/d3d9_vidmem_accounting.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -879,10 +880,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   // terminate cleanly with D3DERR_OUTOFVIDEOMEMORY instead of exhausting
   // 32-bit WoW64 address space. D3D9Ex and non-DEFAULT pools remain unbounded.
   const bool isDefaultPool = (pool == D3DPOOL_DEFAULT);
-  const std::uint64_t chargedVidmemBytes =
-      (!extended_ && isDefaultPool)
-          ? static_cast<std::uint64_t>(w) * h * std::max<uint32_t>(1u, levels) * 4u
-          : 0u;
+  const std::uint64_t chargedVidmemBytes = dxmt9::d3d9::chargedDefaultPoolTexture2DVidmemBytes(
+      extended_, isDefaultPool, w, h, levels, static_cast<std::uint32_t>(fmt));
   if (chargedVidmemBytes != 0u) {
     const std::uint64_t usedVidmemBytes = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
     if (!dxmt9::util::allowsDefaultPoolVidmemAlloc(
