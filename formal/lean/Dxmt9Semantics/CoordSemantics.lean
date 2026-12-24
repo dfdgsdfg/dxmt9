@@ -300,13 +300,21 @@ inductive MetalDepthFmt where
     Fixed-point 24/32-bit D3D9 depth formats (`DF24`, `D24X8`, `D24S8`, `D32`, `INTZ`)
     all scale by `2^24` even when Apple Silicon backs them with `Depth32Float`. -/
 def depthBiasScale (logical : LogicalDepthFmt) (metal : MetalDepthFmt) : Nat :=
-  match logical with
-  | .df24 | .d24x8 | .d24s8 | .d32 | .intz => 16777216
-  | _ =>
+  let metalScale :=
     match metal with
     | .depth16Unorm => 65536
     | .depth24UnormStencil8 => 16777216
-    | .depth32Float | .depth32FloatStencil8 => 8388608
+    | .depth32Float => 8388608
+    | .depth32FloatStencil8 => 8388608
+  match logical with
+  | .d16 => metalScale
+  | .df16 => metalScale
+  | .df24 => 16777216
+  | .d24x8 => 16777216
+  | .d24s8 => 16777216
+  | .d32 => 16777216
+  | .d32f => metalScale
+  | .intz => 16777216
 
 theorem depth_bias_scale_positive (logical : LogicalDepthFmt) (metal : MetalDepthFmt) :
     0 < depthBiasScale logical metal := by

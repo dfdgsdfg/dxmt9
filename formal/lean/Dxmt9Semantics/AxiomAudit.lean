@@ -59,6 +59,8 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.StateFormat.color_write_mask_preserves_channels
 #print axioms Dxmt9Semantics.StateFormat.srgb_format_mapping_sound
 #print axioms Dxmt9Semantics.StateFormat.format_policy_view_usage_sound
+#print axioms Dxmt9Semantics.StateFormat.texture_view_policy_swizzle_complete
+#print axioms Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd_agrees
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_normalize_idempotent
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_discard_mutually_exclusive
 #print axioms Dxmt9Semantics.StateFormat.lock_flags_nooverwrite_dominates_discard
@@ -535,6 +537,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ShaderBankAbi.vsBufferSlots_pairwise_disjoint_lt30
 #print axioms Dxmt9Semantics.ShaderBankAbi.psBufferSlots_pairwise_disjoint_lt13
 #print axioms Dxmt9Semantics.ShaderBankAbi.runtimeAbiSamplerMasks_disjoint_and_subset_sound
+#print axioms Dxmt9Semantics.ShaderBankAbi.computeRuntimeAbiSamplerMasks_vs_masks_zero
 #print axioms Dxmt9Semantics.Vertex.streamIsPerVertexStepIdx_eq
 #print axioms Dxmt9Semantics.FvfTopology.lookupFvfPosition_matches_classify
 #print axioms Dxmt9Semantics.FvfTopology.lookupFvfTexcoordFormat_matches_decode

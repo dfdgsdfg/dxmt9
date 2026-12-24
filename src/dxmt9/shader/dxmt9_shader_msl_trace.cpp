@@ -193,7 +193,8 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
 
   for (const auto& sd : mod.samplers) {
     const bool isDepth =
-        hasAbi && sd.index < 16u && ((mod.abiContract->sampledDepthUsedMask & (1u << sd.index)) != 0u);
+        !isVs && hasAbi && sd.index < 16u &&
+        ((mod.abiContract->sampledDepthUsedMask & (1u << sd.index)) != 0u);
     const bool isShadow =
         !isVs && hasAbi && sd.index < 16u &&
         ((mod.abiContract->shadowCompareUsedMask & (1u << sd.index)) != 0u) &&
@@ -387,7 +388,8 @@ std::string serializeAbiTraceV1(bool fastMath, const AbiInputSnapshot& cfg,
      << (cfg.useCompactInt ? 1u : 0u) << ' ' << (cfg.useFunctionConstants ? 1u : 0u) << ' '
      << cfg.forceWhiteSamplerMask << ' ' << cfg.boundTextureMask << ' ' << cfg.sampledDepthMask
      << ' ' << cfg.shadowCompareMask << ' ' << cfg.halfSampleSafeMask << ' '
-     << cfg.fetch4SamplerMask << ' ' << cfg.x8AlphaOneMask << ' ' << (cfg.flipSample2D ? 1u : 0u)
+     << cfg.fetch4SamplerMask << ' ' << cfg.x8AlphaOneMask << ' ' << cfg.floatRtOneFillPacked
+     << ' ' << (cfg.flipSample2D ? 1u : 0u)
      << ' ' << (cfg.samplerLodBias ? 1u : 0u) << ' ' << cfg.fusedTileInputCount << ' '
      << (cfg.flipY ? 1u : 0u) << ' ' << (cfg.halfPixelFixup ? 1u : 0u) << ' ' << cfg.clipPlaneMask
      << ' ' << (cfg.clampPointSize ? 1u : 0u) << ' ' << (cfg.alphaTestActive ? 1u : 0u) << ' '

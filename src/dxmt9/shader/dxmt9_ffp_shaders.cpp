@@ -1536,6 +1536,15 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
         sample = "dxmt9_x8_alpha_one(" + sample + ")";
       }
+      if (stage < kMaxTextureStages && (context.fetch4SamplerMask & (1u << stage)) == 0u) {
+        const u32 floatFill =
+            static_cast<u32>((context.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
+        if (floatFill == 1u) {
+          sample = "dxmt9_r_one_fill(" + sample + ")";
+        } else if (floatFill == 2u) {
+          sample = "dxmt9_rg_one_fill(" + sample + ")";
+        }
+      }
       return sample;
     }
     if (context.forceTextureWhiteForDebug ||

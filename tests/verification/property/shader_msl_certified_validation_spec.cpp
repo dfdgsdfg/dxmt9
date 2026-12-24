@@ -15,6 +15,7 @@
 #include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
+#include "util/dxmt9_lean_validator_process.hpp"
 
 #include <array>
 #include <bit>
@@ -1422,6 +1423,102 @@ int main(int argc, char** argv) {
     ::unlink(mockPath.c_str());
     check(!verdict.valid, "F27 timed-out validator must fail closed");
     check(elapsedMs < 1500, "F27 client timeout took too long: " + std::to_string(elapsedMs) + "ms");
+  }
+
+  // W0.3: VS 3.0 VTF with float R/RG and X8 one-fill passes Dxmt9MslValidator,
+  // and PS depth sampler on slot 0 never leaks isDepthSample onto VS VTF slot 0.
+  {
+    std::vector<u32> vsWords;
+    vsWords.push_back(verTok(true, 3u, 0u));
+    vsWords.push_back(opTok(kD3DSIO_DCL, 2u));
+    vsWords.push_back(dclTok(kUsagePos, 0u));
+    vsWords.push_back(dstTok(kD3DSPR_INPUT, 0u));
+    vsWords.push_back(opTok(kD3DSIO_DCL, 2u));
+    vsWords.push_back(dclTok(kUsageTexcoord, 0u));
+    vsWords.push_back(dstTok(kD3DSPR_INPUT, 1u));
+    vsWords.push_back(opTok(kD3DSIO_DCL, 2u));
+    vsWords.push_back(dclTok(0u, 0u, /*sampler=*/true, 2u));
+    vsWords.push_back(dstTok(kD3DSPR_SAMPLER, 0u));
+    vsWords.push_back(opTok(kD3DSIO_DCL, 2u));
+    vsWords.push_back(dclTok(kUsagePos, 0u));
+    vsWords.push_back(dstTok(dxmt9::api_constants::kD3DSPR_OUTPUT, 0u));
+    vsWords.push_back(opTok(kD3DSIO_TEXLDL, 3u));
+    vsWords.push_back(dstTok(dxmt9::api_constants::kD3DSPR_OUTPUT, 0u));
+    vsWords.push_back(srcTok(kD3DSPR_INPUT, 1u));
+    vsWords.push_back(srcTok(kD3DSPR_SAMPLER, 0u));
+    vsWords.push_back(opTok(kD3DSIO_END, 0u));
+
+    const ShaderRef vtfRef = makeShaderRef(0x5EED030100000001ull, vsWords);
+    ShaderSourceContext vtfCtx = makeDefaultVsCtx();
+    vtfCtx.vertexDecl.elements.data[1].usage = kUsageTexcoord;
+    vtfCtx.vertexShader = vtfRef;
+    vtfCtx.sampledDepthTextureMask = 1u;   // PS slot 0 depth must NOT leak to VS VTF slot 0
+    vtfCtx.x8AlphaOneTextureMask = (1u << 16u);
+    vtfCtx.floatRtOneFillPacked = (1ull << 32u);
+    const auto vtfDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(vtfRef, /*isVertex=*/true, vtfCtx);
+    check(!vtfDec.instructions.empty(), "W0.3 VS VTF decode failed");
+
+    IrModule vtfIr = lowerD3dbcToSsaIr(vtfDec, /*strictFloatEmulation=*/false);
+    AbiTranslationTrace vtfAbiTrace;
+    lowerRuntimeAbiWithTrace(vtfIr, &vtfDec, vtfCtx, vtfAbiTrace, /*fastMath=*/true);
+    const auto vtfMsl = tryEmitRuntimeMslWithTrace(vtfIr, /*fastMath=*/true);
+    check(vtfMsl.has_value() && !vtfAbiTrace.abiTraceV1Text.empty(),
+          "W0.3 VS VTF trace emission failed");
+    const auto vtfVerdict = validator.validateAbiTrace(vtfAbiTrace.abiTraceV1Text);
+    check(vtfVerdict.valid,
+          "W0.3 VS VTF R32F+X8 one-fill ABI trace rejected: " + vtfVerdict.reason);
+    const auto vtfMslVerdict = validator.validateMslTrace(vtfMsl->trace.mslTraceV1Text);
+    check(vtfMslVerdict.valid,
+          "W0.3 VS VTF R32F+X8 one-fill MSL trace rejected: " + vtfMslVerdict.reason);
+    check(vtfAbiTrace.abiTraceV1Text.find("VEC ") != std::string::npos,
+          "W0.3 VS VTF ABI trace missing VEC one-fill");
+    check(vtfAbiTrace.abiTraceV1Text.find("SAMPLER 0 0 0 0 0 -") != std::string::npos,
+          "W0.3 VS VTF sampler 0 trace missing expected non-depth line");
+    check(vtfAbiTrace.abiTraceV1Text.find("SAMPLER 0 0 1 ") == std::string::npos,
+          "W0.3 PS depth slot 0 leaked onto VS VTF slot 0");
+    // Also verify G16R16F (code 2) on VS VTF slot 0.
+    vtfCtx.x8AlphaOneTextureMask = 0u;
+    vtfCtx.floatRtOneFillPacked = (2ull << 32u);
+    IrModule vtfRgIr = lowerD3dbcToSsaIr(vtfDec, /*strictFloatEmulation=*/false);
+    AbiTranslationTrace vtfRgAbiTrace;
+    lowerRuntimeAbiWithTrace(vtfRgIr, &vtfDec, vtfCtx, vtfRgAbiTrace, /*fastMath=*/true);
+    const auto vtfRgMsl = tryEmitRuntimeMslWithTrace(vtfRgIr, /*fastMath=*/true);
+    check(vtfRgMsl.has_value() && validator.validateAbiTrace(vtfRgAbiTrace.abiTraceV1Text).valid &&
+              validator.validateMslTrace(vtfRgMsl->trace.mslTraceV1Text).valid,
+          "W0.3 VS VTF G16R16F one-fill ABI/MSL trace rejected");
+  }
+
+  // W1.5: LeanValidatorProcess resilience (missing binary, PING, child crash EOF).
+  {
+    dxmt9::util::LeanValidatorProcess proc;
+    std::string err;
+    check(!proc.start("/nonexistent/dxmt9-missing-validator", &err) && !proc.isRunning(),
+          "W1.5 missing validator must fail closed");
+    check(proc.start(argv[1], &err) && proc.isRunning(),
+          "W1.5 LeanValidatorProcess PING handshake failed: " + err);
+    std::string pong;
+    check(proc.sendLineAndRead("PING", pong) && pong == "PONG",
+          "W1.5 LeanValidatorProcess PING/PONG failed");
+    proc.close();
+    check(!proc.isRunning(), "W1.5 closed LeanValidatorProcess must not report running");
+
+    const char* tmpDir = std::getenv("TMPDIR");
+    const std::string baseTmp = (tmpDir && tmpDir[0] != '\0') ? std::string(tmpDir) : "/tmp";
+    const std::string sep = (!baseTmp.empty() && baseTmp.back() == '/') ? "" : "/";
+    const std::string crashPath =
+        baseTmp + sep + "dxmt9_mock_crash_validator_" +
+        std::to_string(static_cast<unsigned long>(::getpid())) + ".sh";
+    std::FILE* fp = std::fopen(crashPath.c_str(), "w");
+    check(fp != nullptr, "W1.5 failed to create mock crashing validator script");
+    std::fputs("#!/bin/sh\nread line\necho PONG\nread line\nexit 1\n", fp);
+    std::fclose(fp);
+    check(::chmod(crashPath.c_str(), 0755) == 0, "W1.5 failed to chmod mock crash script");
+    check(proc.start(crashPath, &err), "W1.5 mock crash script failed PING: " + err);
+    const auto crashReply = proc.sendBlock("BEGIN_OPT_TRACE", "END_OPT_TRACE", "DUMMY\n");
+    ::unlink(crashPath.c_str());
+    check(!crashReply.valid && !proc.isRunning(),
+          "W1.5 crashed validator must fail closed and close cleanly");
   }
 
   validator.close();

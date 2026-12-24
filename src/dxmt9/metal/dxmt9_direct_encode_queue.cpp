@@ -1,3 +1,4 @@
+// @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireEncodeLifecycle.tla
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9/assert.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"

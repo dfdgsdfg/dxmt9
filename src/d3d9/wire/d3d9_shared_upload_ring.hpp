@@ -1,9 +1,11 @@
 #pragma once
 
+// @formal-binding: domain=rings lean=Dxmt9Rings.UploadRing tla=formal/tla/rings/SharedUploadRing.tla
+
 #include "dxmt9/device_c.h"
 #include "dxmt9/thread_safety.hpp"
 #include "d3d9_shared_ring_abi.hpp"
-#include "generated/d3d9_fvf_topology_tables.generated.hpp"
+#include "generated/d3d9_chunk_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -43,23 +45,16 @@ struct SharedUploadRingAllocator {
     if (!sharedUploadRingCapacityValid(capacity) || allocSize == 0u || allocSize > capacity) {
       return out;
     }
-    const std::uint64_t mask = static_cast<std::uint64_t>(capacity) - 1u;
-    std::uint64_t cand = writeCursor;
-    const std::uint32_t phys = static_cast<std::uint32_t>(cand & mask);
-    if (generated::ringTailNeedsWrap(phys, allocSize, capacity)) {
-      cand += static_cast<std::uint64_t>(capacity - phys);
-    }
-    if (cand + allocSize < consumerCursor) {
+    const auto reserved =
+        generated::tryReserveMonotonicRing(writeCursor, consumerCursor, capacity, allocSize);
+    if (!reserved.ok) {
       return out;
     }
-    if ((cand + allocSize) - consumerCursor > static_cast<std::uint64_t>(capacity)) {
-      return out;
-    }
-    writeCursor = cand + allocSize;
+    writeCursor = reserved.nextCursor;
     out.ok = true;
-    out.cursor = cand;
-    out.physOffset = static_cast<std::uint32_t>(cand & mask);
-    out.nextCursor = writeCursor;
+    out.cursor = reserved.cursor;
+    out.physOffset = reserved.physOffset;
+    out.nextCursor = reserved.nextCursor;
     return out;
   }
 

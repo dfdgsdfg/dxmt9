@@ -73,6 +73,7 @@ dxmt9_shader_pipeline_srcs = files(
   'shader/dxmt9_shader_ssa_lower.cpp',
   'shader/dxmt9_shader_ssa_opt.cpp',
   'shader/dxmt9_shader_translator.cpp',
+  'util/dxmt9_lean_validator_process.cpp',
 )
 
 dxmt9_shader_ssa_msl_test_src = files('shader/dxmt9_shader_ssa_msl.cpp')
@@ -126,7 +127,10 @@ dxmt9_direct_encode_state_src = files('metal/dxmt9_direct_encode_state.cpp')
 dxmt9_direct_wire_storage_src = files('metal/dxmt9_direct_wire_storage.cpp')
 dxmt9_direct_encode_queue_src = files('metal/dxmt9_direct_encode_queue.cpp')
 dxmt9_direct_metal_encoder_core_src = files('metal/dxmt9_direct_metal_encoder_core.cpp')
-dxmt9_tbdr_validator_client_src = files('metal/dxmt9_tbdr_validator_client.cpp')
+dxmt9_tbdr_validator_client_src = files(
+  'metal/dxmt9_tbdr_validator_client.cpp',
+  'util/dxmt9_lean_validator_process.cpp',
+)
 dxmt9_direct_wire_cpu_srcs = dxmt9_direct_metal_encoder_core_src + dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src + dxmt9_direct_encode_queue_src
 dxmt9_perf_cpu_srcs = files(
   'perf/dxmt9_upload_arena_lock_diag.cpp',
@@ -152,6 +156,7 @@ dxmt9_ephyra_shader_msl_srcs = files(
   'shader/dxmt9_shader_ssa_msl.cpp',
   'shader/dxmt9_shader_ssa_opt.cpp',
   'shader/dxmt9_shader_translator.cpp',
+  'util/dxmt9_lean_validator_process.cpp',
 )
 
 dxmt9_runtime_cpp_args = []

@@ -1808,9 +1808,13 @@ void runLeanExtractedKernelTests() {
   check(emptyPsMasks.usedSamplerMask == 0u && !emptyPsMasks.usesSamplerLodBias,
         "PS with all samplers fused away must disable samplerLodBias");
   const auto vsMasks =
-      sh_gen::computeRuntimeAbiSamplerMasks(false, 0x000fu, 0x000fu, 0u, 0u, 0u, 0x000fu, true);
-  check(!vsMasks.usesSamplerLodBias && vsMasks.usedSamplerMask == 0x000fu,
-        "VS must ignore fusedTileMask and disable samplerLodBias");
+      sh_gen::computeRuntimeAbiSamplerMasks(false, 0x000fu, 0x000fu, 0x0003u, 0x0002u, 0x0004u,
+                                            0x000fu, true);
+  check(!vsMasks.usesSamplerLodBias && vsMasks.usedSamplerMask == 0x000fu &&
+            vsMasks.sampledDepthTextureMask == 0u && vsMasks.sampledDepthUsedMask == 0u &&
+            vsMasks.shadowCompareUsedMask == 0u && vsMasks.halfSampleSafeMask == 0u &&
+            vsMasks.fetch4SamplerMask == 0u,
+        "VS must ignore fusedTileMask, pixel sampler masks, and disable samplerLodBias");
 }
 
 void runExactPow2DivAndPostAbiDeadBranchTests() {

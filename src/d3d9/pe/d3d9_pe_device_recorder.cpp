@@ -8,6 +8,7 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_trace.hpp"
+#include "wire/d3d9_present_pacing_policy.hpp"
 #include "wire/d3d9_shared_command_ring_policy.hpp"
 #include "util_diagnostic_report.hpp"
 
@@ -787,10 +788,8 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     if (commitReason == PeRecorderFlushReason::Present && hasPresent && !hasReadback &&
         !willAdvanceEpoch && !ringFailStop && !dxmt9PeRecorderFaultsEnabled()) {
       const std::uint64_t nextPresentOrdinal = sr->wirePresentOrdinal + 1u;
-      const std::uint32_t latency =
-          std::min<std::uint32_t>(std::max<std::uint32_t>(1u, maxFrameLatencyShadow_), 2u);
-      const std::uint64_t targetOrd =
-          nextPresentOrdinal > latency ? (nextPresentOrdinal - latency) : 0u;
+      const std::uint64_t targetOrd = dxmt9::present::presentOrdinalBoundaryTarget(
+          nextPresentOrdinal, maxFrameLatencyShadow_, dxmt9::present::kPeFastPathMaxLatencyClamp);
       presentWithinLatency = (targetOrd == 0u) || (__atomic_load_n(&hdr->completedPresentOrdinal,
                                                                    __ATOMIC_ACQUIRE) >= targetOrd);
     }

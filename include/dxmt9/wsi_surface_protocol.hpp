@@ -1,6 +1,7 @@
 #pragma once
 
 #include "winemetal/winemac_surface_escape.h"
+#include "generated/d3d9_present_params_tables.generated.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,11 @@ enum class SurfaceProtocol : std::uint32_t {
   LegacyMacdrvSymbols = 2u,
   Headless = 3u,
 };
+static_assert(static_cast<std::uint32_t>(SurfaceProtocol::Unsupported) == 0u &&
+                  static_cast<std::uint32_t>(SurfaceProtocol::ExtEscapeV1) == 1u &&
+                  static_cast<std::uint32_t>(SurfaceProtocol::LegacyMacdrvSymbols) == 2u &&
+                  static_cast<std::uint32_t>(SurfaceProtocol::Headless) == 3u,
+              "SurfaceProtocol ordinals must match WsiLifecycleSemantics.lean");
 
 // Pure classifier for explicit headless targets (NULL HWND, the Win32
 // desktop window, or a HWND_MESSAGE message-only window which has no visible
@@ -104,32 +110,15 @@ constexpr bool presenterReplacementMayCommit(bool candidateValid, bool candidate
 }
 
 constexpr bool validAdoptionCandidate(const SurfaceBindingState& binding) noexcept {
-  switch (binding.protocol) {
-    case SurfaceProtocol::ExtEscapeV1:
-      return binding.hwnd != 0u && binding.surfaceToken != 0u && binding.layerToken != 0u &&
-             !binding.releaseAttempted;
-    case SurfaceProtocol::LegacyMacdrvSymbols:
-      return binding.hwnd != 0u && binding.surfaceToken == 0u && binding.layerToken == 0u &&
-             !binding.releaseAttempted;
-    case SurfaceProtocol::Headless:
-      return binding.surfaceToken == 0u && binding.layerToken == 0u && !binding.releaseAttempted;
-    case SurfaceProtocol::Unsupported:
-      return false;
-  }
-  return false;
+  return d3d9::generated::validWsiAdoptionCandidate(
+      static_cast<std::uint32_t>(binding.protocol), binding.hwnd, binding.surfaceToken,
+      binding.layerToken, binding.releaseAttempted);
 }
 
 constexpr bool validPresenterRestoreBinding(SurfaceProtocol protocol, std::uint64_t hwnd,
                                             std::uint64_t layerToken) noexcept {
-  if (protocol == SurfaceProtocol::Headless) {
-    return layerToken == 0u;
-  }
-  if (hwnd == 0u) {
-    return false;
-  }
-  return protocol == SurfaceProtocol::ExtEscapeV1
-             ? layerToken != 0u
-             : protocol == SurfaceProtocol::LegacyMacdrvSymbols && layerToken == 0u;
+  return d3d9::generated::validWsiPresenterRestore(static_cast<std::uint32_t>(protocol), hwnd,
+                                                   layerToken);
 }
 
 constexpr bool hasWineReleaseObligation(const SurfaceBindingState& binding) noexcept {
@@ -143,8 +132,9 @@ constexpr bool hasRetainedReleaseCapability(const SurfaceBindingState& binding,
 
 constexpr bool canAttemptWineRelease(const SurfaceBindingState& binding, bool hasAcquisitionDc,
                                      bool unixQuiescent) noexcept {
-  return hasWineReleaseObligation(binding) && unixQuiescent &&
-         hasRetainedReleaseCapability(binding, hasAcquisitionDc) && !binding.releaseAttempted;
+  return d3d9::generated::canAttemptWsiWineRelease(
+      static_cast<std::uint32_t>(binding.protocol), binding.surfaceToken, hasAcquisitionDc,
+      unixQuiescent, binding.releaseAttempted);
 }
 
 enum class WineReleaseDisposition : std::uint8_t {

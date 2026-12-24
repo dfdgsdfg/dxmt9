@@ -26,6 +26,8 @@ import Dxmt9Formal
 -- Tier 2a (R-VERIF-13): Resource Lifetime, Replay Waterline, Slot Table & Warm Pin
 #print axioms Dxmt9Lifetime.markStampUpper_monotone
 #print axioms Dxmt9Lifetime.canReclaimRecord_sound
+#print axioms Dxmt9Lifetime.isResourceRetired_sound
+#print axioms Dxmt9Lifetime.canReclaimRetiredRecord_sound
 #print axioms Dxmt9Lifetime.waterline_init_inv
 #print axioms Dxmt9Lifetime.waterline_beginToken_inv
 #print axioms Dxmt9Lifetime.waterline_endToken_inv
@@ -47,6 +49,8 @@ import Dxmt9Formal
 #print axioms Dxmt9Wire.validateChunkGeometry_sound
 #print axioms Dxmt9Wire.validateRecordSlice_in_bounds
 #print axioms Dxmt9Wire.validateSectionSlice_in_bounds
+#print axioms Dxmt9Wire.validatePayloadFirstGeometry_sound
+#print axioms Dxmt9Wire.validateRecordSlice_in_bounds_payloadFirst
 
 -- Tier 3 (R-VERIF-16): Shader Cache Axes, Direct Constant Banks & Backend/FFP Gating
 #print axioms Dxmt9ShaderPolicy.airCacheAxes_halfSampleSafe_disjoint

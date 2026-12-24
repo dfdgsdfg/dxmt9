@@ -44,7 +44,7 @@ void testBridgeOpcodeCountMatchesEnumSpan() {
 
   checkEq(first, static_cast<unsigned int>(DXMT9_WINEMETAL_BRIDGE_OP_BASE),
           "device_c bridge starts after shader unix-call slots");
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 98u, "generated bridge opcode count");
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 102u, "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
           "bridge opcode count matches enum span");
@@ -84,6 +84,16 @@ void testCommandChunkBridgeOpsAreGenerated() {
         "cold WSI teardown opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_set_runtime_config),
         "cold runtime config opcode is generated");
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_prepare_reset),
+        "W0.1 prepare_reset opcode is generated");
+  check(dxmt9::bridge::classifyBridgeOpcodeClass(
+            opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_prepare_reset)) ==
+            dxmt9::bridge::BridgeClass::Lifecycle,
+        "W0.1 prepare_reset is classified as Lifecycle");
+  check(dxmt9::bridge::classifyBridgeOpcodeDetail(
+            opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_prepare_reset)) ==
+            dxmt9::bridge::BridgeDetail::None,
+        "W0.1 prepare_reset has no hot detail bucket");
 }
 
 void testDodChunkBridgeOpsStaySingleCallShape() {

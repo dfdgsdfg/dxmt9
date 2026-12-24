@@ -3,9 +3,9 @@
 #include "dxmt9_chunk_pass_dag.hpp"
 #include "dxmt9_tbdr_ps_coord_proof.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
+#include "util/dxmt9_lean_validator_process.hpp"
 
 #include <array>
-#include <cstdio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,14 +21,14 @@ struct TbdrValidatorVerdict {
 class TbdrValidatorClient {
 public:
   TbdrValidatorClient() = default;
-  ~TbdrValidatorClient();
+  ~TbdrValidatorClient() = default;
 
   TbdrValidatorClient(const TbdrValidatorClient&) = delete;
   TbdrValidatorClient& operator=(const TbdrValidatorClient&) = delete;
 
   bool start(const std::string& validatorPath, std::string* outError = nullptr);
-  bool isRunning() const noexcept { return writeFp_ != nullptr && readFd_ >= 0 && pid_ > 0; }
-  const std::string& binaryPath() const noexcept { return path_; }
+  bool isRunning() const noexcept { return process_.isRunning(); }
+  const std::string& binaryPath() const noexcept { return process_.binaryPath(); }
 
   TbdrValidatorVerdict validateDagTrace(std::string_view traceV1Text);
   TbdrValidatorVerdict validateReorderTrace(std::string_view traceV1Text);
@@ -41,17 +41,7 @@ public:
   void close() noexcept;
 
 private:
-  TbdrValidatorVerdict sendBlock(std::string_view beginCmd, std::string_view endCmd,
-                                 std::string_view traceText);
-  bool sendLineAndRead(std::string_view line, std::string& outReply);
-  bool readLine(std::string& outReply);
-
-  int pid_ = -1;
-  std::FILE* writeFp_ = nullptr;
-  int readFd_ = -1;
-  std::string readBuf_;
-  bool lastReadTimedOut_ = false;
-  std::string path_;
+  util::LeanValidatorProcess process_;
 };
 
 struct IslandComposeTraceInput {

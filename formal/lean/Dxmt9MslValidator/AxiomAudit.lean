@@ -104,3 +104,7 @@ open Dxmt9MslValidator
 #print axioms buggy_opt_post_self_cycle_rejected
 #print axioms buggy_abi_unauth_synth_discard_rejected
 #print axioms buggy_abi_decl_maxconst_mismatch_rejected
+#print axioms buggy_abi_missing_float_r_one_fill_rejected
+#print axioms buggy_abi_swapped_r_rg_one_fill_rejected
+#print axioms buggy_abi_vs_sample_kill_without_one_fill_rejected
+#print axioms pos_abi_vs_sample_float_r_one_fill_accepted

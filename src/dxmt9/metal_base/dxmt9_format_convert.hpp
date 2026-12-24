@@ -25,6 +25,7 @@ struct FormatMetalPolicy {
   metal_base::TextureSwizzleChannels shaderReadSwizzle{
       metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
       metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+  generated::SuppressedSwizzleKind suppressedSwizzle = generated::SuppressedSwizzleKind::None;
   bool needsShaderReadView = false;
   bool supportsSrgbView = false;
 };

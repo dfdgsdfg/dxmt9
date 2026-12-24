@@ -145,7 +145,7 @@ def parseAbiTraceV1 (rawLines : List String) : Except String ParsedAbiTrace := d
       | other => throw s!"expected ABI_INPUT_TILES line, got {other}"
     let cfg ← match splitToks inLn with
       | ["ABI_INPUT", a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
-         a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28] =>
+         a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29] =>
         pure {
           isVs := ← parseBoolTok a1, major := ← parseNatTok a2,
           isRawBufferPull := ← parseBoolTok a3, useDirectBanks := ← parseBoolTok a4,
@@ -153,15 +153,16 @@ def parseAbiTraceV1 (rawLines : List String) : Except String ParsedAbiTrace := d
           forceWhiteSamplerMask := ← parseNatTok a7, boundTextureMask := ← parseNatTok a8,
           sampledDepthMask := ← parseNatTok a9, shadowCompareMask := ← parseNatTok a10,
           halfSampleSafeMask := ← parseNatTok a11, fetch4SamplerMask := ← parseNatTok a12,
-          x8AlphaOneMask := ← parseNatTok a13, flipSample2D := ← parseBoolTok a14,
-          samplerLodBias := ← parseBoolTok a15, fusedTileInputCount := ← parseNatTok a16,
+          x8AlphaOneMask := ← parseNatTok a13, floatRtOneFillPacked := ← parseNatTok a14,
+          flipSample2D := ← parseBoolTok a15,
+          samplerLodBias := ← parseBoolTok a16, fusedTileInputCount := ← parseNatTok a17,
           fusedTilePairs,
-          flipY := ← parseBoolTok a17, halfPixelFixup := ← parseBoolTok a18,
-          clipPlaneMask := ← parseNatTok a19, clampPointSize := ← parseBoolTok a20,
-          alphaTestActive := ← parseBoolTok a21, fogActive := ← parseBoolTok a22,
-          fogMode := ← parseNatTok a23, colorOutputCount := ← parseNatTok a24,
-          halfColorOutputMask := ← parseNatTok a25, writesDepth := ← parseBoolTok a26,
-          multisampleMaskActive := ← parseBoolTok a27, hasPointCoordInput := ← parseBoolTok a28 }
+          flipY := ← parseBoolTok a18, halfPixelFixup := ← parseBoolTok a19,
+          clipPlaneMask := ← parseNatTok a20, clampPointSize := ← parseBoolTok a21,
+          alphaTestActive := ← parseBoolTok a22, fogActive := ← parseBoolTok a23,
+          fogMode := ← parseNatTok a24, colorOutputCount := ← parseNatTok a25,
+          halfColorOutputMask := ← parseNatTok a26, writesDepth := ← parseBoolTok a27,
+          multisampleMaskActive := ← parseBoolTok a28, hasPointCoordInput := ← parseBoolTok a29 }
       | other => throw s!"invalid ABI_INPUT line: {other}"
     let abi ← match splitToks contractLn with
       | ["ABI_CONTRACT", c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15] =>

@@ -1528,7 +1528,8 @@ bool tryAppendDirectSparseDrawRecord(
   return true;
 }
 
-static constexpr std::size_t kPayloadFirstArenaOffset = 64u;
+static constexpr std::size_t kPayloadFirstArenaOffset =
+    static_cast<std::size_t>(dxmt9::d3d9::generated::kPayloadFirstArenaOffset);
 
 bool attachDirectRingSlot(std::byte* slotBase, std::size_t slotCapacity,
                           std::uint32_t slotIndex) noexcept {

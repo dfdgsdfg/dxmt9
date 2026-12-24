@@ -1,3 +1,4 @@
+// @formal-binding: domain=pipeline lean=Dxmt9Semantics.PsoCacheNonInterferenceSemantics tla=formal/tla/pipeline/ShaderDualBackendCache.tla
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -209,12 +210,12 @@ void Archive::notePresent() {
   // The next Present after attach picks the tracker back up; the
   // presentCount undercount this causes is bounded by how long the load
   // itself takes, which R-BACK-3.9's size guard already bounds.
-  if (archive_prewarm::archiveLoadInFlight()) {
+  if (archive_prewarm::archiveLoadInFlight() || saveInFlight_.load(std::memory_order_acquire)) {
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!device_ || path_.empty()) {
-    // Disabled mode, or no device/cache path. Nothing to persist.
+  if (!device_ || path_.empty() || saveInFlight_.load(std::memory_order_acquire)) {
+    // Disabled mode, no device/cache path, or prior save still running.
     return;
   }
   const bool compactionActive =
@@ -242,7 +243,6 @@ void Archive::notePresent() {
         })) {
       return;
     }
-    metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
     milestone_.entriesAddedAtLastSave = milestone_.entriesAddedThisSession;
     milestone_.savesPerformed++;
     perf::countPrewarmMilestoneSave();
@@ -261,10 +261,8 @@ void Archive::poisonSave() {
 }
 
 void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
-  // At most two milestone saves per process (shouldMilestoneSave's
-  // savesPerformed >= 2 gate), so this reassignment happens at most
-  // once; join defensively rather than assume the prior save finished —
-  // reassigning over a still-joinable std::thread calls std::terminate.
+  // notePresent() skips whenever saveInFlight_ is true, so join() only reaps an
+  // already-finished std::thread handle before reassigning it.
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
@@ -272,12 +270,21 @@ void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
       (forceCompactedBase || demotedBySize_.load(std::memory_order_acquire))
           ? false
           : (baseExistedOnLoad_.load(std::memory_order_acquire) || archiveFileExistsOnDisk(path_));
-  saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
+  saveInFlight_.store(true, std::memory_order_release);
+  saveThread_ = std::thread([this, writeDelta, forceCompactedBase,
+                             reasonTag = std::string(reason)]() {
+    struct ClearInFlight {
+      std::atomic<bool>& flag;
+      ~ClearInFlight() { flag.store(false, std::memory_order_release); }
+    } clearGuard{saveInFlight_};
     const bool ok =
         persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
     if (ok && !writeDelta) {
       baseExistedOnLoad_.store(true, std::memory_order_release);
       demotedBySize_.store(false, std::memory_order_release);
+      if (forceCompactedBase && ref_) {
+        metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
+      }
     }
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
                       "mid-session save: path=\"%s\" delta=%u reason=%s ok=%u", path_.c_str(),

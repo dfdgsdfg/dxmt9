@@ -528,4 +528,84 @@ theorem tracker_catchup_when_drained {t : TrackerState} {c : Nat}
     simp only [hcond, Bool.false_eq_true, ↓reduceIte]
     omega
 
+-- W1.4: Overflow-safe UInt64 monotonic ring reservation kernel (shared by
+-- SharedUploadRingAllocator and UmaConstRingAllocator).
+structure RingReserveResult where
+  ok : Bool := false
+  cursor : Nat := 0
+  physOffset : Nat := 0
+  nextCursor : Nat := 0
+  deriving DecidableEq, Repr
+
+def tryReserveMonotonic (writeCursor completedCursor : Nat)
+    (capacity allocSize : Nat) : Bool × Nat × Nat × Nat :=
+  let mask := capacity - 1
+  let isPow2Cap := capacity > 0 && (capacity &&& mask) == 0
+  if !isPow2Cap || allocSize == 0 || allocSize > capacity then
+    (false, 0, 0, 0)
+  else
+    let phys := writeCursor &&& mask
+    let needWrap := phys + allocSize > capacity
+    let cand := if needWrap then writeCursor + (capacity - phys) else writeCursor
+    if writeCursor < completedCursor then
+      (false, 0, 0, 0)
+    else if (cand + allocSize) - completedCursor > capacity then
+      (false, 0, 0, 0)
+    else
+      (true, cand, cand &&& mask, cand + allocSize)
+
+theorem tryReserveMonotonic_sound {write completed cap sz : Nat} {cursor phys next : Nat}
+    (h : tryReserveMonotonic write completed cap sz = (true, cursor, phys, next)) :
+    cap > 0 ∧ sz > 0 ∧ sz ≤ cap ∧ write ≤ cursor ∧ completed ≤ write ∧
+    next = cursor + sz ∧ next - completed ≤ cap := by
+  unfold tryReserveMonotonic at h
+  dsimp only at h
+  split at h
+  · simp at h
+  · rename_i hValid
+    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq, not_or] at hValid
+    rcases hValid with ⟨⟨hPow, hSzNe⟩, hSzNotGt⟩
+    have hCapPos : cap > 0 := by
+      cases hc : decide (cap > 0) with
+      | true => exact of_decide_eq_true hc
+      | false => simp [hc] at hPow
+    split at h
+    · simp at h
+    · rename_i hWc
+      by_cases hWrap : (write &&& (cap - 1)) + sz > cap
+      · simp only [hWrap, ↓reduceIte] at h
+        split at h
+        · simp at h
+        · rename_i hCap
+          cases h
+          exact ⟨hCapPos, by omega, by omega, by omega, by omega, rfl, by omega⟩
+      · simp only [hWrap, ↓reduceIte] at h
+        split at h
+        · simp at h
+        · rename_i hCap
+          cases h
+          exact ⟨hCapPos, by omega, by omega, by omega, by omega, rfl, by omega⟩
+
+-- `Nat`-parameterized `uint64_t` overflow-checked variant for `dxmt9_cpp_fn%` (wideUint64).
+def kUint64Max : Nat := 18446744073709551615
+
+def tryReserveMonotonicChecked (writeCursor completedCursor capacity allocSize : Nat) :
+    RingReserveResult :=
+  let mask := capacity - 1
+  if capacity == 0 || (capacity &&& mask) != 0 || allocSize == 0 || allocSize > capacity then
+    { ok := false, cursor := 0, physOffset := 0, nextCursor := 0 }
+  else
+    let phys := writeCursor &&& mask
+    let pad := if phys + allocSize > capacity then capacity - phys else 0
+    if writeCursor > kUint64Max - pad then
+      { ok := false, cursor := 0, physOffset := 0, nextCursor := 0 }
+    else
+      let cand := writeCursor + pad
+      if cand > kUint64Max - allocSize || writeCursor < completedCursor then
+        { ok := false, cursor := 0, physOffset := 0, nextCursor := 0 }
+      else if (cand + allocSize) - completedCursor > capacity then
+        { ok := false, cursor := 0, physOffset := 0, nextCursor := 0 }
+      else
+        { ok := true, cursor := cand, physOffset := cand &&& mask, nextCursor := cand + allocSize }
+
 end Dxmt9Rings.UploadRing

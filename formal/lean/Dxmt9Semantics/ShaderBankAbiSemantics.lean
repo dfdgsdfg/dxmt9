@@ -240,12 +240,14 @@ def computeRuntimeAbiSamplerMasks (isPixelStage : Bool)
     (ctxLodBias : Bool) : RuntimeAbiSamplerMasks :=
   let fused16 := if isPixelStage then mask16 fusedTileMask else 0
   let used := mask16 rawUsedMask &&& (0xffff ^^^ fused16)
-  let depthTex := normalizeSampledDepthMask rawDepth rawShadow 0xffff
-  let depthUsed := used &&& depthTex
-  let shadowUsed := used &&& mask16 rawShadow
-  let fetch4 := mask16 rawFetch4
+  let depthTex := if isPixelStage then normalizeSampledDepthMask rawDepth rawShadow 0xffff else 0
+  let depthUsed := if isPixelStage then used &&& depthTex else 0
+  let shadowUsed := if isPixelStage then used &&& mask16 rawShadow else 0
+  let fetch4 := if isPixelStage then mask16 rawFetch4 else 0
   let halfSafe :=
-    normalizeHalfSampleSafeMask rawHalfSafe rawDepth rawShadow rawFetch4 (0xffff ^^^ fused16)
+    if isPixelStage then
+      normalizeHalfSampleSafeMask rawHalfSafe rawDepth rawShadow rawFetch4 (0xffff ^^^ fused16)
+    else 0
   let lodBias := isPixelStage && ctxLodBias && (used != 0)
   { usedSamplerMask := used
   , sampledDepthTextureMask := depthTex
@@ -254,6 +256,17 @@ def computeRuntimeAbiSamplerMasks (isPixelStage : Bool)
   , halfSampleSafeMask := halfSafe
   , fetch4SamplerMask := fetch4
   , usesSamplerLodBias := lodBias }
+
+theorem computeRuntimeAbiSamplerMasks_vs_masks_zero
+    (rawUsed rawHalf rawDepth rawShadow rawFetch4 fused : Nat) (ctxLod : Bool) :
+    let m := computeRuntimeAbiSamplerMasks false rawUsed rawHalf rawDepth rawShadow rawFetch4 fused ctxLod
+    m.sampledDepthTextureMask = 0 ∧
+    m.sampledDepthUsedMask = 0 ∧
+    m.shadowCompareUsedMask = 0 ∧
+    m.halfSampleSafeMask = 0 ∧
+    m.fetch4SamplerMask = 0 ∧
+    m.usesSamplerLodBias = false := by
+  simp [computeRuntimeAbiSamplerMasks]
 
 private theorem testBit_mask16_eq (x : Nat) (s : Fin 16) :
     (mask16 x).testBit s.val = x.testBit s.val := by
@@ -321,72 +334,68 @@ theorem runtimeAbiSamplerMasks_disjoint_and_subset_sound
   have hDepth_lt : ∀ d s smp, normalizeSampledDepthMask d s smp < 65536 :=
     fun d s smp => hAnd_lt _ _ (hm16_lt _)
   dsimp only [computeRuntimeAbiSamplerMasks]
-  have hUsed_lt : mask16 rawUsed &&& (0xffff ^^^ (if isPs then mask16 fused else 0)) < 65536 :=
-    hAnd_lt _ _ (hm16_lt _)
-  have hDepthUsed_lt :
-      mask16 rawUsed &&& (0xffff ^^^ (if isPs then mask16 fused else 0)) &&&
-        normalizeSampledDepthMask rawDepth rawShadow 0xffff < 65536 :=
-    hAnd_lt _ _ hUsed_lt
-  have hShadowUsed_lt :
-      mask16 rawUsed &&& (0xffff ^^^ (if isPs then mask16 fused else 0)) &&& mask16 rawShadow < 65536 :=
-    hAnd_lt _ _ hUsed_lt
-  have hHalfBit : ∀ s : Fin 16,
-      (normalizeHalfSampleSafeMask rawHalf rawDepth rawShadow rawFetch4
-        (0xffff ^^^ (if isPs then mask16 fused else 0))).testBit s.val =
-      (rawHalf.testBit s.val &&
-       (if isPs then !fused.testBit s.val else true) &&
-       !(rawDepth.testBit s.val || rawShadow.testBit s.val || rawFetch4.testBit s.val)) := by
-    intro s
-    unfold normalizeHalfSampleSafeMask
-    rw [Nat.testBit_and, Nat.testBit_and, testBit_mask16_eq, testBit_mask16_eq,
-        testBit_inv16_eq, Nat.testBit_or, Nat.testBit_or]
-    cases isPs with
-    | false =>
+  cases isPs with
+  | false =>
+    simp
+  | true =>
+    simp only [↓reduceIte]
+    have hUsed_lt : mask16 rawUsed &&& (0xffff ^^^ mask16 fused) < 65536 :=
+      hAnd_lt _ _ (hm16_lt _)
+    have hDepthUsed_lt :
+        mask16 rawUsed &&& (0xffff ^^^ mask16 fused) &&&
+          normalizeSampledDepthMask rawDepth rawShadow 0xffff < 65536 :=
+      hAnd_lt _ _ hUsed_lt
+    have hShadowUsed_lt :
+        mask16 rawUsed &&& (0xffff ^^^ mask16 fused) &&& mask16 rawShadow < 65536 :=
+      hAnd_lt _ _ hUsed_lt
+    have hHalfBit : ∀ s : Fin 16,
+        (normalizeHalfSampleSafeMask rawHalf rawDepth rawShadow rawFetch4
+          (0xffff ^^^ mask16 fused)).testBit s.val =
+        (rawHalf.testBit s.val &&
+         !fused.testBit s.val &&
+         !(rawDepth.testBit s.val || rawShadow.testBit s.val || rawFetch4.testBit s.val)) := by
+      intro s
+      unfold normalizeHalfSampleSafeMask
+      rw [Nat.testBit_and, Nat.testBit_and, testBit_mask16_eq, testBit_mask16_eq,
+          testBit_inv16_eq, testBit_inv16_eq, Nat.testBit_or, Nat.testBit_or]
+    have hDepthTexBit : ∀ s : Fin 16,
+        (normalizeSampledDepthMask rawDepth rawShadow 0xffff).testBit s.val =
+        (rawDepth.testBit s.val || rawShadow.testBit s.val) := by
+      intro s
+      unfold normalizeSampledDepthMask
+      rw [Nat.testBit_and, testBit_mask16_eq, testBit_mask16_eq, Nat.testBit_or]
       have h16 : (0xffff : Nat).testBit s.val = true := by
         have : ∀ v : Fin 16, (0xffff : Nat).testBit v.val = true := by decide
         exact this s
-      simp [h16]
-    | true =>
-      simp only [↓reduceIte, testBit_inv16_eq]
-  have hDepthTexBit : ∀ s : Fin 16,
-      (normalizeSampledDepthMask rawDepth rawShadow 0xffff).testBit s.val =
-      (rawDepth.testBit s.val || rawShadow.testBit s.val) := by
-    intro s
-    unfold normalizeSampledDepthMask
-    rw [Nat.testBit_and, testBit_mask16_eq, testBit_mask16_eq, Nat.testBit_or]
-    have h16 : (0xffff : Nat).testBit s.val = true := by
-      have : ∀ v : Fin 16, (0xffff : Nat).testBit v.val = true := by decide
-      exact this s
-    rw [h16, Bool.and_true]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · apply lt_16_bit_zero_eq (hHalf_lt ..) hDepthUsed_lt
-    intro s
-    rw [hHalfBit s, Nat.testBit_and, hDepthTexBit s]
-    cases rawDepth.testBit s.val <;> cases rawShadow.testBit s.val <;> simp
-  · apply lt_16_bit_zero_eq (hHalf_lt ..) hShadowUsed_lt
-    intro s
-    rw [hHalfBit s, Nat.testBit_and, testBit_mask16_eq]
-    cases rawShadow.testBit s.val <;> simp
-  · apply lt_16_bit_zero_eq (hHalf_lt ..) (hm16_lt rawFetch4)
-    intro s
-    rw [hHalfBit s, testBit_mask16_eq]
-    cases rawFetch4.testBit s.val <;> simp
-  · intro hps
-    subst hps
-    apply lt_16_bit_zero_eq (hHalf_lt ..) (hm16_lt fused)
-    intro s
-    rw [hHalfBit s, testBit_mask16_eq]
-    cases fused.testBit s.val <;> simp
-  · apply lt_16_subset_eq hShadowUsed_lt
-    intro s hs
-    rw [Nat.testBit_and, testBit_mask16_eq, Bool.and_eq_true] at hs
-    rw [Nat.testBit_and, hDepthTexBit s, hs.1, hs.2]; simp
-  · apply lt_16_subset_eq hDepthUsed_lt
-    intro s hs
-    rw [Nat.testBit_and, Bool.and_eq_true] at hs
-    exact hs.1
-  · intro hlod
-    simp only [Bool.and_eq_true, bne_iff_ne] at hlod
-    exact ⟨hlod.1.1, hlod.2⟩
+      rw [h16, Bool.and_true]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · apply lt_16_bit_zero_eq (hHalf_lt ..) hDepthUsed_lt
+      intro s
+      rw [hHalfBit s, Nat.testBit_and, hDepthTexBit s]
+      cases rawDepth.testBit s.val <;> cases rawShadow.testBit s.val <;> simp
+    · apply lt_16_bit_zero_eq (hHalf_lt ..) hShadowUsed_lt
+      intro s
+      rw [hHalfBit s, Nat.testBit_and, testBit_mask16_eq]
+      cases rawShadow.testBit s.val <;> simp
+    · apply lt_16_bit_zero_eq (hHalf_lt ..) (hm16_lt rawFetch4)
+      intro s
+      rw [hHalfBit s, testBit_mask16_eq]
+      cases rawFetch4.testBit s.val <;> simp
+    · intro _
+      apply lt_16_bit_zero_eq (hHalf_lt ..) (hm16_lt fused)
+      intro s
+      rw [hHalfBit s, testBit_mask16_eq]
+      cases fused.testBit s.val <;> simp
+    · apply lt_16_subset_eq hShadowUsed_lt
+      intro s hs
+      rw [Nat.testBit_and, testBit_mask16_eq, Bool.and_eq_true] at hs
+      rw [Nat.testBit_and, hDepthTexBit s, hs.1, hs.2]; simp
+    · apply lt_16_subset_eq hDepthUsed_lt
+      intro s hs
+      rw [Nat.testBit_and, Bool.and_eq_true] at hs
+      exact hs.1
+    · intro hlod
+      simp only [Bool.and_eq_true, bne_iff_ne] at hlod
+      exact ⟨trivial, hlod.2⟩
 
 end Dxmt9Semantics.ShaderBankAbi

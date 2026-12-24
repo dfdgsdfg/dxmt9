@@ -1,6 +1,7 @@
 #include "semantics_lean_diff_common.hpp"
 #include "pe/d3d9_pe_state_shadow.hpp"
 #include "pe/d3d9_pe_stateblock_value.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 namespace dxmt9::semantics_diff {
 
@@ -678,8 +679,8 @@ void testPhaseBSemanticsDifferential(const std::string& oraclePath, std::uint64_
   for (const auto& tc : updTexCases) {
     unsigned eValid = 99, eSrc = 99, eDst = 99, eCnt = 99;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %u %u %u", &eValid, &eSrc, &eDst, &eCnt), 4);
-    const auto plan = convert::generated::resolveUpdateTextureMipPlan(tc.sw, tc.sh, tc.sd, tc.sl,
-                                                                      tc.dw, tc.dh, tc.dd, tc.dl);
+    const auto plan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
+        tc.sw, tc.sh, tc.sd, tc.sl, tc.dw, tc.dh, tc.dd, tc.dl);
     CHECK_EQ(plan.has_value() ? 1u : 0u, eValid);
     if (plan) {
       CHECK_EQ(plan->srcBase, eSrc);

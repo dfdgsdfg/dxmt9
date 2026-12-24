@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -298,6 +299,7 @@ void testRunRejectsAbiMismatchAndTruncatedWithoutLoading() {
   const std::string abiPath = archPath + ".abi";
   const auto cleanup = [&]() {
     ::unlink(archPath.c_str());
+    ::unlink((archPath + ".lock").c_str());
     ::unlink((archPath + ".outdated").c_str());
     ::unlink((archPath + ".corrupt").c_str());
     ::unlink(abiPath.c_str());
@@ -383,6 +385,89 @@ void testValidateArchiveIntegrityRejectsStaleMetaAndAcceptsHeaderOnly() {
   cleanup();
 }
 
+void testLockFileStabilityAndDeltaQuarantine() {
+  const std::string base =
+      "/tmp/dxmt9-w06-spec-" + std::to_string(static_cast<unsigned long long>(::getpid()));
+  const std::string archPath = base + ".metallib-archive";
+  const std::string lockPath = archPath + ".lock";
+  const std::string metaPath = archPath + ".meta";
+  const std::string abiPath = archPath + ".abi";
+  auto cleanup = [&]() {
+    (void)::unlink(archPath.c_str());
+    (void)::unlink((archPath + ".outdated").c_str());
+    (void)::unlink(lockPath.c_str());
+    (void)::unlink(metaPath.c_str());
+    (void)::unlink((metaPath + ".outdated").c_str());
+    (void)::unlink(abiPath.c_str());
+    (void)::unlink((abiPath + ".outdated").c_str());
+    for (std::uint32_t i = 0u; i < kMaxDeltaArchiveSlots; ++i) {
+      const std::string dp = archPath + ".delta." + std::to_string(i);
+      const std::string dm = dp + ".meta";
+      (void)::unlink(dp.c_str());
+      (void)::unlink((dp + ".outdated").c_str());
+      (void)::unlink(dm.c_str());
+      (void)::unlink((dm + ".outdated").c_str());
+    }
+  };
+  cleanup();
+  try {
+    auto writeBytes = [](const std::string& p, const char* data, std::size_t n) {
+      FILE* fp = std::fopen(p.c_str(), "wb");
+      check(fp != nullptr, "failed to create test file: " + p);
+      std::fwrite(data, 1u, n, fp);
+      std::fclose(fp);
+    };
+    std::array<std::uint8_t, 128> validHeader{};
+    validHeader[0] = 0xcbu;
+    validHeader[1] = 0xfeu;
+    validHeader[2] = 0xbau;
+    validHeader[3] = 0xbeu;
+    writeBytes(archPath, reinterpret_cast<const char*>(validHeader.data()), validHeader.size());
+    writeBytes(metaPath, "m", 1u);
+    writeBytes(abiPath, "999999", 6u);  // mismatched ABI triggers RenameOutdated
+    for (std::uint32_t i = 0u; i < kMaxDeltaArchiveSlots; ++i) {
+      const std::string dp = archPath + ".delta." + std::to_string(i);
+      writeBytes(dp, "d", 1u);
+      writeBytes(dp + ".meta", "dm", 2u);
+    }
+
+    // Trigger run() so it creates <path>.lock and quarantines outdated base + all delta slots.
+    const auto res = dxmt9::archive_prewarm::run(dxmt9::metal_base::MtlDeviceRef{}, archPath,
+                                                 dxmt9::archive_prewarm::Mode::Full);
+    (void)res;
+    struct stat lockBefore{};
+    check(::stat(lockPath.c_str(), &lockBefore) == 0,
+          "W0.6 run() must create immutable <path>.lock");
+    struct stat st{};
+    check(::stat(archPath.c_str(), &st) != 0 &&
+              ::stat((archPath + ".outdated").c_str(), &st) == 0,
+          "W0.6 outdated base archive must be quarantined");
+    check(::stat(abiPath.c_str(), &st) != 0 && ::stat((abiPath + ".outdated").c_str(), &st) == 0,
+          "W0.6 outdated .abi must be quarantined");
+    for (std::uint32_t i = 0u; i < kMaxDeltaArchiveSlots; ++i) {
+      const std::string dp = archPath + ".delta." + std::to_string(i);
+      const std::string dm = dp + ".meta";
+      check(::stat(dp.c_str(), &st) != 0 && ::stat((dp + ".outdated").c_str(), &st) == 0,
+            "W0.6 delta slot must be quarantined with base archive");
+      check(::stat(dm.c_str(), &st) != 0 && ::stat((dm + ".outdated").c_str(), &st) == 0,
+            "W0.6 delta meta must be quarantined with base archive");
+    }
+
+    // Recreate base archive, clear cache, and confirm .lock inode stays identical and survives.
+    writeBytes(archPath, reinterpret_cast<const char*>(validHeader.data()), validHeader.size());
+    (void)dxmt9::archive_prewarm::clearShaderArchiveCache(archPath);
+    struct stat lockAfter{};
+    check(::stat(lockPath.c_str(), &lockAfter) == 0,
+          "W0.6 clearShaderArchiveCache must not unlink <path>.lock");
+    check(lockAfter.st_ino == lockBefore.st_ino,
+          "W0.6 <path>.lock inode must stay unchanged across quarantine and clear");
+  } catch (...) {
+    cleanup();
+    throw;
+  }
+  cleanup();
+}
+
 }  // namespace
 
 int main() {
@@ -412,6 +497,7 @@ int main() {
     testPerAppArchivePathScoping();
     testRunRejectsAbiMismatchAndTruncatedWithoutLoading();
     testValidateArchiveIntegrityRejectsStaleMetaAndAcceptsHeaderOnly();
+    testLockFileStabilityAndDeltaQuarantine();
   } catch (const TestFailure& e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

@@ -60,32 +60,8 @@ HMODULE bridgeModuleHandle() {
 }
 
 #if DXMT9_BRIDGE_PERF_COUNTERS
-enum class BridgeClass : std::size_t {
-  Factory,
-  Lifecycle,
-  State,
-  Draw,
-  Surface,
-  Present,
-  FrameWait,
-  Resource,
-  Shader,
-  Query,
-  Other,
-  Count,
-};
-
-enum class BridgeDetail : std::size_t {
-  CommitChunk,
-  Present,
-  SwapchainPresent,
-  ResourceCreate,
-  ResourceLock,
-  ResourceUnlock,
-  QueryGetData,
-  FrameWait,
-  Count,
-};
+using dxmt9::bridge::BridgeClass;
+using dxmt9::bridge::BridgeDetail;
 #endif  // DXMT9_BRIDGE_PERF_COUNTERS
 
 struct BridgeState {
@@ -193,6 +169,7 @@ const char* bridgeDetailName(BridgeDetail detail) {
       return "query_get_data";
     case BridgeDetail::FrameWait:
       return "frame_wait_call";
+    case BridgeDetail::None:
     case BridgeDetail::Count:
       break;
   }
@@ -210,194 +187,6 @@ void addBridgePerf(BridgePerfBucket& bucket, std::uint64_t nanoseconds) {
   bucket.calls.fetch_add(1, std::memory_order_relaxed);
   bucket.ns.fetch_add(nanoseconds, std::memory_order_relaxed);
   updateMax(bucket.maxNs, nanoseconds);
-}
-
-BridgeClass classifyBridgeClass(unsigned int code) {
-  if (code < DXMT9_WINEMETAL_BRIDGE_OP_BASE) {
-    return BridgeClass::Other;
-  }
-
-  using dxmt9::bridge::BridgeOpcode;
-  switch (static_cast<BridgeOpcode>(code)) {
-    case BridgeOpcode::dxmt9c_factory_create:
-    case BridgeOpcode::dxmt9c_factory_release:
-    case BridgeOpcode::dxmt9c_factory_adapter_count:
-    case BridgeOpcode::dxmt9c_factory_get_adapter_identifier:
-    case BridgeOpcode::dxmt9c_factory_get_adapter_mode_count:
-    case BridgeOpcode::dxmt9c_factory_enum_adapter_modes:
-    case BridgeOpcode::dxmt9c_factory_get_adapter_display_mode:
-    case BridgeOpcode::dxmt9c_factory_get_adapter_monitor:
-    case BridgeOpcode::dxmt9c_factory_check_device_type:
-    case BridgeOpcode::dxmt9c_factory_check_device_format2:
-    case BridgeOpcode::dxmt9c_factory_check_device_multisample:
-    case BridgeOpcode::dxmt9c_factory_get_caps:
-    case BridgeOpcode::dxmt9c_factory_get_adapter_luid:
-    case BridgeOpcode::dxmt9c_factory_create_device2:
-    case BridgeOpcode::dxmt9c_set_runtime_config:
-      return BridgeClass::Factory;
-
-    case BridgeOpcode::dxmt9c_device_release:
-    case BridgeOpcode::dxmt9c_device_get_caps:
-    case BridgeOpcode::dxmt9c_device_test_cooperative_level:
-    case BridgeOpcode::dxmt9c_device_check_device_state:
-    case BridgeOpcode::dxmt9c_device_reset:
-    case BridgeOpcode::dxmt9c_device_reset_ex:
-    case BridgeOpcode::dxmt9c_device_set_gamma_ramp:
-    case BridgeOpcode::dxmt9c_device_get_shared_progress:
-      return BridgeClass::Lifecycle;
-
-    case BridgeOpcode::dxmt9c_device_get_render_target:
-    case BridgeOpcode::dxmt9c_device_get_depth_stencil:
-      return BridgeClass::State;
-
-    case BridgeOpcode::dxmt9c_device_commit_chunk:
-    case BridgeOpcode::dxmt9c_device_ring_doorbell:
-      return BridgeClass::Draw;
-
-    case BridgeOpcode::dxmt9c_device_update_surface:
-    case BridgeOpcode::dxmt9c_device_update_texture:
-      return BridgeClass::Surface;
-
-    case BridgeOpcode::dxmt9c_device_present:
-    case BridgeOpcode::dxmt9c_swapchain_present:
-    case BridgeOpcode::dxmt9c_device_get_swap_chain:
-    case BridgeOpcode::dxmt9c_device_get_swap_chain_count:
-    case BridgeOpcode::dxmt9c_device_create_additional_swap_chain:
-    case BridgeOpcode::dxmt9c_swapchain_adopt_wsi_surface:
-    case BridgeOpcode::dxmt9c_swapchain_teardown_wsi_surface:
-    case BridgeOpcode::dxmt9c_swapchain_release:
-    case BridgeOpcode::dxmt9c_swapchain_get_back_buffer:
-    case BridgeOpcode::dxmt9c_swapchain_get_present_params:
-      return BridgeClass::Present;
-
-    case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:
-    case BridgeOpcode::dxmt9c_device_wait_for_vblank:
-      return BridgeClass::FrameWait;
-
-    case BridgeOpcode::dxmt9c_device_create_texture_shared:
-    case BridgeOpcode::dxmt9c_device_create_texture_shared_mach:
-    case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
-    case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
-    case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
-    case BridgeOpcode::dxmt9c_device_create_index_buffer_shared:
-    case BridgeOpcode::dxmt9c_device_create_render_target:
-    case BridgeOpcode::dxmt9c_device_create_depth_stencil:
-    case BridgeOpcode::dxmt9c_device_create_offscreen_surface:
-    case BridgeOpcode::dxmt9c_texture_addref:
-    case BridgeOpcode::dxmt9c_texture_release:
-    case BridgeOpcode::dxmt9c_texture_lock_rect:
-    case BridgeOpcode::dxmt9c_texture_unlock_rect:
-    case BridgeOpcode::dxmt9c_texture_get_surface_level:
-    case BridgeOpcode::dxmt9c_texture_get_level_count:
-    case BridgeOpcode::dxmt9c_texture_get_level_desc:
-    case BridgeOpcode::dxmt9c_texture_generate_mip_sublevels:
-    case BridgeOpcode::dxmt9c_texture_set_lod:
-    case BridgeOpcode::dxmt9c_texture_add_dirty_box:
-    case BridgeOpcode::dxmt9c_texture_add_dirty_subresource_box:
-    case BridgeOpcode::dxmt9c_texture_sample_2d:
-    case BridgeOpcode::dxmt9c_texture_set_palette:
-    case BridgeOpcode::dxmt9c_texture_get_wire_identity:
-    case BridgeOpcode::dxmt9c_buffer_addref:
-    case BridgeOpcode::dxmt9c_buffer_release:
-    case BridgeOpcode::dxmt9c_buffer_lock:
-    case BridgeOpcode::dxmt9c_buffer_read_subrange:
-    case BridgeOpcode::dxmt9c_buffer_unlock:
-    case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
-    case BridgeOpcode::dxmt9c_buffer_get_desc:
-    case BridgeOpcode::dxmt9c_buffer_try_enable_direct_ring:
-    case BridgeOpcode::dxmt9c_buffer_get_wire_identity:
-    case BridgeOpcode::dxmt9c_surface_addref:
-    case BridgeOpcode::dxmt9c_surface_release:
-    case BridgeOpcode::dxmt9c_surface_lock_rect:
-    case BridgeOpcode::dxmt9c_surface_unlock_rect:
-    case BridgeOpcode::dxmt9c_surface_get_desc:
-    case BridgeOpcode::dxmt9c_surface_get_wire_identity:
-      return BridgeClass::Resource;
-
-    case BridgeOpcode::dxmt9c_device_create_vertex_shader:
-    case BridgeOpcode::dxmt9c_device_create_pixel_shader:
-    case BridgeOpcode::dxmt9c_device_create_vertex_declaration:
-    case BridgeOpcode::dxmt9c_shader_addref:
-    case BridgeOpcode::dxmt9c_shader_release:
-    case BridgeOpcode::dxmt9c_shader_get_bytecode:
-    case BridgeOpcode::dxmt9c_shader_get_wire_identity:
-    case BridgeOpcode::dxmt9c_vdecl_addref:
-    case BridgeOpcode::dxmt9c_vdecl_release:
-    case BridgeOpcode::dxmt9c_vdecl_get_declaration:
-    case BridgeOpcode::dxmt9c_vdecl_get_wire_identity:
-      return BridgeClass::Shader;
-
-    case BridgeOpcode::dxmt9c_device_create_query:
-    case BridgeOpcode::dxmt9c_query_addref:
-    case BridgeOpcode::dxmt9c_query_release:
-    case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
-    case BridgeOpcode::dxmt9c_query_get_shared_slot:
-    case BridgeOpcode::dxmt9c_query_get_data_size:
-    case BridgeOpcode::dxmt9c_query_get_type:
-    case BridgeOpcode::dxmt9c_query_get_wire_identity:
-      return BridgeClass::Query;
-
-    case BridgeOpcode::dxmt9c_trace_clock_probe:
-    case BridgeOpcode::dxmt9c_device_trace_batch:
-    case BridgeOpcode::dxmt9c_device_diagnostic_report:
-      return BridgeClass::Other;
-
-    case BridgeOpcode::dxmt9c_bridge_op_count:
-      break;
-  }
-  return BridgeClass::Other;
-}
-
-bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
-  if (code < DXMT9_WINEMETAL_BRIDGE_OP_BASE) {
-    return false;
-  }
-
-  using dxmt9::bridge::BridgeOpcode;
-  switch (static_cast<BridgeOpcode>(code)) {
-    case BridgeOpcode::dxmt9c_device_commit_chunk:
-    case BridgeOpcode::dxmt9c_device_ring_doorbell:
-      detail = BridgeDetail::CommitChunk;
-      return true;
-    case BridgeOpcode::dxmt9c_device_present:
-      detail = BridgeDetail::Present;
-      return true;
-    case BridgeOpcode::dxmt9c_swapchain_present:
-      detail = BridgeDetail::SwapchainPresent;
-      return true;
-    case BridgeOpcode::dxmt9c_device_create_texture_shared:
-    case BridgeOpcode::dxmt9c_device_create_texture_shared_mach:
-    case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
-    case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
-    case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
-    case BridgeOpcode::dxmt9c_device_create_index_buffer_shared:
-    case BridgeOpcode::dxmt9c_device_create_render_target:
-    case BridgeOpcode::dxmt9c_device_create_depth_stencil:
-    case BridgeOpcode::dxmt9c_device_create_offscreen_surface:
-      detail = BridgeDetail::ResourceCreate;
-      return true;
-    case BridgeOpcode::dxmt9c_texture_lock_rect:
-    case BridgeOpcode::dxmt9c_texture_sample_2d:
-    case BridgeOpcode::dxmt9c_buffer_lock:
-    case BridgeOpcode::dxmt9c_surface_lock_rect:
-      detail = BridgeDetail::ResourceLock;
-      return true;
-    case BridgeOpcode::dxmt9c_texture_unlock_rect:
-    case BridgeOpcode::dxmt9c_buffer_unlock:
-    case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
-    case BridgeOpcode::dxmt9c_surface_unlock_rect:
-      detail = BridgeDetail::ResourceUnlock;
-      return true;
-    case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
-      detail = BridgeDetail::QueryGetData;
-      return true;
-    case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:
-    case BridgeOpcode::dxmt9c_device_wait_for_vblank:
-      detail = BridgeDetail::FrameWait;
-      return true;
-    default:
-      return false;
-  }
 }
 
 void reportBridgePerfCounters() {
@@ -427,7 +216,9 @@ void reportBridgePerfCounters() {
     printBucket(bridgeClassName(static_cast<BridgeClass>(i)), counters.classes[i]);
   }
   for (std::size_t i = 0; i < static_cast<std::size_t>(BridgeDetail::Count); ++i) {
-    printBucket(bridgeDetailName(static_cast<BridgeDetail>(i)), counters.details[i]);
+    const auto detail = static_cast<BridgeDetail>(i);
+    if (detail == BridgeDetail::None) continue;
+    printBucket(bridgeDetailName(detail), counters.details[i]);
   }
   std::fprintf(stderr, "\n");
 
@@ -484,11 +275,11 @@ void recordBridgePerf(unsigned int code, std::uint64_t nanoseconds) {
   BridgePerfCounters& counters = bridgePerfCounters();
   addBridgePerf(counters.total, nanoseconds);
 
-  const BridgeClass klass = classifyBridgeClass(code);
+  const BridgeClass klass = dxmt9::bridge::classifyBridgeOpcodeClass(code);
   addBridgePerf(counters.classes[static_cast<std::size_t>(klass)], nanoseconds);
 
-  BridgeDetail detail = BridgeDetail::Count;
-  if (classifyBridgeDetail(code, detail)) {
+  const BridgeDetail detail = dxmt9::bridge::classifyBridgeOpcodeDetail(code);
+  if (detail != BridgeDetail::None) {
     addBridgePerf(counters.details[static_cast<std::size_t>(detail)], nanoseconds);
   }
   if (code < static_cast<unsigned int>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count)) {

@@ -439,6 +439,16 @@ void testRecorderChunkTransactionAndPendingTicket() {
   check(currentConsumer.valid() && currentConsumer.acceptRenderStateBatch(row, accepted) &&
             shadow.pendingRenderStatesTyped().empty(),
         "the current ticket conditionally settles the pending row");
+
+  // W0.1: Reset/ResetEx discards unsubmitted records when either the PE state-block
+  // transaction is poisoned or the async command ring has entered fail-stop.
+  const bool resetPoisoned = false;
+  const bool resetRingFailStop = true;
+  check(::peRecorderResetDisposition(resetPoisoned || resetRingFailStop) ==
+            ::PeRecorderFlushDisposition::DiscardForRecovery,
+        "W0.1 ring fail-stop forces Discard disposition on Reset");
+  check(::peRecorderResetDisposition(false) == ::PeRecorderFlushDisposition::Submit,
+        "W0.1 healthy recorder keeps Flush disposition on Reset");
 }
 
 }  // namespace

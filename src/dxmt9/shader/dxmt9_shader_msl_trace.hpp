@@ -49,6 +49,7 @@ struct AbiInputSnapshot {
   u32 halfSampleSafeMask = 0u;
   u32 fetch4SamplerMask = 0u;
   u32 x8AlphaOneMask = 0u;
+  u64 floatRtOneFillPacked = 0u;
   bool flipSample2D = false;
   bool samplerLodBias = false;
   u32 fusedTileInputCount = 0u;

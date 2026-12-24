@@ -79,6 +79,38 @@ void traceTextureCreate(core::TextureHandle handle, const core::TextureDesc& des
   core::metalqueue::emitTextureTraceLine(out.str());
 }
 
+void populateTextureShaderViewsAndSwizzle(metal_base::MtlTextureRef baseTex,
+                                          const core::TextureDesc& desc,
+                                          const convert::FormatMetalPolicy& formatPolicy,
+                                          metal_base::TextureType infoType,
+                                          std::uint16_t mipLevelCount, bool canShaderSample,
+                                          bool canSrgbSample,
+                                          metal_base::MtlTextureHandle& outShaderRead,
+                                          metal_base::MtlTextureHandle& outSrgbShaderRead,
+                                          std::uint8_t& outSuppressedReadSwizzle) {
+  outSuppressedReadSwizzle = 0u;
+  if (!baseTex) {
+    return;
+  }
+  if (canShaderSample && formatPolicy.needsShaderReadView) {
+    outShaderRead = metal_direct::newTextureViewDirect(
+        baseTex, formatPolicy.pixelFormat, infoType, 0, mipLevelCount, 0,
+        convert::toShaderReadViewSliceCount(desc.type), formatPolicy.shaderReadSwizzle);
+  } else if (canShaderSample) {
+    outSuppressedReadSwizzle = static_cast<std::uint8_t>(formatPolicy.suppressedSwizzle);
+  }
+  if (canSrgbSample && formatPolicy.supportsSrgbView) {
+    outSrgbShaderRead = metal_direct::newTextureViewDirect(
+        baseTex, formatPolicy.srgbPixelFormat, infoType, 0, mipLevelCount, 0,
+        convert::toShaderReadViewSliceCount(desc.type),
+        formatPolicy.needsShaderReadView
+            ? formatPolicy.shaderReadSwizzle
+            : metal_base::TextureSwizzleChannels{
+                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
+  }
+}
+
 void traceSurfaceCreate(core::SurfaceHandle handle, const core::SurfaceDesc& desc,
                         bool hasMetalTexture) {
   if (!core::metalqueue::queueTraceEnabled()) {
@@ -273,40 +305,10 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
     const bool canShaderSample = (desc.pool != core::Pool::Scratch);
     const bool canSrgbSample =
         (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
-    if (record.texture && canShaderSample && formatPolicy.needsShaderReadView) {
-      record.shaderReadTexture = metal_direct::newTextureViewDirect(
-          metal_base::MtlTextureRef{record.texture.handle}, info.pixel_format, info.type, 0,
-          info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
-          formatPolicy.shaderReadSwizzle);
-    } else if (record.texture && canShaderSample &&
-               convert::formatNeedsShaderReadSwizzle(desc.format)) {
-      switch (desc.format) {
-        case core::Format::X8R8G8B8:
-        case core::Format::X8B8G8R8:
-          record.suppressedReadSwizzle = 1u;
-          break;
-        case core::Format::R16F:
-        case core::Format::R32F:
-          record.suppressedReadSwizzle = 2u;
-          break;
-        case core::Format::G16R16F:
-        case core::Format::G32R32F:
-          record.suppressedReadSwizzle = 3u;
-          break;
-        default:
-          break;
-      }
-    }
-    if (record.texture && canSrgbSample && formatPolicy.supportsSrgbView) {
-      record.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
-          metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
-          0, info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
-          formatPolicy.needsShaderReadView
-              ? formatPolicy.shaderReadSwizzle
-              : metal_base::TextureSwizzleChannels{
-                    metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                    metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
-    }
+    populateTextureShaderViewsAndSwizzle(
+        metal_base::MtlTextureRef{record.texture.handle}, desc, formatPolicy, info.type,
+        info.mipmap_level_count, canShaderSample, canSrgbSample, record.shaderReadTexture,
+        record.srgbShaderReadTexture, record.suppressedReadSwizzle);
     // Private textures reach the device via staging-blit upload; Shared
     // textures (including MANAGED on Apple Silicon UMA and IOSurface-backed
     // cross-process shared textures) use direct writes.
@@ -378,6 +380,7 @@ bool Pool::exportSharedTexture(core::TextureHandle handle, SharedTextureBacking&
     out.shaderReadTexture = record.shaderReadTexture;
     out.srgbShaderReadTexture = record.srgbShaderReadTexture;
     out.ioSurfaceId = record.ioSurfaceId;
+    out.suppressedReadSwizzle = record.suppressedReadSwizzle;
     out.needsStagingBlit = record.needsStagingBlit;
   });
 }
@@ -416,21 +419,13 @@ core::TextureHandle Pool::importSharedTextureFromIoSurfaceId(metal_base::MtlDevi
   }
   backing.ioSurfaceId = ioSurfaceId;
   backing.needsStagingBlit = false;
-  if (formatPolicy.needsShaderReadView) {
-    backing.shaderReadTexture = metal_direct::newTextureViewDirect(
-        metal_base::MtlTextureRef{backing.texture.handle}, info.pixel_format, info.type, 0, 1, 0,
-        convert::toShaderReadViewSliceCount(desc.type), formatPolicy.shaderReadSwizzle);
-  }
-  if (formatPolicy.supportsSrgbView) {
-    backing.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
-        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
-        0, 1, 0, convert::toShaderReadViewSliceCount(desc.type),
-        formatPolicy.needsShaderReadView
-            ? formatPolicy.shaderReadSwizzle
-            : metal_base::TextureSwizzleChannels{
-                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
-  }
+  const bool canShaderSample = (desc.pool != core::Pool::Scratch);
+  const bool canSrgbSample =
+      (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
+  populateTextureShaderViewsAndSwizzle(
+      metal_base::MtlTextureRef{backing.texture.handle}, desc, formatPolicy, info.type, 1u,
+      canShaderSample, canSrgbSample, backing.shaderReadTexture, backing.srgbShaderReadTexture,
+      backing.suppressedReadSwizzle);
   return importSharedTexture(desc, backing);
 }
 
@@ -463,22 +458,13 @@ core::TextureHandle Pool::createSharedMachTexture(metal_base::MtlDeviceRef devic
   SharedTextureBacking backing{};
   backing.texture = tex;
   backing.needsStagingBlit = true;
-  if (formatPolicy.needsShaderReadView) {
-    backing.shaderReadTexture = metal_direct::newTextureViewDirect(
-        metal_base::MtlTextureRef{backing.texture.handle}, info.pixel_format, info.type, 0,
-        info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
-        formatPolicy.shaderReadSwizzle);
-  }
-  if (formatPolicy.supportsSrgbView) {
-    backing.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
-        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
-        0, info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
-        formatPolicy.needsShaderReadView
-            ? formatPolicy.shaderReadSwizzle
-            : metal_base::TextureSwizzleChannels{
-                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
-  }
+  const bool canShaderSample = (desc.pool != core::Pool::Scratch);
+  const bool canSrgbSample =
+      (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
+  populateTextureShaderViewsAndSwizzle(
+      metal_base::MtlTextureRef{backing.texture.handle}, desc, formatPolicy, info.type,
+      info.mipmap_level_count, canShaderSample, canSrgbSample, backing.shaderReadTexture,
+      backing.srgbShaderReadTexture, backing.suppressedReadSwizzle);
   const core::TextureHandle handle = importSharedTexture(desc, backing);
   if (!handle) {
     if (machPort != MACH_PORT_NULL) {
@@ -509,22 +495,13 @@ core::TextureHandle Pool::importSharedMachTexture(metal_base::MtlDeviceRef devic
   backing.needsStagingBlit = true;
   const auto infoType = convert::toTextureType(desc.type, false);
   const auto levelCount = static_cast<std::uint16_t>(std::max<u32>(1u, desc.levels));
-  if (formatPolicy.needsShaderReadView) {
-    backing.shaderReadTexture = metal_direct::newTextureViewDirect(
-        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.pixelFormat, infoType, 0,
-        levelCount, 0, convert::toShaderReadViewSliceCount(desc.type),
-        formatPolicy.shaderReadSwizzle);
-  }
-  if (formatPolicy.supportsSrgbView) {
-    backing.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
-        metal_base::MtlTextureRef{backing.texture.handle}, formatPolicy.srgbPixelFormat, infoType,
-        0, levelCount, 0, convert::toShaderReadViewSliceCount(desc.type),
-        formatPolicy.needsShaderReadView
-            ? formatPolicy.shaderReadSwizzle
-            : metal_base::TextureSwizzleChannels{
-                  metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-                  metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
-  }
+  const bool canShaderSample = (desc.pool != core::Pool::Scratch);
+  const bool canSrgbSample =
+      (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
+  populateTextureShaderViewsAndSwizzle(
+      metal_base::MtlTextureRef{backing.texture.handle}, desc, formatPolicy, infoType, levelCount,
+      canShaderSample, canSrgbSample, backing.shaderReadTexture, backing.srgbShaderReadTexture,
+      backing.suppressedReadSwizzle);
   return importSharedTexture(desc, backing);
 }
 
@@ -547,6 +524,7 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
     record.dirtyTracker = std::move(tracker);
   }
   record.ioSurfaceId = backing.ioSurfaceId;
+  record.suppressedReadSwizzle = backing.suppressedReadSwizzle;
   record.texture = backing.texture;
   record.shaderReadTexture = backing.shaderReadTexture;
   record.srgbShaderReadTexture = backing.srgbShaderReadTexture;

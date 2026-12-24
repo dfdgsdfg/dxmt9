@@ -292,6 +292,28 @@ void testDisableColorOpTerminatesHigherStages() {
   }
 }
 
+void testFusedTileFloatRtOneFill() {
+  DeviceState state;
+  state.reset();
+  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_COLOR_ARG1] = 2u;  // D3DTA_TEXTURE
+  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_ALPHA_ARG1] = 2u;
+  const auto key = makeFfpPixelKey(state);
+
+  auto ctxR = makeContext(key);
+  ctxR.fusedTileInputSamplers[0] = 0u;
+  ctxR.fusedTileLogicalSlots[0] = 0u;
+  ctxR.floatRtOneFillPacked = 1ull;  // stage 0 -> R one-fill (r,1,1,1)
+  const auto srcR = dxmt9::ffp::makeFfpPixelSource(key, ctxR);
+  checkContains(srcR, "dxmt9_r_one_fill(", "W0.2 fused-tile FFP emits dxmt9_r_one_fill");
+
+  auto ctxRG = ctxR;
+  ctxRG.floatRtOneFillPacked = 2ull;  // stage 0 -> RG one-fill (r,g,1,1)
+  const auto srcRG = dxmt9::ffp::makeFfpPixelSource(key, ctxRG);
+  checkContains(srcRG, "dxmt9_rg_one_fill(", "W0.2 fused-tile FFP emits dxmt9_rg_one_fill");
+}
+
 }  // namespace
 
 int main() {
@@ -301,6 +323,7 @@ int main() {
     testUnboundEnabledStageStillEmitsCombiner();
     testNonzeroTextureStageEmitsMatchingTextureParameter();
     testDisableColorOpTerminatesHigherStages();
+    testFusedTileFloatRtOneFill();
   } catch (const TestFailure& failure) {
     std::cerr << "ffp_triadic_msl_spec failed: " << failure.what() << '\n';
     return 1;

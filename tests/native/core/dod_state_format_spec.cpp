@@ -440,6 +440,37 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
       dxmt9::convert::toFormatMetalPolicy(x8RtDesc, BackendLimits{}, false, true);
   check(!x8SuppressedPolicy.supportsSrgbView,
         "opt-in X8 RT PixelFormatView suppression also drops sRGB views");
+  check(x8SuppressedPolicy.suppressedSwizzle ==
+            dxmt9::convert::generated::SuppressedSwizzleKind::X8AlphaOne,
+        "W0.2 suppressed X8 RT reports X8AlphaOne");
+  const auto x8UnsuppressedPolicy =
+      dxmt9::convert::toFormatMetalPolicy(x8RtDesc, BackendLimits{}, false, false);
+  check(x8UnsuppressedPolicy.suppressedSwizzle ==
+            dxmt9::convert::generated::SuppressedSwizzleKind::None,
+        "W0.2 unsuppressed X8 RT reports None");
+  TextureDesc r32fRtDescLocal{};
+  r32fRtDescLocal.type = TextureType::TwoD;
+  r32fRtDescLocal.format = Format::R32F;
+  r32fRtDescLocal.usage = UsageRenderTarget;
+  const auto r32fSupPolicy =
+      dxmt9::convert::toFormatMetalPolicy(r32fRtDescLocal, BackendLimits{}, true, false);
+  check(r32fSupPolicy.suppressedSwizzle ==
+            dxmt9::convert::generated::SuppressedSwizzleKind::FloatR1,
+        "W0.2 suppressed R32F RT reports FloatR1");
+  TextureDesc g16r16fRtDesc = r32fRtDescLocal;
+  g16r16fRtDesc.format = Format::G16R16F;
+  const auto rgSupPolicy =
+      dxmt9::convert::toFormatMetalPolicy(g16r16fRtDesc, BackendLimits{}, true, false);
+  check(rgSupPolicy.suppressedSwizzle ==
+            dxmt9::convert::generated::SuppressedSwizzleKind::FloatRG1,
+        "W0.2 suppressed G16R16F RT reports FloatRG1");
+  TextureDesc g16r16fNonRtDesc = g16r16fRtDesc;
+  g16r16fNonRtDesc.usage = 0u;
+  const auto rgNonRtPolicy =
+      dxmt9::convert::toFormatMetalPolicy(g16r16fNonRtDesc, BackendLimits{}, true, false);
+  check(rgNonRtPolicy.suppressedSwizzle ==
+            dxmt9::convert::generated::SuppressedSwizzleKind::None,
+        "W0.2 non-RT G16R16F reports None");
   check(!hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
                   dxmt9::metal_base::TextureUsage::PixelFormatView),
         "opt-in X8 RT PixelFormatView suppression removes PixelFormatView usage");

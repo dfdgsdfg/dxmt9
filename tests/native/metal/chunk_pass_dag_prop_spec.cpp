@@ -1053,6 +1053,23 @@ void testUploadedNonWritableTextureTrackedInSampledHints() {
           "non-writable GPU-uploaded texture must appear in sampledTexIds for Blit->Fragment RAW");
 }
 
+void testSampledTexIdsOverflowSetsReadsAllTextures() {
+  std::array<std::uint64_t, 20u> ids{};
+  std::uint8_t count = 0u;
+  bool readsAll = false;
+  for (std::uint64_t i = 1u; i <= 20u; ++i) {
+    ChunkPassDag::insertSampledTextureId(ids, count, readsAll, i * 10u);
+  }
+  require(count == 20u && !readsAll, "20 distinct sampled texture IDs fit without overflow");
+  // Duplicate ID must not overflow.
+  ChunkPassDag::insertSampledTextureId(ids, count, readsAll, 50u);
+  require(count == 20u && !readsAll, "duplicate sampled texture ID must not trigger overflow");
+  // 21st distinct ID must force readsAllTextures = true.
+  ChunkPassDag::insertSampledTextureId(ids, count, readsAll, 210u);
+  require(count == 20u && readsAll,
+          "W0.4 21st distinct sampled texture ID must set readsAllTextures");
+}
+
 }  // namespace
 
 int main() {
@@ -1064,6 +1081,7 @@ int main() {
   testSrgbWriteEnablePassSplit();
   testGraduatedPassElisionRules();
   testUploadedNonWritableTextureTrackedInSampledHints();
+  testSampledTexIdsOverflowSetsReadsAllTextures();
   testRandomizedProperty();
   return 0;
 }

@@ -123,6 +123,16 @@ def checkPsReturnEpilogue (cfg : AbiInputConfig) (midIr : IrModule) : Bool :=
       | .loadRuntimeUniform .fsVolatile .fsVolatileSampleMask _ => true
       | _ => false
 
+/-- Returns `(needsX8AlphaOne, floatOneFillCode)` for `sdIdx` on the active stage
+    (VS VTF occupies global slots `16..19`, PS occupies `0..15`). -/
+def stageExpectedOneFill (cfg : AbiInputConfig) (sdIdx : Nat) : Bool × Nat :=
+  let globalStage := if cfg.isVs then 16 + sdIdx else sdIdx
+  if globalStage >= 20 then (false, 0)
+  else
+    let needsX8 := bitSetAt cfg.x8AlphaOneMask globalStage
+    let floatFill := (cfg.floatRtOneFillPacked >>> (globalStage * 2)) &&& 3
+    (needsX8, floatFill)
+
 /-- Exact 4-site allowlist of value-producing pre-ABI instructions that
     `lowerRuntimeAbiImpl` may kill and replace with synthesized instructions. -/
 def isKilledAllowlistedValuePreInst (cfg : AbiInputConfig) (preIr : IrModule)
@@ -140,7 +150,13 @@ def isKilledAllowlistedValuePreInst (cfg : AbiInputConfig) (preIr : IrModule)
         | .loadInput inId => preIr.inputs[inId]?.map (·.kindTag) == some 1
         | _ => false
       | none => false
-  | .sampleTex _ _ _ _ _ _ _ _ _ _ => !cfg.isVs
+  | .sampleTex sid _ _ _ _ _ _ _ _ _ =>
+    if !cfg.isVs then true
+    else match preIr.samplers[sid]? with
+      | some sd =>
+        let (needsX8, floatFill) := stageExpectedOneFill cfg sd.index
+        needsX8 || floatFill != 0
+      | none => false
   | _ => false
 
 /-- Exact 5-site allowlist of pre-ABI instructions that `lowerRuntimeAbiImpl`
@@ -367,67 +383,175 @@ private def checkAbiDeclsConsistent (cfg : AbiInputConfig) (preIr midIr : IrModu
           throw s!"abi decl VS output {i} must be f32x1 or f32x4"
       | none => throw s!"abi decl missing VS output {i}"
 
-private def findSynthSampleBack (midIr : IrModule) (aw : AbiWitness) :
-    Nat → Nat → Option (Nat × SampleKind × Bool × Bool × Bool × Option Nat)
-  | 0, _ => none
-  | fuel + 1, id =>
-    if (aw.midToPreVal[id]?.join).isSome then none
-    else match midIr.insts[id]? with
-      | none => none
-      | some inst =>
-        if inst.dead then none
-        else match inst.payload with
-          | .sampleTex sid kind _ _ _ _ proj flip ap bd =>
-            some (sid, kind, proj, flip, ap, bd)
-          | .constructVec e0 e1 e2 e3 cnt =>
-            (List.range (min 4 cnt)).findSome? fun k =>
-              findSynthSampleBack midIr aw fuel ([e0, e1, e2, e3].getD k 0)
-          | .extractLane src _ => findSynthSampleBack midIr aw fuel src
-          | _ => none
+private def isSynthConstOneF32 (midIr : IrModule) (aw : AbiWitness) (id : Nat) : Bool :=
+  (aw.midToPreVal[id]?.join).isNone &&
+  match midIr.insts[id]? with
+  | some inst => !inst.dead && inst.payload == .constFloat 0x3f800000
+  | none => false
+
+private def isSynthExtractOf (midIr : IrModule) (aw : AbiWitness) (id expectedSrc lane : Nat) :
+    Bool :=
+  (aw.midToPreVal[id]?.join).isNone &&
+  match midIr.insts[id]? with
+  | some inst => !inst.dead && inst.payload == .extractLane expectedSrc lane
+  | none => false
+
+private def unwrapSynthConstruct (midIr : IrModule) (aw : AbiWitness) (id : Nat)
+    (checkLanes : Nat → Nat → Nat → Nat → Option Nat) : Option Nat :=
+  if (aw.midToPreVal[id]?.join).isSome then none
+  else match midIr.insts[id]? with
+    | some inst =>
+      if inst.dead then none
+      else match inst.payload with
+        | .constructVec e0 e1 e2 e3 4 => checkLanes e0 e1 e2 e3
+        | _ => none
+    | none => none
+
+private def unwrapExactSampleFill (midIr : IrModule) (aw : AbiWitness) (id : Nat)
+    (expectDepthSplat expectX8 : Bool) (floatFill : Nat) : Except String Nat := do
+  let mut cur := id
+  if floatFill == 1 then
+    match unwrapSynthConstruct midIr aw cur fun e0 e1 e2 e3 =>
+      if isSynthConstOneF32 midIr aw e1 && isSynthConstOneF32 midIr aw e2 &&
+         isSynthConstOneF32 midIr aw e3 then
+        match midIr.insts[e0]? with
+        | some inst =>
+          if !inst.dead && (aw.midToPreVal[e0]?.join).isNone then
+            match inst.payload with
+            | .extractLane src 0 => some src
+            | _ => none
+          else none
+        | none => none
+      else none with
+    | some prev => cur := prev
+    | none => throw s!"rewritten sample {id} missing float R one-fill (r,1,1,1)"
+  else if floatFill == 2 then
+    match unwrapSynthConstruct midIr aw cur fun e0 e1 e2 e3 =>
+      if isSynthConstOneF32 midIr aw e2 && isSynthConstOneF32 midIr aw e3 then
+        match midIr.insts[e0]? with
+        | some inst =>
+          if !inst.dead && (aw.midToPreVal[e0]?.join).isNone then
+            match inst.payload with
+            | .extractLane src 0 =>
+              if isSynthExtractOf midIr aw e1 src 1 then some src else none
+            | _ => none
+          else none
+        | none => none
+      else none with
+    | some prev => cur := prev
+    | none => throw s!"rewritten sample {id} missing float RG one-fill (r,g,1,1)"
+  if expectX8 then
+    match unwrapSynthConstruct midIr aw cur fun e0 e1 e2 e3 =>
+      if isSynthConstOneF32 midIr aw e3 then
+        match midIr.insts[e0]? with
+        | some inst =>
+          if !inst.dead && (aw.midToPreVal[e0]?.join).isNone then
+            match inst.payload with
+            | .extractLane src 0 =>
+              if isSynthExtractOf midIr aw e1 src 1 && isSynthExtractOf midIr aw e2 src 2 then
+                some src
+              else none
+            | _ => none
+          else none
+        | none => none
+      else none with
+    | some prev => cur := prev
+    | none => throw s!"rewritten sample {id} missing x8 alpha one-fill (r,g,b,1)"
+  if expectDepthSplat then
+    match unwrapSynthConstruct midIr aw cur fun e0 e1 e2 e3 =>
+      if isSynthConstOneF32 midIr aw e3 then
+        match midIr.insts[e0]? with
+        | some inst =>
+          if !inst.dead && (aw.midToPreVal[e0]?.join).isNone then
+            match inst.payload with
+            | .extractLane src 0 =>
+              if isSynthExtractOf midIr aw e1 src 0 && isSynthExtractOf midIr aw e2 src 0 then
+                some src
+              else none
+            | _ => none
+          else none
+        | none => none
+      else none with
+    | some prev => cur := prev
+    | none => throw s!"rewritten sample {id} missing depth splat (d,d,d,1)"
+  return cur
 
 private def checkRewrittenSampleTex (cfg : AbiInputConfig) (preIr midIr : IrModule)
     (aw : AbiWitness) (preId midRef : Nat) : Except String Unit := do
   match preIr.insts[preId]?, midIr.insts[midRef]? with
   | some pInst, some mInst =>
     match pInst.payload with
-    | .sampleTex preSid preKind _ _ _ _ _ _ _ _ =>
+    | .sampleTex preSid preKind _ _ _ _ preProj preFlip _ _ =>
       if mInst.dead then throw s!"rewritten sample replacement {midRef} is dead"
       match midIr.samplers[preSid]? with
       | none => throw s!"rewritten sample pre sampler {preSid} out of bounds"
       | some sd =>
-        let isForceWhite := bitSetAt cfg.forceWhiteSamplerMask sd.index
-        let isBound := bitSetAt cfg.boundTextureMask sd.index
-        if isForceWhite then
-          if mInst.payload != .constFloat4 0x3f800000 0x3f800000 0x3f800000 0x3f800000 then
-            throw s!"forceWhite sample {midRef} must be (1,1,1,1)"
-        else if !isBound then
-          if mInst.payload != .constFloat4 0 0 0 0x3f800000 then
-            throw s!"unbound sample {midRef} must be (0,0,0,1)"
+        let (needsX8, rawFloatFill) := stageExpectedOneFill cfg sd.index
+        if cfg.isVs then
+          if !needsX8 && rawFloatFill == 0 then
+            throw s!"VS rewritten sample {midRef} has no active x8/float one-fill"
+          let baseId ← unwrapExactSampleFill midIr aw midRef false needsX8 rawFloatFill
+          if (aw.midToPreVal[baseId]?.join).isSome then
+            throw s!"VS rewritten sample {baseId} must be synthesized"
+          match midIr.insts[baseId]? with
+          | some bInst =>
+            if bInst.dead then throw s!"VS rewritten sample base {baseId} is dead"
+            match bInst.payload with
+            | .sampleTex midSid midKind _ _ _ _ midProj midFlip midAp midBd =>
+              if midSid != preSid then
+                throw s!"VS rewritten sample {midRef} swapped sampler {midSid} != {preSid}"
+              if midAp || midBd.isSome then
+                throw s!"VS rewritten sample {midRef} retained pre-ABI fields"
+              if midKind != preKind then
+                throw s!"VS rewritten sample {midRef} kind mismatch"
+              if midProj != preProj then
+                throw s!"VS rewritten sample {midRef} projected mismatch"
+              if midFlip != preFlip then
+                throw s!"VS rewritten sample {midRef} flip2D mismatch"
+            | _ => throw s!"VS rewritten sample {midRef} base {baseId} is not SampleTex"
+          | none => throw s!"VS rewritten sample base {baseId} out of bounds"
         else
-          match findSynthSampleBack midIr aw 6 midRef with
-          | none =>
-            throw s!"rewritten sample {midRef} (pre {preId}) has no underlying synthesized SampleTex"
-          | some (midSid, midKind, midProj, midFlip, midAp, midBd) =>
-            if midSid != preSid then
-              throw s!"rewritten sample {midRef} swapped sampler {midSid} != {preSid}"
-            if midAp || midBd.isSome then
-              throw s!"rewritten sample {midRef} retained pre-ABI fields"
+          let isForceWhite := bitSetAt cfg.forceWhiteSamplerMask sd.index
+          let isBound := bitSetAt cfg.boundTextureMask sd.index
+          if isForceWhite then
+            if mInst.payload != .constFloat4 0x3f800000 0x3f800000 0x3f800000 0x3f800000 then
+              throw s!"forceWhite sample {midRef} must be (1,1,1,1)"
+          else if !isBound then
+            if mInst.payload != .constFloat4 0 0 0 0x3f800000 then
+              throw s!"unbound sample {midRef} must be (0,0,0,1)"
+          else
             let isFused := sd.fusedTileSlot.isSome
             let isFetch4 := !isFused && bitSetAt cfg.fetch4SamplerMask sd.index && sd.texType == .twoD
-            let expFlip := if isFused then false else cfg.flipSample2D
-            let expProj := if isFused then false else (preKind == .project && sd.texType != .cube)
-            let expKind : SampleKind :=
-              if isFused then .plain
-              else if isFetch4 then .fetch4
-              else if !sd.isShadow && cfg.samplerLodBias &&
-                      (preKind == .plain || preKind == .project || preKind == .bias) then .bias
-              else preKind
-            if midFlip != expFlip then
-              throw s!"rewritten sample {midRef} flip2D mismatch ({midFlip} vs {expFlip})"
-            if midProj != expProj then
-              throw s!"rewritten sample {midRef} projected mismatch ({midProj} vs {expProj})"
-            if midKind != expKind then
-              throw s!"rewritten sample {midRef} kind mismatch"
+            let expDepthSplat := !isFetch4 && sd.isDepth && sd.texType == .twoD
+            let expFloatFill := if !isFetch4 then rawFloatFill else 0
+            let baseId ← unwrapExactSampleFill midIr aw midRef expDepthSplat needsX8 expFloatFill
+            if (aw.midToPreVal[baseId]?.join).isSome then
+              throw s!"rewritten sample {baseId} must be synthesized"
+            match midIr.insts[baseId]? with
+            | some bInst =>
+              if bInst.dead then throw s!"rewritten sample base {baseId} is dead"
+              match bInst.payload with
+              | .sampleTex midSid midKind _ _ _ _ midProj midFlip midAp midBd =>
+                if midSid != preSid then
+                  throw s!"rewritten sample {midRef} swapped sampler {midSid} != {preSid}"
+                if midAp || midBd.isSome then
+                  throw s!"rewritten sample {midRef} retained pre-ABI fields"
+                let expFlip := if isFused then false else cfg.flipSample2D
+                let expProj := if isFused then false else (preKind == .project && sd.texType != .cube)
+                let expKind : SampleKind :=
+                  if isFused then .plain
+                  else if isFetch4 then .fetch4
+                  else if !sd.isShadow && cfg.samplerLodBias &&
+                          (preKind == .plain || preKind == .project || preKind == .bias) then .bias
+                  else preKind
+                if midFlip != expFlip then
+                  throw s!"rewritten sample {midRef} flip2D mismatch ({midFlip} vs {expFlip})"
+                if midProj != expProj then
+                  throw s!"rewritten sample {midRef} projected mismatch ({midProj} vs {expProj})"
+                if midKind != expKind then
+                  throw s!"rewritten sample {midRef} kind mismatch"
+              | _ => throw s!"rewritten sample {midRef} base {baseId} is not SampleTex"
+            | none => throw s!"rewritten sample base {baseId} out of bounds"
     | _ => pure ()
   | _, _ => throw s!"rewritten sample ref out of bounds ({preId}, {midRef})"
 

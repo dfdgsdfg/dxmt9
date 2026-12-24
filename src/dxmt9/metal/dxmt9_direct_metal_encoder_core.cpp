@@ -1255,17 +1255,9 @@ struct DirectMetalEncoder::ChunkSession {
                     mergedHints.hasVertexSampledTex || ev.hasVertexSampledTex;
                 for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size();
                      ++k) {
-                  const std::uint64_t tid = ev.sampledTexIds[k];
-                  bool seen = false;
-                  for (std::uint8_t m = 0u; m < mergedHints.sampledTexCount; ++m) {
-                    if (mergedHints.sampledTexIds[m] == tid) {
-                      seen = true;
-                      break;
-                    }
-                  }
-                  if (!seen && mergedHints.sampledTexCount < mergedHints.sampledTexIds.size()) {
-                    mergedHints.sampledTexIds[mergedHints.sampledTexCount++] = tid;
-                  }
+                  ChunkPassDag::insertSampledTextureId(
+                      mergedHints.sampledTexIds, mergedHints.sampledTexCount,
+                      mergedHints.readsAllTextures, ev.sampledTexIds[k]);
                 }
               }
 

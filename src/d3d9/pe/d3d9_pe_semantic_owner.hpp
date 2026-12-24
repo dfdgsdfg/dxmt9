@@ -2,6 +2,7 @@
 
 #include "d3d9_pe_semantic_types.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
+#include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
 
 namespace dxmt9::d3d9::pe {
 

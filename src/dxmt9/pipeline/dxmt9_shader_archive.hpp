@@ -100,6 +100,10 @@ public:
   // async load is still in flight (nothing valid to save yet).
   void notePresent();
 
+  // W0.6: true while a background milestone save is running. Present callers
+  // skip scheduling another save instead of blocking on disk I/O.
+  bool saveInFlight() const noexcept { return saveInFlight_.load(std::memory_order_acquire); }
+
   // R-BACK-3.11 — mark this session's archive saves as skipped for the
   // remainder of the process (the shader debug-env key is non-default).
   // Load still proceeds normally; only save (mid-session and shutdown)
@@ -121,6 +125,7 @@ private:
 
   std::thread loadThread_{};
   std::thread saveThread_ DXMT9_GUARDED_BY(mutex_){};
+  std::atomic<bool> saveInFlight_{false};
 
   std::mutex mutex_{};
   archive_prewarm::MilestoneState milestone_ DXMT9_GUARDED_BY(mutex_){};

@@ -5,7 +5,7 @@
 // Shared pure predicates for the producer mark / reclaim protocol.
 //
 // These two functions are the C++ half of the vocabulary that
-// `formal/tla/ProducerMarkReclaim.tla` uses for its transitions.
+// `formal/tla/resources/ProducerMarkReclaim.tla` uses for its transitions.
 // Production code, the model, and
 // `tests/native/backend/producer_mark_reclaim_spec.cpp` all name the same two
 // predicates, so a TLC counterexample trace is mechanically translatable into
@@ -18,6 +18,8 @@
 // (T2a / T2b) moves their call sites off `CommandQueue::mutex_`, and the
 // decision they encode must stay identical when it does.
 
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+
 #include <cstdint>
 
 namespace dxmt9::resources {
@@ -25,14 +27,14 @@ namespace dxmt9::resources {
 // TLA+: ProducerMarkReclaim!CanReclaimRecord, the enabling condition of
 // ProducerMarkReclaim!Reclaim(r).
 //
-// The gate is exactly two facts and nothing else: the record's last unix
-// reference has been dropped, and the GPU has completed past the last chunk
-// that named it. Pins are deliberately absent here — a pinned record cannot
-// reach `destroyPending` in the first place, which is the ordering premise
-// the model checks and the counterexample configuration removes.
+// Delegates to Lean-extracted `Dxmt9Lifetime.canReclaimRetiredRecord`.
+// Callers with replay-resident records pass `replayResident` explicitly so
+// retirement and reclaim share one single source of truth.
 inline constexpr bool canReclaimRecord(bool destroyPending, std::uint64_t lastUsedSeqId,
-                                       std::uint64_t completedSeqId) noexcept {
-  return destroyPending && lastUsedSeqId <= completedSeqId;
+                                       std::uint64_t completedSeqId,
+                                       bool replayResident = false) noexcept {
+  return convert::generated::canReclaimRetiredRecord(destroyPending, lastUsedSeqId,
+                                                     completedSeqId, replayResident);
 }
 
 // TLA+: ProducerMarkReclaim!MarkStampUpper, the value written by

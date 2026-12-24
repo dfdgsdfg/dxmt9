@@ -1686,7 +1686,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                 }
                 sampleCall += ")";
                 const bool isDepthSample =
-                    stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u);
+                    !isVs && stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u);
                 const bool isHalfTex = !isVs && stage < 16u && !isDepthSample &&
                                        ((abi.fetch4SamplerMask & (1u << stage)) == 0u) &&
                                        ((abi.halfSampleSafeMask & (1u << stage)) != 0u);

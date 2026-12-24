@@ -317,12 +317,8 @@ constexpr bool drawWritesStencilState(bool stencilEnable, std::uint32_t stencilW
 constexpr std::uint8_t computeDrawColorWriteMask(std::uint8_t boundRtMask, std::uint32_t cwe0,
                                                  std::uint32_t cwe1, std::uint32_t cwe2,
                                                  std::uint32_t cwe3) noexcept {
-  std::uint8_t mask = 0u;
-  if ((boundRtMask & 1u) != 0u && (cwe0 & 0xfu) != 0u) mask |= 1u;
-  if ((boundRtMask & 2u) != 0u && (cwe1 & 0xfu) != 0u) mask |= 2u;
-  if ((boundRtMask & 4u) != 0u && (cwe2 & 0xfu) != 0u) mask |= 4u;
-  if ((boundRtMask & 8u) != 0u && (cwe3 & 0xfu) != 0u) mask |= 8u;
-  return mask;
+  return static_cast<std::uint8_t>(
+      generated::tbdrDrawColorWriteMask(boundRtMask, cwe0, cwe1, cwe2, cwe3));
 }
 
 // Gate 3 (PassElisionRulesRefinement.Draw): a draw has zero observable D3D9

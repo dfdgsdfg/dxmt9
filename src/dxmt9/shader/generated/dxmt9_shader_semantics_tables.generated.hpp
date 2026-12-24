@@ -925,11 +925,11 @@ struct RuntimeAbiSamplerMasks {
 [[nodiscard]] inline constexpr RuntimeAbiSamplerMasks computeRuntimeAbiSamplerMasks(bool isPixelStage, std::uint16_t rawUsedMask, std::uint16_t rawHalfSafe, std::uint16_t rawDepth, std::uint16_t rawShadow, std::uint16_t rawFetch4, std::uint16_t fusedTileMask, bool ctxLodBias) noexcept {
   const auto fused16_0 = ((isPixelStage) ? (((fusedTileMask) & (65535u))) : (0u));
   const auto used_1 = ((((rawUsedMask) & (65535u))) & (((65535u) ^ (fused16_0))));
-  const auto depthTex_2 = normalizeSampledDepthMask(rawDepth, rawShadow, 65535u);
-  const auto depthUsed_3 = ((used_1) & (depthTex_2));
-  const auto shadowUsed_4 = ((used_1) & (((rawShadow) & (65535u))));
-  const auto fetch4_5 = ((rawFetch4) & (65535u));
-  const auto halfSafe_6 = normalizeHalfSampleSafeMask(rawHalfSafe, rawDepth, rawShadow, rawFetch4, ((65535u) ^ (fused16_0)));
+  const auto depthTex_2 = ((isPixelStage) ? (normalizeSampledDepthMask(rawDepth, rawShadow, 65535u)) : (0u));
+  const auto depthUsed_3 = ((isPixelStage) ? (((used_1) & (depthTex_2))) : (0u));
+  const auto shadowUsed_4 = ((isPixelStage) ? (((used_1) & (((rawShadow) & (65535u))))) : (0u));
+  const auto fetch4_5 = ((isPixelStage) ? (((rawFetch4) & (65535u))) : (0u));
+  const auto halfSafe_6 = ((isPixelStage) ? (normalizeHalfSampleSafeMask(rawHalfSafe, rawDepth, rawShadow, rawFetch4, ((65535u) ^ (fused16_0)))) : (0u));
   const auto lodBias_7 = ((((isPixelStage) && (ctxLodBias))) && (((used_1) != (0u))));
   return RuntimeAbiSamplerMasks{static_cast<std::uint16_t>(used_1), static_cast<std::uint16_t>(depthTex_2), static_cast<std::uint16_t>(depthUsed_3), static_cast<std::uint16_t>(shadowUsed_4), static_cast<std::uint16_t>(halfSafe_6), static_cast<std::uint16_t>(fetch4_5), static_cast<bool>(lodBias_7)};
 }

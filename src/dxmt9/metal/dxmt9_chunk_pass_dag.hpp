@@ -88,6 +88,21 @@ public:
   static constexpr std::size_t kMaxEvents = 256u;
   static constexpr std::size_t kMaxTrackedTextures = 64u;
   static constexpr std::size_t kMaxPassSampledTex = 20u;
+
+  template <std::size_t N>
+  static void insertSampledTextureId(std::array<std::uint64_t, N>& ids, std::uint8_t& count,
+                                     bool& readsAllTextures, std::uint64_t tid) noexcept {
+    if (tid == 0u) return;
+    for (std::uint8_t k = 0u; k < count && k < ids.size(); ++k) {
+      if (ids[k] == tid) return;
+    }
+    if (count >= ids.size()) {
+      readsAllTextures = true;
+      return;
+    }
+    ids[count++] = tid;
+  }
+
   static constexpr std::uint32_t kInvalidIndex = 0xffffffffu;
   static constexpr std::uint32_t kChunkEndFlushTrigger = 0xfffffffeu;
 
@@ -631,20 +646,8 @@ public:
         // by a writable RT/DS attachment (which may have been written in a
         // prior chunk); read-only static asset textures never alias attachments.
         if (!isTrackedOwningId(texId) && !isDagTexWritable(st.textures[slot], texId)) continue;
-        bool already = false;
-        for (std::uint8_t k = 0u; k < passEv.sampledTexCount; ++k) {
-          if (passEv.sampledTexIds[k] == texId) {
-            already = true;
-            break;
-          }
-        }
-        if (!already) {
-          if (passEv.sampledTexCount >= kMaxPassSampledTex) {
-            passEv.readsAllTextures = true;
-          } else {
-            passEv.sampledTexIds[passEv.sampledTexCount++] = texId;
-          }
-        }
+        ChunkPassDag::insertSampledTextureId(passEv.sampledTexIds, passEv.sampledTexCount,
+                                             passEv.readsAllTextures, texId);
       }
       return true;
     };

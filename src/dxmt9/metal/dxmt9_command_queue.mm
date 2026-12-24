@@ -1,3 +1,4 @@
+// @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireFailStopRecovery.tla
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -775,6 +776,17 @@ void CommandQueue::runDirectWireEncodeLoop() {
     if (deferredOpenedPass) {
       passLoweringOpenedPasses_.fetch_add(1u, std::memory_order_relaxed);
     }
+    if (passOk) {
+      // W0.5: certify the closed TBDR lowering session BEFORE submitting the CB
+      // to Metal so Strict rejection aborts prior to GPU commit (Log mode still
+      // proceeds normally to commit and advance waterlines).
+      certifyAndResetSession();
+    } else if (anyCertify && !certifySession.empty()) {
+      ops.setLoweringTrace(nullptr);
+      ops.setCrossCertifyCapture(nullptr);
+      certifySession.reset();
+      crossCertifyCapture.reset();
+    }
     const bool ok = passOk && ops.flushDeferredTail(lastDeferredSeq);
     firstDeferredSeq = lastDeferredSeq = 0;
     chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
@@ -784,7 +796,6 @@ void CommandQueue::runDirectWireEncodeLoop() {
       return false;
     }
     directEncodeQueue_.markSeqCommitted(committedSeq);
-    certifyAndResetSession();
     return true;
   };
   auto flushDeferredTrampoline = [](void* ctx) -> bool {
@@ -883,13 +894,23 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else if (auto* texUpload = std::get_if<direct_wire::DirectTextureUploadTask>(&item.payload)) {
       if (texUpload->inlineApplyFn) {
+        if (anyCertify && !certifySession.empty()) {
+          if (encoder.state().passOpen && !encoder.finishDeferredPass(ops)) {
+            ops.setLoweringTrace(nullptr);
+            ops.setCrossCertifyCapture(nullptr);
+            certifySession.reset();
+            crossCertifyCapture.reset();
+            completeDirectWireChunk(0, false, 0, false);
+            return;
+          }
+          certifyAndResetSession();
+          ops.setLoweringTrace(nullptr);
+          ops.setCrossCertifyCapture(nullptr);
+        }
         succeeded =
             texUpload->inlineApplyFn(texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
-        }
-        if (!encoder.state().passOpen && !encoder.state().pendingClear.aspects) {
-          certifyAndResetSession();
         }
         if (succeeded && ops.hasActiveCommandBuffer()) {
           // Bound coalesced inline uploads per CB so level-loading storms (1000+
@@ -911,14 +932,24 @@ void CommandQueue::runDirectWireEncodeLoop() {
         failedTexUploads_.push_back(std::move(*texUpload));
       }
     } else if (auto* bufPatch = std::get_if<direct_wire::DirectBufferPatchTask>(&item.payload)) {
+      if (anyCertify && !certifySession.empty()) {
+        if (encoder.state().passOpen && !encoder.finishDeferredPass(ops)) {
+          ops.setLoweringTrace(nullptr);
+          ops.setCrossCertifyCapture(nullptr);
+          certifySession.reset();
+          crossCertifyCapture.reset();
+          completeDirectWireChunk(0, false, 0, false);
+          return;
+        }
+        certifyAndResetSession();
+        ops.setLoweringTrace(nullptr);
+        ops.setCrossCertifyCapture(nullptr);
+      }
       succeeded = ops.encodeInlineBufferPatch(
           bufPatch->buffer, bufPatch->dstMetalHandle, bufPatch->dstSubOffset, bufPatch->dstOffset,
           bufPatch->slices, bufPatch->bytes, std::move(bufPatch->completionToken));
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
-      }
-      if (!encoder.state().passOpen && !encoder.state().pendingClear.aspects) {
-        certifyAndResetSession();
       }
       if (succeeded && ops.hasActiveCommandBuffer()) {
         ++passesInOpenCb;

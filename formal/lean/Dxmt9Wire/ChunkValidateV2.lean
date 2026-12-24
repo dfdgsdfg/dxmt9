@@ -127,4 +127,137 @@ theorem validateSectionSlice_in_bounds {blobSize : Nat} {h : ChunkHeader} {r : R
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hSec
   omega
 
+-- ============================================================================
+-- W1.3: Production Payload-First Layout & Exact Contiguous Geometry (SSOT)
+-- ============================================================================
+
+def kPayloadFirstOffset : Nat := 64
+
+inductive ChunkWireLayout where
+  | contiguous
+  | payloadFirst
+  deriving Repr, DecidableEq, BEq
+
+def alignUp8 (n : Nat) : Nat :=
+  ((n + 7) / 8) * 8
+
+def alignUp4 (n : Nat) : Nat :=
+  ((n + 3) / 4) * 4
+
+def validateContiguousExactGeometry (blobSize : Nat) (h : ChunkHeader) : Bool :=
+  h.version == kChunkVersion &&
+  h.headerBytes == kHeaderBytes &&
+  h.recordStride == kRecordStride &&
+  h.handleStride == kHandleStride &&
+  h.recordTableOffset == kHeaderBytes &&
+  h.handleTableOffset == alignUp8 (h.recordTableOffset + h.recordCount * kRecordStride) &&
+  h.payloadArenaOffset == alignUp4 (h.handleTableOffset + h.handleCount * kHandleStride) &&
+  h.payloadArenaOffset + h.payloadArenaBytes == blobSize
+
+def validatePayloadFirstGeometry (blobSize : Nat) (h : ChunkHeader) : Bool :=
+  h.version == kChunkVersion &&
+  h.headerBytes == kHeaderBytes &&
+  h.recordStride == kRecordStride &&
+  h.handleStride == kHandleStride &&
+  h.payloadArenaOffset == kPayloadFirstOffset &&
+  h.recordTableOffset == alignUp8 (kPayloadFirstOffset + h.payloadArenaBytes) &&
+  h.handleTableOffset == h.recordTableOffset + h.recordCount * kRecordStride &&
+  h.handleTableOffset + h.handleCount * kHandleStride == blobSize
+
+def validateChunkGeometryForLayout (layout : ChunkWireLayout) (blobSize : Nat)
+    (h : ChunkHeader) : Bool :=
+  match layout with
+  | .contiguous => validateContiguousExactGeometry blobSize h
+  | .payloadFirst => validatePayloadFirstGeometry blobSize h
+
+private theorem alignUp8_ge (n : Nat) : n ≤ alignUp8 n := by
+  unfold alignUp8; omega
+
+private theorem alignUp8_dvd (n : Nat) : alignUp8 n % 8 = 0 := by
+  unfold alignUp8; omega
+
+private theorem alignUp4_ge (n : Nat) : n ≤ alignUp4 n := by
+  unfold alignUp4; omega
+
+theorem validatePayloadFirstGeometry_sound {blobSize : Nat} {h : ChunkHeader}
+    (hv : validatePayloadFirstGeometry blobSize h = true) :
+    kHeaderBytes ≤ h.payloadArenaOffset ∧
+    h.payloadArenaOffset % 8 = 0 ∧
+    h.payloadArenaOffset + h.payloadArenaBytes ≤ h.recordTableOffset ∧
+    h.recordTableOffset % 8 = 0 ∧
+    h.recordTableOffset + h.recordCount * kRecordStride ≤ h.handleTableOffset ∧
+    h.handleTableOffset % 8 = 0 ∧
+    h.handleTableOffset + h.handleCount * kHandleStride = blobSize := by
+  unfold validatePayloadFirstGeometry at hv
+  simp only [Bool.and_eq_true, beq_iff_eq] at hv
+  rcases hv with ⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hpa⟩, hrt⟩, hht⟩, hblob⟩
+  have hge := alignUp8_ge (kPayloadFirstOffset + h.payloadArenaBytes)
+  have hdvd := alignUp8_dvd (kPayloadFirstOffset + h.payloadArenaBytes)
+  unfold kHeaderBytes kPayloadFirstOffset kRecordStride kHandleStride at *
+  refine ⟨by omega, by omega, by omega, by omega, by omega, by omega, hblob⟩
+
+theorem validateRecordSlice_in_bounds_payloadFirst {blobSize : Nat} {h : ChunkHeader}
+    {r : RecordSlice}
+    (hChunk : validatePayloadFirstGeometry blobSize h = true)
+    (hRec : validateRecordSlice h r = true) :
+    h.payloadArenaOffset + r.payloadOffset + r.payloadSize ≤ h.recordTableOffset ∧
+    h.payloadArenaOffset + r.payloadOffset + r.payloadSize ≤ blobSize ∧
+    ∀ k, k < r.handleCount →
+      h.handleTableOffset + (r.firstHandle + k + 1) * kHandleStride ≤ blobSize := by
+  have hGeom := validatePayloadFirstGeometry_sound hChunk
+  unfold validateRecordSlice at hRec
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hRec
+  refine ⟨by omega, by omega, fun k hk => ?_⟩
+  have hmul : (r.firstHandle + k + 1) * kHandleStride ≤ h.handleCount * kHandleStride :=
+    Nat.mul_le_mul_right kHandleStride (by omega)
+  omega
+
+-- Overflow-safe UInt64 kernel-extractable geometry predicates for C++23 wire validation.
+def validateContiguousGeomU64 (blobSize recOff hdlOff payOff recCount hdlCount paySize : UInt64) :
+    Bool :=
+  if recCount > (0xFFFFFFFF : UInt64) || hdlCount > (0xFFFFFFFF : UInt64) ||
+     paySize > (0xFFFFFFFF : UInt64) then false
+  else
+    let recBytes := recCount * 32
+    let hdlBytes := hdlCount * 16
+    if recOff != 48 then false
+    else if recBytes > (0xFFFFFFFFFFFFFFFF : UInt64) - recOff then false
+    else
+      let recEnd := recOff + recBytes
+      if recEnd > (0xFFFFFFFFFFFFFFFF : UInt64) - 7 then false
+      else
+        let expHdl := ((recEnd + 7) / 8) * 8
+        if hdlOff != expHdl then false
+        else if hdlBytes > (0xFFFFFFFFFFFFFFFF : UInt64) - hdlOff then false
+        else
+          let hdlEnd := hdlOff + hdlBytes
+          if hdlEnd > (0xFFFFFFFFFFFFFFFF : UInt64) - 3 then false
+          else
+            let expPay := ((hdlEnd + 3) / 4) * 4
+            if payOff != expPay then false
+            else if paySize > (0xFFFFFFFFFFFFFFFF : UInt64) - payOff then false
+            else payOff + paySize == blobSize
+
+def validatePayloadFirstGeomU64 (blobSize recOff hdlOff payOff recCount hdlCount paySize : UInt64) :
+    Bool :=
+  if recCount > (0xFFFFFFFF : UInt64) || hdlCount > (0xFFFFFFFF : UInt64) ||
+     paySize > (0xFFFFFFFF : UInt64) then false
+  else
+    let recBytes := recCount * 32
+    let hdlBytes := hdlCount * 16
+    if payOff != 64 then false
+    else if paySize > (0xFFFFFFFFFFFFFFFF : UInt64) - payOff then false
+    else
+      let payEnd := payOff + paySize
+      if payEnd > (0xFFFFFFFFFFFFFFFF : UInt64) - 7 then false
+      else
+        let expRec := ((payEnd + 7) / 8) * 8
+        if recOff != expRec then false
+        else if recBytes > (0xFFFFFFFFFFFFFFFF : UInt64) - recOff then false
+        else
+          let recEnd := recOff + recBytes
+          if hdlOff != recEnd then false
+          else if hdlBytes > (0xFFFFFFFFFFFFFFFF : UInt64) - hdlOff then false
+          else hdlOff + hdlBytes == blobSize
+
 end Dxmt9Wire

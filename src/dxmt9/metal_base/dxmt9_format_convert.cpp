@@ -27,6 +27,41 @@ namespace {
 constexpr TextureSwizzleChannels kIdentitySwizzle{TextureSwizzle::Red, TextureSwizzle::Green,
                                                   TextureSwizzle::Blue, TextureSwizzle::Alpha};
 
+constexpr std::uint32_t toSuppressibleRawD3dFormat(Format format) noexcept {
+  switch (format) {
+    case Format::X8R8G8B8:
+      return 22u;
+    case Format::X8B8G8R8:
+      return 33u;
+    case Format::R16F:
+      return 111u;
+    case Format::G16R16F:
+      return 112u;
+    case Format::R32F:
+      return 114u;
+    case Format::G32R32F:
+      return 115u;
+    default:
+      return 0u;
+  }
+}
+
+constexpr Format normalizeDepthBiasLogicalFormat(Format logicalDepthFormat) noexcept {
+  switch (logicalDepthFormat) {
+    case Format::D16:
+    case Format::DF16:
+    case Format::DF24:
+    case Format::D24X8:
+    case Format::D24S8:
+    case Format::D32:
+    case Format::D32F_LOCKABLE:
+    case Format::INTZ:
+      return logicalDepthFormat;
+    default:
+      return Format::D32F_LOCKABLE;
+  }
+}
+
 bool isRenderTargetTexture(const TextureDesc& desc) {
   return (desc.usage & UsageRenderTarget) != 0 || (desc.usage & UsageDepthStencil) != 0;
 }
@@ -34,13 +69,10 @@ bool isRenderTargetTexture(const TextureDesc& desc) {
 bool suppressesTexturePixelFormatViews(const TextureDesc& desc,
                                        bool suppressRenderTargetPixelFormatView,
                                        bool suppressX8RenderTargetPixelFormatView) {
-  if (!isRenderTargetTexture(desc)) {
-    return false;
-  }
-  return (suppressRenderTargetPixelFormatView &&
-          generated::lookupSuppressibleFloatRtFormat(desc.format)) ||
-         (suppressX8RenderTargetPixelFormatView &&
-          generated::lookupSuppressibleX8RtFormat(desc.format));
+  return generated::resolveSuppressedSwizzleKindOrd(
+             toSuppressibleRawD3dFormat(desc.format), isRenderTargetTexture(desc),
+             suppressRenderTargetPixelFormatView, suppressX8RenderTargetPixelFormatView) !=
+         generated::SuppressedSwizzleKind::None;
 }
 
 bool pixelFormatSupportsColorRenderTarget(PixelFormat format) noexcept {
@@ -131,32 +163,10 @@ float toMetalDepthBiasConstant(float normalizedBias, Format logicalDepthFormat,
                                PixelFormat metalDepthFormat) {
   // DF24/D24X8/D24S8/D32/INTZ are fixed-point D3D9 depth formats even when Apple Silicon
   // backs them with Depth32Float / Depth32Float_Stencil8.
-  // Matches Lean `CoordSemantics.depthBiasScale` (R-VERIF-18.4).
-  if (logicalDepthFormat == Format::DF24 || logicalDepthFormat == Format::D24X8 ||
-      logicalDepthFormat == Format::D24S8 || logicalDepthFormat == Format::D32 ||
-      logicalDepthFormat == Format::INTZ) {
-    return normalizedBias * 16777216.0f;
-  }
-
-  float scale = 0.0f;
-  switch (metalDepthFormat) {
-    case PixelFormat::Depth16Unorm:
-      scale = 65536.0f;
-      break;
-    case PixelFormat::Depth24Unorm_Stencil8:
-      scale = 16777216.0f;
-      break;
-    case PixelFormat::Depth32Float:
-    case PixelFormat::Depth32Float_Stencil8:
-      // Metal uses the floating-point format's least-representable-value
-      // representation. 2^23 preserves D3D9's normalized constant near the
-      // far plane and matches the established D32-float emulation policy.
-      scale = 8388608.0f;
-      break;
-    default:
-      break;
-  }
-  return normalizedBias * scale;
+  // Delegates to Lean-extracted `CoordSemantics.depthBiasScale` (R-VERIF-18.4).
+  const std::uint32_t scale = generated::lookupDepthBiasScale(
+      normalizeDepthBiasLogicalFormat(logicalDepthFormat), metalDepthFormat);
+  return normalizedBias * static_cast<float>(scale);
 }
 
 bool formatHasStencilAspect(Format format) {
@@ -254,11 +264,13 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
   const auto swizzlePolicy = generated::lookupShaderReadSwizzle(desc.format);
   policy.shaderReadSwizzle = swizzlePolicy.value_or(kIdentitySwizzle);
 
-  const bool suppressPixelFormatViews = suppressesTexturePixelFormatViews(
-      desc, suppressRenderTargetPixelFormatView, suppressX8RenderTargetPixelFormatView);
-  policy.needsShaderReadView = swizzlePolicy.has_value() && !suppressPixelFormatViews;
-  policy.supportsSrgbView =
-      policy.srgbPixelFormat != policy.pixelFormat && !suppressPixelFormatViews;
+  const auto viewPolicy = generated::resolveTextureViewPolicy(
+      swizzlePolicy.has_value(), policy.srgbPixelFormat != policy.pixelFormat,
+      isRenderTargetTexture(desc), suppressRenderTargetPixelFormatView,
+      suppressX8RenderTargetPixelFormatView, toSuppressibleRawD3dFormat(desc.format));
+  policy.needsShaderReadView = viewPolicy.needsShaderReadView;
+  policy.supportsSrgbView = viewPolicy.supportsSrgbView;
+  policy.suppressedSwizzle = viewPolicy.suppressedSwizzle;
 
   TextureUsage usage = TextureUsage::ShaderRead;
   if (isRenderTargetTexture(desc)) {

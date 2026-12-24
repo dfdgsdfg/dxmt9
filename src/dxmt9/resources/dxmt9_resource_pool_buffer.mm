@@ -536,8 +536,8 @@ bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 hand
     const u32 prevIdx = record.renameActiveIndex;
     const auto& curActive = record.renameRing[prevIdx];
     const u64 replayCompleted = replayWaterline_.completedWaterline();
-    const bool activeBusy =
-        (curActive.lastUsedSeqId > completedSeqId) || curActive.replayResident(replayCompleted);
+    const bool activeBusy = !convert::generated::isResourceRetired(
+        curActive.lastUsedSeqId, completedSeqId, curActive.replayResident(replayCompleted));
     if (shouldUseManagedPartialGpuPatch(record.desc.size, size, activeBusy) &&
         curActive.contents != nullptr && curActive.buffer) {
       out.ok = true;

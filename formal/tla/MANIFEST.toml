@@ -33,6 +33,7 @@ domain = "tracing"
 [[model]]
 name = "AutogenMipGeneration"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "BufferBackingVersioning"
@@ -41,10 +42,12 @@ domain = "resources"
 [[model]]
 name = "ChunkPassDagRefinement"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "CommandQueue"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "CommandStreamRefinement"
@@ -53,10 +56,12 @@ domain = "direct_wire"
 [[model]]
 name = "ConcurrentProgressSignals"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "DirectBindingShadowRefinement"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "DirectWireEncodeLifecycle"
@@ -73,26 +78,32 @@ domain = "direct_wire"
 [[model]]
 name = "DrawPsoIdentity"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "DynamicBufferStagedRingRefinement"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "EncoderLifecycle"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "LockScopeRefinement"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "Low4GBTextureBacking"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "NoOverwriteByteRange"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "PassStoreElisionRefinement"
@@ -101,14 +112,17 @@ domain = "direct_wire"
 [[model]]
 name = "PeRecorderCommit"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeRecorderSettlement"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeRecorderTransition"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeStateBlockTransaction"
@@ -129,6 +143,7 @@ domain = "present"
 [[model]]
 name = "PresentIdAba"
 domain = "present"
+unbound_reason = "Present/WSI sub-protocol verified by TLC; Wave 2 consolidates ResetTransaction and present-ordinal lifecycle bindings."
 
 [[model]]
 name = "ProducerMarkReclaim"
@@ -137,46 +152,57 @@ domain = "resources"
 [[model]]
 name = "PsoSlotPublication"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "QuerySeqId"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "QueryPublicationFence"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "QueryCoveredPending"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "QueryReplayReceipt"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "QueryInitializerFence"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "QueryOcclusionResults"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "QueueLifecycleRefinement"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "SharedCommandRing"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "SharedCommandRingDoorbell"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "SharedQueryTable"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "SharedUploadRing"
@@ -185,38 +211,47 @@ domain = "rings"
 [[model]]
 name = "ResourceLifetime"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "StateBlockOrderedReplay"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "WireObjectRegistry"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "WsiPresenterReplacement"
 domain = "present"
+unbound_reason = "Present/WSI sub-protocol verified by TLC; Wave 2 consolidates ResetTransaction and present-ordinal lifecycle bindings."
 
 [[model]]
 name = "VsConstantBankSplit"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "SurfaceUploadRing"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "CrossChunkRenderGraph"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "QueuedPassContinuation"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "PhysicalPassHints"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "AsyncPsoPrefetch"
@@ -225,22 +260,27 @@ domain = "pipeline"
 [[model]]
 name = "InlineTextureStaging"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "PresentCbSplit"
 domain = "present"
+unbound_reason = "Present/WSI sub-protocol verified by TLC; Wave 2 consolidates ResetTransaction and present-ordinal lifecycle bindings."
 
 [[model]]
 name = "LockFreeHandleCache"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "FunctionConstantSpecialization"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "DirectRingPayloadAndUploadCommit"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "DirectWireWarmPinCache"
@@ -249,14 +289,17 @@ domain = "resources"
 [[model]]
 name = "RenderPassLoadAndMemoryless"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "HeapUntrackedAndMirrorDedup"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "Metal4CommandAllocatorAndSync"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "TbdrBarrierLiveness"
@@ -289,98 +332,122 @@ domain = "pipeline"
 [[model]]
 name = "UnifiedShaderIrPipeline"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "Metal4PassFenceAndVisibility"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "Metal4VisibilityAccumulation"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "ConstRingCrossCbRetentionAndPresentPacing"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "MultiReaderFenceAndPresentSync"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "UmaTextureUploadAndDynamicStream"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "Metal4ArchiveAndCrossFrameElision"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "UmaSliceOverrideAndRingFlush"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "LayeredArchiveMultiGenAndSubBankConsts"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "TbdrPassReorderAndSubpassFusion"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "DirectDynamicSlabRingAndConstBuckets"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "AirDynamicBankSwitch"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "LiveSubpassTileRewriteAndHoistExecution"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "ConstBankSliceCacheRetention"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "ChunkSharedHandlesAndRingCacheLine"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "MultiSubpassTbdrFusion"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "DualMaskConstUploadAndHazardRetirement"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "SharedRingPresentPacingAndLazyArena"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "DepthAspectOmissionAndFixedPointIr"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "EncodeInitResidencyAndCompletionPool"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "ZeroCopyManagedUmaAndLockSplit"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "SpscQueuePagedArenaAndCommitOptsPool"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "DirectAirDefaultPromotionAndTileInput"
 domain = "pipeline"
+unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary runtime anchors cover ShaderDualBackendCache and AsyncPsoPrefetch."
 
 [[model]]
 name = "PeConstCutAndEventStallKick"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeQuerySubmissionHints"
@@ -389,50 +456,62 @@ domain = "queries"
 [[model]]
 name = "PeOcclusionHistory"
 domain = "queries"
+unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
 
 [[model]]
 name = "UmaConstRingDirectBind"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "PackedSuballocTrimAndUploadCursor"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "ReplayWaterlineAndNoSharedPtr"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "PeHotPathDietAndInlineBind"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeDeferredUnixRelease"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "SharedUploadRingConsumerTracker"
 domain = "rings"
+unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 
 [[model]]
 name = "ArchiveSaveJoin"
 domain = "pipeline"
+unbound_reason = "Archive async save join protocol; Wave 2 ArchiveCoordinator anchor pending."
 
 [[model]]
 name = "ArchiveCompactionSafety"
 domain = "pipeline"
+unbound_reason = "Archive compaction delta-unlink safety protocol; Wave 2 ArchiveCoordinator anchor pending."
 
 [[model]]
 name = "TrackCMemoryAndPassClosure"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "PassElisionRulesRefinement"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[model]]
 name = "IndexedConstTransport"
 domain = "pe"
+unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "DirectPsoMemo"
@@ -441,10 +520,12 @@ domain = "pipeline"
 [[model]]
 name = "DeviceResetDrain"
 domain = "present"
+unbound_reason = "Device Reset drain refinement; Wave 2 ResetTransaction anchor pending."
 
 [[model]]
 name = "TextureMigrationAndHeapReclaim"
 domain = "resources"
+unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primary anchors cover ProducerMarkReclaim, BufferBackingVersioning, WarmPinCache, and MemorylessResidencyPromotion."
 
 [[model]]
 name = "WsiSurfaceQuiescentRelease"
@@ -461,6 +542,7 @@ domain = "pe"
 [[model]]
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
+unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 
 [[progress]]
 model = "TracingGpuRetirement"

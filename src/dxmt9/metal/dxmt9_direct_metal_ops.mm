@@ -6,6 +6,7 @@
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "generated/d3d9_resource_copy_tables.generated.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -529,7 +530,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(
       return logDirectWireFailure(activeSeqId_);
     const std::uint32_t srcAvailLevels = std::min(src->desc.levels, src->physicalMipLevels);
     const std::uint32_t dstAvailLevels = std::min(dst->desc.levels, dst->physicalMipLevels);
-    const auto mipPlan = convert::generated::resolveUpdateTextureMipPlan(
+    const auto mipPlan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
         src->desc.width, src->desc.height, src->desc.depth, srcAvailLevels, dst->desc.width,
         dst->desc.height, dst->desc.depth, dstAvailLevels);
     if (!mipPlan) return logDirectWireFailure(activeSeqId_);
@@ -557,9 +558,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(
     auto pushRegion = [&](std::uint32_t slice, std::uint32_t srcLevel, std::uint32_t dstLevel,
                           std::uint32_t l, std::uint32_t t, std::uint32_t f, std::uint32_t r,
                           std::uint32_t bt, std::uint32_t bk) {
-      const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
-      const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
-      const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+      const std::uint32_t mipW = dxmt9::d3d9::generated::mipDimClamped(src->desc.width, srcLevel);
+      const std::uint32_t mipH = dxmt9::d3d9::generated::mipDimClamped(src->desc.height, srcLevel);
+      const std::uint32_t mipD = dxmt9::d3d9::generated::mipDimClamped(src->desc.depth, srcLevel);
       l = std::min((l / bw) * bw, mipW);
       t = std::min((t / bh) * bh, mipH);
       f = std::min(f, mipD);
@@ -589,9 +590,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(
         for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
           const std::uint32_t srcLevel = mipPlan->srcBase + l;
           const std::uint32_t dstLevel = mipPlan->dstBase + l;
-          const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
-          const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
-          const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+          const std::uint32_t mipW = dxmt9::d3d9::generated::mipDimClamped(src->desc.width, srcLevel);
+          const std::uint32_t mipH = dxmt9::d3d9::generated::mipDimClamped(src->desc.height, srcLevel);
+          const std::uint32_t mipD = dxmt9::d3d9::generated::mipDimClamped(src->desc.depth, srcLevel);
           if (allDirty) {
             pushRegion(s, srcLevel, dstLevel, 0u, 0u, 0u, mipW, mipH, mipD);
             continue;
@@ -640,9 +641,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(
           const std::uint32_t srcLevel = mipPlan->srcBase + l;
           const std::uint32_t dstLevel = mipPlan->dstBase + l;
           pushRegion(s, srcLevel, dstLevel, 0u, 0u, 0u,
-                     convert::generated::mipDimClamped(src->desc.width, srcLevel),
-                     convert::generated::mipDimClamped(src->desc.height, srcLevel),
-                     convert::generated::mipDimClamped(src->desc.depth, srcLevel));
+                     dxmt9::d3d9::generated::mipDimClamped(src->desc.width, srcLevel),
+                     dxmt9::d3d9::generated::mipDimClamped(src->desc.height, srcLevel),
+                     dxmt9::d3d9::generated::mipDimClamped(src->desc.depth, srcLevel));
         }
       }
     }

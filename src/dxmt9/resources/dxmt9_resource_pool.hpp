@@ -186,6 +186,7 @@ struct SharedTextureBacking {
   metal_base::MtlTextureHandle shaderReadTexture;
   metal_base::MtlTextureHandle srgbShaderReadTexture;
   std::uint32_t ioSurfaceId = 0u;
+  std::uint8_t suppressedReadSwizzle = 0u;
   bool needsStagingBlit = false;
 };
 
@@ -1026,8 +1027,8 @@ public:
       }
       record->destroyPending = true;
       auto& slot = slotAtUnlocked(decoded->index);
-      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId, completedSeqId) &&
-          recordReplayIdle(*record, replayCompletedWaterline)) {
+      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId, completedSeqId,
+                           !recordReplayIdle(*record, replayCompletedWaterline))) {
         EpochWriteGuard epochGuard(structureEpoch_);
         beforeErase(*record);
         releaseSlot(decoded->index);
@@ -1071,8 +1072,8 @@ public:
           continue;
         }
         if (canReclaimRecord(slot.record->destroyPending, slot.record->lastUsedSeqId,
-                             completedSeqId) &&
-            recordReplayIdle(*slot.record, replayCompletedWaterline)) {
+                             completedSeqId,
+                             !recordReplayIdle(*slot.record, replayCompletedWaterline))) {
           if (!epochGuard) {
             epochGuard.emplace(structureEpoch_);
           }

@@ -4,6 +4,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_direct_wire_error.hpp"
+#include "generated/d3d9_resource_copy_tables.generated.hpp"
 
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
@@ -633,7 +634,7 @@ bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
   if (!dirtySnapshot && !src->dirtyTracker) return true;
   const std::uint32_t srcAvailLevels = std::min(src->desc.levels, src->physicalMipLevels);
   const std::uint32_t dstAvailLevels = std::min(dst->desc.levels, dst->physicalMipLevels);
-  const auto mipPlan = convert::generated::resolveUpdateTextureMipPlan(
+  const auto mipPlan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
       src->desc.width, src->desc.height, src->desc.depth, srcAvailLevels, dst->desc.width,
       dst->desc.height, dst->desc.depth, dstAvailLevels);
   if (!mipPlan) return false;
@@ -649,9 +650,9 @@ bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
                              : nullptr;
       for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
         const std::uint32_t srcLevel = mipPlan->srcBase + l;
-        const std::uint32_t mipW = convert::generated::mipDimClamped(src->desc.width, srcLevel);
-        const std::uint32_t mipH = convert::generated::mipDimClamped(src->desc.height, srcLevel);
-        const std::uint32_t mipD = convert::generated::mipDimClamped(src->desc.depth, srcLevel);
+        const std::uint32_t mipW = dxmt9::d3d9::generated::mipDimClamped(src->desc.width, srcLevel);
+        const std::uint32_t mipH = dxmt9::d3d9::generated::mipDimClamped(src->desc.height, srcLevel);
+        const std::uint32_t mipD = dxmt9::d3d9::generated::mipDimClamped(src->desc.depth, srcLevel);
         auto boxNonEmpty = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df,
                                std::uint32_t dr, std::uint32_t db,
                                std::uint32_t dk) noexcept -> bool {

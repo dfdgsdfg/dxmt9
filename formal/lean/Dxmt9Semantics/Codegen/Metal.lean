@@ -1,4 +1,5 @@
 import Dxmt9Semantics
+import Dxmt9Lifetime.Lifetime
 import Dxmt9Semantics.Codegen.Common
 import Dxmt9Semantics.Codegen.CppExtract
 
@@ -371,12 +372,6 @@ def emitStateTablesHeader : String :=
   let stencilCases : List String :=
     cppCoreFormats.filterMap fun (n, f) =>
       if formatHasStencilAspect f then some s!"    case core::Format::{n}:" else none
-  let supFloatCases : List String :=
-    cppCoreFormats.filterMap fun (n, f) =>
-      if suppressibleFloatRt f then some s!"    case core::Format::{n}:" else none
-  let supX8Cases : List String :=
-    cppCoreFormats.filterMap fun (n, f) =>
-      if suppressibleX8Rt f then some s!"    case core::Format::{n}:" else none
   joinLines <|
     banner "formal/lean/Dxmt9Semantics/{CoordSemantics,StateFormatSemantics}.lean (R-VERIF-18.3, R-VERIF-20.1..20.3)" ++
     [ ""
@@ -486,26 +481,6 @@ def emitStateTablesHeader : String :=
     , "  }"
     , "}"
     , ""
-    , "[[nodiscard]] inline constexpr bool lookupSuppressibleFloatRtFormat("
-    , "    core::Format format) noexcept {"
-    , "  switch (format) {"
-    ] ++ supFloatCases ++
-    [ "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
-    , ""
-    , "[[nodiscard]] inline constexpr bool lookupSuppressibleX8RtFormat("
-    , "    core::Format format) noexcept {"
-    , "  switch (format) {"
-    ] ++ supX8Cases ++
-    [ "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
-    , ""
     , "// Sampler state tables reflected from SamplerSemantics.lean (R-VERIF-24)."
     , "inline constexpr std::array<metal_base::SamplerAddressMode, 6> kSamplerAddressModeTable = {{"
     ] ++ ((List.range 6).map fun i =>
@@ -557,6 +532,71 @@ def emitStateTablesHeader : String :=
          depthCompare : "bool", isFetch4 : "bool", hasOverride : "bool",
          overrideLevel : "std::uint32_t") -> "std::uint32_t"
     , ""
+    , "// W1.2: Unified view & shader-read one-fill suppression policy (StateFormatSemantics.lean)."
+    , "enum class SuppressedSwizzleKind : std::uint8_t {"
+    , "  None = 0u,"
+    , "  X8AlphaOne = 1u,"
+    , "  FloatR1 = 2u,"
+    , "  FloatRG1 = 3u,"
+    , "};"
+    , ""
+    , "struct TextureViewPolicyResult {"
+    , "  bool needsShaderReadView = false;"
+    , "  bool supportsSrgbView = false;"
+    , "  SuppressedSwizzleKind suppressedSwizzle = SuppressedSwizzleKind::None;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd
+        as "resolveSuppressedSwizzleKindOrd"
+        (rawFmt : "std::uint32_t", isRt : "bool",
+         suppressFloatRt : "bool", suppressX8Rt : "bool") -> "SuppressedSwizzleKind"
+        ctors (Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.none => "SuppressedSwizzleKind::None",
+               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.x8AlphaOne => "SuppressedSwizzleKind::X8AlphaOne",
+               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatR1 => "SuppressedSwizzleKind::FloatR1",
+               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatRG1 => "SuppressedSwizzleKind::FloatRG1")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.resolveTextureViewPolicyFromFlags
+        as "resolveTextureViewPolicy"
+        (needsSwizzle : "bool", hasSrgb : "bool", isRt : "bool",
+         suppressFloatRt : "bool", suppressX8Rt : "bool",
+         rawFmt : "std::uint32_t") -> "TextureViewPolicyResult"
+        using (Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd => "resolveSuppressedSwizzleKindOrd")
+        ctors (Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.none => "SuppressedSwizzleKind::None",
+               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.x8AlphaOne => "SuppressedSwizzleKind::X8AlphaOne",
+               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatR1 => "SuppressedSwizzleKind::FloatR1",
+               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatRG1 => "SuppressedSwizzleKind::FloatRG1")
+        structs (Dxmt9Semantics.StateFormat.TextureViewPolicyResult.mk => "TextureViewPolicyResult" ["bool", "bool", "SuppressedSwizzleKind"])
+    , ""
+    , "// W1.2: Proved depth-bias scale factor (CoordSemantics.lean, R-VERIF-18.4)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.Coord.depthBiasScale
+        as "lookupDepthBiasScale"
+        (logical : "core::Format", metal : "metal_base::PixelFormat") -> "std::uint32_t"
+        ctors (Dxmt9Semantics.Coord.LogicalDepthFmt.d16 => "core::Format::D16",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.df16 => "core::Format::DF16",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.df24 => "core::Format::DF24",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.d24x8 => "core::Format::D24X8",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.d24s8 => "core::Format::D24S8",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.d32 => "core::Format::D32",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.d32f => "core::Format::D32F_LOCKABLE",
+               Dxmt9Semantics.Coord.LogicalDepthFmt.intz => "core::Format::INTZ",
+               Dxmt9Semantics.Coord.MetalDepthFmt.depth16Unorm => "metal_base::PixelFormat::Depth16Unorm",
+               Dxmt9Semantics.Coord.MetalDepthFmt.depth24UnormStencil8 => "metal_base::PixelFormat::Depth24Unorm_Stencil8",
+               Dxmt9Semantics.Coord.MetalDepthFmt.depth32Float => "metal_base::PixelFormat::Depth32Float",
+               Dxmt9Semantics.Coord.MetalDepthFmt.depth32FloatStencil8 => "metal_base::PixelFormat::Depth32Float_Stencil8")
+        default "0u"
+    , ""
+    , "// W1.4: Unified resource retirement predicates (Dxmt9Lifetime.Lifetime)."
+    , dxmt9_cpp_fn% Dxmt9Lifetime.isResourceRetired
+        as "isResourceRetired"
+        (lastUsedSeqId : "std::uint64_t", completedSeqId : "std::uint64_t",
+         replayResident : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.canReclaimRetiredRecord
+        as "canReclaimRetiredRecord"
+        (destroyPending : "bool", lastUsedSeqId : "std::uint64_t",
+         completedSeqId : "std::uint64_t", replayResident : "bool") -> "bool"
+        using (Dxmt9Lifetime.isResourceRetired => "isResourceRetired")
+    , ""
     , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
     , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
     , "    kPoolStorageModeTable = {{"
@@ -570,54 +610,6 @@ def emitStateTablesHeader : String :=
         | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
       s!"    \{\{{f0}, {f1}}},") ++
     [ "}};"
-    , ""
-    , "struct UpdateTextureMipPlan {"
-    , "  std::uint32_t srcBase = 0u;"
-    , "  std::uint32_t dstBase = 0u;"
-    , "  std::uint32_t copyLevels = 0u;"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.ResourceCopy.mipDimClamped
-        as "mipDimClamped"
-        (base : "std::uint32_t", level : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , "// Proved UpdateTexture mip-chain sub-level alignment (R-VERIF-25.3)."
-    , "// Returns std::nullopt when no valid matching sub-level exists."
-    , "[[nodiscard]] inline constexpr std::optional<UpdateTextureMipPlan> resolveUpdateTextureMipPlan("
-    , "    std::uint32_t srcW, std::uint32_t srcH, std::uint32_t srcD, std::uint32_t srcLevels,"
-    , "    std::uint32_t dstW, std::uint32_t dstH, std::uint32_t dstD,"
-    , "    std::uint32_t dstLevels) noexcept {"
-    , "  if (srcW == 0u || srcH == 0u || srcD == 0u || dstW == 0u || dstH == 0u || dstD == 0u ||"
-    , "      srcLevels == 0u || dstLevels == 0u) {"
-    , "    return std::nullopt;"
-    , "  }"
-    , "  if (srcW == dstW && srcH == dstH && srcD == dstD) {"
-    , "    return UpdateTextureMipPlan{0u, 0u, std::min(srcLevels, dstLevels)};"
-    , "  }"
-    , "  if (srcW <= dstW && srcH <= dstH && srcD <= dstD) {"
-    , "    for (std::uint32_t lvl = 0u; lvl < dstLevels; ++lvl) {"
-    , "      if (mipDimClamped(dstW, lvl) == srcW && mipDimClamped(dstH, lvl) == srcH &&"
-    , "          mipDimClamped(dstD, lvl) == srcD) {"
-    , "        const std::uint32_t count = std::min(srcLevels, dstLevels - lvl);"
-    , "        if (count > 0u) return UpdateTextureMipPlan{0u, lvl, count};"
-    , "        return std::nullopt;"
-    , "      }"
-    , "    }"
-    , "    return std::nullopt;"
-    , "  }"
-    , "  if (dstW <= srcW && dstH <= srcH && dstD <= srcD) {"
-    , "    for (std::uint32_t lvl = 0u; lvl < srcLevels; ++lvl) {"
-    , "      if (mipDimClamped(srcW, lvl) == dstW && mipDimClamped(srcH, lvl) == dstH &&"
-    , "          mipDimClamped(srcD, lvl) == dstD) {"
-    , "        const std::uint32_t count = std::min(srcLevels - lvl, dstLevels);"
-    , "        if (count > 0u) return UpdateTextureMipPlan{lvl, 0u, count};"
-    , "        return std::nullopt;"
-    , "      }"
-    , "    }"
-    , "    return std::nullopt;"
-    , "  }"
-    , "  return std::nullopt;"
-    , "}"
     , ""
     , "// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers"
     , "// (DepthStencilSemantics.lean, R-VERIF-33)."

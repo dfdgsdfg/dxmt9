@@ -1,3 +1,4 @@
+// @formal-binding: domain=pipeline lean=Dxmt9Semantics.PsoCacheNonInterferenceSemantics tla=formal/tla/pipeline/ShaderDualBackendCache.tla
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -325,18 +326,68 @@ std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode) {
 
 namespace {
 
-// flock(LOCK_SH | LOCK_NB) with a bounded retry budget. Returns the
-// owned descriptor on success, or -1 when the lock could not be
-// acquired within `timeout`. On other failures (open() error etc) also
-// returns -1; the caller treats the absence of a descriptor uniformly
-// as "unable to lock — fall through to compile-only".
+std::string archiveLockFilePath(const std::string& archivePath) {
+  return archivePath.empty() ? std::string{} : archivePath + ".lock";
+}
+
+bool readAbiStamp(const std::string& abiStampPath, std::uint32_t& outVersion) noexcept {
+  outVersion = 0u;
+  if (!fileExists(abiStampPath)) {
+    return false;
+  }
+  FILE* fp = std::fopen(abiStampPath.c_str(), "r");
+  if (!fp) {
+    return false;
+  }
+  unsigned int parsed = 0u;
+  const int got = std::fscanf(fp, "%u", &parsed);
+  std::fclose(fp);
+  if (got != 1) {
+    return false;
+  }
+  outVersion = static_cast<std::uint32_t>(parsed);
+  return true;
+}
+
+struct FileStatToken {
+  bool valid = false;
+  dev_t dev = 0;
+  ino_t ino = 0;
+  off_t size = 0;
+  std::int64_t mtimeSec = 0;
+  std::int64_t mtimeNsec = 0;
+};
+
+FileStatToken statFileToken(const std::string& path) noexcept {
+  FileStatToken out{};
+  if (path.empty()) return out;
+  struct stat st{};
+  if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    return out;
+  }
+  out.valid = true;
+  out.dev = st.st_dev;
+  out.ino = st.st_ino;
+  out.size = st.st_size;
+  out.mtimeSec = static_cast<std::int64_t>(st.st_mtimespec.tv_sec);
+  out.mtimeNsec = static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+  return out;
+}
+
+bool sameFileStatToken(const FileStatToken& a, const FileStatToken& b) noexcept {
+  return a.valid && b.valid && a.dev == b.dev && a.ino == b.ino && a.size == b.size &&
+         a.mtimeSec == b.mtimeSec && a.mtimeNsec == b.mtimeNsec;
+}
+
+// flock(LOCK_SH | LOCK_NB) on the immutable `<archivePath>.lock` sidecar so
+// atomic ::rename() replacement of `archivePath` never splits readers/writers
+// onto different inodes.
 int acquireSharedLock(const std::string& path, std::chrono::milliseconds timeout) {
-  if (path.empty()) {
+  const std::string lockPath = archiveLockFilePath(path);
+  if (lockPath.empty()) {
     return -1;
   }
-  // O_RDONLY is enough — we only need flock(); we don't read through fd.
-  // O_CLOEXEC keeps the lock from leaking into helper processes.
-  int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  int fd = ::open(lockPath.c_str(), O_RDONLY | O_CLOEXEC | O_CREAT, 0600);
   if (fd < 0) {
     return -1;
   }
@@ -376,6 +427,25 @@ void renameAside(const std::string& path, const char* suffix) {
   // ::rename does not silently overwrite different content on macOS.
   ::unlink(aside.c_str());
   ::rename(path.c_str(), aside.c_str());
+}
+
+void quarantineArchiveSet(const std::string& archivePath, const std::string& abiStamp,
+                          const char* suffix, bool includeAbiStamp) {
+  renameAside(archivePath, suffix);
+  renameAside(archivePath + ".meta", suffix);
+  if (includeAbiStamp) {
+    renameAside(abiStamp, suffix);
+  }
+  for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
+    const std::string deltaPath = archivePath + ".delta." + std::to_string(slot);
+    if (fileExists(deltaPath)) {
+      renameAside(deltaPath, suffix);
+    }
+    const std::string deltaMeta = deltaPath + ".meta";
+    if (fileExists(deltaMeta)) {
+      renameAside(deltaMeta, suffix);
+    }
+  }
 }
 
 }  // namespace
@@ -436,6 +506,7 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
 
   const auto loadStart = std::chrono::steady_clock::now();
   const auto sizeBytes = fileSize(archivePath);
+  const FileStatToken observedArchiveStat = statFileToken(archivePath);
 
   enum class Remediation {
     None,
@@ -445,6 +516,7 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   };
   bool classifiedFailure = false;
   bool needsAbiStamp = false;
+  bool outdatedFromStamp = false;
   Remediation remediation = Remediation::None;
 
   // Validate minimum archive size and dxmt9 ABI stamp BEFORE calling
@@ -458,15 +530,11 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
     classifiedFailure = true;
   } else if (fileExists(abiStamp)) {
     std::uint32_t stampedAbi = 0;
-    if (FILE* fp = std::fopen(abiStamp.c_str(), "r"); fp) {
-      if (std::fscanf(fp, "%u", &stampedAbi) != 1) {
-        stampedAbi = 0;
-      }
-      std::fclose(fp);
-    }
+    (void)readAbiStamp(abiStamp, stampedAbi);
     if (stampedAbi != kArchiveAbiVersion) {
       perf::countPrewarmFailureSchema();
       remediation = Remediation::RenameOutdated;
+      outdatedFromStamp = true;
       classifiedFailure = true;
     }
   } else {
@@ -521,13 +589,28 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
         // finished between releasing LOCK_SH and acquiring LOCK_EX does not
         // have its newly written valid archive quarantined as `.corrupt`.
         if (!metal_async::validateArchiveFileIntegrity(archivePath)) {
-          renameAside(archivePath, ".corrupt");
-          renameAside(archivePath + ".meta", ".corrupt");
+          quarantineArchiveSet(archivePath, abiStamp, ".corrupt", /*includeAbiStamp=*/false);
         }
       } else if (remediation == Remediation::RenameOutdated) {
-        renameAside(archivePath, ".outdated");
-        renameAside(archivePath + ".meta", ".outdated");
-        renameAside(abiStamp, ".outdated");
+        // W0.6: re-validate under LOCK_EX so a concurrent upgrade between
+        // releasing LOCK_SH and acquiring LOCK_EX is not quarantined.
+        bool stillOutdated = true;
+        if (outdatedFromStamp) {
+          std::uint32_t stampedNow = 0u;
+          if (readAbiStamp(abiStamp, stampedNow) && stampedNow == kArchiveAbiVersion &&
+              metal_async::validateArchiveFileIntegrity(archivePath)) {
+            stillOutdated = false;
+          }
+        } else {
+          const FileStatToken currentStat = statFileToken(archivePath);
+          if (!sameFileStatToken(observedArchiveStat, currentStat) &&
+              metal_async::validateArchiveFileIntegrity(archivePath)) {
+            stillOutdated = false;
+          }
+        }
+        if (stillOutdated) {
+          quarantineArchiveSet(archivePath, abiStamp, ".outdated", /*includeAbiStamp=*/true);
+        }
       } else if (remediation == Remediation::WriteAbiStamp) {
         const std::string tmpStamp = abiStamp + ".tmp." + std::to_string(::getpid());
         if (FILE* fp = std::fopen(tmpStamp.c_str(), "w"); fp) {
@@ -793,13 +876,13 @@ bool shouldMilestoneSave(const MilestoneState& state, std::uint64_t presentMiles
 // ---------------------------------------------------------------------
 
 int acquireArchiveWriteLock(const std::string& path) {
-  if (path.empty()) {
+  const std::string lockPath = archiveLockFilePath(path);
+  if (lockPath.empty()) {
     return -1;
   }
-  // O_RDONLY is enough — flock() doesn't require the fd to be opened for
-  // writing, and we write through MTL4PipelineDataSetSerializer's atomic
-  // `.tmp.<pid>` + `rename()` I/O, not through this fd.
-  int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_CREAT, 0600);
+  // Lock the immutable `<archivePath>.lock` sidecar so atomic ::rename() of
+  // `path` never drops cross-process mutual exclusion onto a stale inode.
+  int fd = ::open(lockPath.c_str(), O_RDONLY | O_CLOEXEC | O_CREAT, 0600);
   if (fd < 0) {
     return -1;
   }
@@ -842,11 +925,12 @@ ClearCacheResult clearShaderArchiveCache(const std::string& archivePath) {
     return result;
   }
 
-  // Acquire a non-blocking exclusive lock on the base archive file when it
-  // exists so we never delete an archive another live process is reading/writing.
+  // Acquire a non-blocking exclusive lock on the immutable `<archivePath>.lock`
+  // sidecar so we never delete an archive another live process is reading/writing.
+  const std::string lockPath = archiveLockFilePath(archivePath);
   int lockFd = -1;
-  if (std::filesystem::exists(target, ec) && !ec) {
-    lockFd = ::open(archivePath.c_str(), O_RDONLY | O_CLOEXEC);
+  if (!lockPath.empty()) {
+    lockFd = ::open(lockPath.c_str(), O_RDONLY | O_CLOEXEC | O_CREAT, 0600);
     if (lockFd >= 0) {
       if (::flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
         const int err = errno;
@@ -873,7 +957,8 @@ ClearCacheResult clearShaderArchiveCache(const std::string& archivePath) {
     }
     const std::string name = entry.path().filename().string();
     if (!name.starts_with("dxmt9-shaders-v") ||
-        name.find(".metallib-archive") == std::string::npos) {
+        name.find(".metallib-archive") == std::string::npos ||
+        name.ends_with(".metallib-archive.lock")) {
       continue;
     }
     std::uint64_t bytes = entry.file_size(ec);

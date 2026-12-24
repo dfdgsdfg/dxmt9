@@ -445,19 +445,211 @@ def wow64_return_decl(proto: Proto) -> str:
     return f"{proto.return_type} ret"
 
 
+BRIDGE_CLASSES = (
+    "Factory",
+    "Lifecycle",
+    "State",
+    "Draw",
+    "Surface",
+    "Present",
+    "FrameWait",
+    "Resource",
+    "Shader",
+    "Query",
+    "Other",
+)
+
+BRIDGE_DETAILS = (
+    "CommitChunk",
+    "Present",
+    "SwapchainPresent",
+    "ResourceCreate",
+    "ResourceLock",
+    "ResourceUnlock",
+    "QueryGetData",
+    "FrameWait",
+)
+
+# Exhaustive bridge opcode telemetry classification (fail-closed at codegen time).
+BRIDGE_OPCODE_CLASS: dict[str, str] = {
+    # Factory
+    "dxmt9c_factory_create": "Factory",
+    "dxmt9c_factory_release": "Factory",
+    "dxmt9c_factory_adapter_count": "Factory",
+    "dxmt9c_factory_get_adapter_identifier": "Factory",
+    "dxmt9c_factory_get_adapter_mode_count": "Factory",
+    "dxmt9c_factory_enum_adapter_modes": "Factory",
+    "dxmt9c_factory_get_adapter_display_mode": "Factory",
+    "dxmt9c_factory_get_adapter_monitor": "Factory",
+    "dxmt9c_factory_check_device_type": "Factory",
+    "dxmt9c_factory_check_device_format2": "Factory",
+    "dxmt9c_factory_check_device_multisample": "Factory",
+    "dxmt9c_factory_get_caps": "Factory",
+    "dxmt9c_factory_get_adapter_luid": "Factory",
+    "dxmt9c_factory_create_device2": "Factory",
+    "dxmt9c_set_runtime_config": "Factory",
+    # Lifecycle
+    "dxmt9c_device_release": "Lifecycle",
+    "dxmt9c_device_get_caps": "Lifecycle",
+    "dxmt9c_device_test_cooperative_level": "Lifecycle",
+    "dxmt9c_device_check_device_state": "Lifecycle",
+    "dxmt9c_device_prepare_reset": "Lifecycle",
+    "dxmt9c_device_reset": "Lifecycle",
+    "dxmt9c_device_reset_ex": "Lifecycle",
+    "dxmt9c_device_set_gamma_ramp": "Lifecycle",
+    "dxmt9c_device_get_shared_progress": "Lifecycle",
+    # State
+    "dxmt9c_device_get_render_target": "State",
+    "dxmt9c_device_get_depth_stencil": "State",
+    # Draw
+    "dxmt9c_device_commit_chunk": "Draw",
+    "dxmt9c_device_ring_doorbell": "Draw",
+    # Surface
+    "dxmt9c_device_update_surface": "Surface",
+    "dxmt9c_device_update_texture": "Surface",
+    # Present
+    "dxmt9c_device_present": "Present",
+    "dxmt9c_swapchain_present": "Present",
+    "dxmt9c_device_get_swap_chain": "Present",
+    "dxmt9c_device_get_swap_chain_count": "Present",
+    "dxmt9c_device_create_additional_swap_chain": "Present",
+    "dxmt9c_swapchain_adopt_wsi_surface": "Present",
+    "dxmt9c_swapchain_teardown_wsi_surface": "Present",
+    "dxmt9c_swapchain_release": "Present",
+    "dxmt9c_swapchain_get_back_buffer": "Present",
+    "dxmt9c_swapchain_get_present_params": "Present",
+    # FrameWait
+    "dxmt9c_device_set_maximum_frame_latency": "FrameWait",
+    "dxmt9c_device_wait_for_vblank": "FrameWait",
+    # Resource
+    "dxmt9c_device_create_texture_shared": "Resource",
+    "dxmt9c_device_create_texture_shared_mach": "Resource",
+    "dxmt9c_device_create_cube_texture_shared": "Resource",
+    "dxmt9c_device_create_volume_texture_shared": "Resource",
+    "dxmt9c_device_create_vertex_buffer_shared": "Resource",
+    "dxmt9c_device_create_index_buffer_shared": "Resource",
+    "dxmt9c_device_create_render_target": "Resource",
+    "dxmt9c_device_create_depth_stencil": "Resource",
+    "dxmt9c_device_create_offscreen_surface": "Resource",
+    "dxmt9c_texture_addref": "Resource",
+    "dxmt9c_texture_release": "Resource",
+    "dxmt9c_texture_lock_rect": "Resource",
+    "dxmt9c_texture_unlock_rect": "Resource",
+    "dxmt9c_texture_get_surface_level": "Resource",
+    "dxmt9c_texture_get_level_count": "Resource",
+    "dxmt9c_texture_get_level_desc": "Resource",
+    "dxmt9c_texture_generate_mip_sublevels": "Resource",
+    "dxmt9c_texture_set_lod": "Resource",
+    "dxmt9c_texture_add_dirty_box": "Resource",
+    "dxmt9c_texture_add_dirty_subresource_box": "Resource",
+    "dxmt9c_texture_sample_2d": "Resource",
+    "dxmt9c_texture_set_palette": "Resource",
+    "dxmt9c_texture_get_wire_identity": "Resource",
+    "dxmt9c_buffer_addref": "Resource",
+    "dxmt9c_buffer_release": "Resource",
+    "dxmt9c_buffer_lock": "Resource",
+    "dxmt9c_buffer_read_subrange": "Resource",
+    "dxmt9c_buffer_unlock": "Resource",
+    "dxmt9c_device_upload_shared_ring_ranges": "Resource",
+    "dxmt9c_buffer_get_desc": "Resource",
+    "dxmt9c_buffer_try_enable_direct_ring": "Resource",
+    "dxmt9c_buffer_get_wire_identity": "Resource",
+    "dxmt9c_surface_addref": "Resource",
+    "dxmt9c_surface_release": "Resource",
+    "dxmt9c_surface_lock_rect": "Resource",
+    "dxmt9c_surface_unlock_rect": "Resource",
+    "dxmt9c_surface_get_desc": "Resource",
+    "dxmt9c_surface_get_wire_identity": "Resource",
+    # Shader
+    "dxmt9c_device_create_vertex_shader": "Shader",
+    "dxmt9c_device_create_pixel_shader": "Shader",
+    "dxmt9c_device_create_vertex_declaration": "Shader",
+    "dxmt9c_shader_addref": "Shader",
+    "dxmt9c_shader_release": "Shader",
+    "dxmt9c_shader_get_bytecode": "Shader",
+    "dxmt9c_shader_get_wire_identity": "Shader",
+    "dxmt9c_vdecl_addref": "Shader",
+    "dxmt9c_vdecl_release": "Shader",
+    "dxmt9c_vdecl_get_declaration": "Shader",
+    "dxmt9c_vdecl_get_wire_identity": "Shader",
+    # Query
+    "dxmt9c_device_create_query": "Query",
+    "dxmt9c_query_addref": "Query",
+    "dxmt9c_query_release": "Query",
+    "dxmt9c_query_get_data_wait_hint": "Query",
+    "dxmt9c_query_get_shared_slot": "Query",
+    "dxmt9c_query_get_data_size": "Query",
+    "dxmt9c_query_get_type": "Query",
+    "dxmt9c_query_get_wire_identity": "Query",
+    # Other
+    "dxmt9c_trace_clock_probe": "Other",
+    "dxmt9c_device_trace_batch": "Other",
+    "dxmt9c_device_diagnostic_report": "Other",
+}
+
+BRIDGE_OPCODE_DETAIL: dict[str, str] = {
+    "dxmt9c_device_commit_chunk": "CommitChunk",
+    "dxmt9c_device_ring_doorbell": "CommitChunk",
+    "dxmt9c_device_present": "Present",
+    "dxmt9c_swapchain_present": "SwapchainPresent",
+    "dxmt9c_device_create_texture_shared": "ResourceCreate",
+    "dxmt9c_device_create_texture_shared_mach": "ResourceCreate",
+    "dxmt9c_device_create_cube_texture_shared": "ResourceCreate",
+    "dxmt9c_device_create_volume_texture_shared": "ResourceCreate",
+    "dxmt9c_device_create_vertex_buffer_shared": "ResourceCreate",
+    "dxmt9c_device_create_index_buffer_shared": "ResourceCreate",
+    "dxmt9c_device_create_render_target": "ResourceCreate",
+    "dxmt9c_device_create_depth_stencil": "ResourceCreate",
+    "dxmt9c_device_create_offscreen_surface": "ResourceCreate",
+    "dxmt9c_texture_lock_rect": "ResourceLock",
+    "dxmt9c_texture_sample_2d": "ResourceLock",
+    "dxmt9c_buffer_lock": "ResourceLock",
+    "dxmt9c_surface_lock_rect": "ResourceLock",
+    "dxmt9c_texture_unlock_rect": "ResourceUnlock",
+    "dxmt9c_buffer_unlock": "ResourceUnlock",
+    "dxmt9c_device_upload_shared_ring_ranges": "ResourceUnlock",
+    "dxmt9c_surface_unlock_rect": "ResourceUnlock",
+    "dxmt9c_query_get_data_wait_hint": "QueryGetData",
+    "dxmt9c_device_set_maximum_frame_latency": "FrameWait",
+    "dxmt9c_device_wait_for_vblank": "FrameWait",
+}
+
+
 def write_ops_header(
     path: pathlib.Path,
     protos: list[Proto],
     records: list[RecordSchema] | None = None,
     enums: list[EnumSchema] | None = None,
 ) -> None:
+    missing_classes = [p.name for p in protos if p.name not in BRIDGE_OPCODE_CLASS]
+    if missing_classes:
+        raise ValueError(
+            "unclassified bridge opcodes (add to BRIDGE_OPCODE_CLASS): "
+            + ", ".join(missing_classes)
+        )
+    invalid_classes = [
+        f"{p.name}={BRIDGE_OPCODE_CLASS[p.name]}"
+        for p in protos
+        if BRIDGE_OPCODE_CLASS[p.name] not in BRIDGE_CLASSES
+    ]
+    if invalid_classes:
+        raise ValueError("invalid BRIDGE_OPCODE_CLASS entries: " + ", ".join(invalid_classes))
+    invalid_details = [
+        f"{p.name}={BRIDGE_OPCODE_DETAIL[p.name]}"
+        for p in protos
+        if p.name in BRIDGE_OPCODE_DETAIL and BRIDGE_OPCODE_DETAIL[p.name] not in BRIDGE_DETAILS
+    ]
+    if invalid_details:
+        raise ValueError("invalid BRIDGE_OPCODE_DETAIL entries: " + ", ".join(invalid_details))
+
     abi_hash = compute_bridge_abi_hash(protos, records, enums)
     lines: list[str] = []
     lines.append("// Generated by scripts/codegen/gen_wine_bridge.py. Do not edit by hand.")
     lines.append("#pragma once")
     lines.append("")
-    lines.append('#include <stdint.h>')
-    lines.append('#include <type_traits>')
+    lines.append("#include <array>")
+    lines.append("#include <stdint.h>")
+    lines.append("#include <type_traits>")
     lines.append('#include "dxmt9/device_c.h"')
     # Pulls in DXMT9_WINEMETAL_BRIDGE_OP_BASE — first slot consumed by the
     # device_c bridge. Slots 0..BASE-1 are owned by the shader unix-call IDs
@@ -537,6 +729,59 @@ def write_ops_header(
         )
         lines.append("")
     lines.append(f"constexpr unsigned int kBridgeOpcodeCount = {len(protos)};")
+    lines.append("")
+    lines.append("enum class BridgeClass : uint8_t {")
+    for cls in BRIDGE_CLASSES:
+        lines.append(f"  {cls},")
+    lines.append("  Count,")
+    lines.append("};")
+    lines.append("")
+    lines.append("enum class BridgeDetail : uint8_t {")
+    for det in BRIDGE_DETAILS:
+        lines.append(f"  {det},")
+    lines.append("  None,")
+    lines.append("  Count,")
+    lines.append("};")
+    lines.append("")
+    lines.append(
+        "inline constexpr std::array<BridgeClass, kBridgeOpcodeCount> kBridgeOpcodeClassTable = {{"
+    )
+    for proto in protos:
+        lines.append(f"    BridgeClass::{BRIDGE_OPCODE_CLASS[proto.name]},  // {proto.name}")
+    lines.append("}};")
+    lines.append(
+        "static_assert(kBridgeOpcodeClassTable.size() == kBridgeOpcodeCount,"
+    )
+    lines.append('              "kBridgeOpcodeClassTable must cover every bridge opcode");')
+    lines.append("")
+    lines.append(
+        "inline constexpr std::array<BridgeDetail, kBridgeOpcodeCount> kBridgeOpcodeDetailTable = {{"
+    )
+    for proto in protos:
+        detail = BRIDGE_OPCODE_DETAIL.get(proto.name, "None")
+        lines.append(f"    BridgeDetail::{detail},  // {proto.name}")
+    lines.append("}};")
+    lines.append(
+        "static_assert(kBridgeOpcodeDetailTable.size() == kBridgeOpcodeCount,"
+    )
+    lines.append('              "kBridgeOpcodeDetailTable must cover every bridge opcode");')
+    lines.append("")
+    lines.append("inline constexpr BridgeClass classifyBridgeOpcodeClass(unsigned int code) noexcept {")
+    lines.append("  if (code < DXMT9_WINEMETAL_BRIDGE_OP_BASE) return BridgeClass::Other;")
+    lines.append("  const unsigned int idx = code - DXMT9_WINEMETAL_BRIDGE_OP_BASE;")
+    lines.append(
+        "  return idx < kBridgeOpcodeCount ? kBridgeOpcodeClassTable[idx] : BridgeClass::Other;"
+    )
+    lines.append("}")
+    lines.append("")
+    lines.append("inline constexpr BridgeDetail classifyBridgeOpcodeDetail(unsigned int code) noexcept {")
+    lines.append("  if (code < DXMT9_WINEMETAL_BRIDGE_OP_BASE) return BridgeDetail::None;")
+    lines.append("  const unsigned int idx = code - DXMT9_WINEMETAL_BRIDGE_OP_BASE;")
+    lines.append(
+        "  return idx < kBridgeOpcodeCount ? kBridgeOpcodeDetailTable[idx] : BridgeDetail::None;"
+    )
+    lines.append("}")
+    lines.append("")
     lines.append("}  // namespace dxmt9::bridge")
     lines.append("")
     path.write_text("\n".join(lines))

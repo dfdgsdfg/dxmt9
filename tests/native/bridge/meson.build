@@ -52,7 +52,7 @@ endforeach
 wsi_surface_protocol_spec = executable(
   'dxmt9-wsi-surface-protocol-spec',
   'wsi_surface_protocol_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
   link_args: dxmt9_test_link_args,
 )
 

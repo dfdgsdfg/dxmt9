@@ -664,6 +664,77 @@ theorem format_policy_view_usage_sound (f : D3dFormat)
   | inl hsw => simp [hsw]
   | inr hsr => simp [hsr]
 
+-- W1.2: Unified texture view + shader-read one-fill suppression policy (closes hNotSuppressed gap).
+inductive SuppressedSwizzleKind where
+  | none
+  | x8AlphaOne
+  | floatR1
+  | floatRG1
+  deriving DecidableEq, Repr
+
+structure TextureViewPolicyResult where
+  needsShaderReadView : Bool
+  supportsSrgbView : Bool
+  suppressedSwizzle : SuppressedSwizzleKind
+  deriving DecidableEq, Repr
+
+def suppressedSwizzleKind (f : D3dFormat) (isRt suppressFloatRt suppressX8Rt : Bool) :
+    SuppressedSwizzleKind :=
+  if !suppressesViews f isRt suppressFloatRt suppressX8Rt then .none
+  else match f with
+    | .x8r8g8b8 | .x8b8g8r8 => .x8AlphaOne
+    | .r16f | .r32f => .floatR1
+    | .g16r16f | .g32r32f => .floatRG1
+    | _ => .none
+
+def resolveTextureViewPolicy (f : D3dFormat) (d24 d32s8 isRt suppressFloatRt suppressX8Rt : Bool) :
+    TextureViewPolicyResult :=
+  let pf := toMetalPixelFormat d24 d32s8 f
+  let srgb := toSrgbPixelFormat pf
+  let suppressed := suppressesViews f isRt suppressFloatRt suppressX8Rt
+  { needsShaderReadView := formatNeedsSwizzle f && !suppressed
+  , supportsSrgbView := (srgb != pf) && !suppressed
+  , suppressedSwizzle := suppressedSwizzleKind f isRt suppressFloatRt suppressX8Rt }
+
+theorem texture_view_policy_swizzle_complete (f : D3dFormat)
+    (d24 d32s8 isRt suppressFloatRt suppressX8Rt : Bool)
+    (hSwiz : formatNeedsSwizzle f = true) :
+    let p := resolveTextureViewPolicy f d24 d32s8 isRt suppressFloatRt suppressX8Rt
+    p.needsShaderReadView = true ∨ p.suppressedSwizzle ≠ .none := by
+  cases f <;> cases isRt <;> cases suppressFloatRt <;> cases suppressX8Rt <;>
+    simp [resolveTextureViewPolicy, suppressedSwizzleKind, suppressesViews,
+          suppressibleFloatRt, suppressibleX8Rt, formatNeedsSwizzle,
+          toShaderReadSwizzle, idSwizzle] at hSwiz ⊢
+
+-- Ordinal wrapper for CppExtract: matches `core::Format` -> `D3dFormat` subset
+-- (X8R8G8B8=22, X8B8G8R8=33, R16F=111, G16R16F=112, R32F=114, G32R32F=115).
+def resolveSuppressedSwizzleKindOrd (rawFmt : Nat) (isRt suppressFloatRt suppressX8Rt : Bool) :
+    SuppressedSwizzleKind :=
+  if !isRt then .none
+  else if suppressX8Rt && (rawFmt == 22 || rawFmt == 33) then .x8AlphaOne
+  else if suppressFloatRt && (rawFmt == 111 || rawFmt == 114) then .floatR1
+  else if suppressFloatRt && (rawFmt == 112 || rawFmt == 115) then .floatRG1
+  else .none
+
+def resolveTextureViewPolicyFromFlags (needsSwizzle hasSrgb isRt suppressFloatRt suppressX8Rt : Bool)
+    (rawFmt : Nat) : TextureViewPolicyResult :=
+  let sup := resolveSuppressedSwizzleKindOrd rawFmt isRt suppressFloatRt suppressX8Rt
+  let suppressed := sup != .none
+  { needsShaderReadView := needsSwizzle && !suppressed
+  , supportsSrgbView := hasSrgb && !suppressed
+  , suppressedSwizzle := sup }
+
+theorem resolveSuppressedSwizzleKindOrd_agrees (f : D3dFormat) (raw : Nat)
+    (hRaw : raw = match f with
+      | .x8r8g8b8 => 22 | .x8b8g8r8 => 33
+      | .r16f => 111 | .g16r16f => 112 | .r32f => 114 | .g32r32f => 115
+      | _ => 0)
+    (isRt suppressFloatRt suppressX8Rt : Bool) :
+    resolveSuppressedSwizzleKindOrd raw isRt suppressFloatRt suppressX8Rt =
+      suppressedSwizzleKind f isRt suppressFloatRt suppressX8Rt := by
+  subst hRaw
+  cases f <;> cases isRt <;> cases suppressFloatRt <;> cases suppressX8Rt <;> decide
+
 -- ============================================================================
 -- D3D9 Buffer Lock-Flag Bitmask Precedence & PE/Unix/Core Agreement (`R-VERIF-20.4`)
 -- ============================================================================

@@ -4,10 +4,10 @@
 
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
+#include "util/dxmt9_lean_validator_process.hpp"
 
 #include <array>
 #include <cstdint>
-#include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,30 +25,20 @@ struct CrossValidatorVerdict {
 class CrossValidatorClient {
 public:
   CrossValidatorClient() = default;
-  ~CrossValidatorClient();
+  ~CrossValidatorClient() = default;
 
   CrossValidatorClient(const CrossValidatorClient&) = delete;
   CrossValidatorClient& operator=(const CrossValidatorClient&) = delete;
 
   bool start(const std::string& validatorPath, std::string* outError = nullptr);
-  bool isRunning() const noexcept { return writeFp_ != nullptr && readFd_ >= 0 && pid_ > 0; }
-  const std::string& binaryPath() const noexcept { return path_; }
+  bool isRunning() const noexcept { return process_.isRunning(); }
+  const std::string& binaryPath() const noexcept { return process_.binaryPath(); }
 
   CrossValidatorVerdict validateCrossTrace(std::string_view traceV1Text);
   void close() noexcept;
 
 private:
-  CrossValidatorVerdict sendBlock(std::string_view beginCmd, std::string_view endCmd,
-                                  std::string_view traceText);
-  bool sendLineAndRead(std::string_view line, std::string& outReply);
-  bool readLine(std::string& outReply);
-
-  int pid_ = -1;
-  std::FILE* writeFp_ = nullptr;
-  int readFd_ = -1;
-  std::string readBuf_;
-  bool lastReadTimedOut_ = false;
-  std::string path_;
+  util::LeanValidatorProcess process_;
 };
 
 struct CrossShaderUsageClaim {

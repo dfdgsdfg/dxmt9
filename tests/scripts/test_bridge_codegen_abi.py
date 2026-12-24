@@ -170,12 +170,12 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         )
         canonical = GENERATOR.canonicalize_schema(protos, records)
 
-        self.assertEqual(len(protos), 98)
+        self.assertEqual(len(protos), 102)
         self.assertEqual(protos[0].name, "dxmt9c_factory_create")
         self.assertEqual(protos[-1].name, "dxmt9c_set_runtime_config")
         self.assertIn("op|ordinal=0|dxmt9c_factory_create|", canonical)
         self.assertIn(
-            "op|ordinal=97|dxmt9c_set_runtime_config|", canonical
+            "op|ordinal=101|dxmt9c_set_runtime_config|", canonical
         )
         record_names = {record.name for record in records}
         self.assertIn("D9CCommandChunk", record_names)
@@ -267,11 +267,16 @@ void dxmt9c_alpha(D9CDevice *device);
 
     def test_bridge_classification_covers_chunk_and_shared_slot_commit(self) -> None:
         source = (REPO_ROOT / "src" / "winemetal" / "winemetal_bridge.cpp").read_text()
-        self.assertGreaterEqual(
-            source.count("BridgeOpcode::dxmt9c_device_commit_chunk"), 2
-        )
-        self.assertGreaterEqual(
-            source.count("BridgeOpcode::dxmt9c_device_ring_doorbell"), 2
+        self.assertIn("dxmt9::bridge::classifyBridgeOpcodeClass(", source)
+        self.assertIn("dxmt9::bridge::classifyBridgeOpcodeDetail(", source)
+        self.assertEqual(GENERATOR.BRIDGE_OPCODE_CLASS["dxmt9c_device_commit_chunk"], "Draw")
+        self.assertEqual(GENERATOR.BRIDGE_OPCODE_DETAIL["dxmt9c_device_commit_chunk"], "CommitChunk")
+        self.assertEqual(GENERATOR.BRIDGE_OPCODE_CLASS["dxmt9c_device_ring_doorbell"], "Draw")
+        self.assertEqual(GENERATOR.BRIDGE_OPCODE_DETAIL["dxmt9c_device_ring_doorbell"], "CommitChunk")
+        self.assertEqual(GENERATOR.BRIDGE_OPCODE_CLASS["dxmt9c_device_prepare_reset"], "Lifecycle")
+        self.assertEqual(
+            GENERATOR.BRIDGE_OPCODE_DETAIL.get("dxmt9c_device_prepare_reset", "None"),
+            "None",
         )
 
 

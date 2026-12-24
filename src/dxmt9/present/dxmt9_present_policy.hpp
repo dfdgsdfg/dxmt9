@@ -10,6 +10,7 @@
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
 #include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "d3d9_present_pacing_policy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,8 +22,8 @@
 
 namespace dxmt9 {
 
-inline constexpr std::size_t kCommandChunkCount = 32;
-inline constexpr std::size_t kMaxQueuedChunks = kCommandChunkCount - 1;
+inline constexpr std::size_t kCommandChunkCount = present::kCommandChunkCount;
+inline constexpr std::size_t kMaxQueuedChunks = present::kMaxQueuedChunks;
 
 inline std::uint32_t backBufferLatencyCap(std::uint32_t backBufferCount) {
   const std::uint32_t normalized = std::max(1u, backBufferCount);
@@ -57,14 +58,7 @@ inline std::uint32_t resolvedPresentFrameLatency(std::uint32_t maxFrameLatency,
 
 inline std::uint64_t presentOrdinalBoundaryTarget(std::uint64_t presentOrdinal,
                                                   std::uint32_t maxFrameLatency) {
-  if (presentOrdinal == 0) {
-    return 0;
-  }
-  const std::uint64_t latency = std::clamp<std::uint64_t>(maxFrameLatency, 1u, kMaxQueuedChunks);
-  if (presentOrdinal <= latency) {
-    return 0;
-  }
-  return presentOrdinal - latency;
+  return present::presentOrdinalBoundaryTarget(presentOrdinal, maxFrameLatency);
 }
 
 struct PresentPacingDecision {

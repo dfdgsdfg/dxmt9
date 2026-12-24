@@ -3,6 +3,7 @@
 #include "config/runtime_config.hpp"
 #include "log/log.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,21 +15,149 @@ namespace dxmt9::core {
 
 namespace {
 
-bool isCompressedFormatImpl(Format format) {
+constexpr u32 makeFourCc(char a, char b, char c, char d) noexcept {
+  return static_cast<u32>(static_cast<u8>(a)) |
+         (static_cast<u32>(static_cast<u8>(b)) << 8u) |
+         (static_cast<u32>(static_cast<u8>(c)) << 16u) |
+         (static_cast<u32>(static_cast<u8>(d)) << 24u);
+}
+
+// Maps core::Format to the canonical D3DFORMAT / FOURCC code consumed by
+// Lean-generated `lookupD3d9FormatLayout`. BC4/BC5 alias ATI1/ATI2.
+constexpr u32 toLayoutD3d9Format(Format format) noexcept {
   switch (format) {
+    case Format::R8G8B8:
+      return 20u;
+    case Format::A8R8G8B8:
+      return 21u;
+    case Format::X8R8G8B8:
+      return 22u;
+    case Format::R5G6B5:
+      return 23u;
+    case Format::X1R5G5B5:
+      return 24u;
+    case Format::A1R5G5B5:
+      return 25u;
+    case Format::A4R4G4B4:
+      return 26u;
+    case Format::A8:
+      return 28u;
+    case Format::A2B10G10R10:
+      return 31u;
+    case Format::A8B8G8R8:
+      return 32u;
+    case Format::X8B8G8R8:
+      return 33u;
+    case Format::G16R16:
+      return 34u;
+    case Format::A2R10G10B10:
+      return 35u;
+    case Format::A16B16G16R16:
+      return 36u;
+    case Format::A8P8:
+      return 40u;
+    case Format::P8:
+      return 41u;
+    case Format::L8:
+      return 50u;
+    case Format::A8L8:
+      return 51u;
+    case Format::V8U8:
+      return 60u;
+    case Format::Q8W8V8U8:
+      return 63u;
+    case Format::V16U16:
+      return 64u;
+    case Format::D16_LOCKABLE:
+      return 70u;
+    case Format::D32:
+      return 71u;
+    case Format::D15S1:
+      return 73u;
+    case Format::D24S8:
+      return 75u;
+    case Format::D24X8:
+      return 77u;
+    case Format::D24X4S4:
+      return 79u;
+    case Format::D16:
+      return 80u;
+    case Format::L16:
+      return 81u;
+    case Format::D32F_LOCKABLE:
+    case Format::D32_LOCKABLE:
+      return 82u;
+    case Format::D24FS8:
+      return 83u;
+    case Format::S8_LOCKABLE:
+      return 85u;
+    case Format::INDEX16:
+      return 101u;
+    case Format::INDEX32:
+      return 102u;
+    case Format::Q16W16V16U16:
+      return 110u;
+    case Format::R16F:
+      return 111u;
+    case Format::G16R16F:
+      return 112u;
+    case Format::A16B16G16R16F:
+      return 113u;
+    case Format::R32F:
+      return 114u;
+    case Format::G32R32F:
+      return 115u;
+    case Format::A32B32G32R32F:
+      return 116u;
     case Format::DXT1:
+      return makeFourCc('D', 'X', 'T', '1');
     case Format::DXT2:
+      return makeFourCc('D', 'X', 'T', '2');
     case Format::DXT3:
+      return makeFourCc('D', 'X', 'T', '3');
     case Format::DXT4:
+      return makeFourCc('D', 'X', 'T', '4');
     case Format::DXT5:
+      return makeFourCc('D', 'X', 'T', '5');
     case Format::ATI1:
     case Format::BC4:
+      return makeFourCc('A', 'T', 'I', '1');
     case Format::ATI2:
     case Format::BC5:
-      return true;
+      return makeFourCc('A', 'T', 'I', '2');
+    case Format::YV12:
+      return makeFourCc('Y', 'V', '1', '2');
+    case Format::NV12:
+      return makeFourCc('N', 'V', '1', '2');
+    case Format::YUY2:
+      return makeFourCc('Y', 'U', 'Y', '2');
+    case Format::UYVY:
+      return makeFourCc('U', 'Y', 'V', 'Y');
+    case Format::DF16:
+      return makeFourCc('D', 'F', '1', '6');
+    case Format::DF24:
+      return makeFourCc('D', 'F', '2', '4');
+    case Format::INTZ:
+      return makeFourCc('I', 'N', 'T', 'Z');
     default:
-      return false;
+      return 0u;
   }
+}
+
+std::optional<dxmt9::d3d9::generated::FormatLayoutInfo> lookupCoreFormatLayout(
+    Format format) noexcept {
+  auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(toLayoutD3d9Format(format));
+  // Explicit backend CPU-storage override: INTZ is backed by Depth32Float_Stencil8
+  // (8 bpp, matching clearCpuDepthStencil and resource_format_boundary_spec).
+  if (info && format == Format::INTZ) {
+    info->blockBytes = 8u;
+  }
+  return info;
+}
+
+bool isCompressedFormatImpl(Format format) {
+  const auto layout = lookupCoreFormatLayout(format);
+  return layout && layout->compressed;
 }
 
 struct FormatEntry {
@@ -267,34 +396,24 @@ bool isCompressedFormat(Format format) {
 }
 
 u32 formatBlockWidth(Format format) {
-  if (isCompressedFormatImpl(format)) return 4u;
-  if (isPackedYuvFormat(format)) return 2u;
-  return 1u;
+  if (const auto layout = lookupCoreFormatLayout(format)) {
+    return layout->blockWidth;
+  }
+  return isPackedYuvFormat(format) ? 2u : 1u;
 }
 
 u32 formatBlockHeight(Format format) {
-  return isCompressedFormatImpl(format) ? 4u : 1u;
+  if (const auto layout = lookupCoreFormatLayout(format)) {
+    return layout->blockHeight;
+  }
+  return 1u;
 }
 
 u32 formatBlockBytes(Format format) {
-  switch (format) {
-    case Format::DXT1:
-    case Format::ATI1:
-    case Format::BC4:
-      return 8;
-    case Format::DXT2:
-    case Format::DXT3:
-    case Format::DXT4:
-    case Format::DXT5:
-    case Format::ATI2:
-    case Format::BC5:
-      return 16;
-    case Format::YUY2:
-    case Format::UYVY:
-      return 4;
-    default:
-      return bytesPerPixel(format);
+  if (const auto layout = lookupCoreFormatLayout(format)) {
+    return layout->blockBytes;
   }
+  return bytesPerPixel(format);
 }
 
 u32 formatRowPitch(Format format, u32 width) {
@@ -303,6 +422,9 @@ u32 formatRowPitch(Format format, u32 width) {
   }
   if (isPlanarYuvFormat(format)) {
     return (width + 3u) & ~3u;
+  }
+  if (const auto layout = lookupCoreFormatLayout(format)) {
+    return static_cast<u32>(dxmt9::d3d9::generated::formatRowPitch64(*layout, width));
   }
   if (isPackedYuvFormat(format)) {
     return ((width + 1u) / 2u) * 4u;
@@ -317,7 +439,13 @@ u32 formatRowPitch(Format format, u32 width) {
 }
 
 u32 formatRowCount(Format format, u32 height) {
-  if (height == 0 || formatBlockBytes(format) == 0) {
+  if (height == 0) {
+    return 0;
+  }
+  if (const auto layout = lookupCoreFormatLayout(format)) {
+    return static_cast<u32>(dxmt9::d3d9::generated::formatRowCount64(*layout, height));
+  }
+  if (formatBlockBytes(format) == 0) {
     return 0;
   }
   const u32 blockHeight = formatBlockHeight(format);
@@ -561,8 +689,7 @@ bool formatSupportsUsage(Format format, u32 usage, const BackendLimits& limits) 
 }
 
 bool isDisplayModeFormat(Format format) {
-  const auto* info = findFormatInfo(format);
-  return info && info->renderTarget && !info->depthStencil && !info->compressed;
+  return dxmt9::d3d9::generated::isFactoryDisplayModeFormat(toLayoutD3d9Format(format));
 }
 
 std::vector<DisplayMode> makeAdapterModes(Format format, const BackendLimits& limits) {

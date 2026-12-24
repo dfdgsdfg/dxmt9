@@ -696,4 +696,116 @@ theorem buggy_abi_decl_maxconst_mismatch_rejected :
     validateAbiTransform .strict baseAbiCfgNoFlags preIr midIr aw = false := by
   decide
 
+-- 30. W0.3: PS sample missing required float R one-fill (r,1,1,1) rejected.
+theorem buggy_abi_missing_float_r_one_fill_rejected :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with
+      boundTextureMask := 1, floatRtOneFillPacked := 1 }
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0 }]
+      samplers := #[{ index := 0, texType := .twoD, isDepth := false, isShadow := false, isHalf := false, fusedTileSlot := none }]
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := true, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = false := by
+  decide
+
+-- 31. W0.3: PS sample with RG one-fill when R one-fill is required is rejected.
+theorem buggy_abi_swapped_r_rg_one_fill_rejected :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with
+      boundTextureMask := 1, floatRtOneFillPacked := 1 }
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0 }]
+      samplers := #[{ index := 0, texType := .twoD, isDepth := false, isShadow := false, isHalf := false, fusedTileSlot := none }]
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 3, 4, 5, 6, 7, 8], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := true, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 4, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 3 0 },
+        { result := 5, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 3 1 },
+        { result := 6, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 7, ty := ⟨.float32, 4⟩, dead := false, payload := .constructVec 4 5 6 6 4 },
+        { result := 8, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 7 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, none, none, none, none, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = false := by
+  decide
+
+-- 32. W0.3: VS VTF SampleTex kill without active x8/float one-fill is rejected.
+theorem buggy_abi_vs_sample_kill_without_one_fill_rejected :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with
+      isVs := true, boundTextureMask := 0, floatRtOneFillPacked := 0 }
+    let preIr : IrModule := { baseEmptyIr true with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0 }]
+      samplers := #[{ index := 0, texType := .twoD, isDepth := false, isShadow := false, isHalf := false, fusedTileSlot := none }]
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := true, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = false := by
+  decide
+
+-- 33. W0.3: Valid VS VTF SampleTex rewrite with float R one-fill (global slot 16) is accepted.
+theorem pos_abi_vs_sample_float_r_one_fill_accepted :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with
+      isVs := true, floatRtOneFillPacked := (1 <<< 32) }
+    let preIr : IrModule := { baseEmptyIr true with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0 }]
+      outFieldCount := 1
+      samplers := #[{ index := 0, texType := .twoD, isDepth := false, isShadow := false, isHalf := false, fusedTileSlot := none }]
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 3, 4, 5, 6, 7], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 2⟩, dead := false, payload := .constFloat4 0 0 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := true, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false false none },
+        { result := 4, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 3 0 },
+        { result := 5, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat bitsOneF32 },
+        { result := 6, ty := ⟨.float32, 4⟩, dead := false, payload := .constructVec 4 5 5 5 4 },
+        { result := 7, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 6 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, none, none, none, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = true := by
+  decide
+
 end Dxmt9MslValidator

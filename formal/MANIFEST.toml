@@ -34,7 +34,7 @@ proof_modules = [
   "Dxmt9Rings/BumpRingPolicy.lean",
   "Dxmt9Rings/RenameRing.lean",
 ]
-check_codegen = false
+check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Rings/AxiomAudit.lean"
@@ -89,7 +89,7 @@ proof_modules = [
   "Dxmt9Reduction/Shrinker.lean",
   "Dxmt9Reduction/FiniteBounds.lean",
 ]
-check_codegen = false
+check_codegen = true
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9State/AxiomAudit.lean"
@@ -552,6 +552,13 @@ lean_module = "Dxmt9Semantics.FvfTopologySemantics"
 requirements = ["R-VERIF-30", "F-BACK-5.1", "F-REC-1.2"]
 
 [[generated_header]]
+key = "chunk_layout"
+target = "src/d3d9/wire/generated/d3d9_chunk_layout_tables.generated.hpp"
+domain = "direct_wire"
+lean_module = "Dxmt9Wire.ChunkValidateV2"
+requirements = ["R-VERIF-15.1", "R-VERIF-10.4"]
+
+[[generated_header]]
 key = "format_layout"
 target = "src/d3d9/wire/generated/d3d9_format_layout_tables.generated.hpp"
 domain = "formats"
@@ -826,7 +833,11 @@ lean_modules = [
 ]
 tla_domain = "rings"
 generated_headers = []
-bound_sources = ["src/d3d9/provider/device_c_dense_table.hpp"]
+bound_sources = [
+  "src/d3d9/provider/device_c_dense_table.hpp",
+  "src/d3d9/wire/d3d9_shared_upload_ring.hpp",
+  "src/d3d9/wire/d3d9_uma_const_ring.hpp",
+]
 verification_tests = ["dxmt9-ring-lean-differential-spec"]
 gpu_oracles = ["dxmt9-pe-const-cut-and-uma-ring-prop-spec"]
 exclusions = ["ARM64/x86 weak hardware memory reordering", "OS thread scheduler fairness", "Metal driver internals"]
@@ -854,6 +865,9 @@ generated_headers = [
 bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.cpp",
+  "src/d3d9/provider/device_c_chunk_validate.cpp",
+  "src/dxmt9/metal/dxmt9_command_queue.mm",
+  "src/dxmt9/metal/dxmt9_direct_encode_queue.cpp",
 ]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-formal-lean-differential-spec"]
 gpu_oracles = ["dxmt9-direct-wire-metal-oracle-spec", "dxmt9-command-stream-metal-oracle-spec"]
@@ -928,6 +942,7 @@ bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
   "src/d3d9/provider/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
+  "src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp",
   "src/dxmt9/resources/dxmt9_resource_pool_texture.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
@@ -949,6 +964,8 @@ generated_headers = ["src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.
 bound_sources = [
   "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
+  "src/dxmt9/pipeline/dxmt9_archive_prewarm.mm",
+  "src/dxmt9/pipeline/dxmt9_shader_archive.mm",
 ]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]

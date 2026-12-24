@@ -528,9 +528,17 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
       cpp.backBufferWidth > kPeMaxTextureExtent || cpp.backBufferHeight > kPeMaxTextureExtent) {
     return D3DERR_INVALIDCALL;
   }
+  const auto* const resetCmdRingHdr =
+      semanticRecorderState_
+          ? semanticRecorderState_->sharedCommandRingHeader.load(std::memory_order_acquire)
+          : nullptr;
+  const bool resetRingFailStop =
+      resetCmdRingHdr != nullptr &&
+      __atomic_load_n(&resetCmdRingHdr->failStop, __ATOMIC_ACQUIRE) != 0u;
   const HRESULT flushHr = flushPeRecorder(
       PeRecorderFlushReason::Reset,
-      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
+      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned() ||
+                                 resetRingFailStop));
   if (FAILED(flushHr)) return flushHr;
   // Release internal bound slots first so defaultPoolResourceRefs_ reflects
   // only user-held POOL_DEFAULT resources (test_reset_resources_policy), while
@@ -553,6 +561,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     recorderState_.stateBlockTransaction.resetFailed();
     if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
     return D3DERR_INVALIDCALL;
+  }
+  const HRESULT prepHr = hr32(dxmt9c_device_prepare_reset(dev_));
+  if (FAILED(prepHr)) {
+    recorderState_.stateBlockTransaction.resetFailed();
+    if (dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) deviceNotReset_ = true;
+    return prepHr;
   }
   D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
   if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
@@ -1987,10 +2001,23 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     cdme.format = (uint32_t)pFsMode->Format;
     cdme.scanLineOrdering = (uint32_t)pFsMode->ScanLineOrdering;
   }
+  const auto* const resetCmdRingHdr =
+      semanticRecorderState_
+          ? semanticRecorderState_->sharedCommandRingHeader.load(std::memory_order_acquire)
+          : nullptr;
+  const bool resetRingFailStop =
+      resetCmdRingHdr != nullptr &&
+      __atomic_load_n(&resetCmdRingHdr->failStop, __ATOMIC_ACQUIRE) != 0u;
   const HRESULT flushHr = flushPeRecorder(
       PeRecorderFlushReason::Reset,
-      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
+      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned() ||
+                                 resetRingFailStop));
   if (FAILED(flushHr)) return flushHr;
+  const HRESULT prepHr = hr32(dxmt9c_device_prepare_reset(dev_));
+  if (FAILED(prepHr)) {
+    recorderState_.stateBlockTransaction.resetFailed();
+    return prepHr;
+  }
   D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
   if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
       FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {

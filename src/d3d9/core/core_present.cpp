@@ -64,17 +64,11 @@ HResult validatePresentParameters(const PresentParameters& params, bool extended
 
 HResult validateFullscreenModeRelation(const PresentParameters& params,
                                        const DisplayModeEx* fullscreenMode) {
-  if (!fullscreenMode) {
-    return D3D_OK;
-  }
-  if (params.windowed) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (fullscreenMode->width != params.backBufferWidth ||
-      fullscreenMode->height != params.backBufferHeight) {
-    return D3DERR_INVALIDCALL;
-  }
-  return D3D_OK;
+  const bool valid = dxmt9::d3d9::generated::validateResetExMode(
+      params.windowed, fullscreenMode != nullptr, 0u, 0u,
+      fullscreenMode ? fullscreenMode->width : 0u, fullscreenMode ? fullscreenMode->height : 0u,
+      params.backBufferWidth, params.backBufferHeight);
+  return valid ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
 PresentParameters applyFullscreenMode(PresentParameters params,

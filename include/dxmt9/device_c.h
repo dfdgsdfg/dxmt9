@@ -1153,6 +1153,7 @@ DXMT9_NODISCARD int32_t dxmt9c_device_get_shared_progress(D9CDevice*, uint64_t* 
 DXMT9_NODISCARD int32_t dxmt9c_device_get_caps(D9CDevice*, D9CCaps* out);
 DXMT9_NODISCARD int32_t dxmt9c_device_test_cooperative_level(D9CDevice*);
 DXMT9_NODISCARD int32_t dxmt9c_device_check_device_state(D9CDevice*, uint64_t destWindow);
+DXMT9_NODISCARD int32_t dxmt9c_device_prepare_reset(D9CDevice*);
 DXMT9_NODISCARD int32_t dxmt9c_device_reset(D9CDevice*, const D9CPresentParams*);
 DXMT9_NODISCARD int32_t dxmt9c_device_reset_ex(D9CDevice*, const D9CPresentParams*,
                                                const D9CDisplayModeEx*);

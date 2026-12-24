@@ -17,6 +17,7 @@
 #include "resources/dxmt9_replay_waterline.hpp"
 #include "shader/dxmt9_shader_air_cache_axes.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
+#include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1420,6 +1421,43 @@ void testChunkPassDagAndFusionDifferential(LeanOracleClient& oracle) {
   }
 }
 
+void testChunkLayoutAndRingReserveDifferential() {
+  using dxmt9::d3d9::generated::kPayloadFirstArenaOffset;
+  using dxmt9::d3d9::generated::tryReserveMonotonicRing;
+  using dxmt9::d3d9::generated::validateContiguousChunkGeometry;
+  using dxmt9::d3d9::generated::validatePayloadFirstChunkGeometry;
+
+  CHECK_EQ(kPayloadFirstArenaOffset, 64ull);
+  CHECK(validateContiguousChunkGeometry(140ull, 48ull, 112ull, 128ull, 2u, 1u, 12u));
+  CHECK(!validateContiguousChunkGeometry(139ull, 48ull, 112ull, 128ull, 2u, 1u, 12u));
+  CHECK(!validateContiguousChunkGeometry(140ull, 49ull, 112ull, 128ull, 2u, 1u, 12u));
+  CHECK(!validateContiguousChunkGeometry(140ull, 48ull, 116ull, 128ull, 2u, 1u, 12u));
+  CHECK(!validateContiguousChunkGeometry(140ull, 48ull, 112ull, 130ull, 2u, 1u, 12u));
+  CHECK(validatePayloadFirstChunkGeometry(160ull, 80ull, 144ull, 64ull, 2u, 1u, 10u));
+  CHECK(!validatePayloadFirstChunkGeometry(160ull, 74ull, 144ull, 64ull, 2u, 1u, 10u));
+  CHECK(!validatePayloadFirstChunkGeometry(160ull, 80ull, 144ull, 48ull, 2u, 1u, 10u));
+  CHECK(!validatePayloadFirstChunkGeometry(159ull, 80ull, 144ull, 64ull, 2u, 1u, 10u));
+  CHECK(!validateContiguousChunkGeometry(0ull, 48ull, 112ull, 128ull, 0xffffffffu, 0u, 0u));
+  CHECK(!validatePayloadFirstChunkGeometry(0ull, 80ull, 144ull, 64ull, 0xffffffffu, 0u, 0u));
+
+  {
+    const auto r = tryReserveMonotonicRing(0ull, 0ull, 1024ull, 256ull);
+    CHECK(r.ok && r.cursor == 0ull && r.physOffset == 0u && r.nextCursor == 256ull);
+  }
+  {
+    const auto r = tryReserveMonotonicRing(900ull, 512ull, 1024ull, 256ull);
+    CHECK(r.ok && r.cursor == 1024ull && r.physOffset == 0u && r.nextCursor == 1280ull);
+  }
+  CHECK(!tryReserveMonotonicRing(900ull, 0ull, 1024ull, 256ull).ok);
+  CHECK(!tryReserveMonotonicRing(0ull, 0ull, 1000ull, 16ull).ok);
+  CHECK(!tryReserveMonotonicRing(0ull, 0ull, 1024ull, 0ull).ok);
+  CHECK(!tryReserveMonotonicRing(0ull, 0ull, 1024ull, 2048ull).ok);
+  CHECK(!tryReserveMonotonicRing(10ull, 20ull, 1024ull, 16ull).ok);
+  CHECK(!tryReserveMonotonicRing(~std::uint64_t{0u} - 8ull, ~std::uint64_t{0u} - 16ull, 1024ull,
+                                 256ull)
+             .ok);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1450,6 +1488,7 @@ int main(int argc, char** argv) {
   testChunkPassDagAndFusionDifferential(oracle);
   testShaderPolicyDifferential(oracle);
   testSafeReductionsDifferential(oracle);
+  testChunkLayoutAndRingReserveDifferential();
 
   oracle.close();
   std::printf(

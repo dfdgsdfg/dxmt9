@@ -44,6 +44,7 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.UploadRing.trackerRefines_preserved_deferred
 #print axioms Dxmt9Rings.UploadRing.trackerInv_preserved_deferred
 #print axioms Dxmt9Rings.UploadRing.out_of_order_completeDeferred_overtakes
+#print axioms Dxmt9Rings.UploadRing.tryReserveMonotonic_sound
 
 -- R-VERIF-10.5: UMA Constant & UP Ring
 #print axioms Dxmt9Rings.UmaConstRing.umaAlloc_aligned_waterline_safe

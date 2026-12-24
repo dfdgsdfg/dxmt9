@@ -273,6 +273,10 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
 
 }  // namespace
 
+extern "C" int32_t dxmt9c_device_prepare_reset(D9CDevice* d) {
+  return prepareDeviceForReset(d, "dxmt9c_device_prepare_reset");
+}
+
 extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp) {
   if (const int32_t prepHr = prepareDeviceForReset(d, "dxmt9c_device_reset");
       prepHr != dxmt9::core::D3D_OK) {

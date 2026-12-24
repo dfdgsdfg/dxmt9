@@ -1,7 +1,8 @@
 #pragma once
 
+#include "util/dxmt9_lean_validator_process.hpp"
+
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <string_view>
 
@@ -16,28 +17,20 @@ struct AirValidatorVerdict {
 class AirValidatorClient {
 public:
   AirValidatorClient() = default;
-  ~AirValidatorClient();
+  ~AirValidatorClient() = default;
 
   AirValidatorClient(const AirValidatorClient&) = delete;
   AirValidatorClient& operator=(const AirValidatorClient&) = delete;
 
   bool start(const std::string& validatorPath, std::string* outError = nullptr);
-  bool isRunning() const noexcept { return writeFp_ != nullptr && readFd_ >= 0 && pid_ > 0; }
-  const std::string& binaryPath() const noexcept { return path_; }
+  bool isRunning() const noexcept { return process_.isRunning(); }
+  const std::string& binaryPath() const noexcept { return process_.binaryPath(); }
 
   AirValidatorVerdict validateTrace(std::string_view traceV1Text);
   void close() noexcept;
 
 private:
-  bool sendLineAndRead(std::string_view line, std::string& outReply);
-  bool readLine(std::string& outReply);
-
-  int pid_ = -1;
-  std::FILE* writeFp_ = nullptr;
-  int readFd_ = -1;
-  std::string readBuf_;
-  bool lastReadTimedOut_ = false;
-  std::string path_;
+  util::LeanValidatorProcess process_;
 };
 
 enum class RuntimeAirCertifyMode : std::uint8_t {

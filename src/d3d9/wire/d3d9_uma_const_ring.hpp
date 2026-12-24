@@ -1,7 +1,9 @@
 #pragma once
 
+// @formal-binding: domain=rings lean=Dxmt9Rings.UmaConstRing tla=formal/tla/rings/ZeroCopyUmaRingAndRename.tla
+
 #include "dxmt9/thread_safety.hpp"
-#include "generated/d3d9_fvf_topology_tables.generated.hpp"
+#include "generated/d3d9_chunk_layout_tables.generated.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -150,24 +152,15 @@ struct UmaConstRingAllocator {
         (alignedBytes & (kUmaConstRingAlign - 1u)) != 0u || alignedBytes > capacity) {
       return out;
     }
-    const std::uint64_t mask = static_cast<std::uint64_t>(capacity) - 1u;
-    std::uint64_t cand = writeCursor;
-    const std::uint32_t phys = static_cast<std::uint32_t>(cand & mask);
-    if (generated::ringTailNeedsWrap(phys, alignedBytes, capacity)) {
-      const auto pad = capacity - phys;
-      if (cand > UINT64_MAX - pad) return out;
-      cand += pad;
-    }
-    if (cand > UINT64_MAX - alignedBytes || writeCursor < gpuCompletedCursor) {
+    const auto reserved =
+        generated::tryReserveMonotonicRing(writeCursor, gpuCompletedCursor, capacity, alignedBytes);
+    if (!reserved.ok) {
       return out;
     }
-    if ((cand + alignedBytes) - gpuCompletedCursor > static_cast<std::uint64_t>(capacity)) {
-      return out;
-    }
-    writeCursor = cand + alignedBytes;
+    writeCursor = reserved.nextCursor;
     out.ok = true;
-    out.cursor = cand;
-    out.physOffset = static_cast<std::uint32_t>(cand & mask);
+    out.cursor = reserved.cursor;
+    out.physOffset = reserved.physOffset;
     out.alignedBytes = alignedBytes;
     return out;
   }

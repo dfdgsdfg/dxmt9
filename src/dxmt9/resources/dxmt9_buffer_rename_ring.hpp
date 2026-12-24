@@ -1,5 +1,9 @@
 #pragma once
 
+// @formal-binding: domain=resources lean=Dxmt9Lifetime.Lifetime tla=formal/tla/resources/BufferBackingVersioning.tla
+
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+
 #include <cstdint>
 #include <span>
 
@@ -29,15 +33,17 @@ struct RenameSlotChoice {
 constexpr RenameSlotChoice selectDiscardRenameSlot(std::span<const RenameSlotMeta> slots,
                                                    std::uint32_t activeIndex,
                                                    std::uint64_t completedSeqId) noexcept {
-  if (activeIndex < slots.size() && slots[activeIndex].lastUsedSeqId <= completedSeqId &&
-      !slots[activeIndex].replayResident) {
+  if (activeIndex < slots.size() &&
+      convert::generated::isResourceRetired(slots[activeIndex].lastUsedSeqId, completedSeqId,
+                                            slots[activeIndex].replayResident)) {
     return RenameSlotChoice{BufferBackingSelection::ActiveIdle, activeIndex};
   }
   for (std::size_t i = 0; i < slots.size(); ++i) {
     if (i == activeIndex) {
       continue;
     }
-    if (slots[i].lastUsedSeqId <= completedSeqId && !slots[i].replayResident) {
+    if (convert::generated::isResourceRetired(slots[i].lastUsedSeqId, completedSeqId,
+                                              slots[i].replayResident)) {
       return RenameSlotChoice{BufferBackingSelection::ReusedIdle, static_cast<std::uint32_t>(i)};
     }
   }
@@ -153,7 +159,8 @@ inline constexpr std::uint64_t kRenameRingTrimTtlSeqs = 300u;
       break;
     }
     const auto& meta = slots[i];
-    if (meta.replayResident || meta.lastUsedSeqId > completedSeqId) {
+    if (!convert::generated::isResourceRetired(meta.lastUsedSeqId, completedSeqId,
+                                               meta.replayResident)) {
       break;
     }
     if ((completedSeqId - meta.lastUsedSeqId) < ttlSeqs) {

@@ -29,6 +29,7 @@ structure AbiInputConfig where
   halfSampleSafeMask : Nat
   fetch4SamplerMask : Nat
   x8AlphaOneMask : Nat
+  floatRtOneFillPacked : Nat := 0
   flipSample2D : Bool
   samplerLodBias : Bool
   fusedTileInputCount : Nat

@@ -233,6 +233,31 @@ std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
   return std::nullopt;
 }
 
+ValueId emitPostSampleOneFill(AbiBuilder& b, ValueId res, u32 globalStage, const IrAbiContract& abi,
+                              bool applyFloatFill, PrecisionHint origPrecision) {
+  if (globalStage < core::kMaxSamplers && ((abi.x8AlphaOneTextureMask & (1u << globalStage)) != 0u)) {
+    ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+    ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
+    ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
+    ValueId one = b.constF32(1.0f);
+    res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
+  }
+  if (applyFloatFill && globalStage < core::kMaxSamplers) {
+    const u32 floatFill = static_cast<u32>((abi.floatRtOneFillPacked >> (globalStage * 2u)) & 0x3ull);
+    if (floatFill == 1u) {
+      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+      ValueId one = b.constF32(1.0f);
+      res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, one, one, one}, 4u}, origPrecision);
+    } else if (floatFill == 2u) {
+      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+      ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
+      ValueId one = b.constF32(1.0f);
+      res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, one, one}, 4u}, origPrecision);
+    }
+  }
+  return res;
+}
+
 ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPrecision,
                             const IrAbiContract& abi, const drawshader::ShaderSourceContext& ctx,
                             bool ps1x) {
@@ -365,27 +390,8 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     res = b.emit(ValueType::f32Ty(4u), ConstructVec{{d0, d0, d0, b.constF32(1.0f)}, 4u});
   }
 
-  if (stage < core::kMaxSamplers && ((abi.x8AlphaOneTextureMask & (1u << stage)) != 0u)) {
-    ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
-    ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
-    ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
-    ValueId one = b.constF32(1.0f);
-    res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
-  }
-  if (!isFetch4 && stage < core::kMaxFragmentSamplers) {
-    const u32 floatFill = static_cast<u32>((abi.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
-    if (floatFill == 1u) {
-      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
-      ValueId one = b.constF32(1.0f);
-      res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, one, one, one}, 4u}, origPrecision);
-    } else if (floatFill == 2u) {
-      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
-      ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
-      ValueId one = b.constF32(1.0f);
-      res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, one, one}, 4u}, origPrecision);
-    }
-  }
-  return res;
+  return emitPostSampleOneFill(b, res, stage, abi, !isFetch4 && stage < core::kMaxFragmentSamplers,
+                               origPrecision);
 }
 
 OutputSlotKey normalizedPreAbiKey(D3DShaderStage stage, const OutputDecl& o) noexcept {
@@ -1370,27 +1376,8 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
               copy.ps1BumpDelta.reset();
               const PrecisionHint origPrecision = inst.precision;
               ValueId rep = builder.emit(ValueType::f32Ty(4u), copy, origPrecision);
-              if (needsX8) {
-                ValueId r = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 0u}, origPrecision);
-                ValueId g = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 1u}, origPrecision);
-                ValueId bl =
-                    builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 2u}, origPrecision);
-                ValueId one = builder.constF32(1.0f);
-                rep = builder.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u},
-                                   origPrecision);
-              }
-              if (floatFill == 1u) {
-                ValueId r = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 0u}, origPrecision);
-                ValueId one = builder.constF32(1.0f);
-                rep = builder.emit(ValueType::f32Ty(4u), ConstructVec{{r, one, one, one}, 4u},
-                                   origPrecision);
-              } else if (floatFill == 2u) {
-                ValueId r = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 0u}, origPrecision);
-                ValueId g = builder.emit(ValueType::f32Ty(1u), ExtractLane{rep, 1u}, origPrecision);
-                ValueId one = builder.constF32(1.0f);
-                rep = builder.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, one, one}, 4u},
-                                   origPrecision);
-              }
+              rep = emitPostSampleOneFill(builder, rep, globalStage, abi, /*applyFloatFill=*/true,
+                                          origPrecision);
               remap[idx] = rep;
               mod.instructions[idx].dead = true;
               continue;
@@ -1500,6 +1487,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
     inSnap.halfSampleSafeMask = static_cast<u32>(finalAbi.halfSampleSafeMask);
     inSnap.fetch4SamplerMask = static_cast<u32>(finalAbi.fetch4SamplerMask);
     inSnap.x8AlphaOneMask = static_cast<u32>(finalAbi.x8AlphaOneTextureMask);
+    inSnap.floatRtOneFillPacked = finalAbi.floatRtOneFillPacked;
     inSnap.flipSample2D = finalAbi.forcePixelVFlip;
     inSnap.samplerLodBias = finalAbi.usesSamplerLodBias;
     inSnap.fusedTileInputCount = finalAbi.fusedTileInputCount;

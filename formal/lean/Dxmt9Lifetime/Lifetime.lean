@@ -15,6 +15,29 @@ def kMaxGeneration : Nat := 4294967295
 def canReclaimRecord (destroyPending : Bool) (lastUsedSeqId completedSeqId : Nat) : Bool :=
   destroyPending && decide (lastUsedSeqId ≤ completedSeqId)
 
+-- W1.4: Unified retirement predicate requiring explicit `replayResident` flag.
+def isResourceRetired (lastUsedSeqId completedSeqId : Nat) (replayResident : Bool) : Bool :=
+  decide (lastUsedSeqId ≤ completedSeqId) && !replayResident
+
+def canReclaimRetiredRecord (destroyPending : Bool) (lastUsedSeqId completedSeqId : Nat)
+    (replayResident : Bool) : Bool :=
+  destroyPending && isResourceRetired lastUsedSeqId completedSeqId replayResident
+
+theorem isResourceRetired_sound {lastUsed completed : Nat} {replayResident : Bool}
+    (h : isResourceRetired lastUsed completed replayResident = true) :
+    lastUsed ≤ completed ∧ replayResident = false := by
+  unfold isResourceRetired at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+  exact h
+
+theorem canReclaimRetiredRecord_sound {destroyPending : Bool} {lastUsed completed : Nat}
+    {replayResident : Bool}
+    (h : canReclaimRetiredRecord destroyPending lastUsed completed replayResident = true) :
+    destroyPending = true ∧ lastUsed ≤ completed ∧ replayResident = false := by
+  unfold canReclaimRetiredRecord at h
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1, isResourceRetired_sound h.2⟩
+
 def markStampUpper (current stamp : Nat) : Nat :=
   if stamp > current then stamp else current
 

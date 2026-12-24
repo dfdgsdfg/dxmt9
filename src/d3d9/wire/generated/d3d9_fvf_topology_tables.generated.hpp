@@ -147,11 +147,6 @@ inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;
   return ((((((((opcode) >= (1ull))) && (((opcode) <= (23ull))))) && (((((payloadBytes) & (3ull))) == (0ull))))) && (((flatPacketFrameBytes(payloadBytes)) <= (remainingBytes))));
 }
 
-// @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.ringTailNeedsWrap
-[[nodiscard]] inline constexpr bool ringTailNeedsWrap(std::uint64_t cursorBytes, std::uint64_t frameBytes, std::uint64_t ringCapBytes) noexcept {
-  return (((static_cast<std::uint64_t>(cursorBytes) + static_cast<std::uint64_t>(frameBytes))) > (ringCapBytes));
-}
-
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.producerIdentityImportable
 [[nodiscard]] inline constexpr bool producerIdentityImportable(std::uint64_t firstEvent, std::uint64_t lastEvent, std::uint64_t firstSource, std::uint64_t lastSource) noexcept {
   const auto absent_0 = ((((((((firstEvent) == (0ull))) && (((lastEvent) == (0ull))))) && (((firstSource) == (0ull))))) && (((lastSource) == (0ull))));

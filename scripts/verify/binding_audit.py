@@ -518,11 +518,12 @@ def _collect_reachable_source_files(repo_root: Path) -> set[Path] | None:
     return reachable
 
 
-def _collect_qualified_lean_defs(lean_sem_dir: Path) -> set[str]:
+def _collect_qualified_lean_defs(lean_root: Path, proof_modules: list[str]) -> set[str]:
     defs: set[str] = set()
-    if not lean_sem_dir.is_dir():
-        return defs
-    for p in sorted(lean_sem_dir.glob("*.lean")):
+    for rel in proof_modules:
+        p = lean_root / rel
+        if not p.is_file():
+            continue
         cur_ns: list[str] = []
         for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
             m_ns = re.match(r"^\s*namespace\s+([A-Za-z0-9_.]+)", ln)
@@ -539,6 +540,141 @@ def _collect_qualified_lean_defs(lean_sem_dir: Path) -> set[str]:
             if m_def:
                 defs.add(".".join(cur_ns + [m_def.group(1)]))
     return defs
+
+
+_LITERAL_ARG_RE = re.compile(
+    r"^(?:true|false|nullptr|0[xX][0-9a-fA-F]+[uUlL]*|\d+[uUlL]*|(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z_][A-Za-z0-9_]*)$"
+)
+_CAST_WRAPPER_RE = re.compile(r"^(?:static_cast|reinterpret_cast|const_cast|bit_cast)\s*<[^>]+>\s*\((.+)\)$")
+_PHASE_POLICY_FNS = frozenset({"queryCooperativeLevel", "queryCheckDeviceState"})
+# Pure constant-slot index resolvers where all-literal arguments are intentional
+# compile-time slot lookups rather than bypassed runtime policy checks.
+_EXCLUDED_CONST_CALL_FNS = frozenset({"canonicalBufferSlot"})
+# Explicit tiny allowlist for pre-existing constant-literal decision calls pending
+# Wave 2 DeviceHealth unification or living inside preserved files.
+_CONST_LITERAL_CALL_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({
+    ("src/d3d9/pe/d3d9_pe_device_com_cold.cpp", "queryCooperativeLevel"),
+})
+
+
+def _strip_cpp_casts(expr: str) -> str:
+    cur = expr.strip()
+    while True:
+        while cur.startswith("(") and _skip_balanced(cur, 0, "(", ")") == len(cur):
+            cur = cur[1:-1].strip()
+        m = _CAST_WRAPPER_RE.match(cur)
+        if not m:
+            break
+        cur = m.group(1).strip()
+    return cur
+
+
+def _split_top_level_args(arg_str: str) -> list[str]:
+    args: list[str] = []
+    cur: list[str] = []
+    paren = 0
+    angle = 0
+    brace = 0
+    for ch in arg_str:
+        if ch == "," and paren == 0 and angle == 0 and brace == 0:
+            piece = "".join(cur).strip()
+            if piece:
+                args.append(piece)
+            cur = []
+            continue
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        cur.append(ch)
+    piece = "".join(cur).strip()
+    if piece:
+        args.append(piece)
+    return args
+
+
+def _collect_extracted_fn_arities(repo_root: Path, manifest: dict) -> dict[str, int]:
+    lean_extract_fn_re = re.compile(
+        r"//\s*@lean-extracted:\s*[A-Za-z0-9_.]+\s*\n"
+        r"(?:\[\[[^\]]+\]\]\s*)?(?:static\s+)?(?:inline\s+constexpr|constexpr\s+inline|inline|constexpr)\s+"
+        r"[^\(\n;=]+?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)"
+    )
+    arities: dict[str, int] = {}
+    for entry in manifest.get("generated_header", []):
+        hdr_path = repo_root / entry["target"]
+        if not hdr_path.is_file():
+            continue
+        text = hdr_path.read_text(encoding="utf-8", errors="ignore")
+        for m in lean_extract_fn_re.finditer(text):
+            fn_name = m.group(1)
+            params = m.group(2).strip()
+            if not params or params == "void":
+                continue
+            count = len(_split_top_level_args(params))
+            if count >= 2 and fn_name not in _EXCLUDED_CONST_CALL_FNS:
+                arities[fn_name] = count
+    return arities
+
+
+def _audit_constant_literal_calls(
+    repo_root: Path,
+    manifest: dict,
+    reachable_files: set[Path] | None,
+    known_macros: set[str],
+) -> list[str]:
+    errors: list[str] = []
+    arities = _collect_extracted_fn_arities(repo_root, manifest)
+    if not arities:
+        return errors
+    names_alt = "|".join(re.escape(n) for n in sorted(arities))
+    call_re = re.compile(rf"(?<!\.)(?<!->)(?<![A-Za-z0-9_])({names_alt})\s*\(")
+    for root_name in ("src", "include"):
+        root = repo_root / root_name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix not in SOURCE_EXTS:
+                continue
+            if "generated" in path.parts:
+                continue
+            if reachable_files is not None and path.resolve() not in reachable_files:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            cleaned = _strip_preprocessor_if0(
+                _strip_cpp_comments_and_strings(path.read_text(encoding="utf-8", errors="ignore")),
+                known_macros,
+            )
+            for m in call_re.finditer(cleaned):
+                fn_name = m.group(1)
+                if _prev_token_is_type(cleaned, m.start(1)):
+                    continue
+                open_idx = m.end() - 1
+                close_idx = _skip_balanced(cleaned, open_idx, "(", ")")
+                if close_idx < 0:
+                    continue
+                raw_args = cleaned[open_idx + 1 : close_idx - 1]
+                args = _split_top_level_args(raw_args)
+                if len(args) != arities[fn_name]:
+                    continue
+                stripped_args = [_strip_cpp_casts(a) for a in args]
+                all_const = all(_LITERAL_ARG_RE.match(a) for a in stripped_args)
+                hardcoded_phase = fn_name in _PHASE_POLICY_FNS and any(
+                    "DevicePhase::" in a for a in stripped_args
+                )
+                if (all_const or hardcoded_phase) and (rel, fn_name) not in _CONST_LITERAL_CALL_ALLOWLIST:
+                    kind = "hardcoded DevicePhase literal" if hardcoded_phase else "all-literal arguments"
+                    errors.append(
+                        f"{rel}: call to @lean-extracted '{fn_name}({raw_args.strip()})' uses {kind}"
+                    )
+    return errors
 
 
 def scan_spec_formal_obligations(repo_root: Path) -> dict[str, tuple[str, str]]:
@@ -765,6 +901,21 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
         if src_rel not in seen_anchor_files:
             errors.append(f"domain '{dom_name}': bound_source {src_rel} lacks @formal-binding annotation")
 
+    # 4b. Every [[model]] in formal/tla/MANIFEST.toml must either have >=1
+    # @formal-binding tla=<path> anchor or declare a non-empty unbound_reason.
+    bound_tla_refs = {
+        fields["tla"]
+        for _, _, fields in anchors
+        if fields.get("tla")
+    }
+    for model in tla_manifest.get("model", []):
+        model_rel = f"formal/tla/{model['domain']}/{model['name']}.tla"
+        reason = model.get("unbound_reason", "")
+        if model_rel not in bound_tla_refs and (not isinstance(reason, str) or not reason.strip()):
+            errors.append(
+                f"TLA model '{model_rel}' lacks both @formal-binding tla= anchor and unbound_reason in formal/tla/MANIFEST.toml"
+            )
+
     # 5. Every domain must have >=1 @formal-binding anchor, and every generated header must be included in src/.
     for name, dom in sorted(domains.items()):
         if not dom.get("bound_sources"):
@@ -859,8 +1010,10 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
 
     # 5c. Audit `// @lean-extracted: <LeanConst>` kernel-extracted functions in generated headers.
     lean_extract_re = re.compile(r"^//\s*@lean-extracted:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
-    lean_sem_dir = repo_root / lean_dir / "Dxmt9Semantics"
-    qualified_defs = _collect_qualified_lean_defs(lean_sem_dir)
+    all_proof_modules: list[str] = []
+    for suite in manifest.get("lean_suite", []):
+        all_proof_modules.extend(suite.get("proof_modules", []))
+    qualified_defs = _collect_qualified_lean_defs(repo_root / lean_dir, all_proof_modules)
     lean_extracted_count = 0
     for entry in manifest.get("generated_header", []):
         hdr_path = repo_root / entry["target"]
@@ -872,10 +1025,13 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
             if full_name not in qualified_defs:
                 errors.append(
                     f"generated header {entry['target']} cites @lean-extracted '{full_name}' "
-                    f"whose qualified def was not found in formal/lean/Dxmt9Semantics/"
+                    f"whose qualified def was not found in formal/lean proof_modules"
                 )
     if lean_extracted_count == 0:
         errors.append("no @lean-extracted kernel-compiled functions found across generated headers")
+
+    # 5d. Constant-literal-arg gate on Lean-extracted decision functions (>= 2 params).
+    errors.extend(_audit_constant_literal_calls(repo_root, manifest, reachable_files, known_macros))
 
     # 6. 2-Tier F-<DOMAIN>-<N>.<M> obligation enforcement (active -> manifest+binding; planned -> domain gap.md).
     spec_obligations = scan_spec_formal_obligations(repo_root)

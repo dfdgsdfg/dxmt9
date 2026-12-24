@@ -1,4 +1,6 @@
 import Dxmt9Semantics
+import Dxmt9Wire.ChunkValidateV2
+import Dxmt9Rings.UploadRing
 import Dxmt9Semantics.Codegen.Common
 import Dxmt9Semantics.Codegen.CppExtract
 
@@ -596,11 +598,6 @@ def emitFvfTopologyTablesHeader : String :=
         (opcode : "std::uint32_t", payloadBytes : "std::uint32_t",
          remainingBytes : "std::uint64_t") -> "bool"
         using (Dxmt9Semantics.FlatOpcodeCodec.totalFrameBytes => "flatPacketFrameBytes")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.ringTailNeedsWrap
-        as "ringTailNeedsWrap"
-        (cursorBytes : "std::uint64_t", frameBytes : "std::uint64_t",
-         ringCapBytes : "std::uint64_t") -> "bool"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FlatOpcodeCodec.producerIdentityImportable
         as "producerIdentityImportable"
@@ -1433,6 +1430,53 @@ def emitShaderValidateTablesHeader : String :=
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.D3dbc.d3dbcDecodeDclTextureTypeOrd
         as "d3dbcDecodeDclTextureTypeOrd" (token : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , "}  // namespace dxmt9::d3d9::generated"
+    ]
+
+-- ============================================================================
+-- W1.3 / W1.4: Chunk Geometry & Monotonic Ring Cursor Kernels (SSOT)
+-- ============================================================================
+
+def emitChunkLayoutTablesHeader : String :=
+  joinLines <|
+    banner "formal/lean/Dxmt9Wire/ChunkValidateV2.lean & Dxmt9Rings/UploadRing.lean" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::d3d9::generated {"
+    , ""
+    , "inline constexpr std::uint64_t kPayloadFirstArenaOffset = 64ull;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Wire.validateContiguousGeomU64
+        as "validateContiguousChunkGeometry"
+        (blobSize : "std::uint64_t", recOff : "std::uint64_t",
+         hdlOff : "std::uint64_t", payOff : "std::uint64_t",
+         recCount : "std::uint32_t", hdlCount : "std::uint32_t",
+         paySize : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Wire.validatePayloadFirstGeomU64
+        as "validatePayloadFirstChunkGeometry"
+        (blobSize : "std::uint64_t", recOff : "std::uint64_t",
+         hdlOff : "std::uint64_t", payOff : "std::uint64_t",
+         recCount : "std::uint32_t", hdlCount : "std::uint32_t",
+         paySize : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , "struct RingReserveResult {"
+    , "  bool ok = false;"
+    , "  std::uint64_t cursor = 0u;"
+    , "  std::uint32_t physOffset = 0u;"
+    , "  std::uint64_t nextCursor = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UploadRing.tryReserveMonotonicChecked
+        as "tryReserveMonotonicRing"
+        (writeCursor : "std::uint64_t", completedCursor : "std::uint64_t",
+         capacity : "std::uint64_t", allocSize : "std::uint64_t") -> "RingReserveResult"
+        structs (Dxmt9Rings.UploadRing.RingReserveResult.mk => "RingReserveResult" ["bool", "std::uint64_t", "std::uint32_t", "std::uint64_t"])
+        wide64
     , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]

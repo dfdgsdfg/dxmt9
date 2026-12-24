@@ -1,4 +1,5 @@
 #include "semantics_lean_diff_common.hpp"
+#include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
 
 namespace dxmt9::semantics_diff {
 
@@ -832,7 +833,9 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(fb, eFb);
     CHECK_EQ(fb % 8u, 0u);
     CHECK_EQ(dxmt9::d3d9::generated::validateFlatRecordHeader(c.op, c.pb, c.rb) ? 1u : 0u, eHdr);
-    CHECK_EQ(dxmt9::d3d9::generated::ringTailNeedsWrap(c.cb, fb, c.cap) ? 1u : 0u, eWrap);
+    const auto res = dxmt9::d3d9::generated::tryReserveMonotonicRing(c.cb, c.cb, c.cap, fb);
+    CHECK(res.ok);
+    CHECK_EQ(res.cursor != c.cb ? 1u : 0u, eWrap);
     D9CCommandChunkProducerIdentity pid{c.fe, c.le, c.fs, c.ls};
     CHECK_EQ(dxmt9::d3d9::commandChunkProducerIdentityImportable(pid) ? 1u : 0u, ePi);
   }
