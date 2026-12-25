@@ -5,6 +5,62 @@ All notable changes to **dxmt9** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-25
+
+### Added
+- **End-to-end Lean 4 certified translation validators & SSOT reflection**:
+  Added certified validators and C++23 constexpr reflection tables covering
+  D3DBC decode, SSA IR lowering/optimization, Direct AIR bitcode emission,
+  MSL/runtime ABI, TBDR pass lowering, Shader↔TBDR cross-validation
+  (`Dxmt9CrossValidator` / `DXMT9_CERTIFY_CROSS`), and D3D9 API constant SSOT
+  (`839b8e04`, `ee01a387`, `48615e34`, `36aa7ed8`, `18e85c0e`, `ea0d0a33`,
+  `f11e425b`, `703a68bb`, `7f89271d`, `0d347a94`, `86548fa6`).
+- **Certified shader & TBDR optimizations**: Added fragmentless/lazy draw
+  elision, exact interval/splat/FMA/AIR reductions, and single-source TBDR pass
+  emission with DFW witnesses (`dac76a1d`, `49a90322`, `ee43a213`).
+- **Frame interpolation & pacing foundations (`e36eb3ac`)**: Specified Metal 4
+  frame interpolation and added the `PrevAnchor` ring and half-refresh JIT
+  pacer.
+- **Static concurrency contracts & sanitizer lane (`d2b0bd3e`)**: Enforced
+  Clang thread-safety, nonblocking, and use-after-move contracts across native
+  builds and added the TSan + UBSan verification suite.
+- **Fuzzing, prefix tooling & benchmarks**: Added 6-zone Ephyra fuzzing and
+  multi-thread ring stress suites (`bedb57c1`, `b0be79cc`), `wine-prefix` setup
+  and `RetinaMode=N` / staging audits (`541c30b3`), `FEX_X87REDUCEDPRECISION=1`
+  default for ARM64 harnesses (`2fc487af`), Gothic 3 / HoMM5 / FlatOut 2 /
+  SupCom FA launchers, and 2026-12-24/25 benchmark baselines across CrossOver
+  Preview (ARM64), Hadron 0.4.1 (ARM64), and Sikarugir 11.0 r2 (x86_64)
+  (`fb619538`, `3178c76e`).
+
+### Changed
+- **Architecture consolidation Waves 0–3 (`c62a9a1f`, `cf2a48b9`, `5833beb4`)**:
+  Unified control-plane transactions, established a single device-health
+  authority and archive compaction coordinator, merged regular and fused TBDR
+  pass policy into one engine, and consolidated draw-variant/PSO projection.
+
+### Fixed
+- **Five rounds of adversarial review & Round 5 Release Blocker Pack
+  (`a82d9385`)**:
+  - **D3D9 API & PE/Unix bridge**: Format- and mip-chain-aware VRAM accounting
+    in `CreateTexture` (`d85d0867`), Gothic 3 initial full `MANAGED` `READONLY`
+    texture locks (`c6de2292`), CPU-pool `D3DLOCK_READONLY` preservation
+    (`1face9f0`), `D3DLOCK_DISCARD` sanitization (`ef2af462`), 32-bit WoW64 ring
+    end-address bounds and 8-byte payload-first chunk alignment (`e3edf922`,
+    `2f91f122`), `COPY`/`FLIP` swapchain creation, `AUTOGENMIPMAP` and
+    `GenerateMipSubLevels`, `ProcessVertices` sync, windowed `0x0` backbuffers,
+    oversized resource handling, Win32 color cursors (`b1acebfa`), and
+    `StateBlock` shader constants.
+  - **Concurrency & resource lifetime**: Fixed encode-worker self-deadlock on
+    dirty `MANAGED` buffers, `PACE_PRESENT` wakeup on ingest failure, orphan
+    blit accounting, present-ordinal recovery, archive compaction delta-unlink
+    abort, upload-vs-write ordering, and back-to-back `UpdateTexture` copy loss.
+  - **Shaders & TBDR**: Preserved cross-RT clears in subpass fusion and
+    clear-only MSAA resolves; fixed `ps_1_x` projection, PSO-key projection
+    state, and `COUNT4` varyings; fixed `vs_1_1` `log`/`logp` semantics and
+    `breakc` constants; fixed FFP clip-plane distance and `FVF` fallback,
+    `StretchRect` channel swizzles, VTF float-RT channel fill, read-only depth
+    barriers, and deferred/depth-alias/upload-blit RAW hazards (`cc08a781`).
+
 ## [0.1.1] - 2026-12-21
 
 ### Fixed
