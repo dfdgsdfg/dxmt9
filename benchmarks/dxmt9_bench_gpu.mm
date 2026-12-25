@@ -172,7 +172,7 @@ public:
     params.windowed = 1u;
     params.presentationInterval = 0x80000000u;  // IMMEDIATE
     const std::int32_t rc =
-        dxmt9c_factory_create_device2(factory, 0u, &params, 0u, nullptr, &device);
+        dxmt9c_factory_create_device2(factory, 0u, &params, 0u, nullptr, 1u, &device);
     require(rc == 0 && device != nullptr && device->directWireEnabled,
             "dxmt9c_factory_create_device2 DirectWire failed");
     upper()->queue().setPassLoweringModeForTest(mode);
