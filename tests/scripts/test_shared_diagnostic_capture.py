@@ -18,7 +18,12 @@ from scripts.run_apps.tracing_harness import verify_engine_receipt
 
 def verify(parent, mode='deferred', collectors='dual'):
     env = dict(os.environ, DXMT9_TEST_DRAIN_MODE=mode, DXMT9_TEST_COLLECTOR_MODE=collectors)
-    subprocess.run([sys.argv[1], str(parent.resolve())], check=True, timeout=30, env=env)
+    completed = subprocess.run(
+        [sys.argv[1], str(parent.resolve())], check=False, timeout=30, env=env
+    )
+    if completed.returncode == 77:
+        raise SystemExit(77)
+    completed.check_returncode()
     capture, = parent.glob('dxmt9-tracing-runtime-*')
     capture = capture.resolve()
     qualification = verify_engine_receipt(capture / 'receipt.json',

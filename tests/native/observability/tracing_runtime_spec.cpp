@@ -606,7 +606,8 @@ int main(int argc, char** argv) {
 #else
   require(!prepare_and_start(config));
   require(!enabled());
-  if (!preserve_artifacts) std::filesystem::remove_all(base);
+  std::filesystem::remove_all(base);
   std::cout << "Tracing SDK-off facade passed\n";
+  if (preserve_artifacts) return 77;
 #endif
 }

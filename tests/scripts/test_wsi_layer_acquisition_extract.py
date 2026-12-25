@@ -184,21 +184,59 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         core = (
             REPO_ROOT / "src" / "d3d9" / "core" / "core_resources.cpp"
         ).read_text(encoding="utf-8")
+        witness = core[
+            core.index("class SwapChain::UnixQuiescenceWitness") :
+            core.index("class SwapChain::RegisteredPresenterCandidate")
+        ]
+        self.assertIn("device.beginWsiQuiescence()", witness)
+        self.assertIn("dev->endWsiQuiescence()", witness)
+
+        candidate = core[
+            core.index("class SwapChain::RegisteredPresenterCandidate") :
+            core.index("bool SwapChain::commitPresenterReplacement")
+        ]
+        self.assertIn("queue.registerPresenter(presenter)", candidate)
+        self.assertIn("queue_->unregisterPresenter(presentId_)", candidate)
+
+        commit = core[
+            core.index("bool SwapChain::commitPresenterReplacement") :
+            core.index("bool SwapChain::installPresentOutput")
+        ]
+        self.assertIn("presenterReplacementMayCommit(", commit)
+        self.assertIn("std::lock_guard wsiLock(wsiMutex_)", commit)
+        self.assertLess(
+            commit.index("std::lock_guard wsiLock(wsiMutex_)"),
+            commit.index("unregisterPresenter("),
+        )
+        self.assertLess(
+            commit.index("unregisterPresenter("),
+            commit.index("candidate.take(presenter_, headlessOutput_, presentId_)"),
+        )
+
         install = core[
             core.index("bool SwapChain::installPresentOutput") :
             core.index("void SwapChain::restoreWindowPresenter")
         ]
         self.assertLess(
-            install.index("beginWsiQuiescence()"),
-            install.index("registerPresenter(candidate)"),
+            install.index("UnixQuiescenceWitness::acquire("),
+            install.index("RegisteredPresenterCandidate::create("),
         )
         self.assertLess(
-            install.index("beginWsiQuiescence()"),
-            install.index("unregisterPresenter("),
+            install.index("RegisteredPresenterCandidate::create("),
+            install.index("commitPresenterReplacement("),
+        )
+
+        adopt_core = core[
+            core.index("HResult SwapChain::adoptWsiSurface") :
+            core.index("HResult SwapChain::teardownWsiSurface")
+        ]
+        self.assertLess(
+            adopt_core.index("UnixQuiescenceWitness::acquire("),
+            adopt_core.index("RegisteredPresenterCandidate::create("),
         )
         self.assertLess(
-            install.index("unregisterPresenter("),
-            install.index("presentId_ = candidateId"),
+            adopt_core.index("RegisteredPresenterCandidate::create("),
+            adopt_core.index("commitPresenterReplacement("),
         )
 
         unregister = core[
@@ -210,7 +248,6 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
             unregister.index("presenter_.reset()"),
         )
         self.assertIn("upperDevice_.lock()", core)
-        self.assertIn("std::lock_guard wsiLock(wsiMutex_)", install)
 
         snapshots = (
             REPO_ROOT / "include" / "dxmt9" / "core_objects.hpp"
@@ -250,9 +287,14 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
             legacy.index('extern "C" obj_handle_t CreateMetalViewFromHWND') :
             legacy.index('extern "C" void ReleaseMetalView')
         ]
+        call_idx = create.index("pfn_create_metal_view(")
         self.assertLess(
             create.index("if (!win_data->client_cocoa_view)"),
-            create.index("pfn_create_metal_view(\n      win_data->client_cocoa_view"),
+            call_idx,
+        )
+        self.assertIn(
+            "win_data->client_cocoa_view",
+            create[call_idx : create.index(");", call_idx)],
         )
 
         boundary = (

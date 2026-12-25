@@ -56,6 +56,12 @@ class ThreeDMark05LaneTests(unittest.TestCase):
             wineserver.chmod(wineserver.stat().st_mode | stat.S_IXUSR)
 
             env = os.environ.copy()
+            for key in (
+                "DXMT9_3DMARK05_BINARY",
+                "DXMT9_EXPERIMENT_BINARY",
+                "DXMT9_3DMARK05_WORKDIR",
+            ):
+                env.pop(key, None)
             env.update(
                 {
                     "DXMT9_EXPERIMENT_NAME": "3dmark05-lane-test",
@@ -174,10 +180,14 @@ class ThreeDMark05LaneTests(unittest.TestCase):
             self.assertIn(f"missing 3DMark05 executable: {shared_binary}", result.stderr)
 
     def test_direct_selects_arm64_provider_and_loader_from_wine_root(self) -> None:
-        result = self.run_direct(
-            DXMT9_TEST_ARM_WINE="1",
-            DXMT9_EXPERIMENT_WINE_HOST_ARCH="",
-        )
+        with tempfile.TemporaryDirectory() as binary_dir:
+            fake_exe = Path(binary_dir) / "3DMark05.exe"
+            fake_exe.write_bytes(b"")
+            result = self.run_direct(
+                DXMT9_TEST_ARM_WINE="1",
+                DXMT9_3DMARK05_BINARY=str(fake_exe),
+                DXMT9_EXPERIMENT_WINE_HOST_ARCH="",
+            )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
