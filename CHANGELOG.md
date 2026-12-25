@@ -5,6 +5,40 @@ All notable changes to **dxmt9** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-25
+
+### Fixed
+- **Buffer upload rejection fallback (`7641f9c4`)**: Added
+  `DirectEncodeQueue::enqueueBufferUploadPreserve` and switched
+  `device_c_resources_buffer.cpp` to preserve `task.copies` and `replayToken`
+  across queue rejection so synchronous fallback `memcpy` no longer reads from
+  a moved-from vector or drops replay-token lifetime.
+- **Completion & resource-pool use-after-move fixes (`7641f9c4`)**:
+  - Moved `DirectEncodeQueue::recordPendingCompletion` cold-path immediate
+    retire into a dedicated local `DirectWireCompletionRecord`.
+  - Captured `hasMetalTexture` before moving `record` in YUV `createSurface`,
+    and computed `usedParentTexture` before moving `view` in
+    `createSubresourceSurface`.
+- **Test/tool unsequenced moves (`7641f9c4`)**: Eliminated unsequenced
+  `code.hash` / `std::move` argument evaluations in shader test and runner
+  helpers (`agx_case_emitter.cpp`, `shader_runner_dxmt9.cpp`,
+  `semantics_lean_diff_shader_ffp.cpp`,
+  `shader_d3dbc_certified_validation_spec.cpp`), and annotated the intentional
+  moved-from `ReplayTokenGuard` check. Added a queue rejection regression test
+  in `direct_wire_queue_spec.cpp`.
+- **Headless CI & release workflow (`7641f9c4`)**:
+  - Return skip code `77` in `direct_wire_routing_spec.cpp` when Metal 4 is
+    unavailable, moved it to the `gpu` suite (and `targeted_gpu_specs` in
+    `run_tsan_ubsan.sh`), and guarded the live LUID probe in
+    `core_d3d9_shared_handle_spec.cpp`.
+  - Passed `--no-suite gpu` in `.github/workflows/ci.yml` for headless
+    `macos-26` runners.
+  - Updated `.github/workflows/release.yml` to remove the 404 Sikarugir Wine
+    download, link both unix providers via `-Dwine_unix_link_stubs=true` with
+    ThinLTO, audit/ad-hoc sign `.so` providers, package all three release
+    bundles (`arm64-wine`, `x86_64-wine`, `app-local`) with license/notices, and
+    skip publishing when the tag release already exists.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added
