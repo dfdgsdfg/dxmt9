@@ -16,8 +16,7 @@ namespace dxmt9::core {
 namespace {
 
 constexpr u32 makeFourCc(char a, char b, char c, char d) noexcept {
-  return static_cast<u32>(static_cast<u8>(a)) |
-         (static_cast<u32>(static_cast<u8>(b)) << 8u) |
+  return static_cast<u32>(static_cast<u8>(a)) | (static_cast<u32>(static_cast<u8>(b)) << 8u) |
          (static_cast<u32>(static_cast<u8>(c)) << 16u) |
          (static_cast<u32>(static_cast<u8>(d)) << 24u);
 }

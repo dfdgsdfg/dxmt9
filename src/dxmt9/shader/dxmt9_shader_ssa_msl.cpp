@@ -379,8 +379,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                   const std::string maxVal =
                       (inst.type.lanes > 1u) ? (ty + "(" + maxLit + ")") : std::string(maxLit);
                   expr = "select(" + maxVal + ", clamp(rsqrt(select(" + oneVal + ", (" + s +
-                         "), (" + s + ") > " + zeroLit + ")), " + zeroLit + ", " + maxLit +
-                         "), (" + s + ") > " + zeroLit + ")";
+                         "), (" + s + ") > " + zeroLit + ")), " + zeroLit + ", " + maxLit + "), (" +
+                         s + ") > " + zeroLit + ")";
                   break;
                 }
                 case UnaryKind::Sqrt:

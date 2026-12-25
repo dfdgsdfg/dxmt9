@@ -36,7 +36,8 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   pp.windowed = 1u;
   D9CDevice* dev = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev : nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev
+                                                                                       : nullptr;
   }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
@@ -143,7 +144,8 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   pp.windowed = 1u;
   D9CDevice* dev = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev : nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev
+                                                                                       : nullptr;
   }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
@@ -253,7 +255,8 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
   pp.windowed = 1u;
   D9CDevice* dev = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev : nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev
+                                                                                       : nullptr;
   }());
   require(dev != nullptr, "device creation succeeded");
 
@@ -318,7 +321,8 @@ void testUnadmittedTextureLockSkipsIngressDrain() {
   pp.windowed = 1u;
   D9CDevice* dev = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev : nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev
+                                                                                       : nullptr;
   }());
   require(dev != nullptr, "device creation succeeded");
 
@@ -371,7 +375,8 @@ void testSystemMemReadOnlyWritePropagatesToGpuBacking() {
   pp.windowed = 1u;
   D9CDevice* dev = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
-    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev : nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, 1u, &_dev) == 0 ? _dev
+                                                                                       : nullptr;
   }());
   require(dev != nullptr, "SYSTEMMEM test: device creation succeeded");
   const auto upper = dev->dev().upperDevice();

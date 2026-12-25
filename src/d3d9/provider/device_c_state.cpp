@@ -144,8 +144,7 @@ extern "C" int32_t dxmt9c_device_test_cooperative_level(D9CDevice* d) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   const auto phase = dxmt9::d3d9::generated::deriveDevicePhase(
-      d->dev().isExtended(), false, false, dxmt9::d3d9::directQueueTerminal(d),
-      d->dev().isLost());
+      d->dev().isExtended(), false, false, dxmt9::d3d9::directQueueTerminal(d), d->dev().isLost());
   const auto outcome = dxmt9::d3d9::generated::queryCooperativeLevel(d->dev().isExtended(), phase);
   switch (outcome) {
     case dxmt9::d3d9::generated::LifecycleOutcome::Ok:
@@ -163,8 +162,7 @@ extern "C" int32_t dxmt9c_device_check_device_state(D9CDevice* d, uint64_t w) {
   }
   (void)w;
   const auto phase = dxmt9::d3d9::generated::deriveDevicePhase(
-      d->dev().isExtended(), false, false, dxmt9::d3d9::directQueueTerminal(d),
-      d->dev().isLost());
+      d->dev().isExtended(), false, false, dxmt9::d3d9::directQueueTerminal(d), d->dev().isLost());
   const auto outcome =
       dxmt9::d3d9::generated::queryCheckDeviceState(phase, d->dev().isPresentOccluded());
   switch (outcome) {
@@ -310,9 +308,9 @@ D9CPresentParams ppToC(const dxmt9::core::PresentParameters& pp) noexcept {
   out.autoDepthStencilFormat = static_cast<uint32_t>(pp.autoDepthStencilFormat);
   out.flags = pp.flags;
   out.fullScreenRefreshRateHz = pp.fullScreenRefreshRateInHz;
-  out.presentationInterval =
-      pp.presentationIntervalRaw != 0u ? pp.presentationIntervalRaw
-                                       : static_cast<uint32_t>(pp.presentationInterval);
+  out.presentationInterval = pp.presentationIntervalRaw != 0u
+                                 ? pp.presentationIntervalRaw
+                                 : static_cast<uint32_t>(pp.presentationInterval);
   return out;
 }
 
@@ -399,15 +397,13 @@ int32_t executeDeviceResetTransaction(D9CDevice* d, const D9CResetRequest& req,
     } else {
       local.actualPresentParams = req.presentParams;
     }
-    local.adoptedBinding =
-        adoptedCandidate ? D9C_RESET_ADOPTED_CANDIDATE : local.adoptedBinding;
+    local.adoptedBinding = adoptedCandidate ? D9C_RESET_ADOPTED_CANDIDATE : local.adoptedBinding;
   } else if (adoptedCandidate) {
     bool restoredOld = false;
     if (req.hasFallbackWsi && implicitSc) {
-      restoredOld =
-          implicitSc->adoptWsiSurface(req.fallbackWsi.protocol, req.fallbackWsi.hwnd,
-                                      req.fallbackWsi.surfaceToken, req.fallbackWsi.layerToken) ==
-          dxmt9::core::D3D_OK;
+      restoredOld = implicitSc->adoptWsiSurface(req.fallbackWsi.protocol, req.fallbackWsi.hwnd,
+                                                req.fallbackWsi.surfaceToken,
+                                                req.fallbackWsi.layerToken) == dxmt9::core::D3D_OK;
     }
     if (restoredOld) {
       local.adoptedBinding = D9C_RESET_ADOPTED_OLD;

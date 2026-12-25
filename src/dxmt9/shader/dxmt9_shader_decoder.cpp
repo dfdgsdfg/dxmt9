@@ -199,8 +199,8 @@ constexpr u32 kMaxSamplerIndex = ::dxmt9::core::kMaxSamplers;
 
 std::expected<D3DRegisterKind, DecoderRejectReason> tryDecodeRegisterKind(
     u32 type, D3DShaderStage stage) noexcept {
-  const u32 ord = ::dxmt9::d3d9::generated::d3dbcDecodeRegisterKindOrd(
-      type, stage == D3DShaderStage::Vertex);
+  const u32 ord =
+      ::dxmt9::d3d9::generated::d3dbcDecodeRegisterKindOrd(type, stage == D3DShaderStage::Vertex);
   if (ord == 16u) return std::unexpected(DecoderRejectReason::TempFloat16Unsupported);
   if (ord == 17u) return std::unexpected(DecoderRejectReason::LabelUnsupported);
   return static_cast<D3DRegisterKind>(ord);
@@ -852,7 +852,8 @@ ConstantUsage collectConstantUsage(const ShaderIR& module) {
       }
     }
 
-    const size_t sourceBegin = d3dbcSourceOperandBegin(instruction.opcode, instruction.operands.size());
+    const size_t sourceBegin =
+        d3dbcSourceOperandBegin(instruction.opcode, instruction.operands.size());
 
     for (size_t i = sourceBegin; i < instruction.operands.size(); ++i) {
       const auto src = decodeRegisterRef(instruction.operands[i], module.stage);
@@ -961,8 +962,8 @@ std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& 
   }
   module.major = (versionToken >> 8) & 0xffu;
   module.minor = versionToken & 0xffu;
-  if (!::dxmt9::d3d9::generated::d3dbcDecodeVersionSupported(
-          module.stage == D3DShaderStage::Vertex, module.major, module.minor)) {
+  if (!::dxmt9::d3d9::generated::d3dbcDecodeVersionSupported(module.stage == D3DShaderStage::Vertex,
+                                                             module.major, module.minor)) {
     return std::unexpected(DecoderRejectReason::UnsupportedVersion);
   }
 

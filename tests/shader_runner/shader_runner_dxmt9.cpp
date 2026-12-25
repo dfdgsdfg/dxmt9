@@ -2563,8 +2563,7 @@ struct ScopedEnvVar {
   ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
 };
 
-int runDiffAirManifest(const std::string& manifestPath,
-                       const std::string& certifyAirValidator = {},
+int runDiffAirManifest(const std::string& manifestPath, const std::string& certifyAirValidator = {},
                        const std::string& certifyMslValidator = {},
                        const std::string& certifyD3dbcValidator = {}) {
   const auto baseDir = std::filesystem::path(manifestPath).parent_path();
@@ -2625,8 +2624,7 @@ int runDiffAirManifest(const std::string& manifestPath,
     code.bytes = section.bytecode;
     const u64 hash = hashBytes(std::as_bytes(std::span(section.bytecode)));
     code.hash = hash;
-    const dxmt9::core::ShaderRef ref =
-        dxmt9::core::ShaderRef::makeBytecode(hash, std::move(code));
+    const dxmt9::core::ShaderRef ref = dxmt9::core::ShaderRef::makeBytecode(hash, std::move(code));
 
     const bool isVertex = (section.kind == ShaderSection::Kind::Vertex);
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -2691,8 +2689,7 @@ int runDiffAirManifest(const std::string& manifestPath,
           ++mslCertifiedValid;
         } else {
           std::cerr << "MSL certified validator REJECT for " << file << " ("
-                    << (isVertex ? "VS" : "PS") << ", " << stage << "): " << verdict.reason
-                    << "\n";
+                    << (isVertex ? "VS" : "PS") << ", " << stage << "): " << verdict.reason << "\n";
           ++mslCertifiedRejected;
           ++airMismatch;
         }
@@ -2710,8 +2707,8 @@ int runDiffAirManifest(const std::string& manifestPath,
       checkMslStage("abi", mslCertClient.validateAbiTrace(abiTrace.abiTraceV1Text));
       auto mslRes = dxmt9::ir::tryEmitRuntimeMslWithTrace(abiIr, /*fastMath=*/true);
       if (!mslRes) {
-        std::cerr << "MSL emit with trace failed for " << file << " ("
-                  << (isVertex ? "VS" : "PS") << "): " << mslRes.error() << "\n";
+        std::cerr << "MSL emit with trace failed for " << file << " (" << (isVertex ? "VS" : "PS")
+                  << "): " << mslRes.error() << "\n";
         ++mslCertifiedRejected;
         ++airMismatch;
       } else {
@@ -2881,10 +2878,8 @@ int runDiffAirManifest(const std::string& manifestPath,
     if (rtMslCertStats.optValidated == 0u || rtMslCertStats.abiValidated == 0u ||
         rtMslCertStats.rejected != 0u || rtMslCertStats.validatorErrors != 0u) {
       std::cerr << "MSL runtime certification gate failed:"
-                << " opt=" << rtMslCertStats.optValidated
-                << " abi=" << rtMslCertStats.abiValidated
-                << " msl=" << rtMslCertStats.mslValidated
-                << " rejected=" << rtMslCertStats.rejected
+                << " opt=" << rtMslCertStats.optValidated << " abi=" << rtMslCertStats.abiValidated
+                << " msl=" << rtMslCertStats.mslValidated << " rejected=" << rtMslCertStats.rejected
                 << " validator_errors=" << rtMslCertStats.validatorErrors << "\n";
       mslCertifiedRejected += rtMslCertStats.rejected + rtMslCertStats.validatorErrors;
       ++airMismatch;

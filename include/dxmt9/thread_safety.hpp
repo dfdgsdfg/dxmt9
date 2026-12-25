@@ -37,4 +37,4 @@ private:
   std::unique_lock<std::mutex> lock_;
 };
 
-}
+}  // namespace dxmt9

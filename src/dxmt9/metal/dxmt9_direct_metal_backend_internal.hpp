@@ -559,8 +559,7 @@ private:
       bool& outSamplerLodBias, bool& outFragmentlessDepthOnly);
   [[gnu::noinline]] bool prepareFfpVertexConstantsSlow(const DirectEncodeState& s,
                                                        bool forceUpload) noexcept;
-  [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s,
-                                                      bool forceUpload,
+  [[gnu::noinline]] bool prepareFfpPixelConstantsSlow(const DirectEncodeState& s, bool forceUpload,
                                                       bool preTransformed) noexcept;
   [[gnu::noinline]] metal_base::MtlDepthStencilRef resolveNoStencilDssSlow(
       std::uint8_t fastIdx, bool depthEnable, bool depthWrite, std::uint32_t canonFunc) noexcept;
@@ -1008,8 +1007,7 @@ private:
 
   struct OpenedPassCommitData;
   bool commitOpenMetal4Pass(
-      Metal4PassOpenSpec& openSpec, PassVisibility& visibility,
-      const OpenedPassCommitData& commit,
+      Metal4PassOpenSpec& openSpec, PassVisibility& visibility, const OpenedPassCommitData& commit,
       const std::array<std::uint8_t, kMaxPhysicalColorAttachments>* initialColorMap);
   bool promoteMemorylessSurfaceChecked(core::Handle surface);
   void* beginMetal4RenderPassFromSpec(void* desc4, const Metal4PassOpenSpec& spec);
@@ -1056,10 +1054,10 @@ private:
   std::uint8_t activeTraceStencilEagerStore_ = 0u;
   std::uint8_t activeTraceSubpassTileReadCount_ = 0u;
   std::array<std::uint64_t, kMaxTileReadsPerSubpass> activeTraceSubpassTileReadIds_{};
-  std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeBoundPsoTileSamplers_{0xffu, 0xffu,
-                                                                                 0xffu, 0xffu};
+  std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeBoundPsoTileSamplers_{0xffu, 0xffu, 0xffu,
+                                                                                0xffu};
   std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeBoundPsoTileLogicalSlots_{0xffu, 0xffu,
-                                                                                     0xffu, 0xffu};
+                                                                                    0xffu, 0xffu};
   std::uint64_t stagedPresentOpId_ = 0u;
   std::uint64_t stagedPresentAutoDs_ = 0u;
   bool stagedPresentDiscardBb_ = false;

@@ -801,8 +801,7 @@ void testFragmentlessAndLazyBindKernelPartition() {
     require((actS | defS) == (pendSamp & gen::kTbdrAllTexSlotsMask),
             "sampler active|deferred must equal masked pending");
 
-    const std::uint32_t actT =
-        gen::tbdrActiveTexBindMask(eff, def, sampled, writable, writeCount);
+    const std::uint32_t actT = gen::tbdrActiveTexBindMask(eff, def, sampled, writable, writeCount);
     const std::uint32_t defT =
         gen::tbdrDeferredTexBindMask(eff, def, sampled, writable, writeCount);
     require((actT & defT) == 0u, "texture active/deferred must be disjoint");

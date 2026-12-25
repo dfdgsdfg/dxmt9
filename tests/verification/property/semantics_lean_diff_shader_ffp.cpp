@@ -582,15 +582,15 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
       std::uint64_t eD;
     };
     const std::array<LinFogCase, 10> linCases{{
-        {0, 1, 0, 1, 1, 1},                 // normal start
-        {1, 2, 0, 1, 1, 1},                 // normal mid
-        {1, 1, 0, 1, 1, 1},                 // normal end
-        {-1, 2, 0, 1, 1, 1},                // normal clamp high -> 1
-        {2, 1, 0, 1, 1, 1},                 // normal clamp low -> 0
-        {1, 4, 1, 1, 0, 1},                 // inverted start > end
-        {3, 4, 1, 1, 0, 1},                 // inverted start > end
-        {1, 4, 1, 2, 1, 2},                 // degenerate start == end, d < end -> 1
-        {1, 2, 1, 2, 1, 2},                 // degenerate start == end, d == end -> 0
+        {0, 1, 0, 1, 1, 1},                            // normal start
+        {1, 2, 0, 1, 1, 1},                            // normal mid
+        {1, 1, 0, 1, 1, 1},                            // normal end
+        {-1, 2, 0, 1, 1, 1},                           // normal clamp high -> 1
+        {2, 1, 0, 1, 1, 1},                            // normal clamp low -> 0
+        {1, 4, 1, 1, 0, 1},                            // inverted start > end
+        {3, 4, 1, 1, 0, 1},                            // inverted start > end
+        {1, 4, 1, 2, 1, 2},                            // degenerate start == end, d < end -> 1
+        {1, 2, 1, 2, 1, 2},                            // degenerate start == end, d == end -> 0
         {1, 2, 5000000, 10000000, 5000001, 10000000},  // sub-epsilon |span| = 1e-7 < 1e-6
     }};
     for (const auto& lc : linCases) {
@@ -675,25 +675,53 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
             v.u.fill(lfc->id == ir::FunctionConstantId::FogEnable ? 3u : 0u);
           } else if (const auto* lu = std::get_if<ir::LoadRuntimeUniform>(&inst.payload)) {
             switch (lu->field) {
-              case ir::RuntimeUniformField::FfpPsFogMode: v.u.fill(3u); break;
-              case ir::RuntimeUniformField::FfpPsFogSource: v.u.fill(0u); break;
-              case ir::RuntimeUniformField::FfpPsFogStart: v.f.fill(fogStart); break;
-              case ir::RuntimeUniformField::FfpPsFogEnd: v.f.fill(fogEnd); break;
-              case ir::RuntimeUniformField::FfpPsFogDensity: v.f.fill(0.0f); break;
-              case ir::RuntimeUniformField::FfpPsFogColor: v.f = {0.0f, 0.0f, 0.0f, 0.0f}; break;
-              case ir::RuntimeUniformField::FfpPsTextureFactor: v.f = {1.0f, 1.0f, 1.0f, 1.0f}; break;
-              default: v.f.fill(1.0f); break;
+              case ir::RuntimeUniformField::FfpPsFogMode:
+                v.u.fill(3u);
+                break;
+              case ir::RuntimeUniformField::FfpPsFogSource:
+                v.u.fill(0u);
+                break;
+              case ir::RuntimeUniformField::FfpPsFogStart:
+                v.f.fill(fogStart);
+                break;
+              case ir::RuntimeUniformField::FfpPsFogEnd:
+                v.f.fill(fogEnd);
+                break;
+              case ir::RuntimeUniformField::FfpPsFogDensity:
+                v.f.fill(0.0f);
+                break;
+              case ir::RuntimeUniformField::FfpPsFogColor:
+                v.f = {0.0f, 0.0f, 0.0f, 0.0f};
+                break;
+              case ir::RuntimeUniformField::FfpPsTextureFactor:
+                v.f = {1.0f, 1.0f, 1.0f, 1.0f};
+                break;
+              default:
+                v.f.fill(1.0f);
+                break;
             }
           } else if (const auto* un = std::get_if<ir::UnaryOp>(&inst.payload)) {
             const Val& s = getV(un->src);
             for (std::size_t lane = 0u; lane < 4u; ++lane) {
               switch (un->op) {
-                case ir::UnaryKind::Neg: v.f[lane] = -s.f[lane]; break;
-                case ir::UnaryKind::Abs: v.f[lane] = std::fabs(s.f[lane]); break;
-                case ir::UnaryKind::Exp: v.f[lane] = std::exp(s.f[lane]); break;
-                case ir::UnaryKind::Saturate: v.f[lane] = std::clamp(s.f[lane], 0.0f, 1.0f); break;
-                case ir::UnaryKind::Not: v.b[lane] = !s.b[lane]; break;
-                default: v.f[lane] = s.f[lane]; break;
+                case ir::UnaryKind::Neg:
+                  v.f[lane] = -s.f[lane];
+                  break;
+                case ir::UnaryKind::Abs:
+                  v.f[lane] = std::fabs(s.f[lane]);
+                  break;
+                case ir::UnaryKind::Exp:
+                  v.f[lane] = std::exp(s.f[lane]);
+                  break;
+                case ir::UnaryKind::Saturate:
+                  v.f[lane] = std::clamp(s.f[lane], 0.0f, 1.0f);
+                  break;
+                case ir::UnaryKind::Not:
+                  v.b[lane] = !s.b[lane];
+                  break;
+                default:
+                  v.f[lane] = s.f[lane];
+                  break;
               }
             }
           } else if (const auto* bi = std::get_if<ir::BinaryOp>(&inst.payload)) {
@@ -701,13 +729,27 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
             const Val& r = getV(bi->rhs);
             for (std::size_t lane = 0u; lane < 4u; ++lane) {
               switch (bi->op) {
-                case ir::BinaryKind::Add: v.f[lane] = l.f[lane] + r.f[lane]; break;
-                case ir::BinaryKind::Sub: v.f[lane] = l.f[lane] - r.f[lane]; break;
-                case ir::BinaryKind::Mul: v.f[lane] = l.f[lane] * r.f[lane]; break;
-                case ir::BinaryKind::Div: v.f[lane] = l.f[lane] / r.f[lane]; break;
-                case ir::BinaryKind::Max: v.f[lane] = std::max(l.f[lane], r.f[lane]); break;
-                case ir::BinaryKind::Lt: v.b[lane] = l.f[lane] < r.f[lane]; break;
-                case ir::BinaryKind::Gt: v.b[lane] = l.f[lane] > r.f[lane]; break;
+                case ir::BinaryKind::Add:
+                  v.f[lane] = l.f[lane] + r.f[lane];
+                  break;
+                case ir::BinaryKind::Sub:
+                  v.f[lane] = l.f[lane] - r.f[lane];
+                  break;
+                case ir::BinaryKind::Mul:
+                  v.f[lane] = l.f[lane] * r.f[lane];
+                  break;
+                case ir::BinaryKind::Div:
+                  v.f[lane] = l.f[lane] / r.f[lane];
+                  break;
+                case ir::BinaryKind::Max:
+                  v.f[lane] = std::max(l.f[lane], r.f[lane]);
+                  break;
+                case ir::BinaryKind::Lt:
+                  v.b[lane] = l.f[lane] < r.f[lane];
+                  break;
+                case ir::BinaryKind::Gt:
+                  v.b[lane] = l.f[lane] > r.f[lane];
+                  break;
                 case ir::BinaryKind::Ge:
                   if (mod.instructions[bi->lhs.id].type.scalar == ir::ScalarType::UInt32) {
                     v.b[lane] = (l.u[lane] >= r.u[lane]);
@@ -732,9 +774,14 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
                 case ir::BinaryKind::Ne:
                   v.b[lane] = (l.u[lane] != r.u[lane]);
                   break;
-                case ir::BinaryKind::And: v.b[lane] = l.b[lane] && r.b[lane]; break;
-                case ir::BinaryKind::Or: v.b[lane] = l.b[lane] || r.b[lane]; break;
-                default: break;
+                case ir::BinaryKind::And:
+                  v.b[lane] = l.b[lane] && r.b[lane];
+                  break;
+                case ir::BinaryKind::Or:
+                  v.b[lane] = l.b[lane] || r.b[lane];
+                  break;
+                default:
+                  break;
               }
             }
           } else if (const auto* ter = std::get_if<ir::TernaryOp>(&inst.payload)) {
@@ -811,13 +858,11 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
     ir::BasicBlock entry{};
     entry.id = ir::BlockId{0u};
     const ir::ValueId white{0u};
-    progMod.instructions.push_back(
-        {white, ir::ValueType::f32Ty(4u), ir::PrecisionHint::Full, false,
-         ir::ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}}});
+    progMod.instructions.push_back({white, ir::ValueType::f32Ty(4u), ir::PrecisionHint::Full, false,
+                                    ir::ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}}});
     const ir::ValueId store{1u};
-    progMod.instructions.push_back(
-        {store, ir::ValueType::voidTy(), ir::PrecisionHint::Full, false,
-         ir::StoreOutput{c0Out, white}});
+    progMod.instructions.push_back({store, ir::ValueType::voidTy(), ir::PrecisionHint::Full, false,
+                                    ir::StoreOutput{c0Out, white}});
     entry.instIndices = {white.id, store.id};
     progMod.blocks.push_back(std::move(entry));
     drawshader::ShaderSourceContext progCtx{};
@@ -853,8 +898,8 @@ void testAirCacheAndFfpLightingDifferential(const std::string& oraclePath,
       const float gotAbiIr = evalLinearFogIr(progMod, d, s, e);
       // Site 3/4: dxmt9_shader_sources.cpp / dxmt9_ffp_shaders.cpp float32 expression
       const float span = e - s;
-      const float gotMsl =
-          std::fabs(span) < 1.0e-6f ? (d < e ? 1.0f : 0.0f) : std::clamp((e - d) / span, 0.0f, 1.0f);
+      const float gotMsl = std::fabs(span) < 1.0e-6f ? (d < e ? 1.0f : 0.0f)
+                                                     : std::clamp((e - d) / span, 0.0f, 1.0f);
 
       CHECK(std::fabs(gotFfpIr - expF) <= 1.0e-5f);
       CHECK(std::fabs(gotAbiIr - expF) <= 1.0e-5f);
@@ -1054,9 +1099,9 @@ void testSkinningRectPresentAndTransformDifferential(const std::string& oraclePa
     CHECK_EQ(
         std::sscanf(responses[idx++].c_str(), "%u %llu %llu %llu %llu", &eOk, &ex, &ey, &ew, &eh),
         5);
-    const auto got = convert::generated::computeClearClipRect(
-        c.vl, c.vt, c.vr, c.vb, c.hasCr != 0u, c.cl, c.ct, c.cr, c.cb, c.scEn != 0u, c.sl, c.st,
-        c.sr, c.sb, c.w, c.h);
+    const auto got = convert::generated::computeClearClipRect(c.vl, c.vt, c.vr, c.vb, c.hasCr != 0u,
+                                                              c.cl, c.ct, c.cr, c.cb, c.scEn != 0u,
+                                                              c.sl, c.st, c.sr, c.sb, c.w, c.h);
     CHECK_EQ(got.has_value() ? 1u : 0u, eOk);
     if (got) {
       CHECK_EQ(got->x, ex);

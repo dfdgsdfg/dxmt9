@@ -395,8 +395,8 @@ private:
   LowLatencyFramePacer lowLatencyPacer_{};
   std::shared_ptr<AsyncLatestFrameRingState> asyncRing_{};
   mutable std::mutex asyncSlotsMutex_{};
-  std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount>
-      asyncSlotTextures_ DXMT9_GUARDED_BY(asyncSlotsMutex_){};
+  std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> asyncSlotTextures_
+      DXMT9_GUARDED_BY(asyncSlotsMutex_){};
   uint32_t asyncSlotWidth_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
   uint32_t asyncSlotHeight_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
   uint32_t asyncSlotFormat_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;

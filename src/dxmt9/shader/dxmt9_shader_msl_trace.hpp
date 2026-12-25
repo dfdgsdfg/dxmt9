@@ -145,15 +145,12 @@ std::string serializeOptTraceV1(bool fastMath, const IrModule& preIr, const IrMo
                                 const std::vector<std::vector<u32>>& domPre);
 
 // Serializes `ABI_TRACE_V1`.
-std::string serializeAbiTraceV1(bool fastMath, const AbiInputSnapshot& cfg,
-                                const AbiContractSnapshot& abi, const IrModule& preIr,
-                                const IrModule& midIr, const IrModule& postIr,
-                                const std::vector<u32>& midToPreVal,
-                                const std::vector<u32>& midToPreBlock,
-                                const std::vector<u32>& optPostToMidBlock,
-                                const std::vector<u32>& optPostToMidVal,
-                                const std::vector<u8>& optDemandedPost,
-                                const std::vector<std::vector<u32>>& optDomMid);
+std::string serializeAbiTraceV1(
+    bool fastMath, const AbiInputSnapshot& cfg, const AbiContractSnapshot& abi,
+    const IrModule& preIr, const IrModule& midIr, const IrModule& postIr,
+    const std::vector<u32>& midToPreVal, const std::vector<u32>& midToPreBlock,
+    const std::vector<u32>& optPostToMidBlock, const std::vector<u32>& optPostToMidVal,
+    const std::vector<u8>& optDemandedPost, const std::vector<std::vector<u32>>& optDomMid);
 
 // Serializes `MSL_TRACE_V1`.
 std::string serializeMslTraceV1(const IrModule& ir, const MslTraceCollector& collector);
@@ -161,8 +158,7 @@ std::string serializeMslTraceV1(const IrModule& ir, const MslTraceCollector& col
 // Runs `optimizeSsaIr` with optional trace origin tracking (`originPreId`).
 // Exposed internally for `dxmt9_shader_runtime_abi.cpp`.
 IrOptStats optimizeSsaIrTracked(IrModule& mod, const IrOptOptions& opts,
-                                std::vector<u32>* originPreId,
-                                std::vector<u32>* outBlockToPre);
+                                std::vector<u32>* originPreId, std::vector<u32>* outBlockToPre);
 
 // Public trace-producing companion to `optimizeSsaIr` (zero overhead on default path).
 IrOptStats optimizeSsaIrWithTrace(IrModule& mod, OptTranslationTrace& outTrace,

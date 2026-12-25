@@ -1294,8 +1294,8 @@ void test_vb_lock_flags(const struct d3d9_api* api) {
       IDirect3DTexture9* bad_tex = NULL;
       D3DGAMMARAMP ramp0, ramp_bad, ramp_after;
       UINT gi;
-      hr = IDirect3DDevice9_CreateVolumeTexture(device, 4, 4, 4, 1, 0, D3DFMT_D16,
-                                                D3DPOOL_DEFAULT, &bad_vol, NULL);
+      hr = IDirect3DDevice9_CreateVolumeTexture(device, 4, 4, 4, 1, 0, D3DFMT_D16, D3DPOOL_DEFAULT,
+                                                &bad_vol, NULL);
       CHECK_HR(hr, D3DERR_INVALIDCALL);
       hr = IDirect3DDevice9_CreateTexture(device, 4, 4, 1, D3DUSAGE_DEPTHSTENCIL, D3DFMT_A8R8G8B8,
                                           D3DPOOL_DEFAULT, &bad_tex, NULL);

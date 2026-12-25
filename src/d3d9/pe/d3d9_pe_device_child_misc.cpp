@@ -391,21 +391,19 @@ public:
         std::memcpy(pData, resolvedBytes_.data(), copyLen);
       }
       resolved_ = true;
-      resolvedEpoch_ = sharedProgress_
-                           ? dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_).epoch
-                           : peIssueEpoch_;
+      resolvedEpoch_ = sharedProgress_ ? dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_).epoch
+                                       : peIssueEpoch_;
       waitKind_ = 0u;
       waitTarget_ = 0u;
       flushedForCurrentIssue_ = false;
       return S_OK;
     }
     if (resolved_ && (size == 0u || pData != nullptr)) {
-      const bool epochValid =
-          isConstantQuery() ||
-          (sharedProgress_ != nullptr && [&]() noexcept {
-            const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
-            return !health.failStopOrLost() && health.epoch == resolvedEpoch_;
-          }());
+      const bool epochValid = isConstantQuery() || (sharedProgress_ != nullptr && [&]() noexcept {
+                                const auto health =
+                                    dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
+                                return !health.failStopOrLost() && health.epoch == resolvedEpoch_;
+                              }());
       if (epochValid) {
         const DWORD copyLen = std::min<DWORD>(argCheck.copyBytes, resolvedSize_);
         if (copyLen > 0u && pData != nullptr) {
@@ -543,12 +541,10 @@ public:
       if (sharedSlot_ && flags == D3DGETDATA_FLUSH &&
           (size == 0u || (pData != nullptr && size >= dataSize_))) {
         stalls_.notePending(
-            true,
-            peEndGen_ != 0u && !inBeginOnly_ && nextEpoch == peIssueEpoch_ &&
-                [&]() noexcept {
-                  const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
-                  return !health.failStopOrLost() && health.epoch == peIssueEpoch_;
-                }());
+            true, peEndGen_ != 0u && !inBeginOnly_ && nextEpoch == peIssueEpoch_ && [&]() noexcept {
+              const auto health = dxmt9::d3d9::loadDeviceHealthWord(sharedProgress_);
+              return !health.failStopOrLost() && health.epoch == peIssueEpoch_;
+            }());
       }
       waitTarget_ = nextTarget;
       waitKind_ = nextKind;
@@ -1061,25 +1057,24 @@ public:
                       std::min(backBufferDesc.Height - srcY0, destinationDesc.Height - dstY0);
                   const std::size_t rowBytes = static_cast<std::size_t>(copyW) * 4u;
                   if (!srcLr.pBits || !dstLr.pBits ||
-                      srcLr.Pitch < static_cast<INT>(static_cast<std::size_t>(srcX0) * 4u +
-                                                     rowBytes) ||
-                      dstLr.Pitch < static_cast<INT>(static_cast<std::size_t>(dstX0) * 4u +
-                                                     rowBytes)) {
+                      srcLr.Pitch <
+                          static_cast<INT>(static_cast<std::size_t>(srcX0) * 4u + rowBytes) ||
+                      dstLr.Pitch <
+                          static_cast<INT>(static_cast<std::size_t>(dstX0) * 4u + rowBytes)) {
                     hr = D3DERR_INVALIDCALL;
                   } else {
                     const auto* srcBytes = static_cast<const std::uint8_t*>(srcLr.pBits);
                     auto* dstBytes = static_cast<std::uint8_t*>(dstLr.pBits);
                     for (UINT y = 0u; y < copyH; ++y) {
-                      std::memcpy(
-                          dstBytes +
-                              static_cast<std::size_t>(dstY0 + y) *
-                                  static_cast<std::size_t>(dstLr.Pitch) +
-                              static_cast<std::size_t>(dstX0) * 4u,
-                          srcBytes +
-                              static_cast<std::size_t>(srcY0 + y) *
-                                  static_cast<std::size_t>(srcLr.Pitch) +
-                              static_cast<std::size_t>(srcX0) * 4u,
-                          rowBytes);
+                      std::memcpy(dstBytes +
+                                      static_cast<std::size_t>(dstY0 + y) *
+                                          static_cast<std::size_t>(dstLr.Pitch) +
+                                      static_cast<std::size_t>(dstX0) * 4u,
+                                  srcBytes +
+                                      static_cast<std::size_t>(srcY0 + y) *
+                                          static_cast<std::size_t>(srcLr.Pitch) +
+                                      static_cast<std::size_t>(srcX0) * 4u,
+                                  rowBytes);
                     }
                   }
                   destination->UnlockRect();

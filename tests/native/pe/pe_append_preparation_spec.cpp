@@ -357,8 +357,7 @@ void surfaceOwnerTextureHazardTracking() {
   check(owner.referencesSurfaceOwnerTexture(refOther),
         "A62: overflow falls back conservatively to hazard=true");
   owner.reset();
-  check(!owner.referencesSurfaceOwnerTexture(refOther),
-        "A62: reset clears overflow flag");
+  check(!owner.referencesSurfaceOwnerTexture(refOther), "A62: reset clears overflow flag");
 }
 
 }  // namespace

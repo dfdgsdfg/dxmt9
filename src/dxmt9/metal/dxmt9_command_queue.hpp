@@ -190,8 +190,8 @@ public:
                                   std::span<const std::uint8_t> patchBytes);
   bool patchManagedBufferRangesGpu(core::BufferHandle handle,
                                    std::span<const resources::ManagedPatchSlice> slices,
-                                   std::span<const std::uint8_t> patchBytes,
-                                   bool waitIfFull = true, bool* outQueueFull = nullptr);
+                                   std::span<const std::uint8_t> patchBytes, bool waitIfFull = true,
+                                   bool* outQueueFull = nullptr);
   bool applyManagedBufferPatchCpu(core::BufferHandle handle,
                                   std::span<const resources::ManagedPatchSlice> slices,
                                   std::span<const std::uint8_t> patchBytes);

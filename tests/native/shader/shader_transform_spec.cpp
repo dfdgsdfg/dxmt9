@@ -1255,18 +1255,12 @@ std::vector<u32> makePs13LegacyTextureFamilyBytecode() {
 std::vector<u32> makePs14BemBytecode() {
   using namespace dxmt9::d3d9bc;
   return {
-      makeVersionToken(false, 1, 4),
-      makeInstructionToken(kD3DSIO_TEXCOORD, 0),
-      makeDstToken(kD3DSPR_TEMP, 1),
-      makeSrcToken(kD3DSPR_ADDR, 1),
-      makeInstructionToken(kD3DSIO_BEM, 0),
-      makeDstToken(kD3DSPR_TEMP, 0),
-      makeSrcToken(kD3DSPR_ADDR, 0),
-      makeSrcToken(kD3DSPR_TEMP, 1),
-      makeInstructionToken(kD3DSIO_MOV, 0),
-      makeDstToken(kD3DSPR_COLOROUT, 0),
-      makeSrcToken(kD3DSPR_TEMP, 0),
-      kD3DSIO_END,
+      makeVersionToken(false, 1, 4),        makeInstructionToken(kD3DSIO_TEXCOORD, 0),
+      makeDstToken(kD3DSPR_TEMP, 1),        makeSrcToken(kD3DSPR_ADDR, 1),
+      makeInstructionToken(kD3DSIO_BEM, 0), makeDstToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_ADDR, 0),        makeSrcToken(kD3DSPR_TEMP, 1),
+      makeInstructionToken(kD3DSIO_MOV, 0), makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),        kD3DSIO_END,
   };
 }
 

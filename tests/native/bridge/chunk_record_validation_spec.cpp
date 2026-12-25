@@ -612,9 +612,10 @@ void testPrevalidatedViewReconstruction() {
   unaligned.bytes.push_back(std::byte{0});
   ++unaligned.header().payloadArenaSize;
   ++unaligned.record(0).payloadSize;
-  check(!importPrevalidatedCommandChunk(unaligned.bytes, unaligned.envelope, reconstructed) &&
-            reconstructed.empty(),
-        "unaligned payloadSize on non-UP flat opcode is rejected by importPrevalidatedCommandChunk");
+  check(
+      !importPrevalidatedCommandChunk(unaligned.bytes, unaligned.envelope, reconstructed) &&
+          reconstructed.empty(),
+      "unaligned payloadSize on non-UP flat opcode is rejected by importPrevalidatedCommandChunk");
 }
 
 struct RejectObservers {

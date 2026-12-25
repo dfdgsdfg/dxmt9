@@ -87,7 +87,8 @@ void recordQueuePublish(const DirectEncodeQueue* queue, std::uint64_t chunkSeqId
   (void)tracing::emit(ev);
 }
 void fetchMaxAtomic(std::atomic<std::uint64_t>& dst, std::uint64_t val,
-                    std::memory_order order = std::memory_order_acq_rel) noexcept DXMT9_NONBLOCKING {
+                    std::memory_order order = std::memory_order_acq_rel) noexcept
+    DXMT9_NONBLOCKING {
   std::uint64_t prev = dst.load(std::memory_order_acquire);
   while (val > prev && !dst.compare_exchange_weak(prev, val, order, std::memory_order_acquire)) {
   }
@@ -307,7 +308,8 @@ void DirectEncodeQueue::advancePresentOrdinalFloor(std::uint64_t ordinalFloor) n
   publishCompletedPresentOrdinal(ordinalFloor);
 }
 
-void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept DXMT9_NONBLOCKING {
+void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept
+    DXMT9_NONBLOCKING {
   if (!hdr) return;
   const auto reqFlush = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE);
   if (reqFlush <= acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire)) return;
@@ -1237,9 +1239,8 @@ void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
           rec.terminalFailure = true;
           rec.prefixDrained = true;
           auto pos = std::lower_bound(pending_.begin(), pending_.end(), rec.chunkSeqId,
-                                      [](const DirectWireCompletionRecord& r, std::uint64_t target) {
-                                        return r.chunkSeqId < target;
-                                      });
+                                      [](const DirectWireCompletionRecord& r,
+                                         std::uint64_t target) { return r.chunkSeqId < target; });
           if (pos == pending_.end() || pos->chunkSeqId != rec.chunkSeqId) {
             pending_.insert(pos, std::move(rec));
           }
@@ -1317,7 +1318,8 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
   std::vector<ClaimedFastSlot> extraFast;
   std::uint64_t maxRetiredProducerSeq = 0u;
 
-  auto pushFast = [&](PendingRingSlot* slot, std::uint64_t index, DirectWireCompletionRecord&& rec) {
+  auto pushFast = [&](PendingRingSlot* slot, std::uint64_t index,
+                      DirectWireCompletionRecord&& rec) {
     if (rec.producerSeq > maxRetiredProducerSeq) {
       maxRetiredProducerSeq = rec.producerSeq;
     }
@@ -1501,10 +1503,9 @@ void DirectEncodeQueue::enterFailStop() {
   }
   notify.dispatch();
 }
-bool DirectEncodeQueue::resetAfterFailStop(void (*onDroppedPatch)(void*,
-                                                                  const DirectBufferPatchTask&) noexcept,
-                                           void* onDroppedPatchCtx,
-                                           FailStopDroppedWork* outDropped) {
+bool DirectEncodeQueue::resetAfterFailStop(
+    void (*onDroppedPatch)(void*, const DirectBufferPatchTask&) noexcept, void* onDroppedPatchCtx,
+    FailStopDroppedWork* outDropped) {
   std::lock_guard lock(mutex_);
   if (stoppedAtomic_.load(std::memory_order_acquire)) {
     return false;

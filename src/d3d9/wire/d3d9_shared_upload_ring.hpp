@@ -38,9 +38,8 @@ struct SharedUploadRingAllocator {
   std::uint64_t cachedConsumer = 0u;
   std::uint32_t capacity = 0u;
 
-  [[nodiscard]] SharedUploadRingAllocResult tryAllocate(std::uint32_t allocSize,
-                                                        std::uint64_t consumerCursor) noexcept
-      DXMT9_NONBLOCKING {
+  [[nodiscard]] SharedUploadRingAllocResult tryAllocate(
+      std::uint32_t allocSize, std::uint64_t consumerCursor) noexcept DXMT9_NONBLOCKING {
     SharedUploadRingAllocResult out{};
     if (!sharedUploadRingCapacityValid(capacity) || allocSize == 0u || allocSize > capacity) {
       return out;
@@ -103,9 +102,8 @@ public:
     fetchMaxSeqCst(maxNotedDeferred_, cursor);
   }
 
-  std::uint64_t completeNonDeferredUpload(std::uint64_t cursor,
-                                          D9CSharedUploadRingHeader* hdr) noexcept
-      DXMT9_NONBLOCKING {
+  std::uint64_t completeNonDeferredUpload(
+      std::uint64_t cursor, D9CSharedUploadRingHeader* hdr) noexcept DXMT9_NONBLOCKING {
     if (cursor == kSharedUploadNoAdvance) {
       return publishedCursor_.load(std::memory_order_acquire);
     }
@@ -149,16 +147,16 @@ public:
   }
 
 private:
-  static void fetchMaxSeqCst(std::atomic<std::uint64_t>& dst, std::uint64_t val) noexcept
-      DXMT9_NONBLOCKING {
+  static void fetchMaxSeqCst(std::atomic<std::uint64_t>& dst,
+                             std::uint64_t val) noexcept DXMT9_NONBLOCKING {
     std::uint64_t prev = dst.load(std::memory_order_seq_cst);
     while (val > prev && !dst.compare_exchange_weak(prev, val, std::memory_order_seq_cst,
                                                     std::memory_order_seq_cst)) {
     }
   }
 
-  std::uint64_t publishMax(std::uint64_t target, D9CSharedUploadRingHeader* hdr) noexcept
-      DXMT9_NONBLOCKING {
+  std::uint64_t publishMax(std::uint64_t target,
+                           D9CSharedUploadRingHeader* hdr) noexcept DXMT9_NONBLOCKING {
     std::uint64_t prev = publishedCursor_.load(std::memory_order_acquire);
     while (target > prev &&
            !publishedCursor_.compare_exchange_weak(prev, target, std::memory_order_acq_rel,

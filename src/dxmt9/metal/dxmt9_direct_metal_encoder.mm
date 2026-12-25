@@ -125,8 +125,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
     texLodL0_ = {};
     cachedBoundSamplerLodValidMask_ = 0u;
     if (activeEncodeState_) {
-      activeEncodeState_->stateDirty =
-          activeEncodeState_->stateDirty | DirectDirtyMask::Samplers;
+      activeEncodeState_->stateDirty = activeEncodeState_->stateDirty | DirectDirtyMask::Samplers;
       activeEncodeState_->dirtySamplerMask = 0xfffffu;
     }
   }
@@ -1343,8 +1342,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     const bool presentEncoded =
         encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter.get(), desc,
                             desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
-    if (presentSrcOwningId != 0u && !presentOut.skipped &&
-        (presentEncoded || presentOut.encoded)) {
+    if (presentSrcOwningId != 0u && !presentOut.skipped && (presentEncoded || presentOut.encoded)) {
       if (presentOut.usedMetalFx) {
         cbHazardTracker_.commitBarrierPlan(renderPlan);
         cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/presentOut.fenceUpdated);

@@ -222,11 +222,11 @@ void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
 std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
                                        u32 regIdx) noexcept {
   for (const auto& o : mod.outputs) {
-    if (o.semantic == sem && (sem != OutputSemantic::Texcoord && sem != OutputSemantic::Color &&
-                                      sem != OutputSemantic::Extra &&
-                                      sem != OutputSemantic::ClipDistance
-                                  ? true
-                                  : o.registerIndex == regIdx)) {
+    if (o.semantic == sem &&
+        (sem != OutputSemantic::Texcoord && sem != OutputSemantic::Color &&
+                 sem != OutputSemantic::Extra && sem != OutputSemantic::ClipDistance
+             ? true
+             : o.registerIndex == regIdx)) {
       return o.id;
     }
   }
@@ -235,7 +235,8 @@ std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
 
 ValueId emitPostSampleOneFill(AbiBuilder& b, ValueId res, u32 globalStage, const IrAbiContract& abi,
                               bool applyFloatFill, PrecisionHint origPrecision) {
-  if (globalStage < core::kMaxSamplers && ((abi.x8AlphaOneTextureMask & (1u << globalStage)) != 0u)) {
+  if (globalStage < core::kMaxSamplers &&
+      ((abi.x8AlphaOneTextureMask & (1u << globalStage)) != 0u)) {
     ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
     ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
     ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
@@ -243,7 +244,8 @@ ValueId emitPostSampleOneFill(AbiBuilder& b, ValueId res, u32 globalStage, const
     res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
   }
   if (applyFloatFill && globalStage < core::kMaxSamplers) {
-    const u32 floatFill = static_cast<u32>((abi.floatRtOneFillPacked >> (globalStage * 2u)) & 0x3ull);
+    const u32 floatFill =
+        static_cast<u32>((abi.floatRtOneFillPacked >> (globalStage * 2u)) & 0x3ull);
     if (floatFill == 1u) {
       ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
       ValueId one = b.constF32(1.0f);
@@ -286,27 +288,27 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
       ValueId absQ = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, q});
       ValueId qValid =
           b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, absQ, b.constF32(1.0e-8f)});
-      ValueId safeQ = b.emit(ValueType::f32Ty(1u),
-                             TernaryOp{TernaryKind::Select, qValid, q, b.constF32(1.0f)});
+      ValueId safeQ =
+          b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, qValid, q, b.constF32(1.0f)});
       ValueId cx = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 0u});
       ValueId cy = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 1u});
       ValueId cz = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 2u});
       ValueId cw = b.emit(ValueType::f32Ty(1u), ExtractLane{origC, 3u});
-      ValueId px = b.emit(
-          ValueType::f32Ty(1u),
-          TernaryOp{TernaryKind::Select, qValid,
-                    b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cx, safeQ}),
-                    b.constF32(0.0f)});
-      ValueId py = b.emit(
-          ValueType::f32Ty(1u),
-          TernaryOp{TernaryKind::Select, qValid,
-                    b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cy, safeQ}),
-                    b.constF32(0.0f)});
-      ValueId pz = b.emit(
-          ValueType::f32Ty(1u),
-          TernaryOp{TernaryKind::Select, qValid,
-                    b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cz, safeQ}),
-                    b.constF32(0.0f)});
+      ValueId px =
+          b.emit(ValueType::f32Ty(1u),
+                 TernaryOp{TernaryKind::Select, qValid,
+                           b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cx, safeQ}),
+                           b.constF32(0.0f)});
+      ValueId py =
+          b.emit(ValueType::f32Ty(1u),
+                 TernaryOp{TernaryKind::Select, qValid,
+                           b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cy, safeQ}),
+                           b.constF32(0.0f)});
+      ValueId pz =
+          b.emit(ValueType::f32Ty(1u),
+                 TernaryOp{TernaryKind::Select, qValid,
+                           b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, cz, safeQ}),
+                           b.constF32(0.0f)});
       st.coord = b.emit(ValueType::f32Ty(4u), ConstructVec{{px, py, pz, cw}, 4u});
     }
   }
@@ -348,8 +350,9 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     if (abi.samplerLodBias && stage < core::kMaxFragmentSamplers) {
       if (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
           st.kind == SampleKind::Bias) {
-        ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
-                                  RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
+        ValueId biasU =
+            b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
+                      RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
         if (st.biasOrLod.has_value()) {
           st.biasOrLod =
               b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU});
@@ -359,15 +362,18 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
         st.kind = SampleKind::Bias;
       } else if (st.kind == SampleKind::Lod) {
         // R30: D3DSAMP_MIPMAPLODBIAS applies to texldl explicit LOD as well.
-        ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
-                                  RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
-        st.biasOrLod = st.biasOrLod.has_value()
-                           ? b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU})
-                           : biasU;
+        ValueId biasU =
+            b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
+                      RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
+        st.biasOrLod =
+            st.biasOrLod.has_value()
+                ? b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU})
+                : biasU;
       } else if (st.kind == SampleKind::Grad) {
         // R30: D3DSAMP_MIPMAPLODBIAS scales texldd derivatives by 2^bias.
-        ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
-                                  RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
+        ValueId biasU =
+            b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
+                      RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
         ValueId scale1 = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, biasU});
         ValueId scale4 =
             b.emit(ValueType::f32Ty(4u), ConstructVec{{scale1, scale1, scale1, scale1}, 4u});
@@ -616,7 +622,8 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId absPosW = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, posW});
   ValueId safePosW =
       b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, absPosW, b.constF32(1.0e-8f)});
-  ValueId invW = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, b.constF32(1.0f), safePosW});
+  ValueId invW =
+      b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, b.constF32(1.0f), safePosW});
   ValueId useWFog =
       b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, dynFogSource, b.constU32(2u)});
   ValueId fogDepth =
@@ -635,9 +642,8 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId linRatio = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, num, safeDenom});
   ValueId rawLin = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, linRatio});
   ValueId belowEnd = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, fogDepth, fogEnd});
-  ValueId degenLin = b.emit(
-      ValueType::f32Ty(1u),
-      TernaryOp{TernaryKind::Select, belowEnd, b.constF32(1.0f), b.constF32(0.0f)});
+  ValueId degenLin = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, belowEnd,
+                                                            b.constF32(1.0f), b.constF32(0.0f)});
   ValueId lin =
       b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isDegen, degenLin, rawLin});
 
@@ -881,8 +887,8 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
 }
 
 void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
-                         const drawshader::ShaderSourceContext& ctx,
-                         AbiTranslationTrace* outTrace, bool fastMath) {
+                         const drawshader::ShaderSourceContext& ctx, AbiTranslationTrace* outTrace,
+                         bool fastMath) {
   if (mod.hasUnsupportedLowering || mod.blocks.empty()) {
     return;
   }
@@ -1491,8 +1497,8 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
     inSnap.flipSample2D = finalAbi.forcePixelVFlip;
     inSnap.samplerLodBias = finalAbi.usesSamplerLodBias;
     inSnap.fusedTileInputCount = finalAbi.fusedTileInputCount;
-    for (u8 ti = 0u; ti < finalAbi.fusedTileInputCount && ti < finalAbi.fusedTileInputSamplers.size();
-         ++ti) {
+    for (u8 ti = 0u;
+         ti < finalAbi.fusedTileInputCount && ti < finalAbi.fusedTileInputSamplers.size(); ++ti) {
       inSnap.fusedTilePairs.emplace_back(static_cast<u32>(finalAbi.fusedTileInputSamplers[ti]),
                                          static_cast<u32>(finalAbi.fusedTileLogicalSlots[ti]));
     }
@@ -1529,10 +1535,9 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
     const std::vector<u8> demandedPost =
         computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::Dce);
     outTrace->fastMath = fastMath;
-    outTrace->abiTraceV1Text =
-        serializeAbiTraceV1(fastMath, inSnap, cSnap, preAbiSnap, midAbiSnap, mod, midToPreVal,
-                            midToPreBlock, optPostToMidBlock, optPostToMidVal, demandedPost,
-                            optDomMid);
+    outTrace->abiTraceV1Text = serializeAbiTraceV1(
+        fastMath, inSnap, cSnap, preAbiSnap, midAbiSnap, mod, midToPreVal, midToPreBlock,
+        optPostToMidBlock, optPostToMidVal, demandedPost, optDomMid);
   }
 }
 

@@ -47,8 +47,8 @@ u32 computeInputKindTag(const IrModule& mod, const InputDecl& in, bool postAbi) 
   const auto& abi = *mod.abiContract;
   if (mod.major >= 3u) {
     if (in.usage > shaders::kMaxD3dDeclUsage) return 6u;
-    const auto resolved = shaders::resolveSm3VaryingSlot(
-        abi.vsOutLayout, static_cast<u8>(in.usage), static_cast<u8>(in.usageIndex));
+    const auto resolved = shaders::resolveSm3VaryingSlot(abi.vsOutLayout, static_cast<u8>(in.usage),
+                                                         static_cast<u8>(in.usageIndex));
     switch (resolved.kind) {
       case shaders::ResolvedVaryingKind::SystemPosition:
         return 1u;
@@ -92,8 +92,7 @@ u32 computeInputKindTag(const IrModule& mod, const InputDecl& in, bool postAbi) 
 }
 
 void appendOptWitnessBody(std::ostringstream& os, const std::vector<u32>& postToPreBlock,
-                          const std::vector<u32>& postToPreVal,
-                          const std::vector<u8>& demandedPost,
+                          const std::vector<u32>& postToPreVal, const std::vector<u8>& demandedPost,
                           const std::vector<std::vector<u32>>& domPre) {
   os << "POST_TO_PRE_BLOCK " << postToPreBlock.size();
   for (u32 b : postToPreBlock) {
@@ -140,8 +139,8 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
 
   os << "CFG " << (isVs ? 1u : 0u) << ' ' << mod.major << ' ' << mod.minor << ' ' << maxConstIdx
      << ' ' << (mod.hasRuntimeConstWrites ? 1u : 0u) << ' ' << (useDirectBanks ? 1u : 0u) << ' '
-     << (useCompactInt ? 1u : 0u) << ' ' << (isRawBufferPull ? 1u : 0u) << ' ' << vertexDefaultStride
-     << ' ' << outFieldCount << " - -\n";
+     << (useCompactInt ? 1u : 0u) << ' ' << (isRawBufferPull ? 1u : 0u) << ' '
+     << vertexDefaultStride << ' ' << outFieldCount << " - -\n";
 
   os << "SCRATCH_COUNTS " << mod.scratches.size();
   for (const auto& sc : mod.scratches) {
@@ -167,9 +166,8 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
 
   for (const auto& in : mod.inputs) {
     const u32 kindTag = computeInputKindTag(mod, in, postAbi);
-    os << "INPUT " << in.id.id << ' ' << in.registerIndex << ' '
-       << static_cast<u32>(in.type.scalar) << ' ' << static_cast<u32>(in.type.lanes) << ' '
-       << kindTag << ' ';
+    os << "INPUT " << in.id.id << ' ' << in.registerIndex << ' ' << static_cast<u32>(in.type.scalar)
+       << ' ' << static_cast<u32>(in.type.lanes) << ' ' << kindTag << ' ';
     if (isVs && hasAbi && mod.abiContract->vertexFetchMode == VertexFetchMode::StageIn &&
         in.registerIndex < mod.abiContract->vertexInputs.size() &&
         mod.abiContract->vertexInputs[in.registerIndex].valid) {
@@ -192,17 +190,14 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
   }
 
   for (const auto& sd : mod.samplers) {
-    const bool isDepth =
-        !isVs && hasAbi && sd.index < 16u &&
-        ((mod.abiContract->sampledDepthUsedMask & (1u << sd.index)) != 0u);
-    const bool isShadow =
-        !isVs && hasAbi && sd.index < 16u &&
-        ((mod.abiContract->shadowCompareUsedMask & (1u << sd.index)) != 0u) &&
-        sd.textureType == core::TextureType::TwoD;
-    const bool isHalf =
-        !isVs && hasAbi && !isDepth && sd.index < 16u &&
-        ((mod.abiContract->fetch4SamplerMask & (1u << sd.index)) == 0u) &&
-        ((mod.abiContract->halfSampleSafeMask & (1u << sd.index)) != 0u);
+    const bool isDepth = !isVs && hasAbi && sd.index < 16u &&
+                         ((mod.abiContract->sampledDepthUsedMask & (1u << sd.index)) != 0u);
+    const bool isShadow = !isVs && hasAbi && sd.index < 16u &&
+                          ((mod.abiContract->shadowCompareUsedMask & (1u << sd.index)) != 0u) &&
+                          sd.textureType == core::TextureType::TwoD;
+    const bool isHalf = !isVs && hasAbi && !isDepth && sd.index < 16u &&
+                        ((mod.abiContract->fetch4SamplerMask & (1u << sd.index)) == 0u) &&
+                        ((mod.abiContract->halfSampleSafeMask & (1u << sd.index)) != 0u);
     const i32 fused = hasAbi ? mod.abiContract->findFusedTileInputIndex(sd.index) : -1;
     os << "SAMPLER " << sd.index << ' ' << static_cast<u32>(sd.textureType) << ' '
        << (isDepth ? 1u : 0u) << ' ' << (isShadow ? 1u : 0u) << ' ' << (isHalf ? 1u : 0u) << ' ';
@@ -291,9 +286,7 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
               os << "LOAD_RU " << static_cast<u32>(x.source) << ' ' << static_cast<u32>(x.field)
                  << ' ' << x.index;
             },
-            [&](const LoadFunctionConstant& x) {
-              os << "LOAD_FC " << static_cast<u32>(x.id);
-            },
+            [&](const LoadFunctionConstant& x) { os << "LOAD_FC " << static_cast<u32>(x.id); },
             [&](const LoadVertexStream& x) {
               os << "LOAD_VS " << static_cast<u32>(x.stream) << ' ' << x.offsetBytes << ' '
                  << static_cast<u32>(x.d3dType) << ' ' << x.staticStride << ' ' << x.input.id;
@@ -371,15 +364,12 @@ std::string serializeOptTraceV1(bool fastMath, const IrModule& preIr, const IrMo
   return os.str();
 }
 
-std::string serializeAbiTraceV1(bool fastMath, const AbiInputSnapshot& cfg,
-                                const AbiContractSnapshot& abi, const IrModule& preIr,
-                                const IrModule& midIr, const IrModule& postIr,
-                                const std::vector<u32>& midToPreVal,
-                                const std::vector<u32>& midToPreBlock,
-                                const std::vector<u32>& optPostToMidBlock,
-                                const std::vector<u32>& optPostToMidVal,
-                                const std::vector<u8>& optDemandedPost,
-                                const std::vector<std::vector<u32>>& optDomMid) {
+std::string serializeAbiTraceV1(
+    bool fastMath, const AbiInputSnapshot& cfg, const AbiContractSnapshot& abi,
+    const IrModule& preIr, const IrModule& midIr, const IrModule& postIr,
+    const std::vector<u32>& midToPreVal, const std::vector<u32>& midToPreBlock,
+    const std::vector<u32>& optPostToMidBlock, const std::vector<u32>& optPostToMidVal,
+    const std::vector<u8>& optDemandedPost, const std::vector<std::vector<u32>>& optDomMid) {
   std::ostringstream os;
   os << "ABI_TRACE_V1\n";
   os << "MODE " << (fastMath ? "fastMath" : "strict") << '\n';
@@ -388,11 +378,11 @@ std::string serializeAbiTraceV1(bool fastMath, const AbiInputSnapshot& cfg,
      << (cfg.useCompactInt ? 1u : 0u) << ' ' << (cfg.useFunctionConstants ? 1u : 0u) << ' '
      << cfg.forceWhiteSamplerMask << ' ' << cfg.boundTextureMask << ' ' << cfg.sampledDepthMask
      << ' ' << cfg.shadowCompareMask << ' ' << cfg.halfSampleSafeMask << ' '
-     << cfg.fetch4SamplerMask << ' ' << cfg.x8AlphaOneMask << ' ' << cfg.floatRtOneFillPacked
-     << ' ' << (cfg.flipSample2D ? 1u : 0u)
-     << ' ' << (cfg.samplerLodBias ? 1u : 0u) << ' ' << cfg.fusedTileInputCount << ' '
-     << (cfg.flipY ? 1u : 0u) << ' ' << (cfg.halfPixelFixup ? 1u : 0u) << ' ' << cfg.clipPlaneMask
-     << ' ' << (cfg.clampPointSize ? 1u : 0u) << ' ' << (cfg.alphaTestActive ? 1u : 0u) << ' '
+     << cfg.fetch4SamplerMask << ' ' << cfg.x8AlphaOneMask << ' ' << cfg.floatRtOneFillPacked << ' '
+     << (cfg.flipSample2D ? 1u : 0u) << ' ' << (cfg.samplerLodBias ? 1u : 0u) << ' '
+     << cfg.fusedTileInputCount << ' ' << (cfg.flipY ? 1u : 0u) << ' '
+     << (cfg.halfPixelFixup ? 1u : 0u) << ' ' << cfg.clipPlaneMask << ' '
+     << (cfg.clampPointSize ? 1u : 0u) << ' ' << (cfg.alphaTestActive ? 1u : 0u) << ' '
      << (cfg.fogActive ? 1u : 0u) << ' ' << cfg.fogMode << ' ' << cfg.colorOutputCount << ' '
      << cfg.halfColorOutputMask << ' ' << (cfg.writesDepth ? 1u : 0u) << ' '
      << (cfg.multisampleMaskActive ? 1u : 0u) << ' ' << (cfg.hasPointCoordInput ? 1u : 0u) << '\n';

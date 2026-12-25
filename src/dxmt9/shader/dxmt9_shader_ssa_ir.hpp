@@ -688,8 +688,7 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 // shadow-compare reference depths are never eliminated; VaryingLiveness passes
 // opt out until draw-time ABI narrowing widens shadow-compare samplers.
 std::vector<u8> computeIrDemandedLaneMasks(
-    const IrModule& mod,
-    generated::OptDemandPassKind pass = generated::OptDemandPassKind::Dce);
+    const IrModule& mod, generated::OptDemandPassKind pass = generated::OptDemandPassKind::Dce);
 
 // Conservative per-lane finite interval over the SSA DAG (`depth <= 12`).
 // Each bound is present only when every non-NaN evaluation of `lane` of `v`

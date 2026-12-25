@@ -1457,10 +1457,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             }
           }
           auto source = drawshader::makeShaderSourceContext(layout, hot);
-          applyResolvedVariantToSourceContext(source, resolvedVariant, isPointPrim,
-                                              key.useStageInVertexFetch,
-                                              key.useStageInVertexFetch ? &prefetchStageInSpec
-                                                                        : nullptr);
+          applyResolvedVariantToSourceContext(
+              source, resolvedVariant, isPointPrim, key.useStageInVertexFetch,
+              key.useStageInVertexFetch ? &prefetchStageInSpec : nullptr);
           auto& archive = queue_.shaderArchive();
           auto dev = metal_base::MtlDeviceHandle(queue_.device());
           if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {

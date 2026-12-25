@@ -128,8 +128,8 @@ using UploadQueueLockScope = UploadLockScope<std::unique_lock<std::mutex>>;
 
 class DXMT9_THREAD_ATTRIBUTE(scoped_lockable) UploadArenaUniqueLockScope {
 public:
-  UploadArenaUniqueLockScope(std::shared_mutex& mutex, UploadLockSite site,
-                             UploadLockOperation op) DXMT9_THREAD_ATTRIBUTE(acquire_capability(mutex))
+  UploadArenaUniqueLockScope(std::shared_mutex& mutex, UploadLockSite site, UploadLockOperation op)
+      DXMT9_THREAD_ATTRIBUTE(acquire_capability(mutex))
       : lock_(mutex, site, op, UploadLockMode::Exclusive) {}
   ~UploadArenaUniqueLockScope() DXMT9_THREAD_ATTRIBUTE(release_capability()) = default;
 
@@ -139,8 +139,7 @@ private:
 
 class DXMT9_THREAD_ATTRIBUTE(scoped_lockable) UploadArenaSharedLockScope {
 public:
-  UploadArenaSharedLockScope(std::shared_mutex& mutex, UploadLockSite site,
-                             UploadLockOperation op)
+  UploadArenaSharedLockScope(std::shared_mutex& mutex, UploadLockSite site, UploadLockOperation op)
       DXMT9_THREAD_ATTRIBUTE(acquire_shared_capability(mutex))
       : lock_(mutex, site, op, UploadLockMode::Shared) {}
   ~UploadArenaSharedLockScope() DXMT9_THREAD_ATTRIBUTE(release_capability()) = default;

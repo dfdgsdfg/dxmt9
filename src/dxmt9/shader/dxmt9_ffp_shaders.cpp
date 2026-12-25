@@ -631,8 +631,8 @@ void expandFvfToVertexElements(std::uint32_t fvf, core::VertexElementArray& out)
   offset += posInfo->byteSize;
   if (posInfo->betaCount > 0u) {
     const bool lastBetaIsIndices = (fvf & 0x9000u) != 0u;
-    const u32 weightCount = lastBetaIsIndices ? (posInfo->betaCount - 1u)
-                                              : std::min<u32>(posInfo->betaCount, 4u);
+    const u32 weightCount =
+        lastBetaIsIndices ? (posInfo->betaCount - 1u) : std::min<u32>(posInfo->betaCount, 4u);
     if (weightCount > 0u) {
       const u32 clamped = std::min<u32>(weightCount, 4u);
       pushElem(offset, kD3DDeclTypeFloat1 + (clamped - 1u), kD3DDeclUsageBlendWeight, 0u);
@@ -1242,7 +1242,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         out << "  float dxmt9_pointDist = length(dxmt9_cameraPosition.xyz);\n";
         out << "  float dxmt9_pointAtten = ffpVs.pointScaleA + ffpVs.pointScaleB * dxmt9_pointDist "
                "+ ffpVs.pointScaleC * dxmt9_pointDist * dxmt9_pointDist;\n";
-        out << "  dxmt9_pointSize = dxmt9_pointSize * ffpVs.viewportSize.y * rsqrt(max(dxmt9_pointAtten, 1.0e-6f));\n";
+        out << "  dxmt9_pointSize = dxmt9_pointSize * ffpVs.viewportSize.y * "
+               "rsqrt(max(dxmt9_pointAtten, 1.0e-6f));\n";
       }
       out << "  out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
     }
@@ -1359,9 +1360,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     return ", bias(samplerLodBias.bias[" + std::to_string(stage) + "])";
   };
   const bool fcEnabled = context.useFunctionConstants;
-  const bool fcFogEligible =
-      fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
-      shaders::vsoutEmitFogFactor(context.vsOutLayout);
+  const bool fcFogEligible = fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
+                             shaders::vsoutEmitFogFactor(context.vsOutLayout);
   const bool emitFog = !context.stripFogForDebug;
   const bool emitAlphaTest =
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
@@ -1571,7 +1571,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       sample = "dxmt9_x8_alpha_one(" + sample + ")";
     }
     if (stage < kMaxTextureStages && (context.fetch4SamplerMask & (1u << stage)) == 0u) {
-      const u32 floatFill = static_cast<u32>((context.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
+      const u32 floatFill =
+          static_cast<u32>((context.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
       if (floatFill == 1u) {
         sample = "dxmt9_r_one_fill(" + sample + ")";
       } else if (floatFill == 2u) {
@@ -1604,9 +1605,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       const u32 prevColorOp = stage > 0u ? key.stages[stage - 1u].colorOp : 0u;
       const auto bumpMode =
           shaders::generated::resolveFfpStageBumpMode(static_cast<u32>(stage), prevColorOp);
-      const u32 projLane =
-          drawshader::resolveProjectedDivisorLane(key.programmableVertexShader,
-                                                  stageKey.texTransformFlags, stageKey.texType);
+      const u32 projLane = drawshader::resolveProjectedDivisorLane(
+          key.programmableVertexShader, stageKey.texTransformFlags, stageKey.texType);
       if (hasTexture) {
         const std::string s = std::to_string(stage);
         if (key.pointSpriteEnable && bumpMode == shaders::generated::FfpStageBumpMode::None &&

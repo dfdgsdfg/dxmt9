@@ -275,25 +275,25 @@ void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
   }
   const bool writeDelta = computeWriteDelta(forceCompactedBase);
   saveInFlight_.store(true, std::memory_order_release);
-  saveThread_ = std::thread([this, writeDelta, forceCompactedBase,
-                             reasonTag = std::string(reason)]() {
-    struct ClearInFlight {
-      std::atomic<bool>& flag;
-      ~ClearInFlight() { flag.store(false, std::memory_order_release); }
-    } clearGuard{saveInFlight_};
-    const bool ok =
-        persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
-    if (ok && !writeDelta) {
-      baseExistedOnLoad_.store(true, std::memory_order_release);
-      demotedBySize_.store(false, std::memory_order_release);
-      if (forceCompactedBase && ref_) {
-        metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
-      }
-    }
-    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
-                      "mid-session save: path=\"%s\" delta=%u reason=%s ok=%u", path_.c_str(),
-                      writeDelta ? 1u : 0u, reasonTag.c_str(), ok ? 1u : 0u);
-  });
+  saveThread_ =
+      std::thread([this, writeDelta, forceCompactedBase, reasonTag = std::string(reason)]() {
+        struct ClearInFlight {
+          std::atomic<bool>& flag;
+          ~ClearInFlight() { flag.store(false, std::memory_order_release); }
+        } clearGuard{saveInFlight_};
+        const bool ok =
+            persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
+        if (ok && !writeDelta) {
+          baseExistedOnLoad_.store(true, std::memory_order_release);
+          demotedBySize_.store(false, std::memory_order_release);
+          if (forceCompactedBase && ref_) {
+            metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
+          }
+        }
+        dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
+                          "mid-session save: path=\"%s\" delta=%u reason=%s ok=%u", path_.c_str(),
+                          writeDelta ? 1u : 0u, reasonTag.c_str(), ok ? 1u : 0u);
+      });
 }
 
 }  // namespace dxmt9::shaders

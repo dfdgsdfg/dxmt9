@@ -243,7 +243,8 @@ void check_getdc(IDirect3DDevice9* device) {
   if (lr.pBits) {
     for (UINT y = 0; y < 16; ++y) {
       DWORD* row = reinterpret_cast<DWORD*>(static_cast<BYTE*>(lr.pBits) + y * lr.Pitch);
-      for (UINT x = 0; x < 16; ++x) row[x] = 0xFF112233u;
+      for (UINT x = 0; x < 16; ++x)
+        row[x] = 0xFF112233u;
     }
   }
   CHECK_HR(surface->UnlockRect(), D3D_OK);

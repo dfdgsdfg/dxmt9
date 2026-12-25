@@ -597,8 +597,9 @@ void testTextureVidmemAccounting() {
         "unknown format must fall back to 4 bytes per pixel");
   check(chargedDefaultPoolTexture2DVidmemBytes(true, true, 2048u, 2048u, 12u, kD3dFmtDxt1) == 0ull,
         "D3D9Ex textures must charge 0 bytes");
-  check(chargedDefaultPoolTexture2DVidmemBytes(false, false, 2048u, 2048u, 12u, kD3dFmtDxt1) == 0ull,
-        "non-DEFAULT pool textures must charge 0 bytes");
+  check(
+      chargedDefaultPoolTexture2DVidmemBytes(false, false, 2048u, 2048u, 12u, kD3dFmtDxt1) == 0ull,
+      "non-DEFAULT pool textures must charge 0 bytes");
 
   const std::uint64_t heavenPairBytes =
       chargedDefaultPoolTexture2DVidmemBytes(false, true, 2048u, 2048u, 12u, kD3dFmtDxt1) +

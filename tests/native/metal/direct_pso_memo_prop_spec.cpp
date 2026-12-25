@@ -243,9 +243,9 @@ void testResolvedDrawVariantAndCanonicalKey() {
   state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0x103u;
 
   Shapes shapes{};
-  shapes[0] = 1u | 0x20u;                   // 2D, half-safe
-  shapes[1] = 1u | 0x80u;                   // 2D, fetch4-capable
-  shapes[2] = 1u | 0x40u | 0x10u | 0x20u;   // 2D depth+shadow (must exclude half-safe)
+  shapes[0] = 1u | 0x20u;                  // 2D, half-safe
+  shapes[1] = 1u | 0x80u;                  // 2D, fetch4-capable
+  shapes[2] = 1u | 0x40u | 0x10u | 0x20u;  // 2D depth+shadow (must exclude half-safe)
   std::array<std::uint8_t, core::kMaxSamplers> supSwz{};
   supSwz[0] = 1u;   // X8 alpha one-fill on PS slot 0
   supSwz[1] = 2u;   // float R one-fill on PS slot 1
@@ -309,8 +309,7 @@ void testResolvedDrawVariantAndCanonicalKey() {
   auto tampered = rDraw.key;
   tampered.hash ^= 0xdeadbeefcafebabeull;
   require(tampered == rDraw.key, "ShaderVariantKey::operator== ignores stale hash");
-  require(pipeline::ShaderVariantKeyHash{}(tampered) ==
-              pipeline::ShaderVariantKeyHash{}(rDraw.key),
+  require(pipeline::ShaderVariantKeyHash{}(tampered) == pipeline::ShaderVariantKeyHash{}(rDraw.key),
           "ShaderVariantKeyHash ignores stale hash");
 
   // Helper keys must carry full semantic identity outside key.hash.
@@ -395,11 +394,11 @@ void testResolvedDrawVariantAndCanonicalKey() {
       for (unsigned i = 0u; i < 4u; ++i) {
         sh[i] = static_cast<std::uint8_t>(rng() & 0xfbu);
         sw[i] = static_cast<std::uint8_t>(rng() % 4u);
-        st.textures[i] = (st.nonNullTextureMask & (1u << i)) ? core::Handle{100u + i}
-                                                             : core::Handle{};
+        st.textures[i] =
+            (st.nonNullTextureMask & (1u << i)) ? core::Handle{100u + i} : core::Handle{};
         st.samplerStates[i][core::SAMP_MAG_FILTER] = 1u + (rng() % 2u);
-        st.samplerStates[i][core::SAMP_MIPMAP_LOD_BIAS] = (rng() & 3u) == 0u ? core::kFourCcGet4
-                                                                              : 0u;
+        st.samplerStates[i][core::SAMP_MIPMAP_LOD_BIAS] =
+            (rng() & 3u) == 0u ? core::kFourCcGet4 : 0u;
       }
       st.streams[0].stride = 16u + (rng() % 3u) * 16u;
     };

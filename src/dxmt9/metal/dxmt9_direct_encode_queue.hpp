@@ -184,13 +184,14 @@ public:
   bool markFailedPrefixDrained(std::uint64_t chunkSeqId);
   void markFailedPrefixDrainedFrom(std::uint64_t firstSeqId);
   bool advanceWaterlineAndRetire(std::uint64_t completedSeqId, std::uint64_t presentCompletedSeqId);
-  void publishCompletedPresentOrdinal(std::uint64_t completedPresentOrdinal) noexcept DXMT9_NONBLOCKING;
+  void publishCompletedPresentOrdinal(std::uint64_t completedPresentOrdinal) noexcept
+      DXMT9_NONBLOCKING;
   void advancePresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept;
   bool waitDrained();
   bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
   void enterFailStop();
-  bool resetAfterFailStop(void (*onDroppedPatch)(void*, const DirectBufferPatchTask&) noexcept =
-                              nullptr,
+  bool resetAfterFailStop(void (*onDroppedPatch)(void*,
+                                                 const DirectBufferPatchTask&) noexcept = nullptr,
                           void* onDroppedPatchCtx = nullptr,
                           FailStopDroppedWork* outDropped = nullptr);
   void requestShutdown();

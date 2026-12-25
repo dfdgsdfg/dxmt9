@@ -79,15 +79,12 @@ void traceTextureCreate(core::TextureHandle handle, const core::TextureDesc& des
   core::metalqueue::emitTextureTraceLine(out.str());
 }
 
-void populateTextureShaderViewsAndSwizzle(metal_base::MtlTextureRef baseTex,
-                                          const core::TextureDesc& desc,
-                                          const convert::FormatMetalPolicy& formatPolicy,
-                                          metal_base::TextureType infoType,
-                                          std::uint16_t mipLevelCount, bool canShaderSample,
-                                          bool canSrgbSample,
-                                          metal_base::MtlTextureHandle& outShaderRead,
-                                          metal_base::MtlTextureHandle& outSrgbShaderRead,
-                                          std::uint8_t& outSuppressedReadSwizzle) {
+void populateTextureShaderViewsAndSwizzle(
+    metal_base::MtlTextureRef baseTex, const core::TextureDesc& desc,
+    const convert::FormatMetalPolicy& formatPolicy, metal_base::TextureType infoType,
+    std::uint16_t mipLevelCount, bool canShaderSample, bool canSrgbSample,
+    metal_base::MtlTextureHandle& outShaderRead, metal_base::MtlTextureHandle& outSrgbShaderRead,
+    std::uint8_t& outSuppressedReadSwizzle) {
   outSuppressedReadSwizzle = 0u;
   if (!baseTex) {
     return;
@@ -422,10 +419,10 @@ core::TextureHandle Pool::importSharedTextureFromIoSurfaceId(metal_base::MtlDevi
   const bool canShaderSample = (desc.pool != core::Pool::Scratch);
   const bool canSrgbSample =
       (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
-  populateTextureShaderViewsAndSwizzle(
-      metal_base::MtlTextureRef{backing.texture.handle}, desc, formatPolicy, info.type, 1u,
-      canShaderSample, canSrgbSample, backing.shaderReadTexture, backing.srgbShaderReadTexture,
-      backing.suppressedReadSwizzle);
+  populateTextureShaderViewsAndSwizzle(metal_base::MtlTextureRef{backing.texture.handle}, desc,
+                                       formatPolicy, info.type, 1u, canShaderSample, canSrgbSample,
+                                       backing.shaderReadTexture, backing.srgbShaderReadTexture,
+                                       backing.suppressedReadSwizzle);
   return importSharedTexture(desc, backing);
 }
 
@@ -648,10 +645,9 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
     // Standalone non-DS single-sample lockable surfaces (including lockable
     // Pool::Default render targets) use Shared storage so CPU uploadSurface
     // replaceRegion: stays coherent with GPU Blit/ColorFill/StretchRect.
-    const auto baseStorage =
-        (desc.lockable && !desc.depthStencil && sc == 1u)
-            ? metal_base::ResourceOptions::StorageModeShared
-            : convert::toResourceOptions(desc.pool, desc.usage);
+    const auto baseStorage = (desc.lockable && !desc.depthStencil && sc == 1u)
+                                 ? metal_base::ResourceOptions::StorageModeShared
+                                 : convert::toResourceOptions(desc.pool, desc.usage);
     info.options =
         desc.shared ? baseStorage
                     : static_cast<metal_base::ResourceOptions>(
@@ -759,8 +755,8 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       }
     }
     if (residencySet_) {
-      if (pipeline::generated::surfaceShouldRegisterInResidency(
-              static_cast<bool>(stored->texture), stored->isMemoryless)) {
+      if (pipeline::generated::surfaceShouldRegisterInResidency(static_cast<bool>(stored->texture),
+                                                                stored->isMemoryless)) {
         residencySet_->addAllocation(stored->texture.handle);
       }
       if (pipeline::generated::surfaceShouldRegisterInResidency(
@@ -975,8 +971,8 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
     record.isMemoryless = false;
     record.undefinedAspectMask.store(0x7u);
     if (residencySet_) {
-      if (pipeline::generated::surfaceShouldRegisterInResidency(
-              static_cast<bool>(record.texture), record.isMemoryless)) {
+      if (pipeline::generated::surfaceShouldRegisterInResidency(static_cast<bool>(record.texture),
+                                                                record.isMemoryless)) {
         residencySet_->addAllocation(record.texture.handle);
       }
       if (pipeline::generated::surfaceShouldRegisterInResidency(
@@ -1427,7 +1423,8 @@ bool Pool::takeTextureDirtySnapshot(core::Handle handle, TextureDirtySnapshot& o
       out.levels = rec.dirtyTracker->levels;
       out.subresources = rec.dirtyTracker->subresources;
       rec.dirtyTracker->allDirty = false;
-      for (auto& d : rec.dirtyTracker->subresources) d.clear();
+      for (auto& d : rec.dirtyTracker->subresources)
+        d.clear();
       captured = true;
     } catch (...) {
       captured = false;

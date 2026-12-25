@@ -33,8 +33,8 @@ namespace dxmt9::resources {
 inline constexpr bool canReclaimRecord(bool destroyPending, std::uint64_t lastUsedSeqId,
                                        std::uint64_t completedSeqId,
                                        bool replayResident = false) noexcept {
-  return convert::generated::canReclaimRetiredRecord(destroyPending, lastUsedSeqId,
-                                                     completedSeqId, replayResident);
+  return convert::generated::canReclaimRetiredRecord(destroyPending, lastUsedSeqId, completedSeqId,
+                                                     replayResident);
 }
 
 // TLA+: ProducerMarkReclaim!MarkStampUpper, the value written by

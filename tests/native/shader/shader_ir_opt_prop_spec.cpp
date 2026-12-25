@@ -1414,9 +1414,8 @@ void runOptionAOptimizationTests() {
     BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
     auto add = [&](ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1449,8 +1448,7 @@ void runOptionAOptimizationTests() {
         } else {
           ++vecMad;
         }
-      } else if (const auto* cv = std::get_if<ConstructVec>(&ins.payload);
-                 cv && cv->count == 4u) {
+      } else if (const auto* cv = std::get_if<ConstructVec>(&ins.payload); cv && cv->count == 4u) {
         ++construct4;
       }
     }
@@ -1464,9 +1462,8 @@ void runOptionAOptimizationTests() {
     BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
     auto add = [&](ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1486,8 +1483,7 @@ void runOptionAOptimizationTests() {
 
     const ValueId oneMinusSat = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, cOne, satX});
     check(isProvenUnit01(mod, oneMinusSat, 0x1u), "1.0 - sat(x) must be proven in [0, 1]");
-    const ValueId redSatSub =
-        add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, oneMinusSat});
+    const ValueId redSatSub = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, oneMinusSat});
 
     const ValueId absX = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, x});
     const ValueId redMaxAbs = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, absX, cZero});
@@ -1548,9 +1544,8 @@ void runOptionAOptimizationTests() {
     BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
     auto addTo = [&](BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1563,8 +1558,8 @@ void runOptionAOptimizationTests() {
     b1.terminator = Branch{BlockId{3u}};
     const ValueId satF = addTo(b2, ValueType::f32Ty(1u), ConstFloat{0.5f});
     b2.terminator = Branch{BlockId{3u}};
-    const ValueId acyclicPhi = addTo(
-        b3, ValueType::f32Ty(1u), Phi{{{BlockId{1u}, satT}, {BlockId{2u}, satF}}});
+    const ValueId acyclicPhi =
+        addTo(b3, ValueType::f32Ty(1u), Phi{{{BlockId{1u}, satT}, {BlockId{2u}, satF}}});
     const ValueId outV =
         addTo(b3, ValueType::f32Ty(4u), ConstructVec{{acyclicPhi, cZero, cZero, cZero}, 4u});
     (void)addTo(b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
@@ -1581,9 +1576,9 @@ void runOptionAOptimizationTests() {
         IrInstruction{seed, ValueType::f32Ty(1u), PrecisionHint::Full, false, ConstFloat{0.5f}});
     cb0.instIndices.push_back(0u);
     const ValueId cycPhi{1u};
-    cyc.instructions.push_back(IrInstruction{
-        cycPhi, ValueType::f32Ty(1u), PrecisionHint::Full, false,
-        Phi{{{BlockId{0u}, seed}, {BlockId{1u}, cycPhi}}}});
+    cyc.instructions.push_back(IrInstruction{cycPhi, ValueType::f32Ty(1u), PrecisionHint::Full,
+                                             false,
+                                             Phi{{{BlockId{0u}, seed}, {BlockId{1u}, cycPhi}}}});
     cb1.instIndices.push_back(1u);
     cyc.blocks = {cb0, cb1};
     const FloatInterval iv = provenIntervalForLane(cyc, cycPhi, 0u);
@@ -1597,9 +1592,8 @@ void runOptionAOptimizationTests() {
     BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
     auto add = [&](ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1646,9 +1640,8 @@ void runOptionAOptimizationTests() {
     BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
     auto add = [&](ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1714,13 +1707,13 @@ void runLeanExtractedKernelTests() {
   check(opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::AirOps, true, 3u,
                                                    false, 0u, false, 0u, false, false) == 0x7u,
         "AirOps pre-ABI SM3 2D must preserve .z");
-  check(opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::VaryingLiveness,
-                                                   true, 3u, false, 0u, false, 0u, false,
-                                                   false) == 0x3u,
-        "VaryingLiveness pre-ABI SM3 2D non-shadow must drop .z");
-  for (auto pass : {opt_gen::OptDemandPassKind::Splat, opt_gen::OptDemandPassKind::Dce,
-                    opt_gen::OptDemandPassKind::VaryingLiveness,
-                    opt_gen::OptDemandPassKind::AirOps}) {
+  check(
+      opt_gen::sampleTexDemandedCoordMaskForPass(opt_gen::OptDemandPassKind::VaryingLiveness, true,
+                                                 3u, false, 0u, false, 0u, false, false) == 0x3u,
+      "VaryingLiveness pre-ABI SM3 2D non-shadow must drop .z");
+  for (auto pass :
+       {opt_gen::OptDemandPassKind::Splat, opt_gen::OptDemandPassKind::Dce,
+        opt_gen::OptDemandPassKind::VaryingLiveness, opt_gen::OptDemandPassKind::AirOps}) {
     check(opt_gen::sampleTexDemandedCoordMaskForPass(pass, true, 1u, false, 0u, false, 0u, false,
                                                      false) == 0x7u,
           "SM1 pre-ABI must preserve .z for all pass kinds");
@@ -1785,9 +1778,8 @@ void runLeanExtractedKernelTests() {
         "PS query for VsConsts must return nullopt");
 
   // 4) computeRuntimeAbiSamplerMasks: disjointness, subset invariants, LOD-bias gating.
-  const auto psMasks =
-      sh_gen::computeRuntimeAbiSamplerMasks(true, 0x00ffu, 0x00ffu, 0x0003u, 0x0002u, 0x0004u,
-                                            0x0008u, true);
+  const auto psMasks = sh_gen::computeRuntimeAbiSamplerMasks(true, 0x00ffu, 0x00ffu, 0x0003u,
+                                                             0x0002u, 0x0004u, 0x0008u, true);
   check((psMasks.halfSampleSafeMask & psMasks.sampledDepthUsedMask) == 0u,
         "halfSampleSafeMask must be disjoint from sampledDepthUsedMask");
   check((psMasks.halfSampleSafeMask & psMasks.shadowCompareUsedMask) == 0u,
@@ -1807,9 +1799,8 @@ void runLeanExtractedKernelTests() {
       sh_gen::computeRuntimeAbiSamplerMasks(true, 0x0003u, 0x0003u, 0u, 0u, 0u, 0x0003u, true);
   check(emptyPsMasks.usedSamplerMask == 0u && !emptyPsMasks.usesSamplerLodBias,
         "PS with all samplers fused away must disable samplerLodBias");
-  const auto vsMasks =
-      sh_gen::computeRuntimeAbiSamplerMasks(false, 0x000fu, 0x000fu, 0x0003u, 0x0002u, 0x0004u,
-                                            0x000fu, true);
+  const auto vsMasks = sh_gen::computeRuntimeAbiSamplerMasks(false, 0x000fu, 0x000fu, 0x0003u,
+                                                             0x0002u, 0x0004u, 0x000fu, true);
   check(!vsMasks.usesSamplerLodBias && vsMasks.usedSamplerMask == 0x000fu &&
             vsMasks.sampledDepthTextureMask == 0u && vsMasks.sampledDepthUsedMask == 0u &&
             vsMasks.shadowCompareUsedMask == 0u && vsMasks.halfSampleSafeMask == 0u &&
@@ -1841,9 +1832,8 @@ void runExactPow2DivAndPostAbiDeadBranchTests() {
   };
   auto addInst = [](IrModule& mod, BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
     const u32 id = static_cast<u32>(mod.instructions.size());
-    mod.instructions.push_back(
-        IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                      std::move(p)});
+    mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                             PrecisionHint::Full, false, std::move(p)});
     bb.instIndices.push_back(id);
     return ValueId{id};
   };
@@ -1869,8 +1859,8 @@ void runExactPow2DivAndPostAbiDeadBranchTests() {
         addInst(mod, bb, ValueType::f32Ty(4u), ConstFloat4{{2.0f, -4.0f, 0.25f, 1.0f}});
     const ValueId dVec =
         addInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Div, x4, mixDiv});
-    const ValueId s0 = addInst(mod, bb, ValueType::f32Ty(4u),
-                               ConstructVec{{mad, dNeg4, dHalf, x}, 4u});
+    const ValueId s0 =
+        addInst(mod, bb, ValueType::f32Ty(4u), ConstructVec{{mad, dNeg4, dHalf, x}, 4u});
     const ValueId outV =
         addInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s0, dVec});
     (void)addInst(mod, bb, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
@@ -1886,8 +1876,7 @@ void runExactPow2DivAndPostAbiDeadBranchTests() {
       if (const auto* b = std::get_if<BinaryOp>(&ins.payload)) {
         check(b->op != BinaryKind::Div, "exact pow2 Div must all be rewritten to Mul");
       }
-      if (const auto* t = std::get_if<TernaryOp>(&ins.payload);
-          t && t->op == TernaryKind::Mad) {
+      if (const auto* t = std::get_if<TernaryOp>(&ins.payload); t && t->op == TernaryKind::Mad) {
         if (const auto* cf = std::get_if<ConstFloat>(&mod.instructions[t->b.id].payload)) {
           if (std::bit_cast<u32>(cf->value) == 0x3f000000u) sawMadHalf = true;
         }
@@ -1919,8 +1908,7 @@ void runExactPow2DivAndPostAbiDeadBranchTests() {
       const ValueId d =
           addInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{std::bit_cast<float>(bits)});
       const ValueId q = addInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, x, d});
-      const ValueId outV =
-          addInst(mod, bb, ValueType::f32Ty(4u), ConstructVec{{q, q, q, q}, 4u});
+      const ValueId outV = addInst(mod, bb, ValueType::f32Ty(4u), ConstructVec{{q, q, q, q}, 4u});
       (void)addInst(mod, bb, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
       mod.blocks.push_back(std::move(bb));
       mod.structuredBody.push_back(BlockNode{BlockId{0u}});
@@ -1946,14 +1934,14 @@ void runExactPow2DivAndPostAbiDeadBranchTests() {
     BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
     const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), ConstBool{true});
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
-    const ValueId cT = addInst(mod, b1, ValueType::f32Ty(4u),
-                               ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
+    const ValueId cT =
+        addInst(mod, b1, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
     b1.terminator = Branch{BlockId{3u}};
-    const ValueId cF = addInst(mod, b2, ValueType::f32Ty(4u),
-                               ConstFloat4{{0.0f, 1.0f, 0.0f, 1.0f}});
+    const ValueId cF =
+        addInst(mod, b2, ValueType::f32Ty(4u), ConstFloat4{{0.0f, 1.0f, 0.0f, 1.0f}});
     b2.terminator = Branch{BlockId{3u}};
-    const ValueId phi = addInst(mod, b3, ValueType::f32Ty(4u),
-                                Phi{{{BlockId{1u}, cT}, {BlockId{2u}, cF}}});
+    const ValueId phi =
+        addInst(mod, b3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, cT}, {BlockId{2u}, cF}}});
     (void)addInst(mod, b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi});
     b3.terminator = Return{};
     mod.blocks = {std::move(b0), std::move(b1), std::move(b2), std::move(b3)};

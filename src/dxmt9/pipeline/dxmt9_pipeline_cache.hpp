@@ -225,9 +225,8 @@ struct ShaderVariantKey {
            alphaTestFunc == rhs.alphaTestFunc && alphaToCoverage == rhs.alphaToCoverage &&
            multisampleMaskActive == rhs.multisampleMaskActive &&
            vsDirectBankedFloat == rhs.vsDirectBankedFloat &&
-           psDirectBankedFloat == rhs.psDirectBankedFloat &&
-           samplerLodBias == rhs.samplerLodBias && airBackend == rhs.airBackend &&
-           fetch4SamplerMask == rhs.fetch4SamplerMask &&
+           psDirectBankedFloat == rhs.psDirectBankedFloat && samplerLodBias == rhs.samplerLodBias &&
+           airBackend == rhs.airBackend && fetch4SamplerMask == rhs.fetch4SamplerMask &&
            pointSpriteActive == rhs.pointSpriteActive && flatShading == rhs.flatShading &&
            fragmentlessDepthOnly == rhs.fragmentlessDepthOnly &&
            vsOutLayoutKey == rhs.vsOutLayoutKey &&

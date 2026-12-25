@@ -454,22 +454,20 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
   r32fRtDescLocal.usage = UsageRenderTarget;
   const auto r32fSupPolicy =
       dxmt9::convert::toFormatMetalPolicy(r32fRtDescLocal, BackendLimits{}, true, false);
-  check(r32fSupPolicy.suppressedSwizzle ==
-            dxmt9::convert::generated::SuppressedSwizzleKind::FloatR1,
-        "W0.2 suppressed R32F RT reports FloatR1");
+  check(
+      r32fSupPolicy.suppressedSwizzle == dxmt9::convert::generated::SuppressedSwizzleKind::FloatR1,
+      "W0.2 suppressed R32F RT reports FloatR1");
   TextureDesc g16r16fRtDesc = r32fRtDescLocal;
   g16r16fRtDesc.format = Format::G16R16F;
   const auto rgSupPolicy =
       dxmt9::convert::toFormatMetalPolicy(g16r16fRtDesc, BackendLimits{}, true, false);
-  check(rgSupPolicy.suppressedSwizzle ==
-            dxmt9::convert::generated::SuppressedSwizzleKind::FloatRG1,
+  check(rgSupPolicy.suppressedSwizzle == dxmt9::convert::generated::SuppressedSwizzleKind::FloatRG1,
         "W0.2 suppressed G16R16F RT reports FloatRG1");
   TextureDesc g16r16fNonRtDesc = g16r16fRtDesc;
   g16r16fNonRtDesc.usage = 0u;
   const auto rgNonRtPolicy =
       dxmt9::convert::toFormatMetalPolicy(g16r16fNonRtDesc, BackendLimits{}, true, false);
-  check(rgNonRtPolicy.suppressedSwizzle ==
-            dxmt9::convert::generated::SuppressedSwizzleKind::None,
+  check(rgNonRtPolicy.suppressedSwizzle == dxmt9::convert::generated::SuppressedSwizzleKind::None,
         "W0.2 non-RT G16R16F reports None");
   check(!hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
                   dxmt9::metal_base::TextureUsage::PixelFormatView),

@@ -52,13 +52,12 @@ HResult validatePresentParameters(const PresentParameters& params, bool extended
   if (!isValidPresentationInterval(params.presentationInterval)) {
     return D3DERR_INVALIDCALL;
   }
-  const std::uint32_t d3dMultiSampleType =
-      params.multiSampleType == MultiSampleType::None
-          ? 0u
-          : static_cast<std::uint32_t>(params.multiSampleType);
+  const std::uint32_t d3dMultiSampleType = params.multiSampleType == MultiSampleType::None
+                                               ? 0u
+                                               : static_cast<std::uint32_t>(params.multiSampleType);
   const auto res = dxmt9::d3d9::generated::validatePresentParameters(
-      params.swapEffect, params.backBufferCount, params.presentationIntervalRaw,
-      d3dMultiSampleType, params.multiSampleQuality, extended);
+      params.swapEffect, params.backBufferCount, params.presentationIntervalRaw, d3dMultiSampleType,
+      params.multiSampleQuality, extended);
   return res == dxmt9::d3d9::generated::PresentValidationResult::Ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 

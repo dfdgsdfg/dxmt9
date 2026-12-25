@@ -189,10 +189,10 @@ private:
 };
 
 std::vector<std::byte> makeValidClearWireChunk() {
-  const D9CCommandChunkWireClear clear{1u, 0xff112233u, 1.0f, 0u, 0u,
-                                       sizeof(D9CCommandChunkWireClear)};
-  const D9CCommandChunkWireRecordHeader rec{D9C_COMMAND_RECORD_CLEAR, 0u, 0u,
-                                            sizeof(clear), 0u, 0u, 0u, 0u};
+  const D9CCommandChunkWireClear clear{1u, 0xff112233u, 1.0f,
+                                       0u, 0u,          sizeof(D9CCommandChunkWireClear)};
+  const D9CCommandChunkWireRecordHeader rec{
+      D9C_COMMAND_RECORD_CLEAR, 0u, 0u, sizeof(clear), 0u, 0u, 0u, 0u};
   const D9CCommandChunkWireHeader hdr{D9C_COMMAND_CHUNK_VERSION,
                                       sizeof(D9CCommandChunkWireHeader),
                                       sizeof(D9CCommandChunkWireRecordHeader),
@@ -322,8 +322,7 @@ void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
             CHECK_EQ(ingested, pending);
             inFlightQueueItems += ingested;
             for (std::size_t k = 0u; k < ingested; ++k) {
-              const std::uint32_t sIdx =
-                  static_cast<std::uint32_t>((cons + k) % hdr.slotCount);
+              const std::uint32_t sIdx = static_cast<std::uint32_t>((cons + k) % hdr.slotCount);
               CHECK_EQ(__atomic_load_n(&hdr.slots[sIdx].state, __ATOMIC_ACQUIRE), 0u);
               const std::string reply = oracle.query("cmd_adopt");
               if (k + 1u == ingested) {
@@ -365,8 +364,7 @@ void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
         // PE flush request
         if (__atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE) == 0u) {
           const std::uint64_t target = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
-          std::uint64_t prev =
-              __atomic_load_n(&hdr.requestedFlushProducerSeq, __ATOMIC_RELAXED);
+          std::uint64_t prev = __atomic_load_n(&hdr.requestedFlushProducerSeq, __ATOMIC_RELAXED);
           while (target > prev) {
             if (__atomic_compare_exchange_n(&hdr.requestedFlushProducerSeq, &prev, target, false,
                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
@@ -666,9 +664,9 @@ void testSharedUploadRingDifferential(LeanOracleClient& oracle) {
     std::uint64_t noted = 0u, pending = 0u, done = 0u, pub = 0u;
     auto doNote = [&](std::uint64_t c) {
       tracker.noteDeferredUpload(c);
-      const std::string res = oracle.query(
-          "trk_note " + std::to_string(noted) + " " + std::to_string(pending) + " " +
-          std::to_string(done) + " " + std::to_string(pub) + " " + std::to_string(c));
+      const std::string res =
+          oracle.query("trk_note " + std::to_string(noted) + " " + std::to_string(pending) + " " +
+                       std::to_string(done) + " " + std::to_string(pub) + " " + std::to_string(c));
       std::istringstream iss(res);
       CHECK(static_cast<bool>(iss >> noted >> pending >> done >> pub));
       CHECK_EQ(tracker.publishedCursor(), pub);

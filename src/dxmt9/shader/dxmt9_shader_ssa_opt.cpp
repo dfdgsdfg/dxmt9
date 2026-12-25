@@ -477,7 +477,7 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
 }
 
 u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
-                       std::array<u32, 16>& visited, u32 visitedCount) noexcept {
+                        std::array<u32, 16>& visited, u32 visitedCount) noexcept {
   if (depth > 12 || !v.valid() || v.id >= mod.instructions.size()) {
     return 0u;
   }
@@ -558,8 +558,8 @@ u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
           [&](const TernaryOp& t) noexcept -> u8 {
             switch (t.op) {
               case TernaryKind::Dp2Add:
-                return generated::vlkTransferTernary(static_cast<u32>(t.op), 0u, 0u,
-                                                     rec(t.c, lane), t.a == t.b);
+                return generated::vlkTransferTernary(static_cast<u32>(t.op), 0u, 0u, rec(t.c, lane),
+                                                     t.a == t.b);
               case TernaryKind::Mad: {
                 const u8 cv = rec(t.c, lane);
                 if (generated::vlkLb(cv) == 0u) return 0u;
@@ -600,9 +600,8 @@ u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
               return 0u;
             }
             for (std::size_t i = 1u; i < phi.incoming.size(); ++i) {
-              acc = generated::vlkJoin(
-                  acc, provenVlkForLaneImpl(mod, phi.incoming[i].second, lane, depth + 1, visited,
-                                            nextCount));
+              acc = generated::vlkJoin(acc, provenVlkForLaneImpl(mod, phi.incoming[i].second, lane,
+                                                                 depth + 1, visited, nextCount));
               if (acc == 0u) {
                 return 0u;
               }
@@ -621,8 +620,7 @@ u8 provenVlkForLane(const IrModule& mod, ValueId v, u8 lane, int depth = 0) noex
 
 }  // namespace
 
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod,
-                                           generated::OptDemandPassKind pass) {
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, generated::OptDemandPassKind pass) {
   if (mod.blocks.empty() || mod.instructions.empty()) {
     return std::vector<u8>(mod.instructions.size(), 0u);
   }
@@ -1231,8 +1229,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
           const auto& instSnap = mod.instructions[instIdx];
           if (!instSnap.dead && instSnap.type.isFloat()) {
             if (const auto* bin = std::get_if<BinaryOp>(&instSnap.payload);
-                bin && bin->op == BinaryKind::Div &&
-                instSnap.type.scalar == ScalarType::Float32 &&
+                bin && bin->op == BinaryKind::Div && instSnap.type.scalar == ScalarType::Float32 &&
                 (instSnap.type.lanes == 1u || instSnap.type.lanes == 4u) &&
                 mod.instructions[bin->lhs.id].type == instSnap.type &&
                 mod.instructions[bin->rhs.id].type == instSnap.type) {
@@ -1887,16 +1884,14 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                 };
                 if (!tryMinMaxSat(bin->lhs, bin->rhs) && !tryMinMaxSat(bin->rhs, bin->lhs)) {
                   const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
-                  if (isAllVal(bin->rhs, 1.0f) &&
-                      mod.instructions[bin->lhs.id].type == inst.type &&
+                  if (isAllVal(bin->rhs, 1.0f) && mod.instructions[bin->lhs.id].type == inst.type &&
                       isProvenUpperBoundAtMost(mod, bin->lhs, fullMask, 1.0f) &&
                       (opts.fastMath || isProvenNoNaN(mod, bin->lhs, fullMask))) {
                     replacement[instIdx] = bin->lhs;
                     ++stats.simplifiedAlgebra;
                     continue;
                   }
-                  if (isAllVal(bin->lhs, 1.0f) &&
-                      mod.instructions[bin->rhs.id].type == inst.type &&
+                  if (isAllVal(bin->lhs, 1.0f) && mod.instructions[bin->rhs.id].type == inst.type &&
                       isProvenUpperBoundAtMost(mod, bin->rhs, fullMask, 1.0f) &&
                       (opts.fastMath || isProvenNoNaN(mod, bin->rhs, fullMask))) {
                     replacement[instIdx] = bin->rhs;
@@ -1932,16 +1927,14 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
                 };
                 if (!tryMaxMinSat(bin->lhs, bin->rhs) && !tryMaxMinSat(bin->rhs, bin->lhs)) {
                   const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
-                  if (isAllVal(bin->rhs, 0.0f) &&
-                      mod.instructions[bin->lhs.id].type == inst.type &&
+                  if (isAllVal(bin->rhs, 0.0f) && mod.instructions[bin->lhs.id].type == inst.type &&
                       isProvenLowerBoundAtLeast(mod, bin->lhs, fullMask, 0.0f) &&
                       (opts.fastMath || isProvenNoNaN(mod, bin->lhs, fullMask))) {
                     replacement[instIdx] = bin->lhs;
                     ++stats.simplifiedAlgebra;
                     continue;
                   }
-                  if (isAllVal(bin->lhs, 0.0f) &&
-                      mod.instructions[bin->rhs.id].type == inst.type &&
+                  if (isAllVal(bin->lhs, 0.0f) && mod.instructions[bin->rhs.id].type == inst.type &&
                       isProvenLowerBoundAtLeast(mod, bin->rhs, fullMask, 0.0f) &&
                       (opts.fastMath || isProvenNoNaN(mod, bin->rhs, fullMask))) {
                     replacement[instIdx] = bin->rhs;
@@ -2186,8 +2179,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
         if (mod.instructions[op.baseId].type.lanes == 1u) {
           return ValueId{op.baseId};
         }
-        return emitHelper(ValueType::f32Ty(1u), prec,
-                          ExtractLane{ValueId{op.baseId}, op.baseLane});
+        return emitHelper(ValueType::f32Ty(1u), prec, ExtractLane{ValueId{op.baseId}, op.baseLane});
       };
 
       for (u32 instIdx : mod.blocks[b].instIndices) {
@@ -2232,10 +2224,9 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
         } else if (const auto* t = std::get_if<TernaryOp>(&instSnap.payload);
                    t && t->op != TernaryKind::Dp2Add) {
           if (t->op == TernaryKind::Select) {
-            const bool condScalarBool =
-                t->a.valid() && t->a.id < mod.instructions.size() &&
-                !mod.instructions[t->a.id].dead &&
-                mod.instructions[t->a.id].type == ValueType::boolTy(1u);
+            const bool condScalarBool = t->a.valid() && t->a.id < mod.instructions.size() &&
+                                        !mod.instructions[t->a.id].dead &&
+                                        mod.instructions[t->a.id].type == ValueType::boolTy(1u);
             if (condScalarBool) {
               const auto opB = matchUniformFloatOperand(t->b, instSnap.type.lanes, dmask);
               const auto opC = matchUniformFloatOperand(t->c, instSnap.type.lanes, dmask);
@@ -2867,8 +2858,7 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
 }
 
 IrOptStats optimizeSsaIrTracked(IrModule& mod, const IrOptOptions& opts,
-                                std::vector<u32>* originPreId,
-                                std::vector<u32>* outBlockToPre) {
+                                std::vector<u32>* originPreId, std::vector<u32>* outBlockToPre) {
   if (originPreId != nullptr) {
     originPreId->resize(mod.instructions.size());
     for (u32 i = 0u; i < mod.instructions.size(); ++i) {

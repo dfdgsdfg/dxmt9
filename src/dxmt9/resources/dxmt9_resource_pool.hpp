@@ -1658,8 +1658,8 @@ public:
   // either admission rule.
   void markBufferSnapshotUsesBatch(const BufferUseStampBatch& stamps, u64 seqId);
   void markTextureUse(core::Handle handle, u64 seqId);
-  void addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool hasBox, u32 left,
-                          u32 top, u32 front, u32 right, u32 bottom, u32 back) noexcept;
+  void addTextureDirtyBox(core::Handle handle, u32 slice, u32 level, bool hasBox, u32 left, u32 top,
+                          u32 front, u32 right, u32 bottom, u32 back) noexcept;
   bool takeTextureDirtySnapshot(core::Handle handle, TextureDirtySnapshot& out) noexcept;
   void mergeTextureDirtySnapshot(core::Handle handle, const TextureDirtySnapshot& snap) noexcept;
   void markSurfaceUse(core::Handle handle, u64 seqId);

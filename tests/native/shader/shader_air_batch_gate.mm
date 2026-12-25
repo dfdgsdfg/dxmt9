@@ -2271,7 +2271,8 @@ int runBatchGate(const GateOptions& opts) {
         std::istringstream ls(line);
         std::vector<std::string> toks;
         std::string tok;
-        while (ls >> tok) toks.push_back(tok);
+        while (ls >> tok)
+          toks.push_back(tok);
         if (toks.size() >= 3u) {
           toks[2] = std::to_string(std::stoul(toks[2]) ^ 1u);
           for (size_t k = 0; k < toks.size(); ++k) {
@@ -2310,7 +2311,8 @@ int runBatchGate(const GateOptions& opts) {
         std::istringstream ls(line);
         std::vector<std::string> toks;
         std::string tok;
-        while (ls >> tok) toks.push_back(tok);
+        while (ls >> tok)
+          toks.push_back(tok);
         if (toks.size() >= 3u) {
           toks[2] = (toks[2] == "0") ? "1" : "0";
           for (size_t k = 0; k < toks.size(); ++k) {
@@ -2338,7 +2340,8 @@ int runBatchGate(const GateOptions& opts) {
         std::istringstream ls(line);
         std::vector<std::string> toks;
         std::string tok;
-        while (ls >> tok) toks.push_back(tok);
+        while (ls >> tok)
+          toks.push_back(tok);
         if (toks.size() == 5u && toks[1] == "INSVAL") {
           toks[4] = (toks[4] == "0") ? "1" : "0";
           for (size_t k = 0; k < toks.size(); ++k) {
@@ -2918,8 +2921,8 @@ int runBatchGate(const GateOptions& opts) {
 
   if (rep.airLoadMismatch != 0u || rep.failClosedViolations != 0u || rep.totalMismatchCount != 0u ||
       rep.d3dbcCertify.rejected != 0u || rep.airCertify.rejected != 0u ||
-      rep.mslCertify.rejected != 0u ||
-      rep.agxAudit.stackRegressions != 0u || rep.agxAudit.cprogOverflowRegressions != 0u ||
+      rep.mslCertify.rejected != 0u || rep.agxAudit.stackRegressions != 0u ||
+      rep.agxAudit.cprogOverflowRegressions != 0u ||
       (opts.strictAgxTodo && rep.agxAudit.todoRegressions != 0u) ||
       rep.agxAudit.maskOrZsRegressions != 0u || coveragePct < opts.minAirCoveragePct) {
     return 1;

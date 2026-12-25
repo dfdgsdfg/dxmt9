@@ -122,8 +122,7 @@ RuntimeCrossCertifyMode runtimeCrossCertifyMode() noexcept;
 std::string resolveRuntimeCrossValidatorPath();
 CrossValidatorVerdict certifyRuntimeCrossTrace(std::string_view traceV1Text);
 bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
-                                std::string_view loweringTraceText,
-                                RuntimeCrossCertifyMode mode);
+                                std::string_view loweringTraceText, RuntimeCrossCertifyMode mode);
 RuntimeCrossCertifyStats runtimeCrossCertifyStats() noexcept;
 void resetRuntimeCrossCertifyStatsForTest() noexcept;
 

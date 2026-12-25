@@ -114,21 +114,19 @@ void testDynamicDefaultFlagsZeroSealsWithoutDiscard() {
   sink.draw();
 
   const std::vector<Event> expected{
-      {EventKind::Draw, 0u},
-      {EventKind::Seal, 0u},
-      {EventKind::BridgeLock, 0u},
-      {EventKind::BridgeUnlock, 0u},
-      {EventKind::Draw, 0u},
+      {EventKind::Draw, 0u},         {EventKind::Seal, 0u}, {EventKind::BridgeLock, 0u},
+      {EventKind::BridgeUnlock, 0u}, {EventKind::Draw, 0u},
   };
   check(sink.events == expected,
         "flags=0 lock seals prior draws and preserves generation without DISCARD rename");
   check(sink.rawChunks == std::vector<std::vector<std::uint32_t>>{{0u}, {0u}},
         "flags=0 lock keeps prior draws and subsequent draws in G0 across separate chunks");
   // Verify the shared predicate returns non-zero (seal invoked) for flags=0.
-  check(dxmt9::d3d9::pe::sealBufferGenerationBeforeLock(true, 0u, 0, [&] {
-          sink.seal();
-          return 1;
-        }) == 1,
+  check(dxmt9::d3d9::pe::sealBufferGenerationBeforeLock(true, 0u, 0,
+                                                        [&] {
+                                                          sink.seal();
+                                                          return 1;
+                                                        }) == 1,
         "seal predicate must invoke seal for plain writable flags=0");
 }
 

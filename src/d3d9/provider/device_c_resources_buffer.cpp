@@ -677,10 +677,10 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
     if (b->wow64Lock.active) {
       if (!wasReadOnly && b->wow64Lock.nativePtr && b->wow64Lock.shadow.ptr &&
           b->wow64Lock.rowBytes != 0u) {
-        std::memcpy(b->wow64Lock.nativePtr,
-                    static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) +
-                        b->wow64Lock.shadowOffset,
-                    b->wow64Lock.rowBytes);
+        std::memcpy(
+            b->wow64Lock.nativePtr,
+            static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) + b->wow64Lock.shadowOffset,
+            b->wow64Lock.rowBytes);
       }
       b->wow64Lock.shadowOffset = 0u;
       b->wow64Lock.active = false;
@@ -711,8 +711,8 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   std::uint64_t coreNs = 0;
   bool directRangeUnlocked = false;
   if (b->wow64Lock.active) {
-    const auto* shadowSrc = static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) +
-                            b->wow64Lock.shadowOffset;
+    const auto* shadowSrc =
+        static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) + b->wow64Lock.shadowOffset;
     if (!b->lastLockReadOnly) {
       if (b->obj->canDirectUnlockRange(b->wow64Lock.rowBytes)) {
         const auto coreStart = std::chrono::steady_clock::now();
@@ -1264,11 +1264,10 @@ bool installDirectRing(D9CBuffer& buffer) {
   } while (!budget.compare_exchange_weak(prevUsed, prevUsed + plan.vaBytes,
                                          std::memory_order_acq_rel, std::memory_order_relaxed));
   const bool wow64Client = requiresWow64PointerShadow() || buffer.device->wow64Client;
-  const bool allowHigh =
-      !wow64Client && buffer.device->sharedUploadRing &&
-      !pointerRangeFits32Bit(
-          buffer.device->sharedUploadRing->header,
-          sizeof(D9CSharedUploadRingHeader) + buffer.device->sharedUploadRing->capacity);
+  const bool allowHigh = !wow64Client && buffer.device->sharedUploadRing &&
+                         !pointerRangeFits32Bit(buffer.device->sharedUploadRing->header,
+                                                sizeof(D9CSharedUploadRingHeader) +
+                                                    buffer.device->sharedUploadRing->capacity);
   PendingDirectRing mapping(plan, static_cast<std::uint32_t>(desc.size), allowHigh);
   if (prevUsed + plan.vaBytes >= (kDirectDynamicRingVaBudgetMax * 3u) / 4u ||
       upper->shouldThrottleAllocations()) {
@@ -1455,9 +1454,8 @@ bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull,
     }
     const auto upper = pf.obj->backend();
     bool qFull = false;
-    const bool ok =
-        upper && upper->patchManagedBufferRangesGpu(pf.obj->handle(), pf.slices, pf.bytes,
-                                                    waitIfFull, &qFull);
+    const bool ok = upper && upper->patchManagedBufferRangesGpu(pf.obj->handle(), pf.slices,
+                                                                pf.bytes, waitIfFull, &qFull);
     if (ok) {
       if (outFlushedCount) ++(*outFlushedCount);
       continue;

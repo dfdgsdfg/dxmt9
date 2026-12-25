@@ -96,8 +96,7 @@ Sec makeSec(unsigned kind, T val) {
 }
 
 std::vector<std::byte> makeDrawPayload(std::vector<Sec> secs) {
-  std::sort(secs.begin(), secs.end(),
-            [](const Sec& a, const Sec& b) { return a.kind < b.kind; });
+  std::sort(secs.begin(), secs.end(), [](const Sec& a, const Sec& b) { return a.kind < b.kind; });
   D9CCommandChunkWireDrawHeader h{};
   h.primitiveType = 4u;
   h.primitiveCount = 1u;
@@ -108,11 +107,12 @@ std::vector<std::byte> makeDrawPayload(std::vector<Sec> secs) {
   auto out = toBytes(h);
   out.resize(h.sectionPayloadOffset);
   for (std::size_t i = 0u; i < secs.size(); ++i) {
-    while (out.size() % 4u != 0u) out.push_back(std::byte{});
-    D9CCommandChunkWireSectionDesc d{
-        static_cast<std::uint16_t>(secs[i].kind), static_cast<std::uint16_t>(secs[i].width),
-        secs[i].count, static_cast<std::uint32_t>(out.size()),
-        static_cast<std::uint32_t>(secs[i].data.size())};
+    while (out.size() % 4u != 0u)
+      out.push_back(std::byte{});
+    D9CCommandChunkWireSectionDesc d{static_cast<std::uint16_t>(secs[i].kind),
+                                     static_cast<std::uint16_t>(secs[i].width), secs[i].count,
+                                     static_cast<std::uint32_t>(out.size()),
+                                     static_cast<std::uint32_t>(secs[i].data.size())};
     std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
     out.insert(out.end(), secs[i].data.begin(), secs[i].data.end());
   }
@@ -124,13 +124,18 @@ std::vector<std::byte> makeDrawPayload(std::vector<Sec> secs) {
 std::uint64_t mockOwning(core::Handle h) noexcept {
   switch (h.value) {
     case 2u:
-    case 3u: return 10u;
+    case 3u:
+      return 10u;
     case 4u:
-    case 5u: return 20u;
+    case 5u:
+      return 20u;
     case 6u:
-    case 7u: return 30u;
-    case 8u: return 40u;
-    default: return 0u;
+    case 7u:
+      return 30u;
+    case 8u:
+      return 40u;
+    default:
+      return 0u;
   }
 }
 
@@ -152,7 +157,8 @@ struct FuzzChunk {
 
   void addRec(std::uint32_t opcode, const std::vector<std::byte>& pay) {
     const std::size_t align = (opcode == D9C_COMMAND_RECORD_PRESENT) ? 8u : 4u;
-    while (payload.size() % align != 0u) payload.push_back(std::byte{});
+    while (payload.size() % align != 0u)
+      payload.push_back(std::byte{});
     D9CCommandChunkWireRecordHeader r{};
     r.type = opcode;
     r.payloadOffset = static_cast<std::uint32_t>(payload.size());
@@ -322,8 +328,7 @@ std::uint32_t runDagMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkResult&
     f.scissorCoversAttachment = !scissorEn;
     f.viewportCoversAttachment = true;
     f.requestedAspects = static_cast<std::uint8_t>(flags & 0x7u);
-    f.backingPresentAspects =
-        static_cast<std::uint8_t>((rts[0] ? 1u : 0u) | (ds ? (2u | 4u) : 0u));
+    f.backingPresentAspects = static_cast<std::uint8_t>((rts[0] ? 1u : 0u) | (ds ? (2u | 4u) : 0u));
     f.preservesUnclearedAspects = true;
     return f;
   };
@@ -333,9 +338,10 @@ std::uint32_t runDagMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkResult&
       /*omitUnusedDsPass=*/true, /*perNRecordsEnabled=*/false, /*perNMidChunkCap=*/0u,
       /*chunkEndCanDefer=*/(cmd.flags & 8u) != 0u, mockOwning, mockOwning,
       [](core::Handle, core::Handle, std::uint32_t) noexcept -> std::uint32_t { return 1u; },
-      clearFactsFn, laViews,
-      [msaa](core::Handle h) noexcept { return msaa && h.value == 2u; },
-      [cfDiscard](core::Handle h) noexcept -> std::uint8_t { return (h.value == 4u) ? cfDiscard : 0u; },
+      clearFactsFn, laViews, [msaa](core::Handle h) noexcept { return msaa && h.value == 2u; },
+      [cfDiscard](core::Handle h) noexcept -> std::uint8_t {
+        return (h.value == 4u) ? cfDiscard : 0u;
+      },
       [](core::Handle) noexcept { return true; });
   if (!ok || !dag.valid()) return 0u;  // bounded capacity skip is valid
 
@@ -363,7 +369,8 @@ std::uint32_t runReorderMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkRes
       ev.rtOwningTex[0] = rt;
       ev.colorWrittenMask = 1u;
       if (rng.nextU32(2u) == 0u) ev.pendingClearAspects = 1u;
-      if (rng.nextU32(2u) == 0u) ev.sampledTexIds[ev.sampledTexCount++] = 10u + 10u * rng.nextU32(4u);
+      if (rng.nextU32(2u) == 0u)
+        ev.sampledTexIds[ev.sampledTexCount++] = 10u + 10u * rng.nextU32(4u);
     } else if (kind == 1u) {
       // Pure depth-only shadow pass candidate
       ev.kind = ChunkPassDag::EventKind::Pass;
@@ -468,8 +475,8 @@ constexpr u32 opTok(u32 op, u32 len = 0u, u32 ctrl = 0u) {
   return (op & 0xffffu) | ((ctrl & 0xffu) << 16) | ((len & 0xfu) << 24);
 }
 constexpr u32 dstTok(u32 regType, u32 regIdx, u32 wmask = 0xfu, u32 mod = 0u) {
-  return 0x80000000u | (regIdx & 0x7ffu) | (((regType >> 3) & 0x3u) << 11) | ((wmask & 0xfu) << 16) |
-         ((mod & 0xfu) << 20) | ((regType & 0x7u) << 28);
+  return 0x80000000u | (regIdx & 0x7ffu) | (((regType >> 3) & 0x3u) << 11) |
+         ((wmask & 0xfu) << 16) | ((mod & 0xfu) << 20) | ((regType & 0x7u) << 28);
 }
 constexpr u32 srcTok(u32 regType, u32 regIdx, u32 swz = 0xe4u, u32 mod = 0u) {
   return 0x80000000u | (regIdx & 0x7ffu) | (((regType >> 3) & 0x3u) << 11) | ((swz & 0xffu) << 16) |
@@ -506,7 +513,8 @@ std::uint32_t runPsCoordMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkRes
   constexpr std::array<float, 4> kLits{1.0f, 0.5f, 0.0f, -1.0f};
   toks.push_back(opTok(kD3DSIO_DEF, 5u));
   toks.push_back(dstTok(kD3DSPR_CONST, 0u));
-  for (int c = 0; c < 4; ++c) toks.push_back(fBits(kLits[rng.nextU32(4u)]));
+  for (int c = 0; c < 4; ++c)
+    toks.push_back(fBits(kLits[rng.nextU32(4u)]));
   toks.push_back(opTok(kD3DSIO_DEF, 5u));
   toks.push_back(dstTok(kD3DSPR_CONST, 1u));
   toks.push_back(fBits(1.0f / 1280.0f));
@@ -609,8 +617,10 @@ std::uint32_t runPsCoordMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkRes
 
   ++res.ps_coord_certified;
   for (std::size_t s = 0u; s < 2u; ++s) {
-    if (proofs[s].isValid()) ++res.ps_coord_proven;
-    else ++res.ps_coord_disqualified;
+    if (proofs[s].isValid())
+      ++res.ps_coord_proven;
+    else
+      ++res.ps_coord_disqualified;
   }
   return 0u;
 }
@@ -634,8 +644,7 @@ std::uint32_t runStage1KernelsMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
     const std::uint32_t effDirty = generated::tbdrEffectiveTexDirtyMask(dirty, deferredMask);
     const std::uint32_t effSamp = generated::tbdrEffectiveSampledMask(sampled, activeFused);
     if ((effDirty & generated::kTbdrAllTexSlotsMask) != effDirty) return 51u;
-    const bool needSamp =
-        generated::tbdrNeedSampledMask(effDirty, pendingSamp, deferredMask);
+    const bool needSamp = generated::tbdrNeedSampledMask(effDirty, pendingSamp, deferredMask);
     if (effDirty == 0u && pendingSamp == 0u && deferredMask == 0u && needSamp) return 51u;
 
     const std::uint32_t consumed = generated::tbdrConsumeDeferredHazardSlots(deferredMask, effSamp);
@@ -749,8 +758,8 @@ std::uint32_t runEncodeStateMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChun
     if (dst.samplerStates != fresh.samplerStates ||
         dst.textureStageStates != fresh.textureStageStates ||
         dst.transforms[0].m[0] != fresh.transforms[0].m[0] ||
-        dst.material.diffuse.r != fresh.material.diffuse.r ||
-        dst.vsConstF != fresh.vsConstF || dst.psConstF != fresh.psConstF) {
+        dst.material.diffuse.r != fresh.material.diffuse.r || dst.vsConstF != fresh.vsConstF ||
+        dst.psConstF != fresh.psConstF) {
       return 64u;
     }
 
@@ -783,7 +792,8 @@ std::uint32_t runIslandComposeMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
   const std::uint32_t islandLen = std::clamp(cmd.op_count, 2u, 8u);
   std::vector<ChunkPassDag::DagEvent> events(islandLen);
   std::vector<std::uint16_t> order(islandLen);
-  for (std::uint32_t i = 0u; i < islandLen; ++i) order[i] = static_cast<std::uint16_t>(i);
+  for (std::uint32_t i = 0u; i < islandLen; ++i)
+    order[i] = static_cast<std::uint16_t>(i);
   for (std::uint32_t i = islandLen; i > 1u; --i) {
     const std::uint32_t j = rng.nextU32(i);
     std::swap(order[i - 1u], order[j]);
@@ -997,8 +1007,8 @@ std::uint32_t runGeomAlignMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkR
     if (rng.nextU32(2u) == 0u) std::swap(pts[1], pts[2]);
   } else if (shape == 2u) {
     // 2-tri TriangleList quad
-    pts = {{0.0f, 0.0f},        {wf - inset, 0.0f}, {0.0f, hf},
-           {wf - inset, 0.0f},  {wf - inset, hf},   {0.0f, hf}};
+    pts = {{0.0f, 0.0f},       {wf - inset, 0.0f}, {0.0f, hf},
+           {wf - inset, 0.0f}, {wf - inset, hf},   {0.0f, hf}};
   } else {
     // Deliberately undersized or degenerate
     pts = {{0.0f, 0.0f}, {wf - 8.0f, 0.0f}, {0.0f, hf - 8.0f}};
@@ -1022,7 +1032,8 @@ std::uint32_t runGeomAlignMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkR
   const std::uint32_t stage = rng.nextU32(10u);
 
   const bool aa = alphaTestIsAlwaysPass(alphaEn, alphaFunc);
-  const bool bo = blendIsOpaqueOverwrite(blendEn, srcBlend, dstBlend, blendOp, sepEn, srcA, dstA, opA);
+  const bool bo =
+      blendIsOpaqueOverwrite(blendEn, srcBlend, dstBlend, blendOp, sepEn, srcA, dstA, opA);
   const auto ffpOpt = ffpStageTileInputTexcoordIndex(colorOp, tci, ttf, ptSprite, progVs, stage);
   const bool cov = isFullscreenRectCoveredByPixels(pts, isStrip, w, h, cull);
 
@@ -1060,8 +1071,10 @@ std::uint32_t runGeomAlignMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChunkR
   const auto verdict = client->validateGeomAlignTrace(trace);
   if (!verdict.valid) return 90u;
   ++res.geom_align_certified;
-  if (cov) ++res.geom_align_accepted;
-  else ++res.geom_align_rejected;
+  if (cov)
+    ++res.geom_align_accepted;
+  else
+    ++res.geom_align_rejected;
   return 0u;
 }
 
@@ -1128,9 +1141,7 @@ public:
 
   CertifyingFakeMetal4BackendOps() { tracker.setFencePoolEnabled(true); }
 
-  void registerHandle(std::uint64_t h, const HandleInfo& info) {
-    infos.emplace_back(h, info);
-  }
+  void registerHandle(std::uint64_t h, const HandleInfo& info) { infos.emplace_back(h, info); }
   HandleInfo* findInfo(std::uint64_t h) noexcept {
     for (auto& [k, v] : infos) {
       if (k == h) return &v;
@@ -1227,9 +1238,11 @@ public:
     // PS handle 902 = consumer reading slot 0; 901 = shadow/opaque writer reading nothing.
     return (ps.value == 902u) ? 1u : 0u;
   }
-  PendingClearEligibilityInput resolveAttachmentClearFacts(
-      const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
-      const D9CViewport& vp, const D9CRect& sc, bool scEn) const override {
+  PendingClearEligibilityInput resolveAttachmentClearFacts(const std::array<core::Handle, 4>& rts,
+                                                           core::Handle ds,
+                                                           std::uint32_t clearFlags,
+                                                           const D9CViewport& vp, const D9CRect& sc,
+                                                           bool scEn) const override {
     PendingClearEligibilityInput f{};
     f.requestedAspects = static_cast<std::uint8_t>(clearFlags & 7u);
     std::uint32_t w = 64u, h = 64u;
@@ -1295,8 +1308,7 @@ public:
     return chk;
   }
   std::uint8_t computeFullscreenOpaqueOverwriteMask(
-      const DirectEncodeState& s, std::uint32_t recordType,
-      const D9CCommandChunkWireDrawHeader& dr,
+      const DirectEncodeState& s, std::uint32_t recordType, const D9CCommandChunkWireDrawHeader& dr,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       const PendingClearState* pendingClear) override {
@@ -1327,8 +1339,9 @@ public:
     const bool blendOpaque = blendIsOpaqueOverwrite(
         s.renderStates[core::RS_ALPHABLEND_ENABLE], s.renderStates[core::RS_SRC_BLEND],
         s.renderStates[core::RS_DEST_BLEND], s.renderStates[core::RS_BLEND_OP],
-        s.renderStates[core::RS_SEPARATE_ALPHA_BLEND_ENABLE], s.renderStates[core::RS_SRC_BLEND_ALPHA],
-        s.renderStates[core::RS_DEST_BLEND_ALPHA], s.renderStates[core::RS_BLEND_OP_ALPHA]);
+        s.renderStates[core::RS_SEPARATE_ALPHA_BLEND_ENABLE],
+        s.renderStates[core::RS_SRC_BLEND_ALPHA], s.renderStates[core::RS_DEST_BLEND_ALPHA],
+        s.renderStates[core::RS_BLEND_OP_ALPHA]);
     if (!blendOpaque) return 0u;
     if (s.viewport.x != 0u || s.viewport.y != 0u || s.viewport.width < rtW ||
         s.viewport.height < rtH) {
@@ -1345,11 +1358,10 @@ public:
         s.renderStates[core::RS_COLOR_WRITE_ENABLE1], s.renderStates[core::RS_COLOR_WRITE_ENABLE2],
         s.renderStates[core::RS_COLOR_WRITE_ENABLE3], 1u);
     if (colMask != 1u) return 0u;
-    std::array<std::array<float, 2>, 4> quad{
-        {{0.0f, 0.0f},
-         {static_cast<float>(rtW), 0.0f},
-         {0.0f, static_cast<float>(rtH)},
-         {static_cast<float>(rtW), static_cast<float>(rtH)}}};
+    std::array<std::array<float, 2>, 4> quad{{{0.0f, 0.0f},
+                                              {static_cast<float>(rtW), 0.0f},
+                                              {0.0f, static_cast<float>(rtH)},
+                                              {static_cast<float>(rtW), static_cast<float>(rtH)}}};
     if (cullMode == 2u) std::swap(quad[1], quad[2]);
     if (!isFullscreenRectCoveredByPixels(quad, true, rtW, rtH, cullMode)) return 0u;
     if (outWitness) {
@@ -1443,24 +1455,27 @@ public:
       const bool match = pendingClear && pendingClear->depthStencil == ds;
       const bool candClearD = match && (pendingClear->aspects & 2u) != 0u;
       const bool candClearS = match && (pendingClear->aspects & 4u) != 0u;
-      const bool omitD = info->meta.hasDepth && hints.valid && !hints.passUsesDepth && !candClearD &&
-                         (willHaveColor ||
-                          (info->meta.hasStencil && (hints.passUsesStencil || candClearS)));
+      const bool omitD =
+          info->meta.hasDepth && hints.valid && !hints.passUsesDepth && !candClearD &&
+          (willHaveColor || (info->meta.hasStencil && (hints.passUsesStencil || candClearS)));
       if (info->meta.hasDepth && !omitD) {
         dsHasDepth = true;
         dsClearD = candClearD;
         const bool eagerD = (hints.dsDiscardMask & 2u) != 0u;
         activeDepthPending = hints.deferDsStore && !eagerD;
-        dLoad = dsClearD ? 2u : (((info->meta.undefMask & 2u) != 0u || hints.depthLoadDontCare) ? 0u : 1u);
+        dLoad = dsClearD
+                    ? 2u
+                    : (((info->meta.undefMask & 2u) != 0u || hints.depthLoadDontCare) ? 0u : 1u);
         dStore = activeDepthPending ? 2u : (eagerD ? 0u : 1u);
         if (eagerD) ++elidedEvents;
         if (!activeDepthPending) {
-          info->meta.undefMask = eagerD ? (info->meta.undefMask | 2u) : (info->meta.undefMask & ~2u);
+          info->meta.undefMask =
+              eagerD ? (info->meta.undefMask | 2u) : (info->meta.undefMask & ~2u);
         }
       }
       if (info->meta.hasStencil) {
-        const bool omitS = hints.valid && !hints.passUsesStencil && !candClearS &&
-                           (willHaveColor || dsHasDepth);
+        const bool omitS =
+            hints.valid && !hints.passUsesStencil && !candClearS && (willHaveColor || dsHasDepth);
         if (!omitS) {
           dsHasStencil = true;
           dsClearS = candClearS;
@@ -1485,9 +1500,8 @@ public:
           }
         }
       }
-      const bool dsNeedsPriv =
-          (dsHasDepth && (dLoad == 1u || dStore != 0u)) ||
-          (dsHasStencil && (sLoad == 1u || sStore != 0u));
+      const bool dsNeedsPriv = (dsHasDepth && (dLoad == 1u || dStore != 0u)) ||
+                               (dsHasStencil && (sLoad == 1u || sStore != 0u));
       if (info->meta.isMemoryless && dsNeedsPriv) {
         if (trace) trace->recordPromoteMemoryless(info->meta.owningId);
         info->meta.isMemoryless = false;
@@ -1499,9 +1513,9 @@ public:
                                                            (info->meta.hasStencil ? 4u : 0u));
     }
 
-    const std::uint8_t stripMask = computePassColorStripMask(
-        true, hints.valid, presentColorMask, hints.colorWrittenMask, clearedColorMask,
-        dsHasDepth || dsHasStencil);
+    const std::uint8_t stripMask =
+        computePassColorStripMask(true, hints.valid, presentColorMask, hints.colorWrittenMask,
+                                  clearedColorMask, dsHasDepth || dsHasStencil);
     attached.omittedColorMask = stripMask;
     activePhysColorIds.clear();
     activePhysColorHandles.clear();
@@ -1521,8 +1535,8 @@ public:
       const bool discardC = (hints.colorDiscardMask & (1u << i)) != 0u;
       const bool deferC = !discardC && (!info->meta.isMsaa || !info->meta.isMemoryless) &&
                           ((hints.deferColorStoreMask & (1u << i)) != 0u);
-      const bool allowDc = ((info->meta.undefMask & 1u) != 0u) ||
-                           ((hints.colorLoadDontCareMask & (1u << i)) != 0u);
+      const bool allowDc =
+          ((info->meta.undefMask & 1u) != 0u) || ((hints.colorLoadDontCareMask & (1u << i)) != 0u);
       const std::uint8_t cLoad = clearing ? 2u : (allowDc ? 0u : 1u);
       const std::uint8_t cStore =
           deferC ? 2u : (info->meta.isMsaa ? (discardC ? 3u : 1u) : (discardC ? 0u : 1u));
@@ -1546,8 +1560,8 @@ public:
       activePhysColorLogical.push_back(static_cast<std::uint8_t>(i));
       activePhysColorEagerStore.push_back(cStore);
       activeWriteIds.push_back(info->meta.owningId);
-      activeWriteSubMasks.push_back(
-          info->meta.subMask ? info->meta.subMask : CbHazardTracker::kAllSubresourcesMask);
+      activeWriteSubMasks.push_back(info->meta.subMask ? info->meta.subMask
+                                                       : CbHazardTracker::kAllSubresourcesMask);
       writesOut.owningTextures[writesOut.count++] = info->meta.owningId;
       trColors.push_back({info->meta.owningId, cLoad, cStore,
                           clearing && pendingClear ? pendingClear->colorClearOpId : 0u,
@@ -1573,9 +1587,9 @@ public:
     for (std::uint8_t k = 0u; k < hints.sampledTexCount && k < hints.sampledTexIds.size(); ++k) {
       activeReadIds.push_back(hints.sampledTexIds[k]);
     }
-    const auto plan = tracker.planRenderPass(
-        activeWriteIds, activeReadIds, !hints.valid || hints.readsAllTextures,
-        hints.hasVertexSampledTex, activeWriteSubMasks);
+    const auto plan = tracker.planRenderPass(activeWriteIds, activeReadIds,
+                                             !hints.valid || hints.readsAllTextures,
+                                             hints.hasVertexSampledTex, activeWriteSubMasks);
     emitBarrierPlan(plan);
     TbdrM4DsAttach trDs{};
     activeDsHasDepth = dsHasDepth;
@@ -1647,8 +1661,8 @@ public:
         }
         if (writtenHere) break;
       }
-      const bool elided = ((plan.elidedStorePhysicalMask & (1u << p)) != 0u) ||
-                          !plan.physicalLiveAfterChain[p];
+      const bool elided =
+          ((plan.elidedStorePhysicalMask & (1u << p)) != 0u) || !plan.physicalLiveAfterChain[p];
       const bool allowDc = ((info->meta.undefMask & 1u) != 0u) ||
                            ((mergedHints.colorLoadDontCareMask & (1u << p)) != 0u);
       const std::uint8_t cLoad = clearing ? 2u : (allowDc ? 0u : 1u);
@@ -1664,8 +1678,8 @@ public:
       activePhysColorLogical.push_back(0u);
       activePhysColorEagerStore.push_back(cStore);
       activeWriteIds.push_back(info->meta.owningId);
-      activeWriteSubMasks.push_back(
-          info->meta.subMask ? info->meta.subMask : CbHazardTracker::kAllSubresourcesMask);
+      activeWriteSubMasks.push_back(info->meta.subMask ? info->meta.subMask
+                                                       : CbHazardTracker::kAllSubresourcesMask);
       trColors.push_back({info->meta.owningId, cLoad, cStore, cOp, cTag, info->meta.isMemoryless,
                           info->meta.subMask});
     }
@@ -1696,9 +1710,8 @@ public:
         trDs.sStore = activeStencilEagerStore;
         if (activeDsHasDepth || activeDsHasStencil) {
           activeWriteIds.push_back(activeDsId);
-          activeWriteSubMasks.push_back(info->meta.subMask
-                                            ? info->meta.subMask
-                                            : CbHazardTracker::kAllSubresourcesMask);
+          activeWriteSubMasks.push_back(info->meta.subMask ? info->meta.subMask
+                                                           : CbHazardTracker::kAllSubresourcesMask);
         }
       }
     }
@@ -1785,8 +1798,8 @@ public:
     }
     std::uint8_t finalS = activeStencilEagerStore;
     if (!fusedActive && activeStencilPending) {
-      const bool unwr = canElideDeferredUnwrittenStencil(true, activeStencilUndefAtOpen,
-                                                         activePassWroteStencil);
+      const bool unwr =
+          canElideDeferredUnwrittenStencil(true, activeStencilUndefAtOpen, activePassWroteStencil);
       const bool sDisc = ((discardAspects & 4u) != 0u) || unwr;
       finalS = sDisc ? 0u : 1u;
       if (sDisc) ++elidedEvents;
@@ -1902,12 +1915,12 @@ public:
     for (std::size_t i = 0u; i < 4u; ++i) {
       rtIds[i] = s.renderTargets[i] ? resolveOwningTextureId(s.renderTargets[i]) : 0u;
     }
-    const std::uint8_t attDs = static_cast<std::uint8_t>((activeDsHasDepth ? 2u : 0u) |
-                                                         (activeDsHasStencil ? 4u : 0u));
+    const std::uint8_t attDs =
+        static_cast<std::uint8_t>((activeDsHasDepth ? 2u : 0u) | (activeDsHasStencil ? 4u : 0u));
     const auto access = computeTracedDrawAccess(s, attDs, rtIds);
     if (access.writesStencil) activePassWroteStencil = true;
-    const std::uint8_t fo = computeFullscreenOpaqueOverwriteMask(s, recType, dr, snaps, up.vertex,
-                                                                up.index, nullptr);
+    const std::uint8_t fo =
+        computeFullscreenOpaqueOverwriteMask(s, recType, dr, snaps, up.vertex, up.index, nullptr);
     std::vector<TbdrSubSampleRef> ext;
     std::uint32_t m = s.nonNullTextureMask & resolveSampledTextureMask(s);
     if (fusedActive) m &= ~activeFusedSamplerMask;
@@ -1922,9 +1935,9 @@ public:
       ext.push_back({tid, resolveSampledTextureAspect(s.textures[slot]), 0u});
     }
     if (trace) {
-      trace->recordDraw(activeOpId, access, static_cast<std::uint8_t>(fo & 0xfu), (fo & 0x10u) != 0u,
-                        false, std::move(ext), activeTileReadIds, activeOcclusion,
-                        activeShaderTileInputs, true);
+      trace->recordDraw(activeOpId, access, static_cast<std::uint8_t>(fo & 0xfu),
+                        (fo & 0x10u) != 0u, false, std::move(ext), activeTileReadIds,
+                        activeOcclusion, activeShaderTileInputs, true);
     }
     return true;
   }
@@ -1933,14 +1946,17 @@ public:
                      const DirectUpdateTextureDirtySnapshot* = nullptr) override {
     return true;
   }
-  bool emitQueryIssue(std::span<const std::byte> pay,
-                      std::span<const DirectWireHandleRef> handles, std::uint64_t) override {
+  bool emitQueryIssue(std::span<const std::byte> pay, std::span<const DirectWireHandleRef> handles,
+                      std::uint64_t) override {
     if (pay.size() < sizeof(D9CCommandChunkWireQueryIssue)) return false;
     D9CCommandChunkWireQueryIssue q{};
     std::memcpy(&q, pay.data(), sizeof(q));
-    if (q.queryHandleIndex < handles.size() && resolveQueryIsOcclusion(handles[q.queryHandleIndex].handle)) {
-      if (q.flags & 2u) activeOcclusion = true;
-      else if (q.flags & 1u) activeOcclusion = false;
+    if (q.queryHandleIndex < handles.size() &&
+        resolveQueryIsOcclusion(handles[q.queryHandleIndex].handle)) {
+      if (q.flags & 2u)
+        activeOcclusion = true;
+      else if (q.flags & 1u)
+        activeOcclusion = false;
     }
     if (trace) trace->recordQuery(activeOpId);
     return true;
@@ -1963,9 +1979,8 @@ public:
     if (trace) trace->recordReadback(activeOpId, srcId, tbdrFirstSubBit(srcSm), srcSm);
     return true;
   }
-  bool emitPresentTail(std::span<const std::byte> pay,
-                       std::span<const DirectWireHandleRef> handles, std::uint64_t,
-                       std::uint64_t) override {
+  bool emitPresentTail(std::span<const std::byte> pay, std::span<const DirectWireHandleRef> handles,
+                       std::uint64_t, std::uint64_t) override {
     if (passOpen || pay.size() < sizeof(D9CCommandChunkWirePresent)) return false;
     D9CCommandChunkWirePresent pr{};
     std::memcpy(&pr, pay.data(), sizeof(pr));
@@ -2024,7 +2039,8 @@ struct E2eChunkBuilder {
     return s;
   }
   void addRec(std::uint32_t op, const std::vector<std::byte>& pay) {
-    while (payload.size() % 8u != 0u) payload.push_back(std::byte{});
+    while (payload.size() % 8u != 0u)
+      payload.push_back(std::byte{});
     D9CCommandChunkWireRecordHeader r{};
     r.type = op;
     r.payloadOffset = static_cast<std::uint32_t>(payload.size());
@@ -2033,21 +2049,21 @@ struct E2eChunkBuilder {
     payload.insert(payload.end(), pay.begin(), pay.end());
   }
   void addStateOrDraw(bool isDraw, std::vector<Sec> secs, std::uint32_t flags = 0u) {
-    std::sort(secs.begin(), secs.end(),
-              [](const Sec& a, const Sec& b) { return a.kind < b.kind; });
+    std::sort(secs.begin(), secs.end(), [](const Sec& a, const Sec& b) { return a.kind < b.kind; });
     D9CCommandChunkWireDrawHeader h{};
     h.flags = flags;
     h.primitiveType = 4u;
     h.primitiveCount = 1u;
     h.sectionCount = static_cast<std::uint32_t>(secs.size());
     h.sectionTableOffset = sizeof(h);
-    h.sectionPayloadOffset =
-        static_cast<std::uint32_t>(sizeof(h) + secs.size() * sizeof(D9CCommandChunkWireSectionDesc));
+    h.sectionPayloadOffset = static_cast<std::uint32_t>(
+        sizeof(h) + secs.size() * sizeof(D9CCommandChunkWireSectionDesc));
     std::vector<std::byte> out;
     pushPod(out, h);
     out.resize(h.sectionPayloadOffset);
     for (std::size_t i = 0u; i < secs.size(); ++i) {
-      while (out.size() % 4u != 0u) out.push_back(std::byte{});
+      while (out.size() % 4u != 0u)
+        out.push_back(std::byte{});
       D9CCommandChunkWireSectionDesc d{secs[i].kind, secs[i].width, secs[i].count,
                                        static_cast<std::uint32_t>(out.size()),
                                        static_cast<std::uint32_t>(secs[i].bytes.size())};
@@ -2078,7 +2094,8 @@ struct E2eChunkBuilder {
     const std::uint32_t hOff =
         recOff + static_cast<std::uint32_t>(recs.size() * sizeof(D9CCommandChunkWireRecordHeader));
     const std::uint32_t pOff =
-        hOff + static_cast<std::uint32_t>(handles.size() * D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE);
+        hOff +
+        static_cast<std::uint32_t>(handles.size() * D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE);
     D9CCommandChunkWireHeader hdr{};
     hdr.version = D9C_COMMAND_CHUNK_WIRE_VERSION;
     hdr.headerSize = sizeof(hdr);
@@ -2125,26 +2142,30 @@ std::uint32_t runE2eLoweringMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChun
                                  (((cmd.aux & 3u) == 3u) || ((cmd.seed & 7u) == 7u));
   const bool usePartialClear = !useFusion && !useDisjointSubres && (rng.nextU32(4u) == 0u);
 
-  ops.registerHandle(2u, {{10u, 64u, 64u, false, false, false, useMlMsaa, useMlMsaa, false, 1u},
-                          false, false, false});
-  ops.registerHandle(3u, {{10u, 64u, 64u, false, false, false, false, false, false, 0u},
-                          true, false, false});
-  ops.registerHandle(4u, {{20u, 64u, 64u, false, false, false, false, false, false, 1u},
-                          false, false, false});
-  ops.registerHandle(5u, {{20u, 64u, 64u, false, false, false, false, false, false, 0u},
-                          true, false, false});
-  ops.registerHandle(6u, {{30u, 64u, 64u, true, true, true, false, false, false, 6u},
-                          false, false, false});
-  ops.registerHandle(7u, {{30u, 64u, 64u, true, true, false, false, false, false, 0u},
-                          true, false, false});
-  ops.registerHandle(8u, {{50u, 64u, 64u, false, false, false, false, false, false, 1u},
-                          false, false, false});
-  ops.registerHandle(10u, {{60u, 64u, 64u, false, false, false, false, false, false, 1u, 1ull},
-                           false, false, false});
-  ops.registerHandle(11u, {{60u, 64u, 64u, false, false, false, false, false, false, 1u, 2ull},
-                           false, false, false});
-  ops.registerHandle(12u, {{60u, 64u, 64u, false, false, false, false, false, false, 0u, 0ull},
-                           true, false, false});
+  ops.registerHandle(
+      2u,
+      {{10u, 64u, 64u, false, false, false, useMlMsaa, useMlMsaa, false, 1u}, false, false, false});
+  ops.registerHandle(
+      3u, {{10u, 64u, 64u, false, false, false, false, false, false, 0u}, true, false, false});
+  ops.registerHandle(
+      4u, {{20u, 64u, 64u, false, false, false, false, false, false, 1u}, false, false, false});
+  ops.registerHandle(
+      5u, {{20u, 64u, 64u, false, false, false, false, false, false, 0u}, true, false, false});
+  ops.registerHandle(
+      6u, {{30u, 64u, 64u, true, true, true, false, false, false, 6u}, false, false, false});
+  ops.registerHandle(
+      7u, {{30u, 64u, 64u, true, true, false, false, false, false, 0u}, true, false, false});
+  ops.registerHandle(
+      8u, {{50u, 64u, 64u, false, false, false, false, false, false, 1u}, false, false, false});
+  ops.registerHandle(
+      10u,
+      {{60u, 64u, 64u, false, false, false, false, false, false, 1u, 1ull}, false, false, false});
+  ops.registerHandle(
+      11u,
+      {{60u, 64u, 64u, false, false, false, false, false, false, 1u, 2ull}, false, false, false});
+  ops.registerHandle(
+      12u,
+      {{60u, 64u, 64u, false, false, false, false, false, false, 0u, 0ull}, true, false, false});
   ops.registerHandle(901u, {{0u}, false, false, false});
   ops.registerHandle(902u, {{0u}, false, false, false});
   ops.registerHandle(950u, {{0u}, false, true, true});
@@ -2169,45 +2190,41 @@ std::uint32_t runE2eLoweringMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChun
   };
 
   auto rtBind = [](std::uint32_t slot, std::uint32_t idx) {
-    return E2eChunkBuilder::sec(
-        D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
-        D9CCommandChunkWireRenderTargetBinding{slot, 1u, idx, 0u});
+    return E2eChunkBuilder::sec(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+                                D9CCommandChunkWireRenderTargetBinding{slot, 1u, idx, 0u});
   };
   auto dsBind = [](std::uint32_t idx) {
-    return E2eChunkBuilder::sec(
-        D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
-        D9CCommandChunkWireDepthStencilBinding{1u, idx});
+    return E2eChunkBuilder::sec(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
+                                D9CCommandChunkWireDepthStencilBinding{1u, idx});
   };
   auto texBind = [](std::uint32_t slot, std::uint32_t idx) {
-    return E2eChunkBuilder::sec(
-        D9C_COMMAND_CHUNK_SECTION_TEXTURE,
-        D9CCommandChunkWireTextureBinding{slot, 1u, idx, 0u});
+    return E2eChunkBuilder::sec(D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                                D9CCommandChunkWireTextureBinding{slot, 1u, idx, 0u});
   };
   auto rs = [](std::uint32_t state, std::uint32_t value) {
     return E2eChunkBuilder::sec(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
                                 D9CCommandChunkWireRenderState{state, value});
   };
   auto psBind = [](std::uint32_t idx) {
-    return E2eChunkBuilder::sec(
-        D9C_COMMAND_CHUNK_SECTION_SHADER,
-        D9CCommandChunkWireShaderBinding{1u, 1u, idx, 0u});
+    return E2eChunkBuilder::sec(D9C_COMMAND_CHUNK_SECTION_SHADER,
+                                D9CCommandChunkWireShaderBinding{1u, 1u, idx, 0u});
   };
 
   if (useFusion && !useMlMsaa) {
     // Pass 1: Clear RT0 (handle 0) -> draw; Pass 2: Read RT0_tex (handle 1) -> write RT1 (handle 2)
-    b.addStateOrDraw(false, {rtBind(0u, 0u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX),
-                             psBind(7u), rs(core::RS_Z_ENABLE, 0u),
-                             rs(core::RS_COLOR_WRITE_ENABLE, 0xfu),
-                             rs(core::RS_SRGB_WRITE_ENABLE, 0u)});
+    b.addStateOrDraw(false,
+                     {rtBind(0u, 0u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX), psBind(7u),
+                      rs(core::RS_Z_ENABLE, 0u), rs(core::RS_COLOR_WRITE_ENABLE, 0xfu),
+                      rs(core::RS_SRGB_WRITE_ENABLE, 0u)});
     b.addClear(1u, 0xff224466u);
     b.addStateOrDraw(true, {}, 0xf5u);
     b.addStateOrDraw(false, {rtBind(0u, 2u), texBind(0u, 1u), psBind(8u)});
     b.addStateOrDraw(true, {}, 0xf5u);
   } else if (useShadowReorder) {
     // Color pass (RT0) -> Depth-only shadow pass (DS0) -> Consumer reading DS0_tex (RT1)
-    b.addStateOrDraw(false, {rtBind(0u, 0u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX),
-                             psBind(7u), rs(core::RS_Z_ENABLE, 0u),
-                             rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
+    b.addStateOrDraw(false,
+                     {rtBind(0u, 0u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX), psBind(7u),
+                      rs(core::RS_Z_ENABLE, 0u), rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
     b.addClear(1u, 0xff102030u);
     b.addStateOrDraw(true, {}, 0xf5u);
     b.addStateOrDraw(false, {rtBind(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX), dsBind(4u),
@@ -2215,15 +2232,15 @@ std::uint32_t runE2eLoweringMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChun
                              rs(core::RS_COLOR_WRITE_ENABLE, 0u)});
     b.addClear(2u, 0u, 1.0f);
     b.addStateOrDraw(true, {});
-    b.addStateOrDraw(false, {rtBind(0u, 2u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX),
-                             texBind(0u, 5u), psBind(8u), rs(core::RS_Z_ENABLE, 0u),
-                             rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
+    b.addStateOrDraw(
+        false, {rtBind(0u, 2u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX), texBind(0u, 5u),
+                psBind(8u), rs(core::RS_Z_ENABLE, 0u), rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
     b.addStateOrDraw(true, {}, 0xf5u);
   } else if (useDisjointSubres) {
     // Disjoint mip 0 (subMask=1) and mip 1 (subMask=2) on owning texture 60, then read all mips
-    b.addStateOrDraw(false, {rtBind(0u, 11u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX),
-                             psBind(7u), rs(core::RS_Z_ENABLE, 0u),
-                             rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
+    b.addStateOrDraw(false,
+                     {rtBind(0u, 11u), dsBind(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX), psBind(7u),
+                      rs(core::RS_Z_ENABLE, 0u), rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
     b.addClear(1u, 0xff445566u);
     b.addStateOrDraw(true, {});
     b.addStateOrDraw(false, {rtBind(0u, 12u)});
@@ -2232,15 +2249,16 @@ std::uint32_t runE2eLoweringMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrChun
     b.addStateOrDraw(false, {rtBind(0u, 2u), texBind(0u, 13u), psBind(8u)});
     b.addStateOrDraw(true, {});
   } else {
-    b.addStateOrDraw(false, {rtBind(0u, 0u), dsBind(4u), psBind(7u), rs(core::RS_Z_ENABLE, 1u),
-                             rs(core::RS_Z_WRITE_ENABLE, 1u),
-                             rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
+    b.addStateOrDraw(false,
+                     {rtBind(0u, 0u), dsBind(4u), psBind(7u), rs(core::RS_Z_ENABLE, 1u),
+                      rs(core::RS_Z_WRITE_ENABLE, 1u), rs(core::RS_COLOR_WRITE_ENABLE, 0xfu)});
     b.addClear(3u, 0xff335577u, 1.0f, 0u, usePartialClear);
     if (useRuleHAndDeadDraw) {
       b.addStateOrDraw(false, {rtBind(1u, 2u), rs(core::RS_COLOR_WRITE_ENABLE1, 0u)});
-      b.addStateOrDraw(true, {rs(core::RS_COLOR_WRITE_ENABLE, 0u), rs(core::RS_Z_WRITE_ENABLE, 0u)});
-      b.addStateOrDraw(true, {rs(core::RS_COLOR_WRITE_ENABLE, 0xfu),
-                              rs(core::RS_Z_WRITE_ENABLE, 1u)});
+      b.addStateOrDraw(true,
+                       {rs(core::RS_COLOR_WRITE_ENABLE, 0u), rs(core::RS_Z_WRITE_ENABLE, 0u)});
+      b.addStateOrDraw(true,
+                       {rs(core::RS_COLOR_WRITE_ENABLE, 0xfu), rs(core::RS_Z_WRITE_ENABLE, 1u)});
     } else {
       b.addStateOrDraw(true, {});
     }
@@ -2347,17 +2365,39 @@ extern "C" Dxmt9TbdrChunkResult dxmt9_ephyra_tbdr_chunk_certified(
     const auto& cmd = commands[i];
     std::uint32_t err = 0u;
     switch (cmd.mode) {
-      case 0u: err = runDagMode(cmd, res); break;
-      case 1u: err = runReorderMode(cmd, res); break;
-      case 2u: err = runFusionMode(cmd, res); break;
-      case 3u: err = runPsCoordMode(cmd, res); break;
-      case 4u: err = runStage1KernelsMode(cmd, res); break;
-      case 5u: err = runEncodeStateMode(cmd, res); break;
-      case 6u: err = runIslandComposeMode(cmd, res); break;
-      case 7u: err = runEagerFallbackMode(cmd, res); break;
-      case 8u: err = runGeomAlignMode(cmd, res); break;
-      case 9u: err = runE2eLoweringMode(cmd, res); break;
-      default: err = 1u; break;
+      case 0u:
+        err = runDagMode(cmd, res);
+        break;
+      case 1u:
+        err = runReorderMode(cmd, res);
+        break;
+      case 2u:
+        err = runFusionMode(cmd, res);
+        break;
+      case 3u:
+        err = runPsCoordMode(cmd, res);
+        break;
+      case 4u:
+        err = runStage1KernelsMode(cmd, res);
+        break;
+      case 5u:
+        err = runEncodeStateMode(cmd, res);
+        break;
+      case 6u:
+        err = runIslandComposeMode(cmd, res);
+        break;
+      case 7u:
+        err = runEagerFallbackMode(cmd, res);
+        break;
+      case 8u:
+        err = runGeomAlignMode(cmd, res);
+        break;
+      case 9u:
+        err = runE2eLoweringMode(cmd, res);
+        break;
+      default:
+        err = 1u;
+        break;
     }
     if (err != 0u) {
       res.error = err;

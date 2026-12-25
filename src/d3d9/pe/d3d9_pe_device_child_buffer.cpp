@@ -270,8 +270,8 @@ struct D3D9PeBufferLockState {
           std::memcpy(entry.storage.data(), static_cast<const std::byte*>(state.mappedPtr) + off,
                       effectiveSize);
         } else {
-          const HRESULT seedHr = hr32(
-              dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
+          const HRESULT seedHr =
+              hr32(dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
           if (FAILED(seedHr)) return seedHr;
         }
         auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf) noexcept {
@@ -509,17 +509,15 @@ struct D3D9PeBufferLockState {
   // to the full buffer so overlapping nested locks share a single base pointer
   // and WoW64 subrange re-locks stay address-stable.
   const bool widenFullLock =
-      cacheEligible ||
-      (descValid && desc.size > 0u && (flags & D3DLOCK_DISCARD) == 0u &&
-       (desc.pool == D3DPOOL_SYSTEMMEM ||
-        (desc.pool == D3DPOOL_DEFAULT && desc.size <= 4u * 1024u * 1024u &&
-         ((desc.usage & D3DUSAGE_DYNAMIC) != 0u || desc.size <= 256u * 1024u))));
+      cacheEligible || (descValid && desc.size > 0u && (flags & D3DLOCK_DISCARD) == 0u &&
+                        (desc.pool == D3DPOOL_SYSTEMMEM ||
+                         (desc.pool == D3DPOOL_DEFAULT && desc.size <= 4u * 1024u * 1024u &&
+                          ((desc.usage & D3DUSAGE_DYNAMIC) != 0u || desc.size <= 256u * 1024u))));
   const UINT backendOff = widenFullLock ? 0u : off;
   const UINT backendSize = widenFullLock ? desc.size : size;
   const UINT backendEffectiveSize =
-      descValid ? dxmt9::util::generated::effectiveBufferLockSize(desc.size, backendOff,
-                                                                  backendSize,
-                                                                  rtCfg.ignoreLockBounds)
+      descValid ? dxmt9::util::generated::effectiveBufferLockSize(
+                      desc.size, backendOff, backendSize, rtCfg.ignoreLockBounds)
                 : backendSize;
   const HRESULT lockHr = hr32(dxmt9c_buffer_lock(buffer, backendOff, backendSize, pp, flags));
   if (SUCCEEDED(lockHr)) {

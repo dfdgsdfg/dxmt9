@@ -346,18 +346,17 @@ state::FfpPsConsts ffpPixelConstants(const DirectEncodeState& s, bool preTransfo
   const u32 fogVertexMode = s.renderStates[RS_FOG_FROM_VERTEX];
   const bool projOrthoOrUnset =
       isProjectionOrthogonalOrUnset(s.transforms[DirectEncodeState::kTransformProjection]);
-  const auto fogSel = shaders::generated::resolveFfpFogSelection(fogEnable, fogTableMode,
-                                                                 fogVertexMode);
-  std::visit(util::Overloaded{
-                 [&](shaders::generated::FfpFogDisabled) {
-                   out.fogMode = static_cast<u32>(FogMode::None);
-                 },
-                 [&](shaders::generated::FfpTableFog f) { out.fogMode = static_cast<u32>(f.mode); },
-                 [&](shaders::generated::FfpVertexFog f) {
-                   out.fogMode = static_cast<u32>(f.mode);
-                 },
-             },
-             fogSel);
+  const auto fogSel =
+      shaders::generated::resolveFfpFogSelection(fogEnable, fogTableMode, fogVertexMode);
+  std::visit(
+      util::Overloaded{
+          [&](shaders::generated::FfpFogDisabled) {
+            out.fogMode = static_cast<u32>(FogMode::None);
+          },
+          [&](shaders::generated::FfpTableFog f) { out.fogMode = static_cast<u32>(f.mode); },
+          [&](shaders::generated::FfpVertexFog f) { out.fogMode = static_cast<u32>(f.mode); },
+      },
+      fogSel);
   out.fogSource = shaders::generated::resolveFfpFogSourceWithProj(
       fogEnable, fogTableMode, fogVertexMode, preTransformed, projOrthoOrUnset);
   out.fogColor = argb(s.renderStates[RS_FOG_COLOR]);

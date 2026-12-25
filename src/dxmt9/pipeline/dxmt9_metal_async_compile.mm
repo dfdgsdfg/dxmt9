@@ -88,13 +88,11 @@ void writeArchiveIntegritySidecar(const std::string& archiveFilePath) noexcept {
     return;
   }
   const std::string metaPath = archiveMetaPath(archiveFilePath);
-  const std::string tmpPath =
-      metaPath + ".tmp." + std::to_string(::getpid()) + "." +
-      std::to_string(sMetaTempSeq.fetch_add(1u, std::memory_order_relaxed));
+  const std::string tmpPath = metaPath + ".tmp." + std::to_string(::getpid()) + "." +
+                              std::to_string(sMetaTempSeq.fetch_add(1u, std::memory_order_relaxed));
   FILE* fp = std::fopen(tmpPath.c_str(), "w");
   if (!fp) return;
-  const int wrote =
-      std::fprintf(fp, "v1 %" PRIu64 " %016" PRIx64 "\n", size, hash);
+  const int wrote = std::fprintf(fp, "v1 %" PRIu64 " %016" PRIx64 "\n", size, hash);
   const int flushed = std::fflush(fp);
   std::fclose(fp);
   if (wrote > 0 && flushed == 0 && ::rename(tmpPath.c_str(), metaPath.c_str()) == 0) {
@@ -136,7 +134,8 @@ struct SerializerGate {
 
   void acquireRead() {
     ScopedUniqueLock lock(mutex);
-    cv.wait(lock.native(), [&]() DXMT9_REQUIRES(mutex) { return !writerActive && waitingWriters == 0u; });
+    cv.wait(lock.native(),
+            [&]() DXMT9_REQUIRES(mutex) { return !writerActive && waitingWriters == 0u; });
     ++activeReaders;
   }
 
@@ -157,7 +156,8 @@ struct SerializerGate {
   void acquireWrite() {
     ScopedUniqueLock lock(mutex);
     ++waitingWriters;
-    cv.wait(lock.native(), [&]() DXMT9_REQUIRES(mutex) { return !writerActive && activeReaders == 0u; });
+    cv.wait(lock.native(),
+            [&]() DXMT9_REQUIRES(mutex) { return !writerActive && activeReaders == 0u; });
     --waitingWriters;
     writerActive = true;
   }
@@ -856,9 +856,10 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
           releaseMetal4ArchiveDeltas(archive);
           compileError = nil;
           @try {
-            compiledPso = [bundle->compiler.get() newRenderPipelineStateWithDescriptor:desc.get()
-                                                                   compilerTaskOptions:nil
-                                                                                 error:&compileError];
+            compiledPso =
+                [bundle->compiler.get() newRenderPipelineStateWithDescriptor:desc.get()
+                                                         compilerTaskOptions:nil
+                                                                       error:&compileError];
           } @catch (NSException* ex2) {
             util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler",
                        "render PSO retry without archives raised exception (%s)",

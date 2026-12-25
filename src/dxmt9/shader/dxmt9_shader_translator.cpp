@@ -109,9 +109,9 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
       const auto rawWords = extractRawWords(shader);
       ir::LowerTranslationTrace lowerTrace;
       ir = ir::lowerD3dbcToSsaIrWithTrace(rawWords, dec, lowerTrace, strictFloat);
-      handleD3dbcCertifyVerdict(
-          vertex, ir.hash, d3dbc::certifyRuntimeLowerTrace(lowerTrace.lowerTraceV1Text),
-          d3dbcCertifyMode);
+      handleD3dbcCertifyVerdict(vertex, ir.hash,
+                                d3dbc::certifyRuntimeLowerTrace(lowerTrace.lowerTraceV1Text),
+                                d3dbcCertifyMode);
     }
     const auto certifyMode = msl::runtimeMslCertifyMode();
     if (certifyMode == msl::RuntimeMslCertifyMode::Off) {

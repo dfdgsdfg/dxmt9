@@ -101,20 +101,18 @@ constexpr VSOutLayout mergeUntrimmedVsOutLayout(const VSOutLayout& live) noexcep
 // Used identically by VS output binding, PS MSL input emission, and PS AIR input emission.
 constexpr ResolvedVaryingSlot resolveSm3VaryingSlot(const VSOutLayout& layout, std::uint8_t usage,
                                                     std::uint8_t usageIndex) noexcept {
-  return generated::resolveSm3VaryingSlotFlat(layout.color, layout.secondaryColor, layout.fogFactor,
-                                              layout.texcoordMask,
-                                              findExtraVaryingSlot(layout, usage, usageIndex),
-                                              usage, usageIndex);
+  return generated::resolveSm3VaryingSlotFlat(
+      layout.color, layout.secondaryColor, layout.fogFactor, layout.texcoordMask,
+      findExtraVaryingSlot(layout, usage, usageIndex), usage, usageIndex);
 }
 
 // Tier-2 closed sum-type (std::variant) resolution making illegal states
 // (e.g. Fallback carrying a Metal locn or extraSlot) unrepresentable.
 constexpr Sm3ResolvedVarying resolveSm3VaryingAdt(const VSOutLayout& layout, std::uint8_t usage,
                                                   std::uint8_t usageIndex) noexcept {
-  return generated::resolveSm3VaryingAdtFlat(layout.color, layout.secondaryColor, layout.fogFactor,
-                                             layout.texcoordMask,
-                                             findExtraVaryingSlot(layout, usage, usageIndex),
-                                             usage, usageIndex);
+  return generated::resolveSm3VaryingAdtFlat(
+      layout.color, layout.secondaryColor, layout.fogFactor, layout.texcoordMask,
+      findExtraVaryingSlot(layout, usage, usageIndex), usage, usageIndex);
 }
 
 }  // namespace dxmt9::shaders

@@ -597,14 +597,11 @@ u64 hashVsOutLayoutFull(const shaders::VSOutLayout& l) noexcept {
   return h;
 }
 
-StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shader,
-                                      const ShaderVariantKey& key,
-                                      const drawshader::ShaderSourceContext& ctx,
-                                      ir::SamplerUsageMasks samplerUsage = {},
-                                      bool pixelShaderModel1 = false,
-                                      bool projectPixelSamplerAxes = false,
-                                      bool pixelFogAllowed = true,
-                                      bool fcFogEligible = false) noexcept {
+StageAirCacheKey makeStageAirCacheKey(
+    bool isVertex, const core::ShaderRef& shader, const ShaderVariantKey& key,
+    const drawshader::ShaderSourceContext& ctx, ir::SamplerUsageMasks samplerUsage = {},
+    bool pixelShaderModel1 = false, bool projectPixelSamplerAxes = false,
+    bool pixelFogAllowed = true, bool fcFogEligible = false) noexcept {
   StageAirCacheKey k{};
   k.bytecodeHash = hashShaderBytecodeIdentity(shader);
   k.debugEnvKey =
@@ -1073,8 +1070,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
           util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
                      "air-certify REJECT isVertex=%u bytecode=%u hash=0x%016llx reason=%s",
                      isVertex ? 1u : 0u, isBytecode ? 1u : 0u,
-                     static_cast<unsigned long long>(withTrace->emit.hash),
-                     verdict.reason.c_str());
+                     static_cast<unsigned long long>(withTrace->emit.hash), verdict.reason.c_str());
           if (certifyMode == air::RuntimeAirCertifyMode::Strict) {
             std::abort();
           }

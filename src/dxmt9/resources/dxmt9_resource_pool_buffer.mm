@@ -52,13 +52,11 @@ core::BufferHandle Pool::createBuffer(metal_base::MtlDeviceRef device,
   // classifyBuffer rejects UsageDynamic per R-BACK-14.2), so the
   // create-time allocation always lands in the ring's first slot.
   const auto poolOrd = static_cast<std::uint32_t>(desc.pool);
-  record.isDynamicRename =
-      pipeline::generated::coreBufferIsDynamicRename(poolOrd, desc.usage);
+  record.isDynamicRename = pipeline::generated::coreBufferIsDynamicRename(poolOrd, desc.usage);
   // R-BACK-5.11 — MANAGED locks write the CPU-authoritative Buffer shadow and
   // never wait for an in-flight Metal allocation. Writable unlock rotates the
   // Shared backing before copying the full shadow.
-  record.isManagedVersioned =
-      pipeline::generated::coreBufferIsManagedVersioned(poolOrd);
+  record.isManagedVersioned = pipeline::generated::coreBufferIsManagedVersioned(poolOrd);
   DXMT9_ASSERT(record.hasVersionedBacking() ==
                pipeline::generated::coreBufferHasVersionedBacking(poolOrd, desc.usage));
   if (desc.pool != core::Pool::SystemMem && desc.pool != core::Pool::Scratch) {
@@ -168,10 +166,8 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
   const auto poolOrd = static_cast<std::uint32_t>(desc.pool);
-  record.isDynamicRename =
-      pipeline::generated::coreBufferIsDynamicRename(poolOrd, desc.usage);
-  record.isManagedVersioned =
-      pipeline::generated::coreBufferIsManagedVersioned(poolOrd);
+  record.isDynamicRename = pipeline::generated::coreBufferIsDynamicRename(poolOrd, desc.usage);
+  record.isManagedVersioned = pipeline::generated::coreBufferIsManagedVersioned(poolOrd);
   DXMT9_ASSERT(record.hasVersionedBacking() ==
                pipeline::generated::coreBufferHasVersionedBacking(poolOrd, desc.usage));
   if (record.hasVersionedBacking()) {

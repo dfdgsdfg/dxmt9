@@ -141,7 +141,7 @@ public:
         committedCbEpoch_[tail] = currentEpoch_;
         ++committedCbCount_;
       } else if (generated::cbWaterlineCanRetireCommitted(committedCbSeq_[committedCbHead_],
-                                                            completedMetal4Seq)) {
+                                                          completedMetal4Seq)) {
         gpuCompletedEpoch_ = generated::cbWaterlineAdvanceEpoch(
             gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
         committedCbSeq_[committedCbHead_] = submittedMetal4Seq;
@@ -150,9 +150,8 @@ public:
       }
     }
     if (completedMetal4Seq != 0u) {
-      while (committedCbCount_ > 0u &&
-             generated::cbWaterlineCanRetireCommitted(committedCbSeq_[committedCbHead_],
-                                                      completedMetal4Seq)) {
+      while (committedCbCount_ > 0u && generated::cbWaterlineCanRetireCommitted(
+                                           committedCbSeq_[committedCbHead_], completedMetal4Seq)) {
         gpuCompletedEpoch_ = generated::cbWaterlineAdvanceEpoch(
             gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
         committedCbHead_ = (committedCbHead_ + 1u) & (kMaxCommittedCbHistory - 1u);
@@ -773,8 +772,8 @@ private:
     // barrier covering all producer stages in `e.lastWriteStages`.
     const std::uint8_t writeSlot = generated::tbdrFenceSlotForEpoch(e.lastWriteEpoch);
     if (generated::tbdrCanUseSingleFenceForWrite(fencePoolEnabled_, e.writeMultiDisjoint,
-                                                  fenceSlotEpoch_[writeSlot], e.lastWriteEpoch,
-                                                  fenceSlotStages_[writeSlot], e.lastWriteStages) &&
+                                                 fenceSlotEpoch_[writeSlot], e.lastWriteEpoch,
+                                                 fenceSlotStages_[writeSlot], e.lastWriteStages) &&
         tryAddFenceWait(plan, consStage, e.lastWriteEpoch, e.lastWriteStages)) {
       return;
     }
@@ -953,7 +952,7 @@ private:
         const std::uint8_t pBit = static_cast<std::uint8_t>(1u << p);
         if ((plan.producerStages & pBit) == 0u) continue;
         waitedExec_[c][p] = generated::tbdrNextWaitedExecEpoch(waitedExec_[c][p], currentEpoch_,
-                                                              plan.waitNeeded, true, true);
+                                                               plan.waitNeeded, true, true);
         // Only advance device-visibility watermarks when this barrier actually
         // flushes/invalidates device memory for producer stage `p`. An
         // execution-only WAR barrier (`MTL4VisibilityOptionNone`) must never

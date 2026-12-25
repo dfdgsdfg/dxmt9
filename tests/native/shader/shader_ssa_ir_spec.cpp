@@ -1117,10 +1117,10 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
     m.major = 3u;
     m.minor = 0u;
     m.hash = 0x9204u;
-    m.inputs.push_back(
-        InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false, ValueType::f32Ty(4u)});
-    m.inputs.push_back(
-        InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false,
+                                 ValueType::f32Ty(4u)});
+    m.inputs.push_back(InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false,
+                                 ValueType::f32Ty(4u)});
     m.outputs.push_back(
         OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u, ValueType::f32Ty(4u)});
     m.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, TextureType::TwoD});
@@ -1132,23 +1132,19 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
                                            false, LoadInput{InputId{0u}}});
     m.instructions.push_back(IrInstruction{ValueId{1u}, ValueType::f32Ty(4u), PrecisionHint::Full,
                                            false, LoadInput{InputId{1u}}});
-    m.instructions.push_back(
-        IrInstruction{ValueId{2u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
-                      Swizzle{ValueId{0u}, {0u, 0u, 0u, 0u}, 4u}});
-    m.instructions.push_back(
-        IrInstruction{ValueId{3u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
-                      Swizzle{ValueId{1u}, {2u, 2u, 2u, 2u}, 4u}});
-    m.instructions.push_back(
-        IrInstruction{ValueId{4u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
-                      WriteMaskMerge{ValueId{2u}, ValueId{3u}, 0x4u}});
-    m.instructions.push_back(
-        IrInstruction{ValueId{5u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
-                      BinaryOp{BinaryKind::Add, ValueId{4u}, ValueId{4u}}});
-    m.instructions.push_back(IrInstruction{ValueId{6u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+    m.instructions.push_back(IrInstruction{ValueId{2u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, Swizzle{ValueId{0u}, {0u, 0u, 0u, 0u}, 4u}});
+    m.instructions.push_back(IrInstruction{ValueId{3u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, Swizzle{ValueId{1u}, {2u, 2u, 2u, 2u}, 4u}});
+    m.instructions.push_back(IrInstruction{ValueId{4u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false, WriteMaskMerge{ValueId{2u}, ValueId{3u}, 0x4u}});
+    m.instructions.push_back(IrInstruction{ValueId{5u}, ValueType::f32Ty(4u), PrecisionHint::Full,
                                            false,
-                                           SampleTex{SamplerId{0u}, SampleKind::Plain,
-                                                     ValueId{5u}, std::nullopt, std::nullopt,
-                                                     std::nullopt, false, false}});
+                                           BinaryOp{BinaryKind::Add, ValueId{4u}, ValueId{4u}}});
+    m.instructions.push_back(
+        IrInstruction{ValueId{6u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                      SampleTex{SamplerId{0u}, SampleKind::Plain, ValueId{5u}, std::nullopt,
+                                std::nullopt, std::nullopt, false, false}});
     m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
                                            false, StoreOutput{OutputId{0u}, ValueId{6u}}});
     m.blocks.push_back(
@@ -1157,7 +1153,8 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
     optimizeSsaIr(m);
     check(verifyIr(m).has_value(), "pre-ABI pass 2C shadow-z IR must verify after opt");
 
-    auto tracesToInput = [&](auto&& self, ValueId vid, u32 lane, u32 depth = 0u) -> std::pair<u32, u32> {
+    auto tracesToInput = [&](auto&& self, ValueId vid, u32 lane,
+                             u32 depth = 0u) -> std::pair<u32, u32> {
       if (depth > 16u || !vid.valid() || vid.id >= m.instructions.size()) return {99u, 99u};
       const auto& inst = m.instructions[vid.id];
       if (const auto* li = std::get_if<LoadInput>(&inst.payload)) return {li->input.id, lane};
@@ -1806,15 +1803,9 @@ void testWave4aShaderRegressions() {
   // 3) ps_1_1 BEM must not subtract 0.5 bias from signed bump coords.
   {
     const std::vector<u32> words = {
-        makeVersionToken(false, 1u, 4u),
-        makeInst(kD3DSIO_BEM, 0u),
-        makeDst(kD3DSPR_TEMP, 0u, 0x3u),
-        makeSrc(kD3DSPR_TEXTURE, 0u),
-        makeSrc(kD3DSPR_TEMP, 1u),
-        makeInst(kD3DSIO_MOV, 0u),
-        makeDst(kD3DSPR_COLOROUT, 0u),
-        makeSrc(kD3DSPR_TEMP, 0u),
-        makeInst(kD3DSIO_END, 0u),
+        makeVersionToken(false, 1u, 4u), makeInst(kD3DSIO_BEM, 0u), makeDst(kD3DSPR_TEMP, 0u, 0x3u),
+        makeSrc(kD3DSPR_TEXTURE, 0u),    makeSrc(kD3DSPR_TEMP, 1u), makeInst(kD3DSIO_MOV, 0u),
+        makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 0u), makeInst(kD3DSIO_END, 0u),
     };
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9420u, words), false, DrawDesc{});
@@ -1860,12 +1851,9 @@ void testWave4aShaderRegressions() {
   // 5) M4x4 must apply src1 negate modifier (D3DSPSM_NEG = 1).
   {
     const std::vector<u32> words = {
-        makeVersionToken(true, 2u, 0u),
-        makeInst(kD3DSIO_M4x4, 3u),
-        makeDst(kD3DSPR_RASTOUT, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeSrc(kD3DSPR_CONST, 0u, 0xe4u, 1u),
-        makeInst(kD3DSIO_END, 0u),
+        makeVersionToken(true, 2u, 0u),        makeInst(kD3DSIO_M4x4, 3u),
+        makeDst(kD3DSPR_RASTOUT, 0u),          makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u, 0xe4u, 1u), makeInst(kD3DSIO_END, 0u),
     };
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9422u, words), true, DrawDesc{});
@@ -1884,18 +1872,12 @@ void testWave4aShaderRegressions() {
   {
     constexpr u32 kRelBit = 1u << 13;
     const std::vector<u32> words = {
-        makeVersionToken(true, 2u, 0u),
-        makeInst(kD3DSIO_MOVA, 2u),
-        makeDst(kD3DSPR_ADDR, 0u, 0x1u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 3u),
-        makeDst(kD3DSPR_TEXCRDOUT, 0u) | kRelBit,
-        makeSrc(kD3DSPR_ADDR, 0u, 0x00u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 2u),
-        makeDst(kD3DSPR_RASTOUT, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_END, 0u),
+        makeVersionToken(true, 2u, 0u),   makeInst(kD3DSIO_MOVA, 2u),
+        makeDst(kD3DSPR_ADDR, 0u, 0x1u),  makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 3u),        makeDst(kD3DSPR_TEXCRDOUT, 0u) | kRelBit,
+        makeSrc(kD3DSPR_ADDR, 0u, 0x00u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u),        makeDst(kD3DSPR_RASTOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),       makeInst(kD3DSIO_END, 0u),
     };
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x9423u, words), true, DrawDesc{});
@@ -1965,16 +1947,11 @@ void testWave4aShaderRegressions() {
   // 7b) R24: BREAKC operand 0 must be tracked as a source constant read.
   {
     const std::vector<u32> breakcWords = {
-        makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_REP, 1u),
-        makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_BREAKC, 2u, 1u /* D3DSPC_GT */),
-        makeSrc(kD3DSPR_CONST, 5u),
-        makeSrc(kD3DSPR_CONST, 1u),
-        makeInst(kD3DSIO_ENDREP, 0u),
-        makeInst(kD3DSIO_MOV, 2u),
-        makeDst(kD3DSPR_COLOROUT, 0u),
-        makeSrc(kD3DSPR_CONST, 0u),
+        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_REP, 1u),
+        makeSrc(kD3DSPR_CONST, 0u),      makeInst(kD3DSIO_BREAKC, 2u, 1u /* D3DSPC_GT */),
+        makeSrc(kD3DSPR_CONST, 5u),      makeSrc(kD3DSPR_CONST, 1u),
+        makeInst(kD3DSIO_ENDREP, 0u),    makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_CONST, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
     check(d3dbcSourceOperandBegin(kD3DSIO_BREAKC, 2u) == 0u,
@@ -2001,10 +1978,9 @@ void testWave4aShaderRegressions() {
 
     DrawShaderLayoutContext layout{};
     layout.vertexShader = makeShaderRef(0x942bu, {makeVersionToken(true, 2u, 0u), kD3DSIO_END});
-    layout.pixelShader = makeShaderRef(0x942cu, {makeVersionToken(false, 1u, 1u),
-                                                 makeInst(kD3DSIO_TEX, 1u),
-                                                 makeDst(kD3DSPR_TEXTURE, 0u),
-                                                 makeInst(kD3DSIO_END, 0u)});
+    layout.pixelShader =
+        makeShaderRef(0x942cu, {makeVersionToken(false, 1u, 1u), makeInst(kD3DSIO_TEX, 1u),
+                                makeDst(kD3DSPR_TEXTURE, 0u), makeInst(kD3DSIO_END, 0u)});
     FlatDrawStateRecord hot{};
     hot.textures[0] = Handle{1u};
     hot.textureMask = 1u;
@@ -2025,27 +2001,13 @@ void testWave4aShaderRegressions() {
   // 7d) R30: texldl/texldd must apply SamplerLodBias in lowerRuntimeAbi.
   {
     const std::vector<u32> psLodGrad = {
-        makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u),
-        makeDcl(5u, 0u),
-        makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u),
-        makeDcl(0u, 0u, 2u),
-        makeDst(kD3DSPR_SAMPLER, 0u),
-        makeInst(kD3DSIO_TEXLDL, 3u),
-        makeDst(kD3DSPR_TEMP, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeSrc(kD3DSPR_SAMPLER, 0u),
-        makeInst(kD3DSIO_TEXLDD, 5u),
-        makeDst(kD3DSPR_TEMP, 1u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeSrc(kD3DSPR_SAMPLER, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_ADD, 3u),
-        makeDst(kD3DSPR_COLOROUT, 0u),
-        makeSrc(kD3DSPR_TEMP, 0u),
-        makeSrc(kD3DSPR_TEMP, 1u),
+        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u),    makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u),    makeDcl(0u, 0u, 2u),
+        makeDst(kD3DSPR_SAMPLER, 0u),    makeInst(kD3DSIO_TEXLDL, 3u), makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),      makeSrc(kD3DSPR_SAMPLER, 0u), makeInst(kD3DSIO_TEXLDD, 5u),
+        makeDst(kD3DSPR_TEMP, 1u),       makeSrc(kD3DSPR_INPUT, 0u),   makeSrc(kD3DSPR_SAMPLER, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),      makeSrc(kD3DSPR_INPUT, 0u),   makeInst(kD3DSIO_ADD, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 0u),    makeSrc(kD3DSPR_TEMP, 1u),
         makeInst(kD3DSIO_END, 0u),
     };
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -2062,7 +2024,8 @@ void testWave4aShaderRegressions() {
       if (inst.dead) continue;
       if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
         if (st->kind == SampleKind::Lod && st->biasOrLod.has_value()) {
-          if (const auto* bin = std::get_if<BinaryOp>(&ir.instructions[st->biasOrLod->id].payload)) {
+          if (const auto* bin =
+                  std::get_if<BinaryOp>(&ir.instructions[st->biasOrLod->id].payload)) {
             sawLodBiasAdd = (bin->op == BinaryKind::Add);
           }
         } else if (st->kind == SampleKind::Grad && st->ddx.has_value()) {
@@ -2105,8 +2068,9 @@ void testWave4aShaderRegressions() {
     ctx.fusedTileLogicalSlots[0] = 1u;
     lowerRuntimeAbi(ir, &dec, ctx);
     const auto msl = tryEmitRuntimeMsl(ir);
-    check(msl.has_value() && msl->find("half4 dxmt9_tile_color_in [[color(1)]]") != std::string::npos,
-          "R22: MSL fused tile input on half4 color(1) must be declared half4");
+    check(
+        msl.has_value() && msl->find("half4 dxmt9_tile_color_in [[color(1)]]") != std::string::npos,
+        "R22: MSL fused tile input on half4 color(1) must be declared half4");
   }
 
   // 8) Decoder rejects stage mismatch, OOB register index, and mismatched IF/ENDLOOP.
@@ -2117,11 +2081,8 @@ void testWave4aShaderRegressions() {
               .instructions.empty(),
           "decoder must reject PS bytecode passed as VS");
     const std::vector<u32> oobWords = {
-        makeVersionToken(true, 2u, 0u),
-        makeInst(kD3DSIO_MOV, 2u),
-        makeDst(kD3DSPR_TEMP, 64u),
-        makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_END, 0u),
+        makeVersionToken(true, 2u, 0u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 64u),
+        makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_END, 0u),
     };
     check(dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x9426u, oobWords), true,
                                                             DrawDesc{})

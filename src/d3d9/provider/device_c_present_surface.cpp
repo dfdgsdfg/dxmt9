@@ -188,10 +188,10 @@ extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
         dxmt9::d3d9::devicec::resources_detail::mipDimension(dDesc.height, dstLevel);
     const uint32_t texelBytes =
         dxmt9::d3d9::devicec::resources_detail::palettizedTexelBytes(dst->ownerTex->d3dFormat);
-    if (srcRect && (srcRect->left < 0 || srcRect->top < 0 || srcRect->right <= srcRect->left ||
-                    srcRect->bottom <= srcRect->top ||
-                    static_cast<uint32_t>(srcRect->right) > sDesc.width ||
-                    static_cast<uint32_t>(srcRect->bottom) > sDesc.height)) {
+    if (srcRect &&
+        (srcRect->left < 0 || srcRect->top < 0 || srcRect->right <= srcRect->left ||
+         srcRect->bottom <= srcRect->top || static_cast<uint32_t>(srcRect->right) > sDesc.width ||
+         static_cast<uint32_t>(srcRect->bottom) > sDesc.height)) {
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
     if (dstPoint && (dstPoint->left < 0 || dstPoint->top < 0)) {
@@ -199,8 +199,10 @@ extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
     }
     const uint32_t sx = srcRect ? static_cast<uint32_t>(srcRect->left) : 0u;
     const uint32_t sy = srcRect ? static_cast<uint32_t>(srcRect->top) : 0u;
-    const uint32_t w = srcRect ? static_cast<uint32_t>(srcRect->right - srcRect->left) : sDesc.width;
-    const uint32_t h = srcRect ? static_cast<uint32_t>(srcRect->bottom - srcRect->top) : sDesc.height;
+    const uint32_t w =
+        srcRect ? static_cast<uint32_t>(srcRect->right - srcRect->left) : sDesc.width;
+    const uint32_t h =
+        srcRect ? static_cast<uint32_t>(srcRect->bottom - srcRect->top) : sDesc.height;
     const uint32_t dx = dstPoint ? static_cast<uint32_t>(dstPoint->left) : 0u;
     const uint32_t dy = dstPoint ? static_cast<uint32_t>(dstPoint->top) : 0u;
     if (dx + w > dstW || dy + h > dstH) {

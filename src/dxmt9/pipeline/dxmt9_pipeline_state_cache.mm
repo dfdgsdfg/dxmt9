@@ -307,9 +307,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretch
     if (const auto swz = convert::generated::lookupShaderReadSwizzle(stretch.sourceFormat);
         swz.has_value()) {
       return shaders::makeStretchFragmentSource(
-          stretchHash,
-          {static_cast<std::uint8_t>(swz->r), static_cast<std::uint8_t>(swz->g),
-           static_cast<std::uint8_t>(swz->b), static_cast<std::uint8_t>(swz->a)});
+          stretchHash, {static_cast<std::uint8_t>(swz->r), static_cast<std::uint8_t>(swz->g),
+                        static_cast<std::uint8_t>(swz->b), static_cast<std::uint8_t>(swz->a)});
     }
     return shaders::makeTexturedFragmentSource(stretchHash);
   }();

@@ -107,7 +107,7 @@ void testDrainOrderingAndReset() {
                                    .event = pe::RecorderCommitEvent::DrainComplete,
                                    .aliasesRemain = true,
                                    .parentPending = false})
-             .valid() &&
+                .valid() &&
             !pe::settleRecorderCommit({.phase = pe::RecorderCommitPhase::Draining,
                                        .event = pe::RecorderCommitEvent::DrainComplete,
                                        .aliasesRemain = false,
@@ -147,9 +147,9 @@ void testDiscardAndFailureMatrix() {
                 PeRecorderFlushAction::Discard,
         "production flush seam rejects poisoned resubmission and admits recovery discard");
   constexpr std::array<pe::RecorderCommitPhase, 8> phases = {
-      pe::RecorderCommitPhase::Unsealed, pe::RecorderCommitPhase::Sealed,
-      pe::RecorderCommitPhase::Accepted, pe::RecorderCommitPhase::Draining,
-      pe::RecorderCommitPhase::Drained,  pe::RecorderCommitPhase::Reset,
+      pe::RecorderCommitPhase::Unsealed,     pe::RecorderCommitPhase::Sealed,
+      pe::RecorderCommitPhase::Accepted,     pe::RecorderCommitPhase::Draining,
+      pe::RecorderCommitPhase::Drained,      pe::RecorderCommitPhase::Reset,
       pe::RecorderCommitPhase::WarmAdvanced, pe::RecorderCommitPhase::Poisoned};
   for (const auto phase : phases) {
     CommitWitness witness{};
@@ -230,9 +230,8 @@ void testComposedSettlementPredicates() {
 
 void testCapacityPreFlushComposition() {
   CommitWitness prior{};
-  const auto retry =
-      pe::planRecorderSettlement({pe::RecorderSettlementPoint::CapacityPre,
-                                  pe::recorderFlushSettlementResult(false, false)});
+  const auto retry = pe::planRecorderSettlement(
+      {pe::RecorderSettlementPoint::CapacityPre, pe::recorderFlushSettlementResult(false, false)});
   check(retry.valid() && retry.retryable() && !retry.acceptedRecord(),
         "capacity-pre local failure leaves proposed append unattempted");
   check(prior.apply({.phase = pe::RecorderCommitPhase::Unsealed,
@@ -288,12 +287,18 @@ void testPeChunkCommitFsmFiveState() {
 
   // Poisoned is absorbing for every event except Discard.
   constexpr std::array allEvents = {
-      Event::BeginChunk,          Event::EmitAccepted,
-      Event::EmitRolledBackEmpty, Event::EmitRolledBackNonEmpty,
-      Event::SealAccepted,        Event::SealFailed,
-      Event::BridgePreFailed,     Event::ReopenRetry,
-      Event::BridgeAccepted,      Event::BridgeEffectUnknown,
-      Event::Poison,              Event::Discard,
+      Event::BeginChunk,
+      Event::EmitAccepted,
+      Event::EmitRolledBackEmpty,
+      Event::EmitRolledBackNonEmpty,
+      Event::SealAccepted,
+      Event::SealFailed,
+      Event::BridgePreFailed,
+      Event::ReopenRetry,
+      Event::BridgeAccepted,
+      Event::BridgeEffectUnknown,
+      Event::Poison,
+      Event::Discard,
   };
   for (const auto ev : allEvents) {
     const auto res = stepPeChunkCommit(Phase::Poisoned, ev);
@@ -343,16 +348,17 @@ void testDeviceHealthWordAndDerivePhase() {
   storeDeviceHealthWord(&sp, 7u, static_cast<std::uint16_t>(DevicePhase::Lost),
                         kDeviceHealthFlagStopped);
   const auto loaded = loadDeviceHealthWord(&sp);
-  check(loaded.epoch == 7u && loaded.stopped() && loaded.failStopOrLost() &&
-            sp.deviceEpoch == 7u && sp.failStopOrLost == 1u,
+  check(loaded.epoch == 7u && loaded.stopped() && loaded.failStopOrLost() && sp.deviceEpoch == 7u &&
+            sp.failStopOrLost == 1u,
         "storeDeviceHealthWord mirrors legacy deviceEpoch/failStopOrLost fields");
   storeDeviceHealthWord(&sp, 8u, static_cast<std::uint16_t>(DevicePhase::Active), 0u);
   const auto healthy = loadDeviceHealthWord(&sp);
   check(healthy.epoch == 8u && !healthy.failStopOrLost() && sp.deviceEpoch == 8u &&
             sp.failStopOrLost == 0u,
         "storeDeviceHealthWord clears mirrored legacy failStopOrLost when healthy");
-  check(loadDeviceHealthWord(nullptr).epoch == 0u && !loadDeviceHealthWord(nullptr).failStopOrLost(),
-        "loadDeviceHealthWord handles null cleanly");
+  check(
+      loadDeviceHealthWord(nullptr).epoch == 0u && !loadDeviceHealthWord(nullptr).failStopOrLost(),
+      "loadDeviceHealthWord handles null cleanly");
 
   // Full 2^5 truth table for deriveDevicePhase.
   for (unsigned mask = 0u; mask < 32u; ++mask) {

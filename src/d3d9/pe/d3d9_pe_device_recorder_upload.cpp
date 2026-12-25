@@ -12,8 +12,7 @@ namespace {
 bool liveQueryRing(const PeProductionSemanticRecorderState& state) noexcept {
   auto* hdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
   return state.sharedCommandRingActive.load(std::memory_order_acquire) && hdr &&
-         state.sharedQueueProgress &&
-         __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
+         state.sharedQueueProgress && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
          !dxmt9::d3d9::loadDeviceHealthWord(state.sharedQueueProgress).failStopOrLost();
 }
 
@@ -130,8 +129,7 @@ HRESULT D3D9DeviceImpl::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef
 HRESULT D3D9DeviceImpl::submitDeferredOcclusionLocked() noexcept {
   auto& state = *semanticRecorderState_;
   const bool live = liveQueryRing(state) && state.owner.hasQueryIssue();
-  const auto epoch =
-      live ? dxmt9::d3d9::loadDeviceHealthWord(state.sharedQueueProgress).epoch : 0u;
+  const auto epoch = live ? dxmt9::d3d9::loadDeviceHealthWord(state.sharedQueueProgress).epoch : 0u;
   if (!state.occlusionHintBudget.beforeDraw(live, epoch)) return S_OK;
   // As for CapacityPre, leave pending state and constants with the new draw.
   // Later GetData can safely repeat the monotone request if necessary.

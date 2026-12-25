@@ -1808,12 +1808,11 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       addBufferInMd(ffpVsPtrParamIndex, ffpVsSlot, 2640u, "FfpVsConsts", "ffpVs");
     }
     if (usesFfpPsConsts) {
-      const u32 ffpPsSlot =
-          (usesConsts && !useRuntimeSlots && !isVs)
-              ? 6u
-              : shaders::generated::canonicalBufferSlot(
-                    false, shaders::generated::MslBufferRole::FfpPs, 0u)
-                    .value_or(3u);
+      const u32 ffpPsSlot = (usesConsts && !useRuntimeSlots && !isVs)
+                                ? 6u
+                                : shaders::generated::canonicalBufferSlot(
+                                      false, shaders::generated::MslBufferRole::FfpPs, 0u)
+                                      .value_or(3u);
       addBufferInMd(ffpPsPtrParamIndex, ffpPsSlot, 384u, "FfpPsConsts", "ffpPs");
     }
     if (usesSamplerLodBias) {
@@ -1924,7 +1923,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
 }  // namespace detail
 
 AirEmitResult emitSsaIrToMetallibImpl(const IrModule& inputMod, const AirEmitOptions& opts,
-                                       AirTranslationTrace* traceOut) {
+                                      AirTranslationTrace* traceOut) {
   const auto vr = verifyIr(inputMod);
   if (!vr) {
     return std::unexpected("SSA IR verification failed: " + vr.error().message);

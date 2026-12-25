@@ -63,9 +63,8 @@ void replaceFirstOrFail(std::string& text, const std::string& from, const std::s
   text.replace(pos, from.size(), to);
 }
 
-void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix,
-                                   std::size_t tokIdx, const std::string& newVal,
-                                   const std::string& label) {
+void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix, std::size_t tokIdx,
+                                   const std::string& newVal, const std::string& label) {
   std::size_t pos = 0u;
   while (pos < text.size()) {
     std::size_t end = text.find('\n', pos);
@@ -75,9 +74,11 @@ void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix,
       std::size_t cur = 0u;
       std::size_t idx = 0u;
       while (cur < line.size()) {
-        while (cur < line.size() && line[cur] == ' ') ++cur;
+        while (cur < line.size() && line[cur] == ' ')
+          ++cur;
         const std::size_t start = cur;
-        while (cur < line.size() && line[cur] != ' ') ++cur;
+        while (cur < line.size() && line[cur] != ' ')
+          ++cur;
         if (idx == tokIdx) {
           text.replace(pos + start, cur - start, newVal);
           return;
@@ -278,8 +279,7 @@ CapturedShaderArtifacts captureShaderArtifacts(const std::string& name, std::uin
     lowerRuntimeAbi(serialIr, &out.decoded, baseCtx);
     const auto serAir = emitSsaIrToMetallibWithTrace(
         serialIr, {.fastMath = true, .abiMode = AirAbiMode::RuntimeDirect});
-    check(serAir.has_value(),
-          name + ": serial AIR emit failed: " + (serAir ? "" : serAir.error()));
+    check(serAir.has_value(), name + ": serial AIR emit failed: " + (serAir ? "" : serAir.error()));
     out.serialIrText = extractPreIrSectionFromAirTrace(serAir->trace.traceV1Text);
     check(!out.serialIrText.empty(), name + ": extracted serial PRE_IR empty");
   }
@@ -372,8 +372,7 @@ std::string buildFusedPlanTrace(std::array<std::uint8_t, 8>& outSubpass1Lp) {
   return serializeFusionTraceV1(req, plan);
 }
 
-std::string buildSinglePassLoweringTrace(bool fullOver, bool psUsesDiscard,
-                                         bool psWritesDepth) {
+std::string buildSinglePassLoweringTrace(bool fullOver, bool psUsesDiscard, bool psWritesDepth) {
   TbdrLoweringTrace tr{};
   tr.liveOut = {{10u, 0u, 0u}};
   if (psWritesDepth) {
@@ -415,14 +414,13 @@ std::string buildSinglePassLoweringTrace(bool fullOver, bool psUsesDiscard,
   }
   tr.recordOpenPass({{10u, 2u, 1u, 1u, 11u, false}}, psWritesDepth, ds,
                     {0u, 255u, 255u, 255u, 255u, 255u, 255u, 255u});
-  tr.recordDraw(2u, {1u, psWritesDepth, false, false, false}, fullOver ? 1u : 0u, false, false,
-                {}, {}, false, {}, true);
+  tr.recordDraw(2u, {1u, psWritesDepth, false, false, false}, fullOver ? 1u : 0u, false, false, {},
+                {}, false, {}, true);
   tr.recordClosePass({1u}, psWritesDepth ? 1u : 0u, 0u);
   return serializeLoweringTraceV1(tr);
 }
 
-void verifyValid(CrossValidatorClient& client, const std::string& trace,
-                 const std::string& label) {
+void verifyValid(CrossValidatorClient& client, const std::string& trace, const std::string& label) {
   const auto v = client.validateCrossTrace(trace);
   check(v.valid, label + " expected VALID, got REJECT: " + v.reason);
 }
@@ -453,11 +451,19 @@ int main(int argc, char** argv) {
   {
     const std::vector<u32> words = {
         verTok(false, 2u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(0u, 0u, /*sampler=*/true, 2u), dstTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_TEXTURE, 0u, 0x3u),
-        opTok(kD3DSIO_TEX, 3u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_TEXTURE, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        dclTok(0u, 0u, /*sampler=*/true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        dclTok(kUsageTexcoord, 0u),
+        dstTok(kD3DSPR_TEXTURE, 0u, 0x3u),
+        opTok(kD3DSIO_TEX, 3u),
+        dstTok(kD3DSPR_TEMP, 0u),
+        srcTok(kD3DSPR_TEXTURE, 0u),
         srcTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_TEMP, 0u),
         kD3DSIO_END,
     };
     const auto a = captureShaderArtifacts("sm2_fused_2sp", 0xC0010001ull, false, words,
@@ -498,17 +504,25 @@ int main(int argc, char** argv) {
   {
     std::vector<u32> words = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(0u, 0u, /*sampler=*/true, 2u), dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        dclTok(0u, 0u, /*sampler=*/true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 0u),
     };
     pushDef(words, 0u, 1.0f / 640.0f, 1.0f / 360.0f, 0.0f, 0.0f);
     words.insert(words.end(), {
-        opTok(kD3DSIO_MUL, 3u), dstTok(kD3DSPR_TEMP, 0u, 0x3u), srcTok(kD3DSPR_MISCTYPE, 0u),
-        srcTok(kD3DSPR_CONST, 0u),
-        opTok(kD3DSIO_TEX, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 0u),
-        srcTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 1u),
-        kD3DSIO_END,
-    });
+                                  opTok(kD3DSIO_MUL, 3u),
+                                  dstTok(kD3DSPR_TEMP, 0u, 0x3u),
+                                  srcTok(kD3DSPR_MISCTYPE, 0u),
+                                  srcTok(kD3DSPR_CONST, 0u),
+                                  opTok(kD3DSIO_TEX, 3u),
+                                  dstTok(kD3DSPR_TEMP, 1u),
+                                  srcTok(kD3DSPR_TEMP, 0u),
+                                  srcTok(kD3DSPR_SAMPLER, 0u),
+                                  opTok(kD3DSIO_MOV, 2u),
+                                  dstTok(kD3DSPR_COLOROUT, 0u),
+                                  srcTok(kD3DSPR_TEMP, 1u),
+                                  kD3DSIO_END,
+                              });
     const auto a = captureShaderArtifacts("sm3_vpos_fused_2sp", 0xC0010002ull, false, words,
                                           /*fusedTileS0ToColor1=*/true, /*captureSerialIr=*/true,
                                           /*withTexture0=*/true);
@@ -544,12 +558,13 @@ int main(int argc, char** argv) {
   // Scenario 3: SM2 opaque fullscreen overwrite PS with DFW witness.
   std::vector<u32> opaqueWords = {
       verTok(false, 2u, 0u),
-      opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+      opTok(kD3DSIO_MOV, 2u),
+      dstTok(kD3DSPR_COLOROUT, 0u),
+      srcTok(kD3DSPR_CONST, 0u),
       kD3DSIO_END,
   };
-  const auto opaqueArt =
-      captureShaderArtifacts("sm2_opaque_fullover", 0xC0010003ull, false, opaqueWords, false,
-                             false, false);
+  const auto opaqueArt = captureShaderArtifacts("sm2_opaque_fullover", 0xC0010003ull, false,
+                                                opaqueWords, false, false, false);
   check(opaqueArt.usage.psWrittenColorMask == 1u && !opaqueArt.usage.psUsesDiscard &&
             !opaqueArt.usage.psWritesDepth,
         "sm2_opaque_fullover unexpected usage facts");
@@ -577,14 +592,14 @@ int main(int argc, char** argv) {
   std::string texkillTrace;
   {
     const std::vector<u32> words = {
-        verTok(false, 2u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_TEXTURE, 0u),
+        verTok(false, 2u, 0u),      opTok(kD3DSIO_DCL, 2u),
+        dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_TEXTURE, 0u),
         opTok(kD3DSIO_TEXKILL, 1u), dstTok(kD3DSPR_TEXTURE, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
-        kD3DSIO_END,
+        opTok(kD3DSIO_MOV, 2u),     dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_CONST, 0u),  kD3DSIO_END,
     };
-    const auto a = captureShaderArtifacts("sm2_texkill", 0xC0010004ull, false, words, false, false,
-                                          false);
+    const auto a =
+        captureShaderArtifacts("sm2_texkill", 0xC0010004ull, false, words, false, false, false);
     check(a.usage.psUsesDiscard, "sm2_texkill expected psUsesDiscard");
     const std::string low = buildSinglePassLoweringTrace(false, true, false);
     CrossTraceInput in{};
@@ -611,13 +626,16 @@ int main(int argc, char** argv) {
   {
     const std::vector<u32> words = {
         verTok(false, 2u, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_DEPTHOUT, 0u, 0x1u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_DEPTHOUT, 0u, 0x1u),
         srcTok(kD3DSPR_CONST, 0u, swz(0, 0, 0, 0)),
         kD3DSIO_END,
     };
-    const auto a = captureShaderArtifacts("sm2_odepth", 0xC0010005ull, false, words, false, false,
-                                          false);
+    const auto a =
+        captureShaderArtifacts("sm2_odepth", 0xC0010005ull, false, words, false, false, false);
     check(a.usage.psWritesDepth, "sm2_odepth expected psWritesDepth");
     const std::string low = buildSinglePassLoweringTrace(false, false, true);
     CrossTraceInput in{};
@@ -645,10 +663,14 @@ int main(int argc, char** argv) {
   {
     const std::vector<u32> predWords = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_SETP, 3u, kCmpGt), dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
-        srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
-        opTok(kD3DSIO_MOV, 3u, 0u, /*predicated=*/true), dstTok(kD3DSPR_COLOROUT, 0u),
-        srcTok(kD3DSPR_PREDICATE, 0u, 0xe4u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_SETP, 3u, kCmpGt),
+        dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
+        srcTok(kD3DSPR_CONST, 0u),
+        srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_MOV, 3u, 0u, /*predicated=*/true),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_PREDICATE, 0u, 0xe4u),
+        srcTok(kD3DSPR_CONST, 0u),
         kD3DSIO_END,
     };
     const auto a = captureShaderArtifacts("sm3_pred_oc0", 0xC0010006ull, false, predWords, false,
@@ -667,17 +689,21 @@ int main(int argc, char** argv) {
 
     const std::vector<u32> postRetWords = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_TEMP, 0u),
+        srcTok(kD3DSPR_CONST, 0u),
         opTok(kD3DSIO_RET, 0u),
-        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_LABEL, 1u),
+        labelTok(0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_TEMP, 0u),
         opTok(kD3DSIO_RET, 0u),
         kD3DSIO_END,
     };
     const auto b = captureShaderArtifacts("sm3_post_ret_oc0", 0xC0010007ull, false, postRetWords,
                                           false, false, false);
-    check(b.usage.psWrittenColorMask == 0u,
-          "sm3_post_ret_oc0 must report psWrittenColorMask == 0");
+    check(b.usage.psWrittenColorMask == 0u, "sm3_post_ret_oc0 must report psWrittenColorMask == 0");
     CrossTraceInput inB{};
     inB.usageClaim = makeUsageClaim(b.usage, false);
     inB.tbdrCtx = {.colorWriteMask = 1u, .physColorCount = 1u};
@@ -693,15 +719,16 @@ int main(int argc, char** argv) {
   std::string nonPassVsTrace;
   {
     const std::vector<u32> passWords = {
-        verTok(true, 2u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_INPUT, 1u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_RASTOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 1u),
-        kD3DSIO_END,
+        verTok(true, 2u, 0u),        opTok(kD3DSIO_DCL, 2u),
+        dclTok(kUsagePos, 0u),       dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u),      dclTok(kUsageTexcoord, 0u),
+        dstTok(kD3DSPR_INPUT, 1u),   opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_RASTOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_MOV, 2u),      dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        srcTok(kD3DSPR_INPUT, 1u),   kD3DSIO_END,
     };
-    const auto vsPass = captureShaderArtifacts("vs2_ndc_pass", 0xC0010008ull, true, passWords,
-                                               false, false, false);
+    const auto vsPass =
+        captureShaderArtifacts("vs2_ndc_pass", 0xC0010008ull, true, passWords, false, false, false);
     check(vsPass.usage.vsIsDirectNdcPassThrough && vsPass.usage.vsPassthroughTexcoord[0] == 0,
           "vs2_ndc_pass expected direct NDC passthrough + tc0 -> 0");
     CrossTraceInput inP{};
@@ -714,11 +741,9 @@ int main(int argc, char** argv) {
     verifyValid(client, serializeCrossTraceV1(inP), "pos_7a_vs2_direct_ndc_passthrough");
 
     const std::vector<u32> nonPassWords = {
-        verTok(true, 2u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_ADD, 3u), dstTok(kD3DSPR_RASTOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        srcTok(kD3DSPR_CONST, 0u),
-        kD3DSIO_END,
+        verTok(true, 2u, 0u),      opTok(kD3DSIO_DCL, 2u),    dclTok(kUsagePos, 0u),
+        dstTok(kD3DSPR_INPUT, 0u), opTok(kD3DSIO_ADD, 3u),    dstTok(kD3DSPR_RASTOUT, 0u),
+        srcTok(kD3DSPR_INPUT, 0u), srcTok(kD3DSPR_CONST, 0u), kD3DSIO_END,
     };
     const auto vsNon = captureShaderArtifacts("vs2_non_pass", 0xC0010009ull, true, nonPassWords,
                                               false, false, false);
@@ -844,75 +869,146 @@ int main(int argc, char** argv) {
     };
 
     // SM3 VS with subroutine CALL/RET/LABEL.
-    checkVsRejected("vs3_label_ret", 0xC0010010ull, {
-        verTok(true, 3u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
-        opTok(kD3DSIO_CALL, 1u), labelTok(0u),
-        opTok(kD3DSIO_RET, 0u),
-        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_RET, 0u),
-        kD3DSIO_END,
-    });
+    checkVsRejected("vs3_label_ret", 0xC0010010ull,
+                    {
+                        verTok(true, 3u, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        opTok(kD3DSIO_CALL, 1u),
+                        labelTok(0u),
+                        opTok(kD3DSIO_RET, 0u),
+                        opTok(kD3DSIO_LABEL, 1u),
+                        labelTok(0u),
+                        opTok(kD3DSIO_MOV, 2u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        srcTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_RET, 0u),
+                        kD3DSIO_END,
+                    });
     // SM3 VS with REP/BREAK/ENDREP.
-    checkVsRejected("vs3_break", 0xC0010011ull, {
-        verTok(true, 3u, 0u),
-        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_REP, 1u), srcTok(kD3DSPR_CONSTINT, 0u),
-        opTok(kD3DSIO_BREAK, 0u),
-        opTok(kD3DSIO_ENDREP, 0u),
-        kD3DSIO_END,
-    });
+    checkVsRejected("vs3_break", 0xC0010011ull,
+                    {
+                        verTok(true, 3u, 0u),
+                        opTok(kD3DSIO_DEFI, 5u),
+                        dstTok(kD3DSPR_CONSTINT, 0u),
+                        1u,
+                        0u,
+                        0u,
+                        0u,
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        opTok(kD3DSIO_MOV, 2u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        srcTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_REP, 1u),
+                        srcTok(kD3DSPR_CONSTINT, 0u),
+                        opTok(kD3DSIO_BREAK, 0u),
+                        opTok(kD3DSIO_ENDREP, 0u),
+                        kD3DSIO_END,
+                    });
     // SM3 VS with REP/BREAKC/ENDREP.
-    checkVsRejected("vs3_breakc", 0xC0010012ull, {
-        verTok(true, 3u, 0u),
-        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_REP, 1u), srcTok(kD3DSPR_CONSTINT, 0u),
-        opTok(kD3DSIO_BREAKC, 2u, kCmpGt), srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
-        opTok(kD3DSIO_ENDREP, 0u),
-        kD3DSIO_END,
-    });
+    checkVsRejected("vs3_breakc", 0xC0010012ull,
+                    {
+                        verTok(true, 3u, 0u),
+                        opTok(kD3DSIO_DEFI, 5u),
+                        dstTok(kD3DSPR_CONSTINT, 0u),
+                        1u,
+                        0u,
+                        0u,
+                        0u,
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        opTok(kD3DSIO_MOV, 2u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        srcTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_REP, 1u),
+                        srcTok(kD3DSPR_CONSTINT, 0u),
+                        opTok(kD3DSIO_BREAKC, 2u, kCmpGt),
+                        srcTok(kD3DSPR_CONST, 0u),
+                        srcTok(kD3DSPR_CONST, 1u),
+                        opTok(kD3DSIO_ENDREP, 0u),
+                        kD3DSIO_END,
+                    });
     // SM3 VS with REP/BREAKP/ENDREP.
-    checkVsRejected("vs3_breakp", 0xC0010013ull, {
-        verTok(true, 3u, 0u),
-        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
-        opTok(kD3DSIO_SETP, 3u, kCmpGt), dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
-        srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_REP, 1u), srcTok(kD3DSPR_CONSTINT, 0u),
-        opTok(kD3DSIO_BREAKP, 1u), srcTok(kD3DSPR_PREDICATE, 0u),
-        opTok(kD3DSIO_ENDREP, 0u),
-        kD3DSIO_END,
-    });
+    checkVsRejected("vs3_breakp", 0xC0010013ull,
+                    {
+                        verTok(true, 3u, 0u),
+                        opTok(kD3DSIO_DEFI, 5u),
+                        dstTok(kD3DSPR_CONSTINT, 0u),
+                        1u,
+                        0u,
+                        0u,
+                        0u,
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        opTok(kD3DSIO_SETP, 3u, kCmpGt),
+                        dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
+                        srcTok(kD3DSPR_CONST, 0u),
+                        srcTok(kD3DSPR_CONST, 1u),
+                        opTok(kD3DSIO_MOV, 2u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        srcTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_REP, 1u),
+                        srcTok(kD3DSPR_CONSTINT, 0u),
+                        opTok(kD3DSIO_BREAKP, 1u),
+                        srcTok(kD3DSPR_PREDICATE, 0u),
+                        opTok(kD3DSIO_ENDREP, 0u),
+                        kD3DSIO_END,
+                    });
     // SM3 VS with predicated MOV oPos, v0.
-    checkVsRejected("vs3_pred_mov", 0xC0010014ull, {
-        verTok(true, 3u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
-        opTok(kD3DSIO_SETP, 3u, kCmpGt), dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
-        srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
-        opTok(kD3DSIO_MOV, 3u, 0u, /*predicated=*/true), dstTok(kD3DSPR_TEXCRDOUT, 0u),
-        srcTok(kD3DSPR_PREDICATE, 0u, 0xe4u), srcTok(kD3DSPR_INPUT, 0u),
-        kD3DSIO_END,
-    });
+    checkVsRejected("vs3_pred_mov", 0xC0010014ull,
+                    {
+                        verTok(true, 3u, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_INPUT, 0u),
+                        opTok(kD3DSIO_DCL, 2u),
+                        dclTok(kUsagePos, 0u),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        opTok(kD3DSIO_SETP, 3u, kCmpGt),
+                        dstTok(kD3DSPR_PREDICATE, 0u, 0x1u),
+                        srcTok(kD3DSPR_CONST, 0u),
+                        srcTok(kD3DSPR_CONST, 1u),
+                        opTok(kD3DSIO_MOV, 3u, 0u, /*predicated=*/true),
+                        dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                        srcTok(kD3DSPR_PREDICATE, 0u, 0xe4u),
+                        srcTok(kD3DSPR_INPUT, 0u),
+                        kD3DSIO_END,
+                    });
   }
 
   // ── Extended PS DEFI/DEFB, LABEL, and top-level BREAK parity ────────────
   {
     const std::vector<u32> psMetaWords = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_DEFI, 5u), dstTok(kD3DSPR_CONSTINT, 0u), 1u, 0u, 0u, 0u,
-        opTok(kD3DSIO_DEFB, 2u), dstTok(kD3DSPR_CONSTBOOL, 0u), 1u,
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_DEFI, 5u),
+        dstTok(kD3DSPR_CONSTINT, 0u),
+        1u,
+        0u,
+        0u,
+        0u,
+        opTok(kD3DSIO_DEFB, 2u),
+        dstTok(kD3DSPR_CONSTBOOL, 0u),
+        1u,
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_CONST, 0u),
         kD3DSIO_END,
     };
     const auto aMeta = captureShaderArtifacts("ps3_defi_defb", 0xC0010015ull, false, psMetaWords,
@@ -932,26 +1028,29 @@ int main(int argc, char** argv) {
     // Top-level LABEL before oC0 write stops unconditional mask scanning.
     const std::vector<u32> psLabelWords = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_LABEL, 1u),
+        labelTok(0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_CONST, 0u),
         opTok(kD3DSIO_RET, 0u),
         kD3DSIO_END,
     };
     const ShaderRef psLabelRef = makeShaderRef(0xC0010016ull, psLabelWords);
-    const auto psLabelDec = dxmt9::translator::test::decodeD3DBytecodeForTest(psLabelRef, false, {});
+    const auto psLabelDec =
+        dxmt9::translator::test::decodeD3DBytecodeForTest(psLabelRef, false, {});
     const auto psLabelUsage = analyzeShaderUsageForTbdr(psLabelDec, false);
     check(psLabelUsage.psWrittenColorMask == 0u,
           "ps3_label_before_oc0 must report psWrittenColorMask == 0");
 
     // Top-level BREAK before oC0 write stops unconditional mask scanning.
     const std::vector<u32> psBreakWords = {
-        verTok(false, 3u, 0u),
-        opTok(kD3DSIO_BREAK, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
-        kD3DSIO_END,
+        verTok(false, 3u, 0u),        opTok(kD3DSIO_BREAK, 0u),  opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u), kD3DSIO_END,
     };
     const ShaderRef psBreakRef = makeShaderRef(0xC0010017ull, psBreakWords);
-    const auto psBreakDec = dxmt9::translator::test::decodeD3DBytecodeForTest(psBreakRef, false, {});
+    const auto psBreakDec =
+        dxmt9::translator::test::decodeD3DBytecodeForTest(psBreakRef, false, {});
     const auto psBreakUsage = analyzeShaderUsageForTbdr(psBreakDec, false);
     check(psBreakUsage.psWrittenColorMask == 0u,
           "ps3_top_level_break_before_oc0 must report psWrittenColorMask == 0");
@@ -960,10 +1059,14 @@ int main(int argc, char** argv) {
     // internal call markers keep `cfDepth == 1` so `oC0` write is not unconditional.
     const std::vector<u32> psCallWords = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_CALL, 1u), labelTok(0u),
+        opTok(kD3DSIO_CALL, 1u),
+        labelTok(0u),
         opTok(kD3DSIO_RET, 0u),
-        opTok(kD3DSIO_LABEL, 1u), labelTok(0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_CONST, 0u),
+        opTok(kD3DSIO_LABEL, 1u),
+        labelTok(0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_CONST, 0u),
         opTok(kD3DSIO_RET, 0u),
         kD3DSIO_END,
     };
@@ -986,15 +1089,29 @@ int main(int argc, char** argv) {
   {
     const std::vector<u32> texldlWords = {
         verTok(false, 3u, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_DCL, 2u), dclTok(0u, 0u, /*sampler=*/true, 2u), dstTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEMP, 0u, 0x3u), srcTok(kD3DSPR_INPUT, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEMP, 0u, 0xcu), srcTok(kD3DSPR_CONST, 1u),
-        opTok(kD3DSIO_TEXLDL, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        dclTok(kUsageTexcoord, 0u),
+        dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        dclTok(0u, 0u, /*sampler=*/true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_TEMP, 0u, 0x3u),
+        srcTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_TEMP, 0u, 0xcu),
+        srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_TEXLDL, 3u),
+        dstTok(kD3DSPR_TEMP, 1u),
+        srcTok(kD3DSPR_TEMP, 0u),
         srcTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_ADD, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 1u),
+        opTok(kD3DSIO_ADD, 3u),
+        dstTok(kD3DSPR_TEMP, 1u),
+        srcTok(kD3DSPR_TEMP, 1u),
         srcTok(kD3DSPR_CONST, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 1u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_TEMP, 1u),
         kD3DSIO_END,
     };
     const auto a = captureShaderArtifacts("sm3_texldl_fused", 0xC0010019ull, false, texldlWords,
@@ -1089,9 +1206,8 @@ int main(int argc, char** argv) {
     const auto mslEnd = unlinkedAbiMsl.find("END_MSL\n", mslBegin);
     check(mslBegin != std::string::npos && mslEnd != std::string::npos,
           "sm2FusedTrace missing BEGIN_MSL/END_MSL");
-    unlinkedAbiMsl.replace(
-        mslBegin, (mslEnd + std::string_view("END_MSL\n").size()) - mslBegin,
-        "BEGIN_MSL\n" + opaqueArt.mslTraceText + "END_MSL\n");
+    unlinkedAbiMsl.replace(mslBegin, (mslEnd + std::string_view("END_MSL\n").size()) - mslBegin,
+                           "BEGIN_MSL\n" + opaqueArt.mslTraceText + "END_MSL\n");
     verifyReject(client, unlinkedAbiMsl, "mut_wave3a_unlinked_abi_msl");
 
     // Mutate psCoordTrace proof scaleU from literal 1/1 to literal 2/1 -> non-1:1 rejected.
@@ -1118,7 +1234,8 @@ int main(int argc, char** argv) {
     noRequire.erase(reqPos, noRequire.find('\n', reqPos) - reqPos + 1u);
     verifyReject(client, noRequire, "mut_f4_missing_require_line");
 
-    for (const auto& [bTag, eTag, label] : std::vector<std::tuple<const char*, const char*, const char*>>{
+    for (const auto& [bTag, eTag, label] :
+         std::vector<std::tuple<const char*, const char*, const char*>>{
              {"BEGIN_D3DBC", "END_D3DBC", "mut_f4_drop_d3dbc"},
              {"BEGIN_ABI", "END_ABI", "mut_f4_drop_abi"},
              {"BEGIN_AIR_TRACE", "END_AIR_TRACE", "mut_f4_drop_air_trace"},
@@ -1164,6 +1281,7 @@ int main(int argc, char** argv) {
 
   client.close();
   std::puts(
-      "shader_tbdr_cross_certified_spec OK (7+6 scenarios + 12+5+8 mutation rejects + runtime API)");
+      "shader_tbdr_cross_certified_spec OK (7+6 scenarios + 12+5+8 mutation rejects + runtime "
+      "API)");
   return 0;
 }

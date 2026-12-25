@@ -970,9 +970,8 @@ void testRoundElisionAndBoolMaskCache(id<MTLDevice> device) {
     BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
     auto add = [&](ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1006,9 +1005,8 @@ void testRoundElisionAndBoolMaskCache(id<MTLDevice> device) {
     BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
     auto add = [&](ValueType ty, InstPayload p) -> ValueId {
       const u32 id = static_cast<u32>(mod.instructions.size());
-      mod.instructions.push_back(
-          IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                        std::move(p)});
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
       bb.instIndices.push_back(id);
       return ValueId{id};
     };
@@ -1028,9 +1026,8 @@ void testRoundElisionAndBoolMaskCache(id<MTLDevice> device) {
     const auto res = emitSsaIrToMetallibWithTrace(mod);
     check(res.has_value(), "repeated LoadConstBool AIR emit failed: " + (res ? "" : res.error()));
     const size_t loads = countSubstr(res->trace.traceV1Text, "LOAD ");
-    check(loads == 1u,
-          "expected exactly 1 cached volatile LOAD for 3 LoadConstBool ops, got " +
-              std::to_string(loads));
+    check(loads == 1u, "expected exactly 1 cached volatile LOAD for 3 LoadConstBool ops, got " +
+                           std::to_string(loads));
     id<MTLLibrary> lib = loadMetallib(device, res->emit.metallibBytes, "bool mask cache FS");
     id<MTLFunction> fn = [lib newFunctionWithName:@"fragmentMain"];
     check(fn != nil, "bool mask cache FS fragmentMain missing");
@@ -1111,9 +1108,8 @@ void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
   BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
   auto add = [&](BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
     const u32 id = static_cast<u32>(fsIr.instructions.size());
-    fsIr.instructions.push_back(
-        IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false,
-                      std::move(p)});
+    fsIr.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                              PrecisionHint::Full, false, std::move(p)});
     bb.instIndices.push_back(id);
     return ValueId{id};
   };
@@ -1133,10 +1129,9 @@ void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
   const ValueId eSum = add(b2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, eA, eB});
   b2.terminator = Branch{BlockId{3u}};
 
-  const ValueId phi1 = add(b3, ValueType::f32Ty(4u),
-                           Phi{{{BlockId{1u}, tA}, {BlockId{2u}, eA}}});
-  const ValueId phi2 = add(b3, ValueType::f32Ty(4u),
-                           Phi{{{BlockId{1u}, tSum}, {BlockId{2u}, eSum}}});
+  const ValueId phi1 = add(b3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, tA}, {BlockId{2u}, eA}}});
+  const ValueId phi2 =
+      add(b3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, tSum}, {BlockId{2u}, eSum}}});
   const ValueId p1x = add(b3, ValueType::f32Ty(1u), ExtractLane{phi1, 0u});
   const ValueId p2x = add(b3, ValueType::f32Ty(1u), ExtractLane{phi2, 0u});
   const ValueId p2z = add(b3, ValueType::f32Ty(1u), ExtractLane{phi2, 2u});
@@ -1144,8 +1139,7 @@ void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
   const ValueId expNTH = add(b3, ValueType::f32Ty(1u), ConstFloat{-1.5f});
   const ValueId powNH = add(b3, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, p1x, expNH});
   const ValueId powNTH = add(b3, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, p1x, expNTH});
-  const ValueId outV =
-      add(b3, ValueType::f32Ty(4u), ConstructVec{{powNH, powNTH, p2x, p2z}, 4u});
+  const ValueId outV = add(b3, ValueType::f32Ty(4u), ConstructVec{{powNH, powNTH, p2x, p2z}, 4u});
   (void)add(b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
   b3.terminator = Return{};
   fsIr.blocks = {std::move(b0), std::move(b1), std::move(b2), std::move(b3)};
@@ -1187,8 +1181,8 @@ void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
   NSError* pErr = nil;
   id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
                                                                           error:&pErr];
-  check(pso != nil, "phi/pow PSO failed: " +
-                        std::string(pErr ? [[pErr localizedDescription] UTF8String] : ""));
+  check(pso != nil,
+        "phi/pow PSO failed: " + std::string(pErr ? [[pErr localizedDescription] UTF8String] : ""));
 
   MTLTextureDescriptor* rtDesc =
       [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
@@ -1238,8 +1232,7 @@ void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
   const auto pxT = runDraw(1.0f);
   check(std::fabs(pxT[0] - 0.5f) <= 1e-4f,
         "Pow(4, -0.5) GPU parity mismatch: got " + std::to_string(pxT[0]) + "," +
-            std::to_string(pxT[1]) + "," + std::to_string(pxT[2]) + "," +
-            std::to_string(pxT[3]));
+            std::to_string(pxT[1]) + "," + std::to_string(pxT[2]) + "," + std::to_string(pxT[3]));
   check(std::fabs(pxT[1] - 0.125f) <= 1e-4f, "Pow(4, -1.5) GPU parity mismatch");
   check(std::fabs(pxT[2] - 5.0f) <= 1e-5f, "narrowed 2-lane Phi then .x mismatch");
   check(std::fabs(pxT[3] - 20.0f) <= 1e-5f, "narrowed 2-lane Phi then .z mismatch");

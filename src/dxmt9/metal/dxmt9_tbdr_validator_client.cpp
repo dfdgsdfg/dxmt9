@@ -73,14 +73,16 @@ std::pair<std::int64_t, std::uint64_t> floatToExactRat(float v) noexcept {
 
 void writeEventLine(std::ostringstream& os, const ChunkPassDag::DagEvent& ev) {
   os << "E " << static_cast<unsigned>(ev.kind);
-  for (std::size_t s = 0u; s < 4u; ++s) os << ' ' << ev.rtHandles[s];
-  for (std::size_t s = 0u; s < 4u; ++s) os << ' ' << ev.rtOwningTex[s];
+  for (std::size_t s = 0u; s < 4u; ++s)
+    os << ' ' << ev.rtHandles[s];
+  for (std::size_t s = 0u; s < 4u; ++s)
+    os << ' ' << ev.rtOwningTex[s];
   os << ' ' << ev.dsHandle << ' ' << ev.dsOwningTex << ' ' << ev.presentSourceOwningTex << ' '
      << ev.presentSourceHandle << ' ' << ev.autoDsHandle << ' ' << ev.surfSrcOwningTex << ' '
-     << ev.surfDstOwningTex << ' ' << ev.surfDstHandle << ' '
-     << (ev.surfDstFullOverwrite ? 1u : 0u) << ' ' << (ev.surfSrcIsMsaaResolve ? 1u : 0u) << ' '
-     << (ev.presentSourceIsMsaa ? 1u : 0u) << ' ' << (ev.discardDepthStencilOnPresent ? 1u : 0u)
-     << ' ' << (ev.discardBackbufferOnPresent ? 1u : 0u) << ' '
+     << ev.surfDstOwningTex << ' ' << ev.surfDstHandle << ' ' << (ev.surfDstFullOverwrite ? 1u : 0u)
+     << ' ' << (ev.surfSrcIsMsaaResolve ? 1u : 0u) << ' ' << (ev.presentSourceIsMsaa ? 1u : 0u)
+     << ' ' << (ev.discardDepthStencilOnPresent ? 1u : 0u) << ' '
+     << (ev.discardBackbufferOnPresent ? 1u : 0u) << ' '
      << static_cast<unsigned>(ev.pendingClearAspects) << ' '
      << static_cast<unsigned>(ev.colorWrittenMask) << ' '
      << static_cast<unsigned>(ev.clearFullCoverageMask) << ' '
@@ -386,11 +388,14 @@ std::string serializeIslandComposeTraceV1(const IslandComposeTraceInput& input) 
      << (input.claimedHasInvertedTail ? 1u : 0u) << ' '
      << static_cast<unsigned>(input.claimedMergedDsDiscardMask) << '\n';
   os << 'O';
-  for (std::uint16_t o : input.order) os << ' ' << static_cast<unsigned>(o);
+  for (std::uint16_t o : input.order)
+    os << ' ' << static_cast<unsigned>(o);
   os << "\nLB";
-  for (std::uint8_t b : input.baseLiveFlags) os << ' ' << (b ? 1u : 0u);
+  for (std::uint8_t b : input.baseLiveFlags)
+    os << ' ' << (b ? 1u : 0u);
   os << "\nLC";
-  for (std::uint8_t c : input.claimedLiveFlags) os << ' ' << (c ? 1u : 0u);
+  for (std::uint8_t c : input.claimedLiveFlags)
+    os << ' ' << (c ? 1u : 0u);
   os << '\n';
   return os.str();
 }
@@ -400,15 +405,16 @@ std::string serializeEagerFallbackTraceV1(const EagerFallbackTraceInput& input) 
   os << "EAGER_FALLBACK_TRACE_V1\n";
   os << "H " << input.openDs << ' ' << (input.perNBlocked ? 1u : 0u) << ' '
      << (input.chunkEndCanDefer ? 1u : 0u) << ' ' << (input.reachedLookaheadEnd ? 1u : 0u) << ' '
-     << static_cast<unsigned>(input.claimedDiscardMask) << ' '
-     << (input.claimedUndecided ? 1u : 0u) << '\n';
+     << static_cast<unsigned>(input.claimedDiscardMask) << ' ' << (input.claimedUndecided ? 1u : 0u)
+     << '\n';
   os << "K " << (input.clearSameNonNullDs ? 1u : 0u) << ' ' << input.clearRectCount << ' '
      << (input.clearVpCovers ? 1u : 0u) << ' ' << (input.clearScEnabled ? 1u : 0u) << ' '
      << (input.clearScCovers ? 1u : 0u) << ' ' << (input.clearPreservesUncleared ? 1u : 0u) << ' '
      << static_cast<unsigned>(input.clearReqAspects) << ' '
      << static_cast<unsigned>(input.clearBackingAspects) << '\n';
   os << 'S';
-  for (std::uint8_t s : input.steps) os << ' ' << static_cast<unsigned>(s);
+  for (std::uint8_t s : input.steps)
+    os << ' ' << static_cast<unsigned>(s);
   os << '\n';
   return os.str();
 }

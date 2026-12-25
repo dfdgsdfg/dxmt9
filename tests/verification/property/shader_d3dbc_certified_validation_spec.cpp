@@ -96,9 +96,8 @@ u32 opTok(u32 opcode, u32 wordCount, u32 controls = 0u, bool predicated = false)
 
 u32 dstTok(u32 regType, u32 index, u32 writeMask = 0xfu, u32 modifier = 0u, u32 shift = 0u,
            bool relAddr = false) {
-  return (1u << 31) | encodeRegType(regType) | ((shift & 0xfu) << 24) |
-         ((modifier & 0xfu) << 20) | ((writeMask & 0xfu) << 16) | (relAddr ? kRelAddrBit : 0u) |
-         (index & 0x7ffu);
+  return (1u << 31) | encodeRegType(regType) | ((shift & 0xfu) << 24) | ((modifier & 0xfu) << 20) |
+         ((writeMask & 0xfu) << 16) | (relAddr ? kRelAddrBit : 0u) | (index & 0x7ffu);
 }
 
 u32 srcTok(u32 regType, u32 index, u32 swizzle = 0xe4u, u32 modifier = 0u, bool relAddr = false) {
@@ -195,13 +194,19 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 1);
     pushDef(w, 0, 1.0f, 2.0f, 0.5f, 1.0f);
     w.insert(w.end(), {
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_ATTROUT, 0), srcTok(kD3DSPR_INPUT, 1),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_RASTOUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_MUL, 3),
+                          dstTok(kD3DSPR_ATTROUT, 0),
+                          srcTok(kD3DSPR_INPUT, 1),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"vs20_alu_def_sat", true, false, std::move(w)});
   }
 
@@ -211,21 +216,18 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsagePos, 0, kD3DSPR_INPUT, 0);
     pushDcl(w, kUsagePos, 0, kD3DSPR_TEXCRDOUT, 0);
     pushDcl(w, kUsageColor, 0, kD3DSPR_TEXCRDOUT, 1);
-    w.insert(w.end(), {
-        opTok(kD3DSIO_M4x4, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_M4x3, 3), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 4),
-        opTok(kD3DSIO_M3x4, 3), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_CONST, 8),
-        opTok(kD3DSIO_M3x3, 3), dstTok(kD3DSPR_TEMP, 3), srcTok(kD3DSPR_TEMP, 2),
-        srcTok(kD3DSPR_CONST, 12),
-        opTok(kD3DSIO_M3x2, 3), dstTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 3),
-        srcTok(kD3DSPR_CONST, 16),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEXCRDOUT, 1), srcTok(kD3DSPR_TEMP, 4),
-        opTok(kD3DSIO_END, 0),
-    });
+    w.insert(w.end(),
+             {
+                 opTok(kD3DSIO_M4x4, 3),       dstTok(kD3DSPR_TEMP, 0),   srcTok(kD3DSPR_INPUT, 0),
+                 srcTok(kD3DSPR_CONST, 0),     opTok(kD3DSIO_M4x3, 3),    dstTok(kD3DSPR_TEMP, 1),
+                 srcTok(kD3DSPR_TEMP, 0),      srcTok(kD3DSPR_CONST, 4),  opTok(kD3DSIO_M3x4, 3),
+                 dstTok(kD3DSPR_TEMP, 2),      srcTok(kD3DSPR_TEMP, 1),   srcTok(kD3DSPR_CONST, 8),
+                 opTok(kD3DSIO_M3x3, 3),       dstTok(kD3DSPR_TEMP, 3),   srcTok(kD3DSPR_TEMP, 2),
+                 srcTok(kD3DSPR_CONST, 12),    opTok(kD3DSIO_M3x2, 3),    dstTok(kD3DSPR_TEMP, 4),
+                 srcTok(kD3DSPR_TEMP, 3),      srcTok(kD3DSPR_CONST, 16), opTok(kD3DSIO_MOV, 2),
+                 dstTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_TEMP, 0),   opTok(kD3DSIO_MOV, 2),
+                 dstTok(kD3DSPR_TEXCRDOUT, 1), srcTok(kD3DSPR_TEMP, 4),   opTok(kD3DSIO_END, 0),
+             });
     cases.push_back({"vs30_matrix_ops", true, false, std::move(w)});
   }
 
@@ -235,19 +237,20 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     pushDcl(w, kUsageTexcoord, 0, kD3DSPR_TEXCRDOUT, 0);
     w.insert(w.end(), {
-        opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_MAD, 4), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_CONST, 1),
-        opTok(kD3DSIO_DP3, 3), dstTok(kD3DSPR_TEMP, 2, 0x1u), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_DP4, 3), dstTok(kD3DSPR_TEMP, 2, 0x2u), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_DP2ADD, 4), dstTok(kD3DSPR_TEMP, 2, 0x4u), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 2),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_MUL, 3),         dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),      srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_MAD, 4),         dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 0),       srcTok(kD3DSPR_TEXCRDOUT, 0),
+                          srcTok(kD3DSPR_CONST, 1),      opTok(kD3DSIO_DP3, 3),
+                          dstTok(kD3DSPR_TEMP, 2, 0x1u), srcTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_INPUT, 0),      opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_TEMP, 2, 0x2u), srcTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_CONST, 0),      opTok(kD3DSIO_DP2ADD, 4),
+                          dstTok(kD3DSPR_TEMP, 2, 0x4u), srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),      srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_MOV, 2),         dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 2),       opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps20_strict_float_mul_dp", false, true, std::move(w)});
   }
 
@@ -256,22 +259,40 @@ std::vector<ShaderCase> buildCorpus() {
     std::vector<u32> w = {verTok(false, 2, 0)};
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     w.insert(w.end(), {
-        opTok(kD3DSIO_RCP, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_RSQ, 2), dstTok(kD3DSPR_TEMP, 1, 0x2u), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_EXP, 2), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_LOGP, 2), dstTok(kD3DSPR_TEMP, 3, 0x4u), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-        srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
-        opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 5), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEMP, 2),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 6), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_TEMP, 3),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 6), srcTok(kD3DSPR_TEMP, 6),
-        srcTok(kD3DSPR_TEMP, 4),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 6),
-        srcTok(kD3DSPR_TEMP, 5),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_RCP, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_RSQ, 2),
+                          dstTok(kD3DSPR_TEMP, 1, 0x2u),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_EXP, 2),
+                          dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_LOGP, 2),
+                          dstTok(kD3DSPR_TEMP, 3, 0x4u),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_POW, 3),
+                          dstTok(kD3DSPR_TEMP, 4),
+                          srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
+                          opTok(kD3DSIO_POW, 3),
+                          dstTok(kD3DSPR_TEMP, 5),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 2),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 6),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 3),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 6),
+                          srcTok(kD3DSPR_TEMP, 6),
+                          srcTok(kD3DSPR_TEMP, 4),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 6),
+                          srcTok(kD3DSPR_TEMP, 5),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps20_scalar_fast_and_vec_transcendentals", false, false, std::move(w)});
   }
 
@@ -279,17 +300,31 @@ std::vector<ShaderCase> buildCorpus() {
   {
     std::vector<u32> w = {verTok(true, 1, 1)};
     w.insert(w.end(), {
-        opTok(kD3DSIO_EXPP, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_LOG, 0), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
-        opTok(kD3DSIO_LOGP, 0), dstTok(kD3DSPR_TEMP, 3), srcTok(kD3DSPR_INPUT, 0, swz(2, 2, 2, 2)),
-        opTok(kD3DSIO_MOV, 0), dstTok(kD3DSPR_ADDR, 0, 0x1u), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_MOV, 0), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_CONST, 4, 0xe4u, 0u, true),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_TEMP, 3),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_TEMP, 2),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_EXPP, 0),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_LOG, 0),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
+                          opTok(kD3DSIO_LOGP, 0),
+                          dstTok(kD3DSPR_TEMP, 3),
+                          srcTok(kD3DSPR_INPUT, 0, swz(2, 2, 2, 2)),
+                          opTok(kD3DSIO_MOV, 0),
+                          dstTok(kD3DSPR_ADDR, 0, 0x1u),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_MOV, 0),
+                          dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_CONST, 4, 0xe4u, 0u, true),
+                          opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 3),
+                          opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_RASTOUT, 0),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 2),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"vs11_expp_log_implicit_reladdr", true, false, std::move(w)});
   }
 
@@ -300,25 +335,48 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsagePos, 0, kD3DSPR_TEXCRDOUT, 0);
     pushDcl(w, kUsageTexcoord, 0, kD3DSPR_TEXCRDOUT, 1);
     w.insert(w.end(), {
-        opTok(kD3DSIO_LIT, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_DST, 3), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_NRM, 2), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_TEMP, 1),
-        opTok(kD3DSIO_SINCOS, 2), dstTok(kD3DSPR_TEMP, 3, 0x3u),
-        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_CRS, 3), dstTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 2),
-        srcTok(kD3DSPR_TEMP, 3),
-        opTok(kD3DSIO_FRC, 2), dstTok(kD3DSPR_TEMP, 5), srcTok(kD3DSPR_TEMP, 4),
-        opTok(kD3DSIO_ABS, 2), dstTok(kD3DSPR_TEMP, 5), srcTok(kD3DSPR_TEMP, 5, 0xe4u, kSrcNeg),
-        opTok(kD3DSIO_SGN, 2), dstTok(kD3DSPR_TEMP, 6), srcTok(kD3DSPR_TEMP, 5),
-        opTok(kD3DSIO_SLT, 3), dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 6),
-        srcTok(kD3DSPR_CONST, 0, 0xe4u, kSrcAbs),
-        opTok(kD3DSIO_SGE, 3), dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 7),
-        srcTok(kD3DSPR_CONST, 1),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEXCRDOUT, 1), srcTok(kD3DSPR_TEMP, 7),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_LIT, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_DST, 3),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_NRM, 2),
+                          dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          opTok(kD3DSIO_SINCOS, 2),
+                          dstTok(kD3DSPR_TEMP, 3, 0x3u),
+                          srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_CRS, 3),
+                          dstTok(kD3DSPR_TEMP, 4),
+                          srcTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_TEMP, 3),
+                          opTok(kD3DSIO_FRC, 2),
+                          dstTok(kD3DSPR_TEMP, 5),
+                          srcTok(kD3DSPR_TEMP, 4),
+                          opTok(kD3DSIO_ABS, 2),
+                          dstTok(kD3DSPR_TEMP, 5),
+                          srcTok(kD3DSPR_TEMP, 5, 0xe4u, kSrcNeg),
+                          opTok(kD3DSIO_SGN, 2),
+                          dstTok(kD3DSPR_TEMP, 6),
+                          srcTok(kD3DSPR_TEMP, 5),
+                          opTok(kD3DSIO_SLT, 3),
+                          dstTok(kD3DSPR_TEMP, 7),
+                          srcTok(kD3DSPR_TEMP, 6),
+                          srcTok(kD3DSPR_CONST, 0, 0xe4u, kSrcAbs),
+                          opTok(kD3DSIO_SGE, 3),
+                          dstTok(kD3DSPR_TEMP, 7),
+                          srcTok(kD3DSPR_TEMP, 7),
+                          srcTok(kD3DSPR_CONST, 1),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEXCRDOUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEXCRDOUT, 1),
+                          srcTok(kD3DSPR_TEMP, 7),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"vs30_lit_dst_nrm_sincos_crs_math", true, false, std::move(w)});
   }
 
@@ -328,20 +386,30 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     pushDefB(w, 0, true);
     w.insert(w.end(), {
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_IF, 1), srcTok(kD3DSPR_CONSTBOOL, 0),
-        opTok(kD3DSIO_IFC, 2, kCmpGt), srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-        srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_ELSE, 0),
-        opTok(kD3DSIO_SUB, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_ENDIF, 0),
-        opTok(kD3DSIO_ENDIF, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_IF, 1),
+                          srcTok(kD3DSPR_CONSTBOOL, 0),
+                          opTok(kD3DSIO_IFC, 2, kCmpGt),
+                          srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_ELSE, 0),
+                          opTok(kD3DSIO_SUB, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_ENDIF, 0),
+                          opTok(kD3DSIO_ENDIF, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps30_if_else_ifc_defb_phi", false, false, std::move(w)});
   }
 
@@ -351,16 +419,26 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     pushDefI(w, 0, 4, 0, 1, 0);
     w.insert(w.end(), {
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_LOOP, 2), srcTok(kD3DSPR_LOOP, 0), srcTok(kD3DSPR_CONSTINT, 0),
-        opTok(kD3DSIO_ADD, 4), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 0, 0xe4u, 0u, true), srcTok(kD3DSPR_LOOP, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_BREAKC, 2, kCmpGt), srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
-        srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_ENDLOOP, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_LOOP, 2),
+                          srcTok(kD3DSPR_LOOP, 0),
+                          srcTok(kD3DSPR_CONSTINT, 0),
+                          opTok(kD3DSIO_ADD, 4),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0, 0xe4u, 0u, true),
+                          srcTok(kD3DSPR_LOOP, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_BREAKC, 2, kCmpGt),
+                          srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_ENDLOOP, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps30_loop_defi_al_breakc", false, false, std::move(w)});
   }
 
@@ -369,18 +447,27 @@ std::vector<ShaderCase> buildCorpus() {
     std::vector<u32> w = {verTok(false, 3, 0)};
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     w.insert(w.end(), {
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_LOOP, 2), srcTok(kD3DSPR_LOOP, 0), srcTok(kD3DSPR_CONSTINT, 0),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_IFC, 2, kCmpEq), srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
-        srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_BREAK, 0),
-        opTok(kD3DSIO_ENDIF, 0),
-        opTok(kD3DSIO_ENDLOOP, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_LOOP, 2),
+                          srcTok(kD3DSPR_LOOP, 0),
+                          srcTok(kD3DSPR_CONSTINT, 0),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_IFC, 2, kCmpEq),
+                          srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_BREAK, 0),
+                          opTok(kD3DSIO_ENDIF, 0),
+                          opTok(kD3DSIO_ENDLOOP, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps30_loop_uniform_i0_break", false, false, std::move(w)});
   }
 
@@ -390,20 +477,33 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     pushDefI(w, 0, 3, 0, 0, 0);
     w.insert(w.end(), {
-        opTok(kD3DSIO_SETP, 3, kCmpGt), dstTok(kD3DSPR_PREDICATE, 0, 0x3u),
-        srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_ADD, 4, 0u, true), dstTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_PREDICATE, 0, 0xe4u), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_SUB, 4, 0u, true), dstTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_PREDICATE, 0, 0xe4u, kSrcNot), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 1),
-        opTok(kD3DSIO_REP, 1), srcTok(kD3DSPR_CONSTINT, 0),
-        opTok(kD3DSIO_BREAKP, 1), srcTok(kD3DSPR_PREDICATE, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_ENDREP, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_SETP, 3, kCmpGt),
+                          dstTok(kD3DSPR_PREDICATE, 0, 0x3u),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_ADD, 4, 0u, true),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_PREDICATE, 0, 0xe4u),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_SUB, 4, 0u, true),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_PREDICATE, 0, 0xe4u, kSrcNot),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 1),
+                          opTok(kD3DSIO_REP, 1),
+                          srcTok(kD3DSPR_CONSTINT, 0),
+                          opTok(kD3DSIO_BREAKP, 1),
+                          srcTok(kD3DSPR_PREDICATE, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_ENDREP, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps30_rep_breakp_setp_predicated", false, false, std::move(w)});
   }
 
@@ -413,25 +513,39 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageColor, 0, kD3DSPR_INPUT, 0);
     pushDefB(w, 0, true);
     w.insert(w.end(), {
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_CALL, 1), labelTok(0),
-        opTok(kD3DSIO_CALLNZ, 2), labelTok(1), srcTok(kD3DSPR_CONSTBOOL, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_RET, 0),
-        opTok(kD3DSIO_LABEL, 1), labelTok(0),
-        opTok(kD3DSIO_IFC, 2, kCmpLe), srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
-        srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_RET, 0),
-        opTok(kD3DSIO_ENDIF, 0),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_RET, 0),
-        opTok(kD3DSIO_LABEL, 1), labelTok(1),
-        opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 1),
-        opTok(kD3DSIO_RET, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_CALL, 1),
+                          labelTok(0),
+                          opTok(kD3DSIO_CALLNZ, 2),
+                          labelTok(1),
+                          srcTok(kD3DSPR_CONSTBOOL, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_RET, 0),
+                          opTok(kD3DSIO_LABEL, 1),
+                          labelTok(0),
+                          opTok(kD3DSIO_IFC, 2, kCmpLe),
+                          srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_RET, 0),
+                          opTok(kD3DSIO_ENDIF, 0),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_RET, 0),
+                          opTok(kD3DSIO_LABEL, 1),
+                          labelTok(1),
+                          opTok(kD3DSIO_MUL, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 1),
+                          opTok(kD3DSIO_RET, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps30_call_callnz_early_ret", false, false, std::move(w)});
   }
 
@@ -443,18 +557,28 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsagePos, 0, kD3DSPR_TEXCRDOUT, 0);
     pushDefI(w, 0, 2, 0, 1, 0);
     w.insert(w.end(), {
-        opTok(kD3DSIO_MOVA, 2), dstTok(kD3DSPR_ADDR, 0, 0x1u),
-        srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_MOV, 3), dstTok(kD3DSPR_TEMP, 0, 0xfu, 0u, 0u, true),
-        srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)), srcTok(kD3DSPR_INPUT, 0),
-        opTok(kD3DSIO_LOOP, 2), srcTok(kD3DSPR_LOOP, 0), srcTok(kD3DSPR_CONSTINT, 0),
-        opTok(kD3DSIO_ADD, 5), dstTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_TEMP, 0, 0xe4u, 0u, true), srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
-        srcTok(kD3DSPR_INPUT, 0, 0xe4u, 0u, true), srcTok(kD3DSPR_LOOP, 0, swz(0, 0, 0, 0)),
-        opTok(kD3DSIO_ENDLOOP, 0),
-        opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_TEMP, 1),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_MOVA, 2),
+                          dstTok(kD3DSPR_ADDR, 0, 0x1u),
+                          srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_MOV, 3),
+                          dstTok(kD3DSPR_TEMP, 0, 0xfu, 0u, 0u, true),
+                          srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_LOOP, 2),
+                          srcTok(kD3DSPR_LOOP, 0),
+                          srcTok(kD3DSPR_CONSTINT, 0),
+                          opTok(kD3DSIO_ADD, 5),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 0, 0xe4u, 0u, true),
+                          srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_INPUT, 0, 0xe4u, 0u, true),
+                          srcTok(kD3DSPR_LOOP, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_ENDLOOP, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEXCRDOUT, 0),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"vs30_scratch_temp_and_rel_input", true, false, std::move(w)});
   }
 
@@ -464,19 +588,20 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsageTexcoord, 0, kD3DSPR_TEXCRDOUT, 0);
     pushDclSampler(w, 0, 2u);
     w.insert(w.end(), {
-        opTok(kD3DSIO_TEX, 3, 0u), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEXCRDOUT, 0),
-        srcTok(kD3DSPR_SAMPLER, 0),
-        opTok(kD3DSIO_TEX, 3, 1u), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEXCRDOUT, 0),
-        srcTok(kD3DSPR_SAMPLER, 0),
-        opTok(kD3DSIO_TEX, 3, 2u), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_TEXCRDOUT, 0),
-        srcTok(kD3DSPR_SAMPLER, 0),
-        opTok(kD3DSIO_TEXKILL, 1), dstTok(kD3DSPR_TEMP, 0, 0xfu),
-        opTok(kD3DSIO_DSX, 2), dstTok(kD3DSPR_TEMP, 3), srcTok(kD3DSPR_TEMP, 1),
-        opTok(kD3DSIO_DSY, 2), dstTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 2),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 3),
-        srcTok(kD3DSPR_TEMP, 4),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_TEX, 3, 0u),    dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_SAMPLER, 0),
+                          opTok(kD3DSIO_TEX, 3, 1u),    dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_SAMPLER, 0),
+                          opTok(kD3DSIO_TEX, 3, 2u),    dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_SAMPLER, 0),
+                          opTok(kD3DSIO_TEXKILL, 1),    dstTok(kD3DSPR_TEMP, 0, 0xfu),
+                          opTok(kD3DSIO_DSX, 2),        dstTok(kD3DSPR_TEMP, 3),
+                          srcTok(kD3DSPR_TEMP, 1),      opTok(kD3DSIO_DSY, 2),
+                          dstTok(kD3DSPR_TEMP, 4),      srcTok(kD3DSPR_TEMP, 2),
+                          opTok(kD3DSIO_ADD, 3),        dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 3),      srcTok(kD3DSPR_TEMP, 4),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps20_tex_variants_texkill_deriv", false, false, std::move(w)});
   }
 
@@ -487,10 +612,12 @@ std::vector<ShaderCase> buildCorpus() {
     pushDcl(w, kUsagePos, 0, kD3DSPR_TEXCRDOUT, 0);
     pushDclSampler(w, 0, 2u);
     w.insert(w.end(), {
-        opTok(kD3DSIO_TEXLDL, 3), dstTok(kD3DSPR_TEXCRDOUT, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_SAMPLER, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_TEXLDL, 3),
+                          dstTok(kD3DSPR_TEXCRDOUT, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_SAMPLER, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"vs30_texldl", true, false, std::move(w)});
   }
 
@@ -499,17 +626,17 @@ std::vector<ShaderCase> buildCorpus() {
     std::vector<u32> w = {verTok(false, 3, 0)};
     pushDcl(w, kUsageTexcoord, 0, kD3DSPR_INPUT, 0);
     pushDclSampler(w, 0, 2u);
-    w.insert(w.end(), {
-        opTok(kD3DSIO_TEXLDD, 5), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_SAMPLER, 0), srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1),
-        opTok(kD3DSIO_CMP, 4), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1),
-        opTok(kD3DSIO_LRP, 4), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_CND, 4), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 2),
-        srcTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+    w.insert(w.end(),
+             {
+                 opTok(kD3DSIO_TEXLDD, 5),   dstTok(kD3DSPR_TEMP, 0),  srcTok(kD3DSPR_INPUT, 0),
+                 srcTok(kD3DSPR_SAMPLER, 0), srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1),
+                 opTok(kD3DSIO_CMP, 4),      dstTok(kD3DSPR_TEMP, 1),  srcTok(kD3DSPR_TEMP, 0),
+                 srcTok(kD3DSPR_CONST, 0),   srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_LRP, 4),
+                 dstTok(kD3DSPR_TEMP, 2),    srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_TEMP, 1),
+                 srcTok(kD3DSPR_TEMP, 0),    opTok(kD3DSIO_CND, 4),    dstTok(kD3DSPR_COLOROUT, 0),
+                 srcTok(kD3DSPR_TEMP, 2),    srcTok(kD3DSPR_TEMP, 1),  srcTok(kD3DSPR_TEMP, 0),
+                 opTok(kD3DSIO_END, 0),
+             });
     cases.push_back({"ps30_texldd_cmp_lrp_cnd", false, false, std::move(w)});
   }
 
@@ -517,55 +644,61 @@ std::vector<ShaderCase> buildCorpus() {
   {
     std::vector<u32> w = {verTok(false, 1, 1)};
     w.insert(w.end(), {
-        opTok(kD3DSIO_TEXCOORD, 0), dstTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEX, 0), dstTok(kD3DSPR_TEXTURE, 1),
-        opTok(kD3DSIO_TEXKILL, 0), dstTok(kD3DSPR_TEXTURE, 0, 0xfu),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0, 0xfu, kDstSat, 1u),
-        srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_TEXTURE, 1),
-        opTok(kD3DSIO_MUL, 0), dstTok(kD3DSPR_TEMP, 0, 0xfu, 0u, 15u),
-        srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_TEXCOORD, 0),
+                          dstTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEX, 0),
+                          dstTok(kD3DSPR_TEXTURE, 1),
+                          opTok(kD3DSIO_TEXKILL, 0),
+                          dstTok(kD3DSPR_TEXTURE, 0, 0xfu),
+                          opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_TEMP, 0, 0xfu, kDstSat, 1u),
+                          srcTok(kD3DSPR_TEXTURE, 0),
+                          srcTok(kD3DSPR_TEXTURE, 1),
+                          opTok(kD3DSIO_MUL, 0),
+                          dstTok(kD3DSPR_TEMP, 0, 0xfu, 0u, 15u),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps11_texcoord_tex_texkill_shift_sat", false, false, std::move(w)});
   }
 
   // 17. ps_1_1 TEXBEM + TEXBEML + TEXREG2AR + TEXREG2GB
   {
     std::vector<u32> w = {verTok(false, 1, 1)};
-    w.insert(w.end(), {
-        opTok(kD3DSIO_TEX, 0), dstTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXBEM, 0), dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXBEML, 0), dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXREG2AR, 0), dstTok(kD3DSPR_TEXTURE, 3), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXREG2GB, 0), dstTok(kD3DSPR_TEXTURE, 4), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEXTURE, 1),
-        srcTok(kD3DSPR_TEXTURE, 2),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEXTURE, 3),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEXTURE, 4),
-        opTok(kD3DSIO_END, 0),
-    });
+    w.insert(
+        w.end(),
+        {
+            opTok(kD3DSIO_TEX, 0),      dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXBEM, 0),
+            dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXBEML, 0),
+            dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXREG2AR, 0),
+            dstTok(kD3DSPR_TEXTURE, 3), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXREG2GB, 0),
+            dstTok(kD3DSPR_TEXTURE, 4), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_ADD, 0),
+            dstTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 2),
+            opTok(kD3DSIO_ADD, 0),      dstTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEMP, 0),
+            srcTok(kD3DSPR_TEXTURE, 3), opTok(kD3DSIO_ADD, 0),      dstTok(kD3DSPR_TEMP, 0),
+            srcTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEXTURE, 4), opTok(kD3DSIO_END, 0),
+        });
     cases.push_back({"ps11_texbem_texreg2", false, false, std::move(w)});
   }
 
   // 18. ps_1_3 TEXM3x2PAD + TEXM3x2TEX + TEXM3x2DEPTH + TEXDP3 + TEXDP3TEX
   {
     std::vector<u32> w = {verTok(false, 1, 3)};
-    w.insert(w.end(), {
-        opTok(kD3DSIO_TEX, 0), dstTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x2PAD, 0), dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x2TEX, 0), dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x2PAD, 0), dstTok(kD3DSPR_TEXTURE, 3), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x2DEPTH, 0), dstTok(kD3DSPR_TEXTURE, 4), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXDP3, 0), dstTok(kD3DSPR_TEXTURE, 5), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXDP3TEX, 0), dstTok(kD3DSPR_TEXTURE, 6), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEXTURE, 2),
-        srcTok(kD3DSPR_TEXTURE, 5),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEXTURE, 6),
-        opTok(kD3DSIO_END, 0),
-    });
+    w.insert(
+        w.end(),
+        {
+            opTok(kD3DSIO_TEX, 0),      dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXM3x2PAD, 0),
+            dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXM3x2TEX, 0),
+            dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXM3x2PAD, 0),
+            dstTok(kD3DSPR_TEXTURE, 3), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXM3x2DEPTH, 0),
+            dstTok(kD3DSPR_TEXTURE, 4), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXDP3, 0),
+            dstTok(kD3DSPR_TEXTURE, 5), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXDP3TEX, 0),
+            dstTok(kD3DSPR_TEXTURE, 6), srcTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_ADD, 0),
+            dstTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 5),
+            opTok(kD3DSIO_ADD, 0),      dstTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEMP, 0),
+            srcTok(kD3DSPR_TEXTURE, 6), opTok(kD3DSIO_END, 0),
+        });
     cases.push_back({"ps13_texm3x2_texdp3", false, false, std::move(w)});
   }
 
@@ -573,28 +706,33 @@ std::vector<ShaderCase> buildCorpus() {
   {
     std::vector<u32> w = {verTok(false, 1, 3)};
     w.insert(w.end(), {
-        opTok(kD3DSIO_TEX, 0), dstTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3TEX, 0), dstTok(kD3DSPR_TEXTURE, 3), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3SPEC, 0), dstTok(kD3DSPR_TEXTURE, 4), srcTok(kD3DSPR_TEXTURE, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3VSPEC, 0), dstTok(kD3DSPR_TEXTURE, 5), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 1), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 2), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_TEXM3x3, 0), dstTok(kD3DSPR_TEXTURE, 6), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEXTURE, 3),
-        srcTok(kD3DSPR_TEXTURE, 4),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEXTURE, 5),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEXTURE, 6),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_TEX, 0),        dstTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 1),
+                          srcTok(kD3DSPR_TEXTURE, 0),   opTok(kD3DSIO_TEXM3x3PAD, 0),
+                          dstTok(kD3DSPR_TEXTURE, 2),   srcTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEXM3x3TEX, 0), dstTok(kD3DSPR_TEXTURE, 3),
+                          srcTok(kD3DSPR_TEXTURE, 0),   opTok(kD3DSIO_TEXM3x3PAD, 0),
+                          dstTok(kD3DSPR_TEXTURE, 1),   srcTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 2),
+                          srcTok(kD3DSPR_TEXTURE, 0),   opTok(kD3DSIO_TEXM3x3SPEC, 0),
+                          dstTok(kD3DSPR_TEXTURE, 4),   srcTok(kD3DSPR_TEXTURE, 0),
+                          srcTok(kD3DSPR_CONST, 0),     opTok(kD3DSIO_TEXM3x3PAD, 0),
+                          dstTok(kD3DSPR_TEXTURE, 1),   srcTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 2),
+                          srcTok(kD3DSPR_TEXTURE, 0),   opTok(kD3DSIO_TEXM3x3VSPEC, 0),
+                          dstTok(kD3DSPR_TEXTURE, 5),   srcTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEXM3x3PAD, 0), dstTok(kD3DSPR_TEXTURE, 1),
+                          srcTok(kD3DSPR_TEXTURE, 0),   opTok(kD3DSIO_TEXM3x3PAD, 0),
+                          dstTok(kD3DSPR_TEXTURE, 2),   srcTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_TEXM3x3, 0),    dstTok(kD3DSPR_TEXTURE, 6),
+                          srcTok(kD3DSPR_TEXTURE, 0),   opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_TEMP, 0),      srcTok(kD3DSPR_TEXTURE, 3),
+                          srcTok(kD3DSPR_TEXTURE, 4),   opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_TEMP, 0),      srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEXTURE, 5),   opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_TEMP, 0),      srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEXTURE, 6),   opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps13_texm3x3_suite", false, false, std::move(w)});
   }
 
@@ -602,15 +740,24 @@ std::vector<ShaderCase> buildCorpus() {
   {
     std::vector<u32> w = {verTok(false, 1, 4)};
     w.insert(w.end(), {
-        opTok(kD3DSIO_TEXCOORD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEXTURE, 0),
-        opTok(kD3DSIO_BEM, 0), dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_CONST, 0),
-        opTok(kD3DSIO_TEXDEPTH, 0), dstTok(kD3DSPR_TEMP, 1),
-        opTok(kD3DSIO_TEXREG2RGB, 0), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_TEMP, 0),
-        opTok(kD3DSIO_ADD, 0), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 1),
-        srcTok(kD3DSPR_TEMP, 2),
-        opTok(kD3DSIO_END, 0),
-    });
+                          opTok(kD3DSIO_TEXCOORD, 0),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEXTURE, 0),
+                          opTok(kD3DSIO_BEM, 0),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_TEXDEPTH, 0),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          opTok(kD3DSIO_TEXREG2RGB, 0),
+                          dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_ADD, 0),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 2),
+                          opTok(kD3DSIO_END, 0),
+                      });
     cases.push_back({"ps14_texcoord_bem_texdepth_reg2rgb", false, false, std::move(w)});
   }
 
@@ -628,7 +775,8 @@ bool mutateLinePrefix(std::string& trace, std::string_view prefix,
       std::istringstream ls(line);
       std::vector<std::string> toks;
       std::string tok;
-      while (ls >> tok) toks.push_back(tok);
+      while (ls >> tok)
+        toks.push_back(tok);
       if (fn(toks)) {
         for (size_t k = 0; k < toks.size(); ++k) {
           if (k > 0u) oss << ' ';
@@ -671,8 +819,7 @@ int main(int argc, char** argv) {
   for (const auto& sc : corpus) {
     const auto trace = lowerWithTraceForCase(sc);
     const auto verdict = validator.validateLowerTrace(trace.lowerTraceV1Text);
-    check(verdict.valid,
-          std::string("shader rejected: ") + sc.name + " reason=" + verdict.reason);
+    check(verdict.valid, std::string("shader rejected: ") + sc.name + " reason=" + verdict.reason);
     ++validCount;
     const std::string_view name(sc.name);
     if (name == "vs20_alu_def_sat") traceVsDef = trace.lowerTraceV1Text;
@@ -689,103 +836,119 @@ int main(int argc, char** argv) {
   };
 
   const std::vector<MutationCase> mutations = {
-      {"raw_word_flip", traceVsDef, [](std::string& tr) {
+      {"raw_word_flip", traceVsDef,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "RAW_WORDS ", [](auto& t) {
            if (t.size() < 3u) return false;
            t[2] = std::to_string(std::stoul(t[2]) ^ 1u);
            return true;
          });
        }},
-      {"decoded_opcode_flip", traceVsDef, [](std::string& tr) {
+      {"decoded_opcode_flip", traceVsDef,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "DINST ", [](auto& t) {
            if (t.size() < 2u) return false;
            t[1] = "999";
            return true;
          });
        }},
-      {"def_float_drift", traceVsDef, [](std::string& tr) {
+      {"def_float_drift", traceVsDef,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "DEF_FLOAT ", [](auto& t) {
            if (t.size() < 3u) return false;
            t[2] = std::to_string(std::stoul(t[2]) ^ 1u);
            return true;
          });
        }},
-      {"def_int_drift", traceLoopDefi, [](std::string& tr) {
+      {"def_int_drift", traceLoopDefi,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "DEF_I ", [](auto& t) {
            if (t.size() < 3u) return false;
            t[2] = std::to_string(std::stoul(t[2]) + 1u);
            return true;
          });
        }},
-      {"def_bool_drift", traceIfDefb, [](std::string& tr) {
+      {"def_bool_drift", traceIfDefb,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "DEF_B ", [](auto& t) {
            if (t.size() < 3u) return false;
            t[2] = (t[2] == "0") ? "1" : "0";
            return true;
          });
        }},
-      {"in_meta_count_drift", traceVsDef, [](std::string& tr) {
-         return mutateLinePrefix(tr, "SMP_META ", [](auto& t) {
-           (void)t;
-           return false;
-         }) || [&]() {
-           const auto pos = tr.find("IN_META ");
-           if (pos == std::string::npos) return false;
-           const auto end = tr.find('\n', pos);
-           tr.erase(pos, (end == std::string::npos) ? tr.size() - pos : (end - pos + 1u));
-           return true;
-         }();
+      {"in_meta_count_drift", traceVsDef,
+       [](std::string& tr) {
+         return mutateLinePrefix(tr, "SMP_META ",
+                                 [](auto& t) {
+                                   (void)t;
+                                   return false;
+                                 }) ||
+                [&]() {
+                  const auto pos = tr.find("IN_META ");
+                  if (pos == std::string::npos) return false;
+                  const auto end = tr.find('\n', pos);
+                  tr.erase(pos, (end == std::string::npos) ? tr.size() - pos : (end - pos + 1u));
+                  return true;
+                }();
        }},
-      {"smp_meta_textype_drift", traceTex, [](std::string& tr) {
+      {"smp_meta_textype_drift", traceTex,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "SMP_META ", [](auto& t) {
            if (t.size() < 4u) return false;
            t[3] = (t[3] == "0") ? "1" : "0";
            return true;
          });
        }},
-      {"step_written_val_swap", traceVsDef, [](std::string& tr) {
+      {"step_written_val_swap", traceVsDef,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "STEP ", [](auto& t) {
            if (t.size() < 7u || t[6] == "-") return false;
            t[6] = "0";
            return true;
          });
        }},
-      {"missing_dst_sat_ir", tracePs1Sat, [](std::string& tr) {
+      {"missing_dst_sat_ir", tracePs1Sat,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "INST ", [](auto& t) {
            if (t.size() < 8u || t[5] != "UN" || t[6] != "13") return false;
            t[6] = "1";  // Change Saturate (13) to Abs (1)
            return true;
          });
        }},
-      {"if_cond_val_swap", traceIfDefb, [](std::string& tr) {
+      {"if_cond_val_swap", traceIfDefb,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "IF ", [](auto& t) {
            if (t.size() < 4u) return false;
            t[3] = "0";
            return true;
          });
        }},
-      {"loop_missing_dirty_phi", traceLoopDefi, [](std::string& tr) {
+      {"loop_missing_dirty_phi", traceLoopDefi,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "DIRTY_PHIS ", [](auto& t) {
            if (t.size() < 5u || t[1] == "0") return false;
            t = {"DIRTY_PHIS", "0"};
            return true;
          });
        }},
-      {"loop_clamp_const_drift", traceLoopDefi, [](std::string& tr) {
+      {"loop_clamp_const_drift", traceLoopDefi,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "INST ", [](auto& t) {
            if (t.size() < 7u || t[5] != "CONST_I" || t[6] != "255") return false;
            t[6] = "256";
            return true;
          });
        }},
-      {"epilogue_store_output_swap", traceVsDef, [](std::string& tr) {
+      {"epilogue_store_output_swap", traceVsDef,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "INST ", [](auto& t) {
            if (t.size() < 8u || t[5] != "STORE_OUT") return false;
            t[7] = "0";
            return true;
          });
        }},
-      {"f15_if_swapped_cbr_targets", traceIfDefb, [](std::string& tr) {
+      {"f15_if_swapped_cbr_targets", traceIfDefb,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "BLOCK ", [](auto& t) {
            for (size_t i = 0u; i + 3u < t.size(); ++i) {
              if (t[i] == "TERM_CBR" && t[i + 2u] != t[i + 3u]) {
@@ -796,7 +959,8 @@ int main(int argc, char** argv) {
            return false;
          });
        }},
-      {"f15_intra_block_use_before_def", traceVsDef, [](std::string& tr) {
+      {"f15_intra_block_use_before_def", traceVsDef,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "BLOCK ", [](auto& t) {
            if (t.size() < 6u) return false;
            const size_t cnt = static_cast<size_t>(std::stoul(t[2]));
@@ -806,7 +970,8 @@ int main(int argc, char** argv) {
            return true;
          });
        }},
-      {"f15_loop_bad_preheader_target", traceLoopDefi, [](std::string& tr) {
+      {"f15_loop_bad_preheader_target", traceLoopDefi,
+       [](std::string& tr) {
          return mutateLinePrefix(tr, "BLOCK 0 ", [](auto& t) {
            for (size_t i = 0u; i + 1u < t.size(); ++i) {
              if (t[i] == "TERM_BR") {
@@ -850,11 +1015,13 @@ int main(int argc, char** argv) {
     resetRuntimeD3dbcCertifyStatsForTest();
     check(certifyRuntimeLowerTrace(traceVsDef).valid, "runtime lower certify failed");
     std::string bad = traceVsDef;
-    check(mutateLinePrefix(bad, "RAW_WORDS ", [](auto& t) {
-      if (t.size() < 3u) return false;
-      t[2] = std::to_string(std::stoul(t[2]) ^ 1u);
-      return true;
-    }), "runtime certify mutation failed");
+    check(mutateLinePrefix(bad, "RAW_WORDS ",
+                           [](auto& t) {
+                             if (t.size() < 3u) return false;
+                             t[2] = std::to_string(std::stoul(t[2]) ^ 1u);
+                             return true;
+                           }),
+          "runtime certify mutation failed");
     check(!certifyRuntimeLowerTrace(bad).valid, "runtime lower certify accepted mutated trace");
     const auto stats = runtimeD3dbcCertifyStats();
     check(stats.validated == 1u && stats.rejected == 1u && stats.validatorErrors == 0u,
@@ -871,16 +1038,19 @@ int main(int argc, char** argv) {
     pushDcl(w, kUsageColor, 1u, kD3DSPR_INPUT, 11u);
     pushDcl(w, kUsagePos, 0u, kD3DSPR_MISCTYPE, 0u);
     w.insert(w.end(), {
-        opTok(kD3DSIO_ADD, 3u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_INPUT, 0u),
-        srcTok(kD3DSPR_INPUT, 11u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 0u),
-        opTok(kD3DSIO_END, 0u),
-    });
+                          opTok(kD3DSIO_ADD, 3u),
+                          dstTok(kD3DSPR_TEMP, 0u),
+                          srcTok(kD3DSPR_INPUT, 0u),
+                          srcTok(kD3DSPR_INPUT, 11u),
+                          opTok(kD3DSIO_MOV, 2u),
+                          dstTok(kD3DSPR_COLOROUT, 0u),
+                          srcTok(kD3DSPR_TEMP, 0u),
+                          opTok(kD3DSIO_END, 0u),
+                      });
     ShaderCase manyInputs{"ps30_r26_13_inputs", false, false, std::move(w)};
     const auto trace = lowerWithTraceForCase(manyInputs);
     const auto verdict = validator.validateLowerTrace(trace.lowerTraceV1Text);
-    check(verdict.valid,
-          "R26 >12 input D3DBC shader rejected: " + verdict.reason);
+    check(verdict.valid, "R26 >12 input D3DBC shader rejected: " + verdict.reason);
   }
 
   validator.close();

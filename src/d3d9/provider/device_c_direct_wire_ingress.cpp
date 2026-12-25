@@ -741,10 +741,8 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
           const auto& dDesc = dstTex->obj->desc();
           const std::uint32_t srcFaces = sDesc.type == core::TextureType::Cube ? 6u : 1u;
           const std::uint32_t dstFaces = dDesc.type == core::TextureType::Cube ? 6u : 1u;
-          const std::uint32_t srcLevels =
-              std::max(1u, srcTex->obj->subresourceCount() / srcFaces);
-          const std::uint32_t dstLevels =
-              std::max(1u, dstTex->obj->subresourceCount() / dstFaces);
+          const std::uint32_t srcLevels = std::max(1u, srcTex->obj->subresourceCount() / srcFaces);
+          const std::uint32_t dstLevels = std::max(1u, dstTex->obj->subresourceCount() / dstFaces);
           const bool syncPalettized =
               srcTex->palettized && dstTex->palettized && srcTex->d3dFormat == dstTex->d3dFormat;
           if (const auto mipPlan = dxmt9::d3d9::generated::resolveUpdateTextureMipPlan(
@@ -1314,9 +1312,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     upper->queue().completeDirectWireChunk(0, false, 0, false);
     notifyIngestWaiters();
   };
-  auto dropDeferredOnFailStop = [&]() noexcept {
-    resetDeferredSharedCommandIngest(device);
-  };
+  auto dropDeferredOnFailStop = [&]() noexcept { resetDeferredSharedCommandIngest(device); };
   for (;;) {
     if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
         queue.isStoppedOrFailStoppedFast()) {
@@ -1393,7 +1389,8 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                  "shared-ring failStop: bad slot meta slot=%u state=%u seqToken=%llu expected=%llu "
                  "prod=%llu",
                  slotIndex, slotState, static_cast<unsigned long long>(slotSeqToken),
-                 static_cast<unsigned long long>(expectedSeq), static_cast<unsigned long long>(prod));
+                 static_cast<unsigned long long>(expectedSeq),
+                 static_cast<unsigned long long>(prod));
       failStopIngest();
       return core::D3DERR_INVALIDCALL;
     }
@@ -1408,8 +1405,8 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
       std::size_t flushedPatches = 0u;
       bool patchesQueueFull = false;
-      const bool ok = flushDirtyManagedBufferPatches(device, waitIfFull, &flushedPatches,
-                                                     &patchesQueueFull);
+      const bool ok =
+          flushDirtyManagedBufferPatches(device, waitIfFull, &flushedPatches, &patchesQueueFull);
       if (flushedPatches > 0u && outIngestedCount) {
         *outIngestedCount += flushedPatches;
       }
@@ -1480,15 +1477,14 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
     std::memcpy(snapshotSlab.data(), slotPtr, wireBytes);
     const std::span<const std::byte> ownedBlob(snapshotSlab.data(), wireBytes);
-    const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotRecordCount,
-                                        slotHandleCount, slotProducerIdentity};
+    const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotRecordCount, slotHandleCount,
+                                        slotProducerIdentity};
     const bool isPayloadFirst = (slotFlags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
     const bool hasSharedHandles = (slotFlags & D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES) != 0u;
     ImportedChunkView view;
-    const auto validation =
-        isPayloadFirst
-            ? validatePayloadFirstCommandChunk(ownedBlob, envelope, &view, hasSharedHandles)
-            : validateCommandChunk(ownedBlob, envelope, &view);
+    const auto validation = isPayloadFirst ? validatePayloadFirstCommandChunk(
+                                                 ownedBlob, envelope, &view, hasSharedHandles)
+                                           : validateCommandChunk(ownedBlob, envelope, &view);
     if (!validation.valid()) {
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "shared-ring failStop: chunk validation failed status=%u wireBytes=%u "

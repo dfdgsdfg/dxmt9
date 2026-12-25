@@ -2594,8 +2594,7 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       hr = IDirect3DSurface9_LockRect(readback, &locked_rect, NULL, D3DLOCK_READONLY);
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
-        const BYTE* row =
-            (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
+        const BYTE* row = (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);
@@ -2692,8 +2691,7 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       hr = IDirect3DSurface9_LockRect(readback, &locked_rect, NULL, D3DLOCK_READONLY);
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
-        const BYTE* row =
-            (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
+        const BYTE* row = (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);
@@ -2726,8 +2724,7 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
       hr = IDirect3DSurface9_LockRect(readback, &locked_rect, NULL, D3DLOCK_READONLY);
       CHECK_HR(hr, D3D_OK);
       if (SUCCEEDED(hr)) {
-        const BYTE* row =
-            (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
+        const BYTE* row = (const BYTE*)locked_rect.pBits + 16 * locked_rect.Pitch;
         memcpy(&left_pixel, row + 10 * sizeof(left_pixel), sizeof(left_pixel));
         memcpy(&right_pixel, row + 24 * sizeof(right_pixel), sizeof(right_pixel));
         CHECK_TRUE((left_pixel & 0x00ffffffu) == 0);

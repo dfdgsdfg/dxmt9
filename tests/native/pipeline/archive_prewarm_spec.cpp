@@ -443,8 +443,7 @@ void testLockFileStabilityAndDeltaQuarantine() {
     check(::stat(lockPath.c_str(), &lockBefore) == 0,
           "W0.6 run() must create immutable <path>.lock");
     struct stat st{};
-    check(::stat(archPath.c_str(), &st) != 0 &&
-              ::stat((archPath + ".outdated").c_str(), &st) == 0,
+    check(::stat(archPath.c_str(), &st) != 0 && ::stat((archPath + ".outdated").c_str(), &st) == 0,
           "W0.6 outdated base archive must be quarantined");
     check(::stat(abiPath.c_str(), &st) != 0 && ::stat((abiPath + ".outdated").c_str(), &st) == 0,
           "W0.6 outdated .abi must be quarantined");
@@ -531,9 +530,9 @@ void testArchiveCoordinatorDeviceIsolationAndLeanPolicies() {
 }
 
 void testExclusiveArchiveLockRaii() {
-  const std::string archPath =
-      "/tmp/dxmt9-w2-lock-raii-" + std::to_string(static_cast<unsigned long long>(::getpid())) +
-      ".metallib-archive";
+  const std::string archPath = "/tmp/dxmt9-w2-lock-raii-" +
+                               std::to_string(static_cast<unsigned long long>(::getpid())) +
+                               ".metallib-archive";
   const std::string lockPath = archPath + ".lock";
   (void)::unlink(lockPath.c_str());
   {

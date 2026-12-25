@@ -1051,8 +1051,8 @@ CommandChunkValidationResult validateCanonicalRegions(
 }
 
 CommandChunkValidationResult validateWireEnvelopeAndHeader(std::span<const std::byte> blob,
-                                                            const CommandChunkEnvelope& envelope,
-                                                            D9CCommandChunkWireHeader& outHeader) {
+                                                           const CommandChunkEnvelope& envelope,
+                                                           D9CCommandChunkWireHeader& outHeader) {
   if (!commandChunkProducerIdentityImportable(envelope.producerIdentity)) {
     return failure(CommandChunkValidationStatus::InvalidSourceIdentity);
   }
@@ -1152,13 +1152,12 @@ CommandChunkValidationResult validateCommandChunkWithMode(std::span<const std::b
   static_assert(D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE == 48u &&
                     D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE == 32u &&
                     D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE == 16u &&
-                    alignof(D9CCommandChunkWireHandleEntry) == 8u &&
-                    alignof(std::uint32_t) == 4u,
+                    alignof(D9CCommandChunkWireHandleEntry) == 8u && alignof(std::uint32_t) == 4u,
                 "validateContiguousChunkGeometry ABI constants must match wire structs");
-  if (!generated::validateContiguousChunkGeometry(
-          blob.size(), header.recordTableOffset, header.handleTableOffset,
-          header.payloadArenaOffset, header.recordCount, header.handleCount,
-          header.payloadArenaSize)) {
+  if (!generated::validateContiguousChunkGeometry(blob.size(), header.recordTableOffset,
+                                                  header.handleTableOffset,
+                                                  header.payloadArenaOffset, header.recordCount,
+                                                  header.handleCount, header.payloadArenaSize)) {
     return failure(CommandChunkValidationStatus::NonCanonicalChunkLayout);
   }
   const std::uint64_t recordBytes =
@@ -1253,17 +1252,16 @@ CommandChunkValidationResult validatePayloadFirstCommandChunk(std::span<const st
       envStatus.status != CommandChunkValidationStatus::Valid) {
     return envStatus;
   }
-  static_assert(generated::kPayloadFirstArenaOffset == 64ull &&
-                    std::max(alignof(D9CCommandChunkWireRecordHeader),
-                             alignof(D9CCommandChunkWireHandleEntry)) == 8u &&
-                    sizeof(D9CCommandChunkWireRecordHeader) %
-                            alignof(D9CCommandChunkWireHandleEntry) ==
-                        0u,
-                "validatePayloadFirstChunkGeometry ABI constants must match wire structs");
-  if (!generated::validatePayloadFirstChunkGeometry(
-          blob.size(), header.recordTableOffset, header.handleTableOffset,
-          header.payloadArenaOffset, header.recordCount, header.handleCount,
-          header.payloadArenaSize)) {
+  static_assert(
+      generated::kPayloadFirstArenaOffset == 64ull &&
+          std::max(alignof(D9CCommandChunkWireRecordHeader),
+                   alignof(D9CCommandChunkWireHandleEntry)) == 8u &&
+          sizeof(D9CCommandChunkWireRecordHeader) % alignof(D9CCommandChunkWireHandleEntry) == 0u,
+      "validatePayloadFirstChunkGeometry ABI constants must match wire structs");
+  if (!generated::validatePayloadFirstChunkGeometry(blob.size(), header.recordTableOffset,
+                                                    header.handleTableOffset,
+                                                    header.payloadArenaOffset, header.recordCount,
+                                                    header.handleCount, header.payloadArenaSize)) {
     return failure(CommandChunkValidationStatus::NonCanonicalChunkLayout);
   }
   const std::uint64_t payloadEnd = header.payloadArenaOffset + header.payloadArenaSize;

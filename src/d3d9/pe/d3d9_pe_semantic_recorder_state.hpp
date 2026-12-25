@@ -295,8 +295,8 @@ struct PeProductionSemanticRecorderState {
     publishedOrOpenProducerSeq.store(sharedCommandRingSeqToken, std::memory_order_release);
   }
 
-  static bool releaseReady(const D9CSharedCommandRingHeader& header, std::uint64_t required)
-      noexcept DXMT9_NONBLOCKING {
+  static bool releaseReady(const D9CSharedCommandRingHeader& header,
+                           std::uint64_t required) noexcept DXMT9_NONBLOCKING {
     return required == 0u || __atomic_load_n(&header.consumerSeq, __ATOMIC_ACQUIRE) >= required ||
            __atomic_load_n(&header.failStop, __ATOMIC_ACQUIRE) != 0u;
   }

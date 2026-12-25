@@ -3293,8 +3293,7 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     check(::access(sibDelta0.c_str(), F_OK) != 0,
           "C30 delta.0 must be unlinked after compact rewrite");
     bool sibHit = false;
-    auto sibPso =
-        dxmt9::metal_async::compileRenderPipelineSync(mtlDev, sibC, info, sibRef, sibHit);
+    auto sibPso = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, sibC, info, sibRef, sibHit);
     check(bool(sibPso), "C30: sibling compile after compaction unlink must succeed without abort");
     dxmt9::metal_async::releaseMetal4ArchiveDeltas(sibRef);
     sibArc->reset();
@@ -4611,7 +4610,9 @@ void testHalfColorOutputMaskClampedR31() {
   // R31 regression: `halfColorOutputMask` must be clamped to `(1u << colorOutputCount) - 1u`.
   for (u32 rtCount = 1u; rtCount <= 4u; ++rtCount) {
     std::vector<u32> psWords = {
-        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+        makeVersionToken(false, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(10u, 0u),
         makeDst(kD3DSPR_INPUT, 0u),
     };
     for (u32 r = 0u; r < rtCount; ++r) {

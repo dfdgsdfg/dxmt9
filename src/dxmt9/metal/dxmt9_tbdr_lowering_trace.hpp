@@ -337,9 +337,8 @@ struct TbdrLoweringSession {
 };
 
 bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
-                                 const DirectEncodeState& initialState,
-                                 DirectMetalBackendOps& ops, std::uint64_t opIdBase,
-                                 TbdrLoweringSession& session);
+                                 const DirectEncodeState& initialState, DirectMetalBackendOps& ops,
+                                 std::uint64_t opIdBase, TbdrLoweringSession& session);
 
 std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace);
 

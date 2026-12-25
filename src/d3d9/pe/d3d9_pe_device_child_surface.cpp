@@ -184,7 +184,8 @@ public:
         lazySubresourceIndex_(lazySource ? lazySource->subresourceIndex : 0u),
         lazyLevelCount_(lazySource ? lazySource->levelCount : 0u),
         lazyMipLevel_(lazySource ? lazySource->mipLevel : 0u),
-        parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex : parentSubresourceIndex) {
+        parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex
+                                           : parentSubresourceIndex) {
     if (!sharedLockSlot && parentTexture != nullptr) {
       localLockSlot_.written = true;
     }
@@ -623,11 +624,10 @@ public:
       if (slot.needsX8AlphaFill) {
         fillX8AlphaInPlace(slot.ringPtr, slot.width, slot.height, slot.rowPitch);
       }
-      const HRESULT hr = context_
-                             ? context_->CommitPeTextureUmaUploadForChild(
-                                   parentTextureWire_, parentSubresourceIndex_, slot.width,
-                                   slot.height, slot.rowPitch, slot.ringOffset, slot.byteSize)
-                             : D3DERR_INVALIDCALL;
+      const HRESULT hr = context_ ? context_->CommitPeTextureUmaUploadForChild(
+                                        parentTextureWire_, parentSubresourceIndex_, slot.width,
+                                        slot.height, slot.rowPitch, slot.ringOffset, slot.byteSize)
+                                  : D3DERR_INVALIDCALL;
       if (SUCCEEDED(hr)) {
         umaSync_->hasPendingUmaUpload = true;
         umaSync_->lastUmaUploadSeq =
@@ -767,8 +767,7 @@ public:
         dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(desc.format, desc.width, desc.height);
     if (!layout) return D3DERR_INVALIDCALL;
     D3DLOCKED_RECT lockedRect{};
-    const HRESULT lockHr =
-        lockRectInternal(&lockedRect, nullptr, 0u, /*allowUmaFastPath=*/false);
+    const HRESULT lockHr = lockRectInternal(&lockedRect, nullptr, 0u, /*allowUmaFastPath=*/false);
     if (FAILED(lockHr)) return lockHr;
     if (!lockedRect.pBits) {
       (void)unlockRectInternal(/*fromReleaseDc=*/true);
@@ -879,11 +878,10 @@ IDirect3DSurface9* createPeChildLevelSurface(
     const D9CWireObjectIdentity* seededIdentity,
     dxmt9::d3d9::pe::PeSubresourceLockSlot* sharedLockSlot,
     dxmt9::d3d9::pe::PeTextureUmaSyncState* sharedUmaSync) noexcept {
-  return peNewNoexcept<D3D9SurfaceImpl>(s, device, container, context, trackDefaultPool, userMemory,
-                                        userMemoryPitch, parentTexture, parentSubresourceIndex,
-                                        borrowed, seededDesc, lazySource, seededIdentity,
-                                        /*delegatesRefcountToContainer=*/container != nullptr,
-                                        sharedLockSlot, sharedUmaSync);
+  return peNewNoexcept<D3D9SurfaceImpl>(
+      s, device, container, context, trackDefaultPool, userMemory, userMemoryPitch, parentTexture,
+      parentSubresourceIndex, borrowed, seededDesc, lazySource, seededIdentity,
+      /*delegatesRefcountToContainer=*/container != nullptr, sharedLockSlot, sharedUmaSync);
 }
 
 void destroyPeChildLevelSurface(IDirect3DSurface9* surface) noexcept {

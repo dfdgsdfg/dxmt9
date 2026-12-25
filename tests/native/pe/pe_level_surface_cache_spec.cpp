@@ -237,8 +237,7 @@ void testSubresourceLockTableAndGdiDibLayout() {
   dxmt9::d3d9::pe::PeSubresourceLockTable<4u> table;
   check(table.allowFreshOrDiscardUma(0u, false), "fresh subresource allows non-DISCARD UMA");
   table.markWritten(0u);
-  check(!table.allowFreshOrDiscardUma(0u, false),
-        "A2 written subresource rejects non-DISCARD UMA");
+  check(!table.allowFreshOrDiscardUma(0u, false), "A2 written subresource rejects non-DISCARD UMA");
   check(table.allowFreshOrDiscardUma(0u, true), "A2 written subresource still allows DISCARD UMA");
   check(table.allowFreshOrDiscardUma(1u, false), "unwritten sibling still allows fresh UMA");
   table.markAllWritten();

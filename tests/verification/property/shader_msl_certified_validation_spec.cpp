@@ -207,18 +207,19 @@ CapturedTraces compileAndValidateAll(MslValidatorClient& validator, const Shader
     ctx.pixelShader = ref;
   }
 
-  const auto dec =
-      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ref, sc.vertex, ctx);
+  const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ref, sc.vertex, ctx);
   check(!dec.instructions.empty(), sc.name + ": decoded instructions empty");
 
   IrModule ir = lowerD3dbcToSsaIr(dec, /*strictFloatEmulation=*/!sc.fastMath);
   const auto vr0 = verifyIr(ir);
-  check(vr0.has_value(), sc.name + ": pre-opt verifyIr failed: " + (vr0 ? "" : vr0.error().message));
+  check(vr0.has_value(),
+        sc.name + ": pre-opt verifyIr failed: " + (vr0 ? "" : vr0.error().message));
 
   OptTranslationTrace optTrace;
   optimizeSsaIrWithTrace(ir, optTrace, {}, sc.fastMath);
   const auto vr1 = verifyIr(ir);
-  check(vr1.has_value(), sc.name + ": post-opt verifyIr failed: " + (vr1 ? "" : vr1.error().message));
+  check(vr1.has_value(),
+        sc.name + ": post-opt verifyIr failed: " + (vr1 ? "" : vr1.error().message));
 
   const auto optVerdict = validator.validateOptTrace(optTrace.optTraceV1Text);
   if (!optVerdict.valid) {
@@ -228,7 +229,8 @@ CapturedTraces compileAndValidateAll(MslValidatorClient& validator, const Shader
   AbiTranslationTrace abiTrace;
   lowerRuntimeAbiWithTrace(ir, &dec, ctx, abiTrace, sc.fastMath);
   const auto vr2 = verifyIr(ir);
-  check(vr2.has_value(), sc.name + ": post-abi verifyIr failed: " + (vr2 ? "" : vr2.error().message));
+  check(vr2.has_value(),
+        sc.name + ": post-abi verifyIr failed: " + (vr2 ? "" : vr2.error().message));
 
   const auto abiVerdict = validator.validateAbiTrace(abiTrace.abiTraceV1Text);
   if (!abiVerdict.valid) {
@@ -285,9 +287,9 @@ void testNonMonotonicSinCosFusion(MslValidatorClient& validator) {
   mod.instructions.push_back(IrInstruction{ValueId{2u}, ValueType::f32Ty(4u), PrecisionHint::Full,
                                            false, UnaryOp{UnaryKind::Sin, ValueId{0u}}});
   // inst 3: Add(sin=v2, cos=v1)
-  mod.instructions.push_back(
-      IrInstruction{ValueId{3u}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
-                    BinaryOp{BinaryKind::Add, ValueId{2u}, ValueId{1u}}});
+  mod.instructions.push_back(IrInstruction{ValueId{3u}, ValueType::f32Ty(4u), PrecisionHint::Full,
+                                           false,
+                                           BinaryOp{BinaryKind::Add, ValueId{2u}, ValueId{1u}}});
   // inst 4: StoreOutput(0, v3)
   mod.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full,
                                            false, StoreOutput{OutputId{0u}, ValueId{3u}}});
@@ -326,10 +328,10 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     m.major = 3u;
     m.minor = 0u;
     m.hash = hash;
-    m.inputs.push_back(
-        InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false, ValueType::f32Ty(4u)});
-    m.inputs.push_back(
-        InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false,
+                                 ValueType::f32Ty(4u)});
+    m.inputs.push_back(InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false,
+                                 ValueType::f32Ty(4u)});
     m.outputs.push_back(
         OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u, ValueType::f32Ty(4u)});
     return m;
@@ -356,8 +358,8 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
   auto pushInst = [](IrModule& m, std::vector<u32>& ids, ValueType ty, InstPayload p) {
     const u32 id = static_cast<u32>(m.instructions.size());
     const bool isVoid = (ty.scalar == ScalarType::Void);
-    m.instructions.push_back(
-        IrInstruction{isVoid ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false, std::move(p)});
+    m.instructions.push_back(IrInstruction{isVoid ? ValueId{} : ValueId{id}, ty,
+                                           PrecisionHint::Full, false, std::move(p)});
     ids.push_back(id);
     return ValueId{id};
   };
@@ -382,18 +384,21 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     IrModule m = makeBasePs(0xF0010002ull);
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
-    const auto vMix = pushInst(m, ids, ValueType::f32Ty(4u),
-                               ConstFloat4{{-0.0f, 0.0f, 1.0f, 0.25f}});
-    const auto vNeg1 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}});
+    const auto vMix =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{-0.0f, 0.0f, 1.0f, 0.25f}});
+    const auto vNeg1 =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}});
     const auto vMul = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, v0, vMix});
     const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, v0, vMul});
-    const auto vMad = pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, v0, vNeg1, v0});
+    const auto vMad =
+        pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, v0, vNeg1, v0});
     const auto vSq = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, v0, v0});
     const auto vCube = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, v0, vSq});
     const auto vAdd = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSq, vCube});
-    const auto vOut0 = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSub, vMad});
-    const auto vOut1 = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vOut0, vAdd});
+    const auto vOut0 =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSub, vMad});
+    const auto vOut1 =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vOut0, vAdd});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut1});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
@@ -405,10 +410,12 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
     const auto vSat0 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, v0});
     const auto vTwo = pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}});
-    const auto vPow = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, vSat0, vTwo});
+    const auto vPow =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, vSat0, vTwo});
     const auto vSat1 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vPow});
     const auto vOne = pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
-    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vOne, vSat1});
+    const auto vSub =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vOne, vSat1});
     const auto vSat2 = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vSub});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSat2});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
@@ -421,17 +428,18 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     IrModule m = makeBasePs(0xF0010004ull);
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
-    const auto vSplat = pushInst(m, ids, ValueType::f32Ty(4u),
-                                 Swizzle{v0, {1u, 1u, 1u, 1u}, 4u});
+    const auto vSplat = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{v0, {1u, 1u, 1u, 1u}, 4u});
     const auto vOne = pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
-    const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vOne, vSplat});
-    const auto vCmp0 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                TernaryOp{TernaryKind::Cmp, vSub, v0, vOne});
+    const auto vSub =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vOne, vSplat});
+    const auto vCmp0 =
+        pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, vSub, v0, vOne});
     const auto vNeg = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vSplat});
     const auto vAdd = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vOne, vNeg});
-    const auto vCmp1 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                TernaryOp{TernaryKind::Cmp, vAdd, v0, vOne});
-    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vCmp0, vCmp1});
+    const auto vCmp1 =
+        pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, vAdd, v0, vOne});
+    const auto vOut =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vCmp0, vCmp1});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
@@ -449,15 +457,16 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
       acc = pushInst(m, ids0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, acc, vOne});
     }
     const auto vZero = pushInst(m, ids0, ValueType::f32Ty(1u), ConstFloat{0.0f});
-    const auto vCond = pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, acc, vZero});
-    const auto vThen = pushInst(m, ids1, ValueType::f32Ty(4u),
-                                ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
+    const auto vCond =
+        pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, acc, vZero});
+    const auto vThen =
+        pushInst(m, ids1, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}});
     const auto vElse = pushInst(m, ids2, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
-    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
-                               Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
+    const auto vPhi =
+        pushInst(m, ids3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
     pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vPhi});
-    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
-                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(
+        BasicBlock{BlockId{0u}, "entry", ids0, CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
     m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
@@ -491,29 +500,28 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     std::vector<u32> ids;
     const auto vThree = pushInst(m, ids, ValueType::f32Ty(1u), ConstFloat{3.0f});
     const auto vThird = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, vThree});
-    const auto vThird4 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                  Swizzle{vThird, {0u, 0u, 0u, 0u}, 4u});
-    const auto vDpA = pushInst(m, ids, ValueType::f32Ty(1u),
-                               BinaryOp{BinaryKind::Dp3, vThird4, vThird4});
+    const auto vThird4 =
+        pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{vThird, {0u, 0u, 0u, 0u}, 4u});
+    const auto vDpA =
+        pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, vThird4, vThird4});
     const auto vRsq = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, vDpA});
-    const auto vNorm = pushInst(m, ids, ValueType::f32Ty(1u),
-                                BinaryOp{BinaryKind::Mul, vThird, vRsq});
-    const auto vC = pushInst(m, ids, ValueType::f32Ty(4u),
-                             ConstFloat4{{1e-5f, 1e-5f, 1e-5f, 1e-5f}});
+    const auto vNorm =
+        pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, vThird, vRsq});
+    const auto vC =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{1e-5f, 1e-5f, 1e-5f, 1e-5f}});
     const auto vNegC = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vC});
-    const auto vWeights = pushInst(m, ids, ValueType::f32Ty(4u),
-                                   ConstFloat4{{-1.0f, 2.0f, 0.25f, 1.0f}});
-    const auto vDp4 = pushInst(m, ids, ValueType::f32Ty(1u),
-                               BinaryOp{BinaryKind::Dp4, vNegC, vWeights});
+    const auto vWeights =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{-1.0f, 2.0f, 0.25f, 1.0f}});
+    const auto vDp4 =
+        pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, vNegC, vWeights});
     const auto vAbsDp4 = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, vDp4});
-    const auto vAbsDp4_4 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                    Swizzle{vAbsDp4, {0u, 0u, 0u, 0u}, 4u});
-    const auto vDpB = pushInst(m, ids, ValueType::f32Ty(1u),
-                               BinaryOp{BinaryKind::Dp3, vAbsDp4_4, vNegC});
-    const auto vSum = pushInst(m, ids, ValueType::f32Ty(1u),
-                               BinaryOp{BinaryKind::Add, vNorm, vDpB});
-    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u),
-                               Swizzle{vSum, {0u, 0u, 0u, 0u}, 4u});
+    const auto vAbsDp4_4 =
+        pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{vAbsDp4, {0u, 0u, 0u, 0u}, 4u});
+    const auto vDpB =
+        pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, vAbsDp4_4, vNegC});
+    const auto vSum =
+        pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, vNorm, vDpB});
+    const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{vSum, {0u, 0u, 0u, 0u}, 4u});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
@@ -530,16 +538,16 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     const auto vCond = pushInst(m, ids0, ValueType::boolTy(1u), ConstBool{false});
     const auto vThen = pushInst(m, ids1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
     const auto vElse = pushInst(m, ids2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, v0, v1});
-    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
-                               Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
+    const auto vPhi =
+        pushInst(m, ids3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
     const auto vSgn = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sgn, vPhi});
     const auto vNeg = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vPhi});
     const auto vAbs = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vNeg});
-    const auto vOut = pushInst(m, ids3, ValueType::f32Ty(4u),
-                               BinaryOp{BinaryKind::Add, vSgn, vAbs});
+    const auto vOut =
+        pushInst(m, ids3, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSgn, vAbs});
     pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
-    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
-                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(
+        BasicBlock{BlockId{0u}, "entry", ids0, CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
     m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
@@ -581,16 +589,16 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
         pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, v0x, vZero});
     const auto vThen = pushInst(m, ids1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, v0});
     const auto vElse = pushInst(m, ids2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, v0, v1});
-    const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
-                               Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
+    const auto vPhi =
+        pushInst(m, ids3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, vThen}, {BlockId{2u}, vElse}}});
     const auto vSgn = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sgn, vPhi});
     const auto vNeg = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vPhi});
     const auto vAbs = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vNeg});
-    const auto vOut = pushInst(m, ids3, ValueType::f32Ty(4u),
-                               BinaryOp{BinaryKind::Add, vSgn, vAbs});
+    const auto vOut =
+        pushInst(m, ids3, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSgn, vAbs});
     pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
-    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
-                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(
+        BasicBlock{BlockId{0u}, "entry", ids0, CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
     m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
@@ -636,15 +644,13 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
                                  BinaryOp{BinaryKind::Sub, deepB, (step & 1u) ? v1 : v0});
       deepB = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, bSub});
     }
-    const auto vSwzA = pushInst(m, ids, ValueType::f32Ty(4u),
-                                Swizzle{deepA, {3u, 3u, 3u, 3u}, 4u});
-    const auto vSwzB = pushInst(m, ids, ValueType::f32Ty(4u),
-                                Swizzle{deepB, {3u, 3u, 3u, 3u}, 4u});
+    const auto vSwzA = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{deepA, {3u, 3u, 3u, 3u}, 4u});
+    const auto vSwzB = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{deepB, {3u, 3u, 3u, 3u}, 4u});
     const auto vNegA = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vSwzA});
     const auto vAbsB = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vSwzB});
     const auto vNegAbsB = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vAbsB});
-    const auto vSlt = pushInst(m, ids, ValueType::f32Ty(4u),
-                               BinaryOp{BinaryKind::Slt, vNegA, vNegAbsB});
+    const auto vSlt =
+        pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, vNegA, vNegAbsB});
     const auto vSat = pushInst(m, ids, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vSlt});
     const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), WriteMaskMerge{v0, vSat, 0xCu});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
@@ -659,18 +665,17 @@ void testFuzzHuntRegressionCases(MslValidatorClient& validator) {
     std::vector<u32> ids0, ids1, ids2, ids3;
     const auto v0 = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
     const auto vCond = pushInst(m, ids0, ValueType::boolTy(1u), ConstBool{false});
-    const auto vC = pushInst(m, ids1, ValueType::f32Ty(4u),
-                             ConstFloat4{{0.125f, 0.125f, 0.125f, 0.125f}});
-    const auto vPos = pushInst(m, ids1, ValueType::f32Ty(4u),
-                               BinaryOp{BinaryKind::Max, vC, v0});
-    const auto vNegZero = pushInst(m, ids2, ValueType::f32Ty(4u),
-                                   ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
+    const auto vC =
+        pushInst(m, ids1, ValueType::f32Ty(4u), ConstFloat4{{0.125f, 0.125f, 0.125f, 0.125f}});
+    const auto vPos = pushInst(m, ids1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Max, vC, v0});
+    const auto vNegZero =
+        pushInst(m, ids2, ValueType::f32Ty(4u), ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
     const auto vPhi = pushInst(m, ids3, ValueType::f32Ty(4u),
                                Phi{{{BlockId{1u}, vPos}, {BlockId{2u}, vNegZero}}});
     const auto vAbs = pushInst(m, ids3, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vPhi});
     pushInst(m, ids3, ValueType::voidTy(), StoreOutput{OutputId{0u}, vAbs});
-    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids0,
-                                  CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(
+        BasicBlock{BlockId{0u}, "entry", ids0, CondBranch{vCond, BlockId{1u}, BlockId{2u}}});
     m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{2u}, "else", ids2, Branch{BlockId{3u}}});
     m.blocks.push_back(BasicBlock{BlockId{3u}, "merge", ids3, Return{}});
@@ -738,15 +743,26 @@ std::vector<ShaderCase> buildCorpus() {
 
   // 1. vs_1_1 basic transform (fastMath & strict)
   {
-    std::vector<u32> w = {verTok(true, 1, 1), opTok(kD3DSIO_DP4, 3), dstTok(kD3DSPR_RASTOUT, 0, 0x1),
-                          srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 0), opTok(kD3DSIO_DP4, 3),
-                          dstTok(kD3DSPR_RASTOUT, 0, 0x2), srcTok(kD3DSPR_INPUT, 0),
-                          srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_DP4, 3),
-                          dstTok(kD3DSPR_RASTOUT, 0, 0x4), srcTok(kD3DSPR_INPUT, 0),
-                          srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_DP4, 3),
-                          dstTok(kD3DSPR_RASTOUT, 0, 0x8), srcTok(kD3DSPR_INPUT, 0),
-                          srcTok(kD3DSPR_CONST, 3), opTok(kD3DSIO_MOV, 2),
-                          dstTok(kD3DSPR_ATTROUT, 0), srcTok(kD3DSPR_INPUT, 1),
+    std::vector<u32> w = {verTok(true, 1, 1),
+                          opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x1),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x2),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 1),
+                          opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x4),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 2),
+                          opTok(kD3DSIO_DP4, 3),
+                          dstTok(kD3DSPR_RASTOUT, 0, 0x8),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_CONST, 3),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_ATTROUT, 0),
+                          srcTok(kD3DSPR_INPUT, 1),
                           kD3DSIO_END};
     cases.push_back({"vs_1_1_basic_fast", true, true, w, makeDefaultVsCtx()});
     cases.push_back({"vs_1_1_basic_strict", true, false, w, makeDefaultVsCtx()});
@@ -770,20 +786,19 @@ std::vector<ShaderCase> buildCorpus() {
     pushDef(w, 0, 1.0f, 2.0f, 3.0f, 4.0f);
     pushDef(w, 1, 0.5f, 0.5f, 0.5f, 0.5f);
     pushDef(w, 2, 0.0f, 0.0f, 0.0f, 0.0f);
-    w.insert(w.end(), {
-                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
-                          srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 2),  // x + 0
-                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 1),
-                          srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
-                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 2),
-                          srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),  // CSE
-                          opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_TEMP, 3),
-                          srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1),  // const fold
-                          opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 4),
-                          srcTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 2),
-                          opTok(kD3DSIO_MAD, 4), dstTok(kD3DSPR_COLOROUT, 0),
-                          srcTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 3),
-                          srcTok(kD3DSPR_CONST, 1), kD3DSIO_END});
+    w.insert(w.end(), {opTok(kD3DSIO_ADD, 3),    dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 2),  // x + 0
+                       opTok(kD3DSIO_ADD, 3),    dstTok(kD3DSPR_TEMP, 1),
+                       srcTok(kD3DSPR_TEMP, 0),  srcTok(kD3DSPR_CONST, 0),
+                       opTok(kD3DSIO_ADD, 3),    dstTok(kD3DSPR_TEMP, 2),
+                       srcTok(kD3DSPR_TEMP, 0),  srcTok(kD3DSPR_CONST, 0),  // CSE
+                       opTok(kD3DSIO_MUL, 3),    dstTok(kD3DSPR_TEMP, 3),
+                       srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1),  // const fold
+                       opTok(kD3DSIO_ADD, 3),    dstTok(kD3DSPR_TEMP, 4),
+                       srcTok(kD3DSPR_TEMP, 1),  srcTok(kD3DSPR_TEMP, 2),
+                       opTok(kD3DSIO_MAD, 4),    dstTok(kD3DSPR_COLOROUT, 0),
+                       srcTok(kD3DSPR_TEMP, 4),  srcTok(kD3DSPR_TEMP, 3),
+                       srcTok(kD3DSPR_CONST, 1), kD3DSIO_END});
     cases.push_back({"ps_2_0_opt_fold_cse_mad", false, true, w, makeDefaultPsCtx()});
   }
 
@@ -795,30 +810,49 @@ std::vector<ShaderCase> buildCorpus() {
     w.insert(w.end(), {opTok(kD3DSIO_IFC, 2, kCmpGt), srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
                        srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)), opTok(kD3DSIO_MOV, 2),
                        dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_ELSE, 0),
-                       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0),
-                       srcTok(kD3DSPR_CONST, 0), opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2),
-                       dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
+                       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
+                       opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0),
+                       srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
     cases.push_back({"ps_3_0_dead_branch_fold", false, true, w, makeDefaultPsCtx()});
   }
 
   // 5. ps_3_0 IF/ELSE with explicit ELSE & empty-ELSE edge PHIs + hoisted defs
   {
-    std::vector<u32> w = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
-                          dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                          dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0),
-                          srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_IFC, 2, kCmpGt),
+    std::vector<u32> w = {verTok(false, 3, 0),
+                          opTok(kD3DSIO_DCL, 2),
+                          dclTok(kUsageColor, 0),
+                          dstTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_DCL, 2),
+                          dclTok(kUsageTexcoord, 0),
+                          dstTok(kD3DSPR_INPUT, 1),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_IFC, 2, kCmpGt),
                           srcTok(kD3DSPR_INPUT, 1, swz(0, 0, 0, 0)),
-                          srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_ADD, 3),
-                          dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-                          srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_ENDIF, 0),
+                          srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 1),
+                          opTok(kD3DSIO_ENDIF, 0),
                           opTok(kD3DSIO_IFC, 2, kCmpLt),
                           srcTok(kD3DSPR_INPUT, 1, swz(1, 1, 1, 1)),
-                          srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)), opTok(kD3DSIO_MUL, 3),
-                          dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-                          srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_ELSE, 0), opTok(kD3DSIO_SUB, 3),
-                          dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0),
-                          srcTok(kD3DSPR_CONST, 3), opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2),
-                          dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 1), kD3DSIO_END};
+                          srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)),
+                          opTok(kD3DSIO_MUL, 3),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 2),
+                          opTok(kD3DSIO_ELSE, 0),
+                          opTok(kD3DSIO_SUB, 3),
+                          dstTok(kD3DSPR_TEMP, 1),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 3),
+                          opTok(kD3DSIO_ENDIF, 0),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 1),
+                          kD3DSIO_END};
     cases.push_back({"ps_3_0_if_else_and_empty_else_phi", false, true, w, makeDefaultPsCtx()});
   }
 
@@ -829,21 +863,42 @@ std::vector<ShaderCase> buildCorpus() {
     pushDefi(w, 0, 4, 0, 0, 0);
     pushDefi(w, 1, 3, 0, 1, 0);
     pushDef(w, 0, 0.25f, 0.5f, 1.0f, 2.0f);
-    w.insert(w.end(), {opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-                       opTok(kD3DSIO_CALL, 1), srcTok(kD3DSPR_LABEL, 0), opTok(kD3DSIO_REP, 1),
-                       srcTok(kD3DSPR_CONSTINT, 0), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
-                       srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
-                       opTok(kD3DSIO_BREAKC, 2, kCmpGt), srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
-                       srcTok(kD3DSPR_CONST, 0, swz(3, 3, 3, 3)), opTok(kD3DSIO_ENDREP, 0),
-                       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-                       opTok(kD3DSIO_RET, 0), opTok(kD3DSIO_LABEL, 1), srcTok(kD3DSPR_LABEL, 0),
-                       opTok(kD3DSIO_LOOP, 2), srcTok(kD3DSPR_LOOP, 0),
-                       srcTok(kD3DSPR_CONSTINT, 1), opTok(kD3DSIO_IFC, 2, kCmpGe),
+    w.insert(w.end(), {opTok(kD3DSIO_MOV, 2),
+                       dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_INPUT, 0),
+                       opTok(kD3DSIO_CALL, 1),
+                       srcTok(kD3DSPR_LABEL, 0),
+                       opTok(kD3DSIO_REP, 1),
+                       srcTok(kD3DSPR_CONSTINT, 0),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                       opTok(kD3DSIO_BREAKC, 2, kCmpGt),
                        srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
-                       srcTok(kD3DSPR_CONST, 0, swz(2, 2, 2, 2)), opTok(kD3DSIO_RET, 0),
-                       opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
-                       srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)),
-                       opTok(kD3DSIO_ENDLOOP, 0), opTok(kD3DSIO_RET, 0), kD3DSIO_END});
+                       srcTok(kD3DSPR_CONST, 0, swz(3, 3, 3, 3)),
+                       opTok(kD3DSIO_ENDREP, 0),
+                       opTok(kD3DSIO_MOV, 2),
+                       dstTok(kD3DSPR_COLOROUT, 0),
+                       srcTok(kD3DSPR_TEMP, 0),
+                       opTok(kD3DSIO_RET, 0),
+                       opTok(kD3DSIO_LABEL, 1),
+                       srcTok(kD3DSPR_LABEL, 0),
+                       opTok(kD3DSIO_LOOP, 2),
+                       srcTok(kD3DSPR_LOOP, 0),
+                       srcTok(kD3DSPR_CONSTINT, 1),
+                       opTok(kD3DSIO_IFC, 2, kCmpGe),
+                       srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0, swz(2, 2, 2, 2)),
+                       opTok(kD3DSIO_RET, 0),
+                       opTok(kD3DSIO_ENDIF, 0),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)),
+                       opTok(kD3DSIO_ENDLOOP, 0),
+                       opTok(kD3DSIO_RET, 0),
+                       kD3DSIO_END});
     cases.push_back({"ps_3_0_rep_breakc_call_nested_loop", false, true, w, makeDefaultPsCtx()});
   }
 
@@ -854,8 +909,7 @@ std::vector<ShaderCase> buildCorpus() {
       true,
       {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
        dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_TEXKILL, 1), dstTok(kD3DSPR_TEXTURE, 0),
-       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEXTURE, 0),
-       kD3DSIO_END},
+       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEXTURE, 0), kD3DSIO_END},
       makeDefaultPsCtx(),
   });
 
@@ -864,31 +918,55 @@ std::vector<ShaderCase> buildCorpus() {
     std::vector<u32> w = {verTok(true, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
                           dstTok(kD3DSPR_INPUT, 0)};
     pushDef(w, 0, 2.0f, 0.5f, 3.0f, 0.0f);
-    w.insert(w.end(), {opTok(kD3DSIO_ABS, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
+    w.insert(w.end(), {opTok(kD3DSIO_ABS, 2),
+                       dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_INPUT, 0),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_TEMP, 0),
                        srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),  // >= 2.0 -> vlk == 2!
-                       opTok(kD3DSIO_RCP, 2), dstTok(kD3DSPR_TEMP, 1),
+                       opTok(kD3DSIO_RCP, 2),
+                       dstTok(kD3DSPR_TEMP, 1),
                        srcTok(kD3DSPR_TEMP, 0, swz(0, 0, 0, 0)),
-                       opTok(kD3DSIO_RCP, 2), dstTok(kD3DSPR_TEMP, 2),
+                       opTok(kD3DSIO_RCP, 2),
+                       dstTok(kD3DSPR_TEMP, 2),
                        srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),  // unguarded -> RCP_SAFE
-                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 3),
+                       opTok(kD3DSIO_POW, 3),
+                       dstTok(kD3DSPR_TEMP, 3),
                        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
                        srcTok(kD3DSPR_CONST, 0, swz(1, 1, 1, 1)),  // pow 0.5
-                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 4),
+                       opTok(kD3DSIO_POW, 3),
+                       dstTok(kD3DSPR_TEMP, 4),
                        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
                        srcTok(kD3DSPR_CONST, 0, swz(2, 2, 2, 2)),  // pow 3.0 (noz)
-                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 5),
+                       opTok(kD3DSIO_POW, 3),
+                       dstTok(kD3DSPR_TEMP, 5),
                        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
                        srcTok(kD3DSPR_CONST, 1, swz(0, 0, 0, 0)),  // pow runtime (safe)
-                       opTok(kD3DSIO_SINCOS, 2), dstTok(kD3DSPR_TEMP, 6, 0x3),
+                       opTok(kD3DSIO_SINCOS, 2),
+                       dstTok(kD3DSPR_TEMP, 6, 0x3),
                        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 1),
-                       srcTok(kD3DSPR_TEMP, 2), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7),
-                       srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 3), opTok(kD3DSIO_ADD, 3),
-                       dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 4),
-                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 7),
-                       srcTok(kD3DSPR_TEMP, 5), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_RASTOUT, 0),
-                       srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 6), kD3DSIO_END});
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 1),
+                       srcTok(kD3DSPR_TEMP, 2),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 3),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 4),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 5),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_RASTOUT, 0),
+                       srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 6),
+                       kD3DSIO_END});
     cases.push_back({"vs_2_0_rcp_pow_sincos_fast", true, true, w, makeDefaultVsCtx()});
     cases.push_back({"vs_2_0_rcp_pow_sincos_strict", true, false, w, makeDefaultVsCtx()});
   }
@@ -900,8 +978,8 @@ std::vector<ShaderCase> buildCorpus() {
     ctx.vsDirectBankedFloat = true;
     ctx.clipPlaneMask = 0x3fu;
     ctx.isPointPrimitive = true;
-    std::vector<u32> w = {verTok(true, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
-                          dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
+    std::vector<u32> w = {verTok(true, 3, 0),          opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
+                          dstTok(kD3DSPR_INPUT, 0),    opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
                           dstTok(kD3DSPR_TEXCRDOUT, 0)};
     pushDefi(w, 0, 1, 2, 3, 4);
     w.insert(w.end(), {opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEXCRDOUT, 0),
@@ -914,8 +992,8 @@ std::vector<ShaderCase> buildCorpus() {
     std::vector<u32> w = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
                           dstTok(kD3DSPR_INPUT, 0)};
     pushDefi(w, 0, 1, 0, 0, 0);
-    w.insert(w.end(), {opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0),
-                       srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 100), kD3DSIO_END});
+    w.insert(w.end(), {opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_INPUT, 0),
+                       srcTok(kD3DSPR_CONST, 100), kD3DSIO_END});
     ShaderSourceContext ctxFc = makeDefaultPsCtx();
     ctxFc.psDirectBankedFloat = true;
     ctxFc.alphaTestActive = true;
@@ -932,21 +1010,21 @@ std::vector<ShaderCase> buildCorpus() {
   // FusedTileInput
   {
     std::vector<u32> w = {
-        verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-        dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-        dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-        dstTok(kD3DSPR_SAMPLER, 1), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-        dstTok(kD3DSPR_SAMPLER, 2), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-        dstTok(kD3DSPR_SAMPLER, 3), opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEX, 3),
-        dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 1),
-        opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_SAMPLER, 2), opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 3),
-        srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 3), opTok(kD3DSIO_ADD, 3),
-        dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 1),
-        opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0),
-        srcTok(kD3DSPR_TEMP, 2), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0),
-        srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 3), kD3DSIO_END};
+        verTok(false, 3, 0),        opTok(kD3DSIO_DCL, 2),      dclTok(kUsageTexcoord, 0),
+        dstTok(kD3DSPR_INPUT, 0),   opTok(kD3DSIO_DCL, 2),      dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_DCL, 2),      dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 1), opTok(kD3DSIO_DCL, 2),      dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 2), opTok(kD3DSIO_DCL, 2),      dclTok(0, 0, true, 2u),
+        dstTok(kD3DSPR_SAMPLER, 3), opTok(kD3DSIO_TEX, 3),      dstTok(kD3DSPR_TEMP, 0),
+        srcTok(kD3DSPR_INPUT, 0),   srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEX, 3),
+        dstTok(kD3DSPR_TEMP, 1),    srcTok(kD3DSPR_INPUT, 0),   srcTok(kD3DSPR_SAMPLER, 1),
+        opTok(kD3DSIO_TEX, 3),      dstTok(kD3DSPR_TEMP, 2),    srcTok(kD3DSPR_INPUT, 0),
+        srcTok(kD3DSPR_SAMPLER, 2), opTok(kD3DSIO_TEX, 3),      dstTok(kD3DSPR_TEMP, 3),
+        srcTok(kD3DSPR_INPUT, 0),   srcTok(kD3DSPR_SAMPLER, 3), opTok(kD3DSIO_ADD, 3),
+        dstTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEMP, 1),
+        opTok(kD3DSIO_ADD, 3),      dstTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEMP, 0),
+        srcTok(kD3DSPR_TEMP, 2),    opTok(kD3DSIO_ADD, 3),      dstTok(kD3DSPR_COLOROUT, 0),
+        srcTok(kD3DSPR_TEMP, 0),    srcTok(kD3DSPR_TEMP, 3),    kD3DSIO_END};
     ShaderSourceContext ctx = makeDefaultPsCtx();
     ctx.textures[0] = ctx.textures[1] = ctx.textures[2] = ctx.textures[3] = true;
     ctx.halfSampleSafeMask = (1u << 0u);
@@ -967,14 +1045,28 @@ std::vector<ShaderCase> buildCorpus() {
 
   // 12. PS MRT half4 + oDepth + sampleMask + PointCoord + VPos + VFace
   {
-    std::vector<u32> w = {
-        verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-        dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0), dstTok(kD3DSPR_MISCTYPE, 0),
-        opTok(kD3DSIO_DCL, 2), dclTok(0, 0), dstTok(kD3DSPR_MISCTYPE, 1), opTok(kD3DSIO_ADD, 3),
-        dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_MISCTYPE, 0),
-        opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_COLOROUT, 1), srcTok(kD3DSPR_INPUT, 0),
-        srcTok(kD3DSPR_MISCTYPE, 1), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_DEPTHOUT, 0, 0x1),
-        srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), kD3DSIO_END};
+    std::vector<u32> w = {verTok(false, 3, 0),
+                          opTok(kD3DSIO_DCL, 2),
+                          dclTok(kUsageTexcoord, 0),
+                          dstTok(kD3DSPR_INPUT, 0),
+                          opTok(kD3DSIO_DCL, 2),
+                          dclTok(0, 0),
+                          dstTok(kD3DSPR_MISCTYPE, 0),
+                          opTok(kD3DSIO_DCL, 2),
+                          dclTok(0, 0),
+                          dstTok(kD3DSPR_MISCTYPE, 1),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_MISCTYPE, 0),
+                          opTok(kD3DSIO_MUL, 3),
+                          dstTok(kD3DSPR_COLOROUT, 1),
+                          srcTok(kD3DSPR_INPUT, 0),
+                          srcTok(kD3DSPR_MISCTYPE, 1),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_DEPTHOUT, 0, 0x1),
+                          srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                          kD3DSIO_END};
     ShaderSourceContext ctx = makeDefaultPsCtx();
     ctx.halfColorOutputMask = 0x3u;
     ctx.sampleCount = 4u;
@@ -1347,7 +1439,8 @@ int main(int argc, char** argv) {
     ++rejectCount;
   }
 
-  for (const auto& [name, fn] : std::vector<std::pair<const char*, std::function<bool(std::string&)>>>{
+  for (const auto& [name, fn] :
+       std::vector<std::pair<const char*, std::function<bool(std::string&)>>>{
            {"abi_mutated_binary_op", mutateAbiMutatedBinOp},
            {"abi_swapped_bin_operands", mutateAbiSwappedBinOperands},
            {"abi_killed_non_allowlisted", mutateAbiKilledNonAllowlisted},
@@ -1398,9 +1491,8 @@ int main(int argc, char** argv) {
     const char* tmpDir = std::getenv("TMPDIR");
     const std::string baseTmp = (tmpDir && tmpDir[0] != '\0') ? std::string(tmpDir) : "/tmp";
     const std::string sep = (!baseTmp.empty() && baseTmp.back() == '/') ? "" : "/";
-    const std::string mockPath =
-        baseTmp + sep + "dxmt9_mock_slow_validator_" +
-        std::to_string(static_cast<unsigned long>(::getpid())) + ".sh";
+    const std::string mockPath = baseTmp + sep + "dxmt9_mock_slow_validator_" +
+                                 std::to_string(static_cast<unsigned long>(::getpid())) + ".sh";
     std::FILE* fp = std::fopen(mockPath.c_str(), "w");
     check(fp != nullptr, "F27 failed to create mock slow validator script");
     std::fputs("#!/bin/sh\nread line\nif [ \"$line\" = \"PING\" ]; then echo PONG; fi\nsleep 5\n",
@@ -1422,7 +1514,8 @@ int main(int argc, char** argv) {
     slowClient.close();
     ::unlink(mockPath.c_str());
     check(!verdict.valid, "F27 timed-out validator must fail closed");
-    check(elapsedMs < 1500, "F27 client timeout took too long: " + std::to_string(elapsedMs) + "ms");
+    check(elapsedMs < 1500,
+          "F27 client timeout took too long: " + std::to_string(elapsedMs) + "ms");
   }
 
   // W0.3: VS 3.0 VTF with float R/RG and X8 one-fill passes Dxmt9MslValidator,
@@ -1452,11 +1545,11 @@ int main(int argc, char** argv) {
     ShaderSourceContext vtfCtx = makeDefaultVsCtx();
     vtfCtx.vertexDecl.elements.data[1].usage = kUsageTexcoord;
     vtfCtx.vertexShader = vtfRef;
-    vtfCtx.sampledDepthTextureMask = 1u;   // PS slot 0 depth must NOT leak to VS VTF slot 0
+    vtfCtx.sampledDepthTextureMask = 1u;  // PS slot 0 depth must NOT leak to VS VTF slot 0
     vtfCtx.x8AlphaOneTextureMask = (1u << 16u);
     vtfCtx.floatRtOneFillPacked = (1ull << 32u);
-    const auto vtfDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(vtfRef, /*isVertex=*/true, vtfCtx);
+    const auto vtfDec = dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(
+        vtfRef, /*isVertex=*/true, vtfCtx);
     check(!vtfDec.instructions.empty(), "W0.3 VS VTF decode failed");
 
     IrModule vtfIr = lowerD3dbcToSsaIr(vtfDec, /*strictFloatEmulation=*/false);
@@ -1506,9 +1599,8 @@ int main(int argc, char** argv) {
     const char* tmpDir = std::getenv("TMPDIR");
     const std::string baseTmp = (tmpDir && tmpDir[0] != '\0') ? std::string(tmpDir) : "/tmp";
     const std::string sep = (!baseTmp.empty() && baseTmp.back() == '/') ? "" : "/";
-    const std::string crashPath =
-        baseTmp + sep + "dxmt9_mock_crash_validator_" +
-        std::to_string(static_cast<unsigned long>(::getpid())) + ".sh";
+    const std::string crashPath = baseTmp + sep + "dxmt9_mock_crash_validator_" +
+                                  std::to_string(static_cast<unsigned long>(::getpid())) + ".sh";
     std::FILE* fp = std::fopen(crashPath.c_str(), "w");
     check(fp != nullptr, "W1.5 failed to create mock crashing validator script");
     std::fputs("#!/bin/sh\nread line\necho PONG\nread line\nexit 1\n", fp);

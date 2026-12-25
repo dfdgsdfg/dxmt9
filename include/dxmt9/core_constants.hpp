@@ -780,8 +780,7 @@ static_assert(TSS_ALPHA_OP == ::dxmt9::api_constants::kD3DTSS_ALPHAOP);
 static_assert(TSS_ALPHA_ARG1 == ::dxmt9::api_constants::kD3DTSS_ALPHAARG1);
 static_assert(TSS_ALPHA_ARG2 == ::dxmt9::api_constants::kD3DTSS_ALPHAARG2);
 static_assert(TSS_TEXCOORD_INDEX == ::dxmt9::api_constants::kD3DTSS_TEXCOORDINDEX);
-static_assert(TSS_TEXTURE_TRANSFORM_FLAGS ==
-              ::dxmt9::api_constants::kD3DTSS_TEXTURETRANSFORMFLAGS);
+static_assert(TSS_TEXTURE_TRANSFORM_FLAGS == ::dxmt9::api_constants::kD3DTSS_TEXTURETRANSFORMFLAGS);
 static_assert(TSS_COLOR_ARG0 == ::dxmt9::api_constants::kD3DTSS_COLORARG0);
 static_assert(TSS_ALPHA_ARG0 == ::dxmt9::api_constants::kD3DTSS_ALPHAARG0);
 static_assert(TSS_RESULT_ARG == ::dxmt9::api_constants::kD3DTSS_RESULTARG);

@@ -46,8 +46,7 @@ public:
   void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept;
   metal_base::MtlArchiveHandle loadedArchiveForDevice(
       metal_base::MtlDeviceRef device) const noexcept;
-  metal_base::MtlArchiveHandle takeLoadedArchiveForDevice(
-      metal_base::MtlDeviceRef device) noexcept;
+  metal_base::MtlArchiveHandle takeLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept;
   void noteEntryCompiled(metal_base::MtlDeviceRef device = {}) noexcept;
   std::uint64_t entriesCompiledTotal() const noexcept;
   std::uint64_t entriesCompiledForDevice(metal_base::MtlDeviceRef device) const noexcept;
@@ -80,8 +79,7 @@ private:
   std::condition_variable loadCv_;
   std::uint32_t totalActiveAsyncLoads_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t globalEntriesCompiled_ DXMT9_GUARDED_BY(mutex_) = 0u;
-  std::unordered_map<std::uint64_t, DeviceArchiveSlot> deviceSlots_
-      DXMT9_GUARDED_BY(mutex_);
+  std::unordered_map<std::uint64_t, DeviceArchiveSlot> deviceSlots_ DXMT9_GUARDED_BY(mutex_);
   std::unordered_map<const void*, DeltaArchiveEntry> deltaEntries_ DXMT9_GUARDED_BY(mutex_);
   std::unordered_map<std::string, std::uint32_t> writtenSlotMasks_ DXMT9_GUARDED_BY(mutex_);
 };

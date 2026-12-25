@@ -79,11 +79,11 @@ void testD3d9CrossFrameDiscardMaskProperties() {
     for (int ds = 0; ds < 2; ++ds) {
       for (int disc = 0; disc < 2; ++disc) {
         const std::uint8_t mask = gen::d3d9CrossFrameDiscardMask(tbdr != 0, ds != 0, disc != 0);
-        const std::uint8_t expected = (tbdr && ds && disc) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+        const std::uint8_t expected =
+            (tbdr && ds && disc) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
         check(mask == expected,
               "d3d9CrossFrameDiscardMask must authorize elision iff TBDR && DS && discardable");
-        check((mask & 1u) == 0u,
-              "d3d9CrossFrameDiscardMask must never elide color attachments");
+        check((mask & 1u) == 0u, "d3d9CrossFrameDiscardMask must never elide color attachments");
       }
     }
   }

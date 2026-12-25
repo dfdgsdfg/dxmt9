@@ -236,8 +236,7 @@ CrossValidatorVerdict certifyRuntimeCrossTrace(std::string_view traceV1Text) {
 }
 
 bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
-                                std::string_view loweringTraceText,
-                                RuntimeCrossCertifyMode mode) {
+                                std::string_view loweringTraceText, RuntimeCrossCertifyMode mode) {
   if (mode == RuntimeCrossCertifyMode::Off || capture.empty()) {
     return true;
   }
@@ -258,9 +257,8 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
     }
     std::vector<std::uint32_t> words(bc->bytes.size() / sizeof(std::uint32_t));
     std::memcpy(words.data(), bc->bytes.data(), bc->bytes.size());
-    const auto decoded =
-        translator::detail_::translateD3DBytecodeToShaderIR(cap.psRef, /*vertex=*/false,
-                                                            cap.sourceCtx);
+    const auto decoded = translator::detail_::translateD3DBytecodeToShaderIR(
+        cap.psRef, /*vertex=*/false, cap.sourceCtx);
     if (decoded.instructions.empty()) {
       crossSkippedEmptyCounter().fetch_add(1u, std::memory_order_relaxed);
       allValid = false;
@@ -362,8 +360,7 @@ bool certifyRuntimeCrossSession(const RuntimeCrossCertifyCapture& capture,
     }
 
     const auto usage = analyzeShaderUsageForTbdr(decoded, /*vertex=*/false);
-    const std::string psCoordTraceText =
-        serializePsCoordTraceV1(decoded, usage.psTileCoordProofs);
+    const std::string psCoordTraceText = serializePsCoordTraceV1(decoded, usage.psTileCoordProofs);
 
     CrossTraceInput in{};
     in.usageClaim = cap.usageClaim;

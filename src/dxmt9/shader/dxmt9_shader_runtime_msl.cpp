@@ -322,7 +322,7 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits) {
 }
 
 std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mod, bool fastMath,
-                                                               MslTraceCollector* trace) {
+                                                              MslTraceCollector* trace) {
   if (mod.hasUnsupportedLowering) {
     return std::unexpected(mod.diagnostic.empty() ? std::string("unsupported IR lowering")
                                                   : mod.diagnostic);
@@ -394,9 +394,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       for (u32 s = 0u; s < core::kMaxVertexTextureSamplers; ++s) {
         if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
         const core::TextureType tt = textureTypeForStage(mod, s);
-        out << "                     " << textureTypeName(tt, false) << " tex" << s
-            << " [[texture(" << s << ")]], " << "sampler samp" << s << " [[sampler(" << s
-            << ")]],\n";
+        out << "                     " << textureTypeName(tt, false) << " tex" << s << " [[texture("
+            << s << ")]], " << "sampler samp" << s << " [[sampler(" << s << ")]],\n";
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM TEX " + std::to_string(s) + " 0 0 0 " +
                                       std::to_string(static_cast<u32>(tt)));
@@ -496,9 +495,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         }
       }
     }
-    const u32 ffpVsSlot = shaders::generated::canonicalBufferSlot(
-                              true, shaders::generated::MslBufferRole::FfpVs, 0u)
-                              .value_or(3u);
+    const u32 ffpVsSlot =
+        shaders::generated::canonicalBufferSlot(true, shaders::generated::MslBufferRole::FfpVs, 0u)
+            .value_or(3u);
     out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(" << ffpVsSlot
         << ")]],\n";
     if (trace != nullptr) {
@@ -658,8 +657,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       if (abi.fusedTileInputSamplers[ti] < core::kMaxFragmentSamplers &&
           abi.fusedTileLogicalSlots[ti] < 8u) {
         const u8 slot = abi.fusedTileLogicalSlots[ti];
-        const bool tileIsHalf =
-            slot < abi.colorOutputCount && slot < 4u && ((abi.halfColorOutputMask & (1u << slot)) != 0u);
+        const bool tileIsHalf = slot < abi.colorOutputCount && slot < 4u &&
+                                ((abi.halfColorOutputMask & (1u << slot)) != 0u);
         fsParams.push_back(std::string(tileIsHalf ? "half4 " : "float4 ") + tileInputVarName(ti) +
                            " [[color(" + std::to_string(static_cast<u32>(slot)) + ")]]");
         if (trace != nullptr) {
@@ -710,8 +709,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                            .value_or(3u);
       fsParams.push_back("constant FfpPsConsts& ffpPs [[buffer(" + std::to_string(slot) + ")]]");
       if (trace != nullptr) {
-        trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpPs) +
-                                    " 0 " + std::to_string(slot));
+        trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpPs) + " 0 " +
+                                    std::to_string(slot));
       }
     }
     if (textured) {
@@ -726,10 +725,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                            " [[texture(" + std::to_string(s) + ")]], sampler samp" +
                            std::to_string(s) + " [[sampler(" + std::to_string(s) + ")]]");
         if (trace != nullptr) {
-          trace->paramLines.push_back(
-              "PARAM TEX " + std::to_string(s) + " " + (depth ? "1" : "0") + " " +
-              (isShadow ? "1" : "0") + " " + (useHalfTex ? "1" : "0") + " " +
-              std::to_string(static_cast<u32>(tt)));
+          trace->paramLines.push_back("PARAM TEX " + std::to_string(s) + " " + (depth ? "1" : "0") +
+                                      " " + (isShadow ? "1" : "0") + " " +
+                                      (useHalfTex ? "1" : "0") + " " +
+                                      std::to_string(static_cast<u32>(tt)));
           trace->paramLines.push_back("PARAM SMP " + std::to_string(s));
         }
       }
@@ -1029,11 +1028,10 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
   auto pushAssignAction = [&](u32 instIdx, const std::string& exprToks) {
     if (activeActions == nullptr) return;
     const auto& inst = mod.instructions[instIdx];
-    activeActions->push_back(
-        "ASSIGN " + std::to_string(inst.result.id) + " " +
-        std::to_string(static_cast<u32>(inst.type.scalar)) + " " +
-        std::to_string(static_cast<u32>(inst.type.lanes)) + " " +
-        (predeclaredInst[instIdx] != 0u ? "1 " : "0 ") + exprToks);
+    activeActions->push_back("ASSIGN " + std::to_string(inst.result.id) + " " +
+                             std::to_string(static_cast<u32>(inst.type.scalar)) + " " +
+                             std::to_string(static_cast<u32>(inst.type.lanes)) + " " +
+                             (predeclaredInst[instIdx] != 0u ? "1 " : "0 ") + exprToks);
   };
 
   auto emitInst = [&](u32 instIdx, const std::string& indent) {
@@ -1059,11 +1057,11 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
               out << indent << decl << dstTypeStr << "(" << formatFloatLiteral(x.value[0]) << ", "
                   << formatFloatLiteral(x.value[1]) << ", " << formatFloatLiteral(x.value[2])
                   << ", " << formatFloatLiteral(x.value[3]) << ");\n";
-              pushAssignAction(instIdx,
-                               "CONST_F4 " + std::to_string(std::bit_cast<u32>(x.value[0])) + " " +
-                                   std::to_string(std::bit_cast<u32>(x.value[1])) + " " +
-                                   std::to_string(std::bit_cast<u32>(x.value[2])) + " " +
-                                   std::to_string(std::bit_cast<u32>(x.value[3])));
+              pushAssignAction(instIdx, "CONST_F4 " +
+                                            std::to_string(std::bit_cast<u32>(x.value[0])) + " " +
+                                            std::to_string(std::bit_cast<u32>(x.value[1])) + " " +
+                                            std::to_string(std::bit_cast<u32>(x.value[2])) + " " +
+                                            std::to_string(std::bit_cast<u32>(x.value[3])));
             },
             [&](const ConstInt& x) {
               out << indent << decl << x.value << ";\n";
@@ -1196,8 +1194,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
             [&](const UnaryOp& x) {
               const std::string s = castExpr(x.src, dstScalar);
               std::string expr;
-              std::string traceExpr =
-                  "UN IR " + std::to_string(static_cast<u32>(x.op)) + " " + std::to_string(x.src.id);
+              std::string traceExpr = "UN IR " + std::to_string(static_cast<u32>(x.op)) + " " +
+                                      std::to_string(x.src.id);
               switch (x.op) {
                 case UnaryKind::Neg:
                   expr = "-(" + s + ")";
@@ -1345,8 +1343,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                       alreadyRounded
                           ? (dstTypeStr + "(" + castExpr(x.src, ScalarType::Float32) + ")")
                           : (dstTypeStr + "(round(" + castExpr(x.src, ScalarType::Float32) + "))");
-                  traceExpr = (alreadyRounded ? "UN F2I_RAW " : "UN F2I_RND ") +
-                              std::to_string(x.src.id);
+                  traceExpr =
+                      (alreadyRounded ? "UN F2I_RAW " : "UN F2I_RND ") + std::to_string(x.src.id);
                   break;
                 }
                 case UnaryKind::IntToFloat:
@@ -1428,8 +1426,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   }
                   if (rhsIsHalf) {
                     expr = "sqrt(abs(" + a + "))";
-                    traceExpr = "BIN POW_HALF " + std::to_string(x.lhs.id) + " " +
-                                std::to_string(x.rhs.id);
+                    traceExpr =
+                        "BIN POW_HALF " + std::to_string(x.lhs.id) + " " + std::to_string(x.rhs.id);
                   } else if (rhsIsNegHalf) {
                     expr = "rsqrt(abs(" + a + "))";
                     traceExpr = "BIN POW_NEG_HALF " + std::to_string(x.lhs.id) + " " +
@@ -1450,12 +1448,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                         (inst.type.lanes > 1u) ? (ty + "(" + oneLit + ")") : std::string(oneLit);
                     expr = "select(pow(" + a + ", " + b + "), " + oneVal + ", (" + b +
                            ") == " + zeroLit + ")";
-                    traceExpr = "BIN POW_SAFE " + std::to_string(x.lhs.id) + " " +
-                                std::to_string(x.rhs.id);
+                    traceExpr =
+                        "BIN POW_SAFE " + std::to_string(x.lhs.id) + " " + std::to_string(x.rhs.id);
                   } else {
                     expr = "pow(" + a + ", " + b + ")";
-                    traceExpr = "BIN POW_NOZ " + std::to_string(x.lhs.id) + " " +
-                                std::to_string(x.rhs.id);
+                    traceExpr =
+                        "BIN POW_NOZ " + std::to_string(x.lhs.id) + " " + std::to_string(x.rhs.id);
                   }
                   break;
                 }
@@ -1583,8 +1581,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
               out << ");\n";
               std::string vecToks = "VEC";
               for (u8 k = 0u; k < 4u; ++k) {
-                vecToks += " " + std::to_string((k < x.count && x.elems[k].valid()) ? x.elems[k].id
-                                                                                    : 0u);
+                vecToks +=
+                    " " + std::to_string((k < x.count && x.elems[k].valid()) ? x.elems[k].id : 0u);
               }
               vecToks += " " + std::to_string(static_cast<u32>(x.count));
               pushAssignAction(instIdx, vecToks);
@@ -1871,13 +1869,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
             << vname(sinInst.result) << " = sincos(" << castExpr(u.src, dstScalar) << ", "
             << vname(mod.instructions[cosIdx].result) << ");\n";
         if (activeActions != nullptr) {
-          activeActions->push_back(
-              "SINCOS " + std::to_string(sinInst.result.id) + " " +
-              std::to_string(mod.instructions[cosIdx].result.id) + " " +
-              std::to_string(static_cast<u32>(dstScalar)) + " " +
-              std::to_string(static_cast<u32>(sinInst.type.lanes)) + " " +
-              (predeclaredInst[sinIdx] != 0u ? "1 " : "0 ") +
-              (predeclaredInst[cosIdx] != 0u ? "1 " : "0 ") + std::to_string(u.src.id));
+          activeActions->push_back("SINCOS " + std::to_string(sinInst.result.id) + " " +
+                                   std::to_string(mod.instructions[cosIdx].result.id) + " " +
+                                   std::to_string(static_cast<u32>(dstScalar)) + " " +
+                                   std::to_string(static_cast<u32>(sinInst.type.lanes)) + " " +
+                                   (predeclaredInst[sinIdx] != 0u ? "1 " : "0 ") +
+                                   (predeclaredInst[cosIdx] != 0u ? "1 " : "0 ") +
+                                   std::to_string(u.src.id));
         }
         continue;
       }
@@ -1908,166 +1906,161 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
   auto emitStructured = [&](auto& self, const std::vector<StructuredNode>& nodes,
                             const std::string& indent) -> void {
     for (const auto& node : nodes) {
-      std::visit(Overloaded{
-                     [&](const BlockNode& bn) {
-                       if (trace != nullptr) {
-                         std::vector<std::string> blockActs;
-                         auto* saved = activeActions;
-                         activeActions = &blockActs;
-                         emitBlockBody(bn.block.id, indent);
-                         activeActions = saved;
-                         trace->bodyLines.push_back("BLOCK " + std::to_string(bn.block.id) + " " +
-                                                    std::to_string(blockActs.size()));
-                         for (auto& ln : blockActs) {
-                           trace->bodyLines.push_back(std::move(ln));
-                         }
-                         trace->bodyLines.push_back("END_BLOCK");
-                       } else {
-                         emitBlockBody(bn.block.id, indent);
-                       }
-                     },
-                     [&](const IfNode& ifn) {
-                       out << indent << "if (" << vname(ifn.cond) << ") {\n";
-                       const auto* elsePhiVec =
-                           (ifn.elseBody.empty() && ifn.mergeBlock.valid())
-                               ? [&]() -> const std::vector<std::pair<ValueId, ValueId>>* {
-                           auto it = edgePhiCopies.find({ifn.condBlock.id, ifn.mergeBlock.id});
-                           return (it != edgePhiCopies.end() && !it->second.empty()) ? &it->second
-                                                                                     : nullptr;
-                         }()
-                               : nullptr;
-                       const size_t elsePhiCount = elsePhiVec ? elsePhiVec->size() : 0u;
-                       if (trace != nullptr) {
-                         trace->bodyLines.push_back("IF " + std::to_string(ifn.cond.id) + " " +
-                                                    std::to_string(ifn.thenBody.size()) + " " +
-                                                    std::to_string(ifn.elseBody.size()) + " " +
-                                                    std::to_string(elsePhiCount));
-                       }
-                       self(self, ifn.thenBody, indent + "  ");
-                       if (!ifn.elseBody.empty()) {
-                         out << indent << "} else {\n";
-                         self(self, ifn.elseBody, indent + "  ");
-                       } else if (elsePhiVec != nullptr) {
-                         out << indent << "} else {\n";
-                         emitEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id, indent + "  ");
-                         if (trace != nullptr) {
-                           trace->bodyLines.push_back("ELSE_PHIS " + formatPhiPairs(*elsePhiVec));
-                         }
-                       }
-                       out << indent << "}\n";
-                       if (trace != nullptr) trace->bodyLines.push_back("END_IF");
-                     },
-                     [&](const LoopNode& ln) {
-                       if (!callFrames.empty()) {
-                         ++callFrames.back().loopDepth;
-                       }
-                       out << indent << "for (;;) {\n";
-                       std::vector<std::string> hdrActs;
-                       if (trace != nullptr) {
-                         auto* saved = activeActions;
-                         activeActions = &hdrActs;
-                         emitBlockInsts(ln.header.id, indent + "  ");
-                         activeActions = saved;
-                       } else {
-                         emitBlockInsts(ln.header.id, indent + "  ");
-                       }
-                       const std::vector<std::pair<ValueId, ValueId>>* exitPhiVec = nullptr;
-                       if (ln.continueCond.valid()) {
-                         auto it = edgePhiCopies.find({ln.header.id, ln.exitBlock.id});
-                         if (it != edgePhiCopies.end() && !it->second.empty()) {
-                           exitPhiVec = &it->second;
-                         }
-                       }
-                       const size_t exitPhiCount = exitPhiVec ? exitPhiVec->size() : 0u;
-                       if (trace != nullptr) {
-                         trace->bodyLines.push_back(
-                             "LOOP " + std::to_string(ln.header.id) + " " +
-                             std::to_string(ln.exitBlock.id) + " " +
-                             std::to_string(hdrActs.size()) + " " +
-                             (ln.continueCond.valid() ? std::to_string(ln.continueCond.id)
-                                                      : std::string("-")) +
-                             " " + std::to_string(exitPhiCount) + " " +
-                             std::to_string(ln.body.size()));
-                         for (auto& a : hdrActs) {
-                           trace->bodyLines.push_back(std::move(a));
-                         }
-                         if (exitPhiVec != nullptr) {
-                           trace->bodyLines.push_back("EXIT_PHIS " + formatPhiPairs(*exitPhiVec));
-                         }
-                       }
-                       if (ln.continueCond.valid()) {
-                         out << indent << "  if (!(" << vname(ln.continueCond) << ")) {\n";
-                         emitEdgePhiCopies(ln.header.id, ln.exitBlock.id, indent + "    ");
-                         out << indent << "    break;\n";
-                         out << indent << "  }\n";
-                       }
-                       self(self, ln.body, indent + "  ");
-                       out << indent << "}\n";
-                       if (trace != nullptr) trace->bodyLines.push_back("END_LOOP");
-                       if (!callFrames.empty()) {
-                         --callFrames.back().loopDepth;
-                         out << indent << "if (" << callFrames.back().retFlag << ") { break; }\n";
-                       }
-                     },
-                     [&](const BreakNode& bn) {
-                       if (bn.cond.has_value()) {
-                         out << indent << "if (" << vname(*bn.cond) << ") {\n";
-                         emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent + "  ");
-                         out << indent << "  break;\n";
-                         out << indent << "}\n";
-                         if (trace != nullptr) {
-                           auto it = edgePhiCopies.find({bn.fromBlock.id, bn.exitBlock.id});
-                           trace->bodyLines.push_back(
-                               "BREAK " + std::to_string(bn.cond->id) + " " +
-                               ((it != edgePhiCopies.end() && !it->second.empty())
-                                    ? formatPhiPairs(it->second)
-                                    : std::string("0")));
-                         }
-                       } else {
-                         // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
-                         // already emitted the edge phi copies in this scope.
-                         out << indent << "break;\n";
-                         if (trace != nullptr) trace->bodyLines.push_back("BREAK - 0");
-                       }
-                     },
-                     [&](const CallNode& cn) {
-                       const std::string retFlag =
-                           "dxmt9_call_ret_" + std::to_string(nextCallRetId++);
-                       out << indent << "bool " << retFlag << " = false;\n";
-                       out << indent << "do {\n";
-                       if (trace != nullptr) {
-                         trace->bodyLines.push_back("CALL " + std::to_string(cn.callId) + " " +
-                                                    std::to_string(cn.exitBlock.id) + " 1 " +
-                                                    std::to_string(cn.body.size()));
-                       }
-                       callFrames.push_back(ActiveCallFrame{retFlag, 0u});
-                       self(self, cn.body, indent + "  ");
-                       callFrames.pop_back();
-                       out << indent << "} while (false);\n";
-                       if (trace != nullptr) trace->bodyLines.push_back("END_CALL");
-                     },
-                     [&](const CallRetNode&) {
-                       // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
-                       // already emitted the edge phi copies in this scope.
-                       const bool inLoop = !callFrames.empty() && callFrames.back().loopDepth > 0u;
-                       if (!callFrames.empty()) {
-                         if (inLoop) {
-                           out << indent << callFrames.back().retFlag << " = true;\n";
-                         }
-                         out << indent << "break;\n";
-                       } else {
-                         out << indent << "return " << (isVs ? "out" : "result") << ";\n";
-                       }
-                       if (trace != nullptr) {
-                         trace->bodyLines.push_back(inLoop ? "CALL_RET 1" : "CALL_RET 0");
-                       }
-                     },
-                     [&](const ReturnNode&) {
-                       out << indent << "return " << (isVs ? "out" : "result") << ";\n";
-                       if (trace != nullptr) trace->bodyLines.push_back("RETURN");
-                     },
-                 },
-                 node);
+      std::visit(
+          Overloaded{
+              [&](const BlockNode& bn) {
+                if (trace != nullptr) {
+                  std::vector<std::string> blockActs;
+                  auto* saved = activeActions;
+                  activeActions = &blockActs;
+                  emitBlockBody(bn.block.id, indent);
+                  activeActions = saved;
+                  trace->bodyLines.push_back("BLOCK " + std::to_string(bn.block.id) + " " +
+                                             std::to_string(blockActs.size()));
+                  for (auto& ln : blockActs) {
+                    trace->bodyLines.push_back(std::move(ln));
+                  }
+                  trace->bodyLines.push_back("END_BLOCK");
+                } else {
+                  emitBlockBody(bn.block.id, indent);
+                }
+              },
+              [&](const IfNode& ifn) {
+                out << indent << "if (" << vname(ifn.cond) << ") {\n";
+                const auto* elsePhiVec = (ifn.elseBody.empty() && ifn.mergeBlock.valid())
+                    ? [&]() -> const std::vector<std::pair<ValueId, ValueId>>* {
+                  auto it = edgePhiCopies.find({ifn.condBlock.id, ifn.mergeBlock.id});
+                  return (it != edgePhiCopies.end() && !it->second.empty()) ? &it->second : nullptr;
+                }()
+                    : nullptr;
+                const size_t elsePhiCount = elsePhiVec ? elsePhiVec->size() : 0u;
+                if (trace != nullptr) {
+                  trace->bodyLines.push_back("IF " + std::to_string(ifn.cond.id) + " " +
+                                             std::to_string(ifn.thenBody.size()) + " " +
+                                             std::to_string(ifn.elseBody.size()) + " " +
+                                             std::to_string(elsePhiCount));
+                }
+                self(self, ifn.thenBody, indent + "  ");
+                if (!ifn.elseBody.empty()) {
+                  out << indent << "} else {\n";
+                  self(self, ifn.elseBody, indent + "  ");
+                } else if (elsePhiVec != nullptr) {
+                  out << indent << "} else {\n";
+                  emitEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id, indent + "  ");
+                  if (trace != nullptr) {
+                    trace->bodyLines.push_back("ELSE_PHIS " + formatPhiPairs(*elsePhiVec));
+                  }
+                }
+                out << indent << "}\n";
+                if (trace != nullptr) trace->bodyLines.push_back("END_IF");
+              },
+              [&](const LoopNode& ln) {
+                if (!callFrames.empty()) {
+                  ++callFrames.back().loopDepth;
+                }
+                out << indent << "for (;;) {\n";
+                std::vector<std::string> hdrActs;
+                if (trace != nullptr) {
+                  auto* saved = activeActions;
+                  activeActions = &hdrActs;
+                  emitBlockInsts(ln.header.id, indent + "  ");
+                  activeActions = saved;
+                } else {
+                  emitBlockInsts(ln.header.id, indent + "  ");
+                }
+                const std::vector<std::pair<ValueId, ValueId>>* exitPhiVec = nullptr;
+                if (ln.continueCond.valid()) {
+                  auto it = edgePhiCopies.find({ln.header.id, ln.exitBlock.id});
+                  if (it != edgePhiCopies.end() && !it->second.empty()) {
+                    exitPhiVec = &it->second;
+                  }
+                }
+                const size_t exitPhiCount = exitPhiVec ? exitPhiVec->size() : 0u;
+                if (trace != nullptr) {
+                  trace->bodyLines.push_back(
+                      "LOOP " + std::to_string(ln.header.id) + " " +
+                      std::to_string(ln.exitBlock.id) + " " + std::to_string(hdrActs.size()) + " " +
+                      (ln.continueCond.valid() ? std::to_string(ln.continueCond.id)
+                                               : std::string("-")) +
+                      " " + std::to_string(exitPhiCount) + " " + std::to_string(ln.body.size()));
+                  for (auto& a : hdrActs) {
+                    trace->bodyLines.push_back(std::move(a));
+                  }
+                  if (exitPhiVec != nullptr) {
+                    trace->bodyLines.push_back("EXIT_PHIS " + formatPhiPairs(*exitPhiVec));
+                  }
+                }
+                if (ln.continueCond.valid()) {
+                  out << indent << "  if (!(" << vname(ln.continueCond) << ")) {\n";
+                  emitEdgePhiCopies(ln.header.id, ln.exitBlock.id, indent + "    ");
+                  out << indent << "    break;\n";
+                  out << indent << "  }\n";
+                }
+                self(self, ln.body, indent + "  ");
+                out << indent << "}\n";
+                if (trace != nullptr) trace->bodyLines.push_back("END_LOOP");
+                if (!callFrames.empty()) {
+                  --callFrames.back().loopDepth;
+                  out << indent << "if (" << callFrames.back().retFlag << ") { break; }\n";
+                }
+              },
+              [&](const BreakNode& bn) {
+                if (bn.cond.has_value()) {
+                  out << indent << "if (" << vname(*bn.cond) << ") {\n";
+                  emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent + "  ");
+                  out << indent << "  break;\n";
+                  out << indent << "}\n";
+                  if (trace != nullptr) {
+                    auto it = edgePhiCopies.find({bn.fromBlock.id, bn.exitBlock.id});
+                    trace->bodyLines.push_back("BREAK " + std::to_string(bn.cond->id) + " " +
+                                               ((it != edgePhiCopies.end() && !it->second.empty())
+                                                    ? formatPhiPairs(it->second)
+                                                    : std::string("0")));
+                  }
+                } else {
+                  // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
+                  // already emitted the edge phi copies in this scope.
+                  out << indent << "break;\n";
+                  if (trace != nullptr) trace->bodyLines.push_back("BREAK - 0");
+                }
+              },
+              [&](const CallNode& cn) {
+                const std::string retFlag = "dxmt9_call_ret_" + std::to_string(nextCallRetId++);
+                out << indent << "bool " << retFlag << " = false;\n";
+                out << indent << "do {\n";
+                if (trace != nullptr) {
+                  trace->bodyLines.push_back("CALL " + std::to_string(cn.callId) + " " +
+                                             std::to_string(cn.exitBlock.id) + " 1 " +
+                                             std::to_string(cn.body.size()));
+                }
+                callFrames.push_back(ActiveCallFrame{retFlag, 0u});
+                self(self, cn.body, indent + "  ");
+                callFrames.pop_back();
+                out << indent << "} while (false);\n";
+                if (trace != nullptr) trace->bodyLines.push_back("END_CALL");
+              },
+              [&](const CallRetNode&) {
+                // Preceding BlockNode{fromBlock} has Branch{exitBlock} and
+                // already emitted the edge phi copies in this scope.
+                const bool inLoop = !callFrames.empty() && callFrames.back().loopDepth > 0u;
+                if (!callFrames.empty()) {
+                  if (inLoop) {
+                    out << indent << callFrames.back().retFlag << " = true;\n";
+                  }
+                  out << indent << "break;\n";
+                } else {
+                  out << indent << "return " << (isVs ? "out" : "result") << ";\n";
+                }
+                if (trace != nullptr) {
+                  trace->bodyLines.push_back(inLoop ? "CALL_RET 1" : "CALL_RET 0");
+                }
+              },
+              [&](const ReturnNode&) {
+                out << indent << "return " << (isVs ? "out" : "result") << ";\n";
+                if (trace != nullptr) trace->bodyLines.push_back("RETURN");
+              },
+          },
+          node);
     }
   };
 

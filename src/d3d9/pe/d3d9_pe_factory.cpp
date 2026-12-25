@@ -32,8 +32,10 @@ static void resolveWindowedPresentDefaults(D9CPresentParams& cpp, HWND effective
   if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u) {
     RECT r{};
     const bool haveRect = effectiveHwnd && GetClientRect(effectiveHwnd, &r) != FALSE;
-    const uint32_t clientW = (haveRect && r.right > r.left) ? static_cast<uint32_t>(r.right - r.left) : 8u;
-    const uint32_t clientH = (haveRect && r.bottom > r.top) ? static_cast<uint32_t>(r.bottom - r.top) : 8u;
+    const uint32_t clientW =
+        (haveRect && r.right > r.left) ? static_cast<uint32_t>(r.right - r.left) : 8u;
+    const uint32_t clientH =
+        (haveRect && r.bottom > r.top) ? static_cast<uint32_t>(r.bottom - r.top) : 8u;
     if (cpp.backBufferWidth == 0u) cpp.backBufferWidth = clientW;
     if (cpp.backBufferHeight == 0u) cpp.backBufferHeight = clientH;
   }
@@ -868,8 +870,8 @@ public:
       }
     }
     D9CDevice* dev = nullptr;
-    const HRESULT hr = hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags,
-                                                          nullptr, extended_ ? 1u : 0u, &dev));
+    const HRESULT hr = hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags, nullptr,
+                                                          extended_ ? 1u : 0u, &dev));
     if (FAILED(hr)) {
       if (!deferWsi) {
         dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
@@ -1006,8 +1008,8 @@ public:
     D9CDisplayModeEx cdme{};
     if (pFsMode) cdme = toCdme(*pFsMode);
     D9CDevice* dev = nullptr;
-    const HRESULT hr = hr32(dxmt9c_factory_create_device2(
-        f_, adapter, &cpp, behaviorFlags, pFsMode ? &cdme : nullptr, 1u, &dev));
+    const HRESULT hr = hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags,
+                                                          pFsMode ? &cdme : nullptr, 1u, &dev));
     if (FAILED(hr)) {
       if (!deferWsi) {
         dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);

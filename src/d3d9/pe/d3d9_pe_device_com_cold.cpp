@@ -207,8 +207,7 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
           }
           if (stateBlockCaptureCategorySelected(effectiveDisposition,
                                                 StateBlockCaptureCategory::LightEnable)) {
-            outWriter.extendedLightEnables() =
-                semanticRecorderState_->recordedExtendedLightEnables;
+            outWriter.extendedLightEnables() = semanticRecorderState_->recordedExtendedLightEnables;
           }
         } else {
           if (stateBlockCaptureCategorySelected(effectiveDisposition,

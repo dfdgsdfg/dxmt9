@@ -322,8 +322,9 @@ struct ModeFixture {
     params.presentationInterval = 0x80000000u;
     device = ([&]() -> D9CDevice* {
       D9CDevice* _dev = nullptr;
-      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
-                                                                                        : nullptr;
+      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0
+                 ? _dev
+                 : nullptr;
     }());
     check(device && device->directWireEnabled, "direct wire device create");
     upper()->queue().setPassLoweringModeForTest(mode);
@@ -1844,9 +1845,9 @@ SceneOutput runScene23FusedSubpassMultiDrawNonDirtyTex(PassLoweringMode mode) {
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.0625f, 0.1875f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},          {core::RS_LIGHTING, 0u},      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},     {core::RS_SRGB_WRITE_ENABLE, 0u},
-      {core::RS_SCISSOR_TEST_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},         {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},          {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u}, {core::RS_SCISSOR_TEST_ENABLE, 0u},
   };
   Wire w;
   // Pass 0 (Producer): clear inter RT dark blue, draw warm left half.
@@ -2015,9 +2016,9 @@ SceneOutput runScene25FullscreenOverwriteSubpixelAndNoOpRs(PassLoweringMode mode
   // Exact origin (eps = 0.0f) covers Metal (0.5, 0.5) .. (W+0.5, H+0.5);
   // positive insets (1e-5f, 0.05f) fail closed under exact rational coverage.
   {
-    const float eps = (kind == Scene25Case::NegativeInsetBeyondSubpixel) ? 0.05f
+    const float eps = (kind == Scene25Case::NegativeInsetBeyondSubpixel)    ? 0.05f
                       : (kind == Scene25Case::NegativeInsetSubpixelXrayEps) ? 1.0e-5f
-                                                                             : 0.0f;
+                                                                            : 0.0f;
     const float w = static_cast<float>(kSize);
     const float h = static_cast<float>(kSize);
     const std::uint32_t solidGreen = 0x8020c040u;
@@ -2547,9 +2548,9 @@ int main() {
 
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {
     const auto crossStats = dxmt9::direct_wire::runtimeCrossCertifyStats();
-    check(crossStats.validated > 0u && crossStats.rejected == 0u &&
-              crossStats.validatorErrors == 0u,
-          "DXMT9_CERTIFY_CROSS gate failed (expected >0 validated, 0 rejected, 0 errors)");
+    check(
+        crossStats.validated > 0u && crossStats.rejected == 0u && crossStats.validatorErrors == 0u,
+        "DXMT9_CERTIFY_CROSS gate failed (expected >0 validated, 0 rejected, 0 errors)");
   }
   if (certifyMode != dxmt9::direct_wire::RuntimeTbdrCertifyMode::Off) {
     const auto stats = dxmt9::direct_wire::runtimeTbdrCertifyStats();
@@ -2557,19 +2558,18 @@ int main() {
           "DXMT9_CERTIFY_TBDR gate failed (expected >=26 validated, 0 rejected, 0 errors)");
     if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {
       const auto crossStats = dxmt9::direct_wire::runtimeCrossCertifyStats();
-      std::printf(
-          "PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
-          "certified=%llu cross_certified=%llu)\n",
-          static_cast<unsigned long long>(stats.validated),
-          static_cast<unsigned long long>(crossStats.validated));
+      std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
+                  "certified=%llu cross_certified=%llu)\n",
+                  static_cast<unsigned long long>(stats.validated),
+                  static_cast<unsigned long long>(crossStats.validated));
     } else {
-      std::printf(
-          "PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
-          "certified=%llu)\n",
-          static_cast<unsigned long long>(stats.validated));
+      std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
+                  "certified=%llu)\n",
+                  static_cast<unsigned long long>(stats.validated));
     }
   } else {
-    std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver)\n");
+    std::printf(
+        "PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver)\n");
   }
   return 0;
 }

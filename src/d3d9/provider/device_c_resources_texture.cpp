@@ -965,7 +965,8 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
         const uint32_t levels = std::max(1u, desc.levels);
         const uint32_t slice =
             (desc.type == dxmt9::core::TextureType::Cube) ? (level / levels) : 0u;
-        const uint32_t mip = (desc.type == dxmt9::core::TextureType::Cube) ? (level % levels) : level;
+        const uint32_t mip =
+            (desc.type == dxmt9::core::TextureType::Cube) ? (level % levels) : level;
         const uint32_t right =
             r ? static_cast<uint32_t>(std::clamp(r->right, 0, static_cast<int32_t>(width))) : width;
         const uint32_t bottom =
@@ -1005,7 +1006,8 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
       !t->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
       (textureDesc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) ==
           0u &&
-      level < 64u && (t->writtenLevelMask.load(std::memory_order_acquire) & (1ull << level)) == 0ull &&
+      level < 64u &&
+      (t->writtenLevelMask.load(std::memory_order_acquire) & (1ull << level)) == 0ull &&
       !t->obj->isLevelLow4GBPromoted(level) && !t->obj->isLevelAllocated(level) &&
       textureLockRequiresPointerShadow(
           true, false, volume, dxmt9::core::isCompressedFormat(textureDesc.format),
@@ -1083,12 +1085,12 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
         computeShadowVolumeBytesUpperBound(perSliceShadowBytes, shadowSlicePitch, levelDepth);
   }
   if (deferredBacking ||
-      (lock.data && textureLockRequiresPointerShadow(
-                        requiresWow64PointerShadow(),
-                        requiresWow64PointerShadow() &&
-                            pointerRangeFits32Bit(lock.data, shadowBytes),
-                        volume, dxmt9::core::isCompressedFormat(textureDesc.format),
-                        textureLevelDepth, mipDimension(textureDesc.height, textureMipLevel)))) {
+      (lock.data &&
+       textureLockRequiresPointerShadow(
+           requiresWow64PointerShadow(),
+           requiresWow64PointerShadow() && pointerRangeFits32Bit(lock.data, shadowBytes), volume,
+           dxmt9::core::isCompressedFormat(textureDesc.format), textureLevelDepth,
+           mipDimension(textureDesc.height, textureMipLevel)))) {
     const auto shadowStart =
         perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const auto& desc = t->obj->desc();
@@ -1140,7 +1142,8 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
         (!isReadOnly && r == nullptr && !t->sharedOpened &&
          !t->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
          (desc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u &&
-         level < 64u && (t->writtenLevelMask.load(std::memory_order_acquire) & (1ull << level)) == 0ull);
+         level < 64u &&
+         (t->writtenLevelMask.load(std::memory_order_acquire) & (1ull << level)) == 0ull);
     if (!isReadOnly && isDiscard) {
       // Caller discards prior contents.
     } else if (unwrittenStaticLevel) {
@@ -1194,12 +1197,10 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
       t->obj) {
     if (const auto upper = t->device->dev().upperDevice()) {
       const uint32_t levels = std::max(1u, t->obj->desc().levels);
-      const uint32_t slice = (t->obj->desc().type == dxmt9::core::TextureType::Cube)
-                                 ? (level / levels)
-                                 : 0u;
-      const uint32_t mip = (t->obj->desc().type == dxmt9::core::TextureType::Cube)
-                               ? (level % levels)
-                               : level;
+      const uint32_t slice =
+          (t->obj->desc().type == dxmt9::core::TextureType::Cube) ? (level / levels) : 0u;
+      const uint32_t mip =
+          (t->obj->desc().type == dxmt9::core::TextureType::Cube) ? (level % levels) : level;
       const uint32_t mipD = (t->obj->desc().type == dxmt9::core::TextureType::Volume)
                                 ? mipDimension(t->obj->desc().depth, mip)
                                 : 1u;
@@ -1388,9 +1389,11 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
   return t->obj->setLod(lod);
 }
 
-extern "C" int32_t dxmt9c_texture_add_dirty_subresource_box(
-    D9CTexture* t, uint32_t face, uint32_t level, uint32_t hasBox, uint32_t left, uint32_t top,
-    uint32_t front, uint32_t right, uint32_t bottom, uint32_t back) {
+extern "C" int32_t dxmt9c_texture_add_dirty_subresource_box(D9CTexture* t, uint32_t face,
+                                                            uint32_t level, uint32_t hasBox,
+                                                            uint32_t left, uint32_t top,
+                                                            uint32_t front, uint32_t right,
+                                                            uint32_t bottom, uint32_t back) {
   DXMT9_TERMINAL_OR_RETURN(t);
   if (t->device &&
       dxmt9::d3d9::waitForSharedCommandRingIngested(t->device) != dxmt9::core::D3D_OK) {
@@ -1615,9 +1618,8 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
         (rowBytes != 0 && nativePitch > levelRowPitch) ? desc.height : rectHeight;
     const bool fullPlanarYuv =
         dxmt9::core::isPlanarYuvFormat(desc.format) && (!r || (r->left == 0 && r->top == 0));
-    bytes = fullPlanarYuv
-                ? dxmt9::core::formatByteSize(desc.format, desc.width, desc.height)
-                : computeShadowBytesUpperBound(nativePitch, effectiveHeight, blockHeight);
+    bytes = fullPlanarYuv ? dxmt9::core::formatByteSize(desc.format, desc.width, desc.height)
+                          : computeShadowBytesUpperBound(nativePitch, effectiveHeight, blockHeight);
     if (fullPlanarYuv && nativePitch != 0u) {
       rowBytes = nativePitch;
       rows = static_cast<uint32_t>((bytes + nativePitch - 1u) / nativePitch);
@@ -1772,8 +1774,7 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
 
   const auto unlockDesc = s->obj->desc();
   const auto pool = s->ownerTex ? s->ownerTex->obj->desc().pool : unlockDesc.pool;
-  const bool cpuPool =
-      (pool == dxmt9::core::Pool::SystemMem || pool == dxmt9::core::Pool::Scratch);
+  const bool cpuPool = (pool == dxmt9::core::Pool::SystemMem || pool == dxmt9::core::Pool::Scratch);
   const bool isPlanarUnlock = !s->ownerTex && dxmt9::core::isPlanarYuvFormat(unlockDesc.format);
   auto* shadow = s->ownerTex ? s->ownerTex->findWow64Lock(s->ownerLevel) : &s->wow64Lock;
   if (isReadOnly && cpuPool) {

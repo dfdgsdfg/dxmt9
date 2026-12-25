@@ -186,8 +186,7 @@ namespace {
 
 class PassVisibilityGuard {
 public:
-  explicit PassVisibilityGuard(query::OcclusionScopeRef* scopePtr,
-                               bool failOnExit = true) noexcept
+  explicit PassVisibilityGuard(query::OcclusionScopeRef* scopePtr, bool failOnExit = true) noexcept
       : scopePtr_(scopePtr), failOnExit_(failOnExit) {}
   PassVisibilityGuard(const PassVisibilityGuard&) = delete;
   PassVisibilityGuard& operator=(const PassVisibilityGuard&) = delete;
@@ -204,8 +203,7 @@ private:
 };
 
 constexpr MTLLoadAction mtlLoadFromOrd(std::uint32_t ord) noexcept {
-  return ord == 2u ? MTLLoadActionClear
-                   : (ord == 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
+  return ord == 2u ? MTLLoadActionClear : (ord == 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
 }
 
 constexpr MTLStoreAction mtlStoreFromOrd(std::uint32_t ord) noexcept {
@@ -388,8 +386,7 @@ void* MetalDirectBackendOps::beginMetal4RenderPassFromSpec(void* rawDesc4,
       if (!c.tex) continue;
       MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[c.descIndex];
       ca.texture = metal_direct::objcCast<id<MTLTexture>>(c.tex);
-      ca.resolveTexture =
-          c.resolveTex ? metal_direct::objcCast<id<MTLTexture>>(c.resolveTex) : nil;
+      ca.resolveTexture = c.resolveTex ? metal_direct::objcCast<id<MTLTexture>>(c.resolveTex) : nil;
       ca.loadAction = static_cast<MTLLoadAction>(c.loadAction);
       ca.storeAction = static_cast<MTLStoreAction>(c.storeAction);
       if (c.clearing) {
@@ -429,8 +426,8 @@ void* MetalDirectBackendOps::beginMetal4RenderPassFromSpec(void* rawDesc4,
     }
     id<MTL4CommandBuffer> cb4 =
         metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
-    id<MTL4RenderCommandEncoder> rawEnc4 = cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4]
-                                               : nil;
+    id<MTL4RenderCommandEncoder> rawEnc4 =
+        cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4] : nil;
     if (!rawEnc4) return nullptr;
     waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(rawEnc4), spec.barrierPlan);
     activeTracePhysColorCount_ = spec.colorCount;
@@ -514,7 +511,8 @@ void MetalDirectBackendOps::finalizeMetal4RenderPassClose(
       for (std::uint8_t p = 0u; p < spec.colorCount; ++p) {
         finalColors[p] = mtlStoreToTraceOrd(spec.colorStoreActions[p]);
       }
-      const std::uint8_t finalDepth = spec.hasDepth ? mtlStoreToTraceOrd(spec.depthStoreAction) : 0u;
+      const std::uint8_t finalDepth =
+          spec.hasDepth ? mtlStoreToTraceOrd(spec.depthStoreAction) : 0u;
       const std::uint8_t finalStencil =
           spec.hasStencil ? mtlStoreToTraceOrd(spec.stencilStoreAction) : 0u;
       loweringTrace_->recordClosePass(std::move(finalColors), finalDepth, finalStencil);
@@ -833,7 +831,8 @@ bool MetalDirectBackendOps::resolveUpdateTextureHasDirtyRegions(
       for (std::uint32_t l = 0; l < mipPlan->copyLevels; ++l) {
         const std::uint32_t srcLevel = mipPlan->srcBase + l;
         const std::uint32_t mipW = dxmt9::d3d9::generated::mipDimClamped(src->desc.width, srcLevel);
-        const std::uint32_t mipH = dxmt9::d3d9::generated::mipDimClamped(src->desc.height, srcLevel);
+        const std::uint32_t mipH =
+            dxmt9::d3d9::generated::mipDimClamped(src->desc.height, srcLevel);
         const std::uint32_t mipD = dxmt9::d3d9::generated::mipDimClamped(src->desc.depth, srcLevel);
         auto boxNonEmpty = [&](std::uint32_t dl, std::uint32_t dt, std::uint32_t df,
                                std::uint32_t dr, std::uint32_t db,
@@ -1162,10 +1161,10 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
       const bool candidateClearDepth = match && (clear->aspects & 2u);
       const bool candidateClearStencil = match && (clear->aspects & 4u);
       const bool canOmitDsAspect = tbdr && hints.valid;
-      const bool omitDepth = hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth &&
-                             !candidateClearDepth &&
-                             (willHaveColorAttach ||
-                              (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
+      const bool omitDepth =
+          hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth && !candidateClearDepth &&
+          (willHaveColorAttach ||
+           (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
       if (hasDepthAspect && !omitDepth) {
         dsHasDepth = true;
         depthFormat = dsFmt;
@@ -1176,8 +1175,8 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
             ((s->undefinedAspectMask & 2u) != 0u) || hints.depthLoadDontCare;
         depthLoad = mtlLoadFromOrd(
             generated::tbdrResolveDsLoadActionOrd(dsClearDepth, tbdr, allowDepthDontCare));
-        depthStore =
-            mtlStoreFromOrd(generated::tbdrResolveDsStoreActionOrd(depthStorePending, depthEagerDiscard));
+        depthStore = mtlStoreFromOrd(
+            generated::tbdrResolveDsStoreActionOrd(depthStorePending, depthEagerDiscard));
       }
       if (hasStencilAspect) {
         const bool omitStencil = canOmitDsAspect && !hints.passUsesStencil &&
@@ -1201,8 +1200,8 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
           } else {
             stencilEagerDiscard = tbdr && ((hints.dsDiscardMask & 4u) != 0u);
             stencilStorePending = deferStore && !stencilEagerDiscard;
-            stencilLoad = mtlLoadFromOrd(
-                generated::tbdrResolveDsLoadActionOrd(dsClearStencil, tbdr, stencilUndefinedBefore));
+            stencilLoad = mtlLoadFromOrd(generated::tbdrResolveDsLoadActionOrd(
+                dsClearStencil, tbdr, stencilUndefinedBefore));
             stencilStore = mtlStoreFromOrd(
                 generated::tbdrResolveDsStoreActionOrd(stencilStorePending, stencilEagerDiscard));
           }
@@ -1212,13 +1211,12 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
           writes.count < writes.owningTextures.size()) {
         writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
       }
-      const bool dsNeedsPrivate =
-          (dsHasDepth &&
-           generated::tbdrAttachmentNeedsPrivateBacking(mtlLoadToTraceOrd(depthLoad),
-                                                        mtlStoreToTraceOrd(depthStore), false)) ||
-          (dsHasStencil &&
-           generated::tbdrAttachmentNeedsPrivateBacking(mtlLoadToTraceOrd(stencilLoad),
-                                                        mtlStoreToTraceOrd(stencilStore), false));
+      const bool dsNeedsPrivate = (dsHasDepth && generated::tbdrAttachmentNeedsPrivateBacking(
+                                                     mtlLoadToTraceOrd(depthLoad),
+                                                     mtlStoreToTraceOrd(depthStore), false)) ||
+                                  (dsHasStencil && generated::tbdrAttachmentNeedsPrivateBacking(
+                                                       mtlLoadToTraceOrd(stencilLoad),
+                                                       mtlStoreToTraceOrd(stencilStore), false));
       if (s->isMemoryless && dsNeedsPrivate) {
         if (!promoteMemorylessSurfaceChecked(ds)) {
           return false;
@@ -1265,8 +1263,8 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
     const bool needPrivateForSrgb =
         hints.srgbWriteEnable && !s->srgbTexture &&
         convert::toFormatMetalPolicy(s->desc, queue_.limits()).supportsSrgbView;
-    const bool needPrivate =
-        generated::tbdrAttachmentNeedsPrivateBacking(colorLoadOrd, colorStoreOrd, needPrivateForSrgb);
+    const bool needPrivate = generated::tbdrAttachmentNeedsPrivateBacking(
+        colorLoadOrd, colorStoreOrd, needPrivateForSrgb);
     if (s->isMemoryless && needPrivate) {
       if (!promoteMemorylessSurfaceChecked(rts[i])) {
         return false;
@@ -1580,9 +1578,9 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           } else {
             const std::uint8_t eagerOrd = activeTracePhysColorEagerStores_[p];
             closeSpec.colorStoreActions[p] =
-                eagerOrd == 0u ? MTLStoreActionDontCare
-                               : (eagerOrd == 3u ? MTLStoreActionMultisampleResolve
-                                                 : MTLStoreActionStore);
+                eagerOrd == 0u
+                    ? MTLStoreActionDontCare
+                    : (eagerOrd == 3u ? MTLStoreActionMultisampleResolve : MTLStoreActionStore);
           }
         }
         // Preserve pending store application even when loweringTrace_ is off.
@@ -1598,7 +1596,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
                              : (discardC ? MTLStoreActionDontCare : MTLStoreActionStore);
               closeSpec.colorStoreActions[i] = static_cast<std::uint32_t>(colorAction);
               closeSpec.applyColorStore[i] = true;
-              if (i >= closeSpec.colorCount) closeSpec.colorCount = static_cast<std::uint8_t>(i + 1u);
+              if (i >= closeSpec.colorCount)
+                closeSpec.colorCount = static_cast<std::uint8_t>(i + 1u);
               pool.updateSurfaceUndefinedAspectMask(activeRts_[i], discardC ? 0u : 1u,
                                                     discardC ? 1u : 0u);
               if (countersEnabled_) {
@@ -1619,9 +1618,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           if (countersEnabled_)
             perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(depthAction));
         } else {
-          closeSpec.depthStoreAction = activeTraceDepthEagerStore_ == 0u
-                                           ? MTLStoreActionDontCare
-                                           : MTLStoreActionStore;
+          closeSpec.depthStoreAction =
+              activeTraceDepthEagerStore_ == 0u ? MTLStoreActionDontCare : MTLStoreActionStore;
           if (activeDepthFormat_ != metal_base::PixelFormat::Invalid && countersEnabled_) {
             perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(
                 activeDepthEagerDiscard_ ? metal_base::StoreAction::DontCare
@@ -1649,9 +1647,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           if (countersEnabled_)
             perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(stencilAction));
         } else {
-          closeSpec.stencilStoreAction = activeTraceStencilEagerStore_ == 0u
-                                             ? MTLStoreActionDontCare
-                                             : MTLStoreActionStore;
+          closeSpec.stencilStoreAction =
+              activeTraceStencilEagerStore_ == 0u ? MTLStoreActionDontCare : MTLStoreActionStore;
           if (activeStencilFormat_ != metal_base::PixelFormat::Invalid && countersEnabled_) {
             perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(
                 activeStencilEagerDiscard_ ? metal_base::StoreAction::DontCare
@@ -1683,8 +1680,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex, true, closeWriteSubMasks);
         closeSpec.hasStageTimestamp = true;
-        closeSpec.stageTimestampBucket = activeFusedSubpassActive_ ? /*FusedSubpass=*/4u
-                                                                   : /*RenderPass=*/1u;
+        closeSpec.stageTimestampBucket =
+            activeFusedSubpassActive_ ? /*FusedSubpass=*/4u : /*RenderPass=*/1u;
         finalizeMetal4RenderPassClose(metal_direct::objcRawPtr(enc4), closeSpec);
       }
       activeMetal4RenderEncoder_.reset();
@@ -1976,18 +1973,17 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             .dLoadAction = MTLLoadActionLoad,
             .dStoreAction = MTLStoreActionStore,
             .hasStencil = hasStencil,
-            .sLoadAction = static_cast<std::uint32_t>(
-                stencilUnwrittenSkip ? MTLLoadActionDontCare : MTLLoadActionLoad),
-            .sStoreAction = static_cast<std::uint32_t>(
-                stencilUnwrittenSkip ? MTLStoreActionDontCare : MTLStoreActionStore),
+            .sLoadAction = static_cast<std::uint32_t>(stencilUnwrittenSkip ? MTLLoadActionDontCare
+                                                                           : MTLLoadActionLoad),
+            .sStoreAction = static_cast<std::uint32_t>(stencilUnwrittenSkip ? MTLStoreActionDontCare
+                                                                            : MTLStoreActionStore),
             .isMemoryless = false,
         };
         openSpec.barrierPlan = cbHazardTracker_.planRenderPass(
             std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false,
             std::span<const std::uint64_t>(&dsWriteSubMask, 1u));
-        id<MTL4RenderCommandEncoder> encoder =
-            metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(
-                beginMetal4RenderPassFromSpec(metal_direct::objcRawPtr(desc4), openSpec));
+        id<MTL4RenderCommandEncoder> encoder = metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(
+            beginMetal4RenderPassFromSpec(metal_direct::objcRawPtr(desc4), openSpec));
         if (encoder) {
           if (loweringTrace_) {
             loweringTrace_->recordPartialClear(
@@ -2129,11 +2125,9 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     if (countersEnabled_ && loadAction == MTLLoadActionDontCare) {
       perf::countRenderPassLoadActionColorDontCare(fullscreenOverwrite);
     }
-    const std::uint32_t storeOrd =
-        generated::tbdrResolveColorStoreActionOrd(false, false, elided);
+    const std::uint32_t storeOrd = generated::tbdrResolveColorStoreActionOrd(false, false, elided);
     const MTLStoreAction storeAction = mtlStoreFromOrd(storeOrd);
-    const bool needPrivate =
-        generated::tbdrAttachmentNeedsPrivateBacking(loadOrd, storeOrd, false);
+    const bool needPrivate = generated::tbdrAttachmentNeedsPrivateBacking(loadOrd, storeOrd, false);
     if (s->isMemoryless && needPrivate) {
       if (!promoteMemorylessSurfaceChecked(rtH)) {
         return false;
@@ -2206,8 +2200,8 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
             ((s->undefinedAspectMask & 2u) != 0u) || mergedHints.depthLoadDontCare;
         depthLoad = mtlLoadFromOrd(
             generated::tbdrResolveDsLoadActionOrd(dsClearDepth, true, allowDepthDontCare));
-        depthStore = mtlStoreFromOrd(
-            generated::tbdrResolveDsStoreActionOrd(false, depthEagerDiscard));
+        depthStore =
+            mtlStoreFromOrd(generated::tbdrResolveDsStoreActionOrd(false, depthEagerDiscard));
       }
       if (dsHasStencil) {
         const bool stencilUndefinedBefore = (s->undefinedAspectMask & 4u) != 0u;
@@ -2218,19 +2212,18 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         stencilEagerDiscard = unwrittenElide || ((mergedHints.dsDiscardMask & 4u) != 0u);
         stencilLoad = mtlLoadFromOrd(
             generated::tbdrResolveDsLoadActionOrd(dsClearStencil, true, stencilUndefinedBefore));
-        stencilStore = mtlStoreFromOrd(
-            generated::tbdrResolveDsStoreActionOrd(false, stencilEagerDiscard));
+        stencilStore =
+            mtlStoreFromOrd(generated::tbdrResolveDsStoreActionOrd(false, stencilEagerDiscard));
         if (unwrittenElide && countersEnabled_) {
           perf::countRenderPassUnwrittenStencilElided();
         }
       }
-      const bool dsNeedsPrivate =
-          (dsHasDepth &&
-           generated::tbdrAttachmentNeedsPrivateBacking(mtlLoadToTraceOrd(depthLoad),
-                                                        mtlStoreToTraceOrd(depthStore), false)) ||
-          (dsHasStencil &&
-           generated::tbdrAttachmentNeedsPrivateBacking(mtlLoadToTraceOrd(stencilLoad),
-                                                        mtlStoreToTraceOrd(stencilStore), false));
+      const bool dsNeedsPrivate = (dsHasDepth && generated::tbdrAttachmentNeedsPrivateBacking(
+                                                     mtlLoadToTraceOrd(depthLoad),
+                                                     mtlStoreToTraceOrd(depthStore), false)) ||
+                                  (dsHasStencil && generated::tbdrAttachmentNeedsPrivateBacking(
+                                                       mtlLoadToTraceOrd(stencilLoad),
+                                                       mtlStoreToTraceOrd(stencilStore), false));
       if (s->isMemoryless && dsNeedsPrivate) {
         if (!promoteMemorylessSurfaceChecked(sharedDs)) {
           return false;

@@ -59,8 +59,7 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
            instruction.opcode == kDXMT9_INTERNAL_CALL_BEGIN);
       const bool isBlockExit =
           (instruction.opcode == kD3DSIO_ENDIF || instruction.opcode == kD3DSIO_ENDLOOP ||
-           instruction.opcode == kD3DSIO_ENDREP ||
-           instruction.opcode == kDXMT9_INTERNAL_CALL_END);
+           instruction.opcode == kD3DSIO_ENDREP || instruction.opcode == kDXMT9_INTERNAL_CALL_END);
       const bool isEarlyExit =
           (instruction.opcode == kD3DSIO_RET || instruction.opcode == kD3DSIO_BREAK ||
            instruction.opcode == kD3DSIO_BREAKC || instruction.opcode == kD3DSIO_BREAKP ||

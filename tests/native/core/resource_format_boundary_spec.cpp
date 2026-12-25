@@ -1029,7 +1029,8 @@ void testIntzDepthSampleableFormatMapping() {
     check(info->depthStencil, "INTZ is a depth-stencil format");
     check(!info->renderTarget, "INTZ is not a color render target");
     check(!info->compressed, "INTZ is not block-compressed");
-    checkEq(info->bytesPerPixel, 8u, "INTZ is eight bytes per pixel (Depth32Float_Stencil8 storage)");
+    checkEq(info->bytesPerPixel, 8u,
+            "INTZ is eight bytes per pixel (Depth32Float_Stencil8 storage)");
     checkEq(info->backendFormat, BackendPixelFormat::Depth32Float_Stencil8,
             "INTZ backend pixel format is Depth32Float_Stencil8");
   }

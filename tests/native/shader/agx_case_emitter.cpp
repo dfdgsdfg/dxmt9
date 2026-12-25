@@ -221,7 +221,8 @@ bool writeBinaryFile(const char* path, std::span<const u8> bytes) {
   if (!out) {
     return false;
   }
-  out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  out.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
   return out.good();
 }
 
@@ -265,12 +266,9 @@ std::expected<std::vector<u8>, std::string> emitAirMetallibForStage(
 
 int main(int argc, const char** argv) {
   static const char* const kCases[] = {
-      "dxmt9_vs20_def_relative_no_spill",
-      "dxmt9_vs30_sincos_sat_opaque",
-      "dxmt9_ps20_alphatest_sample_mask",
-      "dxmt9_ffp_opaque_earlyz",
-      "dxmt9_vs30_sincos_sat_opaque_air",
-      "dxmt9_ps20_alphatest_sample_mask_air",
+      "dxmt9_vs20_def_relative_no_spill", "dxmt9_vs30_sincos_sat_opaque",
+      "dxmt9_ps20_alphatest_sample_mask", "dxmt9_ffp_opaque_earlyz",
+      "dxmt9_vs30_sincos_sat_opaque_air", "dxmt9_ps20_alphatest_sample_mask_air",
       "dxmt9_ffp_opaque_earlyz_air",
   };
 

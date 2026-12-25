@@ -1566,8 +1566,8 @@ void AirEmitState::emitBody() {
                   const u32 loaded = loadVolatileVecCached(ptrParam, b.constValueId(cZeroI32));
                   const u32 f = emitInstr(bbIdx, kFuncInstExtractElt, true,
                                           {loaded, b.constValueId(cThreeI32)}, {true, true});
-                  blockBoolMaskVal = emitInstr(bbIdx, kFuncInstCast, true, {f, b.i32Ty, kCastBitcast},
-                                               {true, false, false});
+                  blockBoolMaskVal = emitInstr(bbIdx, kFuncInstCast, true,
+                                               {f, b.i32Ty, kCastBitcast}, {true, false, false});
                 }
                 const u32 shifted = emitBinop(bbIdx, kBinopLshr, blockBoolMaskVal,
                                               b.constValueId(loadConstIdxConstIdx[instIdx]));
@@ -1664,9 +1664,8 @@ void AirEmitState::emitBody() {
                     const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
                     const u32 isPos = emitFcmp(bbIdx, kFcmpOgt, s, zero);
                     const u32 safeS = emitSelect(bbIdx, isPos, s, one);
-                    const u32 rawRsq =
-                        emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true,
-                                 {safeS});
+                    const u32 rawRsq = emitCall(
+                        bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {safeS});
                     const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawRsq, fltMax);
                     const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawRsq);
                     const u32 tooLow = emitFcmp(bbIdx, kFcmpOlt, clampedHi, zero);
@@ -1701,9 +1700,8 @@ void AirEmitState::emitBody() {
                     const u32 negFltMax = b.constValueId(negFltMaxF32ForLanes(effLanes));
                     const u32 isPos = emitFcmp(bbIdx, kFcmpOgt, s, zero);
                     const u32 safeS = emitSelect(bbIdx, isPos, s, one);
-                    const u32 rawLog =
-                        emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true,
-                                 {safeS});
+                    const u32 rawLog = emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix),
+                                                true, {safeS});
                     const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawLog, fltMax);
                     const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawLog);
                     const u32 tooLow = emitFcmp(bbIdx, kFcmpOlt, clampedHi, negFltMax);
@@ -1766,8 +1764,8 @@ void AirEmitState::emitBody() {
                     if (!isAlreadyRoundedInBlock(isAlreadyRoundedInBlock, u.src.id, bbIdx, 0u)) {
                       const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
                       const std::string srcSuffix = floatVecSuffix(srcLanes);
-                      rounded = emitCall(
-                          bbIdx, requireIntrinsicFn("air.fast_round" + srcSuffix), true, {s});
+                      rounded = emitCall(bbIdx, requireIntrinsicFn("air.fast_round" + srcSuffix),
+                                         true, {s});
                     }
                     irValToLlvmVal[instIdx] =
                         emitInstr(bbIdx, kFuncInstCast, true, {rounded, irTy, kCastFpToSi},
@@ -1801,8 +1799,8 @@ void AirEmitState::emitBody() {
                   const u32 lhsVec = getValForMask(bbIdx, bin.lhs.id, wantMask);
                   const u32 rhsVec = getValForMask(bbIdx, bin.rhs.id, wantMask);
                   const std::string dSuf = ".v" + std::to_string(wantLanes) + "f32";
-                  irValToLlvmVal[instIdx] = emitCall(
-                      bbIdx, requireIntrinsicFn("air.dot" + dSuf), true, {lhsVec, rhsVec});
+                  irValToLlvmVal[instIdx] =
+                      emitCall(bbIdx, requireIntrinsicFn("air.dot" + dSuf), true, {lhsVec, rhsVec});
                   return;
                 }
                 if (bin.op == BinaryKind::Crs) {
@@ -1913,8 +1911,8 @@ void AirEmitState::emitBody() {
                       irValToLlvmVal[instIdx] =
                           emitBinop(bbIdx, kBinopMul, r2, r, /*fpFastMath=*/false);
                     } else {
-                      const u32 lg = emitCall(
-                          bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true, {a});
+                      const u32 lg =
+                          emitCall(bbIdx, requireIntrinsicFn("air.fast_log2" + suffix), true, {a});
                       const u32 prod = emitBinop(bbIdx, kBinopMul, rhs, lg, true);
                       const u32 rawPow = emitCall(
                           bbIdx, requireIntrinsicFn("air.fast_exp2" + suffix), true, {prod});
@@ -2052,8 +2050,8 @@ void AirEmitState::emitBody() {
                 const u32 cv = fetchOp(t.c.id, false);
                 switch (t.op) {
                   case TernaryKind::Mad:
-                    irValToLlvmVal[instIdx] = emitCall(
-                        bbIdx, requireIntrinsicFn("air.fma" + suffix), true, {av, bv, cv});
+                    irValToLlvmVal[instIdx] =
+                        emitCall(bbIdx, requireIntrinsicFn("air.fma" + suffix), true, {av, bv, cv});
                     break;
                   case TernaryKind::Lrp: {
                     const u32 diff = emitBinop(bbIdx, kBinopSub, bv, cv, true);
@@ -2282,8 +2280,8 @@ void AirEmitState::emitBody() {
                   return;
                 }
                 if (isShadowCompareSampler(sd)) {
-                  const u32 ref = emitCall(
-                      bbIdx, requireIntrinsicFn("air.saturate.f32"), true, {shadowRawRef});
+                  const u32 ref =
+                      emitCall(bbIdx, requireIntrinsicFn("air.saturate.f32"), true, {shadowRawRef});
                   // Metal depth2d::sample_compare has no gradient2d overload; Grad uses default LOD.
                   u32 args1 = b.constValueId(cZeroF32);
                   if ((st.kind == SampleKind::Lod || st.kind == SampleKind::Bias) &&

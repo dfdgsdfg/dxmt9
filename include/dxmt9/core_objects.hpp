@@ -109,8 +109,8 @@ public:
     (void)dst;
     return false;
   }
-  virtual void addTextureDirtyBox(TextureHandle handle, u32 slice, u32 level, bool hasBox,
-                                  u32 left, u32 top, u32 front, u32 right, u32 bottom, u32 back) {
+  virtual void addTextureDirtyBox(TextureHandle handle, u32 slice, u32 level, bool hasBox, u32 left,
+                                  u32 top, u32 front, u32 right, u32 bottom, u32 back) {
     (void)handle;
     (void)slice;
     (void)level;
@@ -489,10 +489,9 @@ private:
       u32 protocol, u64 hwnd, u64 layerToken, HResult& failure,
       std::shared_ptr<dxmt9::HeadlessPresentOutput>* outHeadless = nullptr) const noexcept;
   std::shared_ptr<dxmt9::Device> lockUpperDevice() const noexcept;
-  void unregisterPresenter(
-      std::shared_ptr<dxmt9::Presenter>* outDropped = nullptr,
-      std::shared_ptr<dxmt9::HeadlessPresentOutput>* outDroppedHeadless = nullptr)
-      DXMT9_REQUIRES(wsiMutex_);
+  void unregisterPresenter(std::shared_ptr<dxmt9::Presenter>* outDropped = nullptr,
+                           std::shared_ptr<dxmt9::HeadlessPresentOutput>* outDroppedHeadless =
+                               nullptr) DXMT9_REQUIRES(wsiMutex_);
   class UnixQuiescenceWitness;
   class RegisteredPresenterCandidate;
   struct WsiBindingMetadata {

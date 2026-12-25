@@ -296,9 +296,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
 
   const bool emitLodBias = context.samplerLodBias && hasTextureParams;
   const bool fcEnabled = context.useFunctionConstants;
-  const bool fcFogEligible =
-      fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
-      shaders::vsoutEmitFogFactor(context.vsOutLayout);
+  const bool fcFogEligible = fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
+                             shaders::vsoutEmitFogFactor(context.vsOutLayout);
   const bool emitFog = !context.stripFogForDebug && (fcFogEligible || context.fogActive);
   const bool emitAlphaTest =
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
@@ -539,7 +538,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0x8u);
     }
     if (!isFetch4 && stage < core::kMaxFragmentSamplers) {
-      const u32 floatFill = static_cast<u32>((context.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
+      const u32 floatFill =
+          static_cast<u32>((context.floatRtOneFillPacked >> (stage * 2u)) & 0x3ull);
       if (floatFill == 1u) {
         sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0xeu);
       } else if (floatFill == 2u) {
@@ -561,9 +561,8 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       const bool is3dCoord = samplerKind != shaders::generated::FfpSamplerKind::Tex2D;
       const u32 prevColorOp = st > 0u ? key.stages[st - 1u].colorOp : 0u;
       const auto bumpMode = shaders::generated::resolveFfpStageBumpMode(st, prevColorOp);
-      const u32 projLane =
-          drawshader::resolveProjectedDivisorLane(key.programmableVertexShader,
-                                                  sk.texTransformFlags, sk.texType);
+      const u32 projLane = drawshader::resolveProjectedDivisorLane(
+          key.programmableVertexShader, sk.texTransformFlags, sk.texType);
 
       ValueId texColor{};
       if (hasTexture) {
@@ -678,12 +677,12 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
                                    RuntimeUniformField::FfpPsFogEnd, ValueType::f32Ty(1u));
     const ValueId fogDensity = b.loadU(RuntimeUniformSource::FfpPsConsts,
                                        RuntimeUniformField::FfpPsFogDensity, ValueType::f32Ty(1u));
-    const ValueId runtimeFogSrc = b.loadU(RuntimeUniformSource::FfpPsConsts,
-                                          RuntimeUniformField::FfpPsFogSource, ValueType::u32Ty(1u));
+    const ValueId runtimeFogSrc =
+        b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsFogSource,
+                ValueType::u32Ty(1u));
     const ValueId vFog = b.sat1(b.emit(ValueType::f32Ty(1u), LoadInput{inFogId}));
     const ValueId vpos = b.emit(ValueType::f32Ty(4u), LoadInput{inPosId});
-    const ValueId invPosW =
-        b.div1(b.cF(1.0f), b.max1(b.abs1(b.lane(vpos, 3u)), b.cF(1.0e-8f)));
+    const ValueId invPosW = b.div1(b.cF(1.0f), b.max1(b.abs1(b.lane(vpos, 3u)), b.cF(1.0e-8f)));
     const ValueId fogDepth =
         b.sel1(b.cmp1(BinaryKind::Eq, runtimeFogSrc, b.cU(2u)), invPosW, b.lane(vpos, 2u));
 
@@ -1268,8 +1267,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
             : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
     if (shaders::generated::pointScaleActive(layout->preTransformed, key.pointScaleEnable)) {
       const ValueId pDist = b.length3(cameraPos);
-      const ValueId vpH =
-          b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportSize) + sizeof(float));
+      const ValueId vpH = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportSize) + sizeof(float));
       const ValueId scaleA = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleA));
       const ValueId scaleB = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleB));
       const ValueId scaleC = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleC));

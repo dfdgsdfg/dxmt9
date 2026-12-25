@@ -653,22 +653,20 @@ void MetalDirectBackendOps::recordTracedDraw(
   for (std::size_t i = 0u; i < 4u; ++i) {
     rtOwningIds[i] = s.renderTargets[i] ? resolveOwningTextureId(s.renderTargets[i]) : 0u;
   }
-  const std::uint8_t dsMask = s.depthStencil ? resolveSurfaceSupportedAspectMask(s.depthStencil)
-                                             : 0u;
+  const std::uint8_t dsMask =
+      s.depthStencil ? resolveSurfaceSupportedAspectMask(s.depthStencil) : 0u;
   const std::uint8_t attachedDsMask = static_cast<std::uint8_t>(
       (activeTraceDsHasDepth_ ? 2u : 0u) | (activeTraceDsHasStencil_ ? 4u : 0u));
-  auto access = computeTracedDrawAccess(s, static_cast<std::uint8_t>(dsMask & attachedDsMask),
-                                        rtOwningIds);
+  auto access =
+      computeTracedDrawAccess(s, static_cast<std::uint8_t>(dsMask & attachedDsMask), rtOwningIds);
   const std::uint8_t overwriteMask = computeFullscreenOpaqueOverwriteMask(
       s, recordType, drawHeader, bufferSnapshots, upData.vertex, upData.index, nullptr);
   std::vector<TbdrSubSampleRef> extSampled;
   const std::uint32_t boundSampMask =
-      s.nonNullTextureMask &
-      generated::tbdrActiveDrawSampledMask(resolveSampledTextureMask(s), 0u,
-                                           lastBoundFragmentlessDepthOnly_);
-  const std::uint32_t extSampMask = activeFusedSubpassActive_
-                                        ? (boundSampMask & ~activeSubpassFusedSamplerMask_)
-                                        : boundSampMask;
+      s.nonNullTextureMask & generated::tbdrActiveDrawSampledMask(resolveSampledTextureMask(s), 0u,
+                                                                  lastBoundFragmentlessDepthOnly_);
+  const std::uint32_t extSampMask =
+      activeFusedSubpassActive_ ? (boundSampMask & ~activeSubpassFusedSamplerMask_) : boundSampMask;
   std::uint32_t sampMask = extSampMask;
   while (sampMask != 0u) {
     const unsigned slot = static_cast<unsigned>(std::countr_zero(sampMask));
@@ -722,11 +720,10 @@ void MetalDirectBackendOps::recordTracedDraw(
     cap.tbdrCtx.tileReadPhys = activeTraceTileReadPhys_;
     crossCertifyCapture_->draws.push_back(std::move(cap));
   }
-  loweringTrace_->recordDraw(activeTraceOpId_, access,
-                             static_cast<std::uint8_t>(overwriteMask & 0x0fu),
-                             (overwriteMask & 0x10u) != 0u, false, std::move(extSampled),
-                             std::move(tileReads), hasActiveOcclusionQuery(),
-                             std::move(shaderTileInputs), true);
+  loweringTrace_->recordDraw(
+      activeTraceOpId_, access, static_cast<std::uint8_t>(overwriteMask & 0x0fu),
+      (overwriteMask & 0x10u) != 0u, false, std::move(extSampled), std::move(tileReads),
+      hasActiveOcclusionQuery(), std::move(shaderTileInputs), true);
 }
 
 IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
@@ -742,11 +739,11 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
       !cachedStageInIndexed_ || cachedStageInUp_ || cachedStageInBaseVertexNeg_ ||
       draw.baseVertex < 0 || !hasBoundVsVolatile_ ||
       (!lastBoundFragmentlessDepthOnly_ && !hasBoundFsVolatile_) || !cachedStreamFreqValid_ ||
-      s.streamFreqDirty ||
-      !cachedIbViewValid_ || !s.indexBuffer || cachedIbHandle_ != s.indexBuffer ||
-      !cachedIbBuffer_.handle || !cachedIbGpuAddr_ || !inStreamBufferOverrides_.empty() ||
-      deferredOcclusionScope_ || activePassVisibilityCounting_ || tableTexInvalidated_ ||
-      tableBufInvalidated_ || bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
+      s.streamFreqDirty || !cachedIbViewValid_ || !s.indexBuffer ||
+      cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle || !cachedIbGpuAddr_ ||
+      !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
+      activePassVisibilityCounting_ || tableTexInvalidated_ || tableBufInvalidated_ ||
+      bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
       (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_) ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
     if (countersEnabled_) {
@@ -962,14 +959,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (element.stream < kMaxStreams) consumed |= 1u << element.stream;
       if (element.usage == 9u) hasPositionT = true;  // D3DDECLUSAGE_POSITIONT
     }
-    cachedDeclPreTransformed_ =
-        hasPositionT ||
-        (cachedDeclSnapshot_.elements.empty() && (cachedDeclSnapshot_.fvf & 0x0Eu) == 0x04u);
+    cachedDeclPreTransformed_ = hasPositionT || (cachedDeclSnapshot_.elements.empty() &&
+                                                 (cachedDeclSnapshot_.fvf & 0x0Eu) == 0x04u);
     cachedConsumedStreams_ = consumed ? consumed : 1u;
   }
-  if (!s.vertexDeclaration &&
-      (cachedDeclHandle_ || cachedDeclSnapshot_.fvf != s.fvf ||
-       (s.fvf != 0u && cachedDeclSnapshot_.elements.empty()))) {
+  if (!s.vertexDeclaration && (cachedDeclHandle_ || cachedDeclSnapshot_.fvf != s.fvf ||
+                               (s.fvf != 0u && cachedDeclSnapshot_.elements.empty()))) {
     cachedDeclHandle_ = {};
     cachedDeclSnapshot_.fvf = s.fvf;
     cachedDeclSnapshot_.elements.clear();
@@ -2210,31 +2205,29 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           ? ((has(s.encoderDirty, DirectDirtyMask::Samplers) ? 0xfffffu : s.dirtySamplerMask) &
              0xfffffu)
           : 0u;
-  const u32 incomingSampStateOnly =
-      has(dirty, DirectDirtyMask::Samplers)
-          ? (has(s.encoderDirty, DirectDirtyMask::Samplers)
-                 ? incomingSampDirty
-                 : (s.dirtySamplerStateOnlyMask & incomingSampDirty))
-          : 0u;
+  const u32 incomingSampStateOnly = has(dirty, DirectDirtyMask::Samplers)
+                                        ? (has(s.encoderDirty, DirectDirtyMask::Samplers)
+                                               ? incomingSampDirty
+                                               : (s.dirtySamplerStateOnlyMask & incomingSampDirty))
+                                        : 0u;
   const u32 pendingSampMask = (incomingSampDirty | deferredSampBindMask_) & 0xfffffu;
   const u32 pendingSampStateOnly =
       (incomingSampStateOnly | deferredSampStateOnlyMask_) & pendingSampMask;
   const u32 effectiveTexDirtyMask =
       generated::tbdrEffectiveTexDirtyMask(texDirtyMask, activeSubpassFusedSamplerMask_);
   const u32 pendingTexMask = (effectiveTexDirtyMask | deferredTexBindMask_) & 0xfffffu;
-  const bool needSampledMask = generated::tbdrNeedSampledMask(
-      pendingTexMask, pendingSampMask, passDeferredTexHazardMask_);
+  const bool needSampledMask =
+      generated::tbdrNeedSampledMask(pendingTexMask, pendingSampMask, passDeferredTexHazardMask_);
   const u32 rawSampledMask = needSampledMask ? resolveSampledTextureMask(s) : 0u;
   const std::uint32_t sampledMask = generated::tbdrActiveDrawSampledMask(
       rawSampledMask, activeSubpassFusedSamplerMask_, lastBoundFragmentlessDepthOnly_);
-  const u32 texBindNowMask = generated::tbdrActiveTexBindMask(
-      effectiveTexDirtyMask, deferredTexBindMask_, sampledMask, boundWritableTexMask_,
-      activeWriteTextures_.count);
-  u32 nextDeferredTexMask = generated::tbdrDeferredTexBindMask(
-      effectiveTexDirtyMask, deferredTexBindMask_, sampledMask, boundWritableTexMask_,
-      activeWriteTextures_.count);
-  const u32 sampDirtyMask =
-      generated::tbdrActiveSampBindMask(pendingSampMask, sampledMask);
+  const u32 texBindNowMask =
+      generated::tbdrActiveTexBindMask(effectiveTexDirtyMask, deferredTexBindMask_, sampledMask,
+                                       boundWritableTexMask_, activeWriteTextures_.count);
+  u32 nextDeferredTexMask =
+      generated::tbdrDeferredTexBindMask(effectiveTexDirtyMask, deferredTexBindMask_, sampledMask,
+                                         boundWritableTexMask_, activeWriteTextures_.count);
+  const u32 sampDirtyMask = generated::tbdrActiveSampBindMask(pendingSampMask, sampledMask);
   const u32 nextDeferredSampMask =
       generated::tbdrDeferredSampBindMask(pendingSampMask, sampledMask);
   u32 tsMask = texBindNowMask | sampDirtyMask;
@@ -2347,8 +2340,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         // Skip 14-word sampler key hash + map lookup only when dirtySamplerMask was
         // triggered solely by a texture bind whose resolved LOD AND depth-compare
         // mode both match the sampler already bound on this slot (R-VERIF-24.4).
-        if (!has(s.encoderDirty, DirectDirtyMask::Samplers) &&
-            (pendingSampStateOnly & bit) == 0u &&
+        if (!has(s.encoderDirty, DirectDirtyMask::Samplers) && (pendingSampStateOnly & bit) == 0u &&
             (cachedBoundSamplerLodValidMask_ & bit) != 0u && cachedBoundSamplerLod_[i] == lod &&
             ((cachedBoundSamplerDepthCompareMask_ & bit) != 0u) == depthCompare) {
           continue;
@@ -2439,8 +2431,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           encoder.setVertexSamplerStates(vertSampToBind.data(), vertSampGpuIds.data(), start, len);
         });
   }
-  deferredTexBindMask_ =
-      nextDeferredTexMask | (texDirtyMask & activeSubpassFusedSamplerMask_);
+  deferredTexBindMask_ = nextDeferredTexMask | (texDirtyMask & activeSubpassFusedSamplerMask_);
   deferredSampBindMask_ = nextDeferredSampMask;
   deferredSampStateOnlyMask_ = pendingSampStateOnly & nextDeferredSampMask;
   if (texDirtyMask != 0u) {

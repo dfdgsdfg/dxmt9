@@ -144,10 +144,10 @@ public:
   }
 
   constexpr bool recordEmitResult(bool recordAccepted) noexcept {
-    const auto ev = recordAccepted ? PeChunkCommitEvent::EmitAccepted
-                                   : (recordCount_ <= 1u
-                                          ? PeChunkCommitEvent::EmitRolledBackEmpty
-                                          : PeChunkCommitEvent::EmitRolledBackNonEmpty);
+    const auto ev = recordAccepted
+                        ? PeChunkCommitEvent::EmitAccepted
+                        : (recordCount_ <= 1u ? PeChunkCommitEvent::EmitRolledBackEmpty
+                                              : PeChunkCommitEvent::EmitRolledBackNonEmpty);
     const auto step = dxmt9::d3d9::generated::stepPeChunkCommit(phase_, ev);
     if (!step.valid) return false;
     phase_ = step.next;
@@ -206,8 +206,7 @@ public:
   }
 
   constexpr bool poison() noexcept {
-    const auto step =
-        dxmt9::d3d9::generated::stepPeChunkCommit(phase_, PeChunkCommitEvent::Poison);
+    const auto step = dxmt9::d3d9::generated::stepPeChunkCommit(phase_, PeChunkCommitEvent::Poison);
     if (!step.valid) return false;
     phase_ = step.next;
     bridgeAccepted_ = false;

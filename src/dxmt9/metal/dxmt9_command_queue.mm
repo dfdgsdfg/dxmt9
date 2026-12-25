@@ -380,7 +380,8 @@ bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
   task.bytes.assign(patchBytes.begin(), patchBytes.end());
   task.completionToken = std::move(keepAlive);
   const bool enqueued = directEncodeQueue_.enqueueBufferPatch(std::move(task), waitIfFull);
-  if (!enqueued && !waitIfFull && outQueueFull && !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+  if (!enqueued && !waitIfFull && outQueueFull &&
+      !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
     *outQueueFull = true;
   }
   return enqueued;
@@ -468,9 +469,8 @@ bool CommandQueue::drainDirectEncodeQueue() {
   }
   const bool seqDone = completedSeqIdAcquire() >= target;
   const bool orphanCbDone = !orphanCbActive_.load(std::memory_order_acquire);
-  const bool orphanBlitsDone =
-      orphanBlitCompleted_.load(std::memory_order_acquire) >=
-      orphanBlitSubmitted_.load(std::memory_order_acquire);
+  const bool orphanBlitsDone = orphanBlitCompleted_.load(std::memory_order_acquire) >=
+                               orphanBlitSubmitted_.load(std::memory_order_acquire);
   return seqDone && orphanCbDone && orphanBlitsDone &&
          !queryPendingTerminal_.load(std::memory_order_acquire) &&
          !directEncodeQueue_.progress().failStop;
@@ -502,8 +502,8 @@ void mergeDirtySnapshotIntoPool(
 }
 }  // namespace
 
-bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
-    void (*beforeWorkerRestart)(void*) noexcept, void* ctx) {
+bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerRestart)(void*) noexcept,
+                                                        void* ctx) {
   const auto p0 = directEncodeQueue_.progress();
   if (p0.stopped) return false;
   if (!p0.failStop) {
@@ -532,9 +532,9 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(
   }
   // C20: wake any waiters blocked on present ordinal boundaries across recovery.
   presentCompletedCv_.notify_all();
-  directEncodedSeqId_.store(std::max(directEncodedSeqId_.load(std::memory_order_acquire),
-                                     p.lastAdmittedSeqId),
-                            std::memory_order_release);
+  directEncodedSeqId_.store(
+      std::max(directEncodedSeqId_.load(std::memory_order_acquire), p.lastAdmittedSeqId),
+      std::memory_order_release);
   queryPendingTerminal_.store(false, std::memory_order_release);
   orphanCbActive_.store(false, std::memory_order_release);
   const auto submittedOrphans = orphanBlitSubmitted_.load(std::memory_order_acquire);
@@ -1121,7 +1121,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
         certifySession.snapshotInitialSurfaces(chunk, encoder.state(), ops);
         const std::uint64_t opIdBase = certifySession.allocOpIdBase(chunk.recordCount);
         (void)direct_wire::extractD3d9ChunkOpsFromWire(chunk, encoder.state(), ops, opIdBase,
-                                                      certifySession);
+                                                       certifySession);
         options.traceLowering = true;
         options.traceOpIdBase = opIdBase;
         ops.setLoweringTrace(&certifySession.trace);

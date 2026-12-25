@@ -102,10 +102,9 @@ static DWORD setTextureLod(D3D9PeSurfaceTextureContext* context,
   if (FAILED(hr)) return hr;
   if (recordVolumeDirtyBox) {
     const HRESULT dirtyHr = hr32(dxmt9c_texture_add_dirty_subresource_box(
-        texture, 0u, level, 1u, static_cast<uint32_t>(box->Left),
-        static_cast<uint32_t>(box->Top), static_cast<uint32_t>(box->Front),
-        static_cast<uint32_t>(box->Right), static_cast<uint32_t>(box->Bottom),
-        static_cast<uint32_t>(box->Back)));
+        texture, 0u, level, 1u, static_cast<uint32_t>(box->Left), static_cast<uint32_t>(box->Top),
+        static_cast<uint32_t>(box->Front), static_cast<uint32_t>(box->Right),
+        static_cast<uint32_t>(box->Bottom), static_cast<uint32_t>(box->Back)));
     if (FAILED(dirtyHr)) {
       (void)dxmt9c_texture_unlock_rect(texture, level);
       return dirtyHr;
@@ -719,10 +718,9 @@ public:
         const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
         if (FAILED(flushHr)) return flushHr;
       }
-      return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 1u, static_cast<uint32_t>(pRect->left),
-                                               static_cast<uint32_t>(pRect->top), 0u,
-                                               static_cast<uint32_t>(pRect->right),
-                                               static_cast<uint32_t>(pRect->bottom), 1u));
+      return hr32(dxmt9c_texture_add_dirty_box(
+          t_, 0u, 1u, static_cast<uint32_t>(pRect->left), static_cast<uint32_t>(pRect->top), 0u,
+          static_cast<uint32_t>(pRect->right), static_cast<uint32_t>(pRect->bottom), 1u));
     }
     if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
         level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
@@ -1204,8 +1202,8 @@ public:
           static_cast<uint32_t>(pRect->top), 0u, static_cast<uint32_t>(pRect->right),
           static_cast<uint32_t>(pRect->bottom), 1u));
     }
-    return hr32(dxmt9c_texture_add_dirty_box(t_, static_cast<uint32_t>(face), 0u, 0u, 0u, 0u, 0u,
-                                             0u, 0u));
+    return hr32(
+        dxmt9c_texture_add_dirty_box(t_, static_cast<uint32_t>(face), 0u, 0u, 0u, 0u, 0u, 0u, 0u));
   }
 };
 
@@ -1588,12 +1586,10 @@ public:
         const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
         if (FAILED(flushHr)) return flushHr;
       }
-      return hr32(dxmt9c_texture_add_dirty_box(t_, 0u, 1u, static_cast<uint32_t>(pBox->Left),
-                                               static_cast<uint32_t>(pBox->Top),
-                                               static_cast<uint32_t>(pBox->Front),
-                                               static_cast<uint32_t>(pBox->Right),
-                                               static_cast<uint32_t>(pBox->Bottom),
-                                               static_cast<uint32_t>(pBox->Back)));
+      return hr32(dxmt9c_texture_add_dirty_box(
+          t_, 0u, 1u, static_cast<uint32_t>(pBox->Left), static_cast<uint32_t>(pBox->Top),
+          static_cast<uint32_t>(pBox->Front), static_cast<uint32_t>(pBox->Right),
+          static_cast<uint32_t>(pBox->Bottom), static_cast<uint32_t>(pBox->Back)));
     }
     if (level0DescValid_ && level0Desc_.pool != D3DPOOL_MANAGED &&
         level0Desc_.pool != D3DPOOL_SYSTEMMEM) {

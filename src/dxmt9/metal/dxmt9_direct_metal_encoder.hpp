@@ -388,10 +388,9 @@ public:
   // resolved handles retain the wire handle table's indexing. Surface ops are
   // STRETCH_RECT, COLOR_FILL, UPDATE_TEXTURE, UPDATE_SURFACE,
   // RESZ_DEPTH_RESOLVE, and GENERATE_MIPMAPS.
-  virtual bool emitSurfaceOp(
-      std::uint32_t recordType, std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      const DirectUpdateTextureDirtySnapshot* dirtySnapshot = nullptr) = 0;
+  virtual bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
+                             std::span<const DirectWireHandleRef> resolvedHandles,
+                             const DirectUpdateTextureDirtySnapshot* dirtySnapshot = nullptr) = 0;
   virtual bool emitQueryIssue(std::span<const std::byte> payload,
                               std::span<const DirectWireHandleRef> resolvedHandles,
                               std::uint64_t chunkSeqId) = 0;

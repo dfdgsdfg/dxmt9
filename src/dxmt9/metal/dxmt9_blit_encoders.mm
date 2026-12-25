@@ -77,7 +77,8 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
     }
     if (surface->isMemoryless && !surface->resolveTexture) {
       if (!pool.promoteMemorylessSurfaceToPrivate(
-              device, limits, desc.source, std::max<std::uint64_t>(1u, queue.completedSeqIdAcquire()))) {
+              device, limits, desc.source,
+              std::max<std::uint64_t>(1u, queue.completedSeqIdAcquire()))) {
         return false;
       }
       surface = pool.findSurface(desc.source.value);
@@ -107,15 +108,13 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
   if (!sourceTexture || blockBytes == 0u) {
     return false;
   }
-  if ((bw > 1u || bh > 1u) &&
-      ((static_cast<u32>(sourceRect.left) % bw) != 0u ||
-       (static_cast<u32>(sourceRect.top) % bh) != 0u)) {
+  if ((bw > 1u || bh > 1u) && ((static_cast<u32>(sourceRect.left) % bw) != 0u ||
+                               (static_cast<u32>(sourceRect.top) % bh) != 0u)) {
     return false;
   }
   const u32 pitch = core::formatRowPitch(format, width);
   const u32 rows = core::formatRowCount(format, height);
-  if (pitch == 0u || rows == 0u ||
-      rows > std::numeric_limits<std::uint64_t>::max() / pitch) {
+  if (pitch == 0u || rows == 0u || rows > std::numeric_limits<std::uint64_t>::max() / pitch) {
     return false;
   }
   const std::uint64_t byteCount = static_cast<std::uint64_t>(pitch) * rows;
@@ -224,14 +223,14 @@ bool uploadDepthSurface(CommandQueue& queue, resources::Pool& pool,
                          beforeStages:MTLStageBlit
                     visibilityOptions:MTL4VisibilityOptionDevice];
         [comp copyFromBuffer:metal_direct::mtlBuffer(uploadBuf)
-                 sourceOffset:0u
-            sourceBytesPerRow:dstPitch
-          sourceBytesPerImage:byteCount
-                   sourceSize:MTLSizeMake(width, height, 1u)
-                    toTexture:metal_direct::mtlTexture(surface->texture)
-             destinationSlice:surface->slice
-             destinationLevel:0u
-            destinationOrigin:MTLOriginMake(0u, 0u, 0u)];
+                   sourceOffset:0u
+              sourceBytesPerRow:dstPitch
+            sourceBytesPerImage:byteCount
+                     sourceSize:MTLSizeMake(width, height, 1u)
+                      toTexture:metal_direct::mtlTexture(surface->texture)
+               destinationSlice:surface->slice
+               destinationLevel:0u
+              destinationOrigin:MTLOriginMake(0u, 0u, 0u)];
         [comp endEncoding];
         encoded = true;
       }

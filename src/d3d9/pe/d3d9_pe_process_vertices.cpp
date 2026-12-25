@@ -1891,8 +1891,8 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
                                              : ((fogEnd - fogDepth) / (fogEnd - fogStart));
           }
           fogFactor = clamp01(fogFactor);
-          specularColor =
-              (specularColor & 0x00ffffffu) | (static_cast<DWORD>(floatColorByte(fogFactor)) << 24u);
+          specularColor = (specularColor & 0x00ffffffu) |
+                          (static_cast<DWORD>(floatColorByte(fogFactor)) << 24u);
         }
       }
       std::memcpy(dstVertex + dstLayout.specularOffset, &specularColor, sizeof(specularColor));

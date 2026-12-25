@@ -110,9 +110,9 @@ constexpr bool presenterReplacementMayCommit(bool candidateValid, bool candidate
 }
 
 constexpr bool validAdoptionCandidate(const SurfaceBindingState& binding) noexcept {
-  return d3d9::generated::validWsiAdoptionCandidate(
-      static_cast<std::uint32_t>(binding.protocol), binding.hwnd, binding.surfaceToken,
-      binding.layerToken, binding.releaseAttempted);
+  return d3d9::generated::validWsiAdoptionCandidate(static_cast<std::uint32_t>(binding.protocol),
+                                                    binding.hwnd, binding.surfaceToken,
+                                                    binding.layerToken, binding.releaseAttempted);
 }
 
 constexpr bool validPresenterRestoreBinding(SurfaceProtocol protocol, std::uint64_t hwnd,
@@ -132,9 +132,9 @@ constexpr bool hasRetainedReleaseCapability(const SurfaceBindingState& binding,
 
 constexpr bool canAttemptWineRelease(const SurfaceBindingState& binding, bool hasAcquisitionDc,
                                      bool unixQuiescent) noexcept {
-  return d3d9::generated::canAttemptWsiWineRelease(
-      static_cast<std::uint32_t>(binding.protocol), binding.surfaceToken, hasAcquisitionDc,
-      unixQuiescent, binding.releaseAttempted);
+  return d3d9::generated::canAttemptWsiWineRelease(static_cast<std::uint32_t>(binding.protocol),
+                                                   binding.surfaceToken, hasAcquisitionDc,
+                                                   unixQuiescent, binding.releaseAttempted);
 }
 
 enum class WineReleaseDisposition : std::uint8_t {

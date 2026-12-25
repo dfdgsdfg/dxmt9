@@ -299,8 +299,10 @@ int main(int argc, char** argv) {
       const std::string certifyFlag =
           (tools.certifyD3dbc.empty() ? std::string()
                                       : (" --certify-d3dbc \"" + tools.certifyD3dbc + "\"")) +
-          (tools.certifyAir.empty() ? std::string() : (" --certify-air \"" + tools.certifyAir + "\"")) +
-          (tools.certifyMsl.empty() ? std::string() : (" --certify-msl \"" + tools.certifyMsl + "\""));
+          (tools.certifyAir.empty() ? std::string()
+                                    : (" --certify-air \"" + tools.certifyAir + "\"")) +
+          (tools.certifyMsl.empty() ? std::string()
+                                    : (" --certify-msl \"" + tools.certifyMsl + "\""));
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
@@ -382,10 +384,10 @@ print("SELFTEST_JSON_OK")
       const std::string expectCert = tools.certifyAir.empty() ? "0" : "1";
       const std::string expectMsl = tools.certifyMsl.empty() ? "0" : "1";
       const std::string expectD3dbc = tools.certifyD3dbc.empty() ? "0" : "1";
-      const int rc = runCommandCapture(
-          "\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() +
-              "\" " + expectCert + " " + expectMsl + " " + expectD3dbc,
-          out);
+      const int rc = runCommandCapture("\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" +
+                                           reportPath.string() + "\" " + expectCert + " " +
+                                           expectMsl + " " + expectD3dbc,
+                                       out);
       check(rc == 0 && out.find("SELFTEST_JSON_OK") != std::string::npos,
             "JSON assertion failed: " + out);
     }
@@ -404,21 +406,20 @@ print("SELFTEST_JSON_OK")
     for (const std::string& kind : mutKinds) {
       const fs::path mutReport = tmpDir / ("mut_" + kind + ".json");
       const std::string certifyFlag =
-          (kind == "certify")
-              ? (" --certify-air \"" + tools.certifyAir + "\"")
-              : ((kind == "certify-msl")
-                     ? (" --certify-msl \"" + tools.certifyMsl + "\"")
-                     : ((kind == "certify-d3dbc")
-                            ? (" --certify-d3dbc \"" + tools.certifyD3dbc + "\"")
-                            : std::string()));
+          (kind == "certify") ? (" --certify-air \"" + tools.certifyAir + "\"")
+                              : ((kind == "certify-msl")
+                                     ? (" --certify-msl \"" + tools.certifyMsl + "\"")
+                                     : ((kind == "certify-d3dbc")
+                                            ? (" --certify-d3dbc \"" + tools.certifyD3dbc + "\"")
+                                            : std::string()));
       const std::string cmd = "\"" + tools.gate +
                               "\""
                               " --dir \"" +
                               tmpDir.string() +
                               "\""
-                              " --synth-seeds 1" + certifyFlag +
-                              " --selftest-inject-mismatch " +
-                              kind + " --report-json \"" + mutReport.string() + "\"";
+                              " --synth-seeds 1" +
+                              certifyFlag + " --selftest-inject-mismatch " + kind +
+                              " --report-json \"" + mutReport.string() + "\"";
       const int rc = runCommandCapture(cmd, out);
       check(rc != 0, "expected injected mismatch (" + kind + ") to fail non-zero");
       const std::string repStr = readFile(mutReport);
@@ -439,7 +440,8 @@ print("SELFTEST_JSON_OK")
       }
       if (kind == "certify-msl") {
         checkSectionRejectedNonZero(
-            "msl_certify", "injected certify-msl mismatch must report non-zero msl_certify.rejected");
+            "msl_certify",
+            "injected certify-msl mismatch must report non-zero msl_certify.rejected");
       }
       if (kind == "certify-d3dbc") {
         checkSectionRejectedNonZero(

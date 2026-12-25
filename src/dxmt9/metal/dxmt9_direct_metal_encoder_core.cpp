@@ -37,9 +37,8 @@ void applyDirectStateTransitionDirtyRules(DirectEncodeState& state, core::Handle
   const bool declOrFvfChanged = (oldDecl != state.vertexDeclaration || oldFvf != state.fvf);
   const bool vsChanged = (oldVs != state.vertexShader);
   const bool psChanged = (oldPs != state.pixelShader);
-  const bool fogTableActive =
-      (state.renderStates[core::RS_FOG_ENABLE] != 0u &&
-       state.renderStates[core::RS_FOG_TABLE_MODE] != 0u);
+  const bool fogTableActive = (state.renderStates[core::RS_FOG_ENABLE] != 0u &&
+                               state.renderStates[core::RS_FOG_TABLE_MODE] != 0u);
   const std::uint8_t bits = generated::tbdrStateChangeDirtyBits(
       declOrFvfChanged, vsChanged, static_cast<bool>(state.vertexShader), psChanged,
       static_cast<bool>(state.pixelShader), fogTableActive);
@@ -121,9 +120,9 @@ struct DirectMetalEncoder::ChunkSession {
 
   void closeWithCarriedHints(Split reason, std::uint8_t ds = 0u, std::uint8_t colors = 0u) {
     auto& state = enc.state_;
-    const auto* hints =
-        (state.passOpen && result.openedPasses == 0u) ? enc.passDag_.getPreexistingPassHints()
-                                                      : nullptr;
+    const auto* hints = (state.passOpen && result.openedPasses == 0u)
+                            ? enc.passDag_.getPreexistingPassHints()
+                            : nullptr;
     const bool hintsValid = hints != nullptr && hints->valid;
     ds = generated::carriedHintsCloseMask(state.passOpen, result.openedPasses, hintsValid, ds,
                                           hintsValid ? hints->dsDiscardMask : 0u,
@@ -927,8 +926,8 @@ struct DirectMetalEncoder::ChunkSession {
         if (!segInfo[e].clear.has_value()) continue;
         const auto& pc = *segInfo[e].clear;
         const auto& ev = islandEvents[e];
-        bool same = (pc.aspects & 6u) == 0u || !pc.depthStencil ||
-                    pc.depthStencil.value == ev.dsHandle;
+        bool same =
+            (pc.aspects & 6u) == 0u || !pc.depthStencil || pc.depthStencil.value == ev.dsHandle;
         for (std::size_t s = 0u; s < 4u && (pc.aspects & 1u) != 0u; ++s) {
           same = same && (!pc.renderTargets[s] || pc.renderTargets[s].value == ev.rtHandles[s]);
         }

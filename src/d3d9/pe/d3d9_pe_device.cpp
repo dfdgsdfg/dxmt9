@@ -1189,7 +1189,7 @@ dxmt9::d3d9::generated::DevicePhase D3D9DeviceImpl::currentDevicePhase() const n
   const bool recorderPoisoned = recorderState_.chunkTransaction.poisoned() ||
                                 recorderState_.stateBlockTransaction.isPoisoned();
   return dxmt9::d3d9::generated::deriveDevicePhase(extended_, deviceNotReset_, recorderPoisoned,
-                                                     queueLost, /*coreLost=*/false);
+                                                   queueLost, /*coreLost=*/false);
 }
 
 __attribute__((noinline)) HRESULT D3D9DeviceImpl::failRecorder(HRESULT hr,

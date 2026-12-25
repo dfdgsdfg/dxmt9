@@ -287,8 +287,9 @@ public:
   // Waits for any in-flight Presenting slot to complete (bounded timeout).
   bool waitIdleForBarrier(std::chrono::milliseconds timeout = std::chrono::milliseconds(500)) {
     ScopedUniqueLock lock(mutex_);
-    return cv_.wait_for(lock.native(), timeout,
-                        [this]() DXMT9_REQUIRES(mutex_) { return presentingSlot_ == kInvalidSlot; });
+    return cv_.wait_for(lock.native(), timeout, [this]() DXMT9_REQUIRES(mutex_) {
+      return presentingSlot_ == kInvalidSlot;
+    });
   }
 
   void requestStop() noexcept {

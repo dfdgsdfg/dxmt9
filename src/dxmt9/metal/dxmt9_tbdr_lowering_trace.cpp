@@ -76,7 +76,8 @@ void appendUniqueLiveCandidate(std::vector<TbdrLiveCandidate>& vec, std::uint64_
 void removeLiveCandidate(std::vector<TbdrLiveCandidate>& vec, std::uint64_t tex, std::uint8_t asp,
                          std::uint64_t subMask) {
   if (subMask == 0u) {
-    std::erase_if(vec, [&](const TbdrLiveCandidate& c) { return c.texId == tex && c.aspect == asp; });
+    std::erase_if(vec,
+                  [&](const TbdrLiveCandidate& c) { return c.texId == tex && c.aspect == asp; });
   } else {
     for (auto& c : vec) {
       if (c.texId == tex && c.aspect == asp) {
@@ -168,16 +169,15 @@ TracedDrawAccess computeTracedDrawAccess(const DirectEncodeState& state,
   out.readsDepth =
       generated::tbdrDrawReadsDepth(hasDepth, zEnable, state.renderStates[core::RS_Z_FUNC]);
   out.writesStencil =
-      hasStencil && convert::generated::drawWritesStencilState(
-                        stencilEnable, state.renderStates[core::RS_STENCIL_WRITEMASK],
-                        state.renderStates[core::RS_STENCIL_FAIL],
-                        state.renderStates[core::RS_STENCIL_ZFAIL],
-                        state.renderStates[core::RS_STENCIL_PASS],
-                        state.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
-                        state.renderStates[core::RS_CULL_MODE],
-                        state.renderStates[core::RS_STENCIL_CCW_FAIL],
-                        state.renderStates[core::RS_STENCIL_CCW_ZFAIL],
-                        state.renderStates[core::RS_STENCIL_CCW_PASS]);
+      hasStencil &&
+      convert::generated::drawWritesStencilState(
+          stencilEnable, state.renderStates[core::RS_STENCIL_WRITEMASK],
+          state.renderStates[core::RS_STENCIL_FAIL], state.renderStates[core::RS_STENCIL_ZFAIL],
+          state.renderStates[core::RS_STENCIL_PASS],
+          state.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+          state.renderStates[core::RS_CULL_MODE], state.renderStates[core::RS_STENCIL_CCW_FAIL],
+          state.renderStates[core::RS_STENCIL_CCW_ZFAIL],
+          state.renderStates[core::RS_STENCIL_CCW_PASS]);
   out.readsStencil = generated::tbdrDrawReadsStencil(hasStencil, stencilEnable);
   return out;
 }
@@ -240,8 +240,7 @@ void TbdrLoweringTrace::recordDraw(
     std::uint64_t opId, const TracedDrawAccess& access, std::uint8_t fullOverColorMask,
     bool fullOverDepth, bool fullOverStencil, std::vector<TbdrSubSampleRef> extSampled,
     std::vector<std::uint64_t> tileReads, bool hasActiveQuery,
-    std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs,
-    bool hasShaderTileInputs) {
+    std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs, bool hasShaderTileInputs) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::Draw;
   op.opId = opId;
@@ -454,8 +453,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
   std::unordered_set<std::uint64_t> clearedUpdateTextureSrcs;
   for (std::uint32_t r = 0u; r < header.recordCount; ++r) {
     const auto rec = loadPod<D9CCommandChunkWireRecordHeader>(
-        chunk.slab.data() + header.recordTableOffset +
-        r * sizeof(D9CCommandChunkWireRecordHeader));
+        chunk.slab.data() + header.recordTableOffset + r * sizeof(D9CCommandChunkWireRecordHeader));
     const std::span<const std::byte> payload(
         chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset, rec.payloadSize);
     const auto kind = classifyDirectWireOpcode(rec.type);
@@ -471,8 +469,8 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           const auto& tu = up.textureUploads[k];
           const std::uint64_t destId = ops.resolveSampledTextureOwningId(tu.texture);
           if (destId != 0u) {
-            const std::uint64_t dstSubMask = ops.resolveTextureSubresourceMask(tu.texture,
-                                                                               tu.subresource);
+            const std::uint64_t dstSubMask =
+                ops.resolveTextureSubresourceMask(tu.texture, tu.subresource);
             TbdrD3d9Op d{};
             d.kind = TbdrD3d9Op::Kind::SurfaceOp;
             d.opId = opId;
@@ -562,8 +560,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (d.rts[s] != 0u && (d.colorWriteMask & (1u << s)) != 0u) {
             noteObservedSubMask(session.observedSubMasks, d.rtSubMasks[s]);
-            appendUniqueLiveCandidate(session.writtenLiveCandidates, d.rts[s], 0u,
-                                      d.rtSubMasks[s]);
+            appendUniqueLiveCandidate(session.writtenLiveCandidates, d.rts[s], 0u, d.rtSubMasks[s]);
             removeLiveCandidate(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
           }
         }
@@ -590,9 +587,8 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
       const core::Handle clearDs =
           (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : scratch.depthStencil;
       const bool scissorEnabled = scratch.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
-      const auto facts =
-          ops.resolveAttachmentClearFacts(clearRts, clearDs, clear.flags, scratch.viewport,
-                                          scratch.scissorRect, scissorEnabled);
+      const auto facts = ops.resolveAttachmentClearFacts(
+          clearRts, clearDs, clear.flags, scratch.viewport, scratch.scissorRect, scissorEnabled);
       const std::uint8_t effAspects =
           static_cast<std::uint8_t>(clear.flags & facts.backingPresentAspects & 7u);
       if (effAspects == 0u) {
@@ -622,8 +618,7 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (d.rts[s] != 0u) {
             noteObservedSubMask(session.observedSubMasks, d.rtSubMasks[s]);
-            appendUniqueLiveCandidate(session.writtenLiveCandidates, d.rts[s], 0u,
-                                      d.rtSubMasks[s]);
+            appendUniqueLiveCandidate(session.writtenLiveCandidates, d.rts[s], 0u, d.rtSubMasks[s]);
             removeLiveCandidate(session.discardedOnPresent, d.rts[s], 0u, d.rtSubMasks[s]);
           }
         }
@@ -665,7 +660,8 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             wireHandleAt(chunk.handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
         const core::Handle dstH =
             wireHandleAt(chunk.handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
-        const bool isDs = srcH && dstH && ((ops.resolveSurfaceSupportedAspectMask(dstH) & 6u) != 0u);
+        const bool isDs =
+            srcH && dstH && ((ops.resolveSurfaceSupportedAspectMask(dstH) & 6u) != 0u);
         if (isDs) {
           session.noteDiscardableSurface(srcH, ops);
           session.noteDiscardableSurface(dstH, ops);
@@ -876,8 +872,8 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
         break;
       case TbdrD3d9Op::Kind::Draw:
         os << "DD2 " << d.opId << ' ' << d.rts[0] << ' ' << d.rts[1] << ' ' << d.rts[2] << ' '
-           << d.rts[3] << ' ' << d.rtSubMasks[0] << ' ' << d.rtSubMasks[1] << ' '
-           << d.rtSubMasks[2] << ' ' << d.rtSubMasks[3] << ' ' << d.ds << ' ' << d.dsSubMask << ' '
+           << d.rts[3] << ' ' << d.rtSubMasks[0] << ' ' << d.rtSubMasks[1] << ' ' << d.rtSubMasks[2]
+           << ' ' << d.rtSubMasks[3] << ' ' << d.ds << ' ' << d.dsSubMask << ' '
            << static_cast<unsigned>(d.colorWriteMask) << ' ' << (d.writesDepth ? 1u : 0u) << ' '
            << (d.writesStencil ? 1u : 0u) << ' ' << static_cast<unsigned>(d.fullOverColorMask)
            << ' ' << (d.fullOverDepth ? 1u : 0u) << ' ' << (d.fullOverStencil ? 1u : 0u) << ' '
@@ -898,10 +894,10 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
              << w.blendOpAlpha << ' ' << w.cwe[0] << ' ' << w.cwe[1] << ' ' << w.cwe[2] << ' '
              << w.cwe[3] << ' ' << (w.psUsesDiscard ? 1u : 0u) << ' '
              << static_cast<unsigned>(w.psWrittenMask) << ' ' << (w.vsPassThroughOrPosT ? 1u : 0u)
-             << ' ' << (w.hasDepth ? 1u : 0u) << ' ' << w.rtW << ' ' << w.rtH << ' ' << w.vpX
-             << ' ' << w.vpY << ' ' << w.vpW << ' ' << w.vpH << ' ' << w.scEnable << ' '
-             << w.scLeft << ' ' << w.scTop << ' ' << w.scRight << ' ' << w.scBottom << ' '
-             << (w.isStrip ? 1u : 0u) << ' ' << static_cast<unsigned>(w.ptCount);
+             << ' ' << (w.hasDepth ? 1u : 0u) << ' ' << w.rtW << ' ' << w.rtH << ' ' << w.vpX << ' '
+             << w.vpY << ' ' << w.vpW << ' ' << w.vpH << ' ' << w.scEnable << ' ' << w.scLeft << ' '
+             << w.scTop << ' ' << w.scRight << ' ' << w.scBottom << ' ' << (w.isStrip ? 1u : 0u)
+             << ' ' << static_cast<unsigned>(w.ptCount);
           for (std::uint8_t i = 0u; i < w.ptCount && i < w.ptNum.size(); ++i) {
             os << ' ' << w.ptNum[i][0] << ' ' << kTbdrWitnessRatDen << ' ' << w.ptNum[i][1] << ' '
                << kTbdrWitnessRatDen;
@@ -931,8 +927,8 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
   for (const auto& m : trace.metal4Ops) {
     switch (m.kind) {
       case TbdrMetal4Op::Kind::Barrier:
-        os << "MB " << static_cast<unsigned>(m.prodMask) << ' '
-           << static_cast<unsigned>(m.consMask) << ' ' << (m.deviceVis ? 1u : 0u) << '\n';
+        os << "MB " << static_cast<unsigned>(m.prodMask) << ' ' << static_cast<unsigned>(m.consMask)
+           << ' ' << (m.deviceVis ? 1u : 0u) << '\n';
         break;
       case TbdrMetal4Op::Kind::FenceUpdate:
         os << "MFU " << static_cast<unsigned>(m.fenceSlot) << ' '

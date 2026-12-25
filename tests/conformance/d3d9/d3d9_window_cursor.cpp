@@ -205,8 +205,8 @@ void cursor_api_surface_shape() {
 
   // The surface locks successfully, but exceeds the PE cursor builder's size limit.
   IDirect3DSurface9* oversized = nullptr;
-  CHECK_HR(fixture.device->CreateOffscreenPlainSurface(2048, 2, D3DFMT_A8R8G8B8,
-                                                      D3DPOOL_SCRATCH, &oversized, nullptr),
+  CHECK_HR(fixture.device->CreateOffscreenPlainSurface(2048, 2, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH,
+                                                       &oversized, nullptr),
            D3D_OK);
   if (oversized) {
     CHECK_HR(fixture.device->SetCursorProperties(0, 0, oversized), D3DERR_INVALIDCALL);

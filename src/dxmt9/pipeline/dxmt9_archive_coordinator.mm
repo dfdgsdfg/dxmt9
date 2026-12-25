@@ -237,8 +237,7 @@ void ArchiveCoordinator::markSessionDeltaSlotWritten(const std::string& basePath
   writtenSlotMasks_[basePath] |= (std::uint32_t{1u} << slot);
 }
 
-std::uint32_t ArchiveCoordinator::writtenDeltaSlotMask(
-    const std::string& basePath) const noexcept {
+std::uint32_t ArchiveCoordinator::writtenDeltaSlotMask(const std::string& basePath) const noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   if (auto it = writtenSlotMasks_.find(basePath); it != writtenSlotMasks_.end()) {
     return it->second;

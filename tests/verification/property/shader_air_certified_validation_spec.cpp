@@ -284,18 +284,42 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "vs_2_0_alu_vec",
       .vertex = true,
-      .words = {verTok(true, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageNormal, 0),
-                dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_SUB, 3),
-                dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 1),
-                opTok(kD3DSIO_MUL, 3), dstTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_TEMP, 1),
-                srcTok(kD3DSPR_CONST, 0), opTok(kD3DSIO_MAD, 4), dstTok(kD3DSPR_TEMP, 3, 0xf, 1u),
-                srcTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_CONST, 1), srcTok(kD3DSPR_TEMP, 0),
-                opTok(kD3DSIO_MIN, 3), dstTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 3),
-                srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_MAX, 3), dstTok(kD3DSPR_TEMP, 5),
-                srcTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 1, 0xe4, 1u), opTok(kD3DSIO_ABS, 2),
-                dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 5), kD3DSIO_END},
+      .words = {verTok(true, 2, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsagePos, 0),
+                dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageNormal, 0),
+                dstTok(kD3DSPR_INPUT, 1),
+                opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),
+                opTok(kD3DSIO_SUB, 3),
+                dstTok(kD3DSPR_TEMP, 1),
+                srcTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_INPUT, 1),
+                opTok(kD3DSIO_MUL, 3),
+                dstTok(kD3DSPR_TEMP, 2),
+                srcTok(kD3DSPR_TEMP, 1),
+                srcTok(kD3DSPR_CONST, 0),
+                opTok(kD3DSIO_MAD, 4),
+                dstTok(kD3DSPR_TEMP, 3, 0xf, 1u),
+                srcTok(kD3DSPR_TEMP, 2),
+                srcTok(kD3DSPR_CONST, 1),
+                srcTok(kD3DSPR_TEMP, 0),
+                opTok(kD3DSIO_MIN, 3),
+                dstTok(kD3DSPR_TEMP, 4),
+                srcTok(kD3DSPR_TEMP, 3),
+                srcTok(kD3DSPR_CONST, 2),
+                opTok(kD3DSIO_MAX, 3),
+                dstTok(kD3DSPR_TEMP, 5),
+                srcTok(kD3DSPR_TEMP, 4),
+                srcTok(kD3DSPR_TEMP, 1, 0xe4, 1u),
+                opTok(kD3DSIO_ABS, 2),
+                dstTok(kD3DSPR_RASTOUT, 0),
+                srcTok(kD3DSPR_TEMP, 5),
+                kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -303,18 +327,18 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "vs_2_0_dot_crs_lrp",
       .vertex = true,
-      .words = {verTok(true, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageNormal, 0),
-                dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_DP3, 3), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_DP4, 3),
-                dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
-                opTok(kD3DSIO_CRS, 3), dstTok(kD3DSPR_TEMP, 2, 0x7), srcTok(kD3DSPR_INPUT, 0),
-                srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_LRP, 4), dstTok(kD3DSPR_TEMP, 3),
-                srcTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_INPUT, 0),
-                opTok(kD3DSIO_SLT, 3), dstTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_TEMP, 3),
-                srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_SGE, 3), dstTok(kD3DSPR_TEMP, 5),
-                srcTok(kD3DSPR_TEMP, 4), srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_FRC, 2),
-                dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 5), kD3DSIO_END},
+      .words = {verTok(true, 2, 0),         opTok(kD3DSIO_DCL, 2),        dclTok(kUsagePos, 0),
+                dstTok(kD3DSPR_INPUT, 0),   opTok(kD3DSIO_DCL, 2),        dclTok(kUsageNormal, 0),
+                dstTok(kD3DSPR_INPUT, 1),   opTok(kD3DSIO_DP3, 3),        dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_INPUT, 0),   srcTok(kD3DSPR_INPUT, 1),     opTok(kD3DSIO_DP4, 3),
+                dstTok(kD3DSPR_TEMP, 1),    srcTok(kD3DSPR_TEMP, 0),      srcTok(kD3DSPR_CONST, 0),
+                opTok(kD3DSIO_CRS, 3),      dstTok(kD3DSPR_TEMP, 2, 0x7), srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),   opTok(kD3DSIO_LRP, 4),        dstTok(kD3DSPR_TEMP, 3),
+                srcTok(kD3DSPR_TEMP, 1),    srcTok(kD3DSPR_TEMP, 2),      srcTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_SLT, 3),      dstTok(kD3DSPR_TEMP, 4),      srcTok(kD3DSPR_TEMP, 3),
+                srcTok(kD3DSPR_INPUT, 1),   opTok(kD3DSIO_SGE, 3),        dstTok(kD3DSPR_TEMP, 5),
+                srcTok(kD3DSPR_TEMP, 4),    srcTok(kD3DSPR_CONST, 1),     opTok(kD3DSIO_FRC, 2),
+                dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 5),      kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -323,22 +347,43 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
     std::vector<u32> w = {verTok(true, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
                           dstTok(kD3DSPR_INPUT, 0)};
     pushDef(w, 0, 1.5f, 2.0f, 3.0f, 4.0f);
-    w.insert(w.end(), {opTok(kD3DSIO_RCP, 2), dstTok(kD3DSPR_TEMP, 0),
-                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_RSQ, 2),
-                       dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
-                       opTok(kD3DSIO_EXP, 2), dstTok(kD3DSPR_TEMP, 2),
-                       srcTok(kD3DSPR_INPUT, 0, swz(2, 2, 2, 2)), opTok(kD3DSIO_LOG, 2),
-                       dstTok(kD3DSPR_TEMP, 3), srcTok(kD3DSPR_INPUT, 0, swz(3, 3, 3, 3)),
-                       opTok(kD3DSIO_POW, 3), dstTok(kD3DSPR_TEMP, 4),
-                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), srcTok(kD3DSPR_CONST, 0),
-                       opTok(kD3DSIO_SINCOS, 2), dstTok(kD3DSPR_TEMP, 5, 0x3),
-                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_SGN, 4),
-                       dstTok(kD3DSPR_TEMP, 6), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 1),
-                       srcTok(kD3DSPR_TEMP, 2), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 7),
-                       srcTok(kD3DSPR_TEMP, 3), srcTok(kD3DSPR_TEMP, 4), opTok(kD3DSIO_ADD, 3),
-                       dstTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 7), srcTok(kD3DSPR_TEMP, 5),
-                       opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_TEMP, 7),
-                       srcTok(kD3DSPR_TEMP, 6), kD3DSIO_END});
+    w.insert(w.end(), {opTok(kD3DSIO_RCP, 2),
+                       dstTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       opTok(kD3DSIO_RSQ, 2),
+                       dstTok(kD3DSPR_TEMP, 1),
+                       srcTok(kD3DSPR_INPUT, 0, swz(1, 1, 1, 1)),
+                       opTok(kD3DSIO_EXP, 2),
+                       dstTok(kD3DSPR_TEMP, 2),
+                       srcTok(kD3DSPR_INPUT, 0, swz(2, 2, 2, 2)),
+                       opTok(kD3DSIO_LOG, 2),
+                       dstTok(kD3DSPR_TEMP, 3),
+                       srcTok(kD3DSPR_INPUT, 0, swz(3, 3, 3, 3)),
+                       opTok(kD3DSIO_POW, 3),
+                       dstTok(kD3DSPR_TEMP, 4),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       srcTok(kD3DSPR_CONST, 0),
+                       opTok(kD3DSIO_SINCOS, 2),
+                       dstTok(kD3DSPR_TEMP, 5, 0x3),
+                       srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                       opTok(kD3DSIO_SGN, 4),
+                       dstTok(kD3DSPR_TEMP, 6),
+                       srcTok(kD3DSPR_TEMP, 0),
+                       srcTok(kD3DSPR_TEMP, 1),
+                       srcTok(kD3DSPR_TEMP, 2),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 3),
+                       srcTok(kD3DSPR_TEMP, 4),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 5),
+                       opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_RASTOUT, 0),
+                       srcTok(kD3DSPR_TEMP, 7),
+                       srcTok(kD3DSPR_TEMP, 6),
+                       kD3DSIO_END});
     cases.push_back(ShaderCase{
         .name = "vs_2_0_transcendentals",
         .vertex = true,
@@ -383,16 +428,20 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_2_0_cmp_dp2add_dsx_dsy",
       .vertex = false,
-      .words = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
-                dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_DP2ADD, 4), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_INPUT, 1),
-                srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_CMP, 4),
-                dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-                srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_DSX, 2), dstTok(kD3DSPR_TEMP, 2),
-                srcTok(kD3DSPR_TEMP, 1), opTok(kD3DSIO_DSY, 2), dstTok(kD3DSPR_TEMP, 3),
-                srcTok(kD3DSPR_TEMP, 1), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0),
-                srcTok(kD3DSPR_TEMP, 2), srcTok(kD3DSPR_TEMP, 3), kD3DSIO_END},
+      .words = {verTok(false, 3, 0),         opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageTexcoord, 0),   dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_DCL, 2),       dclTok(kUsageColor, 0),
+                dstTok(kD3DSPR_INPUT, 1),    opTok(kD3DSIO_DP2ADD, 4),
+                dstTok(kD3DSPR_TEMP, 0),     srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),    srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                opTok(kD3DSIO_CMP, 4),       dstTok(kD3DSPR_TEMP, 1),
+                srcTok(kD3DSPR_TEMP, 0),     srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),    opTok(kD3DSIO_DSX, 2),
+                dstTok(kD3DSPR_TEMP, 2),     srcTok(kD3DSPR_TEMP, 1),
+                opTok(kD3DSIO_DSY, 2),       dstTok(kD3DSPR_TEMP, 3),
+                srcTok(kD3DSPR_TEMP, 1),     opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 2),
+                srcTok(kD3DSPR_TEMP, 3),     kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -410,15 +459,30 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "vs_1_1_basic_transform",
       .vertex = true,
-      .words = {verTok(true, 1, 1), opTok(kD3DSIO_DP4, 3), dstTok(kD3DSPR_RASTOUT, 0, 0x1),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 0), opTok(kD3DSIO_DP4, 3),
-                dstTok(kD3DSPR_RASTOUT, 0, 0x2), srcTok(kD3DSPR_INPUT, 0),
-                srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_DP4, 3), dstTok(kD3DSPR_RASTOUT, 0, 0x4),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_DP4, 3),
-                dstTok(kD3DSPR_RASTOUT, 0, 0x8), srcTok(kD3DSPR_INPUT, 0),
-                srcTok(kD3DSPR_CONST, 3), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_ATTROUT, 0),
-                srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEXCRDOUT, 0),
-                srcTok(kD3DSPR_INPUT, 2), kD3DSIO_END},
+      .words = {verTok(true, 1, 1),
+                opTok(kD3DSIO_DP4, 3),
+                dstTok(kD3DSPR_RASTOUT, 0, 0x1),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_CONST, 0),
+                opTok(kD3DSIO_DP4, 3),
+                dstTok(kD3DSPR_RASTOUT, 0, 0x2),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_CONST, 1),
+                opTok(kD3DSIO_DP4, 3),
+                dstTok(kD3DSPR_RASTOUT, 0, 0x4),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_CONST, 2),
+                opTok(kD3DSIO_DP4, 3),
+                dstTok(kD3DSPR_RASTOUT, 0, 0x8),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_CONST, 3),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_ATTROUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_TEXCRDOUT, 0),
+                srcTok(kD3DSPR_INPUT, 2),
+                kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -438,14 +502,16 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_2_0_tex2d_project_bias",
       .vertex = false,
-      .words = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-                dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEX, 3, kD3DSI_TEXLD_PROJECT),
-                dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_SAMPLER, 0),
-                opTok(kD3DSIO_TEX, 3, kD3DSI_TEXLD_BIAS), dstTok(kD3DSPR_TEMP, 1),
-                srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_ADD, 3),
-                dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 1),
-                kD3DSIO_END},
+      .words = {verTok(false, 2, 0),         opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageTexcoord, 0),   dstTok(kD3DSPR_TEXTURE, 0),
+                opTok(kD3DSIO_DCL, 2),       dclTok(0, 0, true, 2u),
+                dstTok(kD3DSPR_SAMPLER, 0),  opTok(kD3DSIO_TEX, 3, kD3DSI_TEXLD_PROJECT),
+                dstTok(kD3DSPR_TEMP, 0),     srcTok(kD3DSPR_TEXTURE, 0),
+                srcTok(kD3DSPR_SAMPLER, 0),  opTok(kD3DSIO_TEX, 3, kD3DSI_TEXLD_BIAS),
+                dstTok(kD3DSPR_TEMP, 1),     srcTok(kD3DSPR_TEXTURE, 0),
+                srcTok(kD3DSPR_SAMPLER, 0),  opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_TEMP, 1),     kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -453,14 +519,17 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_3_0_texldl_texldd",
       .vertex = false,
-      .words = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-                dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEXLDL, 3), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEXLDD, 5),
-                dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_SAMPLER, 0),
-                srcTok(kD3DSPR_CONST, 0), srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_ADD, 3),
-                dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 1),
-                kD3DSIO_END},
+      .words = {verTok(false, 3, 0),         opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageTexcoord, 0),   dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_DCL, 2),       dclTok(0, 0, true, 2u),
+                dstTok(kD3DSPR_SAMPLER, 0),  opTok(kD3DSIO_TEXLDL, 3),
+                dstTok(kD3DSPR_TEMP, 0),     srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_SAMPLER, 0),  opTok(kD3DSIO_TEXLDD, 5),
+                dstTok(kD3DSPR_TEMP, 1),     srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_SAMPLER, 0),  srcTok(kD3DSPR_CONST, 0),
+                srcTok(kD3DSPR_CONST, 1),    opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_TEMP, 1),     kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -468,14 +537,29 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_2_0_texcube_and_volume",
       .vertex = false,
-      .words = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 3u),
-                dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 4u),
-                dstTok(kD3DSPR_SAMPLER, 1), opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEX, 3),
-                dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_SAMPLER, 1),
-                opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_TEMP, 1), kD3DSIO_END},
+      .words = {verTok(false, 2, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageTexcoord, 0),
+                dstTok(kD3DSPR_TEXTURE, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(0, 0, true, 3u),
+                dstTok(kD3DSPR_SAMPLER, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(0, 0, true, 4u),
+                dstTok(kD3DSPR_SAMPLER, 1),
+                opTok(kD3DSIO_TEX, 3),
+                dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_TEXTURE, 0),
+                srcTok(kD3DSPR_SAMPLER, 0),
+                opTok(kD3DSIO_TEX, 3),
+                dstTok(kD3DSPR_TEMP, 1),
+                srcTok(kD3DSPR_TEXTURE, 0),
+                srcTok(kD3DSPR_SAMPLER, 1),
+                opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_COLOROUT, 0),
+                srcTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_TEMP, 1),
+                kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -494,22 +578,36 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_3_0_texkill_with_phi",
       .vertex = false,
-      .words = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
-                dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_IFC, 2, kCmpGt),
+      .words = {verTok(false, 3, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageTexcoord, 0),
+                dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageColor, 0),
+                dstTok(kD3DSPR_INPUT, 1),
+                opTok(kD3DSIO_IFC, 2, kCmpGt),
                 srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-                srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_TEXKILL, 1),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_ELSE, 0), opTok(kD3DSIO_MOV, 2),
-                dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 1), opTok(kD3DSIO_ENDIF, 0),
-                opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                opTok(kD3DSIO_TEXKILL, 1),
+                dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_INPUT, 1),
+                opTok(kD3DSIO_ELSE, 0),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_CONST, 1),
+                opTok(kD3DSIO_ENDIF, 0),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_COLOROUT, 0),
+                srcTok(kD3DSPR_TEMP, 0),
                 kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
   // 19. ps_3_0 ifc all 6 float predicates (eq, ne, gt, ge, lt, le)
   {
-    std::vector<u32> w = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
+    std::vector<u32> w = {verTok(false, 3, 0),      opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
                           dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0),
                           srcTok(kD3DSPR_INPUT, 0)};
     for (u32 cmp : {kCmpEq, kCmpNe, kCmpGt, kCmpGe, kCmpLt, kCmpLe}) {
@@ -532,14 +630,26 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_3_0_if_else_phi_merge",
       .vertex = false,
-      .words = {verTok(false, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_IFC, 2, kCmpLt),
+      .words = {verTok(false, 3, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageColor, 0),
+                dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_IFC, 2, kCmpLt),
                 srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
-                srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_MUL, 3),
-                dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 1),
-                opTok(kD3DSIO_ELSE, 0), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_CONST, 2), opTok(kD3DSIO_ENDIF, 0),
-                opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_CONST, 0, swz(0, 0, 0, 0)),
+                opTok(kD3DSIO_MUL, 3),
+                dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_CONST, 1),
+                opTok(kD3DSIO_ELSE, 0),
+                opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_CONST, 2),
+                opTok(kD3DSIO_ENDIF, 0),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_COLOROUT, 0),
+                srcTok(kD3DSPR_TEMP, 0),
                 kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
@@ -549,12 +659,11 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
     std::vector<u32> w = {verTok(true, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
                           dstTok(kD3DSPR_INPUT, 0)};
     pushDefi(w, 0, 4, 0, 0, 0);
-    w.insert(w.end(),
-             {opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
-              opTok(kD3DSIO_REP, 1), srcTok(kD3DSPR_CONSTINT, 0), opTok(kD3DSIO_ADD, 3),
-              dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
-              opTok(kD3DSIO_ENDREP, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_RASTOUT, 0),
-              srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
+    w.insert(w.end(), {opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0),
+                       opTok(kD3DSIO_REP, 1), srcTok(kD3DSPR_CONSTINT, 0), opTok(kD3DSIO_ADD, 3),
+                       dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
+                       opTok(kD3DSIO_ENDREP, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_RASTOUT, 0),
+                       srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
     cases.push_back(ShaderCase{
         .name = "vs_3_0_rep_loop_phi",
         .vertex = true,
@@ -568,12 +677,11 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
     std::vector<u32> w = {verTok(true, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
                           dstTok(kD3DSPR_INPUT, 0)};
     pushDefb(w, 0, true);
-    w.insert(w.end(),
-             {opTok(kD3DSIO_IF, 1), srcTok(kD3DSPR_CONSTBOOL, 0), opTok(kD3DSIO_MOV, 2),
-              dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_ELSE, 0),
-              opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
-              opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_RASTOUT, 0),
-              srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
+    w.insert(w.end(), {opTok(kD3DSIO_IF, 1), srcTok(kD3DSPR_CONSTBOOL, 0), opTok(kD3DSIO_MOV, 2),
+                       dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_ELSE, 0),
+                       opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_TEMP, 0), srcTok(kD3DSPR_CONST, 0),
+                       opTok(kD3DSIO_ENDIF, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_RASTOUT, 0),
+                       srcTok(kD3DSPR_TEMP, 0), kD3DSIO_END});
     cases.push_back(ShaderCase{
         .name = "vs_3_0_if_defb_const",
         .vertex = true,
@@ -605,8 +713,8 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
       .words = {verTok(true, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
                 dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_MOVA, 2), dstTok(kD3DSPR_ADDR, 0, 0x1),
                 srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_ADD, 3),
-                dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_INPUT, 0),
-                srcRelTok(kD3DSPR_CONST, 4), srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)), kD3DSIO_END},
+                dstTok(kD3DSPR_RASTOUT, 0), srcTok(kD3DSPR_INPUT, 0), srcRelTok(kD3DSPR_CONST, 4),
+                srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)), kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -614,14 +722,26 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "vs_3_0_scratch_array_partial",
       .vertex = true,
-      .words = {verTok(true, 3, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsagePos, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_MOVA, 2), dstTok(kD3DSPR_ADDR, 0, 0x1),
-                srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)), opTok(kD3DSIO_MOV, 2),
-                dstRelTok(kD3DSPR_TEMP, 0, 0x3), srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
-                srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_MOV, 2), dstRelTok(kD3DSPR_TEMP, 0, 0xf),
-                srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)), srcTok(kD3DSPR_CONST, 0),
-                opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_RASTOUT, 0), srcRelTok(kD3DSPR_TEMP, 0),
-                srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)), kD3DSIO_END},
+      .words = {verTok(true, 3, 0),
+                opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsagePos, 0),
+                dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_MOVA, 2),
+                dstTok(kD3DSPR_ADDR, 0, 0x1),
+                srcTok(kD3DSPR_INPUT, 0, swz(0, 0, 0, 0)),
+                opTok(kD3DSIO_MOV, 2),
+                dstRelTok(kD3DSPR_TEMP, 0, 0x3),
+                srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
+                srcTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_MOV, 2),
+                dstRelTok(kD3DSPR_TEMP, 0, 0xf),
+                srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
+                srcTok(kD3DSPR_CONST, 0),
+                opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_RASTOUT, 0),
+                srcRelTok(kD3DSPR_TEMP, 0),
+                srcTok(kD3DSPR_ADDR, 0, swz(0, 0, 0, 0)),
+                kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -629,14 +749,17 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
   cases.push_back(ShaderCase{
       .name = "ps_2_0_mrt_oC0_oC3",
       .vertex = false,
-      .words = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 0),
-                dstTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageColor, 1),
-                dstTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 0),
-                srcTok(kD3DSPR_INPUT, 0), opTok(kD3DSIO_MOV, 2), dstTok(kD3DSPR_COLOROUT, 1),
-                srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 2),
-                srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_INPUT, 1), opTok(kD3DSIO_MUL, 3),
-                dstTok(kD3DSPR_COLOROUT, 3), srcTok(kD3DSPR_INPUT, 0), srcTok(kD3DSPR_INPUT, 1),
-                kD3DSIO_END},
+      .words = {verTok(false, 2, 0),         opTok(kD3DSIO_DCL, 2),
+                dclTok(kUsageColor, 0),      dstTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_DCL, 2),       dclTok(kUsageColor, 1),
+                dstTok(kD3DSPR_INPUT, 1),    opTok(kD3DSIO_MOV, 2),
+                dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_INPUT, 0),
+                opTok(kD3DSIO_MOV, 2),       dstTok(kD3DSPR_COLOROUT, 1),
+                srcTok(kD3DSPR_INPUT, 1),    opTok(kD3DSIO_ADD, 3),
+                dstTok(kD3DSPR_COLOROUT, 2), srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),    opTok(kD3DSIO_MUL, 3),
+                dstTok(kD3DSPR_COLOROUT, 3), srcTok(kD3DSPR_INPUT, 0),
+                srcTok(kD3DSPR_INPUT, 1),    kD3DSIO_END},
       .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::Standalone},
   });
 
@@ -766,14 +889,29 @@ std::vector<ShaderCase> buildRealShaderCorpus() {
     cases.push_back(ShaderCase{
         .name = "ps_2_0_runtime_half_fetch4",
         .vertex = false,
-        .words = {verTok(false, 2, 0), opTok(kD3DSIO_DCL, 2), dclTok(kUsageTexcoord, 0),
-                  dstTok(kD3DSPR_TEXTURE, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-                  dstTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_DCL, 2), dclTok(0, 0, true, 2u),
-                  dstTok(kD3DSPR_SAMPLER, 1), opTok(kD3DSIO_TEX, 3), dstTok(kD3DSPR_TEMP, 0),
-                  srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_SAMPLER, 0), opTok(kD3DSIO_TEX, 3),
-                  dstTok(kD3DSPR_TEMP, 1), srcTok(kD3DSPR_TEXTURE, 0), srcTok(kD3DSPR_SAMPLER, 1),
-                  opTok(kD3DSIO_ADD, 3), dstTok(kD3DSPR_COLOROUT, 0), srcTok(kD3DSPR_TEMP, 0),
-                  srcTok(kD3DSPR_TEMP, 1), kD3DSIO_END},
+        .words = {verTok(false, 2, 0),
+                  opTok(kD3DSIO_DCL, 2),
+                  dclTok(kUsageTexcoord, 0),
+                  dstTok(kD3DSPR_TEXTURE, 0),
+                  opTok(kD3DSIO_DCL, 2),
+                  dclTok(0, 0, true, 2u),
+                  dstTok(kD3DSPR_SAMPLER, 0),
+                  opTok(kD3DSIO_DCL, 2),
+                  dclTok(0, 0, true, 2u),
+                  dstTok(kD3DSPR_SAMPLER, 1),
+                  opTok(kD3DSIO_TEX, 3),
+                  dstTok(kD3DSPR_TEMP, 0),
+                  srcTok(kD3DSPR_TEXTURE, 0),
+                  srcTok(kD3DSPR_SAMPLER, 0),
+                  opTok(kD3DSIO_TEX, 3),
+                  dstTok(kD3DSPR_TEMP, 1),
+                  srcTok(kD3DSPR_TEXTURE, 0),
+                  srcTok(kD3DSPR_SAMPLER, 1),
+                  opTok(kD3DSIO_ADD, 3),
+                  dstTok(kD3DSPR_COLOROUT, 0),
+                  srcTok(kD3DSPR_TEMP, 0),
+                  srcTok(kD3DSPR_TEMP, 1),
+                  kD3DSIO_END},
         .emitOpts = {.fastMath = true, .abiMode = AirAbiMode::RuntimeDirect},
         .useRuntimeAbi = true,
         .abiCtx = ctx,
@@ -1127,10 +1265,10 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     m.major = 3u;
     m.minor = 0u;
     m.hash = hash;
-    m.inputs.push_back(
-        InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false, ValueType::f32Ty(4u)});
-    m.inputs.push_back(
-        InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false, ValueType::f32Ty(4u)});
+    m.inputs.push_back(InputDecl{InputId{0u}, 0u, 0u, InputSemantic::Texcoord, 0u, 0u, false,
+                                 ValueType::f32Ty(4u)});
+    m.inputs.push_back(InputDecl{InputId{1u}, 1u, 1u, InputSemantic::Texcoord, 1u, 0u, false,
+                                 ValueType::f32Ty(4u)});
     m.outputs.push_back(
         OutputDecl{OutputId{0u}, 0u, 0u, OutputSemantic::Color, 0u, 0u, ValueType::f32Ty(4u)});
     return m;
@@ -1138,8 +1276,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
   auto pushInst = [](IrModule& m, std::vector<u32>& ids, ValueType ty, InstPayload p) {
     const u32 id = static_cast<u32>(m.instructions.size());
     const bool isVoid = (ty.scalar == ScalarType::Void);
-    m.instructions.push_back(
-        IrInstruction{isVoid ? ValueId{} : ValueId{id}, ty, PrecisionHint::Full, false, std::move(p)});
+    m.instructions.push_back(IrInstruction{isVoid ? ValueId{} : ValueId{id}, ty,
+                                           PrecisionHint::Full, false, std::move(p)});
     ids.push_back(id);
     return ValueId{id};
   };
@@ -1180,12 +1318,13 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
     const auto v1 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
-    const auto vNeg0 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
+    const auto vNeg0 =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
     const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, v1, v0});
-    const auto vMix = pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vSub, v0, v0});
-    const auto vLrp = pushInst(m, ids, ValueType::f32Ty(4u),
-                               TernaryOp{TernaryKind::Lrp, v1, vNeg0, v0});
+    const auto vMix =
+        pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vSub, v0, v0});
+    const auto vLrp =
+        pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, v1, vNeg0, v0});
     const auto vSum = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vMix, vLrp});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSum});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
@@ -1199,8 +1338,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     IrModule m = makeBasePs(0xA1F00003ull);
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
-    const auto vNeg0 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
+    const auto vNeg0 =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{-0.0f, -0.0f, -0.0f, -0.0f}});
     const auto vSub = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vNeg0, v0});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vSub});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
@@ -1214,8 +1353,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     IrModule m = makeBasePs(0xA1F00004ull);
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
-    const auto vExp = pushInst(m, ids, ValueType::f32Ty(4u),
-                               ConstFloat4{{-1.0f, -0.0f, -1.0f, 0.5f}});
+    const auto vExp =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -0.0f, -1.0f, 0.5f}});
     const auto vPow = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, v0, vExp});
     const auto vMsk = pushInst(m, ids, ValueType::f32Ty(4u), WriteMaskMerge{v0, vPow, 0xeu});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vMsk});
@@ -1230,14 +1369,14 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     IrModule m = makeBasePs(0xA1F00005ull);
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
-    const auto vOne4 = pushInst(m, ids, ValueType::f32Ty(4u),
-                                ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
+    const auto vOne4 =
+        pushInst(m, ids, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
     const auto vOneS = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{vOne4, 3u});
-    const auto vOneSw = pushInst(m, ids, ValueType::f32Ty(4u),
-                                 Swizzle{vOneS, {0u, 0u, 0u, 0u}, 4u});
+    const auto vOneSw =
+        pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{vOneS, {0u, 0u, 0u, 0u}, 4u});
     const auto vZero = pushInst(m, ids, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, v0, v0});
-    const auto vMad = pushInst(m, ids, ValueType::f32Ty(4u),
-                               TernaryOp{TernaryKind::Mad, vZero, vOneSw, v0});
+    const auto vMad =
+        pushInst(m, ids, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vZero, vOneSw, v0});
     const auto vOut = pushInst(m, ids, ValueType::f32Ty(4u), WriteMaskMerge{v0, vMad, 0x8u});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, vOut});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
@@ -1269,8 +1408,7 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
-    emitAndValidate("wave4a_ftoi_v2_v3", m,
-                    {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    emitAndValidate("wave4a_ftoi_v2_v3", m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
   }
 
   // 7) StoreOutput before conditional Discard must be rejected (no silent undef return).
@@ -1296,9 +1434,9 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     std::vector<u32> ids;
     const auto v0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
     const auto b = pushInst(m, ids, ValueType::f32Ty(1u), ConstFloat{1.0f});
-    const auto smp = pushInst(
-        m, ids, ValueType::f32Ty(4u),
-        SampleTex{SamplerId{0u}, SampleKind::Bias, v0, b, std::nullopt, std::nullopt, false, false});
+    const auto smp = pushInst(m, ids, ValueType::f32Ty(4u),
+                              SampleTex{SamplerId{0u}, SampleKind::Bias, v0, b, std::nullopt,
+                                        std::nullopt, false, false});
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, smp});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});

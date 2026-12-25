@@ -325,10 +325,7 @@ class ExclusiveArchiveLock {
 public:
   explicit ExclusiveArchiveLock(const std::string& path) noexcept
       : fd_(acquireArchiveWriteLock(path)) {}
-  ExclusiveArchiveLock(ExclusiveArchiveLock&& other) noexcept
-      : fd_(other.fd_) {
-    other.fd_ = -1;
-  }
+  ExclusiveArchiveLock(ExclusiveArchiveLock&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
   ExclusiveArchiveLock& operator=(ExclusiveArchiveLock&& other) noexcept {
     if (this != &other) {
       reset();

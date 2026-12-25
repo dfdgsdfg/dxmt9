@@ -533,7 +533,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle>& Presenter::pipelineFor(
 }
 
 metal_base::MtlRenderPipelineRef Presenter::resolvePipeline(bool opaqueAlpha, bool applyGamma) {
-  const std::size_t idx = pipeline::generated::resolvePresentSdrPipelineIdx(opaqueAlpha, applyGamma);
+  const std::size_t idx =
+      pipeline::generated::resolvePresentSdrPipelineIdx(opaqueAlpha, applyGamma);
   if (resolvedPipelines_[idx]) {
     return metal_base::MtlRenderPipelineRef{resolvedPipelines_[idx].handle};
   }

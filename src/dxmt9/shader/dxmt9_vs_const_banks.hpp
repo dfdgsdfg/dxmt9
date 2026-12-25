@@ -127,9 +127,9 @@ constexpr void clearVsBankMaskPrefix(std::array<std::uint64_t, 4>& mask, std::ui
     std::uint32_t bank, std::uint32_t bankUsedMask, std::uint32_t bankStaleMask,
     bool indexedOrUnknown, bool bankEverWritten, bool sliceValidInEpoch,
     std::size_t uploadedBytes) noexcept {
-  return shaders::generated::decideVsDirectBankUpload(
-      bank, bankUsedMask, bankStaleMask, indexedOrUnknown, bankEverWritten, sliceValidInEpoch,
-      uploadedBytes);
+  return shaders::generated::decideVsDirectBankUpload(bank, bankUsedMask, bankStaleMask,
+                                                      indexedOrUnknown, bankEverWritten,
+                                                      sliceValidInEpoch, uploadedBytes);
 }
 
 // 16-entry (4 sets x 4 ways) content-hash ring-slice cache for hot constant banks.

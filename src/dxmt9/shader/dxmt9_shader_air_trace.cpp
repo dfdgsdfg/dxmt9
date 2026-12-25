@@ -85,9 +85,8 @@ void serializeIrModule(std::ostringstream& os, const IrModule& m, const AirEmitS
                             : 0u;
     const std::optional<u8> d3dType =
         st.isVs ? st.stageInD3dTypeForInput(in) : std::optional<u8>{std::nullopt};
-    os << "INPUT " << in.id.id << ' ' << in.registerIndex << ' '
-       << static_cast<u32>(in.type.scalar) << ' ' << static_cast<u32>(in.type.lanes) << ' '
-       << kindTag << ' ';
+    os << "INPUT " << in.id.id << ' ' << in.registerIndex << ' ' << static_cast<u32>(in.type.scalar)
+       << ' ' << static_cast<u32>(in.type.lanes) << ' ' << kindTag << ' ';
     if (d3dType.has_value()) {
       os << static_cast<u32>(*d3dType);
     } else {
@@ -315,23 +314,24 @@ void serializeAirModule(std::ostringstream& os, const AirEmitState& st) {
 
   for (const auto& c : st.b.constants) {
     os << "CONST ";
-    std::visit(Overloaded{
-                   [&](const LlvmConstNull&) { os << "NULL"; },
-                   [&](const LlvmConstUndef&) { os << "UNDEF " << undefLanesForType(st.b, c.typeId); },
-                   [&](const LlvmConstInt& ci) {
-                     const u32 word = static_cast<u32>(ci.val);
-                     const u32 isBool = (c.typeId == st.b.i1Ty) ? 1u : 0u;
-                     os << "INT " << word << ' ' << isBool;
-                   },
-                   [&](const LlvmConstFloat& cf) { os << "F32 " << cf.bits; },
-                   [&](const LlvmConstAggregate& ca) {
-                     os << "AGG " << ca.elems.size();
-                     for (u32 elemIdx : ca.elems) {
-                       os << ' ' << elemIdx;
-                     }
-                   },
-               },
-               c.payload);
+    std::visit(
+        Overloaded{
+            [&](const LlvmConstNull&) { os << "NULL"; },
+            [&](const LlvmConstUndef&) { os << "UNDEF " << undefLanesForType(st.b, c.typeId); },
+            [&](const LlvmConstInt& ci) {
+              const u32 word = static_cast<u32>(ci.val);
+              const u32 isBool = (c.typeId == st.b.i1Ty) ? 1u : 0u;
+              os << "INT " << word << ' ' << isBool;
+            },
+            [&](const LlvmConstFloat& cf) { os << "F32 " << cf.bits; },
+            [&](const LlvmConstAggregate& ca) {
+              os << "AGG " << ca.elems.size();
+              for (u32 elemIdx : ca.elems) {
+                os << ' ' << elemIdx;
+              }
+            },
+        },
+        c.payload);
     os << '\n';
   }
 
@@ -455,8 +455,7 @@ void serializeAirModule(std::ostringstream& os, const AirEmitState& st) {
           os << "VSEL " << rec.rawOps[0] << ' ' << rec.rawOps[1] << ' ' << rec.rawOps[2];
           break;
         case kFuncInstCall: {
-          const u32 fnIdx =
-              static_cast<u32>(rec.rawOps[3]) - static_cast<u32>(st.b.globals.size());
+          const u32 fnIdx = static_cast<u32>(rec.rawOps[3]) - static_cast<u32>(st.b.globals.size());
           const std::string& fnName = st.b.functions[fnIdx].name;
           const size_t argCount = (rec.rawOps.size() >= 4u) ? (rec.rawOps.size() - 4u) : 0u;
           os << "CALL " << fnName << ' ' << (rec.producesValue ? 1u : 0u) << ' ' << argCount;

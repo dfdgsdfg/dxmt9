@@ -32,7 +32,7 @@ class Cache;
 namespace direct_wire {
 struct DirectBufferUploadCopy;
 struct DirectUpdateTextureDirtySnapshot;
-}
+}  // namespace direct_wire
 
 // M6 — device capability snapshot. Computed once at device construction
 // from MTL probes (supportsFamily / supportsCounterSampling). Cached on

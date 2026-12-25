@@ -91,8 +91,7 @@ std::string serializeLowerTraceV1(const LowerTraceCollector& collector,
 
 // Public trace-producing companion to `lowerD3dbcToSsaIr` (zero overhead on
 // the default `lowerD3dbcToSsaIr` path).
-IrModule lowerD3dbcToSsaIrWithTrace(std::span<const u32> rawWords,
-                                    const d3d9bc::ShaderIR& decoded,
+IrModule lowerD3dbcToSsaIrWithTrace(std::span<const u32> rawWords, const d3d9bc::ShaderIR& decoded,
                                     LowerTranslationTrace& outTrace,
                                     bool strictFloatEmulation = false);
 

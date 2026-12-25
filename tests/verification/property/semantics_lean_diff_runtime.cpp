@@ -1033,8 +1033,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
       0x80000000u, 0xa0e40001u, 0xa1552005u, 0xb0aa18ffu, 0xd0ff07ffu, 0x10000000u,
   };
   const std::vector<std::uint32_t> probeLowerOps{
-      0u, 1u, 4u, 20u, 21u, 22u, 23u, 24u, 46u, 47u, 48u, 64u, 66u, 67u, 68u, 76u, 81u, 85u, 89u,
-      93u, 94u, 95u,
+      0u,  1u,  4u,  20u, 21u, 22u, 23u, 24u, 46u, 47u, 48u,
+      64u, 66u, 67u, 68u, 76u, 81u, 85u, 89u, 93u, 94u, 95u,
   };
   std::vector<D3dbcLowerCase> d3dbcLowerCases;
   for (std::size_t i = 0u; i < probeLowerOps.size(); ++i) {
@@ -1190,43 +1190,44 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     std::uint64_t hdl, hw, ltok;
   };
   const std::vector<PresentHudCase> presentHudCases{
-      {1u, 0u, 1u, 0u, 1u, 5u, 0u, 720u, 1u, 1u, 0u, 1u, 0u, 1280u, 720u, 1280u, 720u, 80u,
-       80u, 1280u, 720u, 80u, 1u, 1u, 2000u, 1000u, 500u, 10u, 3u, 0u, 1u, 1u, 4096u, 100u, 200u},
-      {0u, 0u, 1u, 1u, 1u, 0u, 1920u, 720u, 0u, 0u, 0u, 1u, 0u, 1280u, 720u, 1280u, 720u, 80u,
-       80u, 640u, 480u, 80u, 1u, 1u, 1200u, 1000u, 500u, 3u, 10u, 4u, 1u, 0u, 4099u, 100u, 0u},
-      {1u, 1u, 1u, 0u, 0u, 2u, 0u, 0u, 0u, 1u, 1u, 1u, 0u, 1280u, 720u, 1280u, 720u, 115u,
-       115u, 1280u, 720u, 115u, 0u, 0u, 100u, 0u, 500u, 50u, 50u, 8u, 0u, 1u, 0u, 0u, 200u},
-      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
-       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x1008u, 1u, 1u},
-      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
-       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x00010020ull, 1u,
-       1u},
-      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
-       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u, 0x600000010000ull,
+      {1u,    0u,    1u,   0u,    1u,   5u,  0u,  720u,  1u,    1u,   0u,  1u,
+       0u,    1280u, 720u, 1280u, 720u, 80u, 80u, 1280u, 720u,  80u,  1u,  1u,
+       2000u, 1000u, 500u, 10u,   3u,   0u,  1u,  1u,    4096u, 100u, 200u},
+      {0u,    0u,    1u,   1u,    1u,   0u,  1920u, 720u, 0u,    0u,   0u, 1u,
+       0u,    1280u, 720u, 1280u, 720u, 80u, 80u,   640u, 480u,  80u,  1u, 1u,
+       1200u, 1000u, 500u, 3u,    10u,  4u,  1u,    0u,   4099u, 100u, 0u},
+      {1u,   1u,    1u,   0u,    0u,   2u,   0u,   0u,    0u,   1u,   1u,  1u,
+       0u,   1280u, 720u, 1280u, 720u, 115u, 115u, 1280u, 720u, 115u, 0u,  0u,
+       100u, 0u,    500u, 50u,   50u,  8u,   0u,   1u,    0u,   0u,   200u},
+      {0u,   0u,    0u,   0u,   0u,   3u,  800u, 600u, 0u,      0u,  0u, 1u,
+       0u,   800u,  600u, 800u, 600u, 80u, 80u,  800u, 600u,    80u, 1u, 1u,
+       900u, 1000u, 100u, 100u, 0u,   1u,  1u,   1u,   0x1008u, 1u,  1u},
+      {0u,   0u,   0u,   0u,   0u,  3u,  800u,          600u, 0u,  0u, 0u, 1u,   0u,
+       800u, 600u, 800u, 600u, 80u, 80u, 800u,          600u, 80u, 1u, 1u, 900u, 1000u,
+       100u, 100u, 0u,   1u,   1u,  1u,  0x00010020ull, 1u,   1u},
+      {0u, 0u, 0u,   0u,    0u,   3u,   800u, 600u, 0u,   0u,   0u,
+       1u, 0u, 800u, 600u,  800u, 600u, 80u,  80u,  800u, 600u, 80u,
+       1u, 1u, 900u, 1000u, 100u, 100u, 0u,   1u,   1u,   1u,   0x600000010000ull,
        1u, 1u},
-      {0u, 0u, 0u, 0u, 0u, 3u, 800u, 600u, 0u, 0u, 0u, 1u, 0u, 800u, 600u, 800u, 600u, 80u,
-       80u, 800u, 600u, 80u, 1u, 1u, 900u, 1000u, 100u, 100u, 0u, 1u, 1u, 1u,
-       0x8000000000000008ull, 1u, 1u},
+      {0u, 0u, 0u,   0u,    0u,   3u,   800u, 600u, 0u,   0u,   0u,
+       1u, 0u, 800u, 600u,  800u, 600u, 80u,  80u,  800u, 600u, 80u,
+       1u, 1u, 900u, 1000u, 100u, 100u, 0u,   1u,   1u,   1u,   0x8000000000000008ull,
+       1u, 1u},
   };
   for (const auto& c : presentHudCases) {
-    cmds.push_back("PRESENT_HUD_POLICY " + std::to_string(c.hc) + " " + std::to_string(c.io) +
-                   " " + std::to_string(c.ed) + " " + std::to_string(c.fnf) + " " +
-                   std::to_string(c.efb) + " " + std::to_string(c.rd) + " " +
-                   std::to_string(c.dd) + " " + std::to_string(c.fd) + " " +
-                   std::to_string(c.oa) + " " + std::to_string(c.sf) + " " +
-                   std::to_string(c.gm) + " " + std::to_string(c.ab) + " " +
-                   std::to_string(c.ua) + " " + std::to_string(c.sw) + " " +
-                   std::to_string(c.sh) + " " + std::to_string(c.dw) + " " +
-                   std::to_string(c.dh) + " " + std::to_string(c.sfmt) + " " +
-                   std::to_string(c.dfmt) + " " + std::to_string(c.cw) + " " +
-                   std::to_string(c.ch) + " " + std::to_string(c.cfmt) + " " +
-                   std::to_string(c.hs0) + " " + std::to_string(c.hq) + " " +
-                   std::to_string(c.nw) + " " + std::to_string(c.ls) + " " +
-                   std::to_string(c.mi) + " " + std::to_string(c.cr) + " " +
-                   std::to_string(c.pr) + " " + std::to_string(c.fr) + " " +
-                   std::to_string(c.he) + " " + std::to_string(c.eh) + " " +
-                   std::to_string(c.hdl) + " " + std::to_string(c.hw) + " " +
-                   std::to_string(c.ltok));
+    cmds.push_back(
+        "PRESENT_HUD_POLICY " + std::to_string(c.hc) + " " + std::to_string(c.io) + " " +
+        std::to_string(c.ed) + " " + std::to_string(c.fnf) + " " + std::to_string(c.efb) + " " +
+        std::to_string(c.rd) + " " + std::to_string(c.dd) + " " + std::to_string(c.fd) + " " +
+        std::to_string(c.oa) + " " + std::to_string(c.sf) + " " + std::to_string(c.gm) + " " +
+        std::to_string(c.ab) + " " + std::to_string(c.ua) + " " + std::to_string(c.sw) + " " +
+        std::to_string(c.sh) + " " + std::to_string(c.dw) + " " + std::to_string(c.dh) + " " +
+        std::to_string(c.sfmt) + " " + std::to_string(c.dfmt) + " " + std::to_string(c.cw) + " " +
+        std::to_string(c.ch) + " " + std::to_string(c.cfmt) + " " + std::to_string(c.hs0) + " " +
+        std::to_string(c.hq) + " " + std::to_string(c.nw) + " " + std::to_string(c.ls) + " " +
+        std::to_string(c.mi) + " " + std::to_string(c.cr) + " " + std::to_string(c.pr) + " " +
+        std::to_string(c.fr) + " " + std::to_string(c.he) + " " + std::to_string(c.eh) + " " +
+        std::to_string(c.hdl) + " " + std::to_string(c.hw) + " " + std::to_string(c.ltok));
   }
 
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
@@ -1284,8 +1285,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     unsigned eTex = 0, eLtex = 0, eDcltt = 0, eCmp = 0, eEff = 0;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(),
                          "%u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", &eRt,
-                         &eRi, &eS0, &eS1, &eS2, &eS3, &eSm, &eDm, &eWm, &eRel, &eBc, &eVer,
-                         &eKind, &eWf, &eSsawf, &eMr, &eMd, &eTex, &eLtex, &eDcltt, &eCmp, &eEff),
+                         &eRi, &eS0, &eS1, &eS2, &eS3, &eSm, &eDm, &eWm, &eRel, &eBc, &eVer, &eKind,
+                         &eWf, &eSsawf, &eMr, &eMd, &eTex, &eLtex, &eDcltt, &eCmp, &eEff),
              22);
     CHECK_EQ(d3d9::generated::d3dbcDecodeRegisterType(c.tok), eRt);
     CHECK_EQ(d3d9::generated::d3dbcDecodeRegisterIndex(c.tok), eRi);
@@ -1399,12 +1400,12 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     unsigned eBlit = 99u, eRealloc = 99u, eAsync = 99u, eRef = 99u, eAct = 99u;
     unsigned eObjc = 99u, eBrw = 99u;
     std::uint64_t eTd = 0u, eDel = 0u, eDiv = 0u;
-    CHECK_EQ(std::sscanf(responses[idx++].c_str(),
-                         "%u %u %u %u %" SCNu64 " %u %u %u %u %u %u %" SCNu64 " %" SCNu64
-                         " %u %u %u",
-                         &eHdr, &eLfmt, &eFb, &eMd, &eTd, &eSdr, &eHpi, &eBlit, &eRealloc, &eAsync,
-                         &eRef, &eDel, &eDiv, &eAct, &eObjc, &eBrw),
-             16);
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(),
+                    "%u %u %u %u %" SCNu64 " %u %u %u %u %u %u %" SCNu64 " %" SCNu64 " %u %u %u",
+                    &eHdr, &eLfmt, &eFb, &eMd, &eTd, &eSdr, &eHpi, &eBlit, &eRealloc, &eAsync,
+                    &eRef, &eDel, &eDiv, &eAct, &eObjc, &eBrw),
+        16);
     const bool hdrAct =
         pipeline::generated::resolvePresentHdrActive(c.hc != 0u, c.io != 0u, c.ed != 0u);
     CHECK_EQ(hdrAct ? 1u : 0u, eHdr);
@@ -1415,9 +1416,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(pipeline::generated::clampPresentMaxDrawableCount(c.rd), eMd);
     CHECK_EQ(pipeline::generated::resolvePresentTargetDim(c.dd, c.fd), eTd);
     CHECK_EQ(pipeline::generated::resolvePresentSdrPipelineIdx(c.oa != 0u, c.gm != 0u), eSdr);
-    CHECK_EQ(
-        pipeline::generated::resolvePresentHdrPipelineIdx(c.oa != 0u, c.sf != 0u, c.gm != 0u),
-        eHpi);
+    CHECK_EQ(pipeline::generated::resolvePresentHdrPipelineIdx(c.oa != 0u, c.sf != 0u, c.gm != 0u),
+             eHpi);
     CHECK_EQ(pipeline::generated::presentBlitFastPathEligible(
                  c.ab != 0u, c.io != 0u, c.ua != 0u, hdrAct, fbOnly, c.gm != 0u, c.oa != 0u, true,
                  true, c.sw, c.sh, c.dw, c.dh, c.sfmt, c.dfmt)
@@ -1427,13 +1427,12 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(pipeline::generated::asyncPresentRingNeedsRealloc(
                  static_cast<std::uint32_t>(c.cw), static_cast<std::uint32_t>(c.ch),
                  static_cast<std::uint32_t>(c.cfmt), static_cast<std::uint32_t>(c.sw),
-                 static_cast<std::uint32_t>(c.sh), static_cast<std::uint32_t>(c.sfmt),
-                 c.hs0 != 0u)
+                 static_cast<std::uint32_t>(c.sh), static_cast<std::uint32_t>(c.sfmt), c.hs0 != 0u)
                  ? 1u
                  : 0u,
              eRealloc);
-    CHECK_EQ(pipeline::generated::asyncPresentSlotBlitCompatible(
-                 true, true, c.hq != 0u, c.sw, c.sh, c.sfmt, c.dw, c.dh, c.dfmt)
+    CHECK_EQ(pipeline::generated::asyncPresentSlotBlitCompatible(true, true, c.hq != 0u, c.sw, c.sh,
+                                                                 c.sfmt, c.dw, c.dh, c.dfmt)
                  ? 1u
                  : 0u,
              eAsync);
@@ -1533,8 +1532,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
              2u);
     CHECK_EQ(direct_wire::generated::tbdrResolveColorLoadActionOrd(false, true, true, false, false),
              0u);
-    CHECK_EQ(
-        direct_wire::generated::tbdrResolveColorLoadActionOrd(false, false, true, true, false), 1u);
+    CHECK_EQ(direct_wire::generated::tbdrResolveColorLoadActionOrd(false, false, true, true, false),
+             1u);
     CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(true, true, true), 2u);
     CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(false, true, true), 3u);
     CHECK_EQ(direct_wire::generated::tbdrResolveColorStoreActionOrd(false, true, false), 4u);
@@ -1562,18 +1561,18 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK(direct_wire::generated::tbdrDsWrittenInPass(true, false, true, true, false, true, true,
                                                       false, false, 0u, 0u));
 
-    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(true, false, true, false, true,
-                                                              false),
-             1u);
-    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(false, true, false, false, true,
-                                                              false),
-             2u);
-    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(false, true, true, false, false,
-                                                              false),
-             4u);
-    CHECK_EQ(direct_wire::generated::tbdrStateChangeDirtyBits(false, true, false, false, false,
-                                                              false),
-             6u);
+    CHECK_EQ(
+        direct_wire::generated::tbdrStateChangeDirtyBits(true, false, true, false, true, false),
+        1u);
+    CHECK_EQ(
+        direct_wire::generated::tbdrStateChangeDirtyBits(false, true, false, false, true, false),
+        2u);
+    CHECK_EQ(
+        direct_wire::generated::tbdrStateChangeDirtyBits(false, true, true, false, false, false),
+        4u);
+    CHECK_EQ(
+        direct_wire::generated::tbdrStateChangeDirtyBits(false, true, false, false, false, false),
+        6u);
   }
 }
 

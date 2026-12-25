@@ -491,8 +491,7 @@ void testShaderPolicyDifferential(LeanOracleClient& oracle) {
 
   // 5c. decideVsBankUpload (R-VERIF-16.2; @lean-extracted:)
   for (int i = 0; i < 24; ++i) {
-    const std::uint32_t usedM =
-        (i % 6 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
+    const std::uint32_t usedM = (i % 6 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
     const std::uint32_t staleM =
         (i % 4 == 0) ? 0u : static_cast<std::uint32_t>(rng() & 0xffffffffu);
     const bool idx = (rng() & 1u) != 0u;

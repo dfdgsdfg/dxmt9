@@ -148,7 +148,7 @@ void runDirectWire(const CorpusTest& test) {
   auto device = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
     return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
-                                                                                      : nullptr;
+                                                                                          : nullptr;
   }());
   parityCheck(device && device->directWireEnabled,
               "direct-wire lane was not selected (or replay worker exists)");

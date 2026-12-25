@@ -76,8 +76,7 @@ Sec makeSec(unsigned kind, T val) {
 }
 
 std::vector<std::byte> makeDrawPayload(std::vector<Sec> secs) {
-  std::sort(secs.begin(), secs.end(),
-            [](const Sec& a, const Sec& b) { return a.kind < b.kind; });
+  std::sort(secs.begin(), secs.end(), [](const Sec& a, const Sec& b) { return a.kind < b.kind; });
   D9CCommandChunkWireDrawHeader h{};
   h.primitiveType = 4u;
   h.primitiveCount = 1u;
@@ -88,11 +87,12 @@ std::vector<std::byte> makeDrawPayload(std::vector<Sec> secs) {
   auto out = toBytes(h);
   out.resize(h.sectionPayloadOffset);
   for (std::size_t i = 0u; i < secs.size(); ++i) {
-    while (out.size() % 4u != 0u) out.push_back(std::byte{});
-    D9CCommandChunkWireSectionDesc d{
-        static_cast<std::uint16_t>(secs[i].kind), static_cast<std::uint16_t>(secs[i].width),
-        secs[i].count, static_cast<std::uint32_t>(out.size()),
-        static_cast<std::uint32_t>(secs[i].data.size())};
+    while (out.size() % 4u != 0u)
+      out.push_back(std::byte{});
+    D9CCommandChunkWireSectionDesc d{static_cast<std::uint16_t>(secs[i].kind),
+                                     static_cast<std::uint16_t>(secs[i].width), secs[i].count,
+                                     static_cast<std::uint32_t>(out.size()),
+                                     static_cast<std::uint32_t>(secs[i].data.size())};
     std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
     out.insert(out.end(), secs[i].data.begin(), secs[i].data.end());
   }
@@ -108,12 +108,16 @@ struct SimpleChunk {
   SimpleChunk() {
     // 0: RT0 (h=2, ow=10), 1: RT0_tex (h=3, ow=10), 2: RT1 (h=4, ow=20), 3: DS0 (h=6, ow=30)
     handles = {
-        {core::Handle{2u}}, {core::Handle{3u}}, {core::Handle{4u}}, {core::Handle{6u}},
+        {core::Handle{2u}},
+        {core::Handle{3u}},
+        {core::Handle{4u}},
+        {core::Handle{6u}},
     };
   }
 
   void addRec(std::uint32_t opcode, const std::vector<std::byte>& pay) {
-    while (payload.size() % 4u != 0u) payload.push_back(std::byte{});
+    while (payload.size() % 4u != 0u)
+      payload.push_back(std::byte{});
     D9CCommandChunkWireRecordHeader r{};
     r.type = opcode;
     r.payloadOffset = static_cast<std::uint32_t>(payload.size());
@@ -193,10 +197,14 @@ struct SimpleChunk {
 std::uint64_t mockOwning(core::Handle h) noexcept {
   switch (h.value) {
     case 2u:
-    case 3u: return 10u;
-    case 4u: return 20u;
-    case 6u: return 30u;
-    default: return 0u;
+    case 3u:
+      return 10u;
+    case 4u:
+      return 20u;
+    case 6u:
+      return 30u;
+    default:
+      return 0u;
   }
 }
 
@@ -208,8 +216,8 @@ constexpr u32 opTok(u32 op, u32 len = 0u, u32 ctrl = 0u) {
   return (op & 0xffffu) | ((ctrl & 0xffu) << 16) | ((len & 0xfu) << 24);
 }
 constexpr u32 dstTok(u32 regType, u32 regIdx, u32 wmask = 0xfu, u32 mod = 0u) {
-  return 0x80000000u | (regIdx & 0x7ffu) | (((regType >> 3) & 0x3u) << 11) | ((wmask & 0xfu) << 16) |
-         ((mod & 0xfu) << 20) | ((regType & 0x7u) << 28);
+  return 0x80000000u | (regIdx & 0x7ffu) | (((regType >> 3) & 0x3u) << 11) |
+         ((wmask & 0xfu) << 16) | ((mod & 0xfu) << 20) | ((regType & 0x7u) << 28);
 }
 constexpr u32 srcTok(u32 regType, u32 regIdx, u32 swz = 0xe4u, u32 mod = 0u) {
   return 0x80000000u | (regIdx & 0x7ffu) | (((regType >> 3) & 0x3u) << 11) | ((swz & 0xffu) << 16) |
@@ -262,15 +270,32 @@ void verifyValid(TbdrValidatorClient& client, const std::string& trace, int kind
                  const std::string& label) {
   TbdrValidatorVerdict v{};
   switch (kind) {
-    case 0: v = client.validateDagTrace(trace); break;
-    case 1: v = client.validateReorderTrace(trace); break;
-    case 2: v = client.validateFusionTrace(trace); break;
-    case 3: v = client.validatePsCoordTrace(trace); break;
-    case 4: v = client.validateIslandComposeTrace(trace); break;
-    case 5: v = client.validateEagerFallbackTrace(trace); break;
-    case 6: v = client.validateGeomAlignTrace(trace); break;
-    case 7: v = client.validateLoweringTrace(trace); break;
-    default: fail("unknown kind");
+    case 0:
+      v = client.validateDagTrace(trace);
+      break;
+    case 1:
+      v = client.validateReorderTrace(trace);
+      break;
+    case 2:
+      v = client.validateFusionTrace(trace);
+      break;
+    case 3:
+      v = client.validatePsCoordTrace(trace);
+      break;
+    case 4:
+      v = client.validateIslandComposeTrace(trace);
+      break;
+    case 5:
+      v = client.validateEagerFallbackTrace(trace);
+      break;
+    case 6:
+      v = client.validateGeomAlignTrace(trace);
+      break;
+    case 7:
+      v = client.validateLoweringTrace(trace);
+      break;
+    default:
+      fail("unknown kind");
   }
   check(v.valid, label + " expected VALID, got REJECT: " + v.reason);
 }
@@ -279,22 +304,38 @@ void verifyReject(TbdrValidatorClient& client, const std::string& trace, int kin
                   const std::string& label) {
   TbdrValidatorVerdict v{};
   switch (kind) {
-    case 0: v = client.validateDagTrace(trace); break;
-    case 1: v = client.validateReorderTrace(trace); break;
-    case 2: v = client.validateFusionTrace(trace); break;
-    case 3: v = client.validatePsCoordTrace(trace); break;
-    case 4: v = client.validateIslandComposeTrace(trace); break;
-    case 5: v = client.validateEagerFallbackTrace(trace); break;
-    case 6: v = client.validateGeomAlignTrace(trace); break;
-    case 7: v = client.validateLoweringTrace(trace); break;
-    default: fail("unknown kind");
+    case 0:
+      v = client.validateDagTrace(trace);
+      break;
+    case 1:
+      v = client.validateReorderTrace(trace);
+      break;
+    case 2:
+      v = client.validateFusionTrace(trace);
+      break;
+    case 3:
+      v = client.validatePsCoordTrace(trace);
+      break;
+    case 4:
+      v = client.validateIslandComposeTrace(trace);
+      break;
+    case 5:
+      v = client.validateEagerFallbackTrace(trace);
+      break;
+    case 6:
+      v = client.validateGeomAlignTrace(trace);
+      break;
+    case 7:
+      v = client.validateLoweringTrace(trace);
+      break;
+    default:
+      fail("unknown kind");
   }
   check(!v.valid, label + " expected REJECT, got VALID");
 }
 
-void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix,
-                                   std::size_t tokIdx, const std::string& newVal,
-                                   const std::string& label) {
+void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix, std::size_t tokIdx,
+                                   const std::string& newVal, const std::string& label) {
   std::size_t pos = 0u;
   while (pos < text.size()) {
     std::size_t end = text.find('\n', pos);
@@ -304,9 +345,11 @@ void replaceFieldOnFirstPrefixLine(std::string& text, const std::string& prefix,
       std::size_t cur = 0u;
       std::size_t idx = 0u;
       while (cur < line.size()) {
-        while (cur < line.size() && line[cur] == ' ') ++cur;
+        while (cur < line.size() && line[cur] == ' ')
+          ++cur;
         const std::size_t start = cur;
-        while (cur < line.size() && line[cur] != ' ') ++cur;
+        while (cur < line.size() && line[cur] != ' ')
+          ++cur;
         if (idx == tokIdx) {
           text.replace(pos + start, cur - start, newVal);
           return;
@@ -360,11 +403,10 @@ TbdrFullscreenWitness makeValidQuadWitness(std::uint32_t w, std::uint32_t h) {
   fw.scRight = static_cast<std::int32_t>(w);
   fw.scBottom = static_cast<std::int32_t>(h);
   fw.isStrip = true;
-  const std::array<std::array<float, 2>, 4> quad{
-      {{0.0f, 0.0f},
-       {static_cast<float>(w), 0.0f},
-       {0.0f, static_cast<float>(h)},
-       {static_cast<float>(w), static_cast<float>(h)}}};
+  const std::array<std::array<float, 2>, 4> quad{{{0.0f, 0.0f},
+                                                  {static_cast<float>(w), 0.0f},
+                                                  {0.0f, static_cast<float>(h)},
+                                                  {static_cast<float>(w), static_cast<float>(h)}}};
   check(populateTbdrWitnessPts(fw, quad), "populateTbdrWitnessPts failed for valid quad");
   return fw;
 }
@@ -442,13 +484,13 @@ int main(int argc, char** argv) {
       f.preservesUnclearedAspects = true;
       return f;
     };
-    check(dag.build(ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), init, true,
-                    false, 0u, false, mockOwning, mockOwning,
-                    [](core::Handle, core::Handle, std::uint32_t) noexcept -> std::uint32_t {
-                      return 0u;
-                    },
-                    clearFactsFn),
-          "DAG second build failed");
+    check(
+        dag.build(
+            ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), init, true, false, 0u,
+            false, mockOwning, mockOwning,
+            [](core::Handle, core::Handle, std::uint32_t) noexcept -> std::uint32_t { return 0u; },
+            clearFactsFn),
+        "DAG second build failed");
     verifyValid(client, serializeDagTraceV1(dag), 0, "dag_overwrite_clear");
   }
 
@@ -456,9 +498,9 @@ int main(int argc, char** argv) {
   std::string reorderGoodSample;
   {
     std::array<ChunkPassDag::DagEvent, 3> evs = {
-        makePassEv(10u, 0u, 1u),          // main RT 10
-        makePassEv(0u, 30u, 2u),          // independent shadow DS 30
-        makePassEv(10u, 0u, 0u, {30u}),   // consumer reads DS 30
+        makePassEv(10u, 0u, 1u),         // main RT 10
+        makePassEv(0u, 30u, 2u),         // independent shadow DS 30
+        makePassEv(10u, 0u, 0u, {30u}),  // consumer reads DS 30
     };
     const auto plan = planShadowPassHoist(evs);
     check(plan.hoistedPassCount == 1u, "expected shadow pass hoisted");
@@ -563,11 +605,19 @@ int main(int argc, char** argv) {
     // SM2: dcl_2d s0; dcl t0.xy; texld r0, t0, s0; mov oC0, r0; end
     const std::vector<u32> sm2Toks = {
         psVer(2u, 0u),
-        opTok(kD3DSIO_DCL, 2u), 0x90000000u, dstTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_DCL, 2u), 0x80000000u, dstTok(kD3DSPR_TEXTURE, 0u, 0x3u),
-        opTok(kD3DSIO_TEX, 3u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_TEXTURE, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        0x90000000u,
+        dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        0x80000000u,
+        dstTok(kD3DSPR_TEXTURE, 0u, 0x3u),
+        opTok(kD3DSIO_TEX, 3u),
+        dstTok(kD3DSPR_TEMP, 0u),
+        srcTok(kD3DSPR_TEXTURE, 0u),
         srcTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_COLOROUT, 0u), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_MOV, 2u),
+        dstTok(kD3DSPR_COLOROUT, 0u),
+        srcTok(kD3DSPR_TEMP, 0u),
         0x0000ffffu,
     };
     const auto sh = decodeOrFail(sm2Toks, "sm2_direct_tc0");
@@ -580,14 +630,29 @@ int main(int argc, char** argv) {
     // SM2 affine mad with def literals
     const std::vector<u32> sm2Mad = {
         psVer(2u, 0u),
-        opTok(kD3DSIO_DCL, 2u), 0x90000000u, dstTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_DEF, 5u), dstTok(kD3DSPR_CONST, 0u), fBits(1.0f), fBits(1.0f), fBits(0.0f),
+        opTok(kD3DSIO_DCL, 2u),
+        0x90000000u,
+        dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_DEF, 5u),
+        dstTok(kD3DSPR_CONST, 0u),
+        fBits(1.0f),
+        fBits(1.0f),
         fBits(0.0f),
-        opTok(kD3DSIO_DEF, 5u), dstTok(kD3DSPR_CONST, 1u), fBits(0.5f / 1280.0f),
-        fBits(0.5f / 720.0f), fBits(0.0f), fBits(0.0f),
-        opTok(kD3DSIO_MAD, 4u), dstTok(kD3DSPR_TEMP, 0u, 0x3u), srcTok(kD3DSPR_TEXTURE, 0u),
-        srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_CONST, 1u),
-        opTok(kD3DSIO_TEX, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 0u),
+        fBits(0.0f),
+        opTok(kD3DSIO_DEF, 5u),
+        dstTok(kD3DSPR_CONST, 1u),
+        fBits(0.5f / 1280.0f),
+        fBits(0.5f / 720.0f),
+        fBits(0.0f),
+        fBits(0.0f),
+        opTok(kD3DSIO_MAD, 4u),
+        dstTok(kD3DSPR_TEMP, 0u, 0x3u),
+        srcTok(kD3DSPR_TEXTURE, 0u),
+        srcTok(kD3DSPR_CONST, 0u),
+        srcTok(kD3DSPR_CONST, 1u),
+        opTok(kD3DSIO_TEX, 3u),
+        dstTok(kD3DSPR_TEMP, 1u),
+        srcTok(kD3DSPR_TEMP, 0u),
         srcTok(kD3DSPR_SAMPLER, 0u),
         0x0000ffffu,
     };
@@ -600,12 +665,22 @@ int main(int argc, char** argv) {
     // SM3 VPOS affine sampling
     const std::vector<u32> sm3Vpos = {
         psVer(3u, 0u),
-        opTok(kD3DSIO_DCL, 2u), 0x90000000u, dstTok(kD3DSPR_SAMPLER, 0u),
-        opTok(kD3DSIO_DEF, 5u), dstTok(kD3DSPR_CONST, 0u), fBits(1.0f / 640.0f),
-        fBits(1.0f / 360.0f), fBits(0.0f), fBits(0.0f),
-        opTok(kD3DSIO_MUL, 3u), dstTok(kD3DSPR_TEMP, 0u, 0x3u), srcTok(kD3DSPR_MISCTYPE, 0u),
+        opTok(kD3DSIO_DCL, 2u),
+        0x90000000u,
+        dstTok(kD3DSPR_SAMPLER, 0u),
+        opTok(kD3DSIO_DEF, 5u),
+        dstTok(kD3DSPR_CONST, 0u),
+        fBits(1.0f / 640.0f),
+        fBits(1.0f / 360.0f),
+        fBits(0.0f),
+        fBits(0.0f),
+        opTok(kD3DSIO_MUL, 3u),
+        dstTok(kD3DSPR_TEMP, 0u, 0x3u),
+        srcTok(kD3DSPR_MISCTYPE, 0u),
         srcTok(kD3DSPR_CONST, 0u),
-        opTok(kD3DSIO_TEX, 3u), dstTok(kD3DSPR_TEMP, 1u), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_TEX, 3u),
+        dstTok(kD3DSPR_TEMP, 1u),
+        srcTok(kD3DSPR_TEMP, 0u),
         srcTok(kD3DSPR_SAMPLER, 0u),
         0x0000ffffu,
     };
@@ -769,7 +844,8 @@ int main(int argc, char** argv) {
   // Track #4: geom align & opaque fullscreen overwrite
   std::string geomGoodSample;
   {
-    const std::array<std::array<float, 2>, 4> quad{{{0.0f, 0.0f}, {64.0f, 0.0f}, {0.0f, 64.0f}, {64.0f, 64.0f}}};
+    const std::array<std::array<float, 2>, 4> quad{
+        {{0.0f, 0.0f}, {64.0f, 0.0f}, {0.0f, 64.0f}, {64.0f, 64.0f}}};
     const bool aa = alphaTestIsAlwaysPass(0u, 5u);
     const bool bo = blendIsOpaqueOverwrite(0u, 5u, 6u, 1u, 0u, 2u, 1u, 1u);
     const auto ffpOrd = ffpStageTileInputTexcoordIndex(4u, 2u, 0u, false, false, 0u);
@@ -1223,7 +1299,8 @@ int main(int argc, char** argv) {
     lowTrunc.erase(lowEndPos);
     verifyReject(client, lowTrunc, 7, "mut_f4_lowering_missing_end");
     auto lowBadCnt = lowCoalescedGood;
-    replaceFirstOrFail(lowBadCnt, "LOWERING_END ", "LOWERING_END 999 ", "mut_f4_lowering_bad_count");
+    replaceFirstOrFail(lowBadCnt, "LOWERING_END ", "LOWERING_END 999 ",
+                       "mut_f4_lowering_bad_count");
     verifyReject(client, lowBadCnt, 7, "mut_f4_lowering_bad_count");
 
     // F4: FUSION_TRACE_V1 framing (missing END_FUSION, dup P, unclosed stage S without E, trailing line).
@@ -1266,15 +1343,19 @@ int main(int argc, char** argv) {
     const std::string r2Good =
         "DAG_TRACE_V1\n"
         "T 10 10 0\n"
-        "E 5 10 0 0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 1 0\n"
-        "E 3 0 0 0 0 0 0 0 0 0 0 10 10 0 0 0 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0\n"
+        "E 5 10 0 0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 "
+        "0 0 1 1 0\n"
+        "E 3 0 0 0 0 0 0 0 0 0 0 10 10 0 0 0 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 "
+        "0 0 0 0 0\n"
         "DAG_END 1 2\n";
     verifyValid(client, r2Good, 0, "pos_r2_msaa_clear_only_resolve_keep");
     const std::string r2Drop =
         "DAG_TRACE_V1\n"
         "T 10 10 0\n"
-        "E 5 10 0 0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0\n"
-        "E 3 0 0 0 0 0 0 0 0 0 0 10 10 0 0 0 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0\n"
+        "E 5 10 0 0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 "
+        "0 0 0 0 0\n"
+        "E 3 0 0 0 0 0 0 0 0 0 0 10 10 0 0 0 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 "
+        "0 0 0 0 0\n"
         "DAG_END 1 2\n";
     verifyReject(client, r2Drop, 0, "mut_r2_msaa_clear_only_resolve_drop");
   }
@@ -1289,8 +1370,8 @@ int main(int argc, char** argv) {
       }
       void closeRenderPass() override {}
       bool emitImmediateClear(const D9CCommandChunkWireClear&, std::span<const D9CRect>,
-                              const std::array<core::Handle, 4>&, core::Handle,
-                              const D9CViewport&, const D9CRect&, bool) override {
+                              const std::array<core::Handle, 4>&, core::Handle, const D9CViewport&,
+                              const D9CRect&, bool) override {
         return true;
       }
       std::uint64_t resolveOwningTextureId(core::Handle h) const override { return h.value; }
@@ -1320,8 +1401,7 @@ int main(int argc, char** argv) {
                           std::uint64_t) override {
         return true;
       }
-      bool emitReadback(std::span<const std::byte>,
-                        std::span<const DirectWireHandleRef>) override {
+      bool emitReadback(std::span<const std::byte>, std::span<const DirectWireHandleRef>) override {
         return true;
       }
       bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
@@ -1427,8 +1507,7 @@ int main(int argc, char** argv) {
     check(goodPlan.eligible && verifyMultiSubpassFusionPlan(req, goodPlan),
           "W3.2 baseline fusion plan must succeed");
     req.stages[0].hasSrgbWrite = true;
-    check(!planMultiSubpassTbdrFusion(req).eligible,
-          "W3.2 planner must reject hasSrgbWrite stage");
+    check(!planMultiSubpassTbdrFusion(req).eligible, "W3.2 planner must reject hasSrgbWrite stage");
     check(!verifyMultiSubpassFusionPlan(req, goodPlan),
           "W3.2 verifier must reject hasSrgbWrite stage");
   }

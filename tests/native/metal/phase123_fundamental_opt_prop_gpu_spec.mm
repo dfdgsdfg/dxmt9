@@ -689,8 +689,7 @@ public:
     drawPrimitiveCounts.push_back(hdr.primitiveCount);
     return true;
   }
-  bool emitSurfaceOp(u32, std::span<const std::byte>,
-                     std::span<const DirectWireHandleRef>,
+  bool emitSurfaceOp(u32, std::span<const std::byte>, std::span<const DirectWireHandleRef>,
                      const DirectUpdateTextureDirtySnapshot* = nullptr) override {
     return true;
   }

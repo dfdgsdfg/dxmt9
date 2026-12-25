@@ -642,8 +642,7 @@ public:
   PresentId presentId() const noexcept { return presentId_; }
 
   void take(std::shared_ptr<dxmt9::Presenter>& outPresenter,
-            std::shared_ptr<dxmt9::HeadlessPresentOutput>& outHeadless,
-            PresentId& outId) noexcept {
+            std::shared_ptr<dxmt9::HeadlessPresentOutput>& outHeadless, PresentId& outId) noexcept {
     queue_ = nullptr;
     outPresenter = std::move(presenter_);
     outHeadless = std::move(headless_);
@@ -718,8 +717,7 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
   } catch (...) {
     return false;
   }
-  auto candidate =
-      RegisteredPresenterCandidate::create(upper->queue(), std::move(presenter), {});
+  auto candidate = RegisteredPresenterCandidate::create(upper->queue(), std::move(presenter), {});
   return commitPresenterReplacement(std::move(witness), std::move(candidate), nullptr);
 }
 
@@ -840,10 +838,9 @@ void SwapChain::resize(const PresentParameters& params) {
   backBuffers_.clear();
   backBuffers_.reserve(bbCount);
   for (u32 i = 0u; i < bbCount; ++i) {
-    backBuffers_.push_back(owner->createSurface({width, height, params_.backBufferFormat,
-                                                 Pool::Default, UsageRenderTarget, true, false,
-                                                 params_.multiSampleType, bbDiscardable, bbLockable,
-                                                 false}));
+    backBuffers_.push_back(owner->createSurface(
+        {width, height, params_.backBufferFormat, Pool::Default, UsageRenderTarget, true, false,
+         params_.multiSampleType, bbDiscardable, bbLockable, false}));
   }
   if (params_.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(params_.autoDepthStencilFormat);
@@ -912,9 +909,8 @@ std::shared_ptr<SwapChain> Device::createAdditionalSwapChain(const PresentParame
                                                normalized, std::move(backBuffers), depth);
   {
     std::lock_guard lock(resourceRegistryMutex_);
-    std::erase_if(additionalSwapChains_, [](const std::weak_ptr<SwapChain>& entry) {
-      return entry.expired();
-    });
+    std::erase_if(additionalSwapChains_,
+                  [](const std::weak_ptr<SwapChain>& entry) { return entry.expired(); });
     additionalSwapChains_.emplace_back(swapChain);
   }
   return swapChain;
@@ -951,9 +947,9 @@ void Device::initializeDefaultSwapChain() {
   }
   std::lock_guard lock(resourceRegistryMutex_);
   if (swapChains_.empty()) {
-    swapChains_.push_back(std::make_shared<SwapChain>(
-        shared_from_this(), Handle{nextHandle_++}, presentParameters_, std::move(backBuffers),
-        depth));
+    swapChains_.push_back(std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
+                                                      presentParameters_, std::move(backBuffers),
+                                                      depth));
   }
 }
 

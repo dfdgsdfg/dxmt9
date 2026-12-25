@@ -1280,11 +1280,11 @@ void testStateBlockCaptureRefreshApplyParityF11() {
   PeStateBlockTransactionState tx{};
   check(tx.beginAccepted(noopRelease) && tx.isRecording(), "F11 transaction beginAccepted failed");
   check(tx.withRecordingWriter([&](StateBlockRecorded::Writer& writer) noexcept {
-          writer.renderStates().set(renderStateSlotKey(kRsColorWriteEnable), 0x0au);
-          writer.textureStageStates().set(textureStageIndexKey(0u),
-                                          textureStageStateTypeKey(kTssColorOp), 4u);
-          writer.samplerStates().set(txSamp0, txAddrU, 3u);
-        }),
+    writer.renderStates().set(renderStateSlotKey(kRsColorWriteEnable), 0x0au);
+    writer.textureStageStates().set(textureStageIndexKey(0u), textureStageStateTypeKey(kTssColorOp),
+                                    4u);
+    writer.samplerStates().set(txSamp0, txAddrU, 3u);
+  }),
         "F11 transaction withRecordingWriter failed");
   tx.enterEndPublication();
   check(tx.isInsideEnd(), "F11 transaction enterEndPublication failed");
@@ -1311,9 +1311,9 @@ void testStateBlockCaptureRefreshApplyParityF11() {
   check(defCwe == 0x0fu && defTssCol == 4u && defSampAddr == 1u,
         "F11 Lean-reflected default RS/TSS/Sampler values mismatch");
 
-  for (const auto disp : {StateBlockCaptureDisposition::All,
-                          StateBlockCaptureDisposition::PixelState,
-                          StateBlockCaptureDisposition::VertexState}) {
+  for (const auto disp :
+       {StateBlockCaptureDisposition::All, StateBlockCaptureDisposition::PixelState,
+        StateBlockCaptureDisposition::VertexState}) {
     PeHotStateShadow live{};
     StateBlockRecorded captured{};
     PeConstShadowBlock liveConsts{};
@@ -1383,11 +1383,10 @@ void testStateBlockCaptureRefreshApplyParityF11() {
                                               static_cast<std::uint16_t>(kRsColorWriteEnable),
                                               defCwe, 1u};
     const PeStateBlockQualifiedValue candCwe{PeStateBlockValueCategory::RenderState,
-                                             static_cast<std::uint16_t>(kRsColorWriteEnable),
-                                             0x0au, 2u};
-    const PeStateBlockQualifiedValue untrackedLight{PeStateBlockValueCategory::RenderState,
-                                                    static_cast<std::uint16_t>(kRsLighting), 1u,
-                                                    2u};
+                                             static_cast<std::uint16_t>(kRsColorWriteEnable), 0x0au,
+                                             2u};
+    const PeStateBlockQualifiedValue untrackedLight{
+        PeStateBlockValueCategory::RenderState, static_cast<std::uint16_t>(kRsLighting), 1u, 2u};
     check(peStateBlockCaptureValueMatchesFrozenSet(
               priorCwe, candCwe, stateBlockRenderStateSelected(disp, kRsColorWriteEnable)) ==
               stateBlockRenderStateSelected(disp, kRsColorWriteEnable),
@@ -1409,8 +1408,8 @@ void testStateBlockCaptureRefreshApplyParityF11() {
     live.transition().setSamplerState(samp0, sampSrgbType, 1u);
 
     auto refreshRs = [&](std::uint32_t key) {
-      if (stateBlockRenderStateSelected(disp, key) && captured.snapshot().renderStates().get(
-              renderStateSlotKey(key), txVal)) {
+      if (stateBlockRenderStateSelected(disp, key) &&
+          captured.snapshot().renderStates().get(renderStateSlotKey(key), txVal)) {
         std::uint32_t v = 0u;
         check(live.snapshot().renderStateShadowTyped().get(renderStateSlotKey(key), v),
               "F11 refresh RS missing");

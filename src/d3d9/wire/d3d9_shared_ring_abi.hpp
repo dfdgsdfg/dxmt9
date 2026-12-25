@@ -66,8 +66,7 @@ struct DeviceHealthSnapshot {
 static_assert(std::is_trivially_copyable_v<DeviceHealthSnapshot>);
 
 [[nodiscard]] constexpr std::uint64_t packDeviceHealthWord(DeviceHealthSnapshot snap) noexcept {
-  return static_cast<std::uint64_t>(snap.epoch) |
-         (static_cast<std::uint64_t>(snap.phase) << 32u) |
+  return static_cast<std::uint64_t>(snap.epoch) | (static_cast<std::uint64_t>(snap.phase) << 32u) |
          (static_cast<std::uint64_t>(snap.flags) << 48u);
 }
 

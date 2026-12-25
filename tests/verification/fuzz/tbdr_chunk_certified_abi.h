@@ -55,15 +55,9 @@ Dxmt9TbdrChunkResult dxmt9_ephyra_tbdr_chunk_certified(const Dxmt9TbdrChunkComma
 #ifdef DXMT9_EPHYRA_SMOKE_MAIN
 int main(void) {
   const Dxmt9TbdrChunkCommand commands[] = {
-      {0u, 8u, 1u, 0u, 101ull},
-      {1u, 6u, 0u, 0u, 202ull},
-      {2u, 3u, 0u, 0u, 303ull},
-      {3u, 6u, 0u, 0u, 404ull},
-      {4u, 32u, 0u, 0u, 505ull},
-      {5u, 16u, 0u, 0u, 606ull},
-      {6u, 6u, 1u, 0u, 707ull},
-      {7u, 6u, 0u, 0u, 808ull},
-      {8u, 4u, 0u, 0u, 909ull},
+      {0u, 8u, 1u, 0u, 101ull},     {1u, 6u, 0u, 0u, 202ull},  {2u, 3u, 0u, 0u, 303ull},
+      {3u, 6u, 0u, 0u, 404ull},     {4u, 32u, 0u, 0u, 505ull}, {5u, 16u, 0u, 0u, 606ull},
+      {6u, 6u, 1u, 0u, 707ull},     {7u, 6u, 0u, 0u, 808ull},  {8u, 4u, 0u, 0u, 909ull},
       {9u, 6u, 0x1fu, 0u, 1010ull},
   };
   const Dxmt9TbdrChunkResult res =

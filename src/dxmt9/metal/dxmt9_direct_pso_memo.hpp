@@ -49,8 +49,7 @@ struct DirectPsoDrawContext {
     const std::uint8_t shape = boundShapes[st];
     const std::uint32_t rawType =
         (shape & 1u) != 0u ? static_cast<std::uint32_t>((shape >> 1) & 0x7u) : 0u;
-    const std::uint32_t lane =
-        drawshader::resolveProjectedDivisorLane(programmableVs, tf, rawType);
+    const std::uint32_t lane = drawshader::resolveProjectedDivisorLane(programmableVs, tf, rawType);
     projPacked |= static_cast<std::uint16_t>((lane & 0x3u) << (st * 2u));
   }
   return projPacked;
@@ -183,12 +182,11 @@ struct DirectPsoInputs {
     return *this;
   }
 
-  DirectPsoInputs(const DirectEncodeState& s, const DirectPsoDrawContext& draw,
-                  const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
-                  std::uint32_t upStride, float globalLodBias = 0.0f,
-                  bool clampNegativeLodBias = false,
-                  const std::array<std::uint8_t, core::kMaxTextures>* boundSuppressedSwizzle =
-                      nullptr) noexcept
+  DirectPsoInputs(
+      const DirectEncodeState& s, const DirectPsoDrawContext& draw,
+      const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
+      std::uint32_t upStride, float globalLodBias = 0.0f, bool clampNegativeLodBias = false,
+      const std::array<std::uint8_t, core::kMaxTextures>* boundSuppressedSwizzle = nullptr) noexcept
       : vs(s.vertexShader),
         ps(s.pixelShader),
         decl(s.vertexDeclaration),
@@ -329,13 +327,12 @@ public:
                                  (static_cast<std::uint64_t>(input.colorWrite[1]) << 4u);
     const std::uint64_t stateWord =
         cwWord | (blendWord << 8u) | (static_cast<std::uint64_t>(input.context.formats[0]) << 40u);
-    const std::uint64_t raw = input.vs.value ^ std::rotl(input.ps.value, 17) ^
-                              std::rotl(input.decl.value, 33) ^ input.textures ^
-                              std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
-                              std::rotl(static_cast<std::uint64_t>(input.ps1ProjectedDivisorPacked),
-                                        41) ^
-                              std::rotl(input.suppressedSwizzlePacked, 11) ^
-                              std::rotl(stateWord, 23) ^ input.context.descriptorHash;
+    const std::uint64_t raw =
+        input.vs.value ^ std::rotl(input.ps.value, 17) ^ std::rotl(input.decl.value, 33) ^
+        input.textures ^ std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
+        std::rotl(static_cast<std::uint64_t>(input.ps1ProjectedDivisorPacked), 41) ^
+        std::rotl(input.suppressedSwizzlePacked, 11) ^ std::rotl(stateWord, 23) ^
+        input.context.descriptorHash;
     return raw * 0x9e3779b97f4a7c15ull;
   }
 

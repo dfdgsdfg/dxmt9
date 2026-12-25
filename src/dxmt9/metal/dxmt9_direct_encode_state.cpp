@@ -333,8 +333,8 @@ void DirectEncodeState::applyResetExDefaults(const DirectEncodeDefaults& default
   autoDepthStencilHandle = defaults.depthStencil;
   discardDepthStencilOnPresent = defaults.discardDepthStencilOnPresent;
   discardBackbufferOnPresent = defaults.discardBackbufferOnPresent;
-  viewport = D9CViewport{0, 0, defaults.viewport.width, defaults.viewport.height,
-                         viewport.minZ, viewport.maxZ};
+  viewport = D9CViewport{
+      0, 0, defaults.viewport.width, defaults.viewport.height, viewport.minZ, viewport.maxZ};
   scissorRect = defaults.scissorRect;
   const auto bits = DirectDirtyMask::RenderTargets | DirectDirtyMask::Viewport |
                     DirectDirtyMask::Scissor | DirectDirtyMask::FfpVs |

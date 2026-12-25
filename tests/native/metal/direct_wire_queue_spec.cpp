@@ -405,8 +405,8 @@ void resetAfterFailStopWithPriorWork() {
     queue.advancePresentOrdinalFloor(5u);
     require(queue.progress().lastPresentOrdinal == 5u);
     std::uint64_t fifoOrd = 0u;
-    require(queue.enqueueWireChunk(chunk(pool, releases, /*present=*/true), false, nullptr,
-                                   &fifoOrd));
+    require(
+        queue.enqueueWireChunk(chunk(pool, releases, /*present=*/true), false, nullptr, &fifoOrd));
     require(queue.progress().lastPresentOrdinal == 6u);
     require(queue.dequeueNext(item, false));
     require(queue.markItemEncoded(fifoOrd));

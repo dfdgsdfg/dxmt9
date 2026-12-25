@@ -71,8 +71,8 @@ bool suppressesTexturePixelFormatViews(const TextureDesc& desc,
                                        bool suppressX8RenderTargetPixelFormatView) {
   return generated::resolveSuppressedSwizzleKindOrd(
              toSuppressibleRawD3dFormat(desc.format), isRenderTargetTexture(desc),
-             suppressRenderTargetPixelFormatView, suppressX8RenderTargetPixelFormatView) !=
-         generated::SuppressedSwizzleKind::None;
+             suppressRenderTargetPixelFormatView,
+             suppressX8RenderTargetPixelFormatView) != generated::SuppressedSwizzleKind::None;
 }
 
 bool pixelFormatSupportsColorRenderTarget(PixelFormat format) noexcept {

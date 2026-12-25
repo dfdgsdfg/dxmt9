@@ -48,7 +48,7 @@ int main() {
   auto* legacy = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
     return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
-                                                                                      : nullptr;
+                                                                                          : nullptr;
   }());
   require(legacy && legacy->directWireEnabled);
   dxmt9c_device_release(legacy);
@@ -60,7 +60,7 @@ int main() {
   auto* device = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
     return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
-                                                                                      : nullptr;
+                                                                                          : nullptr;
   }());
   require(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
@@ -512,7 +512,7 @@ int main() {
   auto* conflict = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
     return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
-                                                                                      : nullptr;
+                                                                                          : nullptr;
   }());
   require(conflict && conflict->directWireEnabled);
   dxmt9c_device_release(conflict);

@@ -27,8 +27,8 @@ namespace {
 constexpr UINT kPeMaxTextureExtent = 16384u;
 constexpr UINT kPeMaxVolumeExtent = 2048u;
 
-void resolveWindowedPresentDefaults(D9CPresentParams& cpp, HWND effectiveHwnd,
-                                    IDirect3D9* factory, UINT adapter) noexcept {
+void resolveWindowedPresentDefaults(D9CPresentParams& cpp, HWND effectiveHwnd, IDirect3D9* factory,
+                                    UINT adapter) noexcept {
   if (cpp.windowed == 0u) return;
   if (cpp.backBufferWidth == 0u || cpp.backBufferHeight == 0u) {
     RECT r{};
@@ -52,13 +52,12 @@ void resolveWindowedPresentDefaults(D9CPresentParams& cpp, HWND effectiveHwnd,
   }
 }
 
-void noteSurfaceOwnerTextureInBatch(IDirect3DDevice9* device,
-                                    PeProductionSemanticBatchOwner* owner,
+void noteSurfaceOwnerTextureInBatch(IDirect3DDevice9* device, PeProductionSemanticBatchOwner* owner,
                                     IDirect3DSurface9* surface) noexcept {
   if (!device || !owner || !surface) return;
   IUnknown* container = nullptr;
-  if (SUCCEEDED(surface->GetContainer(IID_IDirect3DBaseTexture9,
-                                      reinterpret_cast<void**>(&container))) &&
+  if (SUCCEEDED(
+          surface->GetContainer(IID_IDirect3DBaseTexture9, reinterpret_cast<void**>(&container))) &&
       container) {
     auto* tex = static_cast<IDirect3DBaseTexture9*>(container);
     D3D9PeValidatedTexture validatedTex{};
@@ -79,8 +78,7 @@ inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) noexcept {
 
 HCURSOR createWin32CursorFromSurface(UINT xHotSpot, UINT yHotSpot, UINT width, UINT height,
                                      const uint8_t* srcBits, INT srcPitch) noexcept {
-  if (width == 0u || height == 0u || width > 1024u || height > 1024u || !srcBits ||
-      srcPitch <= 0) {
+  if (width == 0u || height == 0u || width > 1024u || height > 1024u || !srcBits || srcPitch <= 0) {
     return nullptr;
   }
   const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
@@ -102,8 +100,8 @@ HCURSOR createWin32CursorFromSurface(UINT xHotSpot, UINT yHotSpot, UINT width, U
         }
       }
     }
-    HBITMAP hbmMask = ::CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 1,
-                                     maskBytes.data());
+    HBITMAP hbmMask =
+        ::CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 1, maskBytes.data());
     HBITMAP hbmColor = ::CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 32,
                                       colorPixels.data());
     HCURSOR cursor = nullptr;
@@ -260,9 +258,8 @@ D3D9DeviceImpl::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) no
 }
 
 void D3D9DeviceImpl::resetCursorState() noexcept {
-  HCURSOR cursor = semanticRecorderState_
-                       ? static_cast<HCURSOR>(semanticRecorderState_->cursorHandle)
-                       : nullptr;
+  HCURSOR cursor =
+      semanticRecorderState_ ? static_cast<HCURSOR>(semanticRecorderState_->cursorHandle) : nullptr;
   if (cursor && ::GetCursor() == cursor) {
     ::SetCursor(nullptr);
   }
@@ -517,10 +514,10 @@ HRESULT D3D9DeviceImpl::executeResetTransaction(D3DPRESENT_PARAMETERS* pPP,
       (sp != nullptr && dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost()) ||
       (resetCmdRingHdr != nullptr &&
        __atomic_load_n(&resetCmdRingHdr->failStop, __ATOMIC_ACQUIRE) != 0u);
-  const HRESULT flushHr = flushPeRecorder(
-      PeRecorderFlushReason::Reset,
-      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned() ||
-                                 resetRingFailStop));
+  const HRESULT flushHr =
+      flushPeRecorder(PeRecorderFlushReason::Reset,
+                      peRecorderResetDisposition(
+                          recorderState_.stateBlockTransaction.isPoisoned() || resetRingFailStop));
   if (FAILED(flushHr)) return flushHr;
 
   if (!isEx) {
@@ -655,10 +652,9 @@ HRESULT D3D9DeviceImpl::executeResetTransaction(D3DPRESENT_PARAMETERS* pPP,
     recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
     recorderState_.peState.maintenance().pendingScissor() = false;
     if (!pPP->Windowed) {
-      dxmt9PeApplyFullscreenWindowState(dev_, effectiveDeviceWindow,
-                                        factory_ ? factory_->GetAdapterMonitor(adapter_) : nullptr,
-                                        actualPp.backBufferWidth, actualPp.backBufferHeight,
-                                        behaviorFlags_);
+      dxmt9PeApplyFullscreenWindowState(
+          dev_, effectiveDeviceWindow, factory_ ? factory_->GetAdapterMonitor(adapter_) : nullptr,
+          actualPp.backBufferWidth, actualPp.backBufferHeight, behaviorFlags_);
     } else {
       dxmt9PeRestoreFullscreenWindowState(dev_, effectiveDeviceWindow, behaviorFlags_);
       dxmt9PeApplyBorderlessWindowStyle(effectiveDeviceWindow);
@@ -810,8 +806,7 @@ bool peFormatAllowedForCreation(IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE 
       rtype != D3DRTYPE_SURFACE) {
     return true;
   }
-  if (pool == D3DPOOL_SCRATCH && (usage & kNonQueryUsageMask) == 0u &&
-      rtype != D3DRTYPE_SURFACE) {
+  if (pool == D3DPOOL_SCRATCH && (usage & kNonQueryUsageMask) == 0u && rtype != D3DRTYPE_SURFACE) {
     return true;
   }
   if (!factory) return true;
@@ -1381,8 +1376,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, 
   if (srcDesc.Format == D3DFMT_P8 || srcDesc.Format == D3DFMT_A8P8) {
     const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Readback);
     if (FAILED(flushHr)) return flushHr;
-    const HRESULT syncHr = dxmt9c_device_update_surface(
-        dev_, source.raw(), srcRect ? &cs : nullptr, destination.raw(), dstPt ? &cd : nullptr);
+    const HRESULT syncHr = dxmt9c_device_update_surface(dev_, source.raw(), srcRect ? &cs : nullptr,
+                                                        destination.raw(), dstPt ? &cd : nullptr);
     if (SUCCEEDED(syncHr)) {
       D3D9PeMarkSurfaceAutogenDirty(dst);
       D3D9PeMarkSurfaceExternallyWritten(dst);
@@ -1626,8 +1621,8 @@ namespace {
 bool peSurfaceIsTextureLevel(IDirect3DSurface9* surface) noexcept {
   if (!surface) return false;
   IUnknown* container = nullptr;
-  if (SUCCEEDED(surface->GetContainer(IID_IDirect3DBaseTexture9,
-                                      reinterpret_cast<void**>(&container))) &&
+  if (SUCCEEDED(
+          surface->GetContainer(IID_IDirect3DBaseTexture9, reinterpret_cast<void**>(&container))) &&
       container) {
     container->Release();
     return true;
@@ -1761,8 +1756,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
         return D3DERR_INVALIDCALL;
       }
       if (srcIsCompressed) {
-        const auto info =
-            dxmt9::d3d9::generated::lookupD3d9FormatLayout(static_cast<std::uint32_t>(sdSrc.Format));
+        const auto info = dxmt9::d3d9::generated::lookupD3d9FormatLayout(
+            static_cast<std::uint32_t>(sdSrc.Format));
         const UINT srcW = srcRect ? static_cast<UINT>(srcRect->right - srcRect->left) : sdSrc.Width;
         const UINT srcH =
             srcRect ? static_cast<UINT>(srcRect->bottom - srcRect->top) : sdSrc.Height;

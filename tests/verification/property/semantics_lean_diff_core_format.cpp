@@ -859,9 +859,9 @@ void testStateBlockSemanticsDifferential(const std::string& oraclePath,
   const auto tssStage0 = textureStageIndexKey(0u);
   SamplerIndex samp0{};
   CHECK(samplerIndexKey(0u, samp0));
-  for (const auto disp : {StateBlockCaptureDisposition::All,
-                          StateBlockCaptureDisposition::PixelState,
-                          StateBlockCaptureDisposition::VertexState}) {
+  for (const auto disp :
+       {StateBlockCaptureDisposition::All, StateBlockCaptureDisposition::PixelState,
+        StateBlockCaptureDisposition::VertexState}) {
     for (unsigned key : {1u, 11u, 22u, 24u, 26u}) {
       const auto tssKey = textureStageStateTypeKey(key);
       PeHotStateShadow live{};
