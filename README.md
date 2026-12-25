@@ -42,6 +42,14 @@ points, stated plainly:
   heap allocation. Ships for both app-local and Wine-builtin deployment
   across native ARM64 Wine (CrossOver Preview ARM64 / Hadron / ARM64 Wine) and x86_64 Wine
   (Rosetta 2 / Sikarugir).
+- **Lean 4–verified translation validation and TLA+ concurrency models.**
+  The D3D9 bytecode → SSA IR → AIR/MSL lowering and TBDR pass-lowering stages
+  are backed by **Lean 4–verified translation validators** (with soundness
+  proofs in [`formal/lean/`](formal/lean/) and Lean-generated C++ policy
+  tables), while the lock-free UMA rings, sequence-ID resource retirement, and
+  TBDR hazards are model-checked in **TLA+ / TLC** ([`formal/tla/`](formal/tla/)).
+  Proofs cover the modeled semantics and validator soundness rather than a
+  verified C++ compiler extraction or Apple's GPU driver backend.
 
 ## Performance
 
