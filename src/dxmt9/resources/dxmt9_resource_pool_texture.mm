@@ -617,13 +617,14 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       record.texture = metal_direct::newTextureDirect(device, info);
     }
     record.undefinedAspectMask = 0u;
+    const bool hasMetalTexture = static_cast<bool>(record.texture);
     const auto handle = surfaceArena_.insert(std::move(record));
     if (auto* stored = surfaceArena_.find(handle.value); stored && residencySet_) {
       if (stored->texture) residencySet_->addAllocation(stored->texture.handle);
       if (stored->planeTexture1) residencySet_->addAllocation(stored->planeTexture1.handle);
       if (stored->planeTexture2) residencySet_->addAllocation(stored->planeTexture2.handle);
     }
-    traceSurfaceCreate(handle, desc, record.texture);
+    traceSurfaceCreate(handle, desc, hasMetalTexture);
     return handle;
   }
   // Surfaces match the texture storage policy (R-BACK-5.7): every pool
@@ -876,8 +877,9 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
     if (!view && textureRecord->desc.type == core::TextureType::Cube) {
       return {};
     }
-    record.texture = view ? std::move(view) : metal_base::MtlTextureHandle(parentTexture);
     usedParentTexture = !view;
+    record.texture =
+        usedParentTexture ? metal_base::MtlTextureHandle(parentTexture) : std::move(view);
   }
   if (record.texture && desc.renderTarget) {
     id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);

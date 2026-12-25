@@ -88,7 +88,7 @@ jobs:
             --base "$BASE_SHA" --pe-build build-win32-x64
 
       - name: Test
-        run: meson test -C build --print-errorlogs
+        run: meson test -C build --no-suite gpu --print-errorlogs
 
   tsan-ubsan:
     name: TSan + UBSan CPU suite (macOS arm64)

@@ -11,7 +11,7 @@ direct_wire_routing_spec = executable(
 )
 test('dxmt9-direct-wire-routing-spec', direct_wire_routing_spec,
      env: dxmt9_native_test_env, is_parallel: false,
-  suite: ['bridge', 'cpu'],)
+  suite: ['bridge', 'gpu'],)
 
 shader_bytecode_word_count_spec = executable(
   'dxmt9-shader-bytecode-word-count-spec',

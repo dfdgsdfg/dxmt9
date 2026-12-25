@@ -117,8 +117,9 @@ void testShaderSemanticsDifferential(const std::string& oraclePath, std::uint64_
       std::memcpy(bytes.data(), &verTok, sizeof(verTok));
       core::ShaderBytecode bc{};
       bc.bytes.assign(bytes.begin(), bytes.end());
-      bc.hash = static_cast<std::uint64_t>(verTok);
-      psRef = core::ShaderRef::makeBytecode(bc.hash, std::move(bc));
+      const std::uint64_t hash = static_cast<std::uint64_t>(verTok);
+      bc.hash = hash;
+      psRef = core::ShaderRef::makeBytecode(hash, std::move(bc));
     }
     const bool allowed = state::pixelShaderAllowsFfpFog(psRef);
     const std::uint32_t effMode = allowed ? resolved.fogMode : 0u;

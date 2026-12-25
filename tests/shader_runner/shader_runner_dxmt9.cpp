@@ -2623,9 +2623,10 @@ int runDiffAirManifest(const std::string& manifestPath,
   auto auditSection = [&](const std::string& file, const ShaderSection& section) {
     dxmt9::core::ShaderBytecode code;
     code.bytes = section.bytecode;
-    code.hash = hashBytes(std::as_bytes(std::span(section.bytecode)));
+    const u64 hash = hashBytes(std::as_bytes(std::span(section.bytecode)));
+    code.hash = hash;
     const dxmt9::core::ShaderRef ref =
-        dxmt9::core::ShaderRef::makeBytecode(code.hash, std::move(code));
+        dxmt9::core::ShaderRef::makeBytecode(hash, std::move(code));
 
     const bool isVertex = (section.kind == ShaderSection::Kind::Vertex);
     const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(

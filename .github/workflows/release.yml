@@ -12,7 +12,6 @@ on:
 
 env:
   LLVM_MINGW_VERSION: '20260324'
-  SIKARUGIR_ENGINE: 'sikarugir-cx-24.0.7'
 
 permissions:
   contents: write
@@ -69,21 +68,6 @@ jobs:
       - name: Add llvm-mingw to PATH
         run: echo "$HOME/llvm-mingw/bin" >> "$GITHUB_PATH"
 
-      # --- Wine runtime (link libraries for winemetal_dxmt9.so) ---
-      - name: Cache Wine runtime
-        id: cache-wine
-        uses: actions/cache@v4
-        with:
-          path: experiments/wine
-          key: wine-${{ env.SIKARUGIR_ENGINE }}
-
-      - name: Install Wine runtime
-        if: steps.cache-wine.outputs.cache-hit != 'true'
-        run: |
-          scripts/run_python.sh scripts/wine/install_wine.py \
-            --engine "$SIKARUGIR_ENGINE" \
-            --target-id "$SIKARUGIR_ENGINE"
-
       # --- Build the app-local artifacts (release mode) ---
       - name: Build x64 PE DLLs (app-local)
         run: |
@@ -91,6 +75,7 @@ jobs:
             --cross-file cross/x86_64-windows.ini \
             --buildtype=release \
             -Db_lto=true \
+            -Db_lto_mode=thin \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x64
@@ -101,6 +86,7 @@ jobs:
             --cross-file cross/i686-windows.ini \
             --buildtype=release \
             -Db_lto=true \
+            -Db_lto_mode=thin \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x86
@@ -139,9 +125,10 @@ jobs:
             --native-file cross/x86_64-macos.ini \
             --buildtype=release \
             -Db_lto=true \
+            -Db_lto_mode=thin \
             -Dbuild_tests=false \
             -Ddxmt9_bridge_perf_counters=false \
-            -Dwine_install_path="$GITHUB_WORKSPACE/experiments/wine/$SIKARUGIR_ENGINE"
+            -Dwine_unix_link_stubs=true
           meson compile -C build-x86_64-builtin
 
       - name: Build arm64 unix provider
@@ -151,48 +138,100 @@ jobs:
             --native-file cross/arm64-macos.ini \
             --buildtype=release \
             -Db_lto=true \
+            -Db_lto_mode=thin \
             -Dbuild_tests=false \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_unix_link_stubs=true
           meson compile -C build-arm64-builtin
 
-      # --- Package ---
-      - name: Package app-local
+      - name: Audit and ad-hoc sign unix providers
         run: |
+          for so in build-arm64-builtin/src/winemetal/unix/winemetal_dxmt9.so \
+                    build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so; do
+            scripts/run_python.sh scripts/check/audit_winemetal_install_names.py "$so"
+            codesign --force --sign - "$so"
+            codesign -v -v "$so"
+          done
+
+      # --- Package ---
+      - name: Package release bundles
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          ver="${{ steps.version.outputs.version }}"
+          mkdir -p dist
+
+          scripts/run_python.sh scripts/tools/package_app_local.py --clean \
+            --arch all \
+            --arm64ec-pe-build-dir build-win32-arm64ec/src \
+            --arm64x-pe-build-dir build-win32-arm64x/src \
+            --unix-build-dir build-arm64-builtin/src \
+            --unix-arch aarch64-unix \
+            --version "$ver" \
+            --output-dir "dist/dxmt9-${tag}-arm64-wine"
+          rm -rf "dist/dxmt9-${tag}-arm64-wine/pe/x64"
+          cp -p LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md "dist/dxmt9-${tag}-arm64-wine/"
+
+          scripts/run_python.sh scripts/tools/package_app_local.py --clean \
+            --arch both \
+            --unix-build-dir build-x86_64-builtin/src \
+            --unix-arch x86_64-unix \
+            --version "$ver" \
+            --output-dir "dist/dxmt9-${tag}-x86_64-wine"
+          cp -p LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md "dist/dxmt9-${tag}-x86_64-wine/"
+
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch all \
             --arm64-unix-build-dir build-arm64-builtin/src \
             --arm64ec-pe-build-dir build-win32-arm64ec/src \
             --arm64x-pe-build-dir build-win32-arm64x/src \
             --universal-unix \
-            --version "${{ steps.version.outputs.version }}" \
-            --output-dir dist/dxmt9-app-local
+            --version "$ver" \
+            --output-dir "dist/dxmt9-app-local-${tag}"
+          univ="dist/dxmt9-app-local-${tag}/unix/universal/winemetal_dxmt9.so"
+          if ! codesign -v -v "$univ" 2>/dev/null; then
+            codesign --force --sign - "$univ"
+            codesign -v -v "$univ"
+            scripts/run_python.sh -c '
+          import hashlib, json, sys
+          from pathlib import Path
+          p = Path(sys.argv[1]) / "dxmt9-deploy.json"
+          u = p.parent / "unix/universal/winemetal_dxmt9.so"
+          m = json.loads(p.read_text())
+          m["universal_unix_provider"]["sha256"] = hashlib.sha256(u.read_bytes()).hexdigest()
+          p.write_text(json.dumps(m, indent=2) + "\n")
+          ' "dist/dxmt9-app-local-${tag}"
+          fi
+          cp -p LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md "dist/dxmt9-app-local-${tag}/"
 
-      - name: Create tarball
-        id: tarball
+      - name: Create tarballs
         run: |
-          name="dxmt9-app-local-${{ steps.version.outputs.tag }}"
-          mv dist/dxmt9-app-local "dist/${name}"
-          tar -czf "dist/${name}.tar.gz" -C dist "${name}"
-          (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
-          echo "name=${name}" >> "$GITHUB_OUTPUT"
+          tag="${{ steps.version.outputs.tag }}"
+          for name in "dxmt9-${tag}-arm64-wine" "dxmt9-${tag}-x86_64-wine" "dxmt9-app-local-${tag}"; do
+            tar -czf "dist/${name}.tar.gz" -C dist "${name}"
+            (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
+          done
+          (cd dist && shasum -a 256 -c *.sha256)
 
       - name: Upload workflow artifact (dry-run)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.tarball.outputs.name }}
+          name: dxmt9-${{ steps.version.outputs.tag }}
           path: |
-            dist/${{ steps.tarball.outputs.name }}.tar.gz
-            dist/${{ steps.tarball.outputs.name }}.tar.gz.sha256
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
 
       - name: Publish GitHub Release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "${GITHUB_REF_NAME}" \
-            --generate-notes \
-            "dist/${{ steps.tarball.outputs.name }}.tar.gz" \
-            "dist/${{ steps.tarball.outputs.name }}.tar.gz.sha256"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; skipping publish."
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "dxmt9 ${GITHUB_REF_NAME}" \
+              --generate-notes \
+              dist/*.tar.gz \
+              dist/*.tar.gz.sha256
+          fi

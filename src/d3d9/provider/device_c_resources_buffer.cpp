@@ -1132,21 +1132,21 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
                                                offloadBytes, nullptr, replayToken.token())) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  dxmt9::direct_wire::DirectBufferUploadTask task;
+  task.ringHeader = ring->header;
+  task.consumerTracker = &ring->consumerTracker;
+  task.ringData = ring->data;
+  task.ringCapacity = ring->capacity;
+  task.advanceConsumerCursor = newProducerCursor;
+  task.copies = std::move(copies);
+  task.totalBytes = offloadBytes;
+  task.replayToken = std::move(replayToken);
   bool offloaded = false;
   if (encodeQueue && !encodeQueue->isStoppedOrFailStoppedFast()) {
-    dxmt9::direct_wire::DirectBufferUploadTask task;
-    task.ringHeader = ring->header;
-    task.consumerTracker = &ring->consumerTracker;
-    task.ringData = ring->data;
-    task.ringCapacity = ring->capacity;
-    task.advanceConsumerCursor = newProducerCursor;
-    task.copies = std::move(copies);
-    task.totalBytes = offloadBytes;
-    task.replayToken = std::move(replayToken);
-    offloaded = encodeQueue->enqueueBufferUpload(std::move(task), true);
+    offloaded = encodeQueue->enqueueBufferUploadPreserve(task, true);
   }
   if (!offloaded) {
-    for (const auto& c : copies) {
+    for (const auto& c : task.copies) {
       if (c.size != 0u) {
         std::memcpy(c.dst, ring->data + c.srcOffset, c.size);
       }

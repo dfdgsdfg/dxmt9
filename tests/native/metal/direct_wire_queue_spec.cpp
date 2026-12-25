@@ -416,6 +416,58 @@ void resetAfterFailStopWithPriorWork() {
     require(queue.completedSeqIdFast() == fifoOrd);
   }
 }
+
+void bufferUploadPreserveOnRejection() {
+  dxmt9::resources::ReplayWaterlineTracker tracker;
+  std::uint8_t srcBuf[16]{};
+  std::uint8_t dstBuf[16]{};
+  auto makeUpload = [&]() {
+    DirectBufferUploadTask task;
+    task.ringData = srcBuf;
+    task.ringCapacity = sizeof(srcBuf);
+    DirectBufferUploadCopy copy{};
+    copy.srcOffset = 4u;
+    copy.size = 8u;
+    copy.dst = dstBuf;
+    task.copies.push_back(copy);
+    task.totalBytes = 8u;
+    task.replayToken = dxmt9::resources::ReplayTokenGuard(&tracker, tracker.beginToken());
+    return task;
+  };
+
+  // Non-blocking rejection when queue is full preserves copies and replayToken.
+  {
+    DirectEncodeQueue fullQueue(1u, 64u);
+    DirectWireSlabPool pool;
+    std::atomic<unsigned> releases{0};
+    require(fullQueue.enqueueWireChunk(chunk(pool, releases), false));
+    DirectBufferUploadTask task = makeUpload();
+    const auto tok = task.replayToken.token();
+    require(!fullQueue.enqueueBufferUploadPreserve(task, false));
+    require(task.copies.size() == 1u);
+    require(task.copies[0].srcOffset == 4u && task.copies[0].size == 8u &&
+            task.copies[0].dst == dstBuf);
+    require(static_cast<bool>(task.replayToken) && task.replayToken.token() == tok);
+    DirectQueueItem item;
+    require(fullQueue.dequeueNext(item, false));
+    require(fullQueue.markItemEncoded(item.fifoOrdinal));
+    require(fullQueue.advanceWaterlineAndRetire(item.fifoOrdinal, 0u));
+    require(fullQueue.waitDrained());
+  }
+
+  // Rejection after stop/fail-stop also preserves copies and replayToken.
+  {
+    DirectEncodeQueue stoppedQueue;
+    stoppedQueue.enterFailStop();
+    DirectBufferUploadTask task = makeUpload();
+    const auto tok = task.replayToken.token();
+    require(!stoppedQueue.enqueueBufferUploadPreserve(task, false));
+    require(task.copies.size() == 1u);
+    require(task.copies[0].srcOffset == 4u && task.copies[0].size == 8u &&
+            task.copies[0].dst == dstBuf);
+    require(static_cast<bool>(task.replayToken) && task.replayToken.token() == tok);
+  }
+}
 }  // namespace
 
 int main() {
@@ -423,6 +475,7 @@ int main() {
   static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
   static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
   admissionAndPresentOrdinals();
+  bufferUploadPreserveOnRejection();
   deferredDequeue();
   fifoAndDrain();
   backPressureAndRollback();

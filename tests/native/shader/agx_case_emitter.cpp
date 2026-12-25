@@ -68,8 +68,9 @@ ShaderRef makeBytecodeShader(std::span<const u32> words) {
   const auto* first = reinterpret_cast<const u8*>(words.data());
   const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
   code.bytes.assign(first, last);
-  code.hash = hashBytes(std::as_bytes(words));
-  return ShaderRef::makeBytecode(code.hash, std::move(code));
+  const u64 hash = hashBytes(std::as_bytes(words));
+  code.hash = hash;
+  return ShaderRef::makeBytecode(hash, std::move(code));
 }
 
 // vs_2_0 combining a DEF literal at c199 with relative constant addressing

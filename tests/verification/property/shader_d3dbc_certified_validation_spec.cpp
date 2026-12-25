@@ -173,8 +173,9 @@ LowerTranslationTrace lowerWithTraceForCase(const ShaderCase& sc) {
     std::memcpy(rawBytes.data(), sc.words.data(), rawBytes.size());
   }
   bc.bytes = std::move(rawBytes);
-  bc.hash = 0x123456789abcdef0ull ^ sc.words.size();
-  const ShaderRef ref = ShaderRef::makeBytecode(bc.hash, std::move(bc));
+  const u64 hash = 0x123456789abcdef0ull ^ sc.words.size();
+  bc.hash = hash;
+  const ShaderRef ref = ShaderRef::makeBytecode(hash, std::move(bc));
   const ShaderIR dec = dxmt9::translator::test::decodeD3DBytecodeForTest(ref, sc.isVertex, {});
   check(!dec.instructions.empty(), std::string("decode returned empty for ") + sc.name);
   LowerTranslationTrace trace;

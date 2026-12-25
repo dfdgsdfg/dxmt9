@@ -323,7 +323,10 @@ void testPureProperties() {
               "out-of-order release of token 2 must not overtake live token 1");
       // Move-construct t1 into t1Moved -> still live!
       ReplayTokenGuard t1Moved(std::move(t1));
-      require(!static_cast<bool>(t1) && t1Moved.token() == 1u, "move transfers ownership cleanly");
+      // Intentionally inspect moved-from ReplayTokenGuard to verify ownership transfer.
+      require(!static_cast<bool>(t1) &&  // NOLINT(bugprone-use-after-move)
+                  t1Moved.token() == 1u,
+              "move transfers ownership cleanly");
       require(tracker.completedWaterline() == 0u, "moving live token 1 must not advance waterline");
       // Release token 1 -> contiguous retired prefix [1, 2] advances waterline to 2!
       t1Moved.release();

@@ -193,6 +193,11 @@ void DirectEncodeQueue::bumpSharedProgressEpoch() noexcept {
 }
 
 bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull) {
+  DirectBufferUploadTask owned = std::move(task);
+  return enqueueBufferUploadPreserve(owned, waitIfFull);
+}
+
+bool DirectEncodeQueue::enqueueBufferUploadPreserve(DirectBufferUploadTask& task, bool waitIfFull) {
   for (const auto& c : task.copies) {
     if (c.srcOffset > task.ringCapacity || c.size > task.ringCapacity - c.srcOffset ||
         (c.size != 0u && (!c.dst || !task.ringData))) {
@@ -206,7 +211,11 @@ bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task, bool 
     item.chargedBytes = maxBytes_;
   }
   item.payload = std::move(task);
-  return enqueue(item, waitIfFull);
+  if (enqueue(item, waitIfFull)) {
+    return true;
+  }
+  task = std::move(std::get<DirectBufferUploadTask>(item.payload));
+  return false;
 }
 
 bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task, bool waitIfFull) {
@@ -1125,7 +1134,8 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
   // Cold path: out-of-order, duplicate, terminal failure, or ring full.
   std::uint64_t completed = 0u;
   FailStopNotification failStopNotify{};
-  bool inserted = false;
+  DirectWireCompletionRecord immediateRetire{};
+  bool shouldRetire = false;
   {
     std::lock_guard lock(mutex_);
     // Reject duplicates already living in pendingRing_.
@@ -1154,6 +1164,8 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
     if (seq <= completed) {
       if (completion.terminalFailure) return false;
       retiringCompletionsAtomic_.fetch_add(1u, std::memory_order_seq_cst);
+      immediateRetire = std::move(completion);
+      shouldRetire = true;
     } else {
       const bool isTerminal = completion.terminalFailure;
       if (appendBack) {
@@ -1172,16 +1184,15 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
         }
         failStopNotify = enterFailStopLocked(/*shutdown=*/false);
       }
-      inserted = true;
     }
   }
-  if (inserted) {
-    failStopNotify.dispatch();
-    return true;
+  if (shouldRetire) {
+    const bool ok = immediateRetire.retire(completed);
+    retiringCompletionsAtomic_.fetch_sub(1u, std::memory_order_release);
+    return ok;
   }
-  const bool ok = completion.retire(completed);
-  retiringCompletionsAtomic_.fetch_sub(1u, std::memory_order_release);
-  return ok;
+  failStopNotify.dispatch();
+  return true;
 }
 
 bool DirectEncodeQueue::markFailedPrefixDrained(std::uint64_t chunkSeqId) {

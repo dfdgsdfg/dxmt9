@@ -130,6 +130,9 @@ public:
   bool isStoppedOrFailStopped() const;
   bool waitAdmission(std::size_t bytes);
   bool enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull);
+  // Preserves `task` intact when rejected so synchronous fallback copy and
+  // replay-token lifetime remain valid.
+  bool enqueueBufferUploadPreserve(DirectBufferUploadTask& task, bool waitIfFull);
   bool enqueueTextureUpload(DirectTextureUploadTask&& task, bool waitIfFull);
   bool enqueueBufferPatch(DirectBufferPatchTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);

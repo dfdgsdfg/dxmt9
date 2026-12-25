@@ -272,9 +272,13 @@ void testDxmtSharedTextureInteropContract() {
   checkEq(luid.highPart, static_cast<int32_t>(expectedSwapped >> 32),
           "LUID HighPart must match __builtin_bswap64(registryId)");
 
-  // Verify C ABI factory LUID matches the byte-swapped contract.
+  // Verify C ABI factory LUID matches the byte-swapped contract when Metal 4 is available.
   D9CFactory* factory = dxmt9c_factory_create();
-  check(factory != nullptr, "dxmt9c_factory_create must succeed");
+  if (!factory) {
+    std::cerr << "SKIP: dxmt9c_factory_create unavailable (no Metal 4 device); "
+                 "skipped live LUID probe\n";
+    return;
+  }
   uint32_t lo = 0u;
   int32_t hi = 0;
   checkEq(dxmt9c_factory_get_adapter_luid(factory, 0u, &lo, &hi), kD3D_OK,

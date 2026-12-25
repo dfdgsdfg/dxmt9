@@ -102,6 +102,7 @@ export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1:abort_on_error=1:print_st
 targeted_gpu_specs=(
   dxmt9-direct-wire-metal-oracle-spec
   dxmt9-pass-lowering-certified-gpu-oracle-spec
+  dxmt9-direct-wire-routing-spec
 )
 
 quick_specs=(
@@ -112,7 +113,6 @@ quick_specs=(
   dxmt9-archive-prewarm-spec
   dxmt9-direct-wire-queue-spec
   dxmt9-direct-wire-ingress-spec
-  dxmt9-direct-wire-routing-spec
   dxmt9-core-device-coverage-spec
   dxmt9-core-device-lifecycle-spec
   dxmt9-pe-stateblock-category-spec

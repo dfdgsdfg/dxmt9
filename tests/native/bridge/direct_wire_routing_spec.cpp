@@ -41,7 +41,10 @@ int main() {
   params.windowed = 1;
   params.presentationInterval = 0x80000000u;
   auto* factory = dxmt9c_factory_create();
-  require(factory);
+  if (!factory) {
+    std::fprintf(stderr, "SKIP: Metal 4 device unavailable\n");
+    return 77;
+  }
   auto* legacy = ([&]() -> D9CDevice* {
     D9CDevice* _dev = nullptr;
     return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, 1u, &_dev) == 0 ? _dev
