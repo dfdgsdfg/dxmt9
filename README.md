@@ -40,65 +40,84 @@ points, stated plainly:
 - **Data-oriented hot paths and dual deployment.** Flat POD records,
   dense slot tables, and sequence-ID resource retirement avoid per-draw
   heap allocation. Ships for both app-local and Wine-builtin deployment
-  across native ARM64 Wine (Hadron / ARM64 Wine) and x86_64 Wine
+  across native ARM64 Wine (CrossOver Preview ARM64 / Hadron / ARM64 Wine) and x86_64 Wine
   (Rosetta 2 / Sikarugir).
 
 ## Performance
 
-All three backends ran the same benchmarks on the same ARM64 Wine on
-**2026-12-16**. Each value comes from one run, so treat differences of around
-10% as inconclusive.
+Measured on **2026-12-24–25** on Apple M1. Each value comes from one run, so
+treat small differences as inconclusive.
 
-### 3DMark and Street Fighter IV
+### 3DMark, Street Fighter IV, and Unigine Heaven
 
-Average FPS from the 3DMark `.3dr` file or the Street Fighter IV result screen.
+Average FPS from the 3DMark `.3dr` file, the Street Fighter IV result screen,
+or the Unigine Heaven `log.html` Phoronix summary.
 
-| Workload | Resolution | dxmt9 | mtld3d | DXVK / KosmicKrisp |
-| --- | --- | ---: | ---: | ---: |
-| 3DMark05 GT1 | 1024×768 | `53.56` | `51.76` | `42.17` |
-| 3DMark05 GT2 | 1024×768 | `51.51` | `50.29` | `41.47` |
-| 3DMark05 GT3 | 1024×768 | `119.60` | `112.71` | `84.72` |
-| 3DMark06 GT1 | 1280×800 | `31.99` | `23.92` | `21.57` |
-| 3DMark06 GT2 | 1280×800 | `38.60` | `29.62` | `36.41` |
-| 3DMark06 HDR1 | 1280×800 | `85.77` | `68.29` | `42.36` |
-| 3DMark06 HDR2 | 1280×800 | `45.80` | `35.49` | `42.59` |
-| Street Fighter IV | 1280×800 | `122.00` | `124.93` | `14.57` |
+| Workload | Resolution | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) | dxmt9 (Sikarugir 11.0) | DXVK / KosmicKrisp (Sikarugir 11.0) | dxmt9 (CrossOver Preview) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3DMark05 GT1 | 1024×768 | `98.82` | `86.77` | `36.08` | `33.92` | `145.73` |
+| 3DMark05 GT2 | 1024×768 | `76.69` | `69.37` | `39.82` | `37.30` | `129.93` |
+| 3DMark05 GT3 | 1024×768 | `194.40` | `114.73` | `85.03` | `72.33` | `251.29` |
+| 3DMark06 GT1 | 1280×800 | `67.11` | `56.75` | `17.20` | `16.58` | `102.01` |
+| 3DMark06 GT2 | 1280×800 | `73.42` | `62.60` | `21.50` | `20.63` | `112.51` |
+| 3DMark06 HDR1 | 1280×800 | `146.12` | `40.88` | `53.76` | `39.36` | `173.42` |
+| 3DMark06 HDR2 | 1280×800 | `80.76` | `46.08` | `17.76` | `17.25` | `131.52` |
+| Street Fighter IV | 1280×800 | `256.75` | `13.31` | `50.28` | `14.48` | — |
+| Unigine Heaven 4.0 (High) | 1280×720 | `75.40` | `45.87` | `15.68` | `14.98` | — |
 
-The cause of the low DXVK result in Street Fighter IV is unknown, and that run
-has not been repeated.
+The low DXVK / KosmicKrisp result in Street Fighter IV reproduces on both
+Hadron 0.4.1 (`13.31 FPS`, `App: 7.38GB`, consistent with the 2026-12-16 run)
+and Sikarugir 11.0 (`14.48 FPS`, `App: 9.01GB`); the root cause is unknown.
 
 ### S.T.A.L.K.E.R.: Call of Pripyat
 
 Minimum / average / maximum FPS from the benchmark's `.result` file at
-1280×720.
+1280×720 on Hadron 0.4.1 (ARM64) and Sikarugir 11.0 (x86_64).
 
-| Scene | dxmt9 | mtld3d | DXVK / KosmicKrisp |
-| --- | ---: | ---: | ---: |
-| Day | `20.26` / `91.62` / `158.20` | `22.78` / `62.56` / `130.54` | `23.59` / `79.01` / `103.85` |
-| Night | `25.66` / `93.18` / `185.31` | `26.00` / `71.88` / `140.90` | `15.21` / `82.44` / `125.02` |
-| Rain | `23.59` / `103.83` / `208.24` | `29.41` / `81.33` / `152.29` | `16.58` / `92.18` / `128.93` |
-| Sunshafts | `21.96` / `85.70` / `149.33` | `20.94` / `58.04` / `117.85` | `18.43` / `72.28` / `94.96` |
+| Scene | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) | dxmt9 (Sikarugir 11.0) | DXVK / KosmicKrisp (Sikarugir 11.0) |
+| --- | ---: | ---: | ---: | ---: |
+| Day | `59.64` / `121.20` / `180.84` | `65.52` / `88.06` / `99.45` | `15.68` / `58.39` / `139.18` | `13.25` / `54.47` / `102.53` |
+| Night | `56.93` / `130.93` / `230.96` | `54.85` / `98.23` / `120.86` | `13.07` / `57.33` / `124.73` | `12.78` / `57.03` / `114.10` |
+| Rain | `60.07` / `148.18` / `256.20` | `74.54` / `103.96` / `123.28` | `14.35` / `65.58` / `134.43` | `13.78` / `65.77` / `125.41` |
+| Sunshafts | `51.83` / `114.47` / `160.27` | `57.39` / `79.34` / `90.33` | `11.55` / `58.07` / `128.88` | `11.80` / `54.18` / `92.60` |
+
+On CrossOver Preview 20261223, bundled `DXVK / MoltenVK` (`cxaddon-1.10.3` /
+MoltenVK `0.2.2018`) is omitted because Metal shader compilation failed on
+macOS 27.0.1 on both ARM64 and x86_64. `Street Fighter IV` (stalls on the
+CAPCOM logo on both `dxmt9` and builtin `WineD3D` due to a CrossOver Preview
+20261223 WoW64/FEX `wow64.dll` stack overflow) and `S.T.A.L.K.E.R.: Call of
+Pripyat` (hits the same `wow64.dll+0x1c2d4` stack overflow pre-D3D9, or
+livelocks on the loading screen in FEX `_sigtramp`/`NtProtectVirtualMemory`
+under `FEX_SMCCHECKS=full`) are also omitted; `Unigine Heaven` was not run on
+CrossOver Preview.
 
 ### Provenance
 
 | Item | Version or setting |
 | --- | --- |
 | Machine | MacBook Air, Apple M1 (8-core GPU), 16 GB, macOS 27.0.1 |
-| Wine | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, x86 games through FEX 2611.1) |
-| dxmt9 | Development build `v0.1.1-738-gec8fc215` |
-| mtld3d | [v0.19.1](https://github.com/athei/mtld3d/releases/tag/v0.19.1) release, replacing the version bundled with Hadron; HDR off |
-| DXVK | 3.2.1, Sikarugir macOS `gplasync` build, `DXVK_ASYNC` unset |
-| KosmicKrisp | LunarG Vulkan SDK 1.4.370.0 |
+| Wine (Hadron) | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, FEX 2611.1, `FEX_DYNAMICL1CACHE=0`, `FEX_X87REDUCEDPRECISION=1`) |
+| Wine (Sikarugir) | Sikarugir 11.0 r2 (`WS12WineSikarugir11.0_2` + `Template-1.0.31`; Wine 11.0, x86_64 under Rosetta 2, `SikarugirAppWine11=1`, `extescape-v1`) |
+| Wine (CrossOver Preview) | CrossOver Preview 20261223 (27.0.0.41531; wine-12.0-rc2, ARM64 host, x86 games through FEX) |
+| dxmt9 | Development builds `v0.1.1-56-g13eb36db+` (release ThinLTO; Wine-builtin on Hadron, app-local on CrossOver Preview; Heaven also includes the `d3d9_vidmem_accounting.hpp` fix) and `v0.1.1-58-gfb619538+` (Sikarugir 11.0; Wine-builtin x86_64/x64/x86 release ThinLTO) |
+| DXVK | `v3.2.1`, Sikarugir macOS `gplasync` build (`DXVK_ASYNC` unset) |
+| KosmicKrisp | LunarG Vulkan SDK `1.4.370.0` (`KosmicKrisp 26.99.99`, `arm64`) on Hadron; Sikarugir `Template-1.0.31` (`Mesa 27.0.0-devel (git-738cc953de)`, reports `KosmicKrisp 26.99.99`, `x86_64`) on Sikarugir 11.0 (LunarG's macOS SDK ships `arm64`-only KosmicKrisp) |
 | Presentation | VSync off |
-| Wine sync | `WINEESYNC=0`; `WINEMSYNC=1` requested for Street Fighter IV only |
-| 3DMark06 resolution | 16:10 mode filter for dxmt9 and DXVK, selected in the app for mtld3d |
+| Wine sync | `WINEESYNC=0`; `WINEMSYNC=1` on Sikarugir 11.0 and for Street Fighter IV on Hadron (`0` elsewhere) |
+| 3DMark06 resolution | 16:10 mode filter (`d3d9.forceAspectRatio=16:10`) |
 | Call of Pripyat | D3D9 High, `renderer_r2.5`, `-max-threads 2`, `snd_targets 32`, `snd_efx off` |
+| Unigine Heaven 4.0 | D3D9, High, `sound_app=null`, Phoronix 26-scene sweep |
 | Cooldown | At least 60 seconds between runs, then all monitored sensors at 50 °C or less |
 
-Other backend settings were left at their defaults, and shader caches were not
-equalized between backends. The
-[measurement notes](docs/performance/baselines/baselines-hadron-arm64-20261216.md)
-cover the dxmt9 runs in detail.
+Other settings were left at their defaults, and shader caches were not
+equalized between `dxmt9` and `DXVK / KosmicKrisp`. See the
+[Hadron dxmt9 notes](docs/performance/baselines/baselines-hadron-arm64-20261225.md),
+[Hadron DXVK / KosmicKrisp notes](docs/performance/baselines/baselines-hadron-dxvk-kosmickrisp-20261225.md),
+[Sikarugir 11.0 notes](docs/performance/baselines/baselines-sikarugir11-x86_64-20261225.md),
+[Sikarugir 11.0 DXVK / KosmicKrisp notes](docs/performance/baselines/baselines-sikarugir11-dxvk-kosmickrisp-20261225.md),
+and
+[CrossOver Preview notes](docs/performance/baselines/baselines-crossover-preview-arm64-20261224.md)
+for artifact hashes, counters, and blocked-workload diagnostics.
 
 ## Requirements
 
@@ -112,11 +131,12 @@ compatibility constraint today:
 
 | Wine runtime | Works? | Notes |
 | --- | --- | --- |
+| CrossOver Preview (ARM64) | Yes | Native ARM64 Wine + FEX WoW64; app-local lane works without modifying the app bundle (verified on 20261223 / 27.0.0.41531) |
 | [Hadron](https://github.com/Broyojo/hadron) | Yes | Native ARM64 Wine (WoW64 / FEX / ARM64EC) |
 | [Sikarugir](https://github.com/Sikarugir-App) engines | Yes | x86_64 Wine under Rosetta 2 (older Wine 9 engines need the Wine builtin lane) |
 | Self-built Wine with the macdrv symbol-export patch | Yes | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4 |
 | Heroic / Gcenx Wine builds | No | `winemac.so` is stripped; dxmt9 cannot attach a layer |
-| CrossOver (the commercial product) | No | Wrapper/runtime layout blocks unixlib staging |
+| CrossOver (stable / 26) | No | WoW64 lacks `MemoryWineLoadUnixLibByName` and wrapper/bundle layout blocks unixlib staging |
 
 The **app-local** lane also requires a Wine build that supports
 `MemoryWineLoadUnixLibByName`. Otherwise use the
@@ -127,7 +147,7 @@ The **app-local** lane also requires a Wine build that supports
 Download the archive matching your Wine host architecture from
 [Releases](https://github.com/dfdgsdfg/dxmt9/releases):
 
-- `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (Hadron, ARM64 / ARM64EC Wine)
+- `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (CrossOver Preview ARM64, Hadron, ARM64 / ARM64EC Wine)
 - `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Sikarugir, self-built x86_64 Wine)
 - `dxmt9-app-local-<version>.tar.gz` — All-in-one universal bundle (both unix providers + universal Mach-O + all PE architectures)
 
@@ -186,21 +206,6 @@ See [Configuration](docs/configuration.md) for user runtime knobs,
 [Troubleshooting](docs/troubleshooting.md) for common fixes and log collection,
 and [docs/build.md](docs/build.md) for the Wine builtin lane and building from
 source.
-
-## Status
-
-
-| Layer                                                                                      | Status   |
-| ------------------------------------------------------------------------------------------ | -------- |
-| Core (D3D9 COM surface, PE-native state shadow & StateBlock, draw recording)               | Complete |
-| Zero-copy PE↔unix shared UMA rings (command, upload, shader constant, query rings)         | Complete |
-| Metal 4 backend (DirectWire encoding, TBDR pass lowering, `MTLHeap`/residency)             | Complete |
-| Shader & pipeline backend (D3DBC/FFP → SSA IR → Direct AIR + MSL fallback, `MTL4Archive`)  | Complete |
-| WSI (`winemac` legacy + fallback resolution, `CAMetalLayer`)                               | Complete |
-
-
-Correctness and performance work is ongoing and documented as it lands;
-see [`docs/performance/`](docs/performance/) for the measurement trail.
 
 ## Building from source
 
