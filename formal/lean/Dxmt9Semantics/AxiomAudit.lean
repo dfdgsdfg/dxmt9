@@ -681,3 +681,12 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_store_or_load_requires_private_backing
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_ds_written_when_stored_or_cleared
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_vs_change_marks_ffp_ps_dirty
+
+-- Stage 1-B1 (Wave 4 Part 1): SubresourceLockFsm & Tagged BufferBackingMode
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceLock_nonIdle_rejects
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceLock_uma_requires_fresh_or_discard_and_writable
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceUnlock_dcActive_rejects
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceUnlock_readonly_never_marks_autogen_dirty
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceUnlock_umaCommit_only_from_umaLocked
+#print axioms Dxmt9Semantics.SubresourceLockFsm.providerBufferUnlockDrain_uma_and_dtu_never_drain
+#print axioms Dxmt9Semantics.SubresourceLockFsm.subresourceDecode_cube_mip_in_bounds

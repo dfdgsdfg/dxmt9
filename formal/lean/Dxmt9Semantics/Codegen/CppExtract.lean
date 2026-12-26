@@ -937,7 +937,10 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
                 | some (_, m) => m
                 | none => s!"{ctorIdx}u"
               let armLines ← compileReturn ctx (fuel - 1) (indent ++ "    ") args[minorIdx]!
-              switchLines := switchLines ++ [s!"{indent}  case {tagCpp}:"] ++ armLines
+              if armLines.length > 1 then
+                switchLines := switchLines ++ [s!"{indent}  case {tagCpp}: \{"] ++ armLines ++ [s!"{indent}  }"]
+              else
+                switchLines := switchLines ++ [s!"{indent}  case {tagCpp}:"] ++ armLines
             ctorIdx := ctorIdx + 1
           switchLines := switchLines ++ [s!"{indent}  default:", s!"{indent}    return {defaultReturn};"]
           return switchLines ++ [s!"{indent}}"]

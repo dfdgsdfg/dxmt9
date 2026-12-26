@@ -1,6 +1,7 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_query_policy.hpp"
 
@@ -78,21 +79,13 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   if (directQueueTerminal(b->device)) {
     return false;
   }
-  if (b->directUmaManagedLock || b->drawTimeUploadLocked) {
-    // Zero-copy UMA D3DPOOL_MANAGED lock already rotated away from any
-    // in-flight backing at Lock time (or staged an ordered GPU partial patch),
-    // and opt-in drawTimeUpload defers upload to submit time; Unlock needs no
-    // synchronous queue drain.
+  const auto upper = b->obj ? b->obj->backend() : nullptr;
+  if (!dxmt9::d3d9::generated::planProviderBufferUnlockDrain(
+          b->lockMode, b->lastLockSucceeded, b->lastLockReadOnly,
+          static_cast<std::uint32_t>(b->desc.pool), b->desc.usage, b->lastLockFlags,
+          upper != nullptr)) {
     return true;
   }
-  const auto upper = b->obj ? b->obj->backend() : nullptr;
-  const auto intent = classifyD3d9BufferLock(b->lastLockFlags);
-  if (b->lastLockSucceeded &&
-      (b->lastLockReadOnly || intent == BufferLockIntent::ReadOnly ||
-       (b->desc.pool == kD3DPoolDefault && intent == BufferLockIntent::NoOverwrite) ||
-       (b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u &&
-        intent == BufferLockIntent::Discard && upper)))
-    return true;
   return drainDirectQueue(b->device);
 }
 

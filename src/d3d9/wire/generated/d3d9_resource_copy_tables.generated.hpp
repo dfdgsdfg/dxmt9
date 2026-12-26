@@ -207,7 +207,7 @@ enum class ResourceCreateStatus : std::uint8_t {
       const auto isDyn_2 = ((((usage) & (512u))) != (0u));
       const auto isAutogen_3 = ((((usage) & (1024u))) != (0u));
       switch (kind) {
-        case ResourceKind::Texture2D:
+        case ResourceKind::Texture2D: {
           if ((((isRt_0) || (isDs_1))) && (((pool) != (0u)))) {
             return false;
           } else {
@@ -221,7 +221,8 @@ enum class ResourceCreateStatus : std::uint8_t {
               }
             }
           }
-        case ResourceKind::VolumeTexture:
+        }
+        case ResourceKind::VolumeTexture: {
           if ((isRt_0) || (isDs_1)) {
             return false;
           } else {
@@ -231,7 +232,8 @@ enum class ResourceCreateStatus : std::uint8_t {
               return true;
             }
           }
-        case ResourceKind::CubeTexture:
+        }
+        case ResourceKind::CubeTexture: {
           if ((((isRt_0) || (isDs_1))) && (((pool) != (0u)))) {
             return false;
           } else {
@@ -245,7 +247,8 @@ enum class ResourceCreateStatus : std::uint8_t {
               }
             }
           }
-        case ResourceKind::VertexBuffer:
+        }
+        case ResourceKind::VertexBuffer: {
           if ((pool) == (3u)) {
             return false;
           } else {
@@ -259,7 +262,8 @@ enum class ResourceCreateStatus : std::uint8_t {
               }
             }
           }
-        case ResourceKind::IndexBuffer:
+        }
+        case ResourceKind::IndexBuffer: {
           if ((pool) == (3u)) {
             return false;
           } else {
@@ -273,6 +277,7 @@ enum class ResourceCreateStatus : std::uint8_t {
               }
             }
           }
+        }
         case ResourceKind::OffscreenPlainSurface:
           return ((pool) != (1u));
         case ResourceKind::RenderTargetSurface:
@@ -324,7 +329,7 @@ enum class ResourceCreateStatus : std::uint8_t {
       return ResourceCreateStatus::NotImpl;
     } else {
       switch (kind) {
-        case ResourceKind::Texture2D:
+        case ResourceKind::Texture2D: {
           if ((pool) == (2u)) {
             if ((levels) == (1u)) {
               return ResourceCreateStatus::Ok;
@@ -338,36 +343,42 @@ enum class ResourceCreateStatus : std::uint8_t {
               return ResourceCreateStatus::InvalidCall;
             }
           }
-        case ResourceKind::VolumeTexture:
+        }
+        case ResourceKind::VolumeTexture: {
           if ((pool) == (0u)) {
             return ResourceCreateStatus::Ok;
           } else {
             return ResourceCreateStatus::InvalidCall;
           }
-        case ResourceKind::CubeTexture:
+        }
+        case ResourceKind::CubeTexture: {
           if ((pool) == (0u)) {
             return ResourceCreateStatus::Ok;
           } else {
             return ResourceCreateStatus::InvalidCall;
           }
-        case ResourceKind::VertexBuffer:
+        }
+        case ResourceKind::VertexBuffer: {
           if ((pool) != (0u)) {
             return ResourceCreateStatus::NotAvailable;
           } else {
             return ResourceCreateStatus::Ok;
           }
-        case ResourceKind::IndexBuffer:
+        }
+        case ResourceKind::IndexBuffer: {
           if ((pool) != (0u)) {
             return ResourceCreateStatus::NotAvailable;
           } else {
             return ResourceCreateStatus::Ok;
           }
-        case ResourceKind::OffscreenPlainSurface:
+        }
+        case ResourceKind::OffscreenPlainSurface: {
           if ((((pool) == (2u))) || (((pool) == (0u)))) {
             return ResourceCreateStatus::Ok;
           } else {
             return ResourceCreateStatus::InvalidCall;
           }
+        }
         case ResourceKind::RenderTargetSurface:
           return ResourceCreateStatus::Ok;
         case ResourceKind::DepthStencilSurface:

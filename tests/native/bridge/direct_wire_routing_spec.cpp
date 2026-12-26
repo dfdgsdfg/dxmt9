@@ -350,11 +350,11 @@ int main() {
   managed->lastLockFlags = 0x1000;
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, false);
   // A real writable managed lock on Apple Silicon maps UMA backing zero-copy
-  // directly (`directUmaManagedLock`, zero core::Buffer::storage_ shadow) and
+  // directly (`ProviderBufferLockMode::DirectUmaManaged`, zero core::Buffer::storage_ shadow) and
   // needs no synchronous queue drain on unlock.
   require(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, true);
-  require(managed->directUmaManagedLock);
+  require(managed->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::DirectUmaManaged);
   require(!managed->obj->hasCpuStorage());
   require(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   require(d3d9::drainDirectQueue(device));

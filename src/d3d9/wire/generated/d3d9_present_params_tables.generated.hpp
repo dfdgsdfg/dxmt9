@@ -167,12 +167,13 @@ struct SceneStepResult {
 // @lean-extracted: Dxmt9Semantics.DeviceLifecycle.queryCheckDeviceState
 [[nodiscard]] inline constexpr LifecycleOutcome queryCheckDeviceState(DevicePhase phase, bool occluded) noexcept {
   switch (phase) {
-    case DevicePhase::Active:
+    case DevicePhase::Active: {
       if (occluded) {
         return LifecycleOutcome::PresentOccluded;
       } else {
         return LifecycleOutcome::Ok;
       }
+    }
     case DevicePhase::Lost:
       return LifecycleOutcome::DeviceLost;
     case DevicePhase::NotReset:

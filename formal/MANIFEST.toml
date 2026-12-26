@@ -168,6 +168,7 @@ required_files = [
   "Dxmt9Semantics/TbdrPassKernelSemantics.lean",
   "Dxmt9Semantics/ShaderBankAbiSemantics.lean",
   "Dxmt9Semantics/PeRecorderSemantics.lean",
+  "Dxmt9Semantics/SubresourceLockFsmSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/Oracle/Common.lean",
   "Dxmt9Semantics/Oracle/CorePart.lean",
@@ -225,6 +226,7 @@ proof_modules = [
   "Dxmt9Semantics/TbdrPassKernelSemantics.lean",
   "Dxmt9Semantics/ShaderBankAbiSemantics.lean",
   "Dxmt9Semantics/PeRecorderSemantics.lean",
+  "Dxmt9Semantics/SubresourceLockFsmSemantics.lean",
 ]
 check_codegen = true
 
@@ -939,6 +941,7 @@ lean_modules = [
   "Dxmt9Semantics.ResourceCopySemantics",
   "Dxmt9Semantics.ResourceCreateSemantics",
   "Dxmt9Semantics.TexturePolicyPresentSemantics",
+  "Dxmt9Semantics.SubresourceLockFsmSemantics",
 ]
 tla_domain = "resources"
 generated_headers = [
@@ -947,6 +950,7 @@ generated_headers = [
 ]
 bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
+  "src/d3d9/pe/d3d9_pe_subresource_lock.hpp",
   "src/d3d9/provider/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
   "src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp",

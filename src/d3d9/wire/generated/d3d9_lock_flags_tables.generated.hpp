@@ -274,4 +274,354 @@ inline constexpr std::array<std::uint32_t, 128> kD3d9BufferLockSanitizeClearMask
     24576u,
 }};
 
+// ============================================================================
+// Stage 1-B1: SubresourceLockFsm & Tagged BufferBackingMode (SSOT)
+// ============================================================================
+
+enum class SubresourceLockTag : std::uint8_t {
+  Idle = 0u,
+  BridgeLocked = 1u,
+  UmaLocked = 2u,
+  UserMemoryLocked = 3u,
+  DcActive = 4u,
+};
+
+enum class PeSubresourceKind : std::uint8_t {
+  Texture2D = 0u,
+  CubeFace = 1u,
+  Texture2DSurface = 2u,
+  CubeSurface = 3u,
+  StandaloneSurface = 4u,
+};
+
+enum class PeSubresourceLockRoute : std::uint8_t {
+  Reject = 0u,
+  UserMemory = 1u,
+  TryUmaFastPath = 2u,
+  Bridge = 3u,
+};
+
+enum class PeSubresourceFlushKind : std::uint8_t {
+  None = 0u,
+  FullRecorderFlush = 1u,
+  TextureHazardFlush = 2u,
+  SurfaceHazardFlush = 3u,
+};
+
+enum class PeSubresourceUnlockRoute : std::uint8_t {
+  RejectInvalidCall = 0u,
+  NoopOk = 1u,
+  UserMemory = 2u,
+  UmaCommit = 3u,
+  Bridge = 4u,
+};
+
+struct PeSubresourceLockPlan {
+  bool rejectInvalidCall = false;
+  std::uint32_t effectiveFlags = 0u;
+  PeSubresourceLockRoute route = PeSubresourceLockRoute::Reject;
+  PeSubresourceFlushKind bridgeFlush = PeSubresourceFlushKind::None;
+  bool clearPendingUmaSync = false;
+};
+
+struct PeSubresourceUnlockPlan {
+  PeSubresourceUnlockRoute route = PeSubresourceUnlockRoute::RejectInvalidCall;
+  PeSubresourceFlushKind bridgeFlush = PeSubresourceFlushKind::None;
+  bool markAutogenDirty = false;
+  bool acceptRedundantBridgeInvalidCallAsOk = false;
+  SubresourceLockTag nextStateOnFailure = SubresourceLockTag::Idle;
+};
+
+enum class PeBufferLockMode : std::uint8_t {
+  None = 0u,
+  ReadonlyCache = 1u,
+  DirectRing = 2u,
+  StagedDynamic = 3u,
+  SyncBackend = 4u,
+};
+
+enum class ProviderBufferLockMode : std::uint8_t {
+  None = 0u,
+  DrawTimeUpload = 1u,
+  DirectUmaManaged = 2u,
+  ManagedPartialPatch = 3u,
+  CoreBacked = 4u,
+};
+
+enum class ProviderBufferReadSource : std::uint8_t {
+  DrawTimeUpload = 0u,
+  ManagedPartialPatch = 1u,
+  DirectUmaManaged = 2u,
+  ManagedGpuReadback = 3u,
+  DynamicSeedAndStorage = 4u,
+  CoreStorageOrTempLock = 5u,
+};
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.isSurfaceKind
+[[nodiscard]] inline constexpr bool isPeSubresourceSurfaceKind(PeSubresourceKind kind) noexcept {
+  switch (kind) {
+    case PeSubresourceKind::Texture2D:
+      return false;
+    case PeSubresourceKind::CubeFace:
+      return false;
+    case PeSubresourceKind::Texture2DSurface:
+      return true;
+    case PeSubresourceKind::CubeSurface:
+      return true;
+    case PeSubresourceKind::StandaloneSurface:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.isTextureOwnedKind
+[[nodiscard]] inline constexpr bool isPeSubresourceTextureOwnedKind(PeSubresourceKind kind) noexcept {
+  switch (kind) {
+    case PeSubresourceKind::Texture2D:
+      return true;
+    case PeSubresourceKind::CubeFace:
+      return true;
+    case PeSubresourceKind::Texture2DSurface:
+      return true;
+    case PeSubresourceKind::CubeSurface:
+      return true;
+    case PeSubresourceKind::StandaloneSurface:
+      return false;
+    default:
+      return false;
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.applyInitialManagedLockRule
+[[nodiscard]] inline constexpr std::uint32_t applyInitialManagedLockRule(PeSubresourceKind kind, bool haveDesc, bool written, bool isFullExtent, std::uint32_t pool, std::uint32_t flags, bool writableInitialManagedLock) noexcept {
+  const auto eligibleKind_0 = (((kind) == PeSubresourceKind::Texture2D) ? (true) : ((((kind) == PeSubresourceKind::CubeFace) ? (false) : ((((kind) == PeSubresourceKind::Texture2DSurface) ? (true) : ((((kind) == PeSubresourceKind::CubeSurface) ? (false) : ((((kind) == PeSubresourceKind::StandaloneSurface) ? (false) : (false))))))))));
+  if ((((((((((((haveDesc) && (eligibleKind_0))) && (writableInitialManagedLock))) && ((!(written))))) && (isFullExtent))) && (((pool) == (1u))))) && (((flags) == (16u)))) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    return static_cast<std::uint32_t>(flags);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceLock
+[[nodiscard]] inline constexpr PeSubresourceLockPlan planPeSubresourceLock(PeSubresourceKind kind, SubresourceLockTag curState, bool hasUserMemory, bool hasWireObject, bool haveDesc, bool isRtOrDs, std::uint32_t pool, std::uint32_t usage, bool isFullExtent, std::uint32_t sanitizedFlags, bool sanitizeOk, bool defaultPoolAllowed, bool written, bool allowUmaFastPath, bool writableInitialManagedLock, bool hasPendingUmaUpload, bool umaUploadCompleted) noexcept {
+  switch (curState) {
+    case SubresourceLockTag::Idle: {
+      const auto texOwned_0 = isPeSubresourceTextureOwnedKind(kind);
+      const auto surfKind_1 = isPeSubresourceSurfaceKind(kind);
+      if ((((texOwned_0) && (haveDesc))) && ((!(defaultPoolAllowed)))) {
+        return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Reject), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+      } else {
+        if ((hasUserMemory) && (surfKind_1)) {
+          return PeSubresourceLockPlan{static_cast<bool>(false), static_cast<std::uint32_t>(sanitizedFlags), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::UserMemory), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+        } else {
+          if ((haveDesc) && ((!(sanitizeOk)))) {
+            return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Reject), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+          } else {
+            if (hasUserMemory) {
+              return PeSubresourceLockPlan{static_cast<bool>(false), static_cast<std::uint32_t>(sanitizedFlags), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::UserMemory), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+            } else {
+              const auto effFlags_2 = applyInitialManagedLockRule(kind, haveDesc, written, isFullExtent, pool, sanitizedFlags, writableInitialManagedLock);
+              const auto isDiscard_3 = ((((effFlags_2) & (8192u))) != (0u));
+              const auto isReadOnly_4 = ((((effFlags_2) & (16u))) != (0u));
+              const auto umaPoolOk_5 = ((((pool) == (1u))) || (((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))));
+              const auto umaEligible_6 = ((((((((((((((((allowUmaFastPath) && (texOwned_0))) && (hasWireObject))) && (haveDesc))) && ((!(isRtOrDs))))) && (isFullExtent))) && ((!(isReadOnly_4))))) && ((((!(written))) || (isDiscard_3))))) && (umaPoolOk_5));
+              if (umaEligible_6) {
+                return PeSubresourceLockPlan{static_cast<bool>(false), static_cast<std::uint32_t>(effFlags_2), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::TryUmaFastPath), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+              } else {
+                const auto stillPending_7 = ((hasPendingUmaUpload) && ((!(umaUploadCompleted))));
+                const auto isDefaultOffscreenPlain_8 = (((((((!(texOwned_0))) && (haveDesc))) && ((!(isRtOrDs))))) && (((pool) == (0u))));
+                const auto needFullFlush_9 = ((((isRtOrDs) || (isDefaultOffscreenPlain_8))) || (stillPending_7));
+                const auto flushKind_10 = ((needFullFlush_9) ? (PeSubresourceFlushKind::FullRecorderFlush) : (((((texOwned_0) && (hasWireObject))) ? (PeSubresourceFlushKind::TextureHazardFlush) : (PeSubresourceFlushKind::None))));
+                const auto clearPending_11 = ((hasPendingUmaUpload) && (((umaUploadCompleted) || (needFullFlush_9))));
+                return PeSubresourceLockPlan{static_cast<bool>(false), static_cast<std::uint32_t>(effFlags_2), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Bridge), static_cast<PeSubresourceFlushKind>(flushKind_10), static_cast<bool>(clearPending_11)};
+              }
+            }
+          }
+        }
+      }
+    }
+    case SubresourceLockTag::BridgeLocked:
+      return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Reject), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+    case SubresourceLockTag::UmaLocked:
+      return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Reject), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+    case SubresourceLockTag::UserMemoryLocked:
+      return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Reject), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+    case SubresourceLockTag::DcActive:
+      return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), static_cast<PeSubresourceLockRoute>(PeSubresourceLockRoute::Reject), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false)};
+    default:
+      return PeSubresourceLockPlan{};
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceUnlock
+[[nodiscard]] inline constexpr PeSubresourceUnlockPlan planPeSubresourceUnlock(PeSubresourceKind kind, SubresourceLockTag curState, bool hasUserMemory, bool isLevel0, std::uint32_t lockFlags, std::uint32_t pool, bool useSurfaceHazardFlush) noexcept {
+  switch (curState) {
+    case SubresourceLockTag::Idle: {
+      if (hasUserMemory) {
+        switch (kind) {
+          case PeSubresourceKind::Texture2D:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::NoopOk), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::CubeFace:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::RejectInvalidCall), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::Texture2DSurface:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::NoopOk), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::CubeSurface:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::RejectInvalidCall), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::StandaloneSurface:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::RejectInvalidCall), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          default:
+            return PeSubresourceUnlockPlan{};
+        }
+      } else {
+        switch (kind) {
+          case PeSubresourceKind::Texture2D:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::TextureHazardFlush), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::CubeFace:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::TextureHazardFlush), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::Texture2DSurface:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(((useSurfaceHazardFlush) ? (PeSubresourceFlushKind::SurfaceHazardFlush) : (PeSubresourceFlushKind::TextureHazardFlush))), static_cast<bool>(false), static_cast<bool>(true), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::CubeSurface:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::RejectInvalidCall), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          case PeSubresourceKind::StandaloneSurface:
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::RejectInvalidCall), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+          default:
+            return PeSubresourceUnlockPlan{};
+        }
+      }
+    }
+    case SubresourceLockTag::BridgeLocked: {
+      const auto texOwned_0 = isPeSubresourceTextureOwnedKind(kind);
+      const auto writable_1 = ((((lockFlags) & (16u))) == (0u));
+      const auto cpuPoolMayWrite_2 = ((((pool) == (2u))) || (((pool) == (3u))));
+      const auto skipFlush_3 = (((!(writable_1))) && ((!(cpuPoolMayWrite_2))));
+      const auto flushKind_4 = ((skipFlush_3) ? (PeSubresourceFlushKind::None) : (((useSurfaceHazardFlush) ? (PeSubresourceFlushKind::SurfaceHazardFlush) : (PeSubresourceFlushKind::TextureHazardFlush))));
+      const auto acceptRedundant_5 = (((kind) == PeSubresourceKind::Texture2D) ? (false) : ((((kind) == PeSubresourceKind::CubeFace) ? (false) : ((((kind) == PeSubresourceKind::Texture2DSurface) ? (true) : ((((kind) == PeSubresourceKind::CubeSurface) ? (false) : ((((kind) == PeSubresourceKind::StandaloneSurface) ? (false) : (false))))))))));
+      return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(flushKind_4), static_cast<bool>(((((texOwned_0) && (isLevel0))) && (writable_1))), static_cast<bool>(acceptRedundant_5), static_cast<SubresourceLockTag>(SubresourceLockTag::BridgeLocked)};
+    }
+    case SubresourceLockTag::UmaLocked: {
+      const auto texOwned_0 = isPeSubresourceTextureOwnedKind(kind);
+      const auto writable_1 = ((((lockFlags) & (16u))) == (0u));
+      return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::UmaCommit), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(((((texOwned_0) && (isLevel0))) && (writable_1))), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+    }
+    case SubresourceLockTag::UserMemoryLocked: {
+      const auto texOwned_0 = isPeSubresourceTextureOwnedKind(kind);
+      const auto writable_1 = ((((lockFlags) & (16u))) == (0u));
+      return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::UserMemory), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(((((texOwned_0) && (isLevel0))) && (writable_1))), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+    }
+    case SubresourceLockTag::DcActive:
+      return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::RejectInvalidCall), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::None), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::DcActive)};
+    default:
+      return PeSubresourceUnlockPlan{};
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.isWriteDirtySubresourceLock
+[[nodiscard]] inline constexpr bool isWriteDirtySubresourceLock(std::uint32_t flags) noexcept {
+  return ((((flags) & (((16u) | (32768u))))) == (0u));
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.subresourceSliceForLevel
+[[nodiscard]] inline constexpr std::uint32_t subresourceSliceForLevel(bool isCube, std::uint32_t level, std::uint32_t levels) noexcept {
+  if ((isCube) && (((levels) > (0u)))) {
+    return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(levels)) == 0ull ? 0ull : (static_cast<std::uint64_t>(level) / static_cast<std::uint64_t>(levels))));
+  } else {
+    return static_cast<std::uint32_t>(0u);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.subresourceMipForLevel
+[[nodiscard]] inline constexpr std::uint32_t subresourceMipForLevel(bool isCube, std::uint32_t level, std::uint32_t levels) noexcept {
+  if ((isCube) && (((levels) > (0u)))) {
+    return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(levels)) == 0ull ? static_cast<std::uint64_t>(level) : (static_cast<std::uint64_t>(level) % static_cast<std::uint64_t>(levels))));
+  } else {
+    return static_cast<std::uint32_t>(level);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.canUseDeferredSubresourceBacking
+[[nodiscard]] inline constexpr bool canUseDeferredSubresourceBacking(bool wow64, bool isReadOnly, bool isFullRect, bool hasOwnerTex, bool palettized, bool sharedOpened, bool everAdmitted, bool isRtOrDs, bool levelLt64, bool levelWritten, bool promoted, bool allocated, bool requiresShadow) noexcept {
+  return ((((((((((((((((((((((((wow64) && ((!(isReadOnly))))) && (isFullRect))) && (hasOwnerTex))) && ((!(palettized))))) && ((!(sharedOpened))))) && ((!(everAdmitted))))) && ((!(isRtOrDs))))) && (levelLt64))) && ((!(levelWritten))))) && ((!(promoted))))) && ((!(allocated))))) && (requiresShadow));
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planProviderBufferUnlockDrain
+[[nodiscard]] inline constexpr bool planProviderBufferUnlockDrain(ProviderBufferLockMode mode, bool lastLockSucceeded, bool lastLockReadOnly, std::uint32_t pool, std::uint32_t usage, std::uint32_t lockFlags, bool hasBackend) noexcept {
+  switch (mode) {
+    case ProviderBufferLockMode::None: {
+      if (!(lastLockSucceeded)) {
+        return true;
+      } else {
+        const auto isReadOnly_0 = ((lastLockReadOnly) || (((((lockFlags) & (16u))) != (0u))));
+        const auto isNoOverwrite_1 = (((!(isReadOnly_0))) && (((((lockFlags) & (4096u))) != (0u))));
+        const auto isDiscard_2 = (((((!(isReadOnly_0))) && ((!(isNoOverwrite_1))))) && (((((lockFlags) & (8192u))) != (0u))));
+        const auto isDynamic_3 = ((((usage) & (512u))) != (0u));
+        if ((((isReadOnly_0) || (((((pool) == (0u))) && (isNoOverwrite_1))))) || (((((((((pool) == (0u))) && (isDynamic_3))) && (isDiscard_2))) && (hasBackend)))) {
+          return false;
+        } else {
+          return true;
+        }
+      }
+    }
+    case ProviderBufferLockMode::DrawTimeUpload:
+      return false;
+    case ProviderBufferLockMode::DirectUmaManaged:
+      return false;
+    case ProviderBufferLockMode::ManagedPartialPatch:
+      return false;
+    case ProviderBufferLockMode::CoreBacked: {
+      if (!(lastLockSucceeded)) {
+        return true;
+      } else {
+        const auto isReadOnly_0 = ((lastLockReadOnly) || (((((lockFlags) & (16u))) != (0u))));
+        const auto isNoOverwrite_1 = (((!(isReadOnly_0))) && (((((lockFlags) & (4096u))) != (0u))));
+        const auto isDiscard_2 = (((((!(isReadOnly_0))) && ((!(isNoOverwrite_1))))) && (((((lockFlags) & (8192u))) != (0u))));
+        const auto isDynamic_3 = ((((usage) & (512u))) != (0u));
+        if ((((isReadOnly_0) || (((((pool) == (0u))) && (isNoOverwrite_1))))) || (((((((((pool) == (0u))) && (isDynamic_3))) && (isDiscard_2))) && (hasBackend)))) {
+          return false;
+        } else {
+          return true;
+        }
+      }
+    }
+    default:
+      return false;
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
+[[nodiscard]] inline constexpr ProviderBufferReadSource planProviderBufferReadSource(ProviderBufferLockMode mode, std::uint32_t pool, std::uint32_t usage, bool coreLocked, bool hasCpuStorage) noexcept {
+  switch (mode) {
+    case ProviderBufferLockMode::None: {
+      if (((((!(coreLocked))) && (((pool) == (1u))))) && ((!(hasCpuStorage)))) {
+        return ProviderBufferReadSource::ManagedGpuReadback;
+      } else {
+        if (((((!(coreLocked))) && (((pool) == (0u))))) && (((((usage) & (512u))) != (0u)))) {
+          return ProviderBufferReadSource::DynamicSeedAndStorage;
+        } else {
+          return ProviderBufferReadSource::CoreStorageOrTempLock;
+        }
+      }
+    }
+    case ProviderBufferLockMode::DrawTimeUpload:
+      return ProviderBufferReadSource::DrawTimeUpload;
+    case ProviderBufferLockMode::DirectUmaManaged:
+      return ProviderBufferReadSource::DirectUmaManaged;
+    case ProviderBufferLockMode::ManagedPartialPatch:
+      return ProviderBufferReadSource::ManagedPartialPatch;
+    case ProviderBufferLockMode::CoreBacked: {
+      if (((((!(coreLocked))) && (((pool) == (1u))))) && ((!(hasCpuStorage)))) {
+        return ProviderBufferReadSource::ManagedGpuReadback;
+      } else {
+        if (((((!(coreLocked))) && (((pool) == (0u))))) && (((((usage) & (512u))) != (0u)))) {
+          return ProviderBufferReadSource::DynamicSeedAndStorage;
+        } else {
+          return ProviderBufferReadSource::CoreStorageOrTempLock;
+        }
+      }
+    }
+    default:
+      return ProviderBufferReadSource::CoreStorageOrTempLock;
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated

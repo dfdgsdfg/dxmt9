@@ -249,16 +249,17 @@ void testSubresourceLockTableAndGdiDibLayout() {
   auto* slot = table.slot(2u);
   auto* sync = &table.umaSync;
   check(slot != nullptr, "slot 2 accessible");
-  slot->locked = true;
-  slot->umaLocked = true;
+  slot->transitionTo(dxmt9::d3d9::generated::SubresourceLockTag::UmaLocked, 0u, nullptr);
   sync->hasPendingUmaUpload = true;
   sync->lastUmaUploadSeq = 7u;
-  check(table.slots[2].locked && table.slots[2].umaLocked, "surface lock visible on container");
+  check(table.slots[2].isLocked() && table.slots[2].isUmaLocked(),
+        "surface lock visible on container");
   int aborted = 0;
   table.abortActiveUmaLocks([&]() noexcept { ++aborted; });
-  check(aborted == 1 && !slot->locked && !slot->umaLocked, "abort clears shared UMA lock once");
-  slot->dcActive = true;
-  check(table.slots[2].dcActive, "dcActive shared with container");
+  check(aborted == 1 && !slot->isLocked() && !slot->isUmaLocked(),
+        "abort clears shared UMA lock once");
+  slot->enterDc();
+  check(table.slots[2].isDcActive(), "dcActive shared with container");
 
   // A4: DIB layout descriptors and unsupported format rejection.
   const auto argb = dxmt9::d3d9::pe::describeGdiSurfaceDibLayout(21u, 16u, 16u);

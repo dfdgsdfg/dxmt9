@@ -314,18 +314,20 @@ inline constexpr MaterialSource kResolveMaterialSourceForLayoutTable[2][2][2][4]
   switch (resolveMaterialSource(colorVertexEnabled, rawSource)) {
     case MaterialSource::Material:
       return MaterialSource::Material;
-    case MaterialSource::VertexDiffuse:
+    case MaterialSource::VertexDiffuse: {
       if (hasDiffuse) {
         return MaterialSource::VertexDiffuse;
       } else {
         return MaterialSource::Material;
       }
-    case MaterialSource::VertexSpecular:
+    }
+    case MaterialSource::VertexSpecular: {
       if (hasSpecular) {
         return MaterialSource::VertexSpecular;
       } else {
         return MaterialSource::Material;
       }
+    }
     default:
       return MaterialSource::Material;
   }
@@ -849,18 +851,20 @@ enum class MslBufferRole : std::uint8_t {
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
       case MslBufferRole::VsIntConsts:
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
-      case MslBufferRole::VsBank:
+      case MslBufferRole::VsBank: {
         if ((idx) < (11u)) {
           return std::optional<std::uint32_t>{static_cast<std::uint32_t>(vsDirectBankMetalSlot(idx))};
         } else {
           return std::nullopt;
         }
-      case MslBufferRole::RawStream:
+      }
+      case MslBufferRole::RawStream: {
         if ((idx) < (16u)) {
           return std::optional<std::uint32_t>{static_cast<std::uint32_t>(mslVsStreamSlot(idx))};
         } else {
           return std::nullopt;
         }
+      }
       case MslBufferRole::FfpVs:
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(3u)};
       case MslBufferRole::DrawVolatile:
@@ -898,12 +902,13 @@ enum class MslBufferRole : std::uint8_t {
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
       case MslBufferRole::PsIntConsts:
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(0u)};
-      case MslBufferRole::PsBank:
+      case MslBufferRole::PsBank: {
         if ((idx) < (7u)) {
           return std::optional<std::uint32_t>{static_cast<std::uint32_t>(psDirectBankMetalSlot(idx))};
         } else {
           return std::nullopt;
         }
+      }
       case MslBufferRole::FfpPs:
         return std::optional<std::uint32_t>{static_cast<std::uint32_t>(3u)};
       case MslBufferRole::SamplerLodBias:

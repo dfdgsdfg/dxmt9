@@ -14,6 +14,7 @@
 #include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
@@ -606,10 +607,9 @@ struct D9CBuffer {
   uint32_t lastLockFlags = 0;
   bool lastLockSucceeded = false;
   bool written = false;
-  bool directUmaManagedLock = false;
-  bool managedPartialPatchActive = false;
+  dxmt9::d3d9::generated::ProviderBufferLockMode lockMode =
+      dxmt9::d3d9::generated::ProviderBufferLockMode::None;
   bool inDeviceDirtyManagedList = false;
-  bool drawTimeUploadLocked = false;
   bool drawTimeUploadPending = false;
   bool inDeviceDrawTimeUploadList = false;
   std::uint8_t drawTimeUploadCleanSubmits = 0u;

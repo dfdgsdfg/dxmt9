@@ -293,7 +293,7 @@ struct ShaderModelCaps {
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkDeviceTypePair
 [[nodiscard]] inline constexpr FactoryCheckOutcome checkDeviceTypePair(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t adapterFmt, std::uint32_t backBufFmt, bool windowed) noexcept {
   switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
-    case FactoryCheckOutcome::Ok:
+    case FactoryCheckOutcome::Ok: {
       if (((!(isFactoryDisplayModeFormat(adapterFmt)))) || ((!(isFactoryDisplayModeFormat(backBufFmt))))) {
         return FactoryCheckOutcome::NotAvailable;
       } else {
@@ -303,6 +303,7 @@ struct ShaderModelCaps {
           return FactoryCheckOutcome::Ok;
         }
       }
+    }
     case FactoryCheckOutcome::InvalidCall:
       return FactoryCheckOutcome::InvalidCall;
     case FactoryCheckOutcome::NotAvailable:
@@ -343,12 +344,13 @@ struct ShaderModelCaps {
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkDepthStencilMatch
 [[nodiscard]] inline constexpr FactoryCheckOutcome checkDepthStencilMatch(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
   switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
-    case FactoryCheckOutcome::Ok:
+    case FactoryCheckOutcome::Ok: {
       if (isDepthStencilFormatCompatible(rtFmt, dsFmt)) {
         return FactoryCheckOutcome::Ok;
       } else {
         return FactoryCheckOutcome::NotAvailable;
       }
+    }
     case FactoryCheckOutcome::InvalidCall:
       return FactoryCheckOutcome::InvalidCall;
     case FactoryCheckOutcome::NotAvailable:
@@ -388,12 +390,13 @@ struct ShaderModelCaps {
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkFormatConversion
 [[nodiscard]] inline constexpr FactoryCheckOutcome checkFormatConversion(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
   switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
-    case FactoryCheckOutcome::Ok:
+    case FactoryCheckOutcome::Ok: {
       if (canConvertFormatPair(srcFmt, dstFmt)) {
         return FactoryCheckOutcome::Ok;
       } else {
         return FactoryCheckOutcome::NotAvailable;
       }
+    }
     case FactoryCheckOutcome::InvalidCall:
       return FactoryCheckOutcome::InvalidCall;
     case FactoryCheckOutcome::NotAvailable:

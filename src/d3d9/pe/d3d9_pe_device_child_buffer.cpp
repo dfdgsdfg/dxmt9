@@ -12,6 +12,7 @@
 #include "d3d9_pe_buffer_readonly_cache.hpp"
 #include "d3d9_pe_buffer_hazard.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 #include "com/com_private_data.hpp"
 #include "config/config.hpp"
@@ -175,11 +176,10 @@ struct D3D9PeNestedBufferLock {
 
 struct D3D9PeBufferLockState {
   std::uint32_t lockCount = 0u;
-  bool servedFromReadonlyCache = false;
-  bool servedFromDirectRing = false;
+  dxmt9::d3d9::generated::PeBufferLockMode lockMode =
+      dxmt9::d3d9::generated::PeBufferLockMode::None;
   bool directRingSwitchPending = false;
   std::uint32_t directRingSwitchSlab = 0u;
-  bool servedFromStagedNoOverwrite = false;
   bool stagedIsDiscard = false;
   bool descValid = false;
   bool mappingWritable = false;
@@ -263,16 +263,35 @@ struct D3D9PeBufferLockState {
         return E_OUTOFMEMORY;
       }
       if ((flags & D3DLOCK_DISCARD) == 0u) {
-        if (state.servedFromReadonlyCache && state.readonlyCache.dataFor(off)) {
-          std::memcpy(entry.storage.data(), state.readonlyCache.dataFor(off), effectiveSize);
-        } else if (state.servedFromDirectRing && state.mappedPtr && off <= state.mappedSize &&
-                   effectiveSize <= state.mappedSize - off) {
-          std::memcpy(entry.storage.data(), static_cast<const std::byte*>(state.mappedPtr) + off,
-                      effectiveSize);
-        } else {
-          const HRESULT seedHr =
-              hr32(dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
-          if (FAILED(seedHr)) return seedHr;
+        switch (state.lockMode) {
+          case dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache:
+            if (state.readonlyCache.dataFor(off)) {
+              std::memcpy(entry.storage.data(), state.readonlyCache.dataFor(off), effectiveSize);
+            } else {
+              const HRESULT seedHr = hr32(
+                  dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
+              if (FAILED(seedHr)) return seedHr;
+            }
+            break;
+          case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
+            if (state.mappedPtr && off <= state.mappedSize &&
+                effectiveSize <= state.mappedSize - off) {
+              std::memcpy(entry.storage.data(),
+                          static_cast<const std::byte*>(state.mappedPtr) + off, effectiveSize);
+            } else {
+              const HRESULT seedHr = hr32(
+                  dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
+              if (FAILED(seedHr)) return seedHr;
+            }
+            break;
+          case dxmt9::d3d9::generated::PeBufferLockMode::None:
+          case dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic:
+          case dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend: {
+            const HRESULT seedHr =
+                hr32(dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
+            if (FAILED(seedHr)) return seedHr;
+            break;
+          }
         }
         auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf) noexcept {
           if (!srcBuf || srcSize == 0u) return;
@@ -315,8 +334,7 @@ struct D3D9PeBufferLockState {
   if (cacheEligible && state.readonlyCache.canServe(off, effectiveSize, desc.size)) {
     *pp = state.readonlyCache.dataFor(off);
     state.lockCount = 1u;
-    state.servedFromReadonlyCache = true;
-    state.servedFromStagedNoOverwrite = false;
+    state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache;
     state.mappingWritable = false;
     state.descValid = descValid;
     state.desc = desc;
@@ -377,10 +395,8 @@ struct D3D9PeBufferLockState {
             void* directPtr = static_cast<std::byte*>(basePtr) + off;
             *pp = directPtr;
             state.lockCount = 1u;
-            state.servedFromReadonlyCache = false;
-            state.servedFromDirectRing = true;
+            state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
             state.directRingSwitchPending = false;
-            state.servedFromStagedNoOverwrite = false;
             state.stagedIsDiscard = false;
             state.descValid = descValid;
             state.desc = desc;
@@ -409,11 +425,9 @@ struct D3D9PeBufferLockState {
               void* directPtr = static_cast<std::byte*>(basePtr) + off;
               *pp = directPtr;
               state.lockCount = 1u;
-              state.servedFromReadonlyCache = false;
-              state.servedFromDirectRing = true;
+              state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
               state.directRingSwitchPending = true;
               state.directRingSwitchSlab = chosen;
-              state.servedFromStagedNoOverwrite = false;
               state.stagedIsDiscard = false;
               state.descValid = descValid;
               state.desc = desc;
@@ -444,8 +458,7 @@ struct D3D9PeBufferLockState {
                                                   &stagedPtr, stagedSrcOffset)) {
       *pp = stagedPtr;
       state.lockCount = 1u;
-      state.servedFromReadonlyCache = false;
-      state.servedFromStagedNoOverwrite = true;
+      state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic;
       state.stagedIsDiscard = false;
       state.descValid = descValid;
       state.desc = desc;
@@ -475,8 +488,7 @@ struct D3D9PeBufferLockState {
                                                   &stagedPtr, stagedSrcOffset)) {
       *pp = stagedPtr;
       state.lockCount = 1u;
-      state.servedFromReadonlyCache = false;
-      state.servedFromStagedNoOverwrite = true;
+      state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic;
       state.stagedIsDiscard = true;
       if (state.directRing.active && !exhaustedSlabs) state.directRing.enabled = false;
       state.directRing.active = false;
@@ -528,8 +540,7 @@ struct D3D9PeBufferLockState {
       state.directRing.active = false;
     }
     state.lockCount = 1u;
-    state.servedFromReadonlyCache = false;
-    state.servedFromStagedNoOverwrite = false;
+    state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend;
     state.stagedIsDiscard = false;
     state.descValid = descValid;
     state.desc = desc;
@@ -553,7 +564,7 @@ struct D3D9PeBufferLockState {
         state.mappedOffset = 0u;
         state.mappedSize = desc.size;
         state.mappingWritable = false;
-        state.servedFromReadonlyCache = true;
+        state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache;
       } else {
         state.readonlyCache.invalidate();
       }
@@ -583,14 +594,13 @@ struct D3D9PeBufferLockState {
       if (!ok) dst = std::move(src);
     }
   } restoreGuard{state.nestedLocks, pendingNested, outerSucceeded};
-  const bool outerWasStaged = state.servedFromStagedNoOverwrite;
+  const bool outerWasStaged =
+      state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic;
   auto clearState = [&]() noexcept {
     state.lockCount = 0u;
-    state.servedFromReadonlyCache = false;
-    state.servedFromDirectRing = false;
+    state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::None;
     state.directRingSwitchPending = false;
     state.directRingSwitchSlab = 0u;
-    state.servedFromStagedNoOverwrite = false;
     state.stagedIsDiscard = false;
     state.descValid = false;
     state.mappingWritable = false;
@@ -646,33 +656,36 @@ struct D3D9PeBufferLockState {
     }
     return S_OK;
   };
-  if (state.servedFromDirectRing) {
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    if (state.directRingSwitchPending) {
+  switch (state.lockMode) {
+    case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
+      __atomic_thread_fence(__ATOMIC_RELEASE);
+      if (state.directRingSwitchPending) {
+        if (!recorder) return D3DERR_DEVICELOST;
+        const HRESULT hr =
+            recorder->CommitDirectSlabSwitchForChild(wireObject, state.directRingSwitchSlab);
+        if (FAILED(hr)) return hr;
+        state.directRing.activeSlab = state.directRingSwitchSlab;
+        state.directRing.active = true;
+      }
+      clearState();
+      outerSucceeded = true;
+      return commitPendingNested();
+    case dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic: {
       if (!recorder) return D3DERR_DEVICELOST;
-      const HRESULT hr =
-          recorder->CommitDirectSlabSwitchForChild(wireObject, state.directRingSwitchSlab);
+      const HRESULT hr = recorder->CommitStagedDynamicForChild(
+          wireObject, state.offset, state.stagedSrcOffset, state.size, state.stagedIsDiscard);
       if (FAILED(hr)) return hr;
-      state.directRing.activeSlab = state.directRingSwitchSlab;
-      state.directRing.active = true;
+      clearState();
+      outerSucceeded = true;
+      return commitPendingNested();
     }
-    clearState();
-    outerSucceeded = true;
-    return commitPendingNested();
-  }
-  if (state.servedFromStagedNoOverwrite) {
-    if (!recorder) return D3DERR_DEVICELOST;
-    const HRESULT hr = recorder->CommitStagedDynamicForChild(
-        wireObject, state.offset, state.stagedSrcOffset, state.size, state.stagedIsDiscard);
-    if (FAILED(hr)) return hr;
-    clearState();
-    outerSucceeded = true;
-    return commitPendingNested();
-  }
-  if (state.servedFromReadonlyCache) {
-    clearState();
-    outerSucceeded = true;
-    return commitPendingNested();
+    case dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache:
+      clearState();
+      outerSucceeded = true;
+      return commitPendingNested();
+    case dxmt9::d3d9::generated::PeBufferLockMode::None:
+    case dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend:
+      break;
   }
   const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, state.flags);
   if (FAILED(flushHr)) return flushHr;
@@ -730,9 +743,10 @@ public:
   }
   ~D3D9VertexBufferImpl() {
     if (context_) {
-      if (lockState_.lockCount > 0u && lockState_.servedFromStagedNoOverwrite) {
+      if (lockState_.lockCount > 0u &&
+          lockState_.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic) {
         lockState_.lockCount = 0u;
-        lockState_.servedFromStagedNoOverwrite = false;
+        lockState_.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::None;
         context_->AbortStagedDynamicForChild();
       }
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
@@ -757,13 +771,33 @@ public:
       const HRESULT stagedHr = context_->FlushStagedBufferUploadsIfPendingForChild();
       if (FAILED(stagedHr)) return stagedHr;
     }
-    if (state.lockCount > 0u && state.servedFromReadonlyCache &&
-        state.readonlyCache.dataFor(offset) && offset <= state.mappedSize &&
-        size <= state.mappedSize - offset) {
-      std::memcpy(dst, state.readonlyCache.dataFor(offset), size);
-    } else if (state.lockCount > 0u && state.servedFromDirectRing && state.mappedPtr &&
-               offset <= state.mappedSize && size <= state.mappedSize - offset) {
-      std::memcpy(dst, static_cast<const std::byte*>(state.mappedPtr) + offset, size);
+    if (state.lockCount > 0u) {
+      switch (state.lockMode) {
+        case dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache:
+          if (state.readonlyCache.dataFor(offset) && offset <= state.mappedSize &&
+              size <= state.mappedSize - offset) {
+            std::memcpy(dst, state.readonlyCache.dataFor(offset), size);
+          } else {
+            const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+            if (FAILED(seedHr)) return seedHr;
+          }
+          break;
+        case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
+          if (state.mappedPtr && offset <= state.mappedSize && size <= state.mappedSize - offset) {
+            std::memcpy(dst, static_cast<const std::byte*>(state.mappedPtr) + offset, size);
+          } else {
+            const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+            if (FAILED(seedHr)) return seedHr;
+          }
+          break;
+        case dxmt9::d3d9::generated::PeBufferLockMode::None:
+        case dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic:
+        case dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend: {
+          const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+          if (FAILED(seedHr)) return seedHr;
+          break;
+        }
+      }
     } else {
       const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
       if (FAILED(seedHr)) return seedHr;
@@ -988,9 +1022,10 @@ public:
   }
   ~D3D9IndexBufferImpl() {
     if (context_) {
-      if (lockState_.lockCount > 0u && lockState_.servedFromStagedNoOverwrite) {
+      if (lockState_.lockCount > 0u &&
+          lockState_.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic) {
         lockState_.lockCount = 0u;
-        lockState_.servedFromStagedNoOverwrite = false;
+        lockState_.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::None;
         context_->AbortStagedDynamicForChild();
       }
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();

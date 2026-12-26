@@ -4,6 +4,7 @@
 #include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "config/runtime_config.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal/dxmt9_device.hpp"
@@ -204,7 +205,6 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
     }
     b->drawTimeUploadCpu.clear();
     b->drawTimeUploadLastUploaded.clear();
-    b->drawTimeUploadLocked = false;
     b->drawTimeUploadPending = false;
     releaseShadowLock(b->wow64Lock);
     if (b->managedUmaRemap) {
@@ -218,8 +218,7 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
     b->managedPartialPatchHeap.clear();
     b->managedPartialPatchSrc = nullptr;
     b->managedPartialPatchBackingPtr = nullptr;
-    b->managedPartialPatchActive = false;
-    b->directUmaManagedLock = false;
+    b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::None;
     b->directUmaManagedBackingPtr = nullptr;
     for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
          ++i) {
@@ -242,12 +241,13 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
                                       uint32_t flags) {
   const auto& rtCfg = dxmt9::util::runtimeConfig();
   flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
-  flags = dxmt9::util::generated::effectiveBufferLockFlags(flags, rtCfg.allowDiscard);
   if (b && b->obj) {
     const auto& preDesc = b->obj->desc();
     flags = dxmt9::d3d9::sanitizeD3d9BufferLockFlags(
         flags, preDesc.pool == dxmt9::core::Pool::Default,
         (preDesc.usage & dxmt9::core::UsageDynamic) != 0u, rtCfg.allowDiscard);
+  } else {
+    flags = dxmt9::util::generated::effectiveBufferLockFlags(flags, rtCfg.allowDiscard);
   }
   if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
     if (data) *data = nullptr;
@@ -307,7 +307,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
       backingPtr = b->drawTimeUploadCpu.data();
     }
     if (backingPtr != nullptr) {
-      b->drawTimeUploadLocked = true;
+      b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::DrawTimeUpload;
       *data = backingPtr + offset;
       b->lastLockReadOnly = (flags & kD3DLockReadOnly) != 0u;
       b->lastLockOffset = offset;
@@ -411,8 +411,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             b->managedPartialPatchSrc = static_cast<const std::uint8_t*>(patchPtr);
             b->managedPartialPatchBackingPtr = backingBytes;
             b->directUmaManagedBackingPtr = backingBytes;
-            b->directUmaManagedLock = true;
-            b->managedPartialPatchActive = true;
+            b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
             *data = patchPtr;
             if (perfEnabled) {
               const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -479,7 +478,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
         }
         if (mappedPtr != nullptr) {
           b->directUmaManagedBackingPtr = static_cast<const std::uint8_t*>(umaRes.contents);
-          b->directUmaManagedLock = true;
+          b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::DirectUmaManaged;
           *data = mappedPtr;
           if (perfEnabled) {
             const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -588,6 +587,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   }
   dxmt9DebugLog("buffer_lock ok buffer=%p handle=0x%llx data=%p", static_cast<void*>(b),
                 static_cast<unsigned long long>(handle), *data);
+  b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::CoreBacked;
   b->lastLockReadOnly = (flags & kD3DLockReadOnly) != 0;
   b->lastLockOffset = offset;
   b->lastLockSize = actualSize;
@@ -606,105 +606,113 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   const auto start = std::chrono::steady_clock::now();
   const bool shadowActive = b->wow64Lock.active;
   const bool wasReadOnly = b->lastLockReadOnly;
-  if (b->drawTimeUploadLocked) {
-    b->drawTimeUploadLocked = false;
-    if (!wasReadOnly) {
-      b->written = true;
-      b->drawTimeUploadPending = true;
-      b->drawTimeUploadCleanSubmits = 0u;
-      if (b->device) {
-        std::lock_guard dtuLock(b->device->drawTimeUploadMutex);
-        if (!b->inDeviceDrawTimeUploadList) {
-          b->device->drawTimeUploadBuffers.push_back(b);
-          b->inDeviceDrawTimeUploadList = true;
-        }
-        b->device->hasDrawTimeUploadBuffers.store(true, std::memory_order_release);
-      } else if (const auto upper = b->obj->backend()) {
-        const std::size_t sizeBytes = static_cast<std::size_t>(b->obj->desc().size);
-        const auto* src = b->drawTimeUploadLow4.ptr
-                              ? static_cast<const std::uint8_t*>(b->drawTimeUploadLow4.ptr)
-                              : b->drawTimeUploadCpu.data();
-        if (src != nullptr && sizeBytes != 0u) {
-          upper->uploadBufferData(b->obj->handle(), std::span<const std::uint8_t>(src, sizeBytes));
+  switch (b->lockMode) {
+    case dxmt9::d3d9::generated::ProviderBufferLockMode::DrawTimeUpload: {
+      b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::None;
+      if (!wasReadOnly) {
+        b->written = true;
+        b->drawTimeUploadPending = true;
+        b->drawTimeUploadCleanSubmits = 0u;
+        if (b->device) {
+          std::lock_guard dtuLock(b->device->drawTimeUploadMutex);
+          if (!b->inDeviceDrawTimeUploadList) {
+            b->device->drawTimeUploadBuffers.push_back(b);
+            b->inDeviceDrawTimeUploadList = true;
+          }
+          b->device->hasDrawTimeUploadBuffers.store(true, std::memory_order_release);
+        } else if (const auto upper = b->obj->backend()) {
+          const std::size_t sizeBytes = static_cast<std::size_t>(b->obj->desc().size);
+          const auto* src = b->drawTimeUploadLow4.ptr
+                                ? static_cast<const std::uint8_t*>(b->drawTimeUploadLow4.ptr)
+                                : b->drawTimeUploadCpu.data();
+          if (src != nullptr && sizeBytes != 0u) {
+            upper->uploadBufferData(b->obj->handle(),
+                                    std::span<const std::uint8_t>(src, sizeBytes));
+          }
         }
       }
+      b->lastLockReadOnly = false;
+      b->lastLockOffset = 0;
+      b->lastLockSize = 0;
+      b->lastLockFlags = 0;
+      b->lastLockSucceeded = false;
+      const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+      dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
+                                         !wasReadOnly, false);
+      return dxmt9::core::D3D_OK;
     }
-    b->lastLockReadOnly = false;
-    b->lastLockOffset = 0;
-    b->lastLockSize = 0;
-    b->lastLockFlags = 0;
-    b->lastLockSucceeded = false;
-    const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                               std::chrono::steady_clock::now() - start)
-                               .count();
-    dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
-                                       !wasReadOnly, false);
-    return dxmt9::core::D3D_OK;
-  }
-  if (b->directUmaManagedLock) {
-    bool patchOk = true;
-    if (b->managedPartialPatchActive) {
-      b->managedPartialPatchActive = false;
-      const std::uint8_t* patchSrc = b->managedPartialPatchSrc;
-      b->managedPartialPatchSrc = nullptr;
-      const std::uint8_t* backingPtr = b->managedPartialPatchBackingPtr;
-      b->managedPartialPatchBackingPtr = nullptr;
-      if (patchSrc != nullptr && b->lastLockSize != 0u) {
-        if (b->device) {
-          // Stage and coalesce into this buffer's dirty-range list; the merged
-          // spans upload as one batched GPU patch right before the next draw.
-          std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
-          b->managedDirtyRanges.addRange(b->lastLockOffset,
-                                         std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
-                                         backingPtr, b->obj->desc().size);
-          if (!b->inDeviceDirtyManagedList) {
-            b->device->dirtyManagedPatchBuffers.push_back(b);
-            b->inDeviceDirtyManagedList = true;
+    case dxmt9::d3d9::generated::ProviderBufferLockMode::DirectUmaManaged:
+    case dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch: {
+      const bool wasPartialPatch =
+          b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
+      bool patchOk = true;
+      if (wasPartialPatch) {
+        const std::uint8_t* patchSrc = b->managedPartialPatchSrc;
+        b->managedPartialPatchSrc = nullptr;
+        const std::uint8_t* backingPtr = b->managedPartialPatchBackingPtr;
+        b->managedPartialPatchBackingPtr = nullptr;
+        if (patchSrc != nullptr && b->lastLockSize != 0u) {
+          if (b->device) {
+            // Stage and coalesce into this buffer's dirty-range list; the merged
+            // spans upload as one batched GPU patch right before the next draw.
+            std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+            b->managedDirtyRanges.addRange(b->lastLockOffset,
+                                           std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
+                                           backingPtr, b->obj->desc().size);
+            if (!b->inDeviceDirtyManagedList) {
+              b->device->dirtyManagedPatchBuffers.push_back(b);
+              b->inDeviceDirtyManagedList = true;
+            }
+            b->device->hasDirtyManagedPatches.store(true, std::memory_order_release);
+            patchOk = true;
+          } else if (const auto upper = b->obj->backend()) {
+            patchOk = upper->patchManagedBufferRangeGpu(
+                b->obj->handle(), b->lastLockOffset,
+                std::span<const std::uint8_t>(patchSrc, b->lastLockSize));
+          } else {
+            patchOk = false;
           }
-          b->device->hasDirtyManagedPatches.store(true, std::memory_order_release);
-          patchOk = true;
-        } else if (const auto upper = b->obj->backend()) {
-          patchOk = upper->patchManagedBufferRangeGpu(
-              b->obj->handle(), b->lastLockOffset,
-              std::span<const std::uint8_t>(patchSrc, b->lastLockSize));
         } else {
           patchOk = false;
         }
-      } else {
-        patchOk = false;
       }
-    }
-    if (b->wow64Lock.active) {
-      if (!wasReadOnly && b->wow64Lock.nativePtr && b->wow64Lock.shadow.ptr &&
-          b->wow64Lock.rowBytes != 0u) {
-        std::memcpy(
-            b->wow64Lock.nativePtr,
-            static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) + b->wow64Lock.shadowOffset,
-            b->wow64Lock.rowBytes);
+      if (b->wow64Lock.active) {
+        if (!wasReadOnly && b->wow64Lock.nativePtr && b->wow64Lock.shadow.ptr &&
+            b->wow64Lock.rowBytes != 0u) {
+          std::memcpy(
+              b->wow64Lock.nativePtr,
+              static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr) + b->wow64Lock.shadowOffset,
+              b->wow64Lock.rowBytes);
+        }
+        b->wow64Lock.shadowOffset = 0u;
+        b->wow64Lock.active = false;
       }
-      b->wow64Lock.shadowOffset = 0u;
-      b->wow64Lock.active = false;
+      if (b->managedUmaRemap) {
+        unmapLow4GBRemap(b->managedUmaRemap);
+        b->managedUmaRemap = {};
+      }
+      b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::None;
+      b->directUmaManagedBackingPtr = nullptr;
+      if (!wasReadOnly) {
+        b->written = true;
+      }
+      b->lastLockReadOnly = false;
+      b->lastLockOffset = 0;
+      b->lastLockSize = 0;
+      b->lastLockFlags = 0;
+      b->lastLockSucceeded = false;
+      const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+      dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
+                                         !wasReadOnly, false);
+      return patchOk ? dxmt9::core::D3D_OK : dxmt9::core::D3DERR_DEVICELOST;
     }
-    if (b->managedUmaRemap) {
-      unmapLow4GBRemap(b->managedUmaRemap);
-      b->managedUmaRemap = {};
-    }
-    b->directUmaManagedLock = false;
-    b->directUmaManagedBackingPtr = nullptr;
-    if (!wasReadOnly) {
-      b->written = true;
-    }
-    b->lastLockReadOnly = false;
-    b->lastLockOffset = 0;
-    b->lastLockSize = 0;
-    b->lastLockFlags = 0;
-    b->lastLockSucceeded = false;
-    const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                               std::chrono::steady_clock::now() - start)
-                               .count();
-    dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
-                                       !wasReadOnly, false);
-    return patchOk ? dxmt9::core::D3D_OK : dxmt9::core::D3DERR_DEVICELOST;
+    case dxmt9::d3d9::generated::ProviderBufferLockMode::None:
+    case dxmt9::d3d9::generated::ProviderBufferLockMode::CoreBacked:
+      break;
   }
   std::uint64_t writebackNs = 0;
   std::uint64_t writebackBytes = 0;
@@ -750,6 +758,7 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   if (!wasReadOnly) {
     b->written = true;
   }
+  b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::None;
   b->lastLockReadOnly = false;
   b->lastLockOffset = 0;
   b->lastLockSize = 0;
@@ -774,7 +783,7 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
   if (!dst || offset > b->desc.size || size > b->desc.size - offset) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  if (b->drawTimeUploadLocked) {
+  if (b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::DrawTimeUpload) {
     const auto* src = b->drawTimeUploadLow4.ptr
                           ? static_cast<const std::uint8_t*>(b->drawTimeUploadLow4.ptr)
                           : b->drawTimeUploadCpu.data();
@@ -783,11 +792,14 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
     return dxmt9::core::D3D_OK;
   }
   const auto& desc = b->obj->desc();
+  const bool isDirectUmaMode =
+      b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::DirectUmaManaged ||
+      b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
   // C27 / A28: flush pending MANAGED patches and drain the DirectWire queue
   // before reading active GPU-visible contents so queued/in-flight patches and
   // DYNAMIC DISCARD/NOOVERWRITE slab switches are visible to ProcessVertices.
   if (b->device != nullptr && desc.pool != dxmt9::core::Pool::SystemMem) {
-    if (desc.pool == dxmt9::core::Pool::Managed && !b->directUmaManagedLock && !b->obj->locked()) {
+    if (desc.pool == dxmt9::core::Pool::Managed && !isDirectUmaMode && !b->obj->locked()) {
       if (!dxmt9::d3d9::flushManagedBufferDirtyPatches(b)) {
         return dxmt9::core::D3DERR_DEVICELOST;
       }
@@ -796,40 +808,50 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
       return dxmt9::core::D3DERR_DEVICELOST;
     }
   }
-  if (b->directUmaManagedLock) {
-    if (b->managedPartialPatchActive && b->managedPartialPatchBackingPtr) {
-      if (b->device) {
-        std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
-        b->managedDirtyRanges.seedFromStaged(offset, size, static_cast<std::uint8_t*>(dst),
-                                             b->managedPartialPatchBackingPtr, b->desc.size);
-      } else {
-        std::memcpy(dst, b->managedPartialPatchBackingPtr + offset, size);
-      }
-      return dxmt9::core::D3D_OK;
-    }
-    if (b->directUmaManagedBackingPtr) {
-      std::memcpy(dst, b->directUmaManagedBackingPtr + offset, size);
-      return dxmt9::core::D3D_OK;
-    }
-  }
-  if (!b->obj->locked() && desc.pool == dxmt9::core::Pool::Managed && !b->obj->hasCpuStorage()) {
-    if (const auto upper = b->obj->backend(); upper && desc.size > 0u) {
-      std::vector<std::uint8_t> backing(static_cast<std::size_t>(desc.size));
-      if (upper->readActiveBufferContents(b->obj->handle(), backing)) {
+  const auto readSource = dxmt9::d3d9::generated::planProviderBufferReadSource(
+      b->lockMode, static_cast<std::uint32_t>(b->desc.pool), b->desc.usage, b->obj->locked(),
+      b->obj->hasCpuStorage());
+  switch (readSource) {
+    case dxmt9::d3d9::generated::ProviderBufferReadSource::DrawTimeUpload:
+      break;
+    case dxmt9::d3d9::generated::ProviderBufferReadSource::ManagedPartialPatch:
+      if (b->managedPartialPatchBackingPtr) {
         if (b->device) {
           std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
           b->managedDirtyRanges.seedFromStaged(offset, size, static_cast<std::uint8_t*>(dst),
-                                               backing.data(), desc.size);
+                                               b->managedPartialPatchBackingPtr, b->desc.size);
         } else {
-          std::memcpy(dst, backing.data() + offset, size);
+          std::memcpy(dst, b->managedPartialPatchBackingPtr + offset, size);
         }
         return dxmt9::core::D3D_OK;
       }
-    }
-  }
-  if (!b->obj->locked() && desc.pool == dxmt9::core::Pool::Default &&
-      (desc.usage & dxmt9::core::UsageDynamic) != 0u) {
-    (void)b->obj->seedStorageFromActiveBacking();
+      break;
+    case dxmt9::d3d9::generated::ProviderBufferReadSource::DirectUmaManaged:
+      if (b->directUmaManagedBackingPtr) {
+        std::memcpy(dst, b->directUmaManagedBackingPtr + offset, size);
+        return dxmt9::core::D3D_OK;
+      }
+      break;
+    case dxmt9::d3d9::generated::ProviderBufferReadSource::ManagedGpuReadback:
+      if (const auto upper = b->obj->backend(); upper && desc.size > 0u) {
+        std::vector<std::uint8_t> backing(static_cast<std::size_t>(desc.size));
+        if (upper->readActiveBufferContents(b->obj->handle(), backing)) {
+          if (b->device) {
+            std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+            b->managedDirtyRanges.seedFromStaged(offset, size, static_cast<std::uint8_t*>(dst),
+                                                 backing.data(), desc.size);
+          } else {
+            std::memcpy(dst, backing.data() + offset, size);
+          }
+          return dxmt9::core::D3D_OK;
+        }
+      }
+      break;
+    case dxmt9::d3d9::generated::ProviderBufferReadSource::DynamicSeedAndStorage:
+      (void)b->obj->seedStorageFromActiveBacking();
+      break;
+    case dxmt9::d3d9::generated::ProviderBufferReadSource::CoreStorageOrTempLock:
+      break;
   }
   if (b->obj->readStorageRange(offset, size, dst)) {
     return dxmt9::core::D3D_OK;

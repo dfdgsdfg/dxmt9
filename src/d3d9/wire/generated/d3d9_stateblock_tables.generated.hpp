@@ -295,7 +295,7 @@ struct PeChunkCommitStep {
 // @lean-extracted: Dxmt9Semantics.PeRecorder.stepPeChunkCommit
 [[nodiscard]] inline constexpr PeChunkCommitStep stepPeChunkCommit(PeChunkCommitPhase phase, PeChunkCommitEvent ev) noexcept {
   switch (ev) {
-    case PeChunkCommitEvent::BeginChunk:
+    case PeChunkCommitEvent::BeginChunk: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Collecting)};
@@ -310,7 +310,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::EmitAccepted:
+    }
+    case PeChunkCommitEvent::EmitAccepted: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -325,7 +326,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::EmitRolledBackEmpty:
+    }
+    case PeChunkCommitEvent::EmitRolledBackEmpty: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -340,7 +342,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::EmitRolledBackNonEmpty:
+    }
+    case PeChunkCommitEvent::EmitRolledBackNonEmpty: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -355,7 +358,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::SealAccepted:
+    }
+    case PeChunkCommitEvent::SealAccepted: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -370,7 +374,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::SealFailed:
+    }
+    case PeChunkCommitEvent::SealFailed: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -385,7 +390,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::BridgePreFailed:
+    }
+    case PeChunkCommitEvent::BridgePreFailed: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -400,7 +406,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::ReopenRetry:
+    }
+    case PeChunkCommitEvent::ReopenRetry: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -415,7 +422,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::BridgeAccepted:
+    }
+    case PeChunkCommitEvent::BridgeAccepted: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -430,7 +438,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::BridgeEffectUnknown:
+    }
+    case PeChunkCommitEvent::BridgeEffectUnknown: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -445,7 +454,8 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
-    case PeChunkCommitEvent::Poison:
+    }
+    case PeChunkCommitEvent::Poison: {
       switch (phase) {
         case PeChunkCommitPhase::Idle:
           return PeChunkCommitStep{static_cast<bool>(false), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
@@ -460,6 +470,7 @@ struct PeChunkCommitStep {
         default:
           return PeChunkCommitStep{false, phase};
       }
+    }
     case PeChunkCommitEvent::Discard:
       return PeChunkCommitStep{static_cast<bool>(true), static_cast<PeChunkCommitPhase>(PeChunkCommitPhase::Idle)};
     default:

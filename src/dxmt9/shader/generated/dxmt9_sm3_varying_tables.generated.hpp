@@ -202,31 +202,35 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
       return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::SystemPosition), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
     case Sm3VaryingKind::PointSize0:
       return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::SystemPointSize), static_cast<std::uint32_t>(11u), static_cast<int>((-1ll))};
-    case Sm3VaryingKind::Color0:
+    case Sm3VaryingKind::Color0: {
       if (hasColor) {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
       } else {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackOne), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
       }
-    case Sm3VaryingKind::Color1:
+    }
+    case Sm3VaryingKind::Color1: {
       if (hasSecondary) {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(1u), static_cast<int>((-1ll))};
       } else {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackZero), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
       }
-    case Sm3VaryingKind::Texcoord:
+    }
+    case Sm3VaryingKind::Texcoord: {
       if ((((usageIndex) < (16u))) && ((((((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(texcoordMask), static_cast<std::uint64_t>(usageIndex)))) & (1u))) != (0u)))) {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(texcoordLocationIndex(usageIndex)), static_cast<int>((-1ll))};
       } else {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
       }
-    case Sm3VaryingKind::Fog0:
+    }
+    case Sm3VaryingKind::Fog0: {
       if (hasFog) {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnScalarF32), static_cast<std::uint32_t>(10u), static_cast<int>((-1ll))};
       } else {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackOne), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
       }
-    case Sm3VaryingKind::Extra:
+    }
+    case Sm3VaryingKind::Extra: {
       if ((extraSlot) >= (0ll)) {
         return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(extraVaryingLocationIndex((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(extraSlot))))), static_cast<int>(extraSlot)};
       } else {
@@ -236,6 +240,7 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
           return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
         }
       }
+    }
     default:
       return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackZero, 0u, -1};
   }

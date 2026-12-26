@@ -111,7 +111,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   dxmt9::util::ComPrivateData privateData_{};
 
   void destroyDc() noexcept {
-    lockSlot_->dcActive = false;
+    lockSlot_->leaveDc();
     if (kmtDc_) {
       using PFN_D3DKMTDestroyDCFromMemory = LONG(WINAPI*)(D3DKMT_DESTROYDCFROMMEMORY*);
       static auto pDestroy = []() -> PFN_D3DKMTDestroyDCFromMemory {
@@ -261,7 +261,7 @@ public:
     }
   }
 
-  bool peLocked() const { return lockSlot_->locked || dc_ != nullptr || lockSlot_->dcActive; }
+  bool peLocked() const { return lockSlot_->isBusy() || dc_ != nullptr; }
   void markExternallyWritten() noexcept { lockSlot_->written = true; }
   bool cachedDesc(D9CSurfaceDesc* out) const noexcept {
     if (!descValid_ || !out) return false;
@@ -275,9 +275,8 @@ public:
     if (hadDcLock) {
       (void)unlockRectInternal(/*fromReleaseDc=*/true);
     }
-    if (lockSlot_ == &localLockSlot_ && localLockSlot_.umaLocked && context_) {
-      localLockSlot_.umaLocked = false;
-      localLockSlot_.locked = false;
+    if (lockSlot_ == &localLockSlot_ && localLockSlot_.isUmaLocked() && context_) {
+      localLockSlot_.transitionToIdle();
       context_->AbortPeTextureUmaUploadForChild();
     }
     if (ownsHandle_) {
@@ -461,6 +460,11 @@ public:
         (unsigned)pD->Height);
     return S_OK;
   }
+  dxmt9::d3d9::generated::PeSubresourceKind subresourceKind() const noexcept {
+    if (!textureAlias_) return dxmt9::d3d9::generated::PeSubresourceKind::StandaloneSurface;
+    return ownerIsTexture2D_ ? dxmt9::d3d9::generated::PeSubresourceKind::Texture2DSurface
+                             : dxmt9::d3d9::generated::PeSubresourceKind::CubeSurface;
+  }
   HRESULT lockRectInternal(D3DLOCKED_RECT* pLR, const RECT* pRect, DWORD flags,
                            bool allowUmaFastPath) noexcept {
     if (!pLR) return D3DERR_INVALIDCALL;
@@ -477,7 +481,7 @@ public:
     // the recorder flush. The C-side already tracks lock state but it
     // is reached only AFTER the recorder flush; mirroring the check here
     // keeps a malformed Lock from committing pending records.
-    if (lockSlot_->locked) return D3DERR_INVALIDCALL;
+    if (lockSlot_->isBusy()) return D3DERR_INVALIDCALL;
     bool isRtOrDs =
         descValid_ && (desc_.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
     D9CSurfaceDesc desc{};
@@ -485,65 +489,63 @@ public:
     if (haveDesc) {
       isRtOrDs = (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
       if (pRect && !rectWithinExtents(pRect, desc.width, desc.height)) return D3DERR_INVALIDCALL;
-      // Wine d3d9 test_resource_access (base-pool variant,
-      // device.c:13659): a base device rejects Lock on a DEFAULT-pool
-      // texture-derived surface unless its owning texture was created
-      // with D3DUSAGE_DYNAMIC. Standalone CreateRenderTarget(Lockable)
-      // and CreateOffscreenPlainSurface intentionally fall through —
-      // they are not "texture-derived" so they keep their own lock
-      // contract (the backbuffer swap-chain gate above already covers
-      // its case). Ex devices relax the gate.
-      if (textureAlias_ && !defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
-        return D3DERR_INVALIDCALL;
+    }
+    const bool defaultPoolAllowed =
+        !textureAlias_ || !haveDesc ||
+        defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_);
+    const bool isFullExtent = haveDesc && isFullExtentRect(pRect, desc.width, desc.height);
+    const bool hasUserMemory = userMemory_ != nullptr;
+    DWORD sanitizedFlags = flags;
+    bool sanitizeOk = true;
+    if (!hasUserMemory) {
+      if (haveDesc) {
+        sanitizeOk = sanitizeSurfaceLockFlags(sanitizedFlags, desc.pool, desc.usage, isFullExtent);
+      } else {
+        sanitizedFlags = dxmt9::d3d9::normalizeD3d9LockFlags(sanitizedFlags);
       }
     }
-    // T4: if this surface aliases caller-owned memory (SYSTEMMEM
-    // shared-handle path), short-circuit the bridge. The caller's
-    // pointer is the lock target; pRect is ignored (Wine reports the
-    // base pBits + format pitch even for partial rects in the
-    // user-memory path, see test_user_memory).
-    if (userMemory_) {
-      pLR->Pitch = userMemoryPitch_;
-      pLR->pBits = userMemory_;
-      lockSlot_->locked = true;
-      lockSlot_->lockFlags = flags;
-      lockSlot_->lockBits = userMemory_;
-      dxmt9DeviceDebugLog("surface_lock_rect (user-memory) surface=%p pitch=%d bits=%p", this,
-                          userMemoryPitch_, userMemory_);
-      return S_OK;
-    }
-    if (haveDesc) {
-      if (!sanitizeSurfaceLockFlags(flags, desc.pool, desc.usage,
-                                    isFullExtentRect(pRect, desc.width, desc.height))) {
-        return D3DERR_INVALIDCALL;
-      }
-    } else {
-      flags = dxmt9::d3d9::normalizeD3d9LockFlags(flags);
-    }
-    if (context_ && haveDesc && ownerIsTexture2D_) {
-      flags = lockSlot_->initialLockFlags(flags, desc.pool,
-                                          isFullExtentRect(pRect, desc.width, desc.height),
-                                          dxmt9::d3d9::pe::peHotKnobs.writableInitialManagedLock);
-    }
-    // Zero-copy in-stream UMA upload fast path for texture/cube level surfaces
-    // (D3DXCreateTextureFromFileInMemoryEx / D3DXLoadSurfaceFromMemory lock
-    // levels via GetSurfaceLevel -> Surface::LockRect).
-    const bool allowFreshOrDiscardUma =
-        allowUmaFastPath && (((flags & D3DLOCK_DISCARD) != 0u) || !lockSlot_->written);
-    if (context_ && textureAlias_ && parentTextureWire_.valid() && haveDesc && !isRtOrDs &&
-        allowFreshOrDiscardUma && isFullExtentRect(pRect, desc.width, desc.height) &&
-        (flags & D3DLOCK_READONLY) == 0u &&
-        (desc.pool == D3DPOOL_MANAGED ||
-         (desc.pool == D3DPOOL_DEFAULT && (desc.usage & D3DUSAGE_DYNAMIC) != 0u))) {
-      std::uint32_t rowPitch = 0u;
-      std::uint32_t byteSize = 0u;
-      bool needsX8 = false;
-      if (computeDirectUmaUploadLayout(static_cast<D3DFORMAT>(desc.format), desc.width, desc.height,
-                                       rowPitch, byteSize, needsX8)) {
-        void* ringPtr = nullptr;
-        std::uint32_t ringOffset = 0u;
-        if (context_->TryAcquirePeTextureUmaUploadForChild(byteSize, &ringPtr, ringOffset)) {
-          lockSlot_->umaSlot = PeUmaTexLockSlot{
+    const bool umaUploadCompleted =
+        umaSync_->hasPendingUmaUpload && umaSync_->lastUmaUploadSeq != 0u && context_ &&
+        context_->CompletedSharedCommandSeqForChild() >= umaSync_->lastUmaUploadSeq;
+    const dxmt9::d3d9::pe::PeSubresourceLockParams params{
+        .kind = subresourceKind(),
+        .hasUserMemory = hasUserMemory,
+        .hasWireObject = parentTextureWire_.valid(),
+        .haveDesc = haveDesc,
+        .isRtOrDs = isRtOrDs,
+        .pool = desc.pool,
+        .usage = desc.usage,
+        .isFullExtent = isFullExtent,
+        .sanitizedFlags = static_cast<std::uint32_t>(sanitizedFlags),
+        .sanitizeOk = sanitizeOk,
+        .defaultPoolAllowed = defaultPoolAllowed,
+        .allowUmaFastPath = allowUmaFastPath && context_ != nullptr,
+        .writableInitialManagedLock =
+            context_ != nullptr && dxmt9::d3d9::pe::peHotKnobs.writableInitialManagedLock,
+        .umaUploadCompleted = umaUploadCompleted,
+        .userMemoryPtr = userMemory_,
+        .userMemoryPitch = userMemoryPitch_,
+    };
+    std::int32_t outPitch = 0;
+    void* outBits = nullptr;
+    const HRESULT hr = static_cast<HRESULT>(dxmt9::d3d9::pe::executePeSubresourceLock(
+        *lockSlot_, *umaSync_, params, outPitch, outBits,
+        [&](std::uint32_t, std::int32_t& umaPitch, void*& umaBits,
+            PeUmaTexLockSlot& umaSlot) noexcept -> bool {
+          if (!context_) return false;
+          std::uint32_t rowPitch = 0u;
+          std::uint32_t byteSize = 0u;
+          bool needsX8 = false;
+          if (!computeDirectUmaUploadLayout(static_cast<D3DFORMAT>(desc.format), desc.width,
+                                            desc.height, rowPitch, byteSize, needsX8)) {
+            return false;
+          }
+          void* ringPtr = nullptr;
+          std::uint32_t ringOffset = 0u;
+          if (!context_->TryAcquirePeTextureUmaUploadForChild(byteSize, &ringPtr, ringOffset)) {
+            return false;
+          }
+          umaSlot = PeUmaTexLockSlot{
               .ringPtr = ringPtr,
               .ringOffset = ringOffset,
               .byteSize = byteSize,
@@ -552,142 +554,112 @@ public:
               .height = desc.height,
               .needsX8AlphaFill = needsX8,
           };
-          lockSlot_->umaLocked = true;
-          lockSlot_->locked = true;
-          lockSlot_->lockFlags = flags;
-          lockSlot_->lockBits = ringPtr;
-          pLR->Pitch = static_cast<INT>(rowPitch);
-          pLR->pBits = ringPtr;
+          umaPitch = static_cast<std::int32_t>(rowPitch);
+          umaBits = ringPtr;
+          return true;
+        },
+        [&](dxmt9::d3d9::generated::PeSubresourceFlushKind flushKind) noexcept -> std::int32_t {
+          switch (flushKind) {
+            case dxmt9::d3d9::generated::PeSubresourceFlushKind::None:
+              return S_OK;
+            case dxmt9::d3d9::generated::PeSubresourceFlushKind::FullRecorderFlush:
+              return static_cast<std::int32_t>(flushChildRecorder(context_));
+            case dxmt9::d3d9::generated::PeSubresourceFlushKind::TextureHazardFlush:
+            case dxmt9::d3d9::generated::PeSubresourceFlushKind::SurfaceHazardFlush:
+              return context_ ? static_cast<std::int32_t>(
+                                    context_->FlushPeRecorderForTextureHazardForChild(
+                                        parentTextureWire_))
+                              : S_OK;
+          }
           return S_OK;
-        }
-      }
-    }
-    if (umaSync_->hasPendingUmaUpload && umaSync_->lastUmaUploadSeq != 0u && context_ &&
-        context_->CompletedSharedCommandSeqForChild() >= umaSync_->lastUmaUploadSeq) {
-      umaSync_->hasPendingUmaUpload = false;
-      umaSync_->lastUmaUploadSeq = 0u;
-    }
-    const bool isDefaultOffscreenPlain =
-        haveDesc && !textureAlias_ && !isRtOrDs && desc.pool == D3DPOOL_DEFAULT;
-    if (isRtOrDs || isDefaultOffscreenPlain || umaSync_->hasPendingUmaUpload) {
-      const HRESULT flushHr = flushChildRecorder(context_);
-      if (FAILED(flushHr)) return flushHr;
-      umaSync_->hasPendingUmaUpload = false;
-      umaSync_->lastUmaUploadSeq = 0u;
-    } else if (textureAlias_ && context_ && parentTextureWire_.valid()) {
-      const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_);
-      if (FAILED(flushHr)) return flushHr;
-    }
-    dxmt9DeviceDebugLog("surface_lock_rect surface=%p flags=0x%x rect=%s", this, (unsigned)flags,
-                        pRect ? "<custom>" : "<full>");
-    D9CLockedRect lr{};
-    D9CRect cr{};
-    if (pRect) cr = toR(*pRect);
-    HRESULT hr = (!s_ && lazyOwnerTexture_)
-                     ? hr32(dxmt9c_texture_lock_rect(lazyOwnerTexture_, lazySubresourceIndex_, &lr,
-                                                     pRect ? &cr : nullptr, flags))
-                     : hr32(dxmt9c_surface_lock_rect(s_, &lr, pRect ? &cr : nullptr, flags));
+        },
+        [&](std::uint32_t effFlags, std::int32_t& bridgePitch,
+            void*& bridgeBits) noexcept -> std::int32_t {
+          dxmt9DeviceDebugLog("surface_lock_rect surface=%p flags=0x%x rect=%s", this,
+                              (unsigned)effFlags, pRect ? "<custom>" : "<full>");
+          D9CLockedRect lr{};
+          D9CRect cr{};
+          if (pRect) cr = toR(*pRect);
+          const HRESULT lockHr =
+              (!s_ && lazyOwnerTexture_)
+                  ? hr32(dxmt9c_texture_lock_rect(lazyOwnerTexture_, lazySubresourceIndex_, &lr,
+                                                  pRect ? &cr : nullptr, effFlags))
+                  : hr32(dxmt9c_surface_lock_rect(s_, &lr, pRect ? &cr : nullptr, effFlags));
+          if (SUCCEEDED(lockHr)) {
+            bridgePitch = lr.pitch;
+            bridgeBits = lr.bits;
+          } else {
+            dxmt9DeviceDebugLog("surface_lock_rect -> hr=0x%08x", (unsigned)lockHr);
+          }
+          return static_cast<std::int32_t>(lockHr);
+        }));
     if (SUCCEEDED(hr)) {
-      if ((flags & D3DLOCK_READONLY) == 0u) {
-        lockSlot_->written = true;
+      pLR->Pitch = outPitch;
+      pLR->pBits = outBits;
+      if (hasUserMemory) {
+        dxmt9DeviceDebugLog("surface_lock_rect (user-memory) surface=%p pitch=%d bits=%p", this,
+                            userMemoryPitch_, userMemory_);
+      } else {
+        dxmt9DeviceDebugLog("surface_lock_rect -> pitch=%ld bits=%p", (long)pLR->Pitch, pLR->pBits);
       }
-      pLR->Pitch = lr.pitch;
-      pLR->pBits = lr.bits;
-      lockSlot_->locked = true;
-      lockSlot_->lockFlags = flags;
-      lockSlot_->lockBits = lr.bits;
-      dxmt9DeviceDebugLog("surface_lock_rect -> pitch=%ld bits=%p", (long)pLR->Pitch, pLR->pBits);
-    } else {
-      dxmt9DeviceDebugLog("surface_lock_rect -> hr=0x%08x", (unsigned)hr);
     }
     return hr;
   }
   HRESULT unlockRectInternal(bool fromReleaseDc) noexcept {
     (void)fromReleaseDc;
     dxmt9DeviceDebugLog("surface_unlock_rect surface=%p", this);
-    // T4: user-memory aliasing has no GPU staging to flush; treat the
-    // lock as a pure CPU op so unlock is a no-op success.
-    if (userMemory_) {
-      if (!lockSlot_->locked) return ownerIsTexture2D_ ? S_OK : D3DERR_INVALIDCALL;
-
-      lockSlot_->locked = false;
-      if ((lockSlot_->lockFlags & D3DLOCK_READONLY) == 0u) D3D9PeMarkSurfaceAutogenDirty(this);
-      lockSlot_->lockBits = nullptr;
-      lockSlot_->lockFlags = 0u;
-      return S_OK;
-    }
-    if (lockSlot_->umaLocked) {
-      lockSlot_->umaLocked = false;
-      lockSlot_->written = true;
-      lockSlot_->locked = false;
-      const auto& slot = lockSlot_->umaSlot;
-      if (slot.needsX8AlphaFill) {
-        fillX8AlphaInPlace(slot.ringPtr, slot.width, slot.height, slot.rowPitch);
-      }
-      const HRESULT hr = context_ ? context_->CommitPeTextureUmaUploadForChild(
-                                        parentTextureWire_, parentSubresourceIndex_, slot.width,
-                                        slot.height, slot.rowPitch, slot.ringOffset, slot.byteSize)
-                                  : D3DERR_INVALIDCALL;
-      if (SUCCEEDED(hr)) {
-        umaSync_->hasPendingUmaUpload = true;
-        umaSync_->lastUmaUploadSeq =
-            context_ ? context_->CurrentSharedCommandProducerSeqForChild() : 0u;
-        D3D9PeMarkSurfaceAutogenDirty(this);
-        lockSlot_->lockBits = nullptr;
-        lockSlot_->lockFlags = 0u;
-      }
-      return hr;
-    }
-    // Wine d3d9 conformance: Unlock-without-Lock returns INVALIDCALL
-    // for standalone and cube-derived surfaces (the C side enforces
-    // this for both PE-tracked and texture-shared cases). Doing the
-    // check here too skips a wasteful recorder flush on the failing
-    // call. 2D-texture-derived surfaces forward unconditionally
-    // because Wine treats redundant level-Unlock as idempotent and we
-    // must keep the C-side lockedLevels in sync if the parent texture
-    // performed the Lock.
-    if (!lockSlot_->locked && !ownerIsTexture2D_) {
-      return D3DERR_INVALIDCALL;
-    }
-    const bool cpuPoolMayWriteOnReadOnly =
-        descValid_ && (desc_.pool == D3DPOOL_SYSTEMMEM || desc_.pool == D3DPOOL_SCRATCH);
-    if (!(lockSlot_->locked && (lockSlot_->lockFlags & D3DLOCK_READONLY) != 0u &&
-          !cpuPoolMayWriteOnReadOnly) &&
-        context_) {
-      const HRESULT flushHr =
-          (!s_ && lazyOwnerTexture_)
-              ? context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_)
-              : context_->FlushPeRecorderForSurfaceHazardForChild(wireObject_, parentTextureWire_);
-      if (FAILED(flushHr)) return flushHr;
-    }
-    HRESULT hr = (!s_ && lazyOwnerTexture_)
+    const bool useSurfaceHazardFlush = !(!s_ && lazyOwnerTexture_);
+    const dxmt9::d3d9::pe::PeSubresourceUnlockParams params{
+        .kind = subresourceKind(),
+        .hasUserMemory = userMemory_ != nullptr,
+        // Surface autogen dirty is governed by D3D9PeMarkSurfaceAutogenDirty;
+        // always ask the FSM for the writable check (isLevel0 = true) and let
+        // D3D9PeMarkSurfaceAutogenDirty filter level/container.
+        .isLevel0 = true,
+        .pool = descValid_ ? desc_.pool : 0u,
+        .useSurfaceHazardFlush = useSurfaceHazardFlush,
+    };
+    return static_cast<HRESULT>(dxmt9::d3d9::pe::executePeSubresourceUnlock(
+        *lockSlot_, *umaSync_, params,
+        [&](const PeUmaTexLockSlot& slot) noexcept -> std::int32_t {
+          if (slot.needsX8AlphaFill) {
+            fillX8AlphaInPlace(slot.ringPtr, slot.width, slot.height, slot.rowPitch);
+          }
+          return context_ ? static_cast<std::int32_t>(context_->CommitPeTextureUmaUploadForChild(
+                                parentTextureWire_, parentSubresourceIndex_, slot.width,
+                                slot.height, slot.rowPitch, slot.ringOffset, slot.byteSize))
+                          : static_cast<std::int32_t>(D3DERR_INVALIDCALL);
+        },
+        [&]() noexcept -> std::uint64_t {
+          return context_ ? context_->CurrentSharedCommandProducerSeqForChild() : 0u;
+        },
+        [&](dxmt9::d3d9::generated::PeSubresourceFlushKind flushKind) noexcept -> std::int32_t {
+          if (!context_ || flushKind == dxmt9::d3d9::generated::PeSubresourceFlushKind::None) {
+            return S_OK;
+          }
+          if (flushKind == dxmt9::d3d9::generated::PeSubresourceFlushKind::SurfaceHazardFlush) {
+            return static_cast<std::int32_t>(
+                context_->FlushPeRecorderForSurfaceHazardForChild(wireObject_, parentTextureWire_));
+          }
+          return static_cast<std::int32_t>(
+              context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_));
+        },
+        [&]() noexcept -> std::int32_t {
+          return (!s_ && lazyOwnerTexture_)
                      ? hr32(dxmt9c_texture_unlock_rect(lazyOwnerTexture_, lazySubresourceIndex_))
                      : hr32(dxmt9c_surface_unlock_rect(s_));
-    // Wine d3d9 conformance: 2D-texture-derived surfaces accept a
-    // redundant Unlock with S_OK (wined3d treats the per-level Unlock
-    // as idempotent on mipmap chains). Standalone and cube-derived
-    // surfaces propagate INVALIDCALL. See
-    // test_texture_level_surface_unlock_policy lines 1166 vs 1191.
-    if (hr == D3DERR_INVALIDCALL && ownerIsTexture2D_) {
-      hr = S_OK;
-    }
-    if (SUCCEEDED(hr)) {
-      lockSlot_->locked = false;
-      if ((lockSlot_->lockFlags & D3DLOCK_READONLY) == 0u) D3D9PeMarkSurfaceAutogenDirty(this);
-      lockSlot_->lockBits = nullptr;
-      lockSlot_->lockFlags = 0u;
-    }
-    return hr;
+        },
+        [&]() noexcept { D3D9PeMarkSurfaceAutogenDirty(this); }));
   }
   HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* pLR, const RECT* pRect,
                                      DWORD flags) noexcept override {
     D3D9PeChildOperationGuard operation(context_);
-    if (dc_ || lockSlot_->dcActive) return D3DERR_INVALIDCALL;
+    if (dc_ || lockSlot_->isDcActive()) return D3DERR_INVALIDCALL;
     return lockRectInternal(pLR, pRect, flags, /*allowUmaFastPath=*/true);
   }
   HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
     D3D9PeChildOperationGuard operation(context_);
-    if (dc_ || lockSlot_->dcActive) return D3DERR_INVALIDCALL;
+    if (dc_ || lockSlot_->isDcActive()) return D3DERR_INVALIDCALL;
     return unlockRectInternal(/*fromReleaseDc=*/false);
   }
   HRESULT STDMETHODCALLTYPE GetDC(HDC* phdc) noexcept override {
@@ -711,7 +683,7 @@ public:
         }
       }
     }
-    if (dc_ || lockSlot_->dcActive || lockSlot_->locked) return D3DERR_INVALIDCALL;
+    if (dc_ || lockSlot_->isBusy()) return D3DERR_INVALIDCALL;
     // ex_user_memory_getdc_dib_identity: when this surface aliases a
     // caller-supplied user-memory buffer (D3D9Ex SYSTEMMEM
     // shared-handle path), use D3DKMTCreateDCFromMemory — Wine's
@@ -756,7 +728,7 @@ public:
         dc_ = CreateCompatibleDC(nullptr);
         if (!dc_) return E_FAIL;
       }
-      lockSlot_->dcActive = true;
+      lockSlot_->enterDc();
       *phdc = dc_;
       return S_OK;
     }
@@ -827,7 +799,7 @@ public:
     dcDibPitch_ = layout->dibPitch;
     dcRowCopyBytes_ = layout->rowCopyBytes;
     dcHoldsLock_ = true;
-    lockSlot_->dcActive = true;
+    lockSlot_->enterDc();
     *phdc = dc_;
     return S_OK;
   }

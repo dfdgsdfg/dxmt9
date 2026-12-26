@@ -126,6 +126,21 @@ test('dxmt9-pe-buffer-lock-order-spec',
      env: dxmt9_native_test_env,
   suite: ['pe', 'cpu'],)
 
+pe_subresource_lock_fsm_spec = executable(
+  'dxmt9-pe-subresource-lock-fsm-spec',
+  'pe_subresource_lock_fsm_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_d3d9_root_inc,
+  ],
+  link_args: dxmt9_test_link_args,
+)
+
+test('dxmt9-pe-subresource-lock-fsm-spec',
+     pe_subresource_lock_fsm_spec,
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
+
 # Bounded native refinement for the PE autogen-mipmap binding mask and draw
 # settlement protocol. This target is host-only and has no Metal/GPU/Wine
 # dependency; the source contains its independent dense state oracle.

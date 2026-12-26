@@ -664,8 +664,9 @@ void testLiveMetal4Oracles() {
     require(dxmt9c_buffer_lock(managedVb, 0u, sizeof(PosColorVertex) * 3u, &patchPtr1, 0u) == 0 &&
                 patchPtr1 != nullptr,
             "partial managed lock 1");
-    require(managedVb->managedPartialPatchActive,
-            "Oracle C: small lock on busy 128 KiB MANAGED buffer MUST take partial GPU patch path");
+    require(
+        managedVb->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch,
+        "Oracle C: small lock on busy 128 KiB MANAGED buffer MUST take partial GPU patch path");
     {
       const auto* rec = queue->pool().findBuffer(managedVb->obj->handle().value);
       require(rec != nullptr && rec->renameRing.size() == 1u,
