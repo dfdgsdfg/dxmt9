@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,11 @@ MANIFEST_PATH = REPO_ROOT / "formal/MANIFEST.toml"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 FORBIDDEN_SORRY_RE = re.compile(r"(^|[^A-Za-z0-9_])(sorry|admit)([^A-Za-z0-9_]|$)")
 FORBIDDEN_AXIOM_RE = re.compile(r"^[ \t]*axiom[ \t]+")
+FORBIDDEN_TLAPS_OMITTED_RE = re.compile(r"\bOMITTED\b")
+FORBIDDEN_TLAPS_AXIOM_RE = re.compile(r"^[ \t]*(?:AXIOM|ASSUMPTION)\b", re.MULTILINE)
+TLAPS_OBLIGATIONS_RE = re.compile(r"\[INFO\]: All (\d+) obligations? proved\.")
+TLAPS_OMITTED_WARN_RE = re.compile(r"\[WARNING\]:.*omitted", re.IGNORECASE)
+TLAPS_ERROR_RE = re.compile(r"\[ERROR\]")
 PINNED_TLA2TOOLS_VERSION = "v1.7.4"
 PINNED_TLA2TOOLS_URL = (
     f"https://github.com/tlaplus/tlaplus/releases/download/{PINNED_TLA2TOOLS_VERSION}/tla2tools.jar"
@@ -47,6 +53,121 @@ def _find_lake() -> str | None:
     if elan_lake.is_file() and os.access(elan_lake, os.X_OK):
         return str(elan_lake)
     return None
+
+
+def _find_tlapm() -> str | None:
+    # Always resolve symlinks: invoking ~/opt/tlapm (symlink -> tlpas/bin/tlapm)
+    # makes tlapm derive the wrong library_path and fail to locate TLAPS.tla.
+    candidates: list[Path] = []
+    env_bin = os.environ.get("TLAPM_BIN", "")
+    if env_bin:
+        candidates.append(Path(env_bin))
+    path_bin = shutil.which("tlapm")
+    if path_bin:
+        candidates.append(Path(path_bin))
+    home = Path.home()
+    candidates.extend([
+        home / "opt/tlpas/bin/tlapm",
+        home / "opt/tlaps/bin/tlapm",
+        home / "opt/tlapm",
+        Path("/usr/local/bin/tlapm"),
+        Path("/opt/homebrew/bin/tlapm"),
+    ])
+    for cand in candidates:
+        resolved = cand.resolve()
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return str(resolved)
+    return None
+
+
+def _strip_tla_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    block_depth = 0
+    in_string = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "(" and nxt == "*":
+                block_depth += 1
+                i += 2
+                continue
+            if ch == "*" and nxt == ")":
+                block_depth -= 1
+                out.append(" ")
+                i += 2
+                continue
+            if ch == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and nxt:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == "\\":
+            if nxt == "*":
+                while i < n and text[i] != "\n":
+                    i += 1
+                continue
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "(" and nxt == "*":
+            block_depth = 1
+            i += 2
+            continue
+        if ch == '"':
+            in_string = True
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _audit_tlaps_source(proof_path: Path, required_theorems: list[str]) -> list[str]:
+    errors: list[str] = []
+    stripped = _strip_tla_comments(proof_path.read_text(encoding="utf-8"))
+    if FORBIDDEN_TLAPS_OMITTED_RE.search(stripped):
+        errors.append(f"{proof_path.name}: forbidden OMITTED proof step")
+    if FORBIDDEN_TLAPS_AXIOM_RE.search(stripped):
+        errors.append(f"{proof_path.name}: forbidden AXIOM/ASSUMPTION declaration in proof module")
+    for req in required_theorems:
+        pat = re.compile(rf"^[ \t]*(?:THEOREM|LEMMA)[ \t]+{re.escape(req)}\b", re.MULTILINE)
+        if not pat.search(stripped):
+            errors.append(f"{proof_path.name}: missing required theorem/lemma '{req}'")
+    return errors
+
+
+def validate_tlaps_inventory(tla_dir: Path, tla_manifest: dict) -> list[str]:
+    errors: list[str] = []
+    known_models = {(m["domain"], m["name"]) for m in tla_manifest.get("model", [])}
+    entries = tla_manifest.get("tlaps", [])
+    expected_proofs: set[str] = set()
+    for entry in entries:
+        dom = entry["domain"]
+        model = entry["model"]
+        proof = entry["proof"]
+        rel_proof = f"{dom}/{proof}.tla"
+        if (dom, model) not in known_models:
+            errors.append(f"tlaps entry references unknown model: {dom}/{model}")
+        if rel_proof in expected_proofs:
+            errors.append(f"duplicate tlaps proof entry: {rel_proof}")
+        expected_proofs.add(rel_proof)
+        if not (tla_dir / rel_proof).is_file():
+            errors.append(f"missing TLAPS proof file: {rel_proof}")
+    actual_proofs = {p.relative_to(tla_dir).as_posix() for p in tla_dir.rglob("*_Proofs.tla")}
+    extra_proofs = sorted(actual_proofs - expected_proofs)
+    if extra_proofs:
+        errors.append(f"unlisted on-disk TLAPS proof modules: {extra_proofs[:10]}")
+    return errors
 
 
 def _collect_declared_theorems(lean_dir: Path, proof_modules: list[str]) -> set[str]:
@@ -416,6 +537,7 @@ def validate_tla_inventory(tla_dir: Path, tla_manifest: dict) -> list[str]:
         if not (gen_dir / table).is_file():
             errors.append(f"missing generated TLA table: {table}")
 
+    errors.extend(validate_tlaps_inventory(tla_dir, tla_manifest))
     return errors
 
 
@@ -572,6 +694,174 @@ def run_tla(
     return 0
 
 
+def run_tlaps(
+    manifest: dict,
+    *,
+    domain: str | None,
+    model_filter: str | None,
+    inventory_only: bool,
+    strict: bool,
+    check_isabelle: bool,
+) -> int:
+    tla_dir = REPO_ROOT / manifest["meta"]["tla_dir"]
+    tla_manifest = _load_toml(REPO_ROOT / manifest["meta"]["tla_manifest"])
+    inv_errors = validate_tlaps_inventory(tla_dir, tla_manifest)
+    if inv_errors:
+        for err in inv_errors:
+            print(f"formal/prove(tlaps): {err}", file=sys.stderr)
+        return 1
+
+    entries = tla_manifest.get("tlaps", [])
+
+    def match_entry(entry: dict) -> bool:
+        if domain and entry["domain"] != domain:
+            return False
+        if model_filter and entry["model"] != model_filter and entry["proof"] != model_filter:
+            return False
+        return True
+
+    selected = [e for e in entries if match_entry(e)]
+    if (domain or model_filter) and not selected:
+        print(
+            f"formal/prove(tlaps): filter matched 0 proof modules "
+            f"(domain={domain!r}, model={model_filter!r})",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"prove(tlaps): inventory PASS ({len(entries)} proof modules)")
+    if inventory_only:
+        return 0
+
+    for entry in selected:
+        proof_file = tla_dir / entry["domain"] / f"{entry['proof']}.tla"
+        src_errors = _audit_tlaps_source(proof_file, entry.get("required_theorems", []))
+        if src_errors:
+            for err in src_errors:
+                print(f"formal/prove(tlaps): {err}", file=sys.stderr)
+            return 1
+
+    tlapm = _find_tlapm()
+    if tlapm is None:
+        msg = "formal/prove(tlaps): tlapm toolchain not installed"
+        if strict:
+            print(f"{msg} (--strict: failing)", file=sys.stderr)
+            return 1
+        print(f"{msg}; skipping (exit 77)", file=sys.stderr)
+        return 77
+
+    threads = os.environ.get("DXMT9_TLAPS_THREADS", "4")
+    timeout_s = int(os.environ.get("DXMT9_TLAPS_TIMEOUT", "180"))
+    gen_dir = tla_dir / tla_manifest["generated"]["dir"]
+    tlaps_env = os.environ.copy()
+    tlaps_bin_dir = Path(tlapm).resolve().parents[1] / "lib/tlaps/bin"
+    if tlaps_bin_dir.is_dir():
+        tlaps_env["PATH"] = f"{tlaps_bin_dir}{os.pathsep}{tlaps_env.get('PATH', '')}"
+    with tempfile.TemporaryDirectory(prefix="dxmt9_tlaps_") as tmp:
+        tmp_path = Path(tmp)
+        for idx, entry in enumerate(selected):
+            proof_file = (tla_dir / entry["domain"] / f"{entry['proof']}.tla").resolve()
+            spec_dir = proof_file.parent
+            work_dir = tmp_path / f"proof_{idx}_{entry['proof']}"
+            work_dir.mkdir()
+            cmd = [
+                tlapm,
+                "--nofp",
+                *(["-C"] if check_isabelle else []),
+                "--threads",
+                threads,
+                "-I",
+                str(spec_dir),
+                "-I",
+                str(gen_dir),
+                str(proof_file),
+            ]
+            # tlapm 1.5.0 spawns z3/isabelle via `/bin/sh -c`, so isolate it in a
+            # process group and always killpg() to prevent leaked backend children.
+            proc = subprocess.Popen(
+                cmd,
+                cwd=work_dir,
+                env=tlaps_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
+            )
+            try:
+                output, _ = proc.communicate(timeout=timeout_s)
+                returncode = proc.returncode
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                output, _ = proc.communicate()
+                sys.stderr.write(output)
+                print(
+                    f"formal/prove(tlaps): {entry['domain']}/{entry['proof']}.tla timed out "
+                    f"after {timeout_s}s",
+                    file=sys.stderr,
+                )
+                return 1
+            finally:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            if returncode != 0:
+                sys.stderr.write(output)
+                print(
+                    f"formal/prove(tlaps): {entry['domain']}/{entry['proof']}.tla failed "
+                    f"(exit {returncode})",
+                    file=sys.stderr,
+                )
+                return returncode
+            if TLAPS_OMITTED_WARN_RE.search(output) or TLAPS_ERROR_RE.search(output):
+                sys.stderr.write(output)
+                print(
+                    f"formal/prove(tlaps): omitted or error diagnostics in "
+                    f"{entry['domain']}/{entry['proof']}.tla",
+                    file=sys.stderr,
+                )
+                return 1
+            file_marker = f'File "{proof_file}"'
+            tail = output.split(file_marker)[-1] if file_marker in output else output
+            matches = TLAPS_OBLIGATIONS_RE.findall(tail)
+            if not matches:
+                sys.stderr.write(output)
+                print(
+                    f"formal/prove(tlaps): missing obligation summary for "
+                    f"{entry['domain']}/{entry['proof']}.tla",
+                    file=sys.stderr,
+                )
+                return 1
+            count = int(matches[-1])
+            min_ob = int(entry.get("min_obligations", 1))
+            if count < min_ob:
+                sys.stderr.write(output)
+                print(
+                    f"formal/prove(tlaps): {entry['domain']}/{entry['proof']}.tla proved {count} "
+                    f"obligations (< {min_ob})",
+                    file=sys.stderr,
+                )
+                return 1
+            if check_isabelle and "Proof checking done. No errors found." not in tail:
+                sys.stderr.write(output)
+                print(
+                    f"formal/prove(tlaps): Isabelle confirmation missing for "
+                    f"{entry['domain']}/{entry['proof']}.tla",
+                    file=sys.stderr,
+                )
+                return 1
+            isa_note = ", Isabelle checked" if check_isabelle else ""
+            print(
+                f"prove(tlaps): {entry['domain']}/{entry['proof']}.tla PASS "
+                f"({count} obligations proved{isa_note})"
+            )
+
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -582,12 +872,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Run Lean 4 proof suite(s)",
     )
     parser.add_argument("--tla", action="store_true", help="Run TLA+ inventory/TLC checks")
-    parser.add_argument("--domain", help="Restrict TLA+ execution to one domain")
-    parser.add_argument("--model", help="Restrict TLA+ execution to one model name")
+    parser.add_argument("--tlaps", action="store_true", help="Run TLAPS unbounded inductive proofs")
+    parser.add_argument(
+        "--no-isabelle",
+        action="store_true",
+        help="Skip Isabelle/TLA+ proof checking (-C) when running TLAPS",
+    )
+    parser.add_argument("--domain", help="Restrict TLA+/TLAPS execution to one domain")
+    parser.add_argument("--model", help="Restrict TLA+/TLAPS execution to one model name")
     parser.add_argument(
         "--inventory-only",
         action="store_true",
-        help="Validate TLA+ generated tables and manifest inventory without invoking TLC",
+        help="Validate TLA+/TLAPS inventory without invoking TLC or tlapm",
     )
     parser.add_argument(
         "--strict",
@@ -599,8 +895,11 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = _load_toml(MANIFEST_PATH)
     do_lean = args.lean is not None
-    do_tla = args.tla or args.inventory_only or args.domain is not None or args.model is not None
-    if not do_lean and not do_tla:
+    do_tlaps = args.tlaps
+    do_tla = args.tla or (
+        (not args.tlaps) and (args.inventory_only or args.domain is not None or args.model is not None)
+    )
+    if not do_lean and not do_tla and not do_tlaps:
         do_lean = True
         do_tla = True
         args.lean = "all"
@@ -616,6 +915,18 @@ def main(argv: list[str] | None = None) -> int:
             model_filter=args.model,
             inventory_only=args.inventory_only,
             strict=strict,
+        )
+        if rc != 0:
+            return rc
+    if do_tlaps:
+        check_isabelle = (not args.no_isabelle) and os.environ.get("DXMT9_TLAPS_CHECK_ISABELLE", "1") != "0"
+        rc = run_tlaps(
+            manifest,
+            domain=args.domain,
+            model_filter=args.model,
+            inventory_only=args.inventory_only,
+            strict=strict,
+            check_isabelle=check_isabelle,
         )
         if rc != 0:
             return rc

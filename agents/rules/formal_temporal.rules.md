@@ -57,6 +57,31 @@ Author or update bounded TLA+ / TLC models when a change touches:
     under [verification.rules.md](verification.rules.md).
 - Recheck the model-to-code mapping after changes to C++ alone.
 
+## Unbounded Inductive Proofs (TLAPS)
+
+Companion `formal/tla/<domain>/<Model>_Proofs.tla` modules complement TLC by
+proving safety invariants over unbounded parameters (for example, arbitrary
+`Resources`, `Slots`, `MaxToken`, `QueueCap`, `MaxRaw`, and `MaxCaptured`)
+while TLC retains bounded liveness properties and named
+`*.counterexample.cfg` negative controls.
+
+- Register every `*_Proofs.tla` module in `[[tlaps]]` inside
+  `formal/tla/MANIFEST.toml` (unlisted on-disk `*_Proofs.tla` files fail
+  inventory checks).
+- Keep proof modules free of `OMITTED`, `AXIOM`, and `ASSUMPTION`
+  declarations (`formal/prove.py --tlaps` strips comments and audits source
+  before invoking `tlapm`).
+- Verify with `--nofp -C` (Isabelle/TLA+ checking) inside an isolated temporary
+  working directory so `.tlacache/` and `*.tlaps/` never pollute the repo;
+  `formal/prove.py` resolves `tlapm`'s realpath and prepends bundled
+  `lib/tlaps/bin` to `PATH`.
+- Restate numeric/set `ASSUME`s from the extended module on TLAPS lemmas and
+  theorems, since `tlapm` does not import unnamed module `ASSUME`s
+  automatically.
+- Lean 4 suites remain in place for C++23 `constexpr` codegen
+  (`src/*/generated/`), executable differential oracles, and compiler trace
+  validators (`Dxmt9Semantics`, `Dxmt9*Validator`).
+
 ## Execution & Exclusions
 
 ```sh
@@ -65,6 +90,9 @@ scripts/run_python.sh formal/prove.py --tla
 meson test -C build --suite tla
 # single domain: meson test -C build dxmt9-verify-tla-<domain>
 # inventory/tables only: meson test -C build dxmt9-verify-tla-inventory
+# TLAPS unbounded inductive proofs (exits 77 locally if tlapm is absent; --strict fails):
+scripts/run_python.sh formal/prove.py --tlaps
+meson test -C build dxmt9-verify-tlaps-inventory dxmt9-verify-tlaps
 ```
 
 Every on-disk `.cfg` must be declared once in the runner manifest (missing

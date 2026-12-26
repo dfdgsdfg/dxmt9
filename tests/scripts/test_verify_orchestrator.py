@@ -374,6 +374,75 @@ class VerifyOrchestratorTests(unittest.TestCase):
             self.assertTrue(any("::deadPlain has 0 callers in src/" in e for e in errors), errors)
             self.assertFalse(any("::liveAfterSep" in e for e in errors), errors)
 
+    def test_audit_tlaps_source_checks_omitted_axiom_and_comments(self) -> None:
+        sys.path.insert(0, str(ROOT / "formal"))
+        try:
+            import prove
+        finally:
+            sys.path.remove(str(ROOT / "formal"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "Sample_Proofs.tla"
+            p.write_text(
+                "---- MODULE Sample_Proofs ----\n"
+                "\\* OMITTED and AXIOM Foo are ignored in line comments\n"
+                "(* outer (* nested OMITTED *) AXIOM Bar still commented *)\n"
+                "THEOREM Safe == TRUE\n"
+                "  OBVIOUS\n"
+                "====\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(prove._audit_tlaps_source(p, ["Safe"]), [])
+            self.assertTrue(
+                any("missing required theorem/lemma 'Other'" in e
+                    for e in prove._audit_tlaps_source(p, ["Other"]))
+            )
+
+            p.write_text(
+                "---- MODULE Sample_Proofs ----\n"
+                "AXIOM BadAxiom == TRUE\n"
+                "THEOREM Safe == TRUE\n"
+                "  OMITTED\n"
+                "====\n",
+                encoding="utf-8",
+            )
+            errs = prove._audit_tlaps_source(p, ["Safe"])
+            self.assertTrue(any("OMITTED" in e for e in errs), errs)
+            self.assertTrue(any("AXIOM/ASSUMPTION" in e for e in errs), errs)
+
+    def test_prove_tlaps_inventory_and_zero_match_filter(self) -> None:
+        inv = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts/run_python.sh"),
+                str(ROOT / "formal/prove.py"),
+                "--tlaps",
+                "--inventory-only",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(inv.returncode, 0, inv.stdout + inv.stderr)
+        self.assertIn("4 proof modules", inv.stdout)
+
+        typo = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts/run_python.sh"),
+                str(ROOT / "formal/prove.py"),
+                "--tlaps",
+                "--strict",
+                "--model",
+                "NonexistentModel_typo",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(typo.returncode, 0)
+        self.assertIn("matched 0", typo.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

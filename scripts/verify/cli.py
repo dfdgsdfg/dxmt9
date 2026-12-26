@@ -59,6 +59,8 @@ def cmd_prove(args: argparse.Namespace) -> int:
         fwd.extend(["--lean", args.lean])
     if args.tla:
         fwd.append("--tla")
+    if args.tlaps:
+        fwd.append("--tlaps")
     if args.domain:
         fwd.extend(["--domain", args.domain])
     if args.model:
@@ -209,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     p_prove = sub.add_parser("prove", help="Delegate to formal/prove.py")
     p_prove.add_argument("--lean", nargs="?", const="all")
     p_prove.add_argument("--tla", action="store_true")
+    p_prove.add_argument("--tlaps", action="store_true")
     p_prove.add_argument("--domain")
     p_prove.add_argument("--model")
     p_prove.add_argument("--inventory-only", action="store_true")

@@ -23,6 +23,9 @@ Validation and audit scripts. Entries are wired into Meson tests under
   lists the models and configuration counts. The five TLA+
   transition-table generators (`gen_pe_*.py`) invoked by `verify_tla.sh` live
   under [`scripts/codegen/`](../codegen/README.md).
+- `verify_tlaps.sh` runs TLAPS unbounded inductive proofs (`*_Proofs.tla`) via
+  `formal/prove.py --tlaps` (`dxmt9-verify-tlaps`; inventory only:
+  `dxmt9-verify-tlaps-inventory`).
 - `audit_perf_counter_table.py` — text-based audit detecting fields added to
   the `Counters` struct that are never referenced from `kCounterTable`,
   preventing silent-miss regressions in `[dxmt9-perf]` output (test

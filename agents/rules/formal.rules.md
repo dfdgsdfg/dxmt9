@@ -24,7 +24,7 @@ pass under documentation. Normative contracts live in
 | Rule file | Owns |
 |---|---|
 | [formal_proven.rules.md](formal_proven.rules.md) | Unbounded theorem proving and formal-to-code reflection (currently Lean 4: `Init`/`Std` hygiene, independent `Sem_D3D9`/`Sem_Metal` models, `formal/generator/` → `src/*/generated/`) |
-| [formal_temporal.rules.md](formal_temporal.rules.md) | Bounded concurrency, temporal logic, and model checking (currently TLA+ / TLC: safety, weak-fair progress, named negative controls, bounds) |
+| [formal_temporal.rules.md](formal_temporal.rules.md) | Protocol concurrency, temporal logic, bounded model checking (TLC: safety, weak-fair progress, named negative controls, bounds), and unbounded TLA+ inductive safety proofs (TLAPS: `*_Proofs.tla`, zero `OMITTED`/`AXIOM`, Isabelle `-C`) |
 | *(not adopted: standalone SMT / Alive2)* | Standalone general-purpose SMT / deductive-solver verification (e.g. Dafny/Boogie) and upstream LLVM `Alive2` (`alive-tv`) are **not** adopted (`R-VERIF-6.5`); `formal/` uses Lean 4 + TLA+ only. Optional lightweight Python `z3-solver` checks (zero LLVM dependency: `dxmt9::ir` bit/mask translation validation paired with Ephyra, or bitfield cache-key `UNSAT` checks) live under [verification.rules.md](verification.rules.md) and [verification_shader.rules.md](verification_shader.rules.md). |
 
 For formal-bound differential checks, PBT/fuzzing, cost/temporal hunting, and

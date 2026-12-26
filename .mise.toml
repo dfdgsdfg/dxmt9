@@ -46,6 +46,10 @@ run = "scripts/run_python.sh scripts/verify/cli.py generate --write --all"
 description = "Run formal/prove.py (Lean 4 + TLA+)"
 run = "scripts/run_python.sh scripts/verify/cli.py prove"
 
+[tasks."verify:tlaps"]
+description = "Run TLAPS unbounded inductive proofs via formal/prove.py --tlaps"
+run = "scripts/run_python.sh scripts/verify/cli.py prove --tlaps"
+
 [tasks."verify:bind"]
 description = "Run formal-bound verification specs and manifest audits"
 run = "scripts/run_python.sh scripts/verify/cli.py bind"

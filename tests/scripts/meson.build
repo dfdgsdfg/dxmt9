@@ -130,6 +130,15 @@ foreach tla_dom : ['direct_wire', 'pe', 'pipeline', 'present', 'queries', 'resou
        is_parallel: false,
        timeout: 600)
 endforeach
+verify_tlaps_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_tlaps.sh')
+test('dxmt9-verify-tlaps-inventory', bash, args: [verify_tlaps_script, '--inventory-only'],
+     suite: ['tlaps', 'tla', 'audits', 'scripts'],
+     is_parallel: false,
+     timeout: 60)
+test('dxmt9-verify-tlaps', bash, args: [verify_tlaps_script],
+     suite: ['tlaps', 'verification', 'scripts'],
+     is_parallel: false,
+     timeout: 600)
 verify_lean_rings_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_rings.sh')
 test('dxmt9-verify-lean-rings', bash, args: [verify_lean_rings_script],
      suite: ['verification', 'scripts', 'cpu'],

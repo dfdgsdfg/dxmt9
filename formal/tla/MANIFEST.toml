@@ -2795,3 +2795,33 @@ model = "ArchiveCompactionSafety"
 domain = "pipeline"
 suffix = ".skip-lock-upgrade-revalidate.counterexample"
 expected = "Invariant NoStaleRemediationOverwrite is violated"
+
+# --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
+
+[[tlaps]]
+model = "ResourceLifetime"
+domain = "resources"
+proof = "ResourceLifetime_Proofs"
+min_obligations = 1
+required_theorems = ["RetainedSafety"]
+
+[[tlaps]]
+model = "SharedCommandRing"
+domain = "rings"
+proof = "SharedCommandRing_Proofs"
+min_obligations = 1
+required_theorems = ["NormalSafety"]
+
+[[tlaps]]
+model = "QueryReplayReceipt"
+domain = "queries"
+proof = "QueryReplayReceipt_Proofs"
+min_obligations = 1
+required_theorems = ["NormalSafety"]
+
+[[tlaps]]
+model = "ArchiveCompactionSafety"
+domain = "pipeline"
+proof = "ArchiveCompactionSafety_Proofs"
+min_obligations = 1
+required_theorems = ["ValidConfigSafety"]

@@ -1,5 +1,5 @@
 ---- MODULE QueryReplayReceipt ----
-EXTENDS Naturals, TLC
+EXTENDS Naturals
 
 (******************************************************************************
  * One captured polling attempt, bounded FIFO raws, one final Issue summary per
@@ -20,17 +20,50 @@ EXTENDS Naturals, TLC
  ******************************************************************************)
 
 CONSTANTS MaxRaw, MaxEpoch, Mutation
-VARIABLE s
-vars == <<s>>
 
-Init == s = [next |-> 0, admitted |-> 0, queries |-> {},
-  published |-> 0, replayed |-> 0, liveQuery |-> 0, liveEpoch |-> 1,
-  epoch |-> 1, terminal |-> FALSE, ordinary |-> 0, initializer |-> 0,
-  phase |-> "Idle", captured |-> 0, captureOriginal |-> 0, retained |-> FALSE,
-  snapshotTarget |-> 0, snapshotValue |-> 0, snapshotEpoch |-> 1,
-  copyAdmitted |-> 0, copyReplayed |-> 0, result |-> "None",
-  seenTerminal |-> FALSE, seenEpoch |-> 1,
-  seenOrdinary |-> 0, seenInitializer |-> 0]
+VARIABLES
+  next, admitted, queries,
+  published, replayed, liveQuery, liveEpoch,
+  epoch, terminal, ordinary, initializer,
+  phase, captured, captureOriginal, retained,
+  snapshotTarget, snapshotValue, snapshotEpoch,
+  copyAdmitted, copyReplayed, result,
+  seenTerminal, seenEpoch, seenOrdinary, seenInitializer
+
+vars == <<next, admitted, queries,
+          published, replayed, liveQuery, liveEpoch,
+          epoch, terminal, ordinary, initializer,
+          phase, captured, captureOriginal, retained,
+          snapshotTarget, snapshotValue, snapshotEpoch,
+          copyAdmitted, copyReplayed, result,
+          seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
+
+Init ==
+  /\ next = 0
+  /\ admitted = 0
+  /\ queries = {}
+  /\ published = 0
+  /\ replayed = 0
+  /\ liveQuery = 0
+  /\ liveEpoch = 1
+  /\ epoch = 1
+  /\ terminal = FALSE
+  /\ ordinary = 0
+  /\ initializer = 0
+  /\ phase = "Idle"
+  /\ captured = 0
+  /\ captureOriginal = 0
+  /\ retained = FALSE
+  /\ snapshotTarget = 0
+  /\ snapshotValue = 0
+  /\ snapshotEpoch = 1
+  /\ copyAdmitted = 0
+  /\ copyReplayed = 0
+  /\ result = "None"
+  /\ seenTerminal = FALSE
+  /\ seenEpoch = 1
+  /\ seenOrdinary = 0
+  /\ seenInitializer = 0
 
 Classify(c, a, r, t) ==
   IF t \/ c > a \/ r > a THEN "Failed"
@@ -40,76 +73,157 @@ Classify(c, a, r, t) ==
 
 (* Query completion is its last replayed query-bearing raw, not a device tail. *)
 QueryReplayed ==
-  LET done == {r \in s.queries : r <= s.replayed}
+  LET done == {r \in queries : r <= replayed}
   IN IF done = {} THEN 0 ELSE CHOOSE r \in done : \A n \in done : n <= r
 
 Admit(hasQuery) ==
-  /\ ~s.terminal /\ s.next < MaxRaw
-  /\ s' = [s EXCEPT !.next = @ + 1,
-       !.admitted = IF hasQuery THEN s.next + 1 ELSE @,
-       !.queries = IF hasQuery THEN @ \cup {s.next + 1} ELSE @]
+  /\ ~terminal /\ next < MaxRaw
+  /\ next' = next + 1
+  /\ admitted' = IF hasQuery THEN next + 1 ELSE admitted
+  /\ queries' = IF hasQuery THEN queries \cup {next + 1} ELSE queries
+  /\ UNCHANGED <<published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary, initializer,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 Publish ==
-  /\ ~s.terminal /\ s.published = s.replayed /\ s.published < s.next
-  /\ LET r == s.published + 1
-         q == r \in s.queries
-     IN s' = [s EXCEPT !.published = r,
-          !.liveQuery = IF q THEN r ELSE @,
-          !.liveEpoch = IF q THEN s.epoch ELSE @,
-          !.snapshotValue = IF Mutation = "MutableReceiptRedirection" /\
-              q /\ s.snapshotTarget > 0 THEN r ELSE @]
+  /\ ~terminal /\ published = replayed /\ published < next
+  /\ LET r == published + 1
+         q == r \in queries
+     IN /\ published' = r
+        /\ liveQuery' = IF q THEN r ELSE liveQuery
+        /\ liveEpoch' = IF q THEN epoch ELSE liveEpoch
+        /\ snapshotValue' = IF Mutation = "MutableReceiptRedirection" /\
+                              q /\ snapshotTarget > 0 THEN r ELSE snapshotValue
+  /\ UNCHANGED <<next, admitted, queries,
+                 replayed, epoch, terminal, ordinary, initializer,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 Complete ==
-  /\ ~s.terminal /\ s.replayed < s.published
-  /\ s' = [s EXCEPT !.replayed = s.published]
+  /\ ~terminal /\ replayed < published
+  /\ replayed' = published
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary, initializer,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 Capture ==
-  /\ ~s.terminal /\ s.phase = "Idle" /\ s.admitted > 0
-  /\ s' = [s EXCEPT !.phase = "Captured", !.captured = s.admitted,
-                    !.captureOriginal = s.admitted, !.retained = TRUE]
+  /\ ~terminal /\ phase = "Idle" /\ admitted > 0
+  /\ phase' = "Captured"
+  /\ captured' = admitted
+  /\ captureOriginal' = admitted
+  /\ retained' = TRUE
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary, initializer,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 Snapshot ==
-  /\ s.phase = "Captured" /\ ~s.terminal
+  /\ phase = "Captured" /\ ~terminal
   /\ IF Mutation = "MissingReplayCompletion"
-        THEN s.admitted = s.captured /\ s.published >= s.captured
+        THEN admitted = captured /\ published >= captured
         ELSE IF Mutation = "IgnoreSuperseded"
-          THEN QueryReplayed >= s.captured
-          ELSE Classify(s.captured, s.admitted, QueryReplayed, s.terminal) = "Ready"
-  /\ s' = [s EXCEPT !.phase = "Copied", !.snapshotTarget = s.liveQuery,
-       !.snapshotValue = s.liveQuery, !.snapshotEpoch = s.liveEpoch,
-       !.copyAdmitted = s.admitted, !.copyReplayed = QueryReplayed]
+          THEN QueryReplayed >= captured
+          ELSE Classify(captured, admitted, QueryReplayed, terminal) = "Ready"
+  /\ phase' = "Copied"
+  /\ snapshotTarget' = liveQuery
+  /\ snapshotValue' = liveQuery
+  /\ snapshotEpoch' = liveEpoch
+  /\ copyAdmitted' = admitted
+  /\ copyReplayed' = QueryReplayed
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary, initializer,
+                 captured, captureOriginal, retained,
+                 result, seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 FinishWait ==
-  /\ s.phase = "Captured"
-  /\ Classify(s.captured, s.admitted, QueryReplayed, s.terminal)
+  /\ phase = "Captured"
+  /\ Classify(captured, admitted, QueryReplayed, terminal)
        \in {"Failed", "Superseded"}
-  /\ s' = [s EXCEPT !.phase = "Done",
-       !.result = IF s.terminal THEN "Failed" ELSE "Pending"]
+  /\ phase' = "Done"
+  /\ result' = IF terminal THEN "Failed" ELSE "Pending"
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary, initializer,
+                 captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 GpuOrdinary ==
-  /\ ~s.terminal /\ s.ordinary < s.published
-  /\ s' = [s EXCEPT !.ordinary = @ + 1]
+  /\ ~terminal /\ ordinary < published
+  /\ ordinary' = ordinary + 1
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, initializer,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 GpuInitializer ==
-  /\ ~s.terminal /\ s.initializer < s.published
-  /\ s' = [s EXCEPT !.initializer = @ + 1]
+  /\ ~terminal /\ initializer < published
+  /\ initializer' = initializer + 1
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 Poll ==
-  /\ s.phase = "Copied"
-  /\ LET invalid == s.terminal \/ s.snapshotEpoch # s.epoch
-         gpuReady == s.ordinary >= s.snapshotTarget /\
-           (Mutation = "MissingGpuCompletion" \/ s.initializer >= s.snapshotTarget)
-         result == IF invalid /\ Mutation # "IgnoreTerminalOrReset"
-           THEN "Failed" ELSE IF gpuReady THEN "Ok" ELSE "Pending"
-     IN s' = [s EXCEPT !.phase = "Done", !.result = result,
-          !.seenTerminal = s.terminal, !.seenEpoch = s.epoch,
-          !.seenOrdinary = s.ordinary, !.seenInitializer = s.initializer]
+  /\ phase = "Copied"
+  /\ LET invalid == terminal \/ snapshotEpoch # epoch
+         gpuReady == ordinary >= snapshotTarget /\
+           (Mutation = "MissingGpuCompletion" \/ initializer >= snapshotTarget)
+         res == IF invalid /\ Mutation # "IgnoreTerminalOrReset"
+                  THEN "Failed" ELSE IF gpuReady THEN "Ok" ELSE "Pending"
+     IN /\ phase' = "Done"
+        /\ result' = res
+        /\ seenTerminal' = terminal
+        /\ seenEpoch' = epoch
+        /\ seenOrdinary' = ordinary
+        /\ seenInitializer' = initializer
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, terminal, ordinary, initializer,
+                 captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed>>
 
 Reset ==
-  /\ ~s.terminal /\ s.epoch < MaxEpoch
-  /\ s' = [s EXCEPT !.epoch = @ + 1]
+  /\ ~terminal /\ epoch < MaxEpoch
+  /\ epoch' = epoch + 1
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 terminal, ordinary, initializer,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
-Fail == /\ ~s.terminal /\ s' = [s EXCEPT !.terminal = TRUE]
+Fail ==
+  /\ ~terminal
+  /\ terminal' = TRUE
+  /\ UNCHANGED <<next, admitted, queries,
+                 published, replayed, liveQuery, liveEpoch,
+                 epoch, ordinary, initializer,
+                 phase, captured, captureOriginal, retained,
+                 snapshotTarget, snapshotValue, snapshotEpoch,
+                 copyAdmitted, copyReplayed, result,
+                 seenTerminal, seenEpoch, seenOrdinary, seenInitializer>>
 
 Next == Admit(TRUE) \/ Admit(FALSE) \/ Publish \/ Complete \/ Capture \/
         Snapshot \/ FinishWait \/ GpuOrdinary \/ GpuInitializer \/ Poll \/ Reset \/ Fail
@@ -118,29 +232,29 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Publish) /\ WF_vars(Complete) /\
         WF_vars(Snapshot) /\ WF_vars(FinishWait) /\ WF_vars(Poll)
 
 TypeOK ==
-  /\ s.next \in 0..MaxRaw /\ s.admitted \in 0..MaxRaw
-  /\ s.queries \subseteq 1..MaxRaw
-  /\ s.replayed \in 0..MaxRaw /\ s.published \in 0..MaxRaw
-  /\ s.replayed <= s.published /\ s.published <= s.next
-  /\ s.admitted <= s.next /\ s.liveQuery <= s.published
-  /\ s.ordinary \in 0..s.published /\ s.initializer \in 0..s.published
-  /\ s.epoch \in 1..MaxEpoch /\ s.liveEpoch \in 1..MaxEpoch
-  /\ s.snapshotEpoch \in 1..MaxEpoch /\ s.terminal \in BOOLEAN
-  /\ s.phase \in {"Idle", "Captured", "Copied", "Done"}
-  /\ s.result \in {"None", "Pending", "Failed", "Ok"}
-  /\ s.retained \in BOOLEAN /\ s.captured \in 0..MaxRaw
-  /\ s.snapshotTarget \in 0..MaxRaw /\ s.snapshotValue \in 0..MaxRaw
+  /\ next \in 0..MaxRaw /\ admitted \in 0..MaxRaw
+  /\ queries \subseteq 1..MaxRaw
+  /\ replayed \in 0..MaxRaw /\ published \in 0..MaxRaw
+  /\ replayed <= published /\ published <= next
+  /\ admitted <= next /\ liveQuery <= published
+  /\ ordinary \in 0..published /\ initializer \in 0..published
+  /\ epoch \in 1..MaxEpoch /\ liveEpoch \in 1..MaxEpoch
+  /\ snapshotEpoch \in 1..MaxEpoch /\ terminal \in BOOLEAN
+  /\ phase \in {"Idle", "Captured", "Copied", "Done"}
+  /\ result \in {"None", "Pending", "Failed", "Ok"}
+  /\ retained \in BOOLEAN /\ captured \in 0..MaxRaw
+  /\ snapshotTarget \in 0..MaxRaw /\ snapshotValue \in 0..MaxRaw
 
-NoCpuEarlySnapshot == s.snapshotTarget > 0 => s.copyReplayed >= s.captured
-NoGpuEarlySuccess == s.result = "Ok" =>
-  s.seenOrdinary >= s.snapshotTarget /\ s.seenInitializer >= s.snapshotTarget
-SnapshotAdmissionIdentity == s.snapshotTarget > 0 =>
-  s.snapshotTarget = s.captured /\ s.copyAdmitted = s.captured
-PostSnapshotIssueStable == s.snapshotTarget > 0 => s.snapshotValue = s.snapshotTarget
-NoFutureWaitExtension == s.captured > 0 => s.captured = s.captureOriginal
-PollTargetFixed == s.snapshotTarget > 0 => s.snapshotTarget = s.captured
-TerminalAndResetInvalidate == s.result = "Ok" =>
-  ~s.seenTerminal /\ s.seenEpoch = s.snapshotEpoch
-ReceiptRetained == s.captured > 0 => s.retained
-ResolutionProgress == (s.phase = "Captured") ~> (s.phase = "Done")
+NoCpuEarlySnapshot == snapshotTarget > 0 => copyReplayed >= captured
+NoGpuEarlySuccess == result = "Ok" =>
+  seenOrdinary >= snapshotTarget /\ seenInitializer >= snapshotTarget
+SnapshotAdmissionIdentity == snapshotTarget > 0 =>
+  snapshotTarget = captured /\ copyAdmitted = captured
+PostSnapshotIssueStable == snapshotTarget > 0 => snapshotValue = snapshotTarget
+NoFutureWaitExtension == captured > 0 => captured = captureOriginal
+PollTargetFixed == snapshotTarget > 0 => snapshotTarget = captured
+TerminalAndResetInvalidate == result = "Ok" =>
+  ~seenTerminal /\ seenEpoch = snapshotEpoch
+ReceiptRetained == captured > 0 => retained
+ResolutionProgress == (phase = "Captured") ~> (phase = "Done")
 ====

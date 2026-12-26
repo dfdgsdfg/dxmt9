@@ -32,7 +32,7 @@
  *)
 EXTENDS Naturals, Sequences
 
-CONSTANT Mode
+CONSTANTS Mode, Slots, MaxToken, QueueCap
 ASSUME Mode \in {
   "Normal",
   "EarlyReleaseBeforeDecode",
@@ -42,11 +42,14 @@ ASSUME Mode \in {
   "QueueReadsSlotInsteadOfCopy",
   "RetryLosesCopy"
 }
+ASSUME Slots # {}
+ASSUME MaxToken \in Nat /\ MaxToken >= 2
+ASSUME QueueCap \in Nat /\ QueueCap >= 1
 
-Slots == {1, 2}
-Tokens == 0..4
+Tokens == 0..MaxToken
 SlotStates == {"Free", "Submitted", "Copying", "Deferred", "Decoding"}
-NoActiveItem == [valid |-> FALSE, slot |-> 1, expectedToken |-> 0, copiedToken |-> 0, usesCopy |-> TRUE]
+DefaultSlot == CHOOSE s \in Slots : TRUE
+NoActiveItem == [valid |-> FALSE, slot |-> DefaultSlot, expectedToken |-> 0, copiedToken |-> 0, usesCopy |-> TRUE]
 
 VARIABLES
   state,
@@ -79,8 +82,8 @@ TypeOK ==
   /\ copyExpected \in [Slots -> Tokens]
   /\ deferredToken \in [Slots -> Tokens]
   /\ deferredCopyToken \in [Slots -> Tokens]
-  /\ nextToken \in 1..4
-  /\ Len(queue) <= 2
+  /\ nextToken \in 1..MaxToken
+  /\ Len(queue) <= QueueCap
   /\ activeItem.valid \in BOOLEAN
   /\ activeItem.slot \in Slots
   /\ activeItem.expectedToken \in Tokens
@@ -89,7 +92,7 @@ TypeOK ==
   /\ corrupted \in BOOLEAN
 
 PePublish(s) ==
-  /\ nextToken < 4
+  /\ nextToken < MaxToken
   /\ IF Mode = "OverwriteSubmittedSlot"
        THEN state[s] \in {"Free", "Submitted", "Copying"}
        ELSE state[s] = "Free"
@@ -110,7 +113,7 @@ UnixBeginCopy(s) ==
 
 UnixAdmitCopyAndRelease(s) ==
   /\ copyExpected[s] # 0
-  /\ Len(queue) < 2
+  /\ Len(queue) < QueueCap
   /\ LET snapTok == slotToken[s]
          usesCopy == Mode \notin {"EarlyReleaseBeforeDecode", "QueueReadsSlotInsteadOfCopy"}
      IN /\ corrupted' = (corrupted \/ (snapTok # copyExpected[s]))
@@ -145,7 +148,7 @@ UnixDeferOnQueueReject(s) ==
 
 UnixRetryDeferredEnqueue(s) ==
   /\ deferredToken[s] # 0
-  /\ Len(queue) < 2
+  /\ Len(queue) < QueueCap
   /\ IF Mode = "RetryDropsSlab"
        THEN /\ corrupted' = (corrupted \/ (slotToken[s] # deferredToken[s]))
             /\ queue' = Append(queue, [

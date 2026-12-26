@@ -85,5 +85,8 @@ uv-cache/
 /subprojects/.wraplock
 # Local Lean 4 / Lake build cache.
 formal/lean/.lake/
+# Local TLAPS / tlapm proof cache and generated Isabelle staging.
+.tlacache/
+*.tlaps/
 # Local performance investigation logs and benchmark baseline notes.
 docs/performance/

@@ -21,17 +21,21 @@ CONSTANTS
   EnforceCoverageGuard,
   SkipMilestoneDuringCompaction,
   UseImmutableLockFile,
-  RevalidateUnderExclusive
+  RevalidateUnderExclusive,
+  MaxDeltaSlots,
+  MinCapturedForCommit,
+  MaxCaptured
 
 ASSUME UseAtomicTempRename \in BOOLEAN
 ASSUME EnforceCoverageGuard \in BOOLEAN
 ASSUME SkipMilestoneDuringCompaction \in BOOLEAN
 ASSUME UseImmutableLockFile \in BOOLEAN
 ASSUME RevalidateUnderExclusive \in BOOLEAN
+ASSUME MaxDeltaSlots \in Nat /\ MaxDeltaSlots >= 1
+ASSUME MinCapturedForCommit \in Nat /\ MinCapturedForCommit >= 1
+ASSUME MaxCaptured \in Nat /\ MaxCaptured >= MinCapturedForCommit
 
-MaxDeltaSlots == 4
-MinCapturedForCommit == 2
-FullPipelineSet == {1, 2, 3}
+FullPipelineSet == 1..MaxCaptured
 
 VARIABLES
   baseState,             \* "valid_full" | "writing_inplace" | "truncated"
@@ -61,7 +65,7 @@ Init ==
   /\ capturedCount = 0
   /\ serializerBuffered = 0
   /\ milestoneFlushed = 0
-  /\ baseCommittedCount = 3
+  /\ baseCommittedCount = MaxCaptured
   /\ sessionEnded = FALSE
   /\ readerSawCorrupt = FALSE
   /\ baseTruncated = FALSE
@@ -74,10 +78,10 @@ TypeOK ==
   /\ baseState \in {"valid_full", "writing_inplace", "truncated"}
   /\ deltaCount \in 0..MaxDeltaSlots
   /\ compactionActive \in BOOLEAN
-  /\ capturedCount \in 0..3
-  /\ serializerBuffered \in 0..3
-  /\ milestoneFlushed \in 0..3
-  /\ baseCommittedCount \in 0..3
+  /\ capturedCount \in 0..MaxCaptured
+  /\ serializerBuffered \in 0..MaxCaptured
+  /\ milestoneFlushed \in 0..MaxCaptured
+  /\ baseCommittedCount \in 0..MaxCaptured
   /\ sessionEnded \in BOOLEAN
   /\ readerSawCorrupt \in BOOLEAN
   /\ baseTruncated \in BOOLEAN
@@ -89,7 +93,7 @@ TypeOK ==
 CapturePipeline ==
   /\ ~sessionEnded
   /\ compactionActive
-  /\ capturedCount < 3
+  /\ capturedCount < MaxCaptured
   /\ capturedCount' = capturedCount + 1
   /\ serializerBuffered' = serializerBuffered + 1
   /\ UNCHANGED <<baseState, deltaCount, compactionActive, milestoneFlushed,
