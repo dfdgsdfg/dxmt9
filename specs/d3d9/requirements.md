@@ -343,14 +343,13 @@ quirks validated by Wine's `dlls/d3d9/tests/stateblock.c` suite.
 stateblock-tracked like any other render state, so `GetRenderState`
 round-trips them per R-CORE-3.2. Their default value (`0`, all
 `D3DWRAPCOORD_*` bits clear) disables cylindrical texture-coordinate
-wrapping and renders correctly. dxmt9 has no faithful Metal equivalent
-for *enabled* cylindrical-wrap interpolation — a rasterizer-level
-shortest-path wrap of texture coordinates across a primitive — so a
-non-zero `D3DRS_WRAPn` is a **documented no-op**: geometry renders
-without wrapping and may show seams on the rare titles that rely on it.
-This is an accepted limitation, not a silent state drop; the value
-remains visible through `GetRenderState`. (Same class of Metal-capability
-limitation as the single-`[[clip_distance]]` clip-plane collapse.)
+wrapping with zero hot-path overhead on the Direct AIR + StageIn vertex
+pipeline. When any `D3DRS_WRAPn` (`n ∈ 0..15`) has non-zero
+`D3DWRAPCOORD_0..3` bits, triangle (`TriangleList`/`Strip`/`Fan`) and
+line (`LineList`/`Strip`) draws lower through the Metal 4 Mesh Shader
+(`dxmt9_mesh`), performing per-primitive shortest-arc unwrapping
+(`val - floor((val - anchor) + 0.5)`) relative to vertex 0 before
+rasterization across `texcoord0..7` and SM3 `extraVarying` `TEXCOORD8..15`.
 
 **R-CORE-3.10** *(Opt-in buffer lock bounds expansion — `d3d9.ignoreLockBounds`.)*
 When `d3d9.ignoreLockBounds = True` (`DXMT9_IGNORE_LOCK_BOUNDS`, default `False`),

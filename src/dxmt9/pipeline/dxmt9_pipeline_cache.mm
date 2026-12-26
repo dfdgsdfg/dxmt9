@@ -106,6 +106,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
   modeBits = mix(modeBits, static_cast<u64>(key.flatShading));
   modeBits = mix(modeBits, static_cast<u64>(key.ditherTargetPacked));
+  modeBits = mix(modeBits, static_cast<u64>(key.meshEmulationMode));
   modeBits = mix(modeBits, static_cast<u64>(key.airBackend));
   modeBits = mix(modeBits, static_cast<u64>(key.fragmentlessDepthOnly));
 
@@ -675,6 +676,7 @@ StageAirCacheKey makeStageAirCacheKey(
         ctx.forceTextureWhiteForDebug, ctx.forceSampledDepthWhiteForDebug, ctx.pointSpriteEnable,
         ctx.flatShading));
     m(static_cast<u64>(ctx.ditherTargetPacked));
+    m(static_cast<u64>(ctx.meshEmulationMode));
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));
@@ -1206,7 +1208,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       shaders::useAirShaderBackend() ? ShaderBackendKind::DirectAir : ShaderBackendKind::Msl;
 
   std::optional<CompiledDrawShaderArtifact> artifact;
-  if (preferredBackend == ShaderBackendKind::DirectAir) {
+  if (preferredBackend == ShaderBackendKind::DirectAir && key.meshEmulationMode == 0u) {
     artifact = buildAirArtifact();
     // Honor DXMT9_DUMP_SHADER_DIR even when Direct AIR is active by emitting
     // the diagnostic MSL dump side-effect without switching away from AIR.
@@ -1304,6 +1306,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
                              metal_base::MtlLibraryHandle fsLib) {
       metal_async::Metal4RenderStageFunctions stages{};
       stages.vertexLibrary = std::move(vsLib);
+      stages.isMeshPipeline = (sk.meshEmulationMode != 0u);
+      if (stages.isMeshPipeline) {
+        stages.vertexName = "dxmt9_mesh";
+      }
       stages.colorAttachmentMappingInherited = sk.usesColorAttachmentMapping;
       if (!sk.fragmentlessDepthOnly) {
         stages.fragmentLibrary = std::move(fsLib);

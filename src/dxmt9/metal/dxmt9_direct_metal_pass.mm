@@ -1065,6 +1065,7 @@ void MetalDirectBackendOps::activatePassVisibility(PassVisibility&& visibility) 
   activePassHasVisibilityBuffer_ = static_cast<bool>(visibility.buffer);
   activePassVisibilityBufferHandle_ = visibility.buffer.handle;
   activePassVisibilityCounting_ = false;
+  activePassMeshArgTableBound_ = false;
   // Only a user draw arms a contribution. Clear-only passes use no slots.
   deferredOcclusionScope_ = std::move(visibility.scope);
 }
@@ -1736,6 +1737,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activeDs_ = {};
   activePassHasVisibilityBuffer_ = false;
   activePassVisibilityCounting_ = false;
+  activePassMeshArgTableBound_ = false;
   activePassVisibilityBufferHandle_ = kNullObjHandle;
   deferredOcclusionScope_.reset();
   activeColorStorePendingMask_ = 0u;

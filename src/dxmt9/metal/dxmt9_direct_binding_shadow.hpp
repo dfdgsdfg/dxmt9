@@ -90,6 +90,12 @@ struct DirectBindingShadow {
     lastBlendColorRaw = 0;
   }
 
+  void invalidateVsBank(std::uint32_t bank) noexcept {
+    if (bank >= kVsBankCount) return;
+    boundVsBankGpuAddr[bank] = 0;
+    boundVsBankValid[bank] = false;
+  }
+
   void invalidateAllConsts() noexcept {
     boundConstBufferHandle = {};
     boundConstOffset = {};

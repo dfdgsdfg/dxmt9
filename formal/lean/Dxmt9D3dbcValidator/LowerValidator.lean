@@ -887,15 +887,23 @@ private def expectedOpCoreLane (strict : Bool) (prog : DecodedD3dbc) (decls : Lo
       let p := fun l => strictMulSym true (src 1 l) (src 2 l)
       some (.bin (.fbin .add false) (.bin (.fbin .add false) (p 0) (p 1)) (src 3 0))
     else some (.bin (.fbin .add false) (.dot2 (src 1 0) (src 1 1) (src 2 0) (src 2 1)) (src 3 0))
-  else if op == opPOW then some (.bin .pow (.un .fabs (src 1 lane)) (src 2 lane))
+  else if op == opPOW then
+    let base := .un .fabs (src 1 lane)
+    let exp := src 2 lane
+    let raw := .bin .pow base exp
+    if strict then
+      some (.tri .select (.bin (.fcmp .oeq) exp (.leaf (.f32 bitsZeroF32)))
+              (.leaf (.f32 bitsOneF32)) raw)
+    else
+      some raw
   else if op == opCRS then
     some (match lane with
-          | 0 => .bin (.fbin .sub false) (.bin (.fbin .mul false) (src 1 1) (src 2 2))
-                                         (.bin (.fbin .mul false) (src 1 2) (src 2 1))
-          | 1 => .bin (.fbin .sub false) (.bin (.fbin .mul false) (src 1 2) (src 2 0))
-                                         (.bin (.fbin .mul false) (src 1 0) (src 2 2))
-          | 2 => .bin (.fbin .sub false) (.bin (.fbin .mul false) (src 1 0) (src 2 1))
-                                         (.bin (.fbin .mul false) (src 1 1) (src 2 0))
+          | 0 => .bin (.fbin .sub false) (strictMulSym strict (src 1 1) (src 2 2))
+                                         (strictMulSym strict (src 1 2) (src 2 1))
+          | 1 => .bin (.fbin .sub false) (strictMulSym strict (src 1 2) (src 2 0))
+                                         (strictMulSym strict (src 1 0) (src 2 2))
+          | 2 => .bin (.fbin .sub false) (strictMulSym strict (src 1 0) (src 2 1))
+                                         (strictMulSym strict (src 1 1) (src 2 0))
           | _ => .leaf (.f32 bitsZeroF32))
   else if op == opNRM then
     some (norm3 (fun l => src 1 l) lane)

@@ -761,6 +761,34 @@ std::vector<ShaderCase> buildCorpus() {
     cases.push_back({"ps14_texcoord_bem_texdepth_reg2rgb", false, false, std::move(w)});
   }
 
+  // Strict float emulation: kD3DSIO_CRS (0*Inf=0 guards) and kD3DSIO_POW (exp==0 -> 1.0 guard).
+  {
+    std::vector<u32> w = {verTok(false, 2, 0)};
+    w.insert(w.end(), {
+                          opTok(kD3DSIO_CRS, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_CONST, 0),
+                          srcTok(kD3DSPR_CONST, 1),
+                          opTok(kD3DSIO_POW, 3),
+                          dstTok(kD3DSPR_TEMP, 1, 0x1u),
+                          srcTok(kD3DSPR_CONST, 2, swz(0, 0, 0, 0)),
+                          srcTok(kD3DSPR_CONST, 3, swz(0, 0, 0, 0)),
+                          opTok(kD3DSIO_POW, 3),
+                          dstTok(kD3DSPR_TEMP, 2),
+                          srcTok(kD3DSPR_CONST, 2),
+                          srcTok(kD3DSPR_CONST, 3),
+                          opTok(kD3DSIO_ADD, 3),
+                          dstTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          srcTok(kD3DSPR_TEMP, 2),
+                          opTok(kD3DSIO_MOV, 2),
+                          dstTok(kD3DSPR_COLOROUT, 0),
+                          srcTok(kD3DSPR_TEMP, 0),
+                          opTok(kD3DSIO_END, 0),
+                      });
+    cases.push_back({"ps20_strict_crs_and_pow", false, true, std::move(w)});
+  }
+
   return cases;
 }
 

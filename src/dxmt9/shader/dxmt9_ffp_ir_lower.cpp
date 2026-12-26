@@ -857,7 +857,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   }
 
   std::optional<shaders::VertexDescriptorSpec> ffpStageInSpec;
-  if (context.useStageInVertexFetch) {
+  if (context.useStageInVertexFetch && context.meshEmulationMode == 0u) {
     ffpStageInSpec = ffp::buildFfpVertexDescriptorSpec(
         *layout, ffp::makeSyntheticFfpStreamFacts(*layout, layout->stride, true, true));
   }
@@ -867,6 +867,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   b.mod.hash = key.hash;
 
   IrAbiContract abi{};
+  abi.meshEmulationMode = context.meshEmulationMode;
   abi.bindingMode = BindingMode::DirectSlots;
   abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
   abi.vsOutLayout = context.vsOutLayout;

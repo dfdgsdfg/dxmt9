@@ -598,6 +598,20 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TbdrPassKernel.compute_raw_waw_takes_priority_over_war
 #print axioms Dxmt9Semantics.TbdrPassKernel.compute_war_preserves_written_set
 #print axioms Dxmt9Semantics.TbdrPassKernel.buggy_compute_war_clearing_written_refuted
+
+-- Tier 2: Metal 4 Mesh Primitive Emulation, Dirty Bits, and P8/A8P8 LUT Contract
+#print axioms Dxmt9Semantics.MeshPrimitive.mesh_emulation_zero_overhead_normal
+#print axioms Dxmt9Semantics.MeshPrimitive.mesh_emulation_point_list_never_active
+#print axioms Dxmt9Semantics.MeshPrimitive.projective_det_scale_v0
+#print axioms Dxmt9Semantics.MeshPrimitive.projective_det_clip_v1
+#print axioms Dxmt9Semantics.MeshPrimitive.cull_triangle_projective_modes
+#print axioms Dxmt9Semantics.MeshPrimitive.wrap_coord_congruent_mod_one
+#print axioms Dxmt9Semantics.MeshPrimitive.wrap_coord_shortest_arc
+#print axioms Dxmt9Semantics.MeshPrimitive.wrap_coord_identity_when_short
+#print axioms Dxmt9Semantics.MeshPrimitive.primitive_vertex_indices_strip_fan_provoking
+#print axioms Dxmt9Semantics.TbdrPassKernel.render_state_fillmode_dirties_pipeline_and_cull
+#print axioms Dxmt9Semantics.TbdrPassKernel.render_state_wrap_dirties_generic_pipeline
+#print axioms Dxmt9Semantics.StateFormat.palettized_texel_alpha_contract
 #print axioms Dxmt9Semantics.TbdrPassKernel.render_state_cull_mode_dirties_depth_stencil_and_draw_pred
 #print axioms Dxmt9Semantics.TbdrPassKernel.render_state_color_write_and_stencil_set_draw_pred_bit
 #print axioms Dxmt9Semantics.TbdrPassKernel.cold_block_uma_forces_copy

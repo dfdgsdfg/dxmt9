@@ -559,6 +559,7 @@ struct IrAbiContract {
   VsOutLayoutContract vsOutLayout{};
   u8 halfColorOutputMask = 0u;
   u8 ditherTargetPacked = 0u;
+  u8 meshEmulationMode = 0u;
   u16 halfSampleSafeMask = 0u;
   u8 clipPlaneMask = 0u;
   bool isPointPrimitive = false;

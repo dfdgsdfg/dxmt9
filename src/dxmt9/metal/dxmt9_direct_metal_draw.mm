@@ -523,6 +523,27 @@ struct DirectRenderEncoder {
         static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(vertexStart),
         static_cast<NSUInteger>(count), static_cast<NSUInteger>(instances), 0);
   }
+
+  void bindMeshArgumentTableIfNeeded(bool& alreadyBound) {
+    if (alreadyBound) return;
+    if (@available(macOS 26.0, *)) {
+      id<MTL4RenderCommandEncoder> enc4 =
+          metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(mtl4);
+      [enc4 setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(vsTable)
+                    atStages:MTLRenderStageMesh];
+      alreadyBound = true;
+    }
+  }
+
+  void drawMeshThreadgroups(u32 gridW, u32 gridH, u32 instances, u32 tgThreads) {
+    if (@available(macOS 26.0, *)) {
+      id<MTL4RenderCommandEncoder> enc4 =
+          metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(mtl4);
+      [enc4 drawMeshThreadgroups:MTLSizeMake(gridW, gridH, instances)
+          threadsPerObjectThreadgroup:MTLSizeMake(1u, 1u, 1u)
+            threadsPerMeshThreadgroup:MTLSizeMake(tgThreads, 1u, 1u)];
+    }
+  }
 #pragma clang diagnostic pop
 };
 
@@ -745,7 +766,9 @@ IndexedRepeatResult MetalDirectBackendOps::tryRepeatIndexed(
       cachedIbHandle_ != s.indexBuffer || !cachedIbBuffer_.handle || !cachedIbGpuAddr_ ||
       !inStreamBufferOverrides_.empty() || deferredOcclusionScope_ ||
       activePassVisibilityCounting_ || tableTexInvalidated_ || tableBufInvalidated_ ||
-      bindingShadow_.auxTouchedTexSamp0 || passTexRevalidateMask_ ||
+      lastDrawMeshEmulationMode_ != 0u || lastDrawWasPointPrim_ ||
+      s.renderStates[RS_FILL_MODE] == 1u || bindingShadow_.auxTouchedTexSamp0 ||
+      passTexRevalidateMask_ ||
       (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_) ||
       (s.dirtyStreamMask & cachedConsumedStreams_) || (dirty & allowed) != dirty) {
     if (countersEnabled_) {
@@ -943,7 +966,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   // Indexed/skinned shaders (hasRelativeConstReads) use a single flat VsConsts/PsConsts
   // buffer at slot 0 so dynamic bone loads (`c[a0.x + k]`) compile to a single AGX load
   // instead of an 11-way bank switch; non-indexed shaders keep 11-bank / 7-bank sub-banks.
-  const bool useDirectVsBanks = bool(s.vertexShader) && !cachedVsUsage_->constants.indexedFloat &&
+  u32 meshWrapMaskLo = 0u;
+  u32 meshWrapMaskHi = 0u;
+  for (u32 i = 0u; i < 8u; ++i) {
+    meshWrapMaskLo |= (s.renderStates[RS_WRAP0 + i] & 0xfu) << (i * 4u);
+    meshWrapMaskHi |= (s.renderStates[RS_WRAP8 + i] & 0xfu) << (i * 4u);
+  }
+  const u32 wrapActiveMask = (meshWrapMaskLo | meshWrapMaskHi);
+  const auto meshMode = shaders::generated::resolveMeshEmulationMode(
+      s.renderStates[RS_FILL_MODE], wrapActiveMask, draw.primitiveType);
+  const u8 meshModeRaw = static_cast<u8>(meshMode);
+  const bool useMeshEmulation = meshMode != shaders::generated::MeshEmulationMode::None;
+  if (useMeshEmulation) {
+    (void)ensureDirectVsBankDummy();
+  }
+  const bool useDirectVsBanks = !useMeshEmulation && bool(s.vertexShader) &&
+                                !cachedVsUsage_->constants.indexedFloat &&
                                 !cachedVsUsage_->constants.unknown && ensureDirectVsBankDummy();
   const bool useDirectPsBanks = bool(s.pixelShader) && !cachedPsUsage_->constants.indexedFloat &&
                                 !cachedPsUsage_->constants.unknown && ensureDirectVsBankDummy();
@@ -1113,6 +1151,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         up != cachedStageInUp_ || indexed != cachedStageInIndexed_ ||
         baseVertexNeg != cachedStageInBaseVertexNeg_ || (up && stride != cachedStageInStride_);
   }
+  if (lastDrawMeshEmulationMode_ != 0u && !useMeshEmulation) {
+    stageInDirty = true;
+  }
   if (stageInDirty) {
     std::optional<ffp::FixedFunctionVertexLayout> fixedFfpLayout;
     if (!s.vertexShader || (!up && !stride)) {
@@ -1127,7 +1168,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     }
     bool useStageInLocal = false;
-    if (!debug::forceFullscreenVertexShader()) {
+    if (!debug::forceFullscreenVertexShader() && !useMeshEmulation) {
       shaders::VertexStreamRuntimeFacts streamFacts{};
       streamFacts.nonNullMask = up ? 1u : 0u;
       streamFacts.validOffsetMask = up ? 1u : 0u;
@@ -1213,8 +1254,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     stride = cachedStageInStride_;
   }
   const shaders::VertexDescriptorSpec& stageInSpec = cachedStageInSpec_;
-  const bool useStageIn = cachedStageInUse_;
-  const std::uint64_t stageInHash = cachedStageInHash_;
+  const bool useStageIn = cachedStageInUse_ && !useMeshEmulation;
+  const std::uint64_t stageInHash = useStageIn ? cachedStageInHash_ : 0ull;
   const bool isPointPrim = (topology == PrimitiveType::PointList);
   std::uint64_t rawPullStridesHash = 0u;
   if (!useStageIn) {
@@ -1234,7 +1275,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (useStageIn != lastDrawUsedStageIn_ || (useStageIn && stageInHash != lastDrawStageInHash_) ||
       (!useStageIn && rawPullStridesHash != lastDrawRawPullStridesHash_) ||
       (!s.vertexShader && ffpLayoutHash != lastDrawFfpLayoutHash_) ||
-      isPointPrim != lastDrawWasPointPrim_) {
+      isPointPrim != lastDrawWasPointPrim_ || meshModeRaw != lastDrawMeshEmulationMode_) {
     dirty = dirty | DirectDirtyMask::Pipeline;
   }
 
@@ -1251,7 +1292,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   bool needsPipeline = has(dirty, DirectDirtyMask::Pipeline) ||
                        (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_);
   std::optional<DirectPsoInputs> memoInputs;
-  if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader &&
+  if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader && !useMeshEmulation &&
       !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_) {
     const DirectPsoDrawContext context{
         .formats = colorFormats(),
@@ -1303,6 +1344,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         lastDrawRawPullStridesHash_ = rawPullStridesHash;
         lastDrawFfpLayoutHash_ = ffpLayoutHash;
         lastDrawWasPointPrim_ = isPointPrim;
+        lastDrawMeshEmulationMode_ = 0u;
         clean(s, DirectDirtyMask::Pipeline);
         needsPipeline = false;
       }
@@ -1314,8 +1356,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     bool resolvedSamplerLodBias = false;
     bool resolvedFragmentlessDepthOnly = false;
     if (!resolveDrawPipelineSlow(s, draw, formats, stageInSpec, useStageIn, stageInHash,
-                                 isPointPrim, up, useDirectVsBanks, useDirectPsBanks, resolvedPso,
-                                 lodBiasBecameActive, resolvedSamplerLodBias,
+                                 isPointPrim, up, useDirectVsBanks, useDirectPsBanks, meshModeRaw,
+                                 resolvedPso, lodBiasBecameActive, resolvedSamplerLodBias,
                                  resolvedFragmentlessDepthOnly)) {
       return false;
     }
@@ -1328,6 +1370,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     lastDrawRawPullStridesHash_ = rawPullStridesHash;
     lastDrawFfpLayoutHash_ = ffpLayoutHash;
     lastDrawWasPointPrim_ = isPointPrim;
+    lastDrawMeshEmulationMode_ = meshModeRaw;
     clean(s, DirectDirtyMask::Pipeline);
     if (memoInputs) {
       psoMemo_.insert(*memoInputs, {bindingShadow_.lastBoundPsoHandle, resolvedSamplerLodBias,
@@ -2793,7 +2836,39 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (deferredOcclusionScope_ && !armDeferredOcclusionScopeForDraw()) {
     return logDirectWireFailure(activeSeqId_);
   }
-  if (draw.primitiveType == 6) {
+  if (useMeshEmulation) {
+    const u32 primCount = draw.primitiveCount;
+    if (primCount > 0u) {
+      const u32 totalGroups = (primCount + 7u) / 8u;
+      const u32 gridW = std::min<u32>(totalGroups, 32768u);
+      const u32 gridH = (totalGroups + gridW - 1u) / gridW;
+      const u32 tgThreads =
+          meshMode == shaders::generated::MeshEmulationMode::CylindricalWrapLine ? 16u : 24u;
+      state::MeshDrawParams mp{};
+      mp.primitiveType = draw.primitiveType;
+      mp.primitiveCount = primCount;
+      mp.startVertex = indexed ? static_cast<u32>(effectiveStartIndex) : 0u;
+      mp.baseVertex = 0;
+      mp.indexFormat = indexed ? (type == IndexType::UInt32 ? 2u : 1u) : 0u;
+      mp.cullMode = s.renderStates[RS_CULL_MODE];
+      mp.gridWidth = gridW;
+      mp.wrapMaskLo = meshWrapMaskLo;
+      mp.wrapMaskHi = meshWrapMaskHi;
+      encoder.bindMeshArgumentTableIfNeeded(activePassMeshArgTableBound_);
+      encoder.setVertexBytes(&mp, sizeof(mp), 2u);
+      if (indexed) {
+        const u64 idxGpuAddr =
+            indices.gpuAddress ? (indices.gpuAddress + indices.offset)
+                               : (metal_direct::bufferGpuAddress(indices.buffer) + indices.offset);
+        encoder.setVertexBufferAddress(idxGpuAddr, 4u);
+      } else {
+        encoder.setVertexBufferAddress(directVsBankDummyGpuAddr_, 4u);
+      }
+      bindingShadow_.invalidateVsBank(1u);
+      bindingShadow_.invalidateVsBank(2u);
+      encoder.drawMeshThreadgroups(gridW, gridH, std::max<u32>(1u, instances), tgThreads);
+    }
+  } else if (draw.primitiveType == 6) {
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&
         ensureStaticFanIndexBuffer(draw.primitiveCount)) {
       encoder.drawIndexedPrimitives(
@@ -2988,8 +3063,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
     const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
     bool useStageIn, std::uint64_t stageInHash, bool isPointPrim, bool up, bool useDirectVsBanks,
-    bool useDirectPsBanks, metal_base::MtlRenderPipelineRef& outPso, bool& outLodBiasBecameActive,
-    bool& outSamplerLodBias, bool& outFragmentlessDepthOnly) {
+    bool useDirectPsBanks, std::uint8_t meshEmulationMode, metal_base::MtlRenderPipelineRef& outPso,
+    bool& outLodBiasBecameActive, bool& outSamplerLodBias, bool& outFragmentlessDepthOnly) {
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
@@ -3179,6 +3254,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   variantFacts.hasProgrammablePixelShader = static_cast<bool>(s.pixelShader);
   variantFacts.vsDirectBankedFloat = useDirectVsBanks;
   variantFacts.psDirectBankedFloat = useDirectPsBanks;
+  variantFacts.meshEmulationMode = meshEmulationMode;
   variantFacts.trimVsOut = shouldTrimVsOut(vsRefPtr->hash, psRefPtr->hash);
   variantFacts.disableFog = debug::disableFog();
   variantFacts.forceFragmentShaderColor = debug::forceFragmentShaderColor();

@@ -989,6 +989,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.fcFogEligible = false;
   abi.vsOutLayout = ctx.vsOutLayout;
   abi.ditherTargetPacked = ctx.ditherTargetPacked;
+  abi.meshEmulationMode = (mod.stage == D3DShaderStage::Vertex) ? ctx.meshEmulationMode : 0u;
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
@@ -999,7 +1000,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
     abi.vsOutLayout.color = false;
     abi.vsOutLayout.secondaryColor = false;
     abi.vsOutLayout.fogFactor = false;
-    abi.vsOutLayout.pointSize = false;
+    abi.vsOutLayout.pointSize = (abi.meshEmulationMode == 1u);
     abi.vsOutLayout.extraVaryingCount = 0u;
   }
   abi.stripAlphaTestForDebug = ctx.stripAlphaTestForDebug;
@@ -1103,10 +1104,11 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
       }
     }
     const bool useStageIn = ctx.useStageInVertexFetch && abi.needsVertexFetch &&
-                            allStageInSupported && !abi.forceFullscreenVertex;
+                            allStageInSupported && !abi.forceFullscreenVertex &&
+                            abi.meshEmulationMode == 0u;
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
     abi.usesProgVsFixup = true;
-    abi.usesVsBankedFloat = ctx.vsDirectBankedFloat;
+    abi.usesVsBankedFloat = (abi.meshEmulationMode == 0u) && ctx.vsDirectBankedFloat;
     u16 bankMask = 0u;
     bool hasRuntimeIntConst = false;
     bool hasRuntimeBoolConst = false;

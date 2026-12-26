@@ -462,6 +462,7 @@ u64 computeCanonicalShaderVariantKeyHash(const ShaderVariantKey& key) noexcept {
   hash = mix(hash, key.floatRtOneFillPacked);
   hash = mix(hash, static_cast<u64>(key.halfSampleSafeMask));
   hash = mix(hash, static_cast<u64>(key.ditherTargetPacked));
+  hash = mix(hash, static_cast<u64>(key.meshEmulationMode));
   hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
   hash = mix(hash, key.vertexDescriptorHash);
   hash = mix(hash, key.sampleCount);

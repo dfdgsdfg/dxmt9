@@ -473,6 +473,67 @@ metal_direct::ScopedObjC<MTL4RenderPipelineDescriptor*> newMetal4RenderPipelineD
 }
 
 API_AVAILABLE(macos(26.0))
+metal_direct::ScopedObjC<MTL4MeshRenderPipelineDescriptor*> newMetal4MeshRenderPipelineDescriptor(
+    Metal4CompilerBundle* bundle, const Metal4RenderStageFunctions& stages,
+    const metal_base::RenderPipelineDesc& info) {
+  if (!bundle || !stages.vertexLibrary) {
+    return {};
+  }
+  auto desc = metal_direct::adoptObjC([[MTL4MeshRenderPipelineDescriptor alloc] init]);
+  if (!desc) {
+    return {};
+  }
+  for (unsigned i = 0; i < 8u; ++i) {
+    MTL4RenderPipelineColorAttachmentDescriptor* ca = desc.get().colorAttachments[i];
+    ca.pixelFormat = toMetalPixelFormat(info.colors[i].pixel_format);
+    ca.blendingState =
+        info.colors[i].blending_enabled ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
+    ca.writeMask = static_cast<MTLColorWriteMask>(info.colors[i].write_mask);
+    ca.alphaBlendOperation = static_cast<MTLBlendOperation>(info.colors[i].alpha_blend_operation);
+    ca.rgbBlendOperation = static_cast<MTLBlendOperation>(info.colors[i].rgb_blend_operation);
+    ca.sourceRGBBlendFactor = static_cast<MTLBlendFactor>(info.colors[i].src_rgb_blend_factor);
+    ca.sourceAlphaBlendFactor = static_cast<MTLBlendFactor>(info.colors[i].src_alpha_blend_factor);
+    ca.destinationRGBBlendFactor = static_cast<MTLBlendFactor>(info.colors[i].dst_rgb_blend_factor);
+    ca.destinationAlphaBlendFactor =
+        static_cast<MTLBlendFactor>(info.colors[i].dst_alpha_blend_factor);
+  }
+  desc.get().alphaToCoverageState = info.alpha_to_coverage_enabled
+                                        ? MTL4AlphaToCoverageStateEnabled
+                                        : MTL4AlphaToCoverageStateDisabled;
+  desc.get().rasterizationEnabled = info.rasterization_enabled ? YES : NO;
+  desc.get().rasterSampleCount = std::max<NSUInteger>(1u, info.raster_sample_count);
+  if (stages.colorAttachmentMappingInherited) {
+    desc.get().colorAttachmentMappingState =
+        MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
+  }
+  id<MTLLibrary> meshLib =
+      metal_direct::mtlLibrary(metal_base::MtlLibraryRef{stages.vertexLibrary.handle});
+  auto meshDesc = makeMetal4FunctionDescriptor(meshLib, stages.vertexName, nullptr);
+  if (!meshDesc) {
+    return {};
+  }
+  desc.get().meshFunctionDescriptor = meshDesc.get();
+  if (stages.fragmentLibrary) {
+    id<MTLLibrary> fsLib =
+        metal_direct::mtlLibrary(metal_base::MtlLibraryRef{stages.fragmentLibrary.handle});
+    auto fsDesc =
+        makeMetal4FunctionDescriptor(fsLib, stages.fragmentName, &stages.fragmentConstants);
+    if (!fsDesc) {
+      return {};
+    }
+    desc.get().fragmentFunctionDescriptor = fsDesc.get();
+  } else if (info.rasterization_enabled && bundle->noopFsLibrary) {
+    auto noopDesc =
+        makeMetal4FunctionDescriptor(bundle->noopFsLibrary.get(), "dxmt9_noop_fs", nullptr);
+    if (!noopDesc) {
+      return {};
+    }
+    desc.get().fragmentFunctionDescriptor = noopDesc.get();
+  }
+  return desc;
+}
+
+API_AVAILABLE(macos(26.0))
 id<MTLRenderPipelineState> tryLookupMetal4Archive(metal_base::MtlArchiveRef archive,
                                                   MTL4RenderPipelineDescriptor* desc) {
   if (!archive || !desc) {
@@ -818,6 +879,23 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     @autoreleasepool {
       id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
       auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
+      if (stages.isMeshPipeline) {
+        auto meshDesc = newMetal4MeshRenderPipelineDescriptor(bundle, stages, info);
+        if (!bundle || !bundle->compiler || !meshDesc) {
+          return {};
+        }
+        NSError* compileError = nil;
+        id<MTLRenderPipelineState> compiledPso =
+            [bundle->compiler.get() newRenderPipelineStateWithDescriptor:meshDesc.get()
+                                                     compilerTaskOptions:nil
+                                                                   error:&compileError];
+        if (!compiledPso && compileError) {
+          NSString* errDesc = [compileError localizedDescription];
+          util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler", "mesh PSO compile failed: %s",
+                     errDesc ? errDesc.UTF8String : "unknown");
+        }
+        return metal_direct::adoptNewRetained<metal_base::MtlRenderPipelineHandle>(compiledPso);
+      }
       auto desc = newMetal4RenderPipelineDescriptor(bundle, stages, info, vertexDescriptor);
       if (!bundle || !bundle->compiler || !desc) {
         return {};

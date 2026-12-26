@@ -146,6 +146,25 @@ struct FsVolatile {
 static_assert(sizeof(FsVolatile) == 16,
               "FsVolatile layout must match the MSL struct bound at fragment buffer 5");
 
+// Per-draw uniform parameters bound at slot 2 for Metal 4 mesh shader
+// primitive emulation (D3DFILL_POINT and D3DRS_WRAP0..15).
+struct MeshDrawParams {
+  u32 primitiveType = 0u;
+  u32 primitiveCount = 0u;
+  u32 startVertex = 0u;
+  i32 baseVertex = 0;
+  u32 indexFormat = 0u;  // 0 = non-indexed, 1 = UInt16, 2 = UInt32
+  u32 cullMode = 1u;     // D3DCULL_* (1=NONE, 2=CW, 3=CCW)
+  u32 gridWidth = 1u;
+  u32 _pad0 = 0u;
+  u32 wrapMaskLo = 0u;  // 4 bits per WRAP0..7
+  u32 wrapMaskHi = 0u;  // 4 bits per WRAP8..15
+  u32 _pad1 = 0u;
+  u32 _pad2 = 0u;
+};
+static_assert(sizeof(MeshDrawParams) == 48,
+              "MeshDrawParams layout must match MSL Dxmt9MeshDrawParams");
+
 template <typename T>
 constexpr u32 packBoolConstantMask(const std::array<T, core::kMaxBoolConstants>& bools) noexcept {
   u32 mask = 0;

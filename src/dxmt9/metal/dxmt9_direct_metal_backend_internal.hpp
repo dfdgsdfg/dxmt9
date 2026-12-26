@@ -558,7 +558,8 @@ private:
       const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
       const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
       bool useStageIn, std::uint64_t stageInHash, bool isPointPrim, bool up, bool useDirectVsBanks,
-      bool useDirectPsBanks, metal_base::MtlRenderPipelineRef& outPso, bool& outLodBiasBecameActive,
+      bool useDirectPsBanks, std::uint8_t meshEmulationMode,
+      metal_base::MtlRenderPipelineRef& outPso, bool& outLodBiasBecameActive,
       bool& outSamplerLodBias, bool& outFragmentlessDepthOnly);
   [[gnu::noinline]] bool prepareFfpVertexConstantsSlow(const DirectEncodeState& s,
                                                        bool forceUpload) noexcept;
@@ -656,6 +657,7 @@ private:
   DirectBindingShadow bindingShadow_{};
   bool lastDrawUsedStageIn_ = false;
   bool lastDrawWasPointPrim_ = false;
+  std::uint8_t lastDrawMeshEmulationMode_ = 0u;
   std::uint64_t lastDrawStageInHash_ = 0u;
   std::uint64_t lastDrawRawPullStridesHash_ = 0u;
   std::uint64_t lastDrawFfpLayoutHash_ = 0u;
@@ -713,6 +715,7 @@ private:
   std::size_t activeCbVisibilityNextSlot_ = 0;
   bool activePassHasVisibilityBuffer_ = false;
   bool activePassVisibilityCounting_ = false;
+  bool activePassMeshArgTableBound_ = false;
   obj_handle_t activePassVisibilityBufferHandle_ = kNullObjHandle;
   query::OcclusionScopeRef deferredOcclusionScope_{};
   std::vector<VisibilityBufferSlice> cbVisibilityBuffers_;

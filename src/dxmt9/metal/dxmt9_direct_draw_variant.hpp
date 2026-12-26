@@ -79,6 +79,7 @@ struct DirectDrawVariantFacts {
   std::uint32_t psUsedSamplerMask = 0u;
   bool psWritesDepth = false;
   bool psUsesDiscard = false;
+  std::uint8_t meshEmulationMode = 0u;
   bool fusedSubpassActive = false;
   std::array<std::uint8_t, 4> fusedTileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<std::uint8_t, 4> fusedTileLogicalSlots{0xffu, 0xffu, 0xffu, 0xffu};
@@ -161,6 +162,7 @@ struct ResolvedDrawVariant {
   key.psDirectBankedFloat = facts.psDirectBankedFloat;
   key.ditherTargetPacked = convert::packDitherTargetKinds(
       s.renderStates[core::RS_DITHER_ENABLE] != 0u, facts.colorFormats);
+  key.meshEmulationMode = facts.meshEmulationMode;
   if (facts.hasProgrammablePixelShader) {
     std::uint16_t halfMask = 0u;
     std::uint32_t psSamp = facts.psUsedSamplerMask & 0xffffu;
@@ -192,6 +194,13 @@ struct ResolvedDrawVariant {
     key.fragmentlessDepthOnly = true;
     resolvedVsOut = shaders::positionOnlyVSOutLayout();
     resolvedVsOut.pointSize = facts.isPointPrimitive;
+    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+  }
+  if (facts.meshEmulationMode == 1u) {
+    resolvedVsOut.pointSize = true;
+    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+  } else if (facts.meshEmulationMode >= 2u) {
+    resolvedVsOut.pointSize = false;
     key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
   }
   if (facts.fusedSubpassActive) {
@@ -235,6 +244,7 @@ inline void applyResolvedVariantToSourceContext(drawshader::ShaderSourceContext&
   source.halfSampleSafeMask = key.halfSampleSafeMask;
   source.ps1ProjectedDivisorPacked = key.ps1ProjectedDivisorPacked;
   source.ditherTargetPacked = key.ditherTargetPacked;
+  source.meshEmulationMode = key.meshEmulationMode;
   source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
   source.multisampleMaskActive = key.multisampleMaskActive;
   if (key.usesColorAttachmentMapping) {

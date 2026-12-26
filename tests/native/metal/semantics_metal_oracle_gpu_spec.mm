@@ -2605,6 +2605,509 @@ void testOrderedBayerDither16BitDualBackendGpuGrounding(id<MTLDevice> dev, id<MT
   std::cout << "  D3DRS_DITHERENABLE (16-bit 4x4 Bayer MSL + Direct AIR) GPU Grounding: PASS\n";
 }
 
+// ============================================================================
+// Tier 2 D3D7/D3D8/D3D9 Compatibility Pack GPU Grounding Oracles
+// ============================================================================
+
+void testFillPointMeshShaderGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 16, kH = 16;
+  core::VertexDeclSnapshot decl{};
+  decl.elements = {
+      {0u, 0u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat4), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsagePositionT), 0u},
+      {0u, 16u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeD3DColor), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsageColor), 0u},
+  };
+  decl.streams[0].stride = 20u;
+  core::FfpVertexKey vk{};
+  vk.hash = 0xf111b011ull;
+  drawshader::ShaderSourceContext vsCtx{};
+  vsCtx.vertexDecl = decl;
+  vsCtx.vsOutLayout = shaders::fullVSOutLayout();
+  vsCtx.vsOutLayout.pointSize = true;
+  vsCtx.useStageInVertexFetch = false;
+  vsCtx.meshEmulationMode =
+      static_cast<std::uint8_t>(shaders::generated::MeshEmulationMode::FillPoint);
+
+  auto vsIr = ir::lowerFfpVertexToSsaIr(vk, vsCtx, false);
+  check(vsIr.has_value() && ir::verifyIr(*vsIr).has_value(),
+        "FillPoint FFP mesh VS IR must lower and verify");
+  ir::optimizeSsaIr(*vsIr, ir::IrOptOptions{.fastMath = true});
+  auto vsMsl = ir::tryEmitRuntimeMsl(*vsIr);
+  check(vsMsl.has_value(), "FillPoint mesh MSL emit failed");
+
+  NSError* err = nil;
+  id<MTLLibrary> meshLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl->c_str()]
+                                             options:nil
+                                               error:&err];
+  check(meshLib != nil, std::string("FillPoint mesh MSL compile failed: ") +
+                            (err ? err.localizedDescription.UTF8String : "unknown"));
+  NSString* fsMsl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    struct VSOutMsl {
+      float4 position [[position, invariant]];
+      float4 color;
+      float4 secondaryColor;
+      float4 texcoord0; float4 texcoord1; float4 texcoord2; float4 texcoord3;
+      float4 texcoord4; float4 texcoord5; float4 texcoord6; float4 texcoord7;
+      float fogFactor;
+      float pointSize [[point_size]];
+    };
+    fragment float4 fs_pt(VSOutMsl in [[stage_in]]) { return in.color; }
+  )";
+  id<MTLLibrary> fsLib = [dev newLibraryWithSource:fsMsl options:nil error:&err];
+  check(fsLib != nil, "FillPoint FS MSL compile failed");
+  MTLMeshRenderPipelineDescriptor* md = [[MTLMeshRenderPipelineDescriptor alloc] init];
+  md.meshFunction = [meshLib newFunctionWithName:@"dxmt9_mesh"];
+  md.fragmentFunction = [fsLib newFunctionWithName:@"fs_pt"];
+  md.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso =
+      [dev newRenderPipelineStateWithMeshDescriptor:md
+                                            options:MTLPipelineOptionNone
+                                         reflection:nil
+                                              error:&err];
+  check(pso != nil, std::string("FillPoint mesh PSO creation failed: ") +
+                        (err ? err.localizedDescription.UTF8String : "unknown"));
+
+  struct PtVtx {
+    float x, y, z, w;
+    std::uint32_t bgra;
+  };
+  // CW triangle in screen space (y+ down): (2,2) -> (13,2) -> (2,13)
+  const PtVtx verts[3] = {
+      {2.0f, 2.0f, 0.5f, 1.0f, 0xff00ff00u},
+      {13.0f, 2.0f, 0.5f, 1.0f, 0xff00ff00u},
+      {2.0f, 13.0f, 0.5f, 1.0f, 0xff00ff00u},
+  };
+  id<MTLBuffer> vbuf = [dev newBufferWithBytes:verts
+                                        length:sizeof(verts)
+                                       options:MTLResourceStorageModeShared];
+  state::FfpVsConsts fc{};
+  fc.viewportSize = {float(kW), float(kH)};
+  fc.pointSize = 2.0f;
+  fc.pointSizeMin = 1.0f;
+  fc.pointSizeMax = 8.0f;
+  state::DrawVolatile dv{};
+  dv.vertexStreamStride = sizeof(PtVtx);
+  id<MTLBuffer> dummyIdx = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+  id<MTLTexture> rt = makeRgba32fTarget(dev, kW, kH);
+
+  auto runCull = [&](std::uint32_t cullMode) {
+    state::MeshDrawParams mp{};
+    mp.primitiveType = 4u;
+    mp.primitiveCount = 1u;
+    mp.cullMode = cullMode;
+    mp.gridWidth = 1u;
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setMeshBuffer:vbuf offset:0 atIndex:1];
+    [enc setMeshBytes:&mp length:sizeof(mp) atIndex:2];
+    [enc setMeshBytes:&fc length:sizeof(fc) atIndex:3];
+    [enc setMeshBuffer:dummyIdx offset:0 atIndex:4];
+    [enc setMeshBytes:&dv length:sizeof(dv) atIndex:5];
+    [enc drawMeshThreadgroups:MTLSizeMake(1, 1, 1)
+        threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
+          threadsPerMeshThreadgroup:MTLSizeMake(24, 1, 1)];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "FillPoint mesh CB failed");
+    return readRgba32f(rt, kW, kH);
+  };
+
+  const auto imgNone = runCull(1u);
+  const auto imgCw = runCull(2u);
+  const auto imgCcw = runCull(3u);
+  check(imgNone[2 * kW + 2][1] > 0.9f && imgNone[2 * kW + 13][1] > 0.9f &&
+            imgNone[13 * kW + 2][1] > 0.9f && imgNone[6 * kW + 6][1] < 0.1f,
+        "D3DFILL_POINT CULL_NONE must light corners only");
+  check(imgCcw[2 * kW + 2][1] > 0.9f && imgCcw[6 * kW + 6][1] < 0.1f,
+        "D3DFILL_POINT CULL_CCW must keep CW triangle corners");
+  check(imgCw[2 * kW + 2][1] < 0.1f && imgCw[2 * kW + 13][1] < 0.1f && imgCw[13 * kW + 2][1] < 0.1f,
+        "D3DFILL_POINT CULL_CW must cull CW triangle corners");
+  std::cout << "  D3DFILL_POINT (Mesh Shader Projective Culling) GPU Grounding: PASS\n";
+}
+
+void testCylindricalWrapMeshShaderGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 16, kH = 4;
+  // 1D gradient texture: u near 0/1 = Red, u near 0.5 = Blue.
+  MTLTextureDescriptor* td =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                         width:16
+                                                        height:1
+                                                     mipmapped:NO];
+  td.storageMode = MTLStorageModeShared;
+  td.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> gradTex = [dev newTextureWithDescriptor:td];
+  std::uint8_t texels[16 * 4]{};
+  for (int x = 0; x < 16; ++x) {
+    const float u = (float(x) + 0.5f) / 16.0f;
+    const float dist = std::fabs(u - 0.5f) * 2.0f;  // 1 at seam (0/1), 0 at center (0.5)
+    texels[x * 4 + 0] = static_cast<std::uint8_t>(std::round(dist * 255.0f));
+    texels[x * 4 + 1] = 0u;
+    texels[x * 4 + 2] = static_cast<std::uint8_t>(std::round((1.0f - dist) * 255.0f));
+    texels[x * 4 + 3] = 255u;
+  }
+  [gradTex replaceRegion:MTLRegionMake2D(0, 0, 16, 1)
+             mipmapLevel:0
+               withBytes:texels
+             bytesPerRow:64];
+
+  core::VertexDeclSnapshot decl{};
+  decl.elements = {
+      {0u, 0u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat4), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsagePositionT), 0u},
+      {0u, 16u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat2), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsageTexcoord), 0u},
+  };
+  decl.streams[0].stride = 24u;
+  core::FfpVertexKey vk{};
+  vk.hash = 0xc111d4a7ull;
+  drawshader::ShaderSourceContext vsCtx{};
+  vsCtx.vertexDecl = decl;
+  vsCtx.vsOutLayout = shaders::fullVSOutLayout();
+  vsCtx.vsOutLayout.pointSize = false;
+  vsCtx.useStageInVertexFetch = false;
+
+  NSString* fsMsl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    struct VSOutMsl {
+      float4 position [[position, invariant]];
+      float4 color;
+      float4 secondaryColor;
+      float4 texcoord0; float4 texcoord1; float4 texcoord2; float4 texcoord3;
+      float4 texcoord4; float4 texcoord5; float4 texcoord6; float4 texcoord7;
+      float fogFactor;
+    };
+    fragment float4 fs_wrap(VSOutMsl in [[stage_in]], texture2d<float> t [[texture(0)]]) {
+      constexpr sampler s(coord::normalized, filter::linear, address::repeat);
+      return t.sample(s, in.texcoord0.xy);
+    }
+  )";
+  NSError* err = nil;
+  id<MTLLibrary> fsLib = [dev newLibraryWithSource:fsMsl options:nil error:&err];
+  check(fsLib != nil, "wrap FS compile failed");
+
+  struct WrapVtx {
+    float x, y, z, w, u, v;
+  };
+  id<MTLBuffer> dummyIdx = [dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+  state::FfpVsConsts fc{};
+  fc.viewportSize = {float(kW), float(kH)};
+  state::DrawVolatile dv{};
+  dv.vertexStreamStride = sizeof(WrapVtx);
+  id<MTLTexture> rt = makeRgba32fTarget(dev, kW, kH);
+
+  // Triangle mode: quad spanning u=0.9 -> u=0.1 across viewport.
+  {
+    vsCtx.meshEmulationMode =
+        static_cast<std::uint8_t>(shaders::generated::MeshEmulationMode::CylindricalWrapTri);
+    auto vsIr = ir::lowerFfpVertexToSsaIr(vk, vsCtx, false);
+    check(vsIr.has_value() && ir::verifyIr(*vsIr).has_value(), "wrap tri IR failed");
+    ir::optimizeSsaIr(*vsIr, ir::IrOptOptions{.fastMath = true});
+    auto vsMsl = ir::tryEmitRuntimeMsl(*vsIr);
+    check(vsMsl.has_value(), "wrap tri MSL emit failed");
+    id<MTLLibrary> mLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl->c_str()]
+                                            options:nil
+                                              error:&err];
+    check(mLib != nil, std::string("wrap tri MSL compile failed: ") +
+                           (err ? err.localizedDescription.UTF8String : "unknown"));
+    MTLMeshRenderPipelineDescriptor* md = [[MTLMeshRenderPipelineDescriptor alloc] init];
+    md.meshFunction = [mLib newFunctionWithName:@"dxmt9_mesh"];
+    md.fragmentFunction = [fsLib newFunctionWithName:@"fs_wrap"];
+    md.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> pso =
+        [dev newRenderPipelineStateWithMeshDescriptor:md
+                                              options:MTLPipelineOptionNone
+                                           reflection:nil
+                                                error:&err];
+    check(pso != nil, "wrap tri PSO failed");
+    const WrapVtx triVerts[6] = {
+        {-0.5f, -0.5f, 0.5f, 1.0f, 0.9f, 0.5f},
+        {float(kW) - 0.5f, -0.5f, 0.5f, 1.0f, 0.1f, 0.5f},
+        {float(kW) - 0.5f, float(kH) - 0.5f, 0.5f, 1.0f, 0.1f, 0.5f},
+        {-0.5f, -0.5f, 0.5f, 1.0f, 0.9f, 0.5f},
+        {float(kW) - 0.5f, float(kH) - 0.5f, 0.5f, 1.0f, 0.1f, 0.5f},
+        {-0.5f, float(kH) - 0.5f, 0.5f, 1.0f, 0.9f, 0.5f},
+    };
+    id<MTLBuffer> vbuf = [dev newBufferWithBytes:triVerts
+                                          length:sizeof(triVerts)
+                                         options:MTLResourceStorageModeShared];
+    auto runTri = [&](std::uint32_t wrapMaskLo) {
+      state::MeshDrawParams mp{};
+      mp.primitiveType = 4u;
+      mp.primitiveCount = 2u;
+      mp.cullMode = 1u;
+      mp.gridWidth = 1u;
+      mp.wrapMaskLo = wrapMaskLo;
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+      rpd.colorAttachments[0].texture = rt;
+      rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+      [enc setRenderPipelineState:pso];
+      [enc setMeshBuffer:vbuf offset:0 atIndex:1];
+      [enc setMeshBytes:&mp length:sizeof(mp) atIndex:2];
+      [enc setMeshBytes:&fc length:sizeof(fc) atIndex:3];
+      [enc setMeshBuffer:dummyIdx offset:0 atIndex:4];
+      [enc setMeshBytes:&dv length:sizeof(dv) atIndex:5];
+      [enc setFragmentTexture:gradTex atIndex:0];
+      [enc drawMeshThreadgroups:MTLSizeMake(1, 1, 1)
+          threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
+            threadsPerMeshThreadgroup:MTLSizeMake(24, 1, 1)];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      return readRgba32f(rt, kW, kH);
+    };
+    const auto offPx = runTri(0u)[2 * kW + 8];
+    const auto onPx = runTri(1u)[2 * kW + 8];
+    check(offPx[2] > 0.8f, "unwrapped 0.9->0.1 midpoint must sample blue center (u=0.5)");
+    check(onPx[0] > 0.8f, "cylindrical wrap 0.9->0.1 midpoint must sample red seam (u=0/1)");
+  }
+
+  // Line mode: horizontal line spanning u=0.9 -> u=0.1 across row y=1.
+  {
+    vsCtx.meshEmulationMode =
+        static_cast<std::uint8_t>(shaders::generated::MeshEmulationMode::CylindricalWrapLine);
+    auto vsIr = ir::lowerFfpVertexToSsaIr(vk, vsCtx, false);
+    check(vsIr.has_value() && ir::verifyIr(*vsIr).has_value(), "wrap line IR failed");
+    ir::optimizeSsaIr(*vsIr, ir::IrOptOptions{.fastMath = true});
+    auto vsMsl = ir::tryEmitRuntimeMsl(*vsIr);
+    check(vsMsl.has_value(), "wrap line MSL emit failed");
+    id<MTLLibrary> mLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl->c_str()]
+                                            options:nil
+                                              error:&err];
+    check(mLib != nil, "wrap line MSL compile failed");
+    MTLMeshRenderPipelineDescriptor* md = [[MTLMeshRenderPipelineDescriptor alloc] init];
+    md.meshFunction = [mLib newFunctionWithName:@"dxmt9_mesh"];
+    md.fragmentFunction = [fsLib newFunctionWithName:@"fs_wrap"];
+    md.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> pso =
+        [dev newRenderPipelineStateWithMeshDescriptor:md
+                                              options:MTLPipelineOptionNone
+                                           reflection:nil
+                                                error:&err];
+    check(pso != nil, "wrap line PSO failed");
+    const WrapVtx lineVerts[2] = {
+        {0.0f, 1.0f, 0.5f, 1.0f, 0.9f, 0.5f},
+        {float(kW - 1), 1.0f, 0.5f, 1.0f, 0.1f, 0.5f},
+    };
+    id<MTLBuffer> vbuf = [dev newBufferWithBytes:lineVerts
+                                          length:sizeof(lineVerts)
+                                         options:MTLResourceStorageModeShared];
+    state::MeshDrawParams mp{};
+    mp.primitiveType = 2u;
+    mp.primitiveCount = 1u;
+    mp.gridWidth = 1u;
+    mp.wrapMaskLo = 1u;
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setMeshBuffer:vbuf offset:0 atIndex:1];
+    [enc setMeshBytes:&mp length:sizeof(mp) atIndex:2];
+    [enc setMeshBytes:&fc length:sizeof(fc) atIndex:3];
+    [enc setMeshBuffer:dummyIdx offset:0 atIndex:4];
+    [enc setMeshBytes:&dv length:sizeof(dv) atIndex:5];
+    [enc setFragmentTexture:gradTex atIndex:0];
+    [enc drawMeshThreadgroups:MTLSizeMake(1, 1, 1)
+        threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
+          threadsPerMeshThreadgroup:MTLSizeMake(16, 1, 1)];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    const auto lineMid = readRgba32f(rt, kW, kH)[1 * kW + 8];
+    check(lineMid[0] > 0.8f, "cylindrical wrap line 0.9->0.1 midpoint must sample red seam");
+  }
+  std::cout << "  D3DRS_WRAP0 (Mesh Shader Triangle + Line Cylindrical Wrap) GPU Grounding: PASS\n";
+}
+
+void testStrictFloatCrsAndPowDualBackendGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  auto reg = [](std::uint32_t type, std::uint32_t num, std::uint32_t swizOrMask) {
+    return 0x80000000u | ((type & 0x7u) << 28u) | ((type & 0x18u) << 8u) | (swizOrMask << 16u) |
+           (num & 0x7ffu);
+  };
+  dxmt9::d3d9bc::ShaderIR dec{};
+  dec.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  dec.major = 2u;
+  dec.minor = 0u;
+  dec.hash = 0xc2507001ull;
+  auto makeInst = [](std::uint32_t opcode, std::initializer_list<std::uint32_t> ops) {
+    dxmt9::d3d9bc::D3DDecodedInstruction inst{};
+    inst.opcode = opcode;
+    inst.operands.assign(ops.begin(), ops.end());
+    return inst;
+  };
+  // r0 = crs(c0, c1); r1.x = pow(c2.x, c3.x); r1.y = pow(c2.y, c3.y); oC0 = float4(r0.x, r1.x, r1.y, r0.z)
+  dec.instructions.push_back(makeInst(dxmt9::d3d9bc::kD3DSIO_CRS,
+                                      {reg(0u, 0u, 0xfu), reg(2u, 0u, 0xe4u), reg(2u, 1u, 0xe4u)}));
+  dec.instructions.push_back(makeInst(dxmt9::d3d9bc::kD3DSIO_POW,
+                                      {reg(0u, 1u, 0x1u), reg(2u, 2u, 0x00u), reg(2u, 3u, 0x00u)}));
+  dec.instructions.push_back(makeInst(dxmt9::d3d9bc::kD3DSIO_POW,
+                                      {reg(0u, 1u, 0x2u), reg(2u, 2u, 0x55u), reg(2u, 3u, 0x55u)}));
+  dec.instructions.push_back(
+      makeInst(dxmt9::d3d9bc::kD3DSIO_MOV, {reg(8u, 0u, 0x1u), reg(0u, 0u, 0x00u)}));
+  dec.instructions.push_back(
+      makeInst(dxmt9::d3d9bc::kD3DSIO_MOV, {reg(8u, 0u, 0x2u), reg(0u, 1u, 0x00u)}));
+  dec.instructions.push_back(
+      makeInst(dxmt9::d3d9bc::kD3DSIO_MOV, {reg(8u, 0u, 0x4u), reg(0u, 1u, 0x55u)}));
+  dec.instructions.push_back(
+      makeInst(dxmt9::d3d9bc::kD3DSIO_MOV, {reg(8u, 0u, 0x8u), reg(0u, 0u, 0xaau)}));
+
+  NSString* ffpVsMsl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    struct VSOutMsl {
+      float4 position [[position, invariant]];
+      float4 color;
+      float4 secondaryColor;
+      float4 texcoord0; float4 texcoord1; float4 texcoord2; float4 texcoord3;
+      float4 texcoord4; float4 texcoord5; float4 texcoord6; float4 texcoord7;
+      float fogFactor;
+      float pointSize [[point_size]];
+    };
+    struct VSOutAir {
+      float4 position [[position, invariant]];
+    };
+    vertex VSOutMsl vs_msl(uint vid [[vertex_id]]) {
+      const float2 p[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      VSOutMsl o{}; o.position = float4(p[vid], 0, 1); o.pointSize = 1.0f; return o;
+    }
+    vertex VSOutAir vs_air(uint vid [[vertex_id]]) {
+      const float2 p[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      VSOutAir o{}; o.position = float4(p[vid], 0, 1); return o;
+    }
+  )";
+  NSError* err = nil;
+  id<MTLLibrary> vsLib = [dev newLibraryWithSource:ffpVsMsl options:nil error:&err];
+  check(vsLib != nil, "strict CRS/POW VS compile failed");
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 4, 4);
+
+  state::PsConsts pc{};
+  const float inf = std::numeric_limits<float>::infinity();
+  // c0 = (2, 0, 0, 0), c1 = (0, 3, inf, 0) -> crs.x = 0*inf - 0*3 = 0, crs.z = 2*3 - 0*0 = 6
+  pc.psFloatConst[0] = {2.0f, 0.0f, 0.0f, 0.0f};
+  pc.psFloatConst[1] = {0.0f, 3.0f, inf, 0.0f};
+  // pow(0, 0) = 1.0, pow(inf, 0) = 1.0
+  pc.psFloatConst[2] = {0.0f, inf, 0.0f, 0.0f};
+  pc.psFloatConst[3] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+  for (const bool useAir : {false, true}) {
+    drawshader::ShaderSourceContext ctx{};
+    ctx.vsOutLayout = shaders::fullVSOutLayout();
+    ctx.fogActive = false;
+    auto irMod = ir::lowerD3dbcToSsaIr(dec, /*strictFloatEmulation=*/true);
+    check(!irMod.hasUnsupportedLowering, "strict CRS/POW lower failed");
+    ir::lowerRuntimeAbi(irMod, &dec, ctx, /*fastMath=*/false);
+    check(ir::verifyIr(irMod).has_value(), "strict CRS/POW IR verify failed");
+    id<MTLLibrary> fsLib = nil;
+    if (useAir) {
+      auto airOut = air::emitSsaIrToMetallib(
+          irMod, {.fastMath = false, .abiMode = air::AirAbiMode::RuntimeDirect});
+      check(airOut.has_value(), "strict CRS/POW AIR emit failed");
+      dispatch_data_t d =
+          dispatch_data_create(airOut->metallibBytes.data(), airOut->metallibBytes.size(),
+                               dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+      fsLib = [dev newLibraryWithData:d error:&err];
+    } else {
+      auto msl = ir::tryEmitRuntimeMsl(irMod);
+      check(msl.has_value(), "strict CRS/POW MSL emit failed");
+      MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
+      opts.mathMode = MTLMathModeSafe;
+      fsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:msl->c_str()]
+                                options:opts
+                                  error:&err];
+    }
+    check(fsLib != nil, "strict CRS/POW FS load failed");
+    MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+    pd.vertexFunction = [vsLib newFunctionWithName:useAir ? @"vs_air" : @"vs_msl"];
+    pd.fragmentFunction = [fsLib newFunctionWithName:@"dxmt9_fs"];
+    pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+    check(pso != nil, "strict CRS/POW PSO failed");
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setFragmentBytes:&pc length:sizeof(pc) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    const auto px = readRgba32f(rt, 4, 4)[0];
+    check(px[0] == 0.0f && px[1] == 1.0f && px[2] == 1.0f && std::fabs(px[3] - 6.0f) < 1e-4f,
+          std::string("strict CRS/POW mismatch on ") + (useAir ? "AIR" : "MSL"));
+  }
+  std::cout << "  Strict Float CRS (0*Inf=0) & POW (pow(0/Inf,0)=1) MSL + Direct AIR: PASS\n";
+}
+
+void testPalettizedComputeLutExpandGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  MTLTextureDescriptor* td =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:2
+                                                        height:2
+                                                     mipmapped:NO];
+  td.storageMode = MTLStorageModeShared;
+  td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+  id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+  check(tex != nil, "P8 compute target alloc failed");
+
+  std::array<std::uint32_t, 256> palA{};
+  palA[1] = 0x80ff0000u;  // ARGB: A=128, R=255, G=0, B=0
+  palA[2] = 0xff00ff00u;  // ARGB: A=255, R=0, G=255, B=0
+  std::array<std::uint32_t, 256> palB{};
+  palB[1] = 0x400000ffu;  // ARGB: A=64, R=0, G=0, B=255
+  palB[2] = 0xc0ffffffu;  // ARGB: A=192, R=255, G=255, B=255
+
+  const metal_base::MtlDeviceRef devRef{reinterpret_cast<std::uintptr_t>((__bridge void*)dev)};
+  const metal_base::MtlTextureRef texRef{reinterpret_cast<std::uintptr_t>((__bridge void*)tex)};
+  const std::array<std::uint8_t, 4> p8Idx{1u, 2u, 2u, 1u};
+  check(resources::Pool::expandPalettizedTextureLevelOnGpu(devRef, (__bridge void*)q, texRef, 0u,
+                                                           0u, 2u, 2u, 1u, false, p8Idx, palA),
+        "P8 GPU compute expand failed");
+  std::array<std::uint32_t, 4> got{};
+  [tex getBytes:got.data() bytesPerRow:8 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
+  check(got[0] == palA[1] && got[1] == palA[2] && got[2] == palA[2] && got[3] == palA[1],
+        "P8 compute LUT expansion palette A mismatch");
+
+  // Live palette swap -> palette B
+  check(resources::Pool::expandPalettizedTextureLevelOnGpu(devRef, (__bridge void*)q, texRef, 0u,
+                                                           0u, 2u, 2u, 1u, false, p8Idx, palB),
+        "P8 GPU compute palette swap failed");
+  [tex getBytes:got.data() bytesPerRow:8 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
+  check(got[0] == palB[1] && got[1] == palB[2] && got[2] == palB[2] && got[3] == palB[1],
+        "P8 compute LUT expansion palette B mismatch");
+
+  // A8P8 overrides alpha byte while keeping palette RGB
+  const std::array<std::uint8_t, 8> a8p8Idx{1u, 0x33u, 2u, 0x77u, 2u, 0xaau, 1u, 0xeeu};
+  check(resources::Pool::expandPalettizedTextureLevelOnGpu(devRef, (__bridge void*)q, texRef, 0u,
+                                                           0u, 2u, 2u, 1u, true, a8p8Idx, palB),
+        "A8P8 GPU compute expand failed");
+  [tex getBytes:got.data() bytesPerRow:8 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
+  check(got[0] == ((palB[1] & 0x00ffffffu) | 0x33000000u) &&
+            got[1] == ((palB[2] & 0x00ffffffu) | 0x77000000u) &&
+            got[2] == ((palB[2] & 0x00ffffffu) | 0xaa000000u) &&
+            got[3] == ((palB[1] & 0x00ffffffu) | 0xee000000u),
+        "A8P8 compute LUT expansion alpha override mismatch");
+  std::cout << "  P8/A8P8 Compute LUT Expansion (dxmt9_p8_expand_cs) GPU Grounding: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2639,6 +3142,10 @@ int main() {
       testLegacyFormatsUploadSampleAndReadbackGpuGrounding(dev, q);
       testFfpVertexTweeningDualBackendGpuGrounding(dev, q);
       testOrderedBayerDither16BitDualBackendGpuGrounding(dev, q);
+      testFillPointMeshShaderGpuGrounding(dev, q);
+      testCylindricalWrapMeshShaderGpuGrounding(dev, q);
+      testStrictFloatCrsAndPowDualBackendGpuGrounding(dev, q);
+      testPalettizedComputeLutExpandGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;

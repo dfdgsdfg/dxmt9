@@ -39,6 +39,7 @@ open Dxmt9Semantics.CrossPathRefinement
 open Dxmt9Semantics.TracingHresult
 open Dxmt9Semantics.TbdrPassKernel
 open Dxmt9Semantics.ShaderBankAbi
+open Dxmt9Semantics.MeshPrimitive
 
 namespace Dxmt9Semantics.Codegen
 
@@ -817,6 +818,24 @@ def emitShaderSemanticsHeader : String :=
         as "d3dbcResolveEffectiveWriteMask"
         (rawMask : "std::uint32_t", regKindOrd : "std::uint32_t",
          regIndex : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , ""
+    , "// Proved Metal 4 mesh shader primitive emulation gate (MeshPrimitiveSemantics.lean)."
+    , "enum class MeshEmulationMode : std::uint8_t {"
+    , "  None = 0u,"
+    , "  FillPoint = 1u,"
+    , "  CylindricalWrapTri = 2u,"
+    , "  CylindricalWrapLine = 3u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.MeshPrimitive.resolveMeshEmulationMode
+        as "resolveMeshEmulationMode"
+        (fillMode : "std::uint32_t", wrapActiveMask : "std::uint32_t",
+         primType : "std::uint32_t") -> "MeshEmulationMode"
+        ctors (Dxmt9Semantics.MeshPrimitive.MeshEmulationMode.none => "MeshEmulationMode::None",
+               Dxmt9Semantics.MeshPrimitive.MeshEmulationMode.fillPoint => "MeshEmulationMode::FillPoint",
+               Dxmt9Semantics.MeshPrimitive.MeshEmulationMode.cylindricalWrapTri => "MeshEmulationMode::CylindricalWrapTri",
+               Dxmt9Semantics.MeshPrimitive.MeshEmulationMode.cylindricalWrapLine => "MeshEmulationMode::CylindricalWrapLine")
     , ""
     , "}  // namespace dxmt9::shaders::generated"
     ]

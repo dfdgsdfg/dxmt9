@@ -17,7 +17,7 @@ Legend: `✅` implemented + tested | `⚠️` partial / narrow test / round-trip
 |---|---|
 | Unclassified silent drops | None open; remaining items below are partial implementations, explicit failures, or documented no-op/default contracts. |
 | Explicit unsupported / safe-reject | Non-default `D3DDECLMETHOD` `1..6`, `D3DSPR_TEMPFLOAT16`, `D3DSPR_LABEL`, N-patch patch draws/RS, `SetConvolutionMonoKernel`, `ComposeRects`, `RegisterSoftwareDevice`, `D3DRS_ANTIALIASEDLINEENABLE`, `D3DSAMP_ELEMENTINDEX`/`DMAPOFFSET` ([D3D9 spec §2.2](spec.md#22-explicitly-unsupported-render-and-sampler-states)), and legacy color/bump/depth/video/`RAWZ`/`NVDB`/`R2VB` formats ([formats spec](formats/spec.md)). |
-| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing works; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`, `D3DRS_WRAP0..15` cylindrical wrap. |
+| Deferred partial surfaces | `ProcessVertices`/SWVP beyond covered FFP + programmable VS subsets (exotic texture/lighting/clipping/multi-instance/generic decl edges), `P8`/`A8P8` direct core storage (A8R8G8B8 backing + Metal compute LUT kernel `dxmt9_p8_expand_cs` available; PE conformance rerun pending unixlib fix), `D3DRS_MULTISAMPLEANTIALIAS`. |
 | Intentional no-op / default contracts | `SetDialogBoxMode`, `ValidateDevice`, `PreLoad`, non-AUTOGEN `GenerateMipSubLevels`, `AddDirtyBox`, `Set/GetClipStatus` accumulation, `Set/GetNPatchMode`, `DeletePatch`, SwapChain Ex present stats, GPU thread priority, resource residency, cursor WindowServer integration. |
 
 ---
@@ -81,9 +81,10 @@ All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-siz
 
 | State | Code | Status | Notes |
 |---|---|---|---|
+| `FILLMODE` (`D3DFILL_POINT`) | 8 | ✅ | `D3DFILL_SOLID` / `D3DFILL_WIREFRAME` use Metal fill modes; `D3DFILL_POINT` lowers via Metal 4 Mesh Shader (`dxmt9_mesh`, `topology::point`) with exact homogeneous clip-space projective culling and clamped `[[point_size]]`. |
 | `LASTPIXEL` | 16 | 🟡 | Shadowed/round-tripped; accepted no-op (no Metal line last-pixel control). |
 | `DITHERENABLE` | 26 | ✅ | Ordered 4×4 Bayer dithering in SSA IR (both Direct AIR & MSL) for 16-bit color RTs (`B5G6R5`, `BGR5A1`, `ABGR4`); zero overhead on 32-bit/FP16 RTs (`D3DPRASTERCAPS_DITHER` advertised). |
-| `WRAP0`..`WRAP15` | `128..135`, `198..205` | 🟡 | Shadowed/round-tripped; accepted no-op (no cylindrical UV wrap in Metal sampler). |
+| `WRAP0`..`WRAP15` | `128..135`, `198..205` | ✅ | Shortest-arc cylindrical UV unwrapping via Metal 4 Mesh Shader (`dxmt9_mesh`, `topology::triangle`/`line`) across `texcoord0..7` and SM3 `extraVarying` `TEXCOORD8..15`; zero overhead when all wrap masks are `0`. |
 | `MULTISAMPLEANTIALIAS` | 161 | ⚠️ | Shadow/default only (`D3DRS_MULTISAMPLEMASK` works; Metal MSAA is per-attachment). |
 | `PATCHEDGESTYLE` | 163 | 🚫 | Shadowed only; N-patch deferred. |
 | `DEBUGMONITORTOKEN` | 165 | 🟡 | Generic shadow slot only; debug-time no-op. |
@@ -128,7 +129,7 @@ Shadowed, bridged via unix call, and applied to non-identity present path (`core
 
 ### B.10 Section summary
 
-Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and GammaRamp paths are wired into `draw_state` / `pipeline_cache` / `direct_metal_encoder`. Remaining open gaps: `MULTISAMPLEANTIALIAS`, `WRAP0..15` cylindrical wrap, N-patch RS, and `D3DCLIPSTATUS9` accumulation (intentional no-op).
+Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and GammaRamp paths are wired into `draw_state` / `pipeline_cache` / `direct_metal_encoder`. Remaining open gaps: `MULTISAMPLEANTIALIAS`, N-patch RS, and `D3DCLIPSTATUS9` accumulation (intentional no-op).
 
 ---
 

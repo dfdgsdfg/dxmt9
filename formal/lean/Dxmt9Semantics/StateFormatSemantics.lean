@@ -1162,4 +1162,22 @@ theorem bayer4x4_bijection_and_zero_mean :
     ditherTargetKindFromMetalFormat 115 = 0 := by
   decide
 
+-- ============================================================================
+-- Palettized LUT Expansion (`D3DFMT_P8` / `D3DFMT_A8P8`)
+-- ============================================================================
+
+/-- Canonical texel BGRA resolution for `P8` and `A8P8` palette lookup:
+    `P8` keeps the palette entry alpha byte, while `A8P8` overrides alpha
+    with the per-texel alpha byte and preserves RGB identically. -/
+def resolvePalettizedTexelRgba (isA8P8 : Bool) (_idxByte alphaByte : Nat)
+    (palB palG palR palA : Nat) : Nat × Nat × Nat × Nat :=
+  (palB, palG, palR, if isA8P8 then alphaByte else palA)
+
+theorem palettized_texel_alpha_contract (idxByte alphaByte palB palG palR palA : Nat) :
+    resolvePalettizedTexelRgba false idxByte alphaByte palB palG palR palA =
+      (palB, palG, palR, palA) ∧
+    resolvePalettizedTexelRgba true idxByte alphaByte palB palG palR palA =
+      (palB, palG, palR, alphaByte) := by
+  exact ⟨rfl, rfl⟩
+
 end Dxmt9Semantics.StateFormat

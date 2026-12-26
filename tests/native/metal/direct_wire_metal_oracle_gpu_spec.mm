@@ -9926,6 +9926,287 @@ int main(int argc, char** argv) {
             std::printf("PASS: direct-wire-r42-readonly-depth-store-barrier\n");
           }
 
+          // Tier 2: D3DFILL_POINT via Metal 4 Mesh Shader (projective culling + strip/fan + restore to SOLID).
+          {
+            const auto vecBytesSection = [](unsigned short kind, const std::vector<float>& v) {
+              Section s{kind, 1u, static_cast<unsigned>(v.size() * sizeof(float)), {}};
+              s.bytes.resize(v.size() * sizeof(float));
+              if (!s.bytes.empty()) {
+                std::memcpy(s.bytes.data(), v.data(), s.bytes.size());
+              }
+              return s;
+            };
+            const auto emitPosTColored = [&](Wire& w, std::uint32_t primType,
+                                             std::uint32_t primCount,
+                                             const std::vector<float>& rawVerts) {
+              D9CCommandChunkWireDrawHeader h{};
+              h.primitiveType = primType;
+              h.primitiveCount = primCount;
+              h.stride = 20u;
+              w.record(3u, state(h, {vecBytesSection(25u, rawVerts)}));
+            };
+            const float greenF = std::bit_cast<float>(0xff00ff00u);
+            // CW triangle in screen space covering interior (6,6): (2,2) -> (13,2) -> (2,13)
+            const std::vector<float> cwTri{
+                2.0f,  2.0f,  0.5f, 1.0f, greenF,  //
+                13.0f, 2.0f,  0.5f, 1.0f, greenF,  //
+                2.0f,  13.0f, 0.5f, 1.0f, greenF,
+            };
+            auto runFillPoint = [&](std::uint32_t fillMode, std::uint32_t cullMode) {
+              Wire w;
+              const auto rtH = w.handle(w2Rt->wireIdentity);
+              w.record(28u,
+                       state({},
+                             {section(7u, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                              section(8u, D9CCommandChunkWireDepthStencilBinding{1, kNull}),
+                              section(9u, D9CViewport{0, 0, kW2Size, kW2Size, 0, 1}),
+                              section(2u, D9CCommandChunkWireTextureBinding{0, 1, kNull, 0}),
+                              arraySection(4u,
+                                           std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                               {{0, 1, kNull, 0}, {1, 1, kNull, 0}}}),
+                              section(5u, D9CCommandChunkWireVertexInput{1, 0, 0x44u, kNull}),
+                              arraySection(1u,
+                                           std::array<D9CCommandChunkWireRenderState, 6>{
+                                               {{7, 0},
+                                                {8, fillMode},
+                                                {22, cullMode},
+                                                {27, 0},
+                                                {154, std::bit_cast<std::uint32_t>(2.0f)},
+                                                {174, 0}}}),
+                              arraySection(13u, std::array<D9CDrawPacketTextureStageState, 2>{
+                                                    {{0, 1, 2}, {0, 2, 0}}})}));
+              clear(w, 1u, 0xff000000u);
+              emitPosTColored(w, 4u /*TriangleList*/, 1u, cwTri);
+              w2Fx.submit(w);
+            };
+            runFillPoint(1u /*D3DFILL_POINT*/, 1u /*CULL_NONE*/);
+            check(((readW2Px(w2Rt, 2u, 2u) >> 8u) & 0xffu) > 200u &&
+                      ((readW2Px(w2Rt, 13u, 2u) >> 8u) & 0xffu) > 200u &&
+                      ((readW2Px(w2Rt, 2u, 13u) >> 8u) & 0xffu) > 200u &&
+                      ((readW2Px(w2Rt, 6u, 6u) >> 8u) & 0xffu) < 10u,
+                  "Tier2 D3DFILL_POINT CULL_NONE must light vertices only");
+            runFillPoint(1u /*D3DFILL_POINT*/, 3u /*CULL_CCW*/);
+            check(((readW2Px(w2Rt, 2u, 2u) >> 8u) & 0xffu) > 200u &&
+                      ((readW2Px(w2Rt, 6u, 6u) >> 8u) & 0xffu) < 10u,
+                  "Tier2 D3DFILL_POINT CULL_CCW must keep CW triangle corners");
+            runFillPoint(1u /*D3DFILL_POINT*/, 2u /*CULL_CW*/);
+            check(((readW2Px(w2Rt, 2u, 2u) >> 8u) & 0xffu) < 10u &&
+                      ((readW2Px(w2Rt, 13u, 2u) >> 8u) & 0xffu) < 10u &&
+                      ((readW2Px(w2Rt, 2u, 13u) >> 8u) & 0xffu) < 10u,
+                  "Tier2 D3DFILL_POINT CULL_CW must cull CW triangle corners");
+            // Restoring D3DFILL_SOLID must fill interior (6,6) on the regular pipeline.
+            runFillPoint(3u /*D3DFILL_SOLID*/, 1u /*CULL_NONE*/);
+            check(((readW2Px(w2Rt, 6u, 6u) >> 8u) & 0xffu) > 200u,
+                  "Tier2 restoring D3DFILL_SOLID must fill triangle interior");
+            // TriangleStrip and TriangleFan under D3DFILL_POINT.
+            {
+              Wire w;
+              clear(w, 1u, 0xff000000u);
+              w.record(28u,
+                       state({}, {arraySection(1u, std::array<D9CCommandChunkWireRenderState, 2>{
+                                                       {{8, 1}, {22, 1}}})}));
+              const std::vector<float> quadStrip{
+                  2.0f, 2.0f,  0.5f, 1.0f, greenF, 13.0f, 2.0f,  0.5f, 1.0f, greenF,
+                  2.0f, 13.0f, 0.5f, 1.0f, greenF, 13.0f, 13.0f, 0.5f, 1.0f, greenF,
+              };
+              emitPosTColored(w, 5u /*TriangleStrip*/, 2u, quadStrip);
+              w2Fx.submit(w);
+              check(((readW2Px(w2Rt, 13u, 13u) >> 8u) & 0xffu) > 200u &&
+                        ((readW2Px(w2Rt, 7u, 7u) >> 8u) & 0xffu) < 10u,
+                    "Tier2 D3DFILL_POINT TriangleStrip corners");
+            }
+            {
+              Wire w;
+              clear(w, 1u, 0xff000000u);
+              const std::vector<float> quadFan{
+                  2.0f,  2.0f,  0.5f, 1.0f, greenF, 13.0f, 2.0f,  0.5f, 1.0f, greenF,
+                  13.0f, 13.0f, 0.5f, 1.0f, greenF, 2.0f,  13.0f, 0.5f, 1.0f, greenF,
+              };
+              emitPosTColored(w, 6u /*TriangleFan*/, 2u, quadFan);
+              w2Fx.submit(w);
+              check(((readW2Px(w2Rt, 13u, 13u) >> 8u) & 0xffu) > 200u &&
+                        ((readW2Px(w2Rt, 7u, 7u) >> 8u) & 0xffu) < 10u,
+                    "Tier2 D3DFILL_POINT TriangleFan corners");
+            }
+            {
+              Wire restore;
+              restore.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{8u, 3u})}));
+              w2Fx.submit(restore);
+            }
+            // Verify non-indexed startVertex=1 and indexed baseVertex=1 do not double-add offsets.
+            {
+              struct PosTCol {
+                float x, y, z, w;
+                std::uint32_t c;
+              };
+              const std::array<PosTCol, 4> verts{{
+                  {14.0f, 14.0f, 0.5f, 1.0f, 0xffff0000u},  // dummy red sentinel at index 0
+                  {2.0f, 2.0f, 0.5f, 1.0f, 0xff00ff00u},
+                  {13.0f, 2.0f, 0.5f, 1.0f, 0xff00ff00u},
+                  {2.0f, 13.0f, 0.5f, 1.0f, 0xff00ff00u},
+              }};
+              auto* vb = dxmt9c_device_create_vertex_buffer_shared(w2Fx.device, sizeof(verts), 0u,
+                                                                   0x44u, 1u, nullptr, nullptr);
+              auto* ib = dxmt9c_device_create_index_buffer_shared(
+                  w2Fx.device, 3u * sizeof(std::uint16_t), 0u, 101u, 1u, nullptr, nullptr);
+              check(vb && ib, "Tier2 D3DFILL_POINT offset buffers");
+              void* p = nullptr;
+              check(dxmt9c_buffer_lock(vb, 0u, sizeof(verts), &p, 0u) == 0 && p,
+                    "Tier2 D3DFILL_POINT vb lock");
+              std::memcpy(p, verts.data(), sizeof(verts));
+              check(dxmt9c_buffer_unlock(vb) == 0, "Tier2 D3DFILL_POINT vb unlock");
+              check(dxmt9c_buffer_lock(ib, 0u, 3u * sizeof(std::uint16_t), &p, 0u) == 0 && p,
+                    "Tier2 D3DFILL_POINT ib lock");
+              const std::array<std::uint16_t, 3> idx{{0u, 1u, 2u}};
+              std::memcpy(p, idx.data(), sizeof(idx));
+              check(dxmt9c_buffer_unlock(ib) == 0, "Tier2 D3DFILL_POINT ib unlock");
+
+              auto checkCornerOnly = [&](const char* label) {
+                check(((readW2Px(w2Rt, 2u, 2u) >> 8u) & 0xffu) > 200u &&
+                          ((readW2Px(w2Rt, 13u, 2u) >> 8u) & 0xffu) > 200u &&
+                          ((readW2Px(w2Rt, 2u, 13u) >> 8u) & 0xffu) > 200u &&
+                          ((readW2Px(w2Rt, 14u, 14u) >> 16u) & 0xffu) < 10u &&
+                          ((readW2Px(w2Rt, 6u, 6u) >> 8u) & 0xffu) < 10u,
+                      label);
+              };
+
+              Wire wStart;
+              const auto vbH = wStart.handle(vb->wireIdentity);
+              const auto ibH = wStart.handle(ib->wireIdentity);
+              wStart.record(
+                  28u,
+                  state({}, {section(3u, D9CCommandChunkWireStreamBinding{0u, 1u, vbH, 0u,
+                                                                          sizeof(PosTCol), 0u, 0u}),
+                             section(6u, D9CCommandChunkWireIndexBinding{1u, ibH}),
+                             arraySection(1u, std::array<D9CCommandChunkWireRenderState, 2>{
+                                                  {{8u, 1u}, {22u, 1u}}})}));
+              clear(wStart, 1u, 0xff000000u);
+              D9CCommandChunkWireDrawHeader dhStart{};
+              dhStart.primitiveType = 4u;
+              dhStart.primitiveCount = 1u;
+              dhStart.startVertex = 1u;
+              wStart.record(1u, state(dhStart, {}));
+              w2Fx.submit(wStart);
+              checkCornerOnly("Tier2 D3DFILL_POINT non-indexed startVertex=1 corners");
+
+              Wire wBase;
+              const auto vbH2 = wBase.handle(vb->wireIdentity);
+              const auto ibH2 = wBase.handle(ib->wireIdentity);
+              wBase.record(
+                  28u,
+                  state({}, {section(3u, D9CCommandChunkWireStreamBinding{0u, 1u, vbH2, 0u,
+                                                                          sizeof(PosTCol), 0u, 0u}),
+                             section(6u, D9CCommandChunkWireIndexBinding{1u, ibH2})}));
+              clear(wBase, 1u, 0xff000000u);
+              D9CCommandChunkWireDrawHeader dhBase{};
+              dhBase.primitiveType = 4u;
+              dhBase.primitiveCount = 1u;
+              dhBase.startIndex = 0u;
+              dhBase.baseVertex = 1;
+              wBase.record(2u, state(dhBase, {}));
+              w2Fx.submit(wBase);
+              checkCornerOnly("Tier2 D3DFILL_POINT indexed baseVertex=1 corners");
+
+              Wire restore;
+              restore.record(28u, state({}, {section(1u, D9CCommandChunkWireRenderState{8u, 3u})}));
+              w2Fx.submit(restore);
+              dxmt9c_buffer_release(ib);
+              dxmt9c_buffer_release(vb);
+            }
+            std::printf("PASS: direct-wire-tier2-fillmode-point-culling\n");
+          }
+
+          // Tier 2: D3DRS_WRAP0 cylindrical unwrapping via Metal 4 Mesh Shader (FFP + programmable).
+          {
+            auto* gradTex = dxmt9c_device_create_texture_shared(w2Fx.device, 16u, 1u, 1u, 0u, 21u,
+                                                                1u, nullptr, nullptr);
+            check(gradTex != nullptr, "Tier2 wrap gradTex");
+            D9CLockedRect lr{};
+            check(dxmt9c_texture_lock_rect(gradTex, 0u, &lr, nullptr, 0u) == 0 && lr.bits,
+                  "Tier2 wrap gradTex lock");
+            for (int x = 0; x < 16; ++x) {
+              const float u = (float(x) + 0.5f) / 16.0f;
+              const float dist = std::fabs(u - 0.5f) * 2.0f;
+              const std::uint8_t r = static_cast<std::uint8_t>(std::round(dist * 255.0f));
+              const std::uint8_t b = static_cast<std::uint8_t>(std::round((1.0f - dist) * 255.0f));
+              const std::uint32_t bgra = 0xff000000u | (std::uint32_t(r) << 16u) | b;
+              std::memcpy(static_cast<std::byte*>(lr.bits) + x * 4, &bgra, 4u);
+            }
+            check(dxmt9c_texture_unlock_rect(gradTex, 0u) == 0, "Tier2 wrap gradTex unlock");
+
+            auto runWrap = [&](std::uint32_t wrap0, D9CShader* psOpt) {
+              Wire w;
+              const auto rtH = w.handle(w2Rt->wireIdentity);
+              const auto texH = w.handle(gradTex->wireIdentity);
+              const auto psH = psOpt ? w.handle(psOpt->wireIdentity) : kNull;
+              w.record(
+                  28u,
+                  state(
+                      {},
+                      {section(7u, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                       section(8u, D9CCommandChunkWireDepthStencilBinding{1, kNull}),
+                       section(9u, D9CViewport{0, 0, kW2Size, kW2Size, 0, 1}),
+                       section(2u, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
+                       arraySection(4u,
+                                    std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                        {{0, 1, kNull, 0}, {1, 1, psH, 0}}}),
+                       section(5u, D9CCommandChunkWireVertexInput{1, 0, 0x104u, kNull}),
+                       arraySection(
+                           1u,
+                           std::array<D9CCommandChunkWireRenderState, 5>{
+                               {{7, 0}, {8, 3}, {22, 1}, {27, 0}, {128, wrap0}}}),
+                       arraySection(14u,
+                                    std::array<D9CDrawPacketSamplerState, 4>{
+                                        {{0, 1, 1}, {0, 2, 1}, {0, 5, 2}, {0, 6, 2}}}),
+                       arraySection(
+                           13u, std::array<D9CDrawPacketTextureStageState, 5>{
+                                    {{0, 1, 2}, {0, 2, 2}, {0, 11, 0}, {0, 24, 0}, {1, 1, 1}}})}));
+              clear(w, 1u, 0xff000000u);
+              const std::vector<float> quad{
+                  -0.5f, -0.5f, 0.5f, 1.0f, 0.9f, 0.5f,  //
+                  15.5f, -0.5f, 0.5f, 1.0f, 0.1f, 0.5f,  //
+                  15.5f, 15.5f, 0.5f, 1.0f, 0.1f, 0.5f,  //
+                  -0.5f, -0.5f, 0.5f, 1.0f, 0.9f, 0.5f,  //
+                  15.5f, 15.5f, 0.5f, 1.0f, 0.1f, 0.5f,  //
+                  -0.5f, 15.5f, 0.5f, 1.0f, 0.9f, 0.5f,
+              };
+              D9CCommandChunkWireDrawHeader h{};
+              h.primitiveType = 4u;
+              h.primitiveCount = 2u;
+              h.stride = 24u;
+              Section vs{25u, 1u, static_cast<unsigned>(quad.size() * sizeof(float)), {}};
+              vs.bytes.resize(quad.size() * sizeof(float));
+              std::memcpy(vs.bytes.data(), quad.data(), vs.bytes.size());
+              w.record(3u, state(h, {vs}));
+              w2Fx.submit(w);
+              return readW2Px(w2Rt, 8u, 8u);
+            };
+            const std::uint32_t ffpOff = runWrap(0u, nullptr);
+            const std::uint32_t ffpOn = runWrap(1u, nullptr);
+            check((ffpOff & 0xffu) > 200u && ((ffpOff >> 16u) & 0xffu) < 40u,
+                  "Tier2 FFP WRAP0=0 midpoint must sample blue center");
+            check(((ffpOn >> 16u) & 0xffu) > 200u && (ffpOn & 0xffu) < 40u,
+                  "Tier2 FFP WRAP0=1 midpoint must sample red seam");
+            auto* psTex = makePs({0xffff0200u, 0x0200001fu, 0x80000000u, 0xb00f0000u, 0x0200001fu,
+                                  0x90000000u, 0xa00f0800u, 0x03000042u, 0x800f0000u, 0xb0e40000u,
+                                  0xa0e40800u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu});
+            const std::uint32_t psOff = runWrap(0u, psTex);
+            const std::uint32_t psOn = runWrap(1u, psTex);
+            check((psOff & 0xffu) > 200u && ((psOff >> 16u) & 0xffu) < 40u,
+                  "Tier2 PS WRAP0=0 midpoint must sample blue center");
+            check(((psOn >> 16u) & 0xffu) > 200u && (psOn & 0xffu) < 40u,
+                  "Tier2 PS WRAP0=1 midpoint must sample red seam");
+            {
+              Wire restore;
+              restore.record(28u,
+                             state({}, {section(1u, D9CCommandChunkWireRenderState{128u, 0u})}));
+              w2Fx.submit(restore);
+            }
+            dxmt9c_shader_release(psTex);
+            dxmt9c_texture_release(gradTex);
+            std::printf("PASS: direct-wire-tier2-wrap0-cylindrical\n");
+          }
+
           dxmt9c_surface_release(w2Rt);
         }
         {

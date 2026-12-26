@@ -1697,6 +1697,12 @@ public:
   // whose `lastUsedSeqId + ttlSeqs <= completedSeqId`.
   std::uint32_t trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs = kRenameRingTrimTtlSeqs);
 
+  static bool expandPalettizedTextureLevelOnGpu(
+      metal_base::MtlDeviceRef device, void* rawCommandQueue, metal_base::MtlTextureRef dstTexture,
+      std::uint32_t level, std::uint32_t slice, std::uint32_t width, std::uint32_t height,
+      std::uint32_t depth, bool isA8P8, std::span<const std::uint8_t> indices,
+      std::span<const std::uint32_t, 256> paletteArgb);
+
   // Lightweight 32-bit allocation throttling signal (DXVK 10 MiB threshold):
   // true when fresh rename-ring growth since the last GPU reclaim exceeded
   // `kFreshAllocThrottleThresholdBytes` so callers can trigger an eager flush.

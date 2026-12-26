@@ -1504,21 +1504,62 @@ void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
             b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 2u, hint), lane}, hint);
         ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
         ValueId r = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, a, s1}, hint);
+        if (b.strictFloatEmulation) {
+          ValueId zero = b.constFloat(0.0f);
+          ValueId one = b.constFloat(1.0f);
+          ValueId isZeroExp =
+              b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, s1, zero}, hint);
+          r = b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isZeroExp, one, r},
+                          hint);
+        }
         emitFinalWrite(b.splat4(r));
       } else {
+        ValueId exp = b.readSrc(inst, 2u, hint);
         ValueId a = b.emitValue(ValueType::f32Ty(4u),
                                 UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
-        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                   BinaryOp{BinaryKind::Pow, a, b.readSrc(inst, 2u, hint)}, hint));
+        ValueId r = b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Pow, a, exp}, hint);
+        if (b.strictFloatEmulation) {
+          ValueId zero = b.constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
+          ValueId one = b.constFloat4(1.0f, 1.0f, 1.0f, 1.0f);
+          ValueId isZeroExp =
+              b.emitValue(ValueType::boolTy(4u), BinaryOp{BinaryKind::Eq, exp, zero}, hint);
+          r = b.emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, isZeroExp, one, r},
+                          hint);
+        }
+        emitFinalWrite(r);
       }
       return;
     }
 
-    case kD3DSIO_CRS:
-      emitFinalWrite(b.emitValue(
-          ValueType::f32Ty(4u),
-          BinaryOp{BinaryKind::Crs, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
+    case kD3DSIO_CRS: {
+      ValueId a = b.readSrc(inst, 1u, hint);
+      ValueId rhs = b.readSrc(inst, 2u, hint);
+      if (b.strictFloatEmulation) {
+        ValueId ax = b.emitValue(ValueType::f32Ty(1u), ExtractLane{a, 0u}, hint);
+        ValueId ay = b.emitValue(ValueType::f32Ty(1u), ExtractLane{a, 1u}, hint);
+        ValueId az = b.emitValue(ValueType::f32Ty(1u), ExtractLane{a, 2u}, hint);
+        ValueId bx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{rhs, 0u}, hint);
+        ValueId by = b.emitValue(ValueType::f32Ty(1u), ExtractLane{rhs, 1u}, hint);
+        ValueId bz = b.emitValue(ValueType::f32Ty(1u), ExtractLane{rhs, 2u}, hint);
+        ValueId rx = b.emitValue(ValueType::f32Ty(1u),
+                                 BinaryOp{BinaryKind::Sub, b.emitStrictMul1(ay, bz, hint),
+                                          b.emitStrictMul1(az, by, hint)},
+                                 hint);
+        ValueId ry = b.emitValue(ValueType::f32Ty(1u),
+                                 BinaryOp{BinaryKind::Sub, b.emitStrictMul1(az, bx, hint),
+                                          b.emitStrictMul1(ax, bz, hint)},
+                                 hint);
+        ValueId rz = b.emitValue(ValueType::f32Ty(1u),
+                                 BinaryOp{BinaryKind::Sub, b.emitStrictMul1(ax, by, hint),
+                                          b.emitStrictMul1(ay, bx, hint)},
+                                 hint);
+        ValueId rw = b.constFloat(0.0f);
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{rx, ry, rz, rw}, 4u}, hint));
+      } else {
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Crs, a, rhs}, hint));
+      }
       return;
+    }
 
     case kD3DSIO_NRM: {
       ValueId s = b.readSrc(inst, 1u, hint);

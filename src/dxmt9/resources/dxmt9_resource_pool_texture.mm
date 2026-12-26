@@ -1723,4 +1723,154 @@ void Pool::markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId
   }
 }
 
+bool Pool::expandPalettizedTextureLevelOnGpu(metal_base::MtlDeviceRef device, void* rawCommandQueue,
+                                             metal_base::MtlTextureRef dstTexture,
+                                             std::uint32_t level, std::uint32_t slice,
+                                             std::uint32_t width, std::uint32_t height,
+                                             std::uint32_t depth, bool isA8P8,
+                                             std::span<const std::uint8_t> indices,
+                                             std::span<const std::uint32_t, 256> paletteArgb) {
+  if (!device || !rawCommandQueue || !dstTexture || width == 0u || height == 0u || depth == 0u) {
+    return false;
+  }
+  const std::size_t bpp = isA8P8 ? 2u : 1u;
+  const std::size_t expectedBytes = static_cast<std::size_t>(width) * height * depth * bpp;
+  if (indices.size() < expectedBytes) {
+    return false;
+  }
+  @autoreleasepool {
+    id<MTLDevice> dev = metal_direct::mtlDevice(device);
+    id<MTLCommandQueue> q = metal_direct::objcCast<id<MTLCommandQueue>>(rawCommandQueue);
+    id<MTLTexture> rawDst = metal_direct::mtlTexture(dstTexture);
+    if (!dev || !q || !rawDst || (rawDst.usage & MTLTextureUsageShaderWrite) == 0u) {
+      return false;
+    }
+    const MTLTextureType ttype = rawDst.textureType;
+    const bool is3d = (ttype == MTLTextureType3D);
+    const bool isSliced = (ttype == MTLTextureType2DArray || ttype == MTLTextureTypeCube ||
+                           ttype == MTLTextureTypeCubeArray);
+    metal_direct::ScopedObjC<id<MTLTexture>> ownedDstView;
+    const bool needView = !is3d && !(level == 0u && slice == 0u && !isSliced);
+    if (needView) {
+      ownedDstView = metal_direct::adoptObjC([rawDst
+          newTextureViewWithPixelFormat:rawDst.pixelFormat
+                            textureType:MTLTextureType2D
+                                 levels:NSMakeRange(level, 1u)
+                                 slices:NSMakeRange(isSliced ? slice : 0u, 1u)]);
+    }
+    id<MTLTexture> dstView = needView ? ownedDstView.get() : rawDst;
+    if (!dstView) {
+      return false;
+    }
+    static std::mutex sP8Mutex;
+    static std::unordered_map<std::uintptr_t, metal_direct::ScopedObjC<id<MTLComputePipelineState>>>
+        sP8Pso2d;
+    static std::unordered_map<std::uintptr_t, metal_direct::ScopedObjC<id<MTLComputePipelineState>>>
+        sP8Pso3d;
+    id<MTLComputePipelineState> pso = nil;
+    {
+      std::lock_guard lock(sP8Mutex);
+      auto& cache = is3d ? sP8Pso3d : sP8Pso2d;
+      const auto key = reinterpret_cast<std::uintptr_t>(metal_direct::objcRawPtr(dev));
+      if (auto it = cache.find(key); it != cache.end()) {
+        pso = it->second.get();
+      } else {
+        NSString* src = @R"(
+          #include <metal_stdlib>
+          using namespace metal;
+          struct P8ExpandParams {
+            uint width;
+            uint height;
+            uint depth;
+            uint isA8P8;
+          };
+          static inline float4 dxmt9_p8_eval(uint gidX, uint gidY, uint gidZ,
+                                             device const uchar* indices,
+                                             constant uint* palette,
+                                             constant P8ExpandParams& p) {
+            const uint texel = (gidZ * p.height + gidY) * p.width + gidX;
+            const uint bpp = p.isA8P8 != 0u ? 2u : 1u;
+            const uint off = texel * bpp;
+            const uint idx = uint(indices[off]);
+            const uint argb = palette[idx];
+            const float b = float(argb & 0xffu) * (1.0f / 255.0f);
+            const float g = float((argb >> 8u) & 0xffu) * (1.0f / 255.0f);
+            const float r = float((argb >> 16u) & 0xffu) * (1.0f / 255.0f);
+            const uint aByte = p.isA8P8 != 0u ? uint(indices[off + 1u]) : ((argb >> 24u) & 0xffu);
+            const float a = float(aByte) * (1.0f / 255.0f);
+            return float4(r, g, b, a);
+          }
+          kernel void dxmt9_p8_expand_2d(device const uchar* indices [[buffer(0)]],
+                                         constant uint* palette [[buffer(1)]],
+                                         constant P8ExpandParams& p [[buffer(2)]],
+                                         texture2d<float, access::write> dst [[texture(0)]],
+                                         uint2 gid [[thread_position_in_grid]]) {
+            if (gid.x >= p.width || gid.y >= p.height) return;
+            dst.write(dxmt9_p8_eval(gid.x, gid.y, 0u, indices, palette, p), gid);
+          }
+          kernel void dxmt9_p8_expand_3d(device const uchar* indices [[buffer(0)]],
+                                         constant uint* palette [[buffer(1)]],
+                                         constant P8ExpandParams& p [[buffer(2)]],
+                                         texture3d<float, access::write> dst [[texture(0)]],
+                                         uint3 gid [[thread_position_in_grid]]) {
+            if (gid.x >= p.width || gid.y >= p.height || gid.z >= p.depth) return;
+            dst.write(dxmt9_p8_eval(gid.x, gid.y, gid.z, indices, palette, p), gid);
+          }
+        )";
+        NSError* err = nil;
+        auto lib = metal_direct::adoptObjC([dev newLibraryWithSource:src options:nil error:&err]);
+        if (!lib) {
+          return false;
+        }
+        auto fn = metal_direct::adoptObjC(
+            [lib.get() newFunctionWithName:is3d ? @"dxmt9_p8_expand_3d" : @"dxmt9_p8_expand_2d"]);
+        if (!fn) {
+          return false;
+        }
+        auto ownedPso = metal_direct::adoptObjC([dev newComputePipelineStateWithFunction:fn.get()
+                                                                                   error:&err]);
+        if (!ownedPso) {
+          return false;
+        }
+        pso = ownedPso.get();
+        cache.emplace(key, std::move(ownedPso));
+      }
+    }
+    auto idxBuf = metal_direct::adoptObjC([dev newBufferWithBytes:indices.data()
+                                                           length:expectedBytes
+                                                          options:MTLResourceStorageModeShared]);
+    auto palBuf = metal_direct::adoptObjC([dev newBufferWithBytes:paletteArgb.data()
+                                                           length:256u * sizeof(std::uint32_t)
+                                                          options:MTLResourceStorageModeShared]);
+    if (!idxBuf || !palBuf) {
+      return false;
+    }
+    struct P8ExpandParams {
+      std::uint32_t width;
+      std::uint32_t height;
+      std::uint32_t depth;
+      std::uint32_t isA8P8;
+    } params{width, height, is3d ? depth : 1u, isA8P8 ? 1u : 0u};
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+    if (!cb || !enc) {
+      return false;
+    }
+    [enc setComputePipelineState:pso];
+    [enc setBuffer:idxBuf.get() offset:0u atIndex:0u];
+    [enc setBuffer:palBuf.get() offset:0u atIndex:1u];
+    [enc setBytes:&params length:sizeof(params) atIndex:2u];
+    [enc setTexture:dstView atIndex:0u];
+    const MTLSize grid = MTLSizeMake(width, height, is3d ? depth : 1u);
+    const MTLSize tg =
+        MTLSizeMake(std::min<NSUInteger>(width, 8u), std::min<NSUInteger>(height, 8u),
+                    is3d ? std::min<NSUInteger>(depth, 4u) : 1u);
+    [enc dispatchThreads:grid threadsPerThreadgroup:tg];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    return cb.status == MTLCommandBufferStatusCompleted;
+  }
+}
+
 }  // namespace dxmt9::resources

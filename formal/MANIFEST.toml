@@ -170,6 +170,7 @@ required_files = [
   "Dxmt9Semantics/PeRecorderSemantics.lean",
   "Dxmt9Semantics/SubresourceLockFsmSemantics.lean",
   "Dxmt9Semantics/ProgressLedgerSemantics.lean",
+  "Dxmt9Semantics/MeshPrimitiveSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/Oracle/Common.lean",
   "Dxmt9Semantics/Oracle/CorePart.lean",
@@ -229,6 +230,7 @@ proof_modules = [
   "Dxmt9Semantics/PeRecorderSemantics.lean",
   "Dxmt9Semantics/SubresourceLockFsmSemantics.lean",
   "Dxmt9Semantics/ProgressLedgerSemantics.lean",
+  "Dxmt9Semantics/MeshPrimitiveSemantics.lean",
 ]
 check_codegen = true
 
@@ -866,6 +868,7 @@ lean_modules = [
   "Dxmt9Semantics.TbdrPassKernelSemantics",
   "Dxmt9Semantics.DeviceLifecycleSemantics",
   "Dxmt9Semantics.ProgressLedgerSemantics",
+  "Dxmt9Semantics.MeshPrimitiveSemantics",
 ]
 tla_domain = "direct_wire"
 generated_headers = [

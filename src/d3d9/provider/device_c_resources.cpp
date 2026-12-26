@@ -168,6 +168,7 @@ void expandP8SubresourceToBackend(D9CTexture* texture, uint32_t subresource) {
   auto* dst = static_cast<uint8_t*>(lock.data);
   const size_t sourceSlicePitch = static_cast<size_t>(width) * height * texelBytes;
   const size_t destSlicePitch = static_cast<size_t>(lock.pitch) * height;
+  const bool isA8P8 = (texture->d3dFormat == kD3DFmtA8P8);
   for (uint32_t z = 0; z < depth; ++z) {
     for (uint32_t y = 0; y < height; ++y) {
       for (uint32_t x = 0; x < width; ++x) {
@@ -175,13 +176,12 @@ void expandP8SubresourceToBackend(D9CTexture* texture, uint32_t subresource) {
                                     (static_cast<size_t>(y) * width + x) * texelBytes;
         const uint8_t index = indices[sourceOffset];
         const uint32_t color = texture->p8Palette[index];
+        const uint32_t bgra = isA8P8 ? ((color & 0x00ffffffu) |
+                                        (static_cast<uint32_t>(indices[sourceOffset + 1u]) << 24u))
+                                     : color;
         auto* pixel = dst + static_cast<size_t>(z) * destSlicePitch +
                       static_cast<size_t>(y) * lock.pitch + static_cast<size_t>(x) * 4u;
-        pixel[0] = static_cast<uint8_t>(color & 0xffu);
-        pixel[1] = static_cast<uint8_t>((color >> 8) & 0xffu);
-        pixel[2] = static_cast<uint8_t>((color >> 16) & 0xffu);
-        pixel[3] = texture->d3dFormat == kD3DFmtA8P8 ? indices[sourceOffset + 1u]
-                                                     : static_cast<uint8_t>((color >> 24) & 0xffu);
+        std::memcpy(pixel, &bgra, sizeof(bgra));
       }
     }
   }

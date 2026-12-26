@@ -137,6 +137,9 @@ struct ShaderSourceContext {
   // Packed 2-bit per-RT (0..3) 16-bit Bayer dither target kind when
   // D3DRS_DITHERENABLE is active (0=none, 1=B5G6R5, 2=BGR5A1, 3=ABGR4).
   std::uint8_t ditherTargetPacked = 0u;
+  // Metal 4 mesh shader primitive emulation mode (0=none, 1=FillPoint,
+  // 2=CylindricalWrapTri, 3=CylindricalWrapLine).
+  std::uint8_t meshEmulationMode = 0u;
   // True when drawing D3DPT_POINTLIST (or conservative offline/test context);
   // false for triangle/line draws so VSOut drops [[point_size]].
   bool isPointPrimitive = true;

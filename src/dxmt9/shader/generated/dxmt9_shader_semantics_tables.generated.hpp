@@ -1025,4 +1025,34 @@ struct RuntimeAbiSamplerMasks {
   }
 }
 
+
+// Proved Metal 4 mesh shader primitive emulation gate (MeshPrimitiveSemantics.lean).
+enum class MeshEmulationMode : std::uint8_t {
+  None = 0u,
+  FillPoint = 1u,
+  CylindricalWrapTri = 2u,
+  CylindricalWrapLine = 3u,
+};
+
+// @lean-extracted: Dxmt9Semantics.MeshPrimitive.resolveMeshEmulationMode
+[[nodiscard]] inline constexpr MeshEmulationMode resolveMeshEmulationMode(std::uint32_t fillMode, std::uint32_t wrapActiveMask, std::uint32_t primType) noexcept {
+  if ((primType) == (1u)) {
+    return MeshEmulationMode::None;
+  } else {
+    if ((((fillMode) == (1u))) && (((((((primType) == (4u))) || (((primType) == (5u))))) || (((primType) == (6u)))))) {
+      return MeshEmulationMode::FillPoint;
+    } else {
+      if ((((wrapActiveMask) != (0u))) && (((((((primType) == (4u))) || (((primType) == (5u))))) || (((primType) == (6u)))))) {
+        return MeshEmulationMode::CylindricalWrapTri;
+      } else {
+        if ((((wrapActiveMask) != (0u))) && (((((primType) == (2u))) || (((primType) == (3u)))))) {
+          return MeshEmulationMode::CylindricalWrapLine;
+        } else {
+          return MeshEmulationMode::None;
+        }
+      }
+    }
+  }
+}
+
 }  // namespace dxmt9::shaders::generated

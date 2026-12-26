@@ -24,6 +24,7 @@ struct Metal4RenderStageFunctions {
   std::string fragmentName{"dxmt9_fs"};
   Metal4FragmentConstants fragmentConstants{};
   bool colorAttachmentMappingInherited = false;
+  bool isMeshPipeline = false;
 };
 
 bool useDirectAsyncMetalCompile() noexcept;

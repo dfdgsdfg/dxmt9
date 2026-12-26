@@ -42,3 +42,4 @@ import Dxmt9Semantics.ShaderBankAbiSemantics
 import Dxmt9Semantics.PeRecorderSemantics
 import Dxmt9Semantics.SubresourceLockFsmSemantics
 import Dxmt9Semantics.ProgressLedgerSemantics
+import Dxmt9Semantics.MeshPrimitiveSemantics

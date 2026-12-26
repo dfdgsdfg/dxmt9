@@ -405,12 +405,21 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       out << "};\n";
     }
 
-    auto emitVsSamplers = [&] {
+    const bool emitMesh = (abi.meshEmulationMode != 0u);
+    struct VsParam {
+      std::string decl;
+      std::string arg;
+      std::string attr;
+    };
+    std::vector<VsParam> vsParams;
+    auto pushVsSamplerParams = [&] {
       for (u32 s = 0u; s < core::kMaxVertexTextureSamplers; ++s) {
         if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
         const core::TextureType tt = textureTypeForStage(mod, s);
-        out << "                     " << textureTypeName(tt, false) << " tex" << s << " [[texture("
-            << s << ")]], " << "sampler samp" << s << " [[sampler(" << s << ")]],\n";
+        vsParams.push_back({textureTypeName(tt, false) + " tex" + std::to_string(s),
+                            "tex" + std::to_string(s), "[[texture(" + std::to_string(s) + ")]]"});
+        vsParams.push_back({"sampler samp" + std::to_string(s), "samp" + std::to_string(s),
+                            "[[sampler(" + std::to_string(s) + ")]]"});
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM TEX " + std::to_string(s) + " 0 0 0 " +
                                       std::to_string(static_cast<u32>(tt)));
@@ -448,16 +457,16 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       out << "  }\n";
       out << "}\n";
     }
-    out << "vertex VSOut dxmt9_vs(uint iid [[instance_id]],\n";
     if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
-      out << "                     VSIn stageIn [[stage_in]],\n";
+      vsParams.push_back({"VSIn stageIn", "stageIn", "[[stage_in]]"});
     }
     if (abi.usesVsConsts) {
       if (directVsBanked && abi.usesCompactIntConsts) {
         const u32 slot = shaders::generated::canonicalBufferSlot(
                              true, shaders::generated::MslBufferRole::VsIntConsts, 0u)
                              .value_or(0u);
-        out << "                     constant int4* vsIntConsts [[buffer(" << slot << ")]],\n";
+        vsParams.push_back({"constant int4* vsIntConsts", "vsIntConsts",
+                            "[[buffer(" + std::to_string(slot) + ")]]"});
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsIntConsts) +
                                       " 0 " + std::to_string(slot));
@@ -466,7 +475,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         const u32 slot = shaders::generated::canonicalBufferSlot(
                              true, shaders::generated::MslBufferRole::VsConsts, 0u)
                              .value_or(0u);
-        out << "                     constant VsConsts& vsConsts [[buffer(" << slot << ")]],\n";
+        vsParams.push_back({"constant VsConsts& vsConsts", "vsConsts",
+                            "[[buffer(" + std::to_string(slot) + ")]]"});
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsConsts) +
                                       " 0 " + std::to_string(slot));
@@ -479,8 +489,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         const u32 slot = shaders::generated::canonicalBufferSlot(
                              true, shaders::generated::MslBufferRole::VsBank, b)
                              .value_or(0u);
-        out << "                     constant float4* vsBank" << b << " [[buffer(" << slot
-            << ")]],\n";
+        const std::string name = "vsBank" + std::to_string(b);
+        vsParams.push_back(
+            {"constant float4* " + name, name, "[[buffer(" + std::to_string(slot) + ")]]"});
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kVsBank) +
                                       " " + std::to_string(b) + " " + std::to_string(slot));
@@ -491,8 +502,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
       const u32 stream0Slot = shaders::generated::canonicalBufferSlot(
                                   true, shaders::generated::MslBufferRole::RawStream, 0u)
                                   .value_or(1u);
-      out << "                     device const uchar* stream0 [[buffer(" << stream0Slot
-          << ")]],\n";
+      vsParams.push_back({"device const uchar* stream0", "stream0",
+                          "[[buffer(" + std::to_string(stream0Slot) + ")]]"});
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kRawStream) +
                                     " 0 " + std::to_string(stream0Slot));
@@ -502,8 +513,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         const u32 slot = shaders::generated::canonicalBufferSlot(
                              true, shaders::generated::MslBufferRole::RawStream, s)
                              .value_or(0u);
-        out << "                     device const uchar* stream" << s << " [[buffer(" << slot
-            << ")]],\n";
+        const std::string name = "stream" + std::to_string(s);
+        vsParams.push_back(
+            {"device const uchar* " + name, name, "[[buffer(" + std::to_string(slot) + ")]]"});
         if (trace != nullptr) {
           trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kRawStream) +
                                       " " + std::to_string(s) + " " + std::to_string(slot));
@@ -514,28 +526,41 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
         shaders::generated::canonicalBufferSlot(true, shaders::generated::MslBufferRole::FfpVs, 0u)
             .value_or(3u);
     if (abi.usesFfpVsConsts) {
-      out << "                     constant float4* ffpVs [[buffer(" << ffpVsSlot << ")]],\n";
+      vsParams.push_back(
+          {"constant float4* ffpVs", "ffpVs", "[[buffer(" + std::to_string(ffpVsSlot) + ")]]"});
     } else {
-      out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(" << ffpVsSlot
-          << ")]],\n";
+      vsParams.push_back({"constant ProgVsFixupConsts& ffpVs", "ffpVs",
+                          "[[buffer(" + std::to_string(ffpVsSlot) + ")]]"});
     }
     if (trace != nullptr) {
       trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpVs) + " 0 " +
                                   std::to_string(ffpVsSlot));
     }
-    emitVsSamplers();
+    pushVsSamplerParams();
     if (abi.usesDrawVolatile) {
       const u32 drawVolSlot = shaders::generated::canonicalBufferSlot(
                                   true, shaders::generated::MslBufferRole::DrawVolatile, 0u)
                                   .value_or(5u);
-      out << "                     constant DrawVolatile& drawVolatile [[buffer(" << drawVolSlot
-          << ")]],\n";
+      vsParams.push_back({"constant DrawVolatile& drawVolatile", "drawVolatile",
+                          "[[buffer(" + std::to_string(drawVolSlot) + ")]]"});
       if (trace != nullptr) {
         trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kDrawVolatile) +
                                     " 0 " + std::to_string(drawVolSlot));
       }
     }
-    out << "                     uint vid [[vertex_id]]) {\n";
+    if (emitMesh) {
+      out << "static inline VSOut dxmt9_vs_eval(uint iid,\n";
+      for (const auto& vp : vsParams) {
+        out << "                     " << vp.decl << ",\n";
+      }
+      out << "                     uint vid) {\n";
+    } else {
+      out << "vertex VSOut dxmt9_vs(uint iid [[instance_id]],\n";
+      for (const auto& vp : vsParams) {
+        out << "                     " << vp.decl << " " << vp.attr << ",\n";
+      }
+      out << "                     uint vid [[vertex_id]]) {\n";
+    }
     if (abi.usesVsConsts) {
       if (directVsBanked && abi.usesCompactIntConsts) {
         out << "  (void)vsIntConsts;\n";
@@ -2120,6 +2145,305 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
   emitStructured(emitStructured, mod.structuredBody, "  ");
   out << "  return " << (isVs ? "out" : "result") << ";\n";
   out << "}\n";
+  if (isVs && abi.meshEmulationMode != 0u) {
+    // Emit Metal 4 mesh shader entry point wrapping `dxmt9_vs_eval`.
+    out << "struct Dxmt9MeshDrawParams {\n";
+    out << "  uint primitiveType;\n";
+    out << "  uint primitiveCount;\n";
+    out << "  uint startVertex;\n";
+    out << "  int baseVertex;\n";
+    out << "  uint indexFormat;\n";
+    out << "  uint cullMode;\n";
+    out << "  uint gridWidth;\n";
+    out << "  uint _pad0;\n";
+    out << "  uint wrapMaskLo;\n";
+    out << "  uint wrapMaskHi;\n";
+    out << "  uint _pad1;\n";
+    out << "  uint _pad2;\n";
+    out << "};\n";
+    out << "static inline uint dxmt9_mesh_fetch_vid(constant Dxmt9MeshDrawParams& mp,\n";
+    out << "                                        device const uchar* meshIndexBuf,\n";
+    out << "                                        uint primId, uint vLocal) {\n";
+    out << "  uint local = 0u;\n";
+    out << "  if (mp.primitiveType == 4u) {\n";
+    out << "    local = primId * 3u + vLocal;\n";
+    out << "  } else if (mp.primitiveType == 5u) {\n";
+    out << "    uint odd = primId & 1u;\n";
+    out << "    local = primId + (vLocal == 0u ? 0u : (odd != 0u ? (3u - vLocal) : vLocal));\n";
+    out << "  } else if (mp.primitiveType == 6u) {\n";
+    out << "    local = (vLocal == 2u) ? 0u : (primId + 1u + vLocal);\n";
+    out << "  } else if (mp.primitiveType == 2u) {\n";
+    out << "    local = primId * 2u + vLocal;\n";
+    out << "  } else if (mp.primitiveType == 3u) {\n";
+    out << "    local = primId + vLocal;\n";
+    out << "  }\n";
+    out << "  if (mp.indexFormat == 1u) {\n";
+    out << "    ushort idx = reinterpret_cast<device const ushort*>(meshIndexBuf)[mp.startVertex + "
+           "local];\n";
+    out << "    return uint(max(0, int(idx) + mp.baseVertex));\n";
+    out << "  } else if (mp.indexFormat == 2u) {\n";
+    out << "    uint idx = reinterpret_cast<device const uint*>(meshIndexBuf)[mp.startVertex + "
+           "local];\n";
+    out << "    return uint(max(0, int(idx) + mp.baseVertex));\n";
+    out << "  }\n";
+    out << "  return mp.startVertex + local;\n";
+    out << "}\n";
+    out << "static inline float dxmt9_wrap_coord(float anchor, float val) {\n";
+    out << "  return val - floor((val - anchor) + 0.5f);\n";
+    out << "}\n";
+    // Emit minimal VS param list again for `dxmt9_mesh` using matching buffer/texture/sampler slots.
+    const bool meshDirectVsBanked = abi.usesVsBankedFloat;
+    auto emitMeshSignature = [&](const char* meshOutDecl, u32 maxThreads) {
+      out << "[[mesh, max_total_threads_per_threadgroup(" << maxThreads << ")]]\n";
+      out << "void dxmt9_mesh(" << meshOutDecl << ",\n";
+      out << "                uint3 tgid [[threadgroup_position_in_grid]],\n";
+      out << "                uint tid [[thread_index_in_threadgroup]],\n";
+      if (abi.usesVsConsts) {
+        if (meshDirectVsBanked && abi.usesCompactIntConsts) {
+          const u32 slot = shaders::generated::canonicalBufferSlot(
+                               true, shaders::generated::MslBufferRole::VsIntConsts, 0u)
+                               .value_or(0u);
+          out << "                constant int4* vsIntConsts [[buffer(" << slot << ")]],\n";
+        } else {
+          const u32 slot = shaders::generated::canonicalBufferSlot(
+                               true, shaders::generated::MslBufferRole::VsConsts, 0u)
+                               .value_or(0u);
+          out << "                constant VsConsts& vsConsts [[buffer(" << slot << ")]],\n";
+        }
+      }
+      if (meshDirectVsBanked) {
+        for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
+          if ((abi.usedVsBankMask & (1u << b)) == 0u) continue;
+          const u32 slot = shaders::generated::canonicalBufferSlot(
+                               true, shaders::generated::MslBufferRole::VsBank, b)
+                               .value_or(0u);
+          out << "                constant float4* vsBank" << b << " [[buffer(" << slot << ")]],\n";
+        }
+      }
+      if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
+        const u32 stream0Slot = shaders::generated::canonicalBufferSlot(
+                                    true, shaders::generated::MslBufferRole::RawStream, 0u)
+                                    .value_or(1u);
+        out << "                device const uchar* stream0 [[buffer(" << stream0Slot << ")]],\n";
+        for (u32 s = 1u; s < 16u; ++s) {
+          if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
+          const u32 slot = shaders::generated::canonicalBufferSlot(
+                               true, shaders::generated::MslBufferRole::RawStream, s)
+                               .value_or(0u);
+          out << "                device const uchar* stream" << s << " [[buffer(" << slot
+              << ")]],\n";
+        }
+      }
+      const u32 ffpVsSlot = shaders::generated::canonicalBufferSlot(
+                                true, shaders::generated::MslBufferRole::FfpVs, 0u)
+                                .value_or(3u);
+      if (abi.usesFfpVsConsts) {
+        out << "                constant float4* ffpVs [[buffer(" << ffpVsSlot << ")]],\n";
+      } else {
+        out << "                constant ProgVsFixupConsts& ffpVs [[buffer(" << ffpVsSlot
+            << ")]],\n";
+      }
+      for (u32 s = 0u; s < core::kMaxVertexTextureSamplers; ++s) {
+        if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+        const core::TextureType tt = textureTypeForStage(mod, s);
+        out << "                " << textureTypeName(tt, false) << " tex" << s << " [[texture(" << s
+            << ")]],\n";
+        out << "                sampler samp" << s << " [[sampler(" << s << ")]],\n";
+      }
+      if (abi.usesDrawVolatile) {
+        const u32 drawVolSlot = shaders::generated::canonicalBufferSlot(
+                                    true, shaders::generated::MslBufferRole::DrawVolatile, 0u)
+                                    .value_or(5u);
+        out << "                constant DrawVolatile& drawVolatile [[buffer(" << drawVolSlot
+            << ")]],\n";
+      }
+      out << "                constant Dxmt9MeshDrawParams& mp [[buffer(2)]],\n";
+      out << "                device const uchar* meshIndexBuf [[buffer(4)]]) {\n";
+    };
+    auto emitEvalCall = [&] {
+      out << "dxmt9_vs_eval(tgid.z, ";
+      if (abi.usesVsConsts) {
+        out << ((meshDirectVsBanked && abi.usesCompactIntConsts) ? "vsIntConsts, " : "vsConsts, ");
+      }
+      if (meshDirectVsBanked) {
+        for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
+          if ((abi.usedVsBankMask & (1u << b)) == 0u) continue;
+          out << "vsBank" << b << ", ";
+        }
+      }
+      if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
+        out << "stream0, ";
+        for (u32 s = 1u; s < 16u; ++s) {
+          if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
+          out << "stream" << s << ", ";
+        }
+      }
+      out << "ffpVs, ";
+      for (u32 s = 0u; s < core::kMaxVertexTextureSamplers; ++s) {
+        if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+        out << "tex" << s << ", samp" << s << ", ";
+      }
+      if (abi.usesDrawVolatile) {
+        out << "drawVolatile, ";
+      }
+      out << "vid)";
+    };
+
+    if (abi.meshEmulationMode == 1u) {
+      emitMeshSignature("metal::mesh<VSOut, void, 24, 24, metal::topology::point> meshOut", 24u);
+      out << "  threadgroup float4 tgPos[24];\n";
+      out << "  threadgroup uint tgKeep[8];\n";
+      out << "  threadgroup uint tgOutBase[8];\n";
+      out << "  threadgroup uint tgTotal;\n";
+      out << "  const uint groupIdx = tgid.y * mp.gridWidth + tgid.x;\n";
+      out << "  const uint localPrim = tid / 3u;\n";
+      out << "  const uint vLocal = tid % 3u;\n";
+      out << "  const uint primId = groupIdx * 8u + localPrim;\n";
+      out << "  VSOut v{};\n";
+      out << "  if (primId < mp.primitiveCount) {\n";
+      out << "    const uint vid = dxmt9_mesh_fetch_vid(mp, meshIndexBuf, primId, vLocal);\n";
+      out << "    v = ";
+      emitEvalCall();
+      out << ";\n";
+      out << "    tgPos[tid] = v.position;\n";
+      out << "  } else {\n";
+      out << "    tgPos[tid] = float4(0.0f);\n";
+      out << "  }\n";
+      out << "  threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+      out << "  if (vLocal == 0u) {\n";
+      out << "    uint keep = 0u;\n";
+      out << "    if (primId < mp.primitiveCount) {\n";
+      out << "      const float4 p0 = tgPos[localPrim * 3u + 0u];\n";
+      out << "      const float4 p1 = tgPos[localPrim * 3u + 1u];\n";
+      out << "      const float4 p2 = tgPos[localPrim * 3u + 2u];\n";
+      out << "      const float det = dot(p0.xyw, cross(p1.xyw, p2.xyw));\n";
+      out << "      const bool culled = (mp.cullMode == 2u) ? (det <= 0.0f) :\n";
+      out << "                          (mp.cullMode == 3u) ? (det >= 0.0f) : false;\n";
+      out << "      keep = culled ? 0u : 1u;\n";
+      out << "    }\n";
+      out << "    tgKeep[localPrim] = keep;\n";
+      out << "  }\n";
+      out << "  threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+      out << "  if (tid == 0u) {\n";
+      out << "    uint acc = 0u;\n";
+      out << "    for (uint p = 0u; p < 8u; ++p) {\n";
+      out << "      tgOutBase[p] = acc;\n";
+      out << "      acc += tgKeep[p] * 3u;\n";
+      out << "    }\n";
+      out << "    tgTotal = acc;\n";
+      out << "  }\n";
+      out << "  threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+      out << "  if (primId < mp.primitiveCount && tgKeep[localPrim] != 0u) {\n";
+      out << "    const uint dst = tgOutBase[localPrim] + vLocal;\n";
+      out << "    meshOut.set_vertex(dst, v);\n";
+      out << "    meshOut.set_index(dst, dst);\n";
+      out << "  }\n";
+      out << "  if (tid == 0u) {\n";
+      out << "    meshOut.set_primitive_count(tgTotal);\n";
+      out << "  }\n";
+      out << "}\n";
+    } else {
+      const bool isTri = (abi.meshEmulationMode == 2u);
+      const u32 vertsPerPrim = isTri ? 3u : 2u;
+      const u32 maxVerts = isTri ? 24u : 16u;
+      emitMeshSignature(isTri ? "metal::mesh<VSOut, void, 24, 8, metal::topology::triangle> meshOut"
+                              : "metal::mesh<VSOut, void, 16, 8, metal::topology::line> meshOut",
+                        maxVerts);
+      for (u32 i = 0u; i < shaders::kMaxVsOutTexcoords; ++i) {
+        if ((abi.vsOutLayout.texcoordMask & (1u << i)) != 0u) {
+          out << "  threadgroup float4 tgTc" << i << "[8];\n";
+        }
+      }
+      for (u32 i = 0u; i < abi.vsOutLayout.extraVaryingCount && i < shaders::kMaxVsOutExtraVaryings;
+           ++i) {
+        if (abi.vsOutLayout.extraVaryings[i].usage == 5u &&
+            abi.vsOutLayout.extraVaryings[i].usageIndex < 16u) {
+          out << "  threadgroup float4 tgEv" << i << "[8];\n";
+        }
+      }
+      out << "  const uint groupIdx = tgid.y * mp.gridWidth + tgid.x;\n";
+      out << "  const uint localPrim = tid / " << vertsPerPrim << "u;\n";
+      out << "  const uint vLocal = tid % " << vertsPerPrim << "u;\n";
+      out << "  const uint primId = groupIdx * 8u + localPrim;\n";
+      out << "  VSOut v{};\n";
+      out << "  if (primId < mp.primitiveCount) {\n";
+      out << "    const uint vid = dxmt9_mesh_fetch_vid(mp, meshIndexBuf, primId, vLocal);\n";
+      out << "    v = ";
+      emitEvalCall();
+      out << ";\n";
+      out << "  }\n";
+      out << "  if (primId < mp.primitiveCount && vLocal == 0u) {\n";
+      for (u32 i = 0u; i < shaders::kMaxVsOutTexcoords; ++i) {
+        if ((abi.vsOutLayout.texcoordMask & (1u << i)) == 0u) continue;
+        const u8 w = abi.vsOutLayout.texcoordWidth[i];
+        out << "    tgTc" << i << "[localPrim] = ";
+        if (w == 1u) {
+          out << "float4(v.texcoord" << i << ", 0.0f, 0.0f, 0.0f);\n";
+        } else if (w == 2u) {
+          out << "float4(v.texcoord" << i << ", 0.0f, 0.0f);\n";
+        } else if (w == 3u) {
+          out << "float4(v.texcoord" << i << ", 0.0f);\n";
+        } else {
+          out << "v.texcoord" << i << ";\n";
+        }
+      }
+      for (u32 i = 0u; i < abi.vsOutLayout.extraVaryingCount && i < shaders::kMaxVsOutExtraVaryings;
+           ++i) {
+        if (abi.vsOutLayout.extraVaryings[i].usage == 5u &&
+            abi.vsOutLayout.extraVaryings[i].usageIndex < 16u) {
+          out << "    tgEv" << i << "[localPrim] = v.extraVarying" << i << ";\n";
+        }
+      }
+      out << "  }\n";
+      out << "  threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+      out << "  if (primId < mp.primitiveCount && vLocal != 0u) {\n";
+      auto emitUnwrap = [&](const std::string& field, const std::string& tgName, u32 tcIdx, u8 w) {
+        const char* srcWord = tcIdx < 8u ? "mp.wrapMaskLo" : "mp.wrapMaskHi";
+        const u32 shift = (tcIdx & 7u) * 4u;
+        out << "    {\n";
+        out << "      const uint wm = (" << srcWord << " >> " << shift << "u) & 0xfu;\n";
+        out << "      const float4 a = " << tgName << "[localPrim];\n";
+        if (w == 1u) {
+          out << "      if ((wm & 1u) != 0u) v." << field << " = dxmt9_wrap_coord(a.x, v." << field
+              << ");\n";
+        } else {
+          static constexpr const char* kComp[4]{"x", "y", "z", "w"};
+          for (u32 c = 0u; c < std::min<u32>(w, 4u); ++c) {
+            out << "      if ((wm & " << (1u << c) << "u) != 0u) v." << field << "." << kComp[c]
+                << " = dxmt9_wrap_coord(a." << kComp[c] << ", v." << field << "." << kComp[c]
+                << ");\n";
+          }
+        }
+        out << "    }\n";
+      };
+      for (u32 i = 0u; i < shaders::kMaxVsOutTexcoords; ++i) {
+        if ((abi.vsOutLayout.texcoordMask & (1u << i)) == 0u) continue;
+        emitUnwrap("texcoord" + std::to_string(i), "tgTc" + std::to_string(i), i,
+                   abi.vsOutLayout.texcoordWidth[i]);
+      }
+      for (u32 i = 0u; i < abi.vsOutLayout.extraVaryingCount && i < shaders::kMaxVsOutExtraVaryings;
+           ++i) {
+        if (abi.vsOutLayout.extraVaryings[i].usage == 5u &&
+            abi.vsOutLayout.extraVaryings[i].usageIndex < 16u) {
+          emitUnwrap("extraVarying" + std::to_string(i), "tgEv" + std::to_string(i),
+                     abi.vsOutLayout.extraVaryings[i].usageIndex, 4u);
+        }
+      }
+      out << "  }\n";
+      out << "  if (primId < mp.primitiveCount) {\n";
+      out << "    meshOut.set_vertex(tid, v);\n";
+      out << "    meshOut.set_index(tid, tid);\n";
+      out << "  }\n";
+      out << "  if (tid == 0u) {\n";
+      out << "    const uint baseP = groupIdx * 8u;\n";
+      out << "    const uint cnt = (baseP < mp.primitiveCount) ? min(8u, mp.primitiveCount - "
+             "baseP) "
+             ": 0u;\n";
+      out << "    meshOut.set_primitive_count(cnt);\n";
+      out << "  }\n";
+      out << "}\n";
+    }
+  }
   out << "// decoded d3d hash " << mod.hash << "\n";
   return out.str();
 }
