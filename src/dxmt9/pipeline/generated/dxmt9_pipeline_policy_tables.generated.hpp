@@ -467,4 +467,34 @@ enum class ArchiveRemediationAction : std::uint8_t {
   return ((hudEnabled) && (mtlHudEnv));
 }
 
+// ============================================================================
+// R-VERIF-11.2: DirectPsoMemo Slot Lookup & Victim Selection Kernels
+// ============================================================================
+
+// @lean-extracted: Dxmt9State.PsoMemo.psoMemoLookupWay
+[[nodiscard]] inline constexpr std::uint8_t psoMemoLookupWay(std::uint64_t way0Handle, bool way0Match, std::uint64_t way1Handle, bool way1Match) noexcept {
+  if ((((way0Handle) != (0ull))) && (way0Match)) {
+    return static_cast<std::uint8_t>(1ull);
+  } else {
+    if ((((way1Handle) != (0ull))) && (way1Match)) {
+      return static_cast<std::uint8_t>(2ull);
+    } else {
+      return static_cast<std::uint8_t>(0ull);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9State.PsoMemo.psoMemoInsertTargetWay
+[[nodiscard]] inline constexpr std::uint8_t psoMemoInsertTargetWay(std::uint64_t readyHandle, bool nextBit) noexcept {
+  if ((readyHandle) == (0ull)) {
+    return static_cast<std::uint8_t>(0ull);
+  } else {
+    if (!(nextBit)) {
+      return static_cast<std::uint8_t>(1ull);
+    } else {
+      return static_cast<std::uint8_t>(2ull);
+    }
+  }
+}
+
 }  // namespace dxmt9::pipeline::generated

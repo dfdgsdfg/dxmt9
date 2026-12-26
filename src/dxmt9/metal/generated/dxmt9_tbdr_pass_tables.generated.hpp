@@ -630,4 +630,100 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
   return static_cast<std::uint8_t>(((((((declOrFvfChanged) ? (1u) : (0u))) | (((((vsChanged) && ((!(hasVs))))) ? (2u) : (0u))))) | (((((((((vsChanged) && ((!(hasPs))))) || (((((declOrFvfChanged) || (vsChanged))) && (fogTableActive))))) || (((psChanged) && ((!(hasPs))))))) ? (4u) : (0u)))));
 }
 
+// ============================================================================
+// R-VERIF-11.1 / 12: DirectBindingShadow & PassAndBarrier Extracted Kernels
+// ============================================================================
+
+enum class TbdrHazardKind : std::uint8_t {
+  Raw = 0u,
+  War = 1u,
+  Waw = 2u,
+};
+
+// @lean-extracted: Dxmt9Pass.needsDeviceVisibility
+[[nodiscard]] inline constexpr bool tbdrHazardNeedsDeviceVisibility(TbdrHazardKind hk) noexcept {
+  switch (hk) {
+    case TbdrHazardKind::Raw:
+      return true;
+    case TbdrHazardKind::War:
+      return false;
+    case TbdrHazardKind::Waw:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// @lean-extracted: Dxmt9Pass.isSatisfiedScalar
+[[nodiscard]] inline constexpr bool tbdrBarrierIsSatisfied(std::uint64_t waited, std::uint64_t hazardEpoch) noexcept {
+  return ((hazardEpoch) <= (waited));
+}
+
+// @lean-extracted: Dxmt9Pass.allowIslandHoist
+[[nodiscard]] inline constexpr bool tbdrAllowIslandHoist(bool hasUma) noexcept {
+  return (!(hasUma));
+}
+
+enum class ShadowBufferBindAction : std::uint8_t {
+  Skip = 0u,
+  SetBuffer = 1u,
+  SetOffset = 2u,
+};
+
+struct ShadowRasterizerDelta {
+  bool initClipWinding = false;
+  bool fillChanged = false;
+  bool cullChanged = false;
+  bool biasChanged = false;
+};
+
+// @lean-extracted: Dxmt9State.BindingShadow.decidePsoBindScalar
+[[nodiscard]] inline constexpr bool shadowDecidePsoBind(std::uint64_t lastPso, std::uint64_t psoHandle) noexcept {
+  return (!(((((lastPso) != (0ull))) && (((lastPso) == (psoHandle))))));
+}
+
+// @lean-extracted: Dxmt9State.BindingShadow.decideConstSlotBindAction
+[[nodiscard]] inline constexpr ShadowBufferBindAction shadowDecideConstBind(std::uint64_t curHandle, std::uint64_t curOffset, std::uint64_t handle, std::uint64_t offset) noexcept {
+  if ((((curHandle) == (handle))) && (((handle) != (0ull)))) {
+    if ((curOffset) != (offset)) {
+      return ShadowBufferBindAction::SetOffset;
+    } else {
+      return ShadowBufferBindAction::Skip;
+    }
+  } else {
+    return ShadowBufferBindAction::SetBuffer;
+  }
+}
+
+// @lean-extracted: Dxmt9State.BindingShadow.decideStreamSlotBindAction
+[[nodiscard]] inline constexpr ShadowBufferBindAction shadowDecideStreamBind(bool valid, std::uint64_t curHandle, std::uint64_t curOffset, std::uint32_t curStride, std::uint64_t handle, std::uint64_t offset, std::uint32_t stride) noexcept {
+  if ((valid) && (((curHandle) == (handle)))) {
+    if ((handle) != (0ull)) {
+      if ((((curOffset) != (offset))) || (((curStride) != (stride)))) {
+        return ShadowBufferBindAction::SetOffset;
+      } else {
+        return ShadowBufferBindAction::Skip;
+      }
+    } else {
+      return ShadowBufferBindAction::Skip;
+    }
+  } else {
+    return ShadowBufferBindAction::SetBuffer;
+  }
+}
+
+// @lean-extracted: Dxmt9State.BindingShadow.decideSimpleHandleSlotBind
+[[nodiscard]] inline constexpr bool shadowDecideSimpleHandleBind(bool valid, std::uint64_t curHandle, std::uint64_t handle) noexcept {
+  return (!(((valid) && (((curHandle) == (handle))))));
+}
+
+// @lean-extracted: Dxmt9State.BindingShadow.decideRasterizerDeltaScalar
+[[nodiscard]] inline constexpr ShadowRasterizerDelta shadowDecideRasterizerDelta(bool hasBound, std::uint32_t lastFill, std::uint32_t lastCull, std::uint32_t lastDepth, std::uint32_t lastSlope, std::uint32_t fill, std::uint32_t cull, std::uint32_t depth, std::uint32_t slope) noexcept {
+  if (!(hasBound)) {
+    return ShadowRasterizerDelta{static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true)};
+  } else {
+    return ShadowRasterizerDelta{static_cast<bool>(false), static_cast<bool>(((lastFill) != (fill))), static_cast<bool>(((lastCull) != (cull))), static_cast<bool>(((((lastDepth) != (depth))) || (((lastSlope) != (slope)))))};
+  }
+}
+
 }  // namespace dxmt9::direct_wire::generated

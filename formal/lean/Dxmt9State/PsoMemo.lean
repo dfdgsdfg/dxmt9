@@ -141,4 +141,36 @@ theorem memo_find_sound {Input : Type} [DecidableEq Input] (setIdx : Input → N
       rw [(hInv _).2 h1.1, h1.2]
     · cases hFind
 
+/-- Flat slot-lookup kernel extracted to `dxmt9_pipeline_policy_tables.generated.hpp`:
+returns `1` for way0, `2` for way1, or `0` for miss. -/
+def psoMemoLookupWay (way0Handle : Nat) (way0Match : Bool)
+    (way1Handle : Nat) (way1Match : Bool) : Nat :=
+  if way0Handle != 0 && way0Match then 1
+  else if way1Handle != 0 && way1Match then 2
+  else 0
+
+/-- Flat victim-selection kernel extracted to `dxmt9_pipeline_policy_tables.generated.hpp`:
+returns `0` (no-op on failed compile), `1` (way0), or `2` (way1). -/
+def psoMemoInsertTargetWay (readyHandle : Nat) (nextBit : Bool) : Nat :=
+  if readyHandle == 0 then 0
+  else if !nextBit then 1
+  else 2
+
+theorem psoMemoLookupWay_eq_find {Input : Type} [DecidableEq Input] (setIdx : Input → Nat)
+    (m : Memo Input) (input : Input) :
+    let s := m.sets (setIdx input % kSets)
+    let w := psoMemoLookupWay s.way0.pso.handle (s.way0.inputs == input)
+                              s.way1.pso.handle (s.way1.inputs == input)
+    Memo.find setIdx m input =
+      if w == 1 then some s.way0.pso else if w == 2 then some s.way1.pso else none := by
+  unfold Memo.find psoMemoLookupWay
+  dsimp only
+  split <;> simp_all
+  split <;> simp_all
+
+theorem psoMemoInsertTargetWay_zero_iff (readyHandle : Nat) (nextBit : Bool) :
+    psoMemoInsertTargetWay readyHandle nextBit = 0 ↔ readyHandle = 0 := by
+  unfold psoMemoInsertTargetWay
+  cases h0 : (readyHandle == 0) <;> cases nextBit <;> simp_all
+
 end Dxmt9State.PsoMemo

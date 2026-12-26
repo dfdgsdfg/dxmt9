@@ -200,6 +200,21 @@ def canCoalesceStagedRange
     (prevDstOff + prevSize) == nextDstOff &&
     (prevSrcOff + prevSize) == nextSrcOff
 
+/-- Parameter-tight extraction variant (omitting unused `_prevFlags`) to satisfy `-Werror,-Wunused-parameter`. -/
+def canCoalesceStagedRangeFlat
+    (prevObj : UInt64) (prevGen prevDstOff prevSrcOff prevSize : UInt32)
+    (nextObj : UInt64) (nextGen nextDstOff nextSrcOff nextFlags : UInt32) : Bool :=
+  canCoalesceStagedRange prevObj prevGen prevDstOff prevSrcOff prevSize 0
+    nextObj nextGen nextDstOff nextSrcOff nextFlags
+
+theorem canCoalesceStagedRangeFlat_eq
+    (prevObj : UInt64) (prevGen prevDstOff prevSrcOff prevSize prevFlags : UInt32)
+    (nextObj : UInt64) (nextGen nextDstOff nextSrcOff nextFlags : UInt32) :
+    canCoalesceStagedRangeFlat prevObj prevGen prevDstOff prevSrcOff prevSize
+      nextObj nextGen nextDstOff nextSrcOff nextFlags =
+    canCoalesceStagedRange prevObj prevGen prevDstOff prevSrcOff prevSize prevFlags
+      nextObj nextGen nextDstOff nextSrcOff nextFlags := rfl
+
 theorem canCoalesceStagedRange_discard_false
     (prevObj : UInt64) (prevGen prevDstOff prevSrcOff prevSize prevFlags : UInt32)
     (nextObj : UInt64) (nextGen nextDstOff nextSrcOff nextFlags : UInt32)
@@ -476,5 +491,22 @@ def shouldUseManagedPartialGpuPatch (bufferSize lockSize : Nat) (activeBusy : Bo
   bufferSize ≥ kManagedPartialPatchMinBufferBytes &&
   lockSize > 0 &&
   lockSize ≤ bufferSize / kManagedPartialPatchMaxFractionDenom
+
+/-- Pure scalar direct-ring slot retirement predicate for PE `chooseRetiredSlab`. -/
+def isDirectRingRetiredSlab (activeIdx slotIdx : Nat) (direct : Bool)
+    (lastUse completed : Nat) : Bool :=
+  (!direct || slotIdx != activeIdx) && lastUse <= completed
+
+theorem isDirectRingRetiredSlab_safe (activeIdx slotIdx : Nat) (direct : Bool)
+    (lastUse completed : Nat)
+    (h : isDirectRingRetiredSlab activeIdx slotIdx direct lastUse completed = true) :
+    lastUse ≤ completed ∧ (direct = true → slotIdx ≠ activeIdx) := by
+  unfold isDirectRingRetiredSlab at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', bne_iff_ne,
+    decide_eq_true_eq] at h
+  refine ⟨h.2, fun hd => ?_⟩
+  rcases h.1 with hf | hne
+  · rw [hd] at hf; cases hf
+  · exact hne
 
 end Dxmt9Rings.RenameRing

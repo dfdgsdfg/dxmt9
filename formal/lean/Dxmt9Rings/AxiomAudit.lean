@@ -22,6 +22,7 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_flush
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_ack
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_failstop
+#print axioms Dxmt9Rings.CommandRing.canPublishSharedCommandSlot_iff_pePublish_ready
 
 -- R-VERIF-10.4: Shared Upload Ring
 #print axioms Dxmt9Rings.UploadRing.tryAllocate_sound
@@ -55,6 +56,8 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.UmaConstRing.vs_banks_pairwise_disjoint
 #print axioms Dxmt9Rings.UmaConstRing.ps_banks_pairwise_disjoint
 #print axioms Dxmt9Rings.UmaConstRing.static_bank_promotion_bounds_pin
+#print axioms Dxmt9Rings.UmaConstRing.umaUpFitsFlat_eq_umaUpFits
+#print axioms Dxmt9Rings.UmaConstRing.umaUpLiveFlat_eq_umaUpLive
 
 -- R-VERIF-10.6: Metal Backend Shared Bump Ring Policy
 #print axioms Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked_ge
@@ -71,11 +74,14 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.BumpRingPolicy.noteReusedSlice_len_le
 #print axioms Dxmt9Rings.BumpRingPolicy.noteReusedSlice_preserves_old
 #print axioms Dxmt9Rings.BumpRingPolicy.noteReusedSlice_covers_new
+#print axioms Dxmt9Rings.BumpRingPolicy.spanOverlapsFlat_eq_spanOverlaps
 
 -- R-VERIF-10.7: Dynamic Buffer Rename & Packed Direct Ring
 #print axioms Dxmt9Rings.RenameRing.selectDiscardRenameSlot_safe
 #print axioms Dxmt9Rings.RenameRing.canCoalesceStagedRange_discard_false
+#print axioms Dxmt9Rings.RenameRing.canCoalesceStagedRangeFlat_eq
 #print axioms Dxmt9Rings.RenameRing.requiresChunkSeal_nooverwrite_false
 #print axioms Dxmt9Rings.RenameRing.computePackedDirectRingLayout_valid
 #print axioms Dxmt9Rings.RenameRing.planDirectRing_valid
 #print axioms Dxmt9Rings.RenameRing.computeRenameRingTrimCount_safe
+#print axioms Dxmt9Rings.RenameRing.isDirectRingRetiredSlab_safe

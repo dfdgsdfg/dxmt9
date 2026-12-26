@@ -182,4 +182,106 @@ inline constexpr std::array<bool, 24> kQuerySupportsBeginTable = {
   return ((((((((rawType) == (8u))) && (((phase) == (QueryApiPhase::Issued))))) && (((rawFlags) <= (1u))))) && (((eventImmediate) || (((flushImmediate) && (((rawFlags) == (1u))))))));
 }
 
+// ============================================================================
+// R-VERIF-14: PE Query Stall / Occlusion Hint Budget
+// ============================================================================
+
+struct PeQueryStallStepResult {
+  std::uint64_t nextMask = 0u;
+  bool nextLatched = false;
+  bool hint = false;
+};
+
+// @lean-extracted: Dxmt9Query.peQueryStallOnEndDecision
+[[nodiscard]] inline constexpr PeQueryStallStepResult peQueryStallOnEndDecision(std::uint8_t policyOrd, std::uint64_t stallMask, bool latched, bool epochChanged, std::uint32_t popcountMask0) noexcept {
+  if ((((policyOrd) != (1ull))) && (((policyOrd) != (2ull)))) {
+    return PeQueryStallStepResult{static_cast<std::uint64_t>(stallMask), static_cast<bool>(latched), static_cast<bool>(false)};
+  } else {
+    const auto mask0_0 = ((epochChanged) ? (0ull) : (stallMask));
+    const auto latched0_1 = ((epochChanged) ? (false) : (latched));
+    const auto qualified_2 = ((latched0_1) || (((popcountMask0) >= (16ull))));
+    const auto isOcc_3 = ((policyOrd) == (2ull));
+    const auto latched1_4 = ((isOcc_3) ? (latched0_1) : (qualified_2));
+    const auto hint_5 = ((isOcc_3) ? (((((mask0_0) & (3ull))) != (0ull))) : (((qualified_2) && (((mask0_0) != (0ull))))));
+    const auto mask1_6 = (((static_cast<std::uint64_t>(mask0_0) << 1u)) & (18446744073709551615ull));
+    return PeQueryStallStepResult{static_cast<std::uint64_t>(mask1_6), static_cast<bool>(latched1_4), static_cast<bool>(hint_5)};
+  }
+}
+
+// @lean-extracted: Dxmt9Query.peQueryStallNotePendingMask
+[[nodiscard]] inline constexpr std::uint64_t peQueryStallNotePendingMask(std::uint8_t policyOrd, std::uint64_t stallMask, bool flush, bool currentEnd) noexcept {
+  if ((((((flush) && (currentEnd))) && (((((stallMask) & (1ull))) == (0ull))))) && (((((policyOrd) == (1ull))) || (((policyOrd) == (2ull)))))) {
+    return static_cast<std::uint64_t>(((stallMask) | (1ull)));
+  } else {
+    return static_cast<std::uint64_t>(stallMask);
+  }
+}
+
+enum class PeOcclusionBudgetPhase : std::uint8_t {
+  Open = 0u,
+  AfterEnd = 1u,
+  AfterBegin = 2u,
+  Spent = 3u,
+};
+
+struct PeOcclusionBudgetStepResult {
+  PeOcclusionBudgetPhase nextPhase = PeOcclusionBudgetPhase::Open;
+  std::uint32_t nextEpoch = 0u;
+  bool result = false;
+};
+
+// @lean-extracted: Dxmt9Query.peOcclusionBudgetGroupPendingPhase
+[[nodiscard]] inline constexpr bool peOcclusionBudgetGroupPendingPhase(PeOcclusionBudgetPhase phase) noexcept {
+  return ((((phase) == (PeOcclusionBudgetPhase::AfterBegin))) || (((phase) == (PeOcclusionBudgetPhase::AfterEnd))));
+}
+
+// @lean-extracted: Dxmt9Query.peOcclusionBudgetReadyForDrawPhase
+[[nodiscard]] inline constexpr bool peOcclusionBudgetReadyForDrawPhase(PeOcclusionBudgetPhase phase) noexcept {
+  return ((phase) == (PeOcclusionBudgetPhase::AfterEnd));
+}
+
+// @lean-extracted: Dxmt9Query.peOcclusionBudgetOnQualifiedEndStep
+[[nodiscard]] inline constexpr PeOcclusionBudgetStepResult peOcclusionBudgetOnQualifiedEndStep(PeOcclusionBudgetPhase phase, std::uint32_t curEpoch, bool ownsEnd, std::uint32_t epoch) noexcept {
+  if (((!(ownsEnd))) || (((phase) == (PeOcclusionBudgetPhase::Spent)))) {
+    return PeOcclusionBudgetStepResult{static_cast<PeOcclusionBudgetPhase>(phase), static_cast<std::uint32_t>(curEpoch), static_cast<bool>(false)};
+  } else {
+    return PeOcclusionBudgetStepResult{static_cast<PeOcclusionBudgetPhase>(PeOcclusionBudgetPhase::AfterEnd), static_cast<std::uint32_t>(epoch), static_cast<bool>(true)};
+  }
+}
+
+// @lean-extracted: Dxmt9Query.peOcclusionBudgetOnBoundaryPhase
+[[nodiscard]] inline constexpr PeOcclusionBudgetPhase peOcclusionBudgetOnBoundaryPhase(PeOcclusionBudgetPhase phase, bool isBegin) noexcept {
+  if ((((phase) == (PeOcclusionBudgetPhase::AfterEnd))) || (((phase) == (PeOcclusionBudgetPhase::AfterBegin)))) {
+    if (isBegin) {
+      return PeOcclusionBudgetPhase::AfterBegin;
+    } else {
+      return PeOcclusionBudgetPhase::AfterEnd;
+    }
+  } else {
+    return phase;
+  }
+}
+
+// @lean-extracted: Dxmt9Query.peOcclusionBudgetBeforeDrawStep
+[[nodiscard]] inline constexpr PeOcclusionBudgetStepResult peOcclusionBudgetBeforeDrawStep(PeOcclusionBudgetPhase phase, std::uint32_t curEpoch, bool live, std::uint32_t epoch) noexcept {
+  if (!(((phase) == (PeOcclusionBudgetPhase::AfterEnd)))) {
+    return PeOcclusionBudgetStepResult{static_cast<PeOcclusionBudgetPhase>(phase), static_cast<std::uint32_t>(curEpoch), static_cast<bool>(false)};
+  } else {
+    if (((!(live))) || (((curEpoch) != (epoch)))) {
+      return PeOcclusionBudgetStepResult{static_cast<PeOcclusionBudgetPhase>(PeOcclusionBudgetPhase::Open), static_cast<std::uint32_t>(curEpoch), static_cast<bool>(false)};
+    } else {
+      return PeOcclusionBudgetStepResult{static_cast<PeOcclusionBudgetPhase>(PeOcclusionBudgetPhase::Spent), static_cast<std::uint32_t>(curEpoch), static_cast<bool>(true)};
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Query.peOcclusionBudgetOnWriterClosedPhase
+[[nodiscard]] inline constexpr PeOcclusionBudgetPhase peOcclusionBudgetOnWriterClosedPhase(PeOcclusionBudgetPhase phase, bool publishedPresent) noexcept {
+  if ((publishedPresent) || (((phase) != (PeOcclusionBudgetPhase::Spent)))) {
+    return PeOcclusionBudgetPhase::Open;
+  } else {
+    return phase;
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +10,8 @@
 #include <span>
 
 namespace dxmt9::direct_wire {
+
+// @formal-binding: domain=rings lean=Dxmt9Rings.BumpRingPolicy
 
 struct BumpRingSpan {
   std::size_t begin = 0u;
@@ -21,10 +25,10 @@ constexpr std::uint64_t kDefaultPooledRingIdleTtlSeqs = 300u;
 
 constexpr std::optional<std::size_t> alignUpPow2Checked(std::size_t value,
                                                         std::size_t align) noexcept {
-  if (align == 0u || (align & (align - 1u)) != 0u) return std::nullopt;
-  const std::size_t mask = align - 1u;
-  if (value > std::numeric_limits<std::size_t>::max() - mask) return std::nullopt;
-  return (value + mask) & ~mask;
+  const auto res = convert::generated::bumpRingAlignUpPow2Checked(
+      static_cast<std::uint64_t>(value), static_cast<std::uint64_t>(align));
+  if (!res.has_value()) return std::nullopt;
+  return static_cast<std::size_t>(*res);
 }
 
 // Finds the lowest aligned offset >= startOffset in [0, capacity) such that:
@@ -41,12 +45,12 @@ constexpr std::optional<std::size_t> findFreeAlignedOffset(
   const std::size_t maxIterations = protectedSpans.size() + 1u;
   for (std::size_t iter = 0u; iter < maxIterations; ++iter) {
     if (cand > capacity || requiredTail > capacity - cand) return std::nullopt;
-    const std::size_t candEnd = cand + payloadBytes;
     std::size_t maxBlockingEnd = 0u;
     bool blocked = false;
     for (const auto& span : protectedSpans) {
-      if (span.begin >= span.end) continue;
-      if (cand < span.end && candEnd > span.begin) {
+      if (convert::generated::bumpRingSpanOverlaps(
+              static_cast<std::uint64_t>(cand), static_cast<std::uint64_t>(payloadBytes),
+              static_cast<std::uint64_t>(span.begin), static_cast<std::uint64_t>(span.end))) {
         blocked = true;
         if (span.end > maxBlockingEnd) maxBlockingEnd = span.end;
       }
@@ -88,19 +92,15 @@ constexpr std::size_t computeNextRingSegmentCapacity(std::size_t currentCapacity
 constexpr bool shouldPoolCompletedRingSegment(
     std::size_t segmentCapacity, std::size_t activeCapacity, std::size_t initialCapacity,
     std::size_t maxSegmentCapacity, std::size_t currentPoolSize, std::size_t maxPoolSize) noexcept {
-  if (maxPoolSize == 0u || currentPoolSize >= maxPoolSize) return false;
-  const std::size_t effectiveMax = std::max(initialCapacity, maxSegmentCapacity);
-  if (segmentCapacity < initialCapacity || segmentCapacity > effectiveMax) return false;
-  // Don't retain undersized obsolete segments once the active ring has stepped up
-  // to a larger regular size class (within maxSegmentCapacity).
-  const std::size_t activeRegularCap = std::min(activeCapacity, effectiveMax);
-  if (activeRegularCap > initialCapacity && segmentCapacity < activeRegularCap) return false;
-  return true;
+  return convert::generated::shouldPoolCompletedRingSegment(
+      static_cast<std::uint64_t>(segmentCapacity), static_cast<std::uint64_t>(activeCapacity),
+      static_cast<std::uint64_t>(initialCapacity), static_cast<std::uint64_t>(maxSegmentCapacity),
+      static_cast<std::uint64_t>(currentPoolSize), static_cast<std::uint64_t>(maxPoolSize));
 }
 
 constexpr bool isPooledSegmentExpired(std::uint64_t completedSeq, std::uint64_t retiredSeq,
                                       std::uint64_t idleTtlSeqs) noexcept {
-  return completedSeq > retiredSeq && (completedSeq - retiredSeq) > idleTtlSeqs;
+  return convert::generated::isPooledSegmentExpired(completedSeq, retiredSeq, idleTtlSeqs);
 }
 
 constexpr std::size_t kMaxReusedBumpRingSpans = 8u;

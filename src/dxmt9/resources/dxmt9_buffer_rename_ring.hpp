@@ -60,18 +60,16 @@ constexpr bool canCoalesceStagedRange(std::uint64_t prevObj, std::uint32_t prevG
                                       std::uint32_t nextDstOff, std::uint32_t nextSrcOff,
                                       std::uint32_t nextFlags) noexcept {
   (void)prevFlags;
-  if ((nextFlags & 1u) != 0u) {
-    return false;
-  }
-  return prevObj == nextObj && prevGen == nextGen && prevDstOff + prevSize == nextDstOff &&
-         prevSrcOff + prevSize == nextSrcOff;
+  return convert::generated::canCoalesceStagedRange(prevObj, prevGen, prevDstOff, prevSrcOff,
+                                                    prevSize, nextObj, nextGen, nextDstOff,
+                                                    nextSrcOff, nextFlags);
 }
 
 // DISCARD locks require sealing/flushing any pending PE chunk that still
 // references the pre-rename logical buffer handle; pure NOOVERWRITE never does.
 constexpr bool requiresChunkSealBeforeStagedLock(bool isDiscard,
                                                  bool referencedInPendingChunk) noexcept {
-  return isDiscard && referencedInPendingChunk;
+  return convert::generated::requiresChunkSealBeforeStagedLock(isDiscard, referencedInPendingChunk);
 }
 
 // A small dynamic buffer uses one shared Metal allocation and one alias
@@ -81,23 +79,11 @@ inline constexpr std::uint64_t kPackedDirectRingPageBytes = 16384u;
 inline constexpr std::uint32_t kDirectRingMaxSlabs = 16u;
 inline constexpr std::uint64_t kDirectRingMaxSize = 4u * 1024u * 1024u;
 
-struct PackedDirectRingLayout {
-  bool packed = false;
-  std::uint32_t subStride = 0u;
-  std::uint64_t totalBackingBytes = 0u;
-};
+using PackedDirectRingLayout = convert::generated::PackedDirectRingLayout;
 
 [[nodiscard]] constexpr PackedDirectRingLayout computePackedDirectRingLayout(
     std::uint64_t descSize, std::uint32_t requestedSlabs) noexcept {
-  if (descSize == 0u || descSize > kPackedDirectRingPageBytes || requestedSlabs < 2u ||
-      requestedSlabs > kDirectRingMaxSlabs) {
-    return {};
-  }
-  const auto stride = static_cast<std::uint32_t>((descSize + kPackedDirectRingSubAlign - 1u) &
-                                                 ~(kPackedDirectRingSubAlign - 1u));
-  const auto bytes = static_cast<std::uint64_t>(stride) * requestedSlabs;
-  const auto page = kPackedDirectRingPageBytes;
-  return {true, stride, (bytes + page - 1u) & ~(page - 1u)};
+  return convert::generated::computePackedDirectRingLayout(descSize, requestedSlabs);
 }
 
 struct DirectRingPlan {
@@ -107,7 +93,7 @@ struct DirectRingPlan {
 };
 
 [[nodiscard]] constexpr std::uint32_t preferredDirectRingSlabs(std::uint64_t size) noexcept {
-  return size <= 256u * 1024u ? kDirectRingMaxSlabs : size <= 1024u * 1024u ? 8u : 4u;
+  return convert::generated::preferredDirectRingSlabs(size);
 }
 
 // The reservation covers all immutable mappings for this buffer. A reduced
@@ -182,8 +168,7 @@ inline constexpr std::uint32_t kManagedPartialPatchMaxFractionDenom = 8u;
 [[nodiscard]] inline constexpr bool shouldUseManagedPartialGpuPatch(std::uint64_t bufferSize,
                                                                     std::uint64_t lockSize,
                                                                     bool activeBusy) noexcept {
-  return activeBusy && bufferSize >= kManagedPartialPatchMinBufferBytes && lockSize > 0u &&
-         lockSize <= (bufferSize / kManagedPartialPatchMaxFractionDenom);
+  return convert::generated::shouldUseManagedPartialGpuPatch(bufferSize, lockSize, activeBusy);
 }
 
 }  // namespace dxmt9::resources

@@ -276,4 +276,32 @@ theorem static_bank_promotion_bounds_pin {hw bank cap : Nat}
   · simp only [decide_eq_false_iff_not] at hNoPromote
     omega
 
+def u64Max : Nat := 18446744073709551615
+
+/-- Overflow-checked scalar `UmaUpLayout::fits` kernel for C++23 `uint64_t` extraction. -/
+def umaUpFitsFlat (span cursor cap : Nat) : Bool :=
+  span != 0 && capacityValid cap && span <= cap &&
+  cursor % kAlign == 0 && cursor <= u64Max - span && cursor % cap <= cap - span
+
+/-- Overflow-checked scalar `UmaUpLayout::live` kernel for C++23 `uint64_t` extraction. -/
+def umaUpLiveFlat (span cursor cap completed published : Nat) : Bool :=
+  umaUpFitsFlat span cursor cap && completed <= cursor &&
+  cursor + span <= published && published - completed <= cap
+
+theorem umaUpFitsFlat_eq_umaUpFits (l : UmaUpLayout) (cursor cap : Nat)
+    (hNoOv : cursor + l.span ≤ u64Max) :
+    umaUpFitsFlat l.span cursor cap = umaUpFits l cursor cap := by
+  unfold umaUpFitsFlat umaUpFits
+  have hle : cursor ≤ u64Max - l.span := by omega
+  by_cases hsp : l.span ≤ cap
+  · have hiff : (cursor % cap ≤ cap - l.span) ↔ (cursor % cap + l.span ≤ cap) := by omega
+    simp [hle, hiff]
+  · simp [hle, hsp]
+
+theorem umaUpLiveFlat_eq_umaUpLive (l : UmaUpLayout) (cursor cap completed published : Nat)
+    (hNoOv : cursor + l.span ≤ u64Max) :
+    umaUpLiveFlat l.span cursor cap completed published = umaUpLive l cursor cap completed published := by
+  unfold umaUpLiveFlat umaUpLive
+  rw [umaUpFitsFlat_eq_umaUpFits l cursor cap hNoOv]
+
 end Dxmt9Rings.UmaConstRing

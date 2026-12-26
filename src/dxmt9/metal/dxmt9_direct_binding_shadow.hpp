@@ -1,11 +1,14 @@
 #pragma once
 
+// @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireEncodeLifecycle.tla
+
 // Pure C++20 per-pass Metal encoder binding shadow and deduplication predicates.
 // Must remain free of Metal / Objective-C linkage so both runtime
 // encoding (`MetalDirectBackendOps`) and verification harnesses (native tests,
 // Ephyra PBT, TLA+ bindings) execute identical decision logic.
 
 #include "dxmt9/core_constants.hpp"
+#include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 
 #include <array>
 #include <cstddef>
@@ -108,7 +111,10 @@ struct DirectBindingShadow {
 
   [[nodiscard]] bool decideVsBankBind(unsigned bank, std::uint64_t gpuAddr) noexcept {
     if (bank >= kVsBankCount) return true;
-    if (boundVsBankValid[bank] && boundVsBankGpuAddr[bank] == gpuAddr) return false;
+    if (!generated::shadowDecideSimpleHandleBind(boundVsBankValid[bank], boundVsBankGpuAddr[bank],
+                                                 gpuAddr)) {
+      return false;
+    }
     boundVsBankGpuAddr[bank] = gpuAddr;
     boundVsBankValid[bank] = true;
     return true;
@@ -116,7 +122,10 @@ struct DirectBindingShadow {
 
   [[nodiscard]] bool decidePsBankBind(unsigned bank, std::uint64_t gpuAddr) noexcept {
     if (bank >= kPsBankCount) return true;
-    if (boundPsBankValid[bank] && boundPsBankGpuAddr[bank] == gpuAddr) return false;
+    if (!generated::shadowDecideSimpleHandleBind(boundPsBankValid[bank], boundPsBankGpuAddr[bank],
+                                                 gpuAddr)) {
+      return false;
+    }
     boundPsBankGpuAddr[bank] = gpuAddr;
     boundPsBankValid[bank] = true;
     return true;
@@ -137,7 +146,7 @@ struct DirectBindingShadow {
   }
 
   [[nodiscard]] bool decidePsoBind(std::uint64_t psoHandle) noexcept {
-    if (lastBoundPsoHandle != 0 && lastBoundPsoHandle == psoHandle) {
+    if (!generated::shadowDecidePsoBind(lastBoundPsoHandle, psoHandle)) {
       return false;
     }
     lastBoundPsoHandle = psoHandle;
@@ -147,42 +156,37 @@ struct DirectBindingShadow {
   [[nodiscard]] BufferBindAction decideConstBind(unsigned stage, std::uint64_t handle,
                                                  std::uint64_t offset) noexcept {
     if (stage >= kConstStages) return BufferBindAction::SetBuffer;
-    if (boundConstBufferHandle[stage] == handle && handle != 0) {
-      if (boundConstOffset[stage] != offset) {
-        boundConstOffset[stage] = offset;
-        return BufferBindAction::SetOffset;
-      }
-      return BufferBindAction::Skip;
+    const auto action = static_cast<BufferBindAction>(generated::shadowDecideConstBind(
+        boundConstBufferHandle[stage], boundConstOffset[stage], handle, offset));
+    if (action != BufferBindAction::Skip) {
+      boundConstBufferHandle[stage] = handle;
+      boundConstOffset[stage] = offset;
     }
-    boundConstBufferHandle[stage] = handle;
-    boundConstOffset[stage] = offset;
-    return BufferBindAction::SetBuffer;
+    return action;
   }
 
   [[nodiscard]] BufferBindAction decideStreamBind(unsigned slot, std::uint64_t handle,
                                                   std::uint64_t offset,
                                                   std::uint32_t stride = 0u) noexcept {
     if (slot >= kMaxStreams) return BufferBindAction::SetBuffer;
-    if (boundStreamValid[slot] && boundStreamBufferHandle[slot] == handle) {
-      if (handle != 0) {
-        if (boundStreamOffset[slot] != offset || boundStreamStride[slot] != stride) {
-          boundStreamOffset[slot] = offset;
-          boundStreamStride[slot] = stride;
-          return BufferBindAction::SetOffset;
-        }
-      }
-      return BufferBindAction::Skip;
+    const auto action = static_cast<BufferBindAction>(generated::shadowDecideStreamBind(
+        boundStreamValid[slot], boundStreamBufferHandle[slot], boundStreamOffset[slot],
+        boundStreamStride[slot], handle, offset, stride));
+    if (action != BufferBindAction::Skip) {
+      boundStreamBufferHandle[slot] = handle;
+      boundStreamOffset[slot] = offset;
+      boundStreamStride[slot] = stride;
+      boundStreamValid[slot] = true;
     }
-    boundStreamBufferHandle[slot] = handle;
-    boundStreamOffset[slot] = offset;
-    boundStreamStride[slot] = stride;
-    boundStreamValid[slot] = true;
-    return BufferBindAction::SetBuffer;
+    return action;
   }
 
   [[nodiscard]] bool decideFragTexBind(unsigned slot, std::uint64_t handle) noexcept {
     if (slot >= kMaxFragSamplers) return true;
-    if (boundFragTexValid[slot] && boundFragTexHandle[slot] == handle) return false;
+    if (!generated::shadowDecideSimpleHandleBind(boundFragTexValid[slot], boundFragTexHandle[slot],
+                                                 handle)) {
+      return false;
+    }
     boundFragTexHandle[slot] = handle;
     boundFragTexValid[slot] = true;
     return true;
@@ -190,7 +194,10 @@ struct DirectBindingShadow {
 
   [[nodiscard]] bool decideVertTexBind(unsigned slot, std::uint64_t handle) noexcept {
     if (slot >= kMaxVertSamplers) return true;
-    if (boundVertTexValid[slot] && boundVertTexHandle[slot] == handle) return false;
+    if (!generated::shadowDecideSimpleHandleBind(boundVertTexValid[slot], boundVertTexHandle[slot],
+                                                 handle)) {
+      return false;
+    }
     boundVertTexHandle[slot] = handle;
     boundVertTexValid[slot] = true;
     return true;
@@ -198,7 +205,10 @@ struct DirectBindingShadow {
 
   [[nodiscard]] bool decideFragSampBind(unsigned slot, std::uint64_t handle) noexcept {
     if (slot >= kMaxFragSamplers) return true;
-    if (boundFragSampValid[slot] && boundFragSampHandle[slot] == handle) return false;
+    if (!generated::shadowDecideSimpleHandleBind(boundFragSampValid[slot],
+                                                 boundFragSampHandle[slot], handle)) {
+      return false;
+    }
     boundFragSampHandle[slot] = handle;
     boundFragSampValid[slot] = true;
     return true;
@@ -206,7 +216,10 @@ struct DirectBindingShadow {
 
   [[nodiscard]] bool decideVertSampBind(unsigned slot, std::uint64_t handle) noexcept {
     if (slot >= kMaxVertSamplers) return true;
-    if (boundVertSampValid[slot] && boundVertSampHandle[slot] == handle) return false;
+    if (!generated::shadowDecideSimpleHandleBind(boundVertSampValid[slot],
+                                                 boundVertSampHandle[slot], handle)) {
+      return false;
+    }
     boundVertSampHandle[slot] = handle;
     boundVertSampValid[slot] = true;
     return true;
@@ -225,18 +238,10 @@ struct DirectBindingShadow {
   [[nodiscard]] RasterizerBindDelta decideRasterizerBindDelta(
       std::uint32_t fillMode, std::uint32_t cullMode, std::uint32_t depthBiasBits,
       std::uint32_t slopeBiasBits) noexcept {
-    RasterizerBindDelta delta{};
-    if (!hasBoundRasterizer) {
-      delta.initClipWinding = true;
-      delta.fillChanged = true;
-      delta.cullChanged = true;
-      delta.biasChanged = true;
-    } else {
-      delta.fillChanged = (lastFillMode != fillMode);
-      delta.cullChanged = (lastCullMode != cullMode);
-      delta.biasChanged =
-          (lastDepthBiasBits != depthBiasBits || lastSlopeBiasBits != slopeBiasBits);
-    }
+    const auto d = generated::shadowDecideRasterizerDelta(
+        hasBoundRasterizer, lastFillMode, lastCullMode, lastDepthBiasBits, lastSlopeBiasBits,
+        fillMode, cullMode, depthBiasBits, slopeBiasBits);
+    const RasterizerBindDelta delta{d.initClipWinding, d.fillChanged, d.cullChanged, d.biasChanged};
     lastFillMode = fillMode;
     lastCullMode = cullMode;
     lastDepthBiasBits = depthBiasBits;

@@ -13,6 +13,11 @@ import Dxmt9State
 #print axioms Dxmt9State.BindingShadow.decideStreamBind_sound
 #print axioms Dxmt9State.BindingShadow.decideVsBankBind_sound
 #print axioms Dxmt9State.BindingShadow.decideRasterizerBindDelta_sound
+#print axioms Dxmt9State.BindingShadow.decidePsoBindScalar_eq
+#print axioms Dxmt9State.BindingShadow.decideConstSlotBindAction_eq
+#print axioms Dxmt9State.BindingShadow.decideStreamSlotBindAction_eq
+#print axioms Dxmt9State.BindingShadow.decideSimpleHandleSlotBind_vsBank_eq
+#print axioms Dxmt9State.BindingShadow.decideRasterizerDeltaScalar_eq
 
 -- R-VERIF-11.2: Direct PSO Memo
 #print axioms Dxmt9State.PsoMemo.memo_empty_valid
@@ -20,6 +25,8 @@ import Dxmt9State
 #print axioms Dxmt9State.PsoMemo.memo_insert_zero_noop
 #print axioms Dxmt9State.PsoMemo.memo_insert_preserves_valid
 #print axioms Dxmt9State.PsoMemo.memo_find_sound
+#print axioms Dxmt9State.PsoMemo.psoMemoLookupWay_eq_find
+#print axioms Dxmt9State.PsoMemo.psoMemoInsertTargetWay_zero_iff
 
 -- R-VERIF-11.3: PE Constant Dirty-Mask & Chunk-Cut Settlement
 #print axioms Dxmt9State.ConstDirty.constInv_init

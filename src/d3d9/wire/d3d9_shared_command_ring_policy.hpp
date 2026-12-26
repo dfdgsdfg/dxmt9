@@ -1,5 +1,9 @@
 #pragma once
 
+// @formal-binding: domain=rings lean=Dxmt9Rings.CommandRing tla=formal/tla/rings/SharedCommandRing.tla
+
+#include "generated/d3d9_chunk_layout_tables.generated.hpp"
+
 #include <cstdint>
 
 namespace dxmt9::d3d9 {
@@ -11,7 +15,7 @@ namespace dxmt9::d3d9 {
 [[nodiscard]] constexpr bool canPublishSharedCommandSlot(std::uint32_t failStop,
                                                          std::uint32_t slotCount,
                                                          std::uint32_t slotState) noexcept {
-  return failStop == 0u && slotCount >= 2u && slotState == 0u;
+  return generated::canPublishSharedCommandSlot(failStop, slotCount, slotState);
 }
 
 }  // namespace dxmt9::d3d9

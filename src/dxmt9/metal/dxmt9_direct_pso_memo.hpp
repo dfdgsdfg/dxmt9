@@ -343,23 +343,30 @@ public:
   [[nodiscard]] const DirectPsoReady* find(const DirectPsoInputs& input) const noexcept {
     const std::uint64_t tag = computeTag(input);
     const std::size_t idx = tag >> (64u - std::countr_zero(kSets));
-    for (const auto& way : sets_[idx].ways) {
-      if (pipeline::generated::snapshotCacheEntryValid(way.pso.handle ? 1u : 0u, 1u, way.tag, tag,
-                                                       /*dirty=*/false) &&
-          way.inputs == input) {
-        return &way.pso;
-      }
-    }
+    const auto& ways = sets_[idx].ways;
+    const bool m0 = pipeline::generated::snapshotCacheEntryValid(
+                        ways[0].pso.handle ? 1u : 0u, 1u, ways[0].tag, tag, /*dirty=*/false) &&
+                    ways[0].inputs == input;
+    const bool m1 = pipeline::generated::snapshotCacheEntryValid(
+                        ways[1].pso.handle ? 1u : 0u, 1u, ways[1].tag, tag, /*dirty=*/false) &&
+                    ways[1].inputs == input;
+    const std::uint8_t hit =
+        pipeline::generated::psoMemoLookupWay(ways[0].pso.handle, m0, ways[1].pso.handle, m1);
+    if (hit == 1u) return &ways[0].pso;
+    if (hit == 2u) return &ways[1].pso;
     return nullptr;
   }
 
   void insert(const DirectPsoInputs& input, DirectPsoReady ready) noexcept {
-    if (!ready.handle) return;
     const std::uint64_t tag = computeTag(input);
     const std::size_t idx = tag >> (64u - std::countr_zero(kSets));
     auto& set = sets_[idx];
-    auto& way = set.ways[set.next];
-    set.next ^= 1u;
+    const std::uint8_t target =
+        pipeline::generated::psoMemoInsertTargetWay(ready.handle, set.next != 0u);
+    if (target == 0u) return;
+    const std::size_t wayIdx = target - 1u;
+    auto& way = set.ways[wayIdx];
+    set.next = wayIdx ^ 1u;
     way.tag = tag;
     way.pso = ready;
     way.inputs = input;

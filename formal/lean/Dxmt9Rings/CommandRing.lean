@@ -520,4 +520,27 @@ theorem slot_reuse_before_gpu_retirement_witness :
               simp [pePublish, isSlotFree] at h5; subst h5
               rfl
 
+/-- Pure scalar PE publish eligibility predicate extracted to C++23 (`d3d9_shared_command_ring_policy.hpp`). -/
+def canPublishSharedCommandSlot (failStop slotCount slotState : Nat) : Bool :=
+  failStop == 0 && slotCount >= 2 && slotState == 0
+
+theorem canPublishSharedCommandSlot_iff_pePublish_ready
+    (st : State) (hSize : st.slots.size = st.slotCount) (slotState : Nat)
+    (hFree : slotState == 0 ↔ isSlotFree st (st.producerSeq % st.slotCount) = true) :
+    canPublishSharedCommandSlot (if st.failStop then 1 else 0) st.slotCount slotState = true ↔
+      (pePublish st).isSome = true := by
+  unfold canPublishSharedCommandSlot pePublish
+  have hSzF : (st.slots.size != st.slotCount) = false := by simp [hSize]
+  cases hf : st.failStop <;> by_cases hc : st.slotCount < 2
+  · have hnot : ¬(2 ≤ st.slotCount) := by omega
+    simp [hc, hnot]
+  · simp only [Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, Bool.true_and,
+      Bool.false_or, hc, hSzF, Bool.or_false, Bool.and_eq_true, decide_eq_true_eq]
+    have hge : st.slotCount ≥ 2 := by omega
+    simp only [hge, true_and]
+    rw [hFree]
+    cases hslot : isSlotFree st (st.producerSeq % st.slotCount) <;> simp
+  · simp [hc]
+  · simp [hc]
+
 end Dxmt9Rings.CommandRing

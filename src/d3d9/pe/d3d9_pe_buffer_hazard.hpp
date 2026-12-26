@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
 
 #include <cstdint>
 #include <span>
@@ -16,7 +17,9 @@ namespace dxmt9::d3d9::pe {
   if (active >= count) return count;
   for (std::uint32_t step = 1u; step <= count; ++step) {
     const auto slot = (active + step) % count;
-    if ((!direct || slot != active) && lastUse[slot] <= completed) return slot;
+    if (generated::isDirectRingRetiredSlab(active, slot, direct, lastUse[slot], completed)) {
+      return slot;
+    }
   }
   return count;
 }

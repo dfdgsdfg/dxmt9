@@ -805,4 +805,12 @@ theorem noteReusedSlice_covers_new {spans : List BumpRingSpan} {capacity off byt
             omega
           exact mergeAt_covers_new hb hp
 
+/-- Flat scalar overlap predicate for C++23 `dxmt9_bump_ring_policy.hpp` extraction. -/
+def spanOverlapsFlat (cand payloadBytes lo hi : Nat) : Bool :=
+  lo < hi && cand < hi && cand + payloadBytes > lo
+
+theorem spanOverlapsFlat_eq_spanOverlaps (cand payloadBytes : Nat) (sp : BumpRingSpan) :
+    spanOverlapsFlat cand payloadBytes sp.lo sp.hi = spanOverlaps cand payloadBytes sp := by
+  rfl
+
 end Dxmt9Rings.BumpRingPolicy

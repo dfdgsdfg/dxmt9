@@ -784,7 +784,8 @@ struct DirectMetalEncoder::ChunkSession {
       // Never reorder passes across an island that references the UMA constant
       // ring: strict in-order execution keeps mid-chunk CB retirement watermarks
       // monotonic (proven in Dxmt9Pass.inOrder_split_preserves_cursor_order).
-      const bool useHoist = !islandHasUma && activeOrder.hoistedPassCount > 0u &&
+      const bool useHoist = generated::tbdrAllowIslandHoist(islandHasUma) &&
+                            activeOrder.hoistedPassCount > 0u &&
                             verifyPassReorderSafety(islandEvents, activeOrder);
       if (activeOrder.hoistedPassCount > 0u && !useHoist) {
         for (std::uint32_t k = 0u; k < islandLen; ++k) {

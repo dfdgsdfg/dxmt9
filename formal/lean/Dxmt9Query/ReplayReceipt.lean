@@ -228,4 +228,131 @@ theorem peOcclusionBudget_spent_blocks_rearm (s : PeOcclusionHintBudgetState)
   rw [hSpent]
   cases ownsEnd <;> rfl
 
+/-! ### Flat Scalar Extraction Kernels (`d3d9_query_api_tables.generated.hpp`) -/
+
+structure PeQueryStallStepResult where
+  nextMask : Nat := 0
+  nextLatched : Bool := false
+  hint : Bool := false
+  deriving Repr, DecidableEq, BEq
+
+def peQueryStallOnEndDecision (policyOrd : Nat) (stallMask : Nat)
+    (latched epochChanged : Bool) (popcountMask0 : Nat) : PeQueryStallStepResult :=
+  if policyOrd != 1 && policyOrd != 2 then
+    { nextMask := stallMask, nextLatched := latched, hint := false }
+  else
+    let mask0 := if epochChanged then 0 else stallMask
+    let latched0 := if epochChanged then false else latched
+    let qualified := latched0 || decide (popcountMask0 ≥ kEventStallThreshold)
+    let isOcc := policyOrd == 2
+    let latched1 := if isOcc then latched0 else qualified
+    let hint := if isOcc then (mask0 &&& 3) != 0 else qualified && (mask0 != 0)
+    let mask1 := (mask0 <<< 1) &&& kMask64
+    { nextMask := mask1, nextLatched := latched1, hint := hint }
+
+def peQueryStallNotePendingMask (policyOrd : Nat) (stallMask : Nat)
+    (flush currentEnd : Bool) : Nat :=
+  if flush && currentEnd && ((stallMask &&& 1) == 0) && (policyOrd == 1 || policyOrd == 2) then
+    stallMask ||| 1
+  else
+    stallMask
+
+theorem peQueryStallOnEndDecision_eq (policyOrd : Nat) (stallMask : Nat)
+    (latched epochChanged : Bool) :
+    let s : PeQueryStallState :=
+      { policy := PeQueryStallPolicy.fromNat policyOrd, stallMask := stallMask, latched := latched }
+    let mask0 := if epochChanged then 0 else stallMask
+    let r := peQueryStallOnEndDecision policyOrd stallMask latched epochChanged (popcount32 mask0)
+    (peQueryStallOnEnd s epochChanged) = ({ s with stallMask := r.nextMask, latched := r.nextLatched }, r.hint) := by
+  dsimp only
+  unfold peQueryStallOnEnd peQueryStallOnEndDecision
+  have hdis : (PeQueryStallPolicy.disabled == PeQueryStallPolicy.disabled) = true := rfl
+  have hevDis : (PeQueryStallPolicy.eventAdaptive == PeQueryStallPolicy.disabled) = false := rfl
+  have hoccDis : (PeQueryStallPolicy.occlusionRecent == PeQueryStallPolicy.disabled) = false := rfl
+  have hevOcc : (PeQueryStallPolicy.eventAdaptive == PeQueryStallPolicy.occlusionRecent) = false := rfl
+  have hoccOcc : (PeQueryStallPolicy.occlusionRecent == PeQueryStallPolicy.occlusionRecent) = true := rfl
+  match policyOrd with
+  | 0 => simp [PeQueryStallPolicy.fromNat, hdis]
+  | 1 => cases epochChanged <;> simp [PeQueryStallPolicy.fromNat, hevDis, hevOcc]
+  | 2 => cases epochChanged <;> simp [PeQueryStallPolicy.fromNat, hoccDis, hoccOcc]
+  | n + 3 =>
+    simp [PeQueryStallPolicy.fromNat, hdis]
+
+theorem peQueryStallNotePendingMask_eq (policyOrd : Nat) (stallMask : Nat)
+    (flush currentEnd : Bool) :
+    let s : PeQueryStallState :=
+      { policy := PeQueryStallPolicy.fromNat policyOrd, stallMask := stallMask, latched := false }
+    (peQueryStallNotePending s flush currentEnd).stallMask =
+      peQueryStallNotePendingMask policyOrd stallMask flush currentEnd := by
+  have hdisNe : (PeQueryStallPolicy.disabled != PeQueryStallPolicy.disabled) = false := rfl
+  have hevNe : (PeQueryStallPolicy.eventAdaptive != PeQueryStallPolicy.disabled) = true := rfl
+  have hoccNe : (PeQueryStallPolicy.occlusionRecent != PeQueryStallPolicy.disabled) = true := rfl
+  match policyOrd with
+  | 0 => simp [peQueryStallNotePending, peQueryStallNotePendingMask, PeQueryStallPolicy.fromNat, hdisNe]
+  | 1 => simp [peQueryStallNotePending, peQueryStallNotePendingMask, PeQueryStallPolicy.fromNat, hevNe]; split <;> rfl
+  | 2 => simp [peQueryStallNotePending, peQueryStallNotePendingMask, PeQueryStallPolicy.fromNat, hoccNe]; split <;> rfl
+  | n + 3 =>
+    simp [peQueryStallNotePending, peQueryStallNotePendingMask, PeQueryStallPolicy.fromNat, hdisNe]
+
+structure PeOcclusionBudgetStepResult where
+  nextPhase : PeOcclusionBudgetPhase := .open_
+  nextEpoch : Nat := 0
+  result : Bool := false
+  deriving Repr, DecidableEq, BEq
+
+def peOcclusionBudgetGroupPendingPhase (phase : PeOcclusionBudgetPhase) : Bool :=
+  phase == .afterBegin || phase == .afterEnd
+
+def peOcclusionBudgetReadyForDrawPhase (phase : PeOcclusionBudgetPhase) : Bool :=
+  phase == .afterEnd
+
+def peOcclusionBudgetOnQualifiedEndStep (phase : PeOcclusionBudgetPhase) (curEpoch : Nat)
+    (ownsEnd : Bool) (epoch : Nat) : PeOcclusionBudgetStepResult :=
+  if !ownsEnd || phase == .spent then
+    { nextPhase := phase, nextEpoch := curEpoch, result := false }
+  else
+    { nextPhase := .afterEnd, nextEpoch := epoch, result := true }
+
+def peOcclusionBudgetOnBoundaryPhase (phase : PeOcclusionBudgetPhase)
+    (isBegin : Bool) : PeOcclusionBudgetPhase :=
+  if phase == .afterEnd || phase == .afterBegin then
+    if isBegin then .afterBegin else .afterEnd
+  else
+    phase
+
+def peOcclusionBudgetBeforeDrawStep (phase : PeOcclusionBudgetPhase) (curEpoch : Nat)
+    (live : Bool) (epoch : Nat) : PeOcclusionBudgetStepResult :=
+  if !peOcclusionBudgetReadyForDrawPhase phase then
+    { nextPhase := phase, nextEpoch := curEpoch, result := false }
+  else if !live || curEpoch != epoch then
+    { nextPhase := .open_, nextEpoch := curEpoch, result := false }
+  else
+    { nextPhase := .spent, nextEpoch := curEpoch, result := true }
+
+def peOcclusionBudgetOnWriterClosedPhase (phase : PeOcclusionBudgetPhase)
+    (publishedPresent : Bool) : PeOcclusionBudgetPhase :=
+  if publishedPresent || phase != .spent then
+    .open_
+  else
+    phase
+
+theorem peOcclusionBudgetOnQualifiedEndStep_eq (s : PeOcclusionHintBudgetState)
+    (ownsEnd : Bool) (epoch : Nat) :
+    let r := peOcclusionBudgetOnQualifiedEndStep s.phase s.epoch ownsEnd epoch
+    peOcclusionBudgetOnQualifiedEnd s ownsEnd epoch =
+      ({ phase := r.nextPhase, epoch := r.nextEpoch }, r.result) := by
+  unfold peOcclusionBudgetOnQualifiedEnd peOcclusionBudgetOnQualifiedEndStep
+  split <;> rfl
+
+theorem peOcclusionBudgetBeforeDrawStep_eq (s : PeOcclusionHintBudgetState)
+    (live : Bool) (epoch : Nat) :
+    let r := peOcclusionBudgetBeforeDrawStep s.phase s.epoch live epoch
+    peOcclusionBudgetBeforeDraw s live epoch =
+      ({ phase := r.nextPhase, epoch := r.nextEpoch }, r.result) := by
+  unfold peOcclusionBudgetBeforeDraw peOcclusionBudgetBeforeDrawStep
+  unfold peOcclusionBudgetReadyForDraw peOcclusionBudgetReadyForDrawPhase
+  split
+  · rfl
+  · split <;> rfl
+
 end Dxmt9Query

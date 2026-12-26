@@ -381,4 +381,11 @@ theorem dontCare_store_refines_before_fullscreen_overwrite (mem v2 : Nat) (p1 : 
     evalPass m1a p2 = evalPass m1b p2 := by
   simp [evalPass]
 
+/-- Scalar barrier satisfaction predicate extracted to `dxmt9_tbdr_pass_tables.generated.hpp`. -/
+def isSatisfiedScalar (waited hazardEpoch : Nat) : Bool :=
+  hazardEpoch <= waited
+
+theorem isSatisfiedScalar_eq (m : BarrierMatrix) (c p hazardEpoch : Nat) :
+    isSatisfiedScalar (m.waited c p) hazardEpoch = isSatisfied m c p hazardEpoch := rfl
+
 end Dxmt9Pass

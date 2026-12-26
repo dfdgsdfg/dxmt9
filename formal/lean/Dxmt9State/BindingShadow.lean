@@ -650,4 +650,94 @@ theorem decideRasterizerBindDelta_sound {sh : Shadow} {hw : HwState}
         fragSampMatch := hInv.fragSampMatch
         rasterizerMatch := fun _ => ⟨hprev.1, hrastEq⟩ }
 
+/-! ### Flat Slot-Level Decision Kernels (`dxmt9_tbdr_pass_tables.generated.hpp`) -/
+
+def decidePsoBindScalar (lastPso psoHandle : Nat) : Bool :=
+  !(lastPso != 0 && lastPso == psoHandle)
+
+def decideConstSlotBindAction (curHandle curOffset handle offset : Nat) : BufferBindAction :=
+  if curHandle == handle && handle != 0 then
+    if curOffset != offset then .setOffset else .skip
+  else
+    .setBuffer
+
+def decideStreamSlotBindAction (valid : Bool) (curHandle curOffset curStride
+    handle offset stride : Nat) : BufferBindAction :=
+  if valid && curHandle == handle then
+    if handle != 0 then
+      if curOffset != offset || curStride != stride then .setOffset else .skip
+    else
+      .skip
+  else
+    .setBuffer
+
+def decideSimpleHandleSlotBind (valid : Bool) (curHandle handle : Nat) : Bool :=
+  !(valid && curHandle == handle)
+
+def decideRasterizerDeltaScalar (hasBound : Bool)
+    (lastFill lastCull lastDepth lastSlope fill cull depth slope : Nat) : RasterizerBindDelta :=
+  if !hasBound then
+    { initClipWinding := true, fillChanged := true, cullChanged := true, biasChanged := true }
+  else
+    { initClipWinding := false
+    , fillChanged := lastFill != fill
+    , cullChanged := lastCull != cull
+    , biasChanged := lastDepth != depth || lastSlope != slope }
+
+theorem decidePsoBindScalar_eq (sh : Shadow) (psoHandle : Nat) :
+    decidePsoBindScalar sh.lastBoundPso psoHandle = (decidePsoBind sh psoHandle).2 := by
+  unfold decidePsoBindScalar decidePsoBind
+  by_cases h1 : sh.lastBoundPso = 0
+  · simp [h1]
+  · by_cases h2 : sh.lastBoundPso = psoHandle
+    · have hp0 : psoHandle ≠ 0 := by rw [← h2]; exact h1
+      simp [h2, hp0]
+    · simp [h1, h2]
+
+theorem decideConstSlotBindAction_eq (sh : Shadow) (stage handle offset : Nat)
+    (hStage : stage < kConstStages) :
+    let cur := sh.constSlots stage
+    decideConstSlotBindAction cur.handle cur.offset handle offset =
+      (decideConstBind sh stage handle offset).2 := by
+  unfold decideConstSlotBindAction decideConstBind
+  have hge : ¬(stage ≥ kConstStages) := by omega
+  simp only [hge, ↓reduceIte]
+  split
+  · split <;> rfl
+  · rfl
+
+theorem decideStreamSlotBindAction_eq (sh : Shadow) (slot handle offset stride : Nat)
+    (hSlot : slot < kMaxStreams) :
+    let cur := sh.streams slot
+    decideStreamSlotBindAction cur.valid cur.handle cur.offset cur.stride handle offset stride =
+      (decideStreamBind sh slot handle offset stride).2 := by
+  unfold decideStreamSlotBindAction decideStreamBind
+  have hge : ¬(slot ≥ kMaxStreams) := by omega
+  simp only [hge, ↓reduceIte]
+  split
+  · split
+    · split <;> rfl
+    · rfl
+  · rfl
+
+theorem decideSimpleHandleSlotBind_vsBank_eq (sh : Shadow) (bank gpuAddr : Nat)
+    (hBank : bank < kVsBankCount) :
+    let cur := sh.vsBanks bank
+    decideSimpleHandleSlotBind cur.valid cur.gpuAddr gpuAddr =
+      (decideVsBankBind sh bank gpuAddr).2 := by
+  unfold decideSimpleHandleSlotBind decideVsBankBind
+  have hge : ¬(bank ≥ kVsBankCount) := by omega
+  simp only [hge, ↓reduceIte]
+  split <;> simp_all
+  · cases hv : (sh.vsBanks bank).valid <;> simp_all
+
+theorem decideRasterizerDeltaScalar_eq (sh : Shadow) (next : RasterizerState) :
+    decideRasterizerDeltaScalar sh.hasRasterizer
+      sh.lastRasterizer.fillMode sh.lastRasterizer.cullMode
+      sh.lastRasterizer.depthBiasBits sh.lastRasterizer.slopeBiasBits
+      next.fillMode next.cullMode next.depthBiasBits next.slopeBiasBits =
+      (decideRasterizerBindDelta sh next).2 := by
+  unfold decideRasterizerDeltaScalar decideRasterizerBindDelta
+  rfl
+
 end Dxmt9State.BindingShadow

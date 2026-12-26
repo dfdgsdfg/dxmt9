@@ -599,7 +599,7 @@ private:
     const auto& table = needsVis ? waitedDeviceVis_ : waitedExec_;
     for (std::size_t p = 0u; p < kNumStages; ++p) {
       if ((prodMask & (1u << p)) == 0u) continue;
-      if (table[c][p] < epoch) return false;
+      if (!generated::tbdrBarrierIsSatisfied(table[c][p], epoch)) return false;
     }
     return true;
   }
@@ -777,7 +777,8 @@ private:
         tryAddFenceWait(plan, consStage, e.lastWriteEpoch, e.lastWriteStages)) {
       return;
     }
-    addUnwaited(plan, consStage, e.lastWriteStages, e.lastWriteEpoch, /*needsVis=*/true);
+    addUnwaitedHazard(plan, consStage, e.lastWriteStages, e.lastWriteEpoch,
+                      generated::TbdrHazardKind::Raw);
   }
 
   void addTrackedReadHazard(CbBarrierPlan& plan, std::uint8_t consStage, Entry& e) noexcept {
@@ -829,7 +830,15 @@ private:
         return;
       }
     }
-    addUnwaited(plan, consStage, e.lastReadStages, e.lastReadEpoch, /*needsVis=*/false);
+    addUnwaitedHazard(plan, consStage, e.lastReadStages, e.lastReadEpoch,
+                      generated::TbdrHazardKind::War);
+  }
+
+  void addUnwaitedHazard(CbBarrierPlan& plan, std::uint8_t consStage, std::uint8_t prodMask,
+                         std::uint64_t eventEpoch,
+                         generated::TbdrHazardKind hazardKind) const noexcept {
+    addUnwaited(plan, consStage, prodMask, eventEpoch,
+                generated::tbdrHazardNeedsDeviceVisibility(hazardKind));
   }
 
   void addUnwaitedWatermarks(CbBarrierPlan& plan, std::uint8_t consStage,

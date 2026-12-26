@@ -1,6 +1,10 @@
 import Dxmt9Semantics
 import Dxmt9Wire.ChunkValidateV2
+import Dxmt9Rings.CommandRing
 import Dxmt9Rings.UploadRing
+import Dxmt9Rings.UmaConstRing
+import Dxmt9Rings.RenameRing
+import Dxmt9Query.ReplayReceipt
 import Dxmt9Semantics.Codegen.Common
 import Dxmt9Semantics.Codegen.CppExtract
 
@@ -1306,6 +1310,100 @@ def emitQueryApiTablesHeader : String :=
                Dxmt9Semantics.QueryApi.QueryApiPhase.Building => "QueryApiPhase::Building",
                Dxmt9Semantics.QueryApi.QueryApiPhase.Issued => "QueryApiPhase::Issued")
     , ""
+    , "// ============================================================================"
+    , "// R-VERIF-14: PE Query Stall / Occlusion Hint Budget"
+    , "// ============================================================================"
+    , ""
+    , "struct PeQueryStallStepResult {"
+    , "  std::uint64_t nextMask = 0u;"
+    , "  bool nextLatched = false;"
+    , "  bool hint = false;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peQueryStallOnEndDecision
+        as "peQueryStallOnEndDecision"
+        (policyOrd : "std::uint8_t", stallMask : "std::uint64_t",
+         latched : "bool", epochChanged : "bool",
+         popcountMask0 : "std::uint32_t") -> "PeQueryStallStepResult"
+        structs (Dxmt9Query.PeQueryStallStepResult.mk => "PeQueryStallStepResult"
+                   ["std::uint64_t", "bool", "bool"])
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peQueryStallNotePendingMask
+        as "peQueryStallNotePendingMask"
+        (policyOrd : "std::uint8_t", stallMask : "std::uint64_t",
+         flush : "bool", currentEnd : "bool") -> "std::uint64_t"
+        wide64
+    , ""
+    , "enum class PeOcclusionBudgetPhase : std::uint8_t {"
+    , "  Open = 0u,"
+    , "  AfterEnd = 1u,"
+    , "  AfterBegin = 2u,"
+    , "  Spent = 3u,"
+    , "};"
+    , ""
+    , "struct PeOcclusionBudgetStepResult {"
+    , "  PeOcclusionBudgetPhase nextPhase = PeOcclusionBudgetPhase::Open;"
+    , "  std::uint32_t nextEpoch = 0u;"
+    , "  bool result = false;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peOcclusionBudgetGroupPendingPhase
+        as "peOcclusionBudgetGroupPendingPhase"
+        (phase : "PeOcclusionBudgetPhase") -> "bool"
+        ctors (Dxmt9Query.PeOcclusionBudgetPhase.open_ => "PeOcclusionBudgetPhase::Open",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterEnd => "PeOcclusionBudgetPhase::AfterEnd",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterBegin => "PeOcclusionBudgetPhase::AfterBegin",
+               Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peOcclusionBudgetReadyForDrawPhase
+        as "peOcclusionBudgetReadyForDrawPhase"
+        (phase : "PeOcclusionBudgetPhase") -> "bool"
+        ctors (Dxmt9Query.PeOcclusionBudgetPhase.open_ => "PeOcclusionBudgetPhase::Open",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterEnd => "PeOcclusionBudgetPhase::AfterEnd",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterBegin => "PeOcclusionBudgetPhase::AfterBegin",
+               Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peOcclusionBudgetOnQualifiedEndStep
+        as "peOcclusionBudgetOnQualifiedEndStep"
+        (phase : "PeOcclusionBudgetPhase", curEpoch : "std::uint32_t",
+         ownsEnd : "bool", epoch : "std::uint32_t") -> "PeOcclusionBudgetStepResult"
+        ctors (Dxmt9Query.PeOcclusionBudgetPhase.open_ => "PeOcclusionBudgetPhase::Open",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterEnd => "PeOcclusionBudgetPhase::AfterEnd",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterBegin => "PeOcclusionBudgetPhase::AfterBegin",
+               Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
+        structs (Dxmt9Query.PeOcclusionBudgetStepResult.mk => "PeOcclusionBudgetStepResult"
+                   ["PeOcclusionBudgetPhase", "std::uint32_t", "bool"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peOcclusionBudgetOnBoundaryPhase
+        as "peOcclusionBudgetOnBoundaryPhase"
+        (phase : "PeOcclusionBudgetPhase", isBegin : "bool") -> "PeOcclusionBudgetPhase"
+        ctors (Dxmt9Query.PeOcclusionBudgetPhase.open_ => "PeOcclusionBudgetPhase::Open",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterEnd => "PeOcclusionBudgetPhase::AfterEnd",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterBegin => "PeOcclusionBudgetPhase::AfterBegin",
+               Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
+        default "PeOcclusionBudgetPhase::Open"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peOcclusionBudgetBeforeDrawStep
+        as "peOcclusionBudgetBeforeDrawStep"
+        (phase : "PeOcclusionBudgetPhase", curEpoch : "std::uint32_t",
+         live : "bool", epoch : "std::uint32_t") -> "PeOcclusionBudgetStepResult"
+        ctors (Dxmt9Query.PeOcclusionBudgetPhase.open_ => "PeOcclusionBudgetPhase::Open",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterEnd => "PeOcclusionBudgetPhase::AfterEnd",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterBegin => "PeOcclusionBudgetPhase::AfterBegin",
+               Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
+        structs (Dxmt9Query.PeOcclusionBudgetStepResult.mk => "PeOcclusionBudgetStepResult"
+                   ["PeOcclusionBudgetPhase", "std::uint32_t", "bool"])
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peOcclusionBudgetOnWriterClosedPhase
+        as "peOcclusionBudgetOnWriterClosedPhase"
+        (phase : "PeOcclusionBudgetPhase", publishedPresent : "bool") -> "PeOcclusionBudgetPhase"
+        ctors (Dxmt9Query.PeOcclusionBudgetPhase.open_ => "PeOcclusionBudgetPhase::Open",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterEnd => "PeOcclusionBudgetPhase::AfterEnd",
+               Dxmt9Query.PeOcclusionBudgetPhase.afterBegin => "PeOcclusionBudgetPhase::AfterBegin",
+               Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
+        default "PeOcclusionBudgetPhase::Open"
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 
@@ -1540,6 +1638,66 @@ def emitChunkLayoutTablesHeader : String :=
         (writeCursor : "std::uint64_t", completedCursor : "std::uint64_t",
          capacity : "std::uint64_t", allocSize : "std::uint64_t") -> "RingReserveResult"
         structs (Dxmt9Rings.UploadRing.RingReserveResult.mk => "RingReserveResult" ["bool", "std::uint64_t", "std::uint32_t", "std::uint64_t"])
+        wide64
+    , ""
+    , "// ============================================================================"
+    , "// R-VERIF-10: CommandRing, UmaConstRing & Direct-Ring Retirement Kernels"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.canPublishSharedCommandSlot
+        as "canPublishSharedCommandSlot"
+        (failStop : "std::uint32_t", slotCount : "std::uint32_t",
+         slotState : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.capacityValid
+        as "umaConstRingCapacityValid"
+        (cap : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.bankCount
+        as "umaBankCount"
+        (stage : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.bankStartReg
+        as "umaBankStartReg"
+        (stage : "std::uint32_t", bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.bankRegCount
+        as "umaBankRegCount"
+        (stage : "std::uint32_t", bank : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.bankForReg
+        as "umaBankForReg"
+        (stage : "std::uint32_t", reg : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.bankValid
+        as "umaBankValid"
+        (stage : "std::uint32_t", bank : "std::uint32_t",
+         regCount : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.shouldPromoteStaticUmaBank
+        as "shouldPromoteStaticUmaBank"
+        (highWaterCursor : "std::uint64_t", bankCursor : "std::uint64_t",
+         capacity : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.umaUpFitsFlat
+        as "umaUpFits"
+        (span : "std::uint32_t", cursor : "std::uint64_t",
+         cap : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.umaUpLiveFlat
+        as "umaUpLive"
+        (span : "std::uint32_t", cursor : "std::uint64_t",
+         cap : "std::uint32_t", completed : "std::uint64_t",
+         published : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.isDirectRingRetiredSlab
+        as "isDirectRingRetiredSlab"
+        (activeIdx : "std::uint32_t", slotIdx : "std::uint32_t",
+         direct : "bool", lastUse : "std::uint64_t",
+         completed : "std::uint64_t") -> "bool"
         wide64
     , ""
     , "}  // namespace dxmt9::d3d9::generated"

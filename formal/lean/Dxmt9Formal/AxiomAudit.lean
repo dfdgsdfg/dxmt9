@@ -22,6 +22,7 @@ import Dxmt9Formal
 #print axioms Dxmt9Pass.stencilTestIsAlwaysPass_sound
 #print axioms Dxmt9Pass.blendIsOpaqueOverwrite_sound
 #print axioms Dxmt9Pass.dontCare_store_refines_before_fullscreen_overwrite
+#print axioms Dxmt9Pass.isSatisfiedScalar_eq
 
 -- Tier 2a (R-VERIF-13): Resource Lifetime, Replay Waterline, Slot Table & Warm Pin
 #print axioms Dxmt9Lifetime.markStampUpper_monotone
@@ -44,6 +45,10 @@ import Dxmt9Formal
 #print axioms Dxmt9Query.peQueryStall_epochChange_never_hints
 #print axioms Dxmt9Query.peQueryStall_notePending_preserves_older_bits
 #print axioms Dxmt9Query.peOcclusionBudget_spent_blocks_rearm
+#print axioms Dxmt9Query.peQueryStallOnEndDecision_eq
+#print axioms Dxmt9Query.peQueryStallNotePendingMask_eq
+#print axioms Dxmt9Query.peOcclusionBudgetOnQualifiedEndStep_eq
+#print axioms Dxmt9Query.peOcclusionBudgetBeforeDrawStep_eq
 
 -- Tier 2c (R-VERIF-15): PE↔Unix V2 Chunk Validator Geometry
 #print axioms Dxmt9Wire.validateChunkGeometry_sound

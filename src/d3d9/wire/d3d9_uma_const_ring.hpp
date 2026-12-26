@@ -29,28 +29,17 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 }
 
 [[nodiscard]] constexpr std::uint32_t umaBankCount(std::uint32_t stage) noexcept {
-  return stage == 0u ? kUmaVsBankCount : (stage == 1u ? kUmaPsBankCount : 0u);
+  return generated::umaBankCount(stage);
 }
 
 [[nodiscard]] constexpr std::uint32_t umaBankStartReg(std::uint32_t stage,
                                                       std::uint32_t bank) noexcept {
-  if (umaIsFlatBank(bank)) return 0u;
-  if (stage == 0u) {
-    return bank < kUmaVsSubBankCount ? (bank * kUmaVsSubBankRegs)
-                                     : ((bank - 3u) * kUmaCoarseBankRegs);
-  }
-  return bank * kUmaCoarseBankRegs;
+  return generated::umaBankStartReg(stage, bank);
 }
 
 [[nodiscard]] constexpr std::uint32_t umaBankRegCount(std::uint32_t stage,
                                                       std::uint32_t bank) noexcept {
-  if (umaIsFlatBank(bank)) {
-    return stage == 0u ? kUmaVsFlatRegs : (stage == 1u ? kUmaPsFlatRegs : 0u);
-  }
-  if (stage == 0u) {
-    return bank < kUmaVsSubBankCount ? kUmaVsSubBankRegs : kUmaCoarseBankRegs;
-  }
-  return kUmaCoarseBankRegs;
+  return generated::umaBankRegCount(stage, bank);
 }
 
 [[nodiscard]] constexpr std::uint32_t umaBankByteSize(std::uint32_t stage,
@@ -66,25 +55,17 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 
 [[nodiscard]] constexpr std::uint32_t umaBankForReg(std::uint32_t stage,
                                                     std::uint32_t reg) noexcept {
-  if (stage == 0u) {
-    return reg < 32u ? (reg >> 3u) : (3u + (reg >> 5u));
-  }
-  return reg >> 5u;
+  return generated::umaBankForReg(stage, reg);
 }
 
 [[nodiscard]] constexpr bool umaBankValid(std::uint32_t stage, std::uint32_t bank,
                                           std::uint32_t regCount) noexcept {
-  if (stage > 1u) return false;
-  if (umaIsFlatBank(bank)) {
-    return regCount == umaBankRegCount(stage, bank);
-  }
-  if (bank >= umaBankCount(stage)) return false;
-  return regCount == umaBankRegCount(stage, bank);
+  return generated::umaBankValid(stage, bank, regCount);
 }
 
 [[nodiscard]] constexpr bool umaConstRingCapacityValid(std::uint32_t capacity) noexcept
     DXMT9_NONBLOCKING {
-  return capacity >= 4096u && (capacity & (capacity - 1u)) == 0u;
+  return generated::umaConstRingCapacityValid(capacity);
 }
 
 // Anti-deadlock static-bank promotion predicate: once the monotonic write high-
@@ -94,8 +75,7 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 [[nodiscard]] constexpr bool shouldPromoteStaticUmaBank(
     std::uint64_t highWaterCursor, std::uint64_t bankCursor,
     std::uint32_t capacity) noexcept DXMT9_NONBLOCKING {
-  if (capacity == 0u || highWaterCursor <= bankCursor) return false;
-  return (highWaterCursor - bankCursor) >= (static_cast<std::uint64_t>(capacity) >> 2u);
+  return generated::shouldPromoteStaticUmaBank(highWaterCursor, bankCursor, capacity);
 }
 
 struct UmaUpLayout {
@@ -104,16 +84,13 @@ struct UmaUpLayout {
 
   [[nodiscard]] constexpr bool fits(std::uint64_t cursor,
                                     std::uint32_t capacity) const noexcept DXMT9_NONBLOCKING {
-    return span && umaConstRingCapacityValid(capacity) && span <= capacity &&
-           (cursor & (kUmaConstRingAlign - 1u)) == 0u && cursor <= UINT64_MAX - span &&
-           (cursor & (capacity - 1u)) <= capacity - span;
+    return generated::umaUpFits(span, cursor, capacity);
   }
 
   [[nodiscard]] constexpr bool live(std::uint64_t cursor, std::uint32_t capacity,
                                     std::uint64_t completed,
                                     std::uint64_t published) const noexcept DXMT9_NONBLOCKING {
-    return fits(cursor, capacity) && cursor >= completed && cursor + span <= published &&
-           published - completed <= capacity;
+    return generated::umaUpLive(span, cursor, capacity, completed, published);
   }
 };
 

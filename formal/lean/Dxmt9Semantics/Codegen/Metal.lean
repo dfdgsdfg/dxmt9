@@ -1,5 +1,10 @@
 import Dxmt9Semantics
 import Dxmt9Lifetime.Lifetime
+import Dxmt9Rings.BumpRingPolicy
+import Dxmt9Rings.RenameRing
+import Dxmt9Pass.PassAndBarrier
+import Dxmt9State.BindingShadow
+import Dxmt9State.PsoMemo
 import Dxmt9Semantics.Codegen.Common
 import Dxmt9Semantics.Codegen.CppExtract
 
@@ -788,6 +793,72 @@ def emitStateTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.a2cActive
         as "alphaToCoverageEnabled" (adaptiveTessY : "std::uint32_t", pointSize : "std::uint32_t") -> "bool"
     , ""
+    , "// ============================================================================"
+    , "// R-VERIF-10.6..10.7: BumpRingPolicy & RenameRing Direct-Extracted Kernels"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked
+        as "bumpRingAlignUpPow2Checked"
+        (value : "std::uint64_t", align : "std::uint64_t") -> "std::optional<std::uint64_t>"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.spanOverlapsFlat
+        as "bumpRingSpanOverlaps"
+        (cand : "std::uint64_t", payloadBytes : "std::uint64_t",
+         lo : "std::uint64_t", hi : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment
+        as "shouldPoolCompletedRingSegment"
+        (segmentCapacity : "std::uint64_t", activeCapacity : "std::uint64_t",
+         initialCapacity : "std::uint64_t", maxSegmentCapacity : "std::uint64_t",
+         currentPoolSize : "std::uint64_t", maxPoolSize : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.isPooledSegmentExpired
+        as "isPooledSegmentExpired"
+        (completedSeq : "std::uint64_t", retiredSeq : "std::uint64_t",
+         idleTtlSeqs : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.canCoalesceStagedRangeFlat
+        as "canCoalesceStagedRange"
+        (prevObj : "std::uint64_t", prevGen : "std::uint32_t",
+         prevDstOff : "std::uint32_t", prevSrcOff : "std::uint32_t",
+         prevSize : "std::uint32_t",
+         nextObj : "std::uint64_t", nextGen : "std::uint32_t",
+         nextDstOff : "std::uint32_t", nextSrcOff : "std::uint32_t",
+         nextFlags : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.requiresChunkSealBeforeStagedLock
+        as "requiresChunkSealBeforeStagedLock"
+        (isDiscard : "bool", referencedInPendingChunk : "bool") -> "bool"
+    , ""
+    , "struct PackedDirectRingLayout {"
+    , "  bool packed = false;"
+    , "  std::uint32_t subStride = 0u;"
+    , "  std::uint64_t totalBackingBytes = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.computePackedDirectRingLayout
+        as "computePackedDirectRingLayout"
+        (descSize : "std::uint64_t", requestedSlabs : "std::uint32_t") -> "PackedDirectRingLayout"
+        structs (Dxmt9Rings.RenameRing.PackedDirectRingLayout.mk => "PackedDirectRingLayout"
+                   ["bool", "std::uint32_t", "std::uint64_t"])
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.preferredDirectRingSlabs
+        as "preferredDirectRingSlabs"
+        (size : "std::uint64_t") -> "std::uint32_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch
+        as "shouldUseManagedPartialGpuPatch"
+        (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",
+         activeBusy : "bool") -> "bool"
+        wide64
+    , ""
     , "}  // namespace dxmt9::convert::generated"
     ]
 
@@ -1180,6 +1251,83 @@ def emitTbdrPassTablesHeader : String :=
         (declOrFvfChanged : "bool", vsChanged : "bool", hasVs : "bool",
          psChanged : "bool", hasPs : "bool", fogTableActive : "bool") -> "std::uint8_t"
     , ""
+    , "// ============================================================================"
+    , "// R-VERIF-11.1 / 12: DirectBindingShadow & PassAndBarrier Extracted Kernels"
+    , "// ============================================================================"
+    , ""
+    , "enum class TbdrHazardKind : std::uint8_t {"
+    , "  Raw = 0u,"
+    , "  War = 1u,"
+    , "  Waw = 2u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.needsDeviceVisibility
+        as "tbdrHazardNeedsDeviceVisibility"
+        (hk : "TbdrHazardKind") -> "bool"
+        ctors (Dxmt9Pass.HazardKind.raw => "TbdrHazardKind::Raw",
+               Dxmt9Pass.HazardKind.war => "TbdrHazardKind::War",
+               Dxmt9Pass.HazardKind.waw => "TbdrHazardKind::Waw")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.isSatisfiedScalar
+        as "tbdrBarrierIsSatisfied"
+        (waited : "std::uint64_t", hazardEpoch : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.allowIslandHoist
+        as "tbdrAllowIslandHoist"
+        (hasUma : "bool") -> "bool"
+    , ""
+    , "enum class ShadowBufferBindAction : std::uint8_t {"
+    , "  Skip = 0u,"
+    , "  SetBuffer = 1u,"
+    , "  SetOffset = 2u,"
+    , "};"
+    , ""
+    , "struct ShadowRasterizerDelta {"
+    , "  bool initClipWinding = false;"
+    , "  bool fillChanged = false;"
+    , "  bool cullChanged = false;"
+    , "  bool biasChanged = false;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.BindingShadow.decidePsoBindScalar
+        as "shadowDecidePsoBind"
+        (lastPso : "std::uint64_t", psoHandle : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.BindingShadow.decideConstSlotBindAction
+        as "shadowDecideConstBind"
+        (curHandle : "std::uint64_t", curOffset : "std::uint64_t",
+         handle : "std::uint64_t", offset : "std::uint64_t") -> "ShadowBufferBindAction"
+        ctors (Dxmt9State.BindingShadow.BufferBindAction.skip => "ShadowBufferBindAction::Skip",
+               Dxmt9State.BindingShadow.BufferBindAction.setBuffer => "ShadowBufferBindAction::SetBuffer",
+               Dxmt9State.BindingShadow.BufferBindAction.setOffset => "ShadowBufferBindAction::SetOffset")
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.BindingShadow.decideStreamSlotBindAction
+        as "shadowDecideStreamBind"
+        (valid : "bool", curHandle : "std::uint64_t", curOffset : "std::uint64_t",
+         curStride : "std::uint32_t", handle : "std::uint64_t",
+         offset : "std::uint64_t", stride : "std::uint32_t") -> "ShadowBufferBindAction"
+        ctors (Dxmt9State.BindingShadow.BufferBindAction.skip => "ShadowBufferBindAction::Skip",
+               Dxmt9State.BindingShadow.BufferBindAction.setBuffer => "ShadowBufferBindAction::SetBuffer",
+               Dxmt9State.BindingShadow.BufferBindAction.setOffset => "ShadowBufferBindAction::SetOffset")
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.BindingShadow.decideSimpleHandleSlotBind
+        as "shadowDecideSimpleHandleBind"
+        (valid : "bool", curHandle : "std::uint64_t", handle : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.BindingShadow.decideRasterizerDeltaScalar
+        as "shadowDecideRasterizerDelta"
+        (hasBound : "bool", lastFill : "std::uint32_t", lastCull : "std::uint32_t",
+         lastDepth : "std::uint32_t", lastSlope : "std::uint32_t",
+         fill : "std::uint32_t", cull : "std::uint32_t",
+         depth : "std::uint32_t", slope : "std::uint32_t") -> "ShadowRasterizerDelta"
+        structs (Dxmt9State.BindingShadow.RasterizerBindDelta.mk => "ShadowRasterizerDelta"
+                   ["bool", "bool", "bool", "bool"])
+    , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
 
@@ -1479,6 +1627,21 @@ def emitPipelinePolicyTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.hudShouldActivate
         as "hudShouldActivate"
         (hudEnabled : "bool", mtlHudEnv : "bool") -> "bool"
+    , ""
+    , "// ============================================================================"
+    , "// R-VERIF-11.2: DirectPsoMemo Slot Lookup & Victim Selection Kernels"
+    , "// ============================================================================"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.PsoMemo.psoMemoLookupWay
+        as "psoMemoLookupWay"
+        (way0Handle : "std::uint64_t", way0Match : "bool",
+         way1Handle : "std::uint64_t", way1Match : "bool") -> "std::uint8_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9State.PsoMemo.psoMemoInsertTargetWay
+        as "psoMemoInsertTargetWay"
+        (readyHandle : "std::uint64_t", nextBit : "bool") -> "std::uint8_t"
+        wide64
     , ""
     , "}  // namespace dxmt9::pipeline::generated"
     ]

@@ -837,8 +837,10 @@ tla_domain = "rings"
 generated_headers = []
 bound_sources = [
   "src/d3d9/provider/device_c_dense_table.hpp",
+  "src/d3d9/wire/d3d9_shared_command_ring_policy.hpp",
   "src/d3d9/wire/d3d9_shared_upload_ring.hpp",
   "src/d3d9/wire/d3d9_uma_const_ring.hpp",
+  "src/dxmt9/metal/dxmt9_bump_ring_policy.hpp",
 ]
 verification_tests = ["dxmt9-ring-lean-differential-spec"]
 gpu_oracles = ["dxmt9-pe-const-cut-and-uma-ring-prop-spec"]
@@ -866,6 +868,7 @@ generated_headers = [
   "src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp",
 ]
 bound_sources = [
+  "src/dxmt9/metal/dxmt9_direct_binding_shadow.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.cpp",
   "src/d3d9/provider/device_c_chunk_validate.cpp",

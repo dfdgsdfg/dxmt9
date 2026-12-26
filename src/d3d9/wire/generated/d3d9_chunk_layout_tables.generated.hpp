@@ -131,4 +131,127 @@ struct RingReserveResult {
   }
 }
 
+// ============================================================================
+// R-VERIF-10: CommandRing, UmaConstRing & Direct-Ring Retirement Kernels
+// ============================================================================
+
+// @lean-extracted: Dxmt9Rings.CommandRing.canPublishSharedCommandSlot
+[[nodiscard]] inline constexpr bool canPublishSharedCommandSlot(std::uint32_t failStop, std::uint32_t slotCount, std::uint32_t slotState) noexcept {
+  return ((((((failStop) == (0u))) && (((slotCount) >= (2u))))) && (((slotState) == (0u))));
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.capacityValid
+[[nodiscard]] inline constexpr bool umaConstRingCapacityValid(std::uint32_t cap) noexcept {
+  return ((((((cap) >= (4096u))) && (((((cap) != (0u))) && (((((cap) & ((static_cast<std::uint64_t>(cap) > static_cast<std::uint64_t>(1u) ? (static_cast<std::uint64_t>(cap) - static_cast<std::uint64_t>(1u)) : 0ull)))) == (0u))))))) && (((((static_cast<std::uint64_t>(256u)) == 0ull ? static_cast<std::uint64_t>(cap) : (static_cast<std::uint64_t>(cap) % static_cast<std::uint64_t>(256u)))) == (0u))));
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.bankCount
+[[nodiscard]] inline constexpr std::uint32_t umaBankCount(std::uint32_t stage) noexcept {
+  if ((stage) == (0u)) {
+    return static_cast<std::uint32_t>(11u);
+  } else {
+    if ((stage) == (1u)) {
+      return static_cast<std::uint32_t>(7u);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.bankStartReg
+[[nodiscard]] inline constexpr std::uint32_t umaBankStartReg(std::uint32_t stage, std::uint32_t bank) noexcept {
+  if ((bank) == (65535u)) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if ((stage) == (0u)) {
+      if ((bank) < (4u)) {
+        return static_cast<std::uint32_t>((static_cast<std::uint64_t>(bank) * static_cast<std::uint64_t>(8u)));
+      } else {
+        return static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(bank) > static_cast<std::uint64_t>(3u) ? (static_cast<std::uint64_t>(bank) - static_cast<std::uint64_t>(3u)) : 0ull)) * static_cast<std::uint64_t>(32u)));
+      }
+    } else {
+      return static_cast<std::uint32_t>((static_cast<std::uint64_t>(bank) * static_cast<std::uint64_t>(32u)));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.bankRegCount
+[[nodiscard]] inline constexpr std::uint32_t umaBankRegCount(std::uint32_t stage, std::uint32_t bank) noexcept {
+  if ((bank) == (65535u)) {
+    if ((stage) == (0u)) {
+      return static_cast<std::uint32_t>(256u);
+    } else {
+      if ((stage) == (1u)) {
+        return static_cast<std::uint32_t>(224u);
+      } else {
+        return static_cast<std::uint32_t>(0u);
+      }
+    }
+  } else {
+    if ((stage) == (0u)) {
+      if ((bank) < (4u)) {
+        return static_cast<std::uint32_t>(8u);
+      } else {
+        return static_cast<std::uint32_t>(32u);
+      }
+    } else {
+      return static_cast<std::uint32_t>(32u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.bankForReg
+[[nodiscard]] inline constexpr std::uint32_t umaBankForReg(std::uint32_t stage, std::uint32_t reg) noexcept {
+  if ((stage) == (0u)) {
+    if ((reg) < (32u)) {
+      return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(8u)) == 0ull ? 0ull : (static_cast<std::uint64_t>(reg) / static_cast<std::uint64_t>(8u))));
+    } else {
+      return static_cast<std::uint32_t>((static_cast<std::uint64_t>(3u) + static_cast<std::uint64_t>(((static_cast<std::uint64_t>(32u)) == 0ull ? 0ull : (static_cast<std::uint64_t>(reg) / static_cast<std::uint64_t>(32u))))));
+    }
+  } else {
+    return static_cast<std::uint32_t>(((static_cast<std::uint64_t>(32u)) == 0ull ? 0ull : (static_cast<std::uint64_t>(reg) / static_cast<std::uint64_t>(32u))));
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.bankValid
+[[nodiscard]] inline constexpr bool umaBankValid(std::uint32_t stage, std::uint32_t bank, std::uint32_t regCount) noexcept {
+  if ((stage) > (1u)) {
+    return false;
+  } else {
+    if ((bank) == (65535u)) {
+      return ((regCount) == (((((bank) == (65535u))) ? (((((stage) == (0u))) ? (256u) : (((((stage) == (1u))) ? (224u) : (0u))))) : (((((stage) == (0u))) ? (((((bank) < (4u))) ? (8u) : (32u))) : (32u))))));
+    } else {
+      if ((bank) >= (((((stage) == (0u))) ? (11u) : (((((stage) == (1u))) ? (7u) : (0u)))))) {
+        return false;
+      } else {
+        return ((regCount) == (((((bank) == (65535u))) ? (((((stage) == (0u))) ? (256u) : (((((stage) == (1u))) ? (224u) : (0u))))) : (((((stage) == (0u))) ? (((((bank) < (4u))) ? (8u) : (32u))) : (32u))))));
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.shouldPromoteStaticUmaBank
+[[nodiscard]] inline constexpr bool shouldPromoteStaticUmaBank(std::uint64_t highWaterCursor, std::uint64_t bankCursor, std::uint32_t capacity) noexcept {
+  if ((((capacity) == (0ull))) || (((highWaterCursor) <= (bankCursor)))) {
+    return false;
+  } else {
+    return (((static_cast<std::uint64_t>(highWaterCursor) > static_cast<std::uint64_t>(bankCursor) ? (static_cast<std::uint64_t>(highWaterCursor) - static_cast<std::uint64_t>(bankCursor)) : 0ull)) >= (((static_cast<std::uint64_t>(4ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(capacity) / static_cast<std::uint64_t>(4ull)))));
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.umaUpFitsFlat
+[[nodiscard]] inline constexpr bool umaUpFits(std::uint32_t span, std::uint64_t cursor, std::uint32_t cap) noexcept {
+  return ((((((((((((span) != (0ull))) && (((((((cap) >= (4096ull))) && (((((cap) != (0ull))) && (((((cap) & ((static_cast<std::uint64_t>(cap) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(cap) - static_cast<std::uint64_t>(1ull)) : 0ull)))) == (0ull))))))) && (((((static_cast<std::uint64_t>(256ull)) == 0ull ? static_cast<std::uint64_t>(cap) : (static_cast<std::uint64_t>(cap) % static_cast<std::uint64_t>(256ull)))) == (0ull))))))) && (((span) <= (cap))))) && (((((static_cast<std::uint64_t>(256ull)) == 0ull ? static_cast<std::uint64_t>(cursor) : (static_cast<std::uint64_t>(cursor) % static_cast<std::uint64_t>(256ull)))) == (0ull))))) && (((cursor) <= ((static_cast<std::uint64_t>(18446744073709551615ull) > static_cast<std::uint64_t>(span) ? (static_cast<std::uint64_t>(18446744073709551615ull) - static_cast<std::uint64_t>(span)) : 0ull)))))) && (((((static_cast<std::uint64_t>(cap)) == 0ull ? static_cast<std::uint64_t>(cursor) : (static_cast<std::uint64_t>(cursor) % static_cast<std::uint64_t>(cap)))) <= ((static_cast<std::uint64_t>(cap) > static_cast<std::uint64_t>(span) ? (static_cast<std::uint64_t>(cap) - static_cast<std::uint64_t>(span)) : 0ull)))));
+}
+
+// @lean-extracted: Dxmt9Rings.UmaConstRing.umaUpLiveFlat
+[[nodiscard]] inline constexpr bool umaUpLive(std::uint32_t span, std::uint64_t cursor, std::uint32_t cap, std::uint64_t completed, std::uint64_t published) noexcept {
+  return ((((((((((((((((((span) != (0ull))) && (((((((cap) >= (4096ull))) && (((((cap) != (0ull))) && (((((cap) & ((static_cast<std::uint64_t>(cap) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(cap) - static_cast<std::uint64_t>(1ull)) : 0ull)))) == (0ull))))))) && (((((static_cast<std::uint64_t>(256ull)) == 0ull ? static_cast<std::uint64_t>(cap) : (static_cast<std::uint64_t>(cap) % static_cast<std::uint64_t>(256ull)))) == (0ull))))))) && (((span) <= (cap))))) && (((((static_cast<std::uint64_t>(256ull)) == 0ull ? static_cast<std::uint64_t>(cursor) : (static_cast<std::uint64_t>(cursor) % static_cast<std::uint64_t>(256ull)))) == (0ull))))) && (((cursor) <= ((static_cast<std::uint64_t>(18446744073709551615ull) > static_cast<std::uint64_t>(span) ? (static_cast<std::uint64_t>(18446744073709551615ull) - static_cast<std::uint64_t>(span)) : 0ull)))))) && (((((static_cast<std::uint64_t>(cap)) == 0ull ? static_cast<std::uint64_t>(cursor) : (static_cast<std::uint64_t>(cursor) % static_cast<std::uint64_t>(cap)))) <= ((static_cast<std::uint64_t>(cap) > static_cast<std::uint64_t>(span) ? (static_cast<std::uint64_t>(cap) - static_cast<std::uint64_t>(span)) : 0ull)))))) && (((completed) <= (cursor))))) && ((((static_cast<std::uint64_t>(cursor) + static_cast<std::uint64_t>(span))) <= (published))))) && ((((static_cast<std::uint64_t>(published) > static_cast<std::uint64_t>(completed) ? (static_cast<std::uint64_t>(published) - static_cast<std::uint64_t>(completed)) : 0ull)) <= (cap))));
+}
+
+// @lean-extracted: Dxmt9Rings.RenameRing.isDirectRingRetiredSlab
+[[nodiscard]] inline constexpr bool isDirectRingRetiredSlab(std::uint32_t activeIdx, std::uint32_t slotIdx, bool direct, std::uint64_t lastUse, std::uint64_t completed) noexcept {
+  return (((((!(direct))) || (((slotIdx) != (activeIdx))))) && (((lastUse) <= (completed))));
+}
+
 }  // namespace dxmt9::d3d9::generated
