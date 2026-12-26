@@ -65,18 +65,27 @@ std::string logFilePath() {
     if (path.empty() || path == "none") {
       return std::string();
     }
-    std::error_code ec;
     const std::filesystem::path fsPath(path);
+#if defined(_WIN32)
+    const DWORD attrs = GetFileAttributesW(fsPath.c_str());
+    const bool isDir =
+        attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0u;
+    const bool isFile =
+        attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0u;
+#else
+    std::error_code ec;
     const bool isDir = std::filesystem::is_directory(fsPath, ec);
     const bool isFile = !isDir && std::filesystem::is_regular_file(fsPath, ec);
+#endif
     const std::string resolved = resolveLogFileTarget(path, executableBaseName(), isDir, isFile);
     if (resolved.empty()) {
       return std::string();
     }
     const std::filesystem::path parent = std::filesystem::path(resolved).parent_path();
     if (!parent.empty()) {
-      std::filesystem::create_directories(parent, ec);
-      if (ec) {
+      std::error_code createEc;
+      std::filesystem::create_directories(parent, createEc);
+      if (createEc) {
         std::fprintf(stderr, "[dxmt9] warn: failed to prepare log directory '%s'\n",
                      parent.string().c_str());
         return std::string();

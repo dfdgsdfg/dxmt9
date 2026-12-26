@@ -1011,13 +1011,22 @@ std::filesystem::path currentExecutablePath() {
   return {};
 }
 
+bool regularFileExistsBestEffort(const std::filesystem::path& path) noexcept {
+  if (path.empty()) {
+    return false;
+  }
+#if defined(_WIN32)
+  const DWORD attrs = GetFileAttributesW(path.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0u;
+#else
+  std::error_code ec;
+  return std::filesystem::is_regular_file(path, ec) && !ec;
+#endif
+}
+
 std::string readTextFileBestEffort(const std::filesystem::path& path,
                                    std::vector<std::string>* warnings) {
-  if (path.empty()) {
-    return {};
-  }
-  std::error_code ec;
-  if (!std::filesystem::exists(path, ec) || ec) {
+  if (!regularFileExistsBestEffort(path)) {
     return {};
   }
   std::ifstream file(path, std::ios::binary);
@@ -1073,9 +1082,8 @@ std::uint32_t detectOptionalSteamAppId(const std::filesystem::path& exeDir) noex
     if (const std::uint32_t id = parseId(*envGame); id != 0u) return id;
   }
   if (!exeDir.empty()) {
-    std::error_code ec;
     const auto appIdPath = exeDir / "steam_appid.txt";
-    if (std::filesystem::exists(appIdPath, ec) && !ec) {
+    if (regularFileExistsBestEffort(appIdPath)) {
       std::ifstream file(appIdPath);
       if (file) {
         std::string line;
@@ -1093,8 +1101,7 @@ std::uint32_t probeDirMarkers(const std::filesystem::path& exeDir) noexcept {
     return 0u;
   }
   auto hasFile = [&](std::string_view rel) noexcept {
-    std::error_code ec;
-    return std::filesystem::exists(exeDir / rel, ec) && !ec;
+    return regularFileExistsBestEffort(exeDir / rel);
   };
   std::uint32_t markers = 0u;
   if (hasFile("WTF/Config.wtf") || hasFile("Data/common.MPQ") || hasFile("Data/dbc.MPQ")) {
