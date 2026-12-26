@@ -99,6 +99,50 @@ inline constexpr std::uint64_t kPayloadFirstArenaOffset = 64ull;
   }
 }
 
+// @lean-extracted: Dxmt9Wire.validateRecordSliceU64
+[[nodiscard]] inline constexpr bool validateRecordSlice(std::uint64_t payloadArenaBytes, std::uint64_t handleCount, std::uint64_t payloadOffset, std::uint64_t payloadSize, std::uint64_t firstHandle, std::uint64_t handleCountRec) noexcept {
+  return (((((((((((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(payloadOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset) % static_cast<std::uint64_t>(4ull)))) == (0ull))) && (((payloadOffset) <= (payloadArenaBytes))))) && (((payloadSize) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadArenaBytes)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset)))))))) && (((firstHandle) <= (handleCount))))) && (((handleCountRec) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(handleCount)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(firstHandle)))))));
+}
+
+// @lean-extracted: Dxmt9Wire.validateSectionSliceU64
+[[nodiscard]] inline constexpr bool validateSectionSlice(std::uint64_t recordPayloadSize, std::uint64_t sectionTableOffset, std::uint64_t sectionCount, std::uint64_t sectionPayloadOffset, std::uint64_t elementSize, std::uint64_t count, std::uint64_t payloadOffset, std::uint64_t byteSize, std::uint64_t extraHeaderBytes) noexcept {
+  if ((((((((((((sectionCount) > (27ull))) || (((elementSize) == (0ull))))) || (((count) == (0ull))))) || (((elementSize) > (4294967295ull))))) || (((count) > (4294967295ull))))) || (((extraHeaderBytes) > (4294967295ull)))) {
+    return false;
+  } else {
+    const auto tableBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull)));
+    const auto elemBytes_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(count)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(elementSize)));
+    if ((((sectionTableOffset) < (56ull))) || ((((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(sectionTableOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset) % static_cast<std::uint64_t>(4ull)))) != (0ull)))) {
+      return false;
+    } else {
+      if ((tableBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset))))) {
+        return false;
+      } else {
+        if ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(tableBytes_0)))) > (sectionPayloadOffset)) {
+          return false;
+        } else {
+          if (((((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(sectionPayloadOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionPayloadOffset) % static_cast<std::uint64_t>(4ull)))) != (0ull))) || (((sectionPayloadOffset) > (recordPayloadSize)))) {
+            return false;
+          } else {
+            if ((extraHeaderBytes) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(elemBytes_1))))) {
+              return false;
+            } else {
+              if ((byteSize) != (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(elemBytes_1)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(extraHeaderBytes))))) {
+                return false;
+              } else {
+                if ((((payloadOffset) < (sectionPayloadOffset))) || (((payloadOffset) > (recordPayloadSize)))) {
+                  return false;
+                } else {
+                  return ((byteSize) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recordPayloadSize)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset)))));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 struct RingReserveResult {
   bool ok = false;
   std::uint64_t cursor = 0u;

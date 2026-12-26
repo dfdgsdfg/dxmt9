@@ -56,6 +56,11 @@ import Dxmt9Formal
 #print axioms Dxmt9Wire.validateSectionSlice_in_bounds
 #print axioms Dxmt9Wire.validatePayloadFirstGeometry_sound
 #print axioms Dxmt9Wire.validateRecordSlice_in_bounds_payloadFirst
+#print axioms Dxmt9Wire.validateSectionSliceWithHeader_zero_eq
+#print axioms Dxmt9Wire.validateSectionSliceWithHeader_in_bounds
+#print axioms Dxmt9Wire.validateSectionSliceWithHeader_in_bounds_payloadFirst
+#print axioms Dxmt9Wire.validateRecordSliceU64_eq
+#print axioms Dxmt9Wire.validateSectionSliceU64_eq
 
 -- Tier 3 (R-VERIF-16): Shader Cache Axes, Direct Constant Banks & Backend/FFP Gating
 #print axioms Dxmt9ShaderPolicy.airCacheAxes_halfSampleSafe_disjoint

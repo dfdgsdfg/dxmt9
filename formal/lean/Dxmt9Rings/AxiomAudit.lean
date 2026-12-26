@@ -68,6 +68,7 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.BumpRingPolicy.findFreeAlignedOffset_complete
 #print axioms Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacity_ge_tail
 #print axioms Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacity_le_cap
+#print axioms Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacityFlat_eq
 #print axioms Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment_oversized_false
 #print axioms Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment_full_pool_false
 #print axioms Dxmt9Rings.BumpRingPolicy.isPooledSegmentExpired_iff

@@ -71,22 +71,9 @@ constexpr std::size_t computeNextRingSegmentCapacity(std::size_t currentCapacity
                                                      std::size_t initialCapacity,
                                                      std::size_t maxSegmentCapacity,
                                                      std::size_t requiredTail) noexcept {
-  constexpr std::size_t kAdHocAlign = 64u * 1024u;
-  const std::size_t effectiveMax = std::max(initialCapacity, maxSegmentCapacity);
-  if (requiredTail > effectiveMax) {
-    auto aligned = alignUpPow2Checked(requiredTail, kAdHocAlign);
-    return aligned ? *aligned : requiredTail;
-  }
-  std::size_t cap = std::max<std::size_t>(initialCapacity, 16u);
-  if (currentCapacity > 0u) {
-    const std::size_t doubled =
-        currentCapacity <= (effectiveMax / 2u) ? currentCapacity * 2u : effectiveMax;
-    cap = std::max(cap, std::min(doubled, effectiveMax));
-  }
-  while (cap < requiredTail && cap < effectiveMax) {
-    cap = (cap <= effectiveMax / 2u) ? (cap * 2u) : effectiveMax;
-  }
-  return std::min(std::max(cap, requiredTail), effectiveMax);
+  return static_cast<std::size_t>(convert::generated::computeNextRingSegmentCapacity(
+      static_cast<std::uint64_t>(currentCapacity), static_cast<std::uint64_t>(initialCapacity),
+      static_cast<std::uint64_t>(maxSegmentCapacity), static_cast<std::uint64_t>(requiredTail)));
 }
 
 constexpr bool shouldPoolCompletedRingSegment(

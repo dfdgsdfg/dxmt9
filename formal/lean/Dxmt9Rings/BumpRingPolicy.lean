@@ -480,6 +480,261 @@ theorem computeNextRingSegmentCapacity_le_cap
   simp only [hnot, ↓reduceIte]
   exact Nat.min_le_right _ _
 
+/-- O(1) loop-free 6-step binary-doubling equivalent of `computeNextRingSegmentCapacity`
+for C++23 direct extraction via `dxmt9_cpp_fn%`. -/
+def computeNextRingSegmentCapacityFlat
+    (currentCapacity initialCapacity maxSegmentCapacity requiredTail : Nat) : Nat :=
+  let effectiveMax := max initialCapacity maxSegmentCapacity
+  if requiredTail > effectiveMax then
+    if requiredTail > u64Max - 65535 then
+      requiredTail
+    else
+      ((requiredTail + 65535) / 65536) * 65536
+  else
+    let cap0 := max initialCapacity 16
+    let cap1 :=
+      if currentCapacity > 0 then
+        let doubled :=
+          if currentCapacity ≤ effectiveMax / 2 then currentCapacity * 2 else effectiveMax
+        max cap0 (min doubled effectiveMax)
+      else
+        cap0
+    let cap2 :=
+      if cap1 < requiredTail && cap1 < effectiveMax then
+        let target := requiredTail - 1
+        let c1 := if cap1 ≤ target / 4294967296 then cap1 * 4294967296 else cap1
+        let c2 := if c1 ≤ target / 65536 then c1 * 65536 else c1
+        let c3 := if c2 ≤ target / 256 then c2 * 256 else c2
+        let c4 := if c3 ≤ target / 16 then c3 * 16 else c3
+        let c5 := if c4 ≤ target / 4 then c4 * 4 else c4
+        let c6 := if c5 ≤ target / 2 then c5 * 2 else c5
+        if c6 ≤ effectiveMax / 2 then c6 * 2 else effectiveMax
+      else
+        cap1
+    min (max cap2 requiredTail) effectiveMax
+
+private theorem doubleCapLoop_ge (requiredTail effectiveMax fuel c : Nat)
+    (h : requiredTail ≤ c ∨ effectiveMax ≤ c) :
+    doubleCapLoop requiredTail effectiveMax fuel c = c := by
+  cases fuel with
+  | zero => rfl
+  | succ f =>
+    unfold doubleCapLoop
+    have hcond : (c < requiredTail && c < effectiveMax) = false := by
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      omega
+    rw [hcond]
+    rfl
+
+private theorem doubleCapLoop_shift (requiredTail effectiveMax : Nat)
+    (hfit : requiredTail ≤ effectiveMax) :
+    ∀ (k fuel c : Nat), c * 2 ^ k < requiredTail →
+      doubleCapLoop requiredTail effectiveMax (fuel + k) c =
+        doubleCapLoop requiredTail effectiveMax fuel (c * 2 ^ k)
+  | 0, fuel, c, _ => by simp
+  | k + 1, fuel, c, hlt => by
+    have hpow : c * 2 ^ (k + 1) = (c * 2) * 2 ^ k := by
+      rw [Nat.pow_succ, Nat.mul_comm (2 ^ k) 2, ← Nat.mul_assoc]
+    have hstepLt : c < requiredTail := by
+      have : 1 ≤ 2 ^ (k + 1) := Nat.one_le_pow _ _ (by omega)
+      have : c ≤ c * 2 ^ (k + 1) := Nat.le_mul_of_pos_right c this
+      omega
+    have hmaxLt : c < effectiveMax := by omega
+    have hhalf : c ≤ effectiveMax / 2 := by
+      have h2le : 2 ≤ 2 ^ (k + 1) := by
+        rw [Nat.pow_succ]
+        have := Nat.one_le_pow k 2 (by omega)
+        omega
+      have : c * 2 ≤ c * 2 ^ (k + 1) := Nat.mul_le_mul_left c h2le
+      omega
+    have hf : fuel + (k + 1) = (fuel + k) + 1 := by omega
+    have hstep : doubleCapLoop requiredTail effectiveMax ((fuel + k) + 1) c =
+        doubleCapLoop requiredTail effectiveMax (fuel + k) (c * 2) := by
+      change (if (c < requiredTail && c < effectiveMax) = true then
+        let next := if c ≤ effectiveMax / 2 then c * 2 else effectiveMax
+        doubleCapLoop requiredTail effectiveMax (fuel + k) next else c) = _
+      have hcond : (c < requiredTail && c < effectiveMax) = true := by
+        simp [hstepLt, hmaxLt]
+      simp [hcond, hhalf]
+    rw [hf, hstep, hpow]
+    exact doubleCapLoop_shift requiredTail effectiveMax hfit k fuel (c * 2)
+      (by rw [← hpow]; exact hlt)
+
+private theorem doubleCapStep_bounds (target c k : Nat) (hct : c ≤ target)
+    (hhi : target < c * (2 ^ k * 2 ^ k)) :
+    let d := 2 ^ k
+    let c' := if c ≤ target / d then c * d else c
+    c' ≤ target ∧ target < c' * d := by
+  dsimp only
+  have hdPos : 0 < 2 ^ k := Nat.lt_of_lt_of_le (by omega : 0 < 1) (Nat.one_le_pow k 2 (by omega))
+  by_cases h : c ≤ target / 2 ^ k
+  · simp only [h, ↓reduceIte]
+    have hmul : c * 2 ^ k ≤ target := by
+      have h1 := Nat.mul_le_mul_right (2 ^ k) h
+      have h2 := Nat.div_mul_le_self target (2 ^ k)
+      omega
+    exact ⟨hmul, by rw [Nat.mul_assoc]; exact hhi⟩
+  · simp only [h, ↓reduceIte]
+    have hgt : target / 2 ^ k + 1 ≤ c := by omega
+    have hmul : (target / 2 ^ k + 1) * 2 ^ k ≤ c * 2 ^ k := Nat.mul_le_mul_right _ hgt
+    have hdiv := Nat.div_add_mod target (2 ^ k)
+    have hmod : target % 2 ^ k < 2 ^ k := Nat.mod_lt _ hdPos
+    refine ⟨hct, ?_⟩
+    rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm (target / 2 ^ k) (2 ^ k)] at hmul
+    omega
+
+theorem computeNextRingSegmentCapacityFlat_eq
+    (currentCapacity initialCapacity maxSegmentCapacity requiredTail : Nat)
+    (hTailU64 : requiredTail ≤ u64Max) :
+    computeNextRingSegmentCapacityFlat currentCapacity initialCapacity maxSegmentCapacity requiredTail =
+      computeNextRingSegmentCapacity currentCapacity initialCapacity maxSegmentCapacity requiredTail := by
+  unfold computeNextRingSegmentCapacityFlat computeNextRingSegmentCapacity
+  dsimp only
+  by_cases hover : requiredTail > max initialCapacity maxSegmentCapacity
+  · simp only [hover, ↓reduceIte]
+    unfold alignUpPow2Checked kAdHocAlign
+    have hpow : isPow2 65536 = true := by decide
+    simp only [hpow, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    split <;> rfl
+  · simp only [hover, ↓reduceIte]
+    have hfit : requiredTail ≤ max initialCapacity maxSegmentCapacity := Nat.le_of_not_gt hover
+    let effMax := max initialCapacity maxSegmentCapacity
+    let cap0 := max initialCapacity 16
+    let cap1 :=
+      if currentCapacity > 0 then
+        let doubled :=
+          if currentCapacity ≤ effMax / 2 then currentCapacity * 2 else effMax
+        max cap0 (min doubled effMax)
+      else
+        cap0
+    have hcap1Ge : 16 ≤ cap1 := by
+      dsimp only [cap1, cap0]
+      split <;> omega
+    change min (max (if cap1 < requiredTail && cap1 < effMax then _ else cap1) requiredTail) effMax =
+      min (max (doubleCapLoop requiredTail effMax 64 cap1) requiredTail) effMax
+    by_cases hloop : cap1 < requiredTail ∧ cap1 < effMax
+    · have hcond : (cap1 < requiredTail && cap1 < effMax) = true := by simp [hloop]
+      rw [hcond]
+      simp only [↓reduceIte]
+      let target := requiredTail - 1
+      have hcap1LeT : cap1 ≤ target := by omega
+      have hTlt : target < cap1 * (2 ^ 32 * 2 ^ 32) := by
+        have h2 : (2 ^ 32 * 2 ^ 32 : Nat) = 18446744073709551616 := by decide
+        unfold u64Max at hTailU64
+        omega
+      let s1 := if cap1 ≤ target / 4294967296 then cap1 * 4294967296 else cap1
+      let s2 := if s1 ≤ target / 65536 then s1 * 65536 else s1
+      let s3 := if s2 ≤ target / 256 then s2 * 256 else s2
+      let s4 := if s3 ≤ target / 16 then s3 * 16 else s3
+      let s5 := if s4 ≤ target / 4 then s4 * 4 else s4
+      let s6 := if s5 ≤ target / 2 then s5 * 2 else s5
+      have hb1 : s1 ≤ target ∧ target < s1 * (2 ^ 16 * 2 ^ 16) := by
+        have hb := doubleCapStep_bounds target cap1 32 hcap1LeT hTlt
+        simpa [s1, show (2 ^ 32 : Nat) = 4294967296 by decide,
+               show (2 ^ 16 * 2 ^ 16 : Nat) = 2 ^ 32 by decide] using hb
+      have hb2 : s2 ≤ target ∧ target < s2 * (2 ^ 8 * 2 ^ 8) := by
+        have hb := doubleCapStep_bounds target s1 16 hb1.1 hb1.2
+        simpa [s2, show (2 ^ 16 : Nat) = 65536 by decide,
+               show (2 ^ 8 * 2 ^ 8 : Nat) = 2 ^ 16 by decide] using hb
+      have hb3 : s3 ≤ target ∧ target < s3 * (2 ^ 4 * 2 ^ 4) := by
+        have hb := doubleCapStep_bounds target s2 8 hb2.1 hb2.2
+        simpa [s3, show (2 ^ 8 : Nat) = 256 by decide,
+               show (2 ^ 4 * 2 ^ 4 : Nat) = 2 ^ 8 by decide] using hb
+      have hb4 : s4 ≤ target ∧ target < s4 * (2 ^ 2 * 2 ^ 2) := by
+        have hb := doubleCapStep_bounds target s3 4 hb3.1 hb3.2
+        simpa [s4, show (2 ^ 4 : Nat) = 16 by decide,
+               show (2 ^ 2 * 2 ^ 2 : Nat) = 2 ^ 4 by decide] using hb
+      have hb5 : s5 ≤ target ∧ target < s5 * (2 ^ 1 * 2 ^ 1) := by
+        have hb := doubleCapStep_bounds target s4 2 hb4.1 hb4.2
+        simpa [s5, show (2 ^ 2 : Nat) = 4 by decide,
+               show (2 ^ 1 * 2 ^ 1 : Nat) = 2 ^ 2 by decide] using hb
+      have hb6 : s6 ≤ target ∧ target < s6 * 2 := by
+        have hb := doubleCapStep_bounds target s5 1 hb5.1 hb5.2
+        simpa [s6] using hb
+      let k1 := if cap1 ≤ target / 4294967296 then 32 else 0
+      let k2 := if s1 ≤ target / 65536 then 16 else 0
+      let k3 := if s2 ≤ target / 256 then 8 else 0
+      let k4 := if s3 ≤ target / 16 then 4 else 0
+      let k5 := if s4 ≤ target / 4 then 2 else 0
+      let k6 := if s5 ≤ target / 2 then 1 else 0
+      have hs1 : s1 = cap1 * 2 ^ k1 := by
+        dsimp only [s1, k1]; split <;> simp
+      have hs2 : s2 = s1 * 2 ^ k2 := by
+        dsimp only [s2, k2]; split <;> simp
+      have hs3 : s3 = s2 * 2 ^ k3 := by
+        dsimp only [s3, k3]; split <;> simp
+      have hs4 : s4 = s3 * 2 ^ k4 := by
+        dsimp only [s4, k4]; split <;> simp
+      have hs5 : s5 = s4 * 2 ^ k5 := by
+        dsimp only [s5, k5]; split <;> simp
+      have hs6 : s6 = s5 * 2 ^ k6 := by
+        dsimp only [s6, k6]; split <;> simp
+      have hkSum : k1 + k2 + k3 + k4 + k5 + k6 ≤ 63 := by
+        dsimp only [k1, k2, k3, k4, k5, k6]
+        split <;> split <;> split <;> split <;> split <;> split <;> omega
+      let rem := 64 - (k1 + k2 + k3 + k4 + k5 + k6)
+      have hremPos : 1 ≤ rem := by omega
+      have hfuel : 64 = (((((rem + k6) + k5) + k4) + k3) + k2) + k1 := by omega
+      have hloopEq : doubleCapLoop requiredTail effMax 64 cap1 =
+          doubleCapLoop requiredTail effMax rem s6 := by
+        rw [hfuel]
+        have hs1Lt : cap1 * 2 ^ k1 < requiredTail := by
+          rw [← hs1]; have : s1 ≤ s2 := by dsimp only [s2]; split <;> omega
+          have : s2 ≤ s3 := by dsimp only [s3]; split <;> omega
+          have : s3 ≤ s4 := by dsimp only [s4]; split <;> omega
+          have : s4 ≤ s5 := by dsimp only [s5]; split <;> omega
+          have : s5 ≤ s6 := by dsimp only [s6]; split <;> omega
+          omega
+        have hs2Lt : s1 * 2 ^ k2 < requiredTail := by
+          rw [← hs2]
+          have : s2 ≤ s3 := by dsimp only [s3]; split <;> omega
+          have : s3 ≤ s4 := by dsimp only [s4]; split <;> omega
+          have : s4 ≤ s5 := by dsimp only [s5]; split <;> omega
+          have : s5 ≤ s6 := by dsimp only [s6]; split <;> omega
+          omega
+        have hs3Lt : s2 * 2 ^ k3 < requiredTail := by
+          rw [← hs3]
+          have : s3 ≤ s4 := by dsimp only [s4]; split <;> omega
+          have : s4 ≤ s5 := by dsimp only [s5]; split <;> omega
+          have : s5 ≤ s6 := by dsimp only [s6]; split <;> omega
+          omega
+        have hs4Lt : s3 * 2 ^ k4 < requiredTail := by
+          rw [← hs4]
+          have : s4 ≤ s5 := by dsimp only [s5]; split <;> omega
+          have : s5 ≤ s6 := by dsimp only [s6]; split <;> omega
+          omega
+        have hs5Lt : s4 * 2 ^ k5 < requiredTail := by
+          rw [← hs5]; have : s5 ≤ s6 := by dsimp only [s6]; split <;> omega
+          omega
+        have hs6Lt : s5 * 2 ^ k6 < requiredTail := by rw [← hs6]; omega
+        rw [doubleCapLoop_shift requiredTail effMax hfit k1 _ cap1 hs1Lt, ← hs1]
+        rw [doubleCapLoop_shift requiredTail effMax hfit k2 _ s1 hs2Lt, ← hs2]
+        rw [doubleCapLoop_shift requiredTail effMax hfit k3 _ s2 hs3Lt, ← hs3]
+        rw [doubleCapLoop_shift requiredTail effMax hfit k4 _ s3 hs4Lt, ← hs4]
+        rw [doubleCapLoop_shift requiredTail effMax hfit k5 _ s4 hs5Lt, ← hs5]
+        rw [doubleCapLoop_shift requiredTail effMax hfit k6 _ s5 hs6Lt, ← hs6]
+      have hfinal : doubleCapLoop requiredTail effMax rem s6 =
+          (if s6 ≤ effMax / 2 then s6 * 2 else effMax) := by
+        obtain ⟨r', hr'⟩ : ∃ r', rem = r' + 1 := ⟨rem - 1, by omega⟩
+        rw [hr']
+        unfold doubleCapLoop
+        have hs6Cond : (s6 < requiredTail && s6 < effMax) = true := by
+          simp only [Bool.and_eq_true, decide_eq_true_eq]; omega
+        rw [hs6Cond]
+        simp only [↓reduceIte]
+        apply doubleCapLoop_ge
+        split <;> omega
+      have hres : doubleCapLoop requiredTail effMax 64 cap1 =
+          (if s6 ≤ effMax / 2 then s6 * 2 else effMax) := by
+        rw [hloopEq, hfinal]
+      rw [hres]
+    · have hcond : (cap1 < requiredTail && cap1 < effMax) = false := by
+        simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]; omega
+      rw [hcond]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hge := doubleCapLoop_ge requiredTail effMax 64 cap1 (by omega)
+      rw [hge]
+
 def shouldPoolCompletedRingSegment
     (segmentCapacity activeCapacity initialCapacity maxSegmentCapacity
      currentPoolSize maxPoolSize : Nat) : Bool :=

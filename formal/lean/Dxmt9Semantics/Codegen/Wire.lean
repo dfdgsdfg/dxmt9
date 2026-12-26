@@ -1853,6 +1853,22 @@ def emitChunkLayoutTablesHeader : String :=
          paySize : "std::uint32_t") -> "bool"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Wire.validateRecordSliceU64
+        as "validateRecordSlice"
+        (payloadArenaBytes : "std::uint64_t", handleCount : "std::uint64_t",
+         payloadOffset : "std::uint64_t", payloadSize : "std::uint64_t",
+         firstHandle : "std::uint64_t", handleCountRec : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Wire.validateSectionSliceU64
+        as "validateSectionSlice"
+        (recordPayloadSize : "std::uint64_t", sectionTableOffset : "std::uint64_t",
+         sectionCount : "std::uint64_t", sectionPayloadOffset : "std::uint64_t",
+         elementSize : "std::uint64_t", count : "std::uint64_t",
+         payloadOffset : "std::uint64_t", byteSize : "std::uint64_t",
+         extraHeaderBytes : "std::uint64_t") -> "bool"
+        wide64
+    , ""
     , "struct RingReserveResult {"
     , "  bool ok = false;"
     , "  std::uint64_t cursor = 0u;"

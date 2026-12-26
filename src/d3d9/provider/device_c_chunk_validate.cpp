@@ -774,10 +774,15 @@ CommandChunkValidationResult validateSparseRecord(
       return failure(CommandChunkValidationStatus::InvalidSectionSchema, recordIndex, i);
     }
 
-    const std::uint64_t expectedBytes = static_cast<std::uint64_t>(desc.count) * desc.elementSize +
-                                        ((rule->ruleFlags & SectionRuleConstantRange) != 0u
-                                             ? sizeof(D9CCommandChunkWireConstantRange)
-                                             : 0u);
+    static_assert(D9C_COMMAND_CHUNK_SECTION_COUNT == 27u &&
+                      sizeof(D9CCommandChunkWireDrawHeader) == 56u &&
+                      sizeof(D9CCommandChunkWireSectionDesc) == 16u,
+                  "validateSectionSlice ABI constants must match wire structs");
+    const std::uint64_t extraHeaderBytes = (rule->ruleFlags & SectionRuleConstantRange) != 0u
+                                               ? sizeof(D9CCommandChunkWireConstantRange)
+                                               : 0u;
+    const std::uint64_t expectedBytes =
+        static_cast<std::uint64_t>(desc.count) * desc.elementSize + extraHeaderBytes;
     if (desc.byteSize != expectedBytes) [[unlikely]] {
       return failure(CommandChunkValidationStatus::InvalidSectionSchema, recordIndex, i);
     }
@@ -786,7 +791,9 @@ CommandChunkValidationResult validateSparseRecord(
     std::uint64_t sectionEnd = 0u;
     if (!alignUp(expectedSectionOffset, rule->payloadAlignment, alignedOffset) ||
         desc.payloadOffset != alignedOffset ||
-        !rangeValid(payload.size(), desc.payloadOffset, desc.byteSize) ||
+        !generated::validateSectionSlice(payload.size(), draw.sectionTableOffset, draw.sectionCount,
+                                         draw.sectionPayloadOffset, desc.elementSize, desc.count,
+                                         desc.payloadOffset, desc.byteSize, extraHeaderBytes) ||
         !pointerAligned(payload.data(), desc.payloadOffset, rule->payloadAlignment) ||
         !checkedAdd(desc.payloadOffset, desc.byteSize, sectionEnd)) [[unlikely]] {
       return failure(CommandChunkValidationStatus::InvalidSectionRange, recordIndex, i);
@@ -1007,7 +1014,9 @@ CommandChunkValidationResult validateCanonicalRegions(
     if (!alignUp(expectedPayloadEnd, rule->payloadAlignment, alignedPayloadOffset) ||
         record.payloadOffset != alignedPayloadOffset ||
         record.payloadSize < rule->fixedPayloadSize ||
-        !rangeValid(candidate.payloadArena.size(), record.payloadOffset, record.payloadSize) ||
+        !generated::validateRecordSlice(candidate.payloadArena.size(), candidate.handles.size(),
+                                        record.payloadOffset, record.payloadSize,
+                                        record.firstHandle, record.handleCount) ||
         !checkedAdd(record.payloadOffset, record.payloadSize, payloadEndForRecord) ||
         !pointerAligned(candidate.payloadArena.data(), record.payloadOffset,
                         rule->payloadAlignment)) [[unlikely]]
@@ -1327,16 +1336,15 @@ bool importPrevalidatedCommandChunk(std::span<const std::byte> blob,
     const auto* rule = recordRule(rec.type);
     const bool isUpDraw = rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                           rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
-    if (!rule || rec.payloadOffset > header.payloadArenaSize ||
-        rec.payloadSize < rule->fixedPayloadSize ||
-        rec.payloadSize > header.payloadArenaSize - rec.payloadOffset ||
+    if (!rule || rec.payloadSize < rule->fixedPayloadSize ||
+        !generated::validateRecordSlice(header.payloadArenaSize, header.handleCount,
+                                        rec.payloadOffset, rec.payloadSize, rec.firstHandle,
+                                        rec.handleCount) ||
         (!isUpDraw && rec.type <= dxmt9::d3d9::generated::kFlatCodecMaxOpcode &&
          !dxmt9::d3d9::generated::validateFlatRecordHeader(
              rec.type, rec.payloadSize,
              dxmt9::d3d9::generated::flatPacketFrameBytes(header.payloadArenaSize -
-                                                          rec.payloadOffset))) ||
-        rec.firstHandle > header.handleCount ||
-        rec.handleCount > header.handleCount - rec.firstHandle) {
+                                                          rec.payloadOffset)))) {
       return false;
     }
   }

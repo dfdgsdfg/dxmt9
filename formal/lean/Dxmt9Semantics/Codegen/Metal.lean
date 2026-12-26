@@ -809,6 +809,12 @@ def emitStateTablesHeader : String :=
          lo : "std::uint64_t", hi : "std::uint64_t") -> "bool"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacityFlat
+        as "computeNextRingSegmentCapacity"
+        (currentCapacity : "std::uint64_t", initialCapacity : "std::uint64_t",
+         maxSegmentCapacity : "std::uint64_t", requiredTail : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
     , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment
         as "shouldPoolCompletedRingSegment"
         (segmentCapacity : "std::uint64_t", activeCapacity : "std::uint64_t",
