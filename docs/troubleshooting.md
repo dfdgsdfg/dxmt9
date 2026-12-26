@@ -59,12 +59,12 @@ Use the **Wine runtime builtin lane** described in
 
 `dxmt9` attaches its `CAMetalLayer` through `_macdrv_functions` exported by
 `winemac.so`. Runtimes where `winemac.so` is stripped (Heroic / Gcenx `Wine-11.x`
-builds) or incompatible wrappers (CrossOver, GPTK 1.1) cannot attach a Metal
-layer.
+builds) or incompatible wrappers (CrossOver stable / 26, GPTK 1.1) cannot
+attach a Metal layer.
 
 Use a supported runtime listed in [README.md](../README.md#requirements):
-`sikarugir-cx-24.0.7`, `3Shain/wine v9.9-mingw`, or self-built Wine with the
-macdrv symbol-export patch.
+CrossOver Preview (ARM64), Hadron, Sikarugir, `3Shain/wine v9.9-mingw`, or
+self-built Wine with the macdrv symbol-export patch.
 
 ## 6. Unsupported macOS Version or Hardware (Metal 4 Required)
 
@@ -75,7 +75,11 @@ fail device initialization.
 ## 7. 32-Bit (WoW64) Games Fail to Launch
 
 - Use `pe/x86/` DLLs (`d3d9.dll`, `winemetal_dxmt9.dll`, `libc++.dll`,
-  `libunwind.dll`) paired with the host `unix/x86_64-unix/winemetal_dxmt9.so`.
+  `libunwind.dll`) paired with the host unixlib matching your Wine runtime:
+  - Native ARM64 Wine (CrossOver Preview ARM64, Hadron):
+    `unix/aarch64-unix/winemetal_dxmt9.so`
+  - x86_64 Wine under Rosetta 2 (Sikarugir, `3Shain/wine v9.9`):
+    `unix/x86_64-unix/winemetal_dxmt9.so`
 - Ensure your Wine runtime has WoW64 enabled.
 
 ## 8. Shader Stutter, Corrupt Rendering, or Post-Upgrade Glitches
@@ -111,7 +115,111 @@ prefix once with:
 WINEDLLOVERRIDES="mscoree=;mshtml=" wineboot -u
 ```
 
-## 10. Collecting Logs and Filing a Bug Report
+## 10. Native ARM64 Wine & FEX Troubleshooting (CrossOver Preview, Hadron, ARM64EC/WoW64)
+
+Native ARM64 Wine runtimes run x86/x64 Windows game code through FEX
+(`libwow64fex.dll` / `libarm64ecfex.dll`) while executing `winemetal_dxmt9.so`
+natively as `arm64`. Most ARM64-specific issues come from architecture pairing,
+FEX JIT/x87 settings, or WoW64/FEX exceptions rather than Metal rendering.
+
+### 10.1 PE and Unix Architecture Pairing
+
+Always match the unixlib to the **Wine host** architecture and the PE DLLs to
+the **game** (and Wine ABI):
+
+- **32-bit (WoW64) game on ARM64 Wine**: `pe/x86/` +
+  `unix/aarch64-unix/winemetal_dxmt9.so`
+- **64-bit game on ARM64 Wine**: `pe/arm64x/` or `pe/arm64ec/`
+  (`./install.sh "/path/to/game" --wine-arch arm64`) +
+  `unix/aarch64-unix/winemetal_dxmt9.so`
+- Never stage `unix/x86_64-unix/winemetal_dxmt9.so` or `pe/x64/` onto a native
+  ARM64 Wine host.
+
+### 10.2 CPU Bottlenecks, x87 Overhead, and Audio Crackling
+
+Software 80-bit x87 emulation and cold JIT translation can cause heavy CPU
+stalls and audio stuttering under FEX WoW64:
+
+```sh
+FEX_X87REDUCEDPRECISION=1 \
+FEX_DISKCACHE=1 \
+FEX_DISKCACHEMAXFILESIZE=4294967296 \
+FEX_DYNAMICL1CACHE=0 \
+wine Game.exe
+```
+
+- **`FEX_X87REDUCEDPRECISION=1`**: Eliminates most software 80-bit x87 overhead
+  and audio crackling. If an older title exhibits physics, animation, or math
+  glitches, retry with `FEX_X87REDUCEDPRECISION=0`.
+- **`FEX_DISKCACHE=1` / `FEX_DISKCACHEMAXFILESIZE=4294967296`**: Persists
+  translated blocks across launches (up to 4 GiB). After upgrading Wine or FEX,
+  clear FEX's disk cache or test with `FEX_DISKCACHE=0` if you hit stale-code
+  crashes.
+- **`FEX_DYNAMICL1CACHE=0`**: Keeps a fixed L1 code cache size; useful if
+  dynamic L1 cache resizing causes frame-time spikes or stutter.
+
+### 10.3 Self-Modifying Code (SMC) / DRM Crashes vs. Loading-Screen Livelocks
+
+Packed, obfuscated, or DRM-protected titles may crash immediately under
+default SMC checks. Try tightening SMC validation only for affected titles:
+
+```sh
+FEX_SMCCHECKS=mtrack
+# or (heavier; see warning below)
+FEX_SMCCHECKS=full
+```
+
+> **Warning:** `FEX_SMCCHECKS=full` can trigger loading-screen livelocks inside
+> FEX's `_sigtramp` / `NtProtectVirtualMemory` path (observed in
+> *S.T.A.L.K.E.R.: Call of Pripyat* on CrossOver Preview 20261223). Prefer the
+> default setting or `mtrack` unless a specific title requires `full`.
+
+### 10.4 Memory Ordering & Sync Primitives
+
+- Keep hardware TSO enabled (`FEX_TSOENABLED=1`) when diagnosing multithreaded
+  crashes, hangs, or corrupted state.
+- If a game stalls or stutters during startup/loading, compare sync modes:
+  ```sh
+  WINEESYNC=0 WINEMSYNC=0 wine Game.exe
+  # vs.
+  WINEESYNC=0 WINEMSYNC=1 wine Game.exe
+  ```
+
+### 10.5 Retina 2× Scaling (`RetinaMode=N`)
+
+On Retina displays, Wine may report a doubled window/backbuffer resolution (4×
+pixel count), sharply reducing frame rates. Set `RetinaMode` to `N` in the
+prefix registry:
+
+```sh
+wine reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d N /f
+```
+
+### 10.6 Isolating Wine/FEX Faults vs. `dxmt9` Bugs
+
+Run the game with SEH/error tracing and compare against builtin `WineD3D`:
+
+```sh
+WINEDEBUG=+seh wine Game.exe > /tmp/seh.log 2>&1
+# A/B control with Wine's builtin d3d9:
+WINEDLLOVERRIDES="d3d9=b" WINEDEBUG=err+all wine Game.exe > /tmp/wined3d.log 2>&1
+```
+
+- If the crash or hang reproduces with `WINEDLLOVERRIDES="d3d9=b"`, occurs
+  before `dxmt9` / `winemetal_dxmt9.so` loads, or lands in `wow64.dll`
+  (`Wow64PrepareForException` stack overflow), `libwow64fex.so`,
+  `libarm64ecfex.dll`, or `xtajit.dll`, it is a Wine/FEX runtime issue rather
+  than a `dxmt9` bug (for example, observed on CrossOver Preview 20261223 with
+  *Street Fighter IV* and *S.T.A.L.K.E.R.: Call of Pripyat*).
+- To work around or isolate such runtime faults:
+  1. Toggle FEX overrides (`FEX_X87REDUCEDPRECISION=0`, `FEX_DISKCACHE=0`,
+     `FEX_DYNAMICL1CACHE=0`) to see whether the fault shifts or disappears.
+  2. Retry on a different ARM64 runtime (for example, Hadron vs. CrossOver
+     Preview).
+  3. Cross-check on an `x86_64` Rosetta 2 engine (Sikarugir) to separate FEX
+     bugs from application or `dxmt9` issues.
+
+## 11. Collecting Logs and Filing a Bug Report
 
 Reproduce the issue with `Info`-level logging and Metal HUD enabled, and attach
 both logs to a report using
