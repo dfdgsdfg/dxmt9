@@ -226,6 +226,25 @@ struct OutputDecl {
   d3d9bc::D3DRegisterKind originKind = d3d9bc::D3DRegisterKind::Unknown;
 };
 
+inline constexpr u32 outputSemanticTraceTag(OutputSemantic sem) noexcept {
+  return static_cast<u32>(sem) + 1u;  // 0 = unspecified/legacy; 1=Position, 2=Color, 3=Depth, ...
+}
+
+inline constexpr u32 outputSemanticTraceIndex(bool isVs, const OutputDecl& o) noexcept {
+  switch (o.semantic) {
+    case OutputSemantic::Color:
+      return isVs ? 0u : o.registerIndex;
+    case OutputSemantic::Texcoord:
+      return o.usageIndex;
+    case OutputSemantic::Extra:
+      return (o.usage << 8u) | (o.usageIndex & 0xffu);
+    case OutputSemantic::ClipDistance:
+      return o.registerIndex;
+    default:
+      return 0u;
+  }
+}
+
 struct SamplerDecl {
   SamplerId id{};
   u32 index = 0;

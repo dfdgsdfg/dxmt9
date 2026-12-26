@@ -135,7 +135,7 @@ struct TbdrD3d9Op {
   bool readsDepth = false;
   bool readsStencil = false;
   bool hasActiveQuery = false;
-  std::vector<TbdrSubSampleRef> sampled;
+  std::vector<TbdrSubSampleRef> sampled{};
   TbdrFullscreenWitness fullscreenWitness{};
 
   std::uint64_t srcTex = 0u;
@@ -208,11 +208,11 @@ struct TbdrMetal4Op {
   std::uint8_t fenceSlot = 0u;
   std::uint64_t texId = 0u;
 
-  std::vector<TbdrM4ColorAttach> colors;
+  std::vector<TbdrM4ColorAttach> colors{};
   bool hasDs = false;
   TbdrM4DsAttach ds{};
   std::array<std::uint8_t, 8> logToPhys{255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u};
-  std::vector<std::uint8_t> tileReadPhys;
+  std::vector<std::uint8_t> tileReadPhys{};
 
   std::uint8_t colorWriteMask = 0u;
   bool writesDepth = false;
@@ -223,18 +223,18 @@ struct TbdrMetal4Op {
   bool readsDepth = false;
   bool readsStencil = false;
   bool hasActiveQuery = false;
-  std::vector<TbdrSubSampleRef> extSampled;
-  std::vector<std::uint64_t> tileReads;
+  std::vector<TbdrSubSampleRef> extSampled{};
+  std::vector<std::uint64_t> tileReads{};
   // Actual bound PSO `[[color(k)]]` tile-input `(samplerSlot, logicalColorSlot)` bindings.
   bool hasShaderTileInputs = true;
-  std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs;
+  std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs{};
 
   std::uint8_t aspects = 0u;
   std::uint32_t cTag = 0u;
   std::uint32_t zTag = 0u;
   std::uint32_t sTag = 0u;
 
-  std::vector<std::uint8_t> finalColorStores;
+  std::vector<std::uint8_t> finalColorStores{};
   std::uint8_t finalDepthStore = 0u;
   std::uint8_t finalStencilStore = 0u;
 

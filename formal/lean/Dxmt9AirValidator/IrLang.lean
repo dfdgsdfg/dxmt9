@@ -247,6 +247,8 @@ structure IrOutputInfo where
   id : Nat
   ty : ValueType
   outFieldIdx : Nat
+  semTag : Nat := 0
+  semIdx : Nat := 0
   deriving DecidableEq, Repr, BEq, Inhabited
 
 structure IrInputInfo where

@@ -98,6 +98,9 @@ open Dxmt9MslValidator
 #print axioms buggy_abi_mutated_binary_op_rejected
 #print axioms buggy_abi_swapped_operand_rejected
 #print axioms buggy_abi_killed_non_allowlisted_op_rejected
+#print axioms pos_abi_reordered_vs_position_accepted
+#print axioms buggy_abi_reordered_vs_position_dropped_rejected
+#print axioms pos_abi_reordered_ps_depth_first_accepted
 #print axioms buggy_abi_synthesized_store_in_non_ret_block_rejected
 #print axioms buggy_abi_intra_block_use_before_def_rejected
 #print axioms buggy_opt_post_use_before_def_rejected

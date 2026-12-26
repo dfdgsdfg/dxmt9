@@ -186,7 +186,9 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
       s = ScalarType::Float16;
     }
     os << "OUTPUT " << out.id.id << ' ' << static_cast<u32>(s) << ' '
-       << static_cast<u32>(out.type.lanes) << ' ' << i << '\n';
+       << static_cast<u32>(out.type.lanes) << ' ' << i << ' '
+       << outputSemanticTraceTag(out.semantic) << ' ' << outputSemanticTraceIndex(isVs, out)
+       << '\n';
   }
 
   for (const auto& sd : mod.samplers) {

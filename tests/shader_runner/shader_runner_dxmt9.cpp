@@ -2682,6 +2682,27 @@ int runDiffAirManifest(const std::string& manifestPath, const std::string& certi
       }
     }
 
+    dxmt9::ir::IrModule abiIr = ir;
+    dxmt9::drawshader::ShaderSourceContext abiCtx;
+    if (isVertex) {
+      abiCtx.vertexShader = ref;
+    } else {
+      abiCtx.pixelShader = ref;
+    }
+    dxmt9::ir::AbiTranslationTrace abiTrace;
+    if (certifyMslEnabled) {
+      dxmt9::ir::lowerRuntimeAbiWithTrace(abiIr, &decoded, abiCtx, abiTrace, /*fastMath=*/true);
+    } else {
+      dxmt9::ir::lowerRuntimeAbi(abiIr, &decoded, abiCtx, /*fastMath=*/true);
+    }
+    const auto abiVr = dxmt9::ir::verifyIr(abiIr);
+    if (!abiVr) {
+      std::cerr << "post-ABI SSA IR verify failed in " << file << " (" << (isVertex ? "VS" : "PS")
+                << "): " << abiVr.error().message << "\n";
+      ++airMismatch;
+      return;
+    }
+
     if (certifyMslEnabled) {
       const auto checkMslStage = [&](std::string_view stage,
                                      const dxmt9::msl::MslValidatorVerdict& verdict) {
@@ -2695,15 +2716,6 @@ int runDiffAirManifest(const std::string& manifestPath, const std::string& certi
         }
       };
       checkMslStage("opt", mslCertClient.validateOptTrace(optTrace.optTraceV1Text));
-      dxmt9::ir::IrModule abiIr = ir;
-      dxmt9::drawshader::ShaderSourceContext abiCtx;
-      if (isVertex) {
-        abiCtx.vertexShader = ref;
-      } else {
-        abiCtx.pixelShader = ref;
-      }
-      dxmt9::ir::AbiTranslationTrace abiTrace;
-      dxmt9::ir::lowerRuntimeAbiWithTrace(abiIr, &decoded, abiCtx, abiTrace, /*fastMath=*/true);
       checkMslStage("abi", mslCertClient.validateAbiTrace(abiTrace.abiTraceV1Text));
       auto mslRes = dxmt9::ir::tryEmitRuntimeMslWithTrace(abiIr, /*fastMath=*/true);
       if (!mslRes) {
@@ -2716,21 +2728,35 @@ int runDiffAirManifest(const std::string& manifestPath, const std::string& certi
       }
     }
 
-    dxmt9::air::AirEmitResult standalone;
+    bool hasPreAbiSampleFields = false;
+    for (const auto& inst : ir.instructions) {
+      if (inst.dead) continue;
+      if (const auto* st = std::get_if<dxmt9::ir::SampleTex>(&inst.payload)) {
+        if (st->allowPs1StageProjection || st->ps1BumpDelta.has_value()) {
+          hasPreAbiSampleFields = true;
+          break;
+        }
+      }
+    }
+
+    dxmt9::air::AirEmitResult standalone =
+        std::unexpected(std::string("requires_runtime_abi_ps1_sample"));
     dxmt9::air::AirEmitResult runtimeDirect;
     std::string standaloneTrace;
     std::string runtimeTrace;
     if (certifyEnabled) {
-      auto sWt = dxmt9::air::emitSsaIrToMetallibWithTrace(
-          ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
-      if (sWt) {
-        standalone = std::move(sWt->emit);
-        standaloneTrace = std::move(sWt->trace.traceV1Text);
-      } else {
-        standalone = std::unexpected(sWt.error());
+      if (!hasPreAbiSampleFields) {
+        auto sWt = dxmt9::air::emitSsaIrToMetallibWithTrace(
+            ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+        if (sWt) {
+          standalone = std::move(sWt->emit);
+          standaloneTrace = std::move(sWt->trace.traceV1Text);
+        } else {
+          standalone = std::unexpected(sWt.error());
+        }
       }
       auto rWt = dxmt9::air::emitSsaIrToMetallibWithTrace(
-          ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+          abiIr, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
       if (rWt) {
         runtimeDirect = std::move(rWt->emit);
         runtimeTrace = std::move(rWt->trace.traceV1Text);
@@ -2738,19 +2764,23 @@ int runDiffAirManifest(const std::string& manifestPath, const std::string& certi
         runtimeDirect = std::unexpected(rWt.error());
       }
     } else {
-      standalone =
-          dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
-      runtimeDirect =
-          dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+      if (!hasPreAbiSampleFields) {
+        standalone =
+            dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+      }
+      runtimeDirect = dxmt9::air::emitSsaIrToMetallib(
+          abiIr, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
     }
 
-    if (!standalone || !runtimeDirect) {
-      const std::string reason = !standalone ? standalone.error() : runtimeDirect.error();
+    if ((!hasPreAbiSampleFields && !standalone) || !runtimeDirect) {
+      const std::string reason =
+          (!hasPreAbiSampleFields && !standalone) ? standalone.error() : runtimeDirect.error();
       ++fallbackCounts[reason.empty() ? "air_fallback_unspecified" : reason];
       return;
     }
 
-    if (standalone->metallibBytes.empty() || runtimeDirect->metallibBytes.empty()) {
+    if ((!hasPreAbiSampleFields && standalone->metallibBytes.empty()) ||
+        runtimeDirect->metallibBytes.empty()) {
       std::cerr << "AIR empty metallib bytes on valid emit in " << file << "\n";
       ++airMismatch;
     }
@@ -2767,12 +2797,15 @@ int runDiffAirManifest(const std::string& manifestPath, const std::string& certi
           ++airMismatch;
         }
       };
-      checkTrace("standalone", standaloneTrace);
+      if (!hasPreAbiSampleFields) {
+        checkTrace("standalone", standaloneTrace);
+      }
       checkTrace("runtime_direct", runtimeTrace);
     }
 
     ++airEmitted;
     const bool okStandalone =
+        hasPreAbiSampleFields ||
         dxmt9::shaders::validateMetallibLoadOnSystemDevice(standalone->metallibBytes);
     const bool okRuntime =
         dxmt9::shaders::validateMetallibLoadOnSystemDevice(runtimeDirect->metallibBytes);

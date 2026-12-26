@@ -50,7 +50,7 @@ struct CrossShaderUsageClaim {
   bool vsIsDirectNdcPassThrough = false;
   bool fragmentlessDepthOnly = false;
   std::array<std::int8_t, 8> vsPassthroughTexcoord{-1, -1, -1, -1, -1, -1, -1, -1};
-  std::vector<std::pair<std::uint8_t, std::uint8_t>> fusedTilePairs;
+  std::vector<std::pair<std::uint8_t, std::uint8_t>> fusedTilePairs{};
 };
 
 struct CrossTbdrDrawContext {
@@ -62,7 +62,7 @@ struct CrossTbdrDrawContext {
   std::uint32_t boundSampledTexMask = 0u;
   std::uint32_t extSampledMask = 0u;
   bool hasDepthOrStencil = false;
-  std::vector<std::uint8_t> tileReadPhys;
+  std::vector<std::uint8_t> tileReadPhys{};
 };
 
 struct CrossTraceInput {

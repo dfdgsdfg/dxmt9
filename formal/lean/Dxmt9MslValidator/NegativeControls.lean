@@ -808,4 +808,110 @@ theorem pos_abi_vs_sample_float_r_one_fill_accepted :
     validateAbiTransform .strict cfg preIr midIr aw = true := by
   decide
 
+-- 34. Reordered VS outputs (`Color` before `Position` in preIr, canonical `Position` first in midIr) preserve provenance.
+theorem pos_abi_reordered_vs_position_accepted :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with isVs := true, halfPixelFixup := false }
+    let preIr : IrModule := { baseEmptyIr true with
+      outputs := #[
+        { id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 },
+        { id := 1, ty := ⟨.float32, 4⟩, outFieldIdx := 1, semTag := 1, semIdx := 0 }
+      ]
+      outFieldCount := 2
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 1 2 3 4 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 5 6 7 8 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 0 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 1 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      outputs := #[
+        { id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 1, semIdx := 0 },
+        { id := 1, ty := ⟨.float32, 4⟩, outFieldIdx := 1, semTag := 2, semIdx := 0 }
+      ]
+      outFieldCount := 2
+      blocks := #[{ id := 0, insts := [0, 1, 4, 5], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 1 2 3 4 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 5 6 7 8 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 0 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 1 1 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 },
+        { result := 5, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 1 0 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, some 3, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = true := by
+  decide
+
+-- 35. Reordered VS dropping Position provenance (substituting a constant for mid output 0) is rejected.
+theorem buggy_abi_reordered_vs_position_dropped_rejected :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with isVs := true, halfPixelFixup := false }
+    let preIr : IrModule := { baseEmptyIr true with
+      outputs := #[
+        { id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 },
+        { id := 1, ty := ⟨.float32, 4⟩, outFieldIdx := 1, semTag := 1, semIdx := 0 }
+      ]
+      outFieldCount := 2
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 1 2 3 4 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 5 6 7 8 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 0 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 1 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      outputs := #[
+        { id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 1, semIdx := 0 },
+        { id := 1, ty := ⟨.float32, 4⟩, outFieldIdx := 1, semTag := 2, semIdx := 0 }
+      ]
+      outFieldCount := 2
+      blocks := #[{ id := 0, insts := [0, 1, 4, 5, 6], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 1 2 3 4 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 5 6 7 8 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 0 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 1 1 },
+        { result := 4, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0 0 0 0x3f800000 },
+        { result := 5, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 4 },
+        { result := 6, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 1 0 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, some 3, none, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = false := by
+  decide
+
+-- 36. Reordered PS outputs (`Depth` before `Color0` in preIr, canonical `Color0` then `Depth` in midIr) preserve provenance.
+theorem pos_abi_reordered_ps_depth_first_accepted :
+    let cfg : AbiInputConfig := { baseAbiCfgNoFlags with isVs := false, writesDepth := true, colorOutputCount := 1 }
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[
+        { id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0, semTag := 3, semIdx := 0 },
+        { id := 1, ty := ⟨.float32, 4⟩, outFieldIdx := 1, semTag := 2, semIdx := 0 }
+      ]
+      outFieldCount := 2
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 1 2 3 4 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 0 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 1 1 }
+      ] }
+    let midIr : IrModule := { preIr with
+      outputs := #[
+        { id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 },
+        { id := 1, ty := ⟨.float32, 1⟩, outFieldIdx := 1, semTag := 3, semIdx := 0 }
+      ]
+      outFieldCount := 2
+      blocks := #[{ id := 0, insts := [0, 1, 4, 5], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 1 2 3 4 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 0 0 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := true, payload := .storeOutput 1 1 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 },
+        { result := 5, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 1 0 }
+      ] }
+    let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, some 3, none, none], midToPreBlock := #[some 0] }
+    validateAbiTransform .strict cfg preIr midIr aw = true := by
+  decide
+
 end Dxmt9MslValidator

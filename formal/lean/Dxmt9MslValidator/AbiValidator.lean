@@ -355,6 +355,8 @@ private def checkAbiDeclsConsistent (cfg : AbiInputConfig) (preIr midIr : IrModu
         let expSc : ScalarType := if i < 4 && bitSetAt cfg.halfColorOutputMask i then .float16 else .float32
         if mo.ty.lanes != 4 || mo.ty.scalar != expSc then
           throw s!"abi decl PS color output {i} type mismatch"
+        if mo.semTag != 0 && (mo.semTag != 2 || mo.semIdx != i) then
+          throw s!"abi decl PS color output {i} semantic mismatch ({mo.semTag},{mo.semIdx})"
       | none => throw s!"abi decl missing PS color output {i}"
     let mut nextOut := cfg.colorOutputCount
     if cfg.writesDepth then
@@ -362,6 +364,8 @@ private def checkAbiDeclsConsistent (cfg : AbiInputConfig) (preIr midIr : IrModu
       | some mo =>
         if mo.ty != ⟨.float32, 1⟩ then
           throw s!"abi decl PS depth output {nextOut} must be f32x1"
+        if mo.semTag != 0 && (mo.semTag != 3 || mo.semIdx != 0) then
+          throw s!"abi decl PS depth output {nextOut} semantic mismatch ({mo.semTag},{mo.semIdx})"
       | none => throw s!"abi decl missing PS depth output {nextOut}"
       nextOut := nextOut + 1
     if cfg.multisampleMaskActive then
@@ -369,12 +373,16 @@ private def checkAbiDeclsConsistent (cfg : AbiInputConfig) (preIr midIr : IrModu
       | some mo =>
         if mo.ty != ⟨.uint32, 1⟩ then
           throw s!"abi decl PS sampleMask output {nextOut} must be u32x1"
+        if mo.semTag != 0 && (mo.semTag != 9 || mo.semIdx != 0) then
+          throw s!"abi decl PS sampleMask output {nextOut} semantic mismatch ({mo.semTag},{mo.semIdx})"
       | none => throw s!"abi decl missing PS sampleMask output {nextOut}"
   else
     if midIr.outputs.isEmpty then throw "abi decl VS must have position output"
     match midIr.outputs[0]? with
     | some mo0 =>
       if mo0.ty != ⟨.float32, 4⟩ then throw "abi decl VS output 0 must be f32x4"
+      if mo0.semTag != 0 && (mo0.semTag != 1 || mo0.semIdx != 0) then
+        throw s!"abi decl VS output 0 semantic mismatch ({mo0.semTag},{mo0.semIdx})"
     | none => throw "abi decl missing VS output 0"
     for i in List.range midIr.outputs.size do
       match midIr.outputs[i]? with
@@ -786,7 +794,20 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
                 if !allowedRoots.contains r then
                   throw s!"abi epilogue StoreOutput oid={oid} reads unrelated pre-ABI value {r}"
             for (pOid, pVal) in killedOutVals do
-              let required := (cfg.isVs && pOid == 0) || (!cfg.isVs && pOid < cfg.colorOutputCount)
+              let pOut := preIr.outputs[pOid]?
+              let hasSem := (pOut.map (·.semTag != 0)).getD false
+              let required :=
+                match pOut with
+                | some po =>
+                  if po.semTag != 0 then
+                    (cfg.isVs && po.semTag == 1 && po.semIdx == 0) ||
+                    (!cfg.isVs &&
+                      ((po.semTag == 2 && po.semIdx < cfg.colorOutputCount) ||
+                       (po.semTag == 3 && po.semIdx == 0 && cfg.writesDepth)))
+                  else
+                    (cfg.isVs && pOid == 0) || (!cfg.isVs && pOid < cfg.colorOutputCount)
+                | none =>
+                  (cfg.isVs && pOid == 0) || (!cfg.isVs && pOid < cfg.colorOutputCount)
               if required then
                 let pValRewritten :=
                   match preIr.insts[pVal]? with
@@ -794,7 +815,16 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
                   | none => false
                 let pAllowed := expandAllowedPreRoots cfg preIr 8 pVal []
                 let covered := synthOuts.any fun (mOid, mVal) =>
-                  if mOid != pOid then false
+                  let targetMatches :=
+                    if hasSem then
+                      match pOut, midIr.outputs[mOid]? with
+                      | some po, some mo =>
+                        if mo.semTag != 0 then mo.semTag == po.semTag && mo.semIdx == po.semIdx
+                        else mOid == pOid
+                      | _, _ => false
+                    else
+                      mOid == pOid
+                  if !targetMatches then false
                   else
                     let rs := collectSynthConePreRoots midIr aw replacedMidToPre 64 mVal []
                     rs.contains pVal || (pValRewritten && (pAllowed.isEmpty || rs.any (pAllowed.contains ·)))

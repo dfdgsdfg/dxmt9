@@ -99,7 +99,9 @@ void serializeIrModule(std::ostringstream& os, const IrModule& m, const AirEmitS
     const auto& out = m.outputs[i];
     const u32 fieldIdx = (i < st.outFieldIndex.size()) ? st.outFieldIndex[i] : static_cast<u32>(i);
     os << "OUTPUT " << out.id.id << ' ' << static_cast<u32>(out.type.scalar) << ' '
-       << static_cast<u32>(out.type.lanes) << ' ' << fieldIdx << '\n';
+       << static_cast<u32>(out.type.lanes) << ' ' << fieldIdx << ' '
+       << outputSemanticTraceTag(out.semantic) << ' ' << outputSemanticTraceIndex(st.isVs, out)
+       << '\n';
   }
 
   for (const auto& sd : m.samplers) {

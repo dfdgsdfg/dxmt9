@@ -244,6 +244,11 @@ def parseIrModuleLines (lines : List String) : Except String (IrModule × List S
           outputs := outputs.push {
             id := ← parseNatTok id, ty := ⟨← parseScalarType sc, ← parseNatTok ln'⟩,
             outFieldIdx := ← parseNatTok fi }
+        | ["OUTPUT", id, sc, ln', fi, st, si] =>
+          outputs := outputs.push {
+            id := ← parseNatTok id, ty := ⟨← parseScalarType sc, ← parseNatTok ln'⟩,
+            outFieldIdx := ← parseNatTok fi,
+            semTag := ← parseNatTok st, semIdx := ← parseNatTok si }
         | ["SAMPLER", idx, tt, isD, isSh, isHf, fused] =>
           samplers := samplers.push {
             index := ← parseNatTok idx, texType := ← parseTexType tt,
