@@ -1,329 +1,309 @@
 ---
 type: "Spec"
 title: "D3D8 Layer Spec"
-description: "D3D8 spec, ownership, ordering, and evidence mapping."
+description: "Architecture, COM ownership, translation algorithms, and verification plan for the 32-bit x86 PE d3d8.dll shim."
 tags: [specs, d3d8, spec]
 ---
 
 # D3D8 Layer Spec
 
+## Overview
+
+`d3d8.dll` is a 32-bit x86 PE (`i686-windows` / WoW64) translation shim layered
+strictly above dxmt9's in-process `IDirect3D9` / `IDirect3DDevice9` COM
+surface. It introduces no new `winemetal` bridge ABI calls, no unixlib code, and
+no Metal backend code. Normative contracts live in
+[requirements.md](requirements.md), active gaps in [gap.md](gap.md), accepted
+decisions in [log.md](log.md), and API reference notes in
+[dx8-api.md](../../docs/research/dx8-api.md).
+
 ---
 
-## 1. Architecture
-
-The D3D8 layer is a pure translation shim. It never talks to the Metal backend
-directly; all GPU work flows through the existing D3D9 layer.
+## Context & Boundaries
 
 ```mermaid
-graph TD
-    subgraph App["Win32 application"]
-        A["Direct3DCreate8()\n→ d3d8.dll"]
+flowchart TD
+    subgraph App["32-bit x86 Win32 Application"]
+        A["Direct3DCreate8() -> d3d8.dll"]
     end
 
-    subgraph D3D8["d3d8.dll (new)"]
-        F8["D3D8Factory\nimplements IDirect3D8"]
-        D8["D3D8Device\nimplements IDirect3DDevice8"]
-        VST["vsTable: DWORD → IDirect3DVertexShader9*\n         DWORD → IDirect3DVertexDeclaration9*\n         DWORD → raw decl bytes"]
-        PST["psTable: DWORD → IDirect3DPixelShader9*\n         DWORD → raw bytecode"]
-        SBT["sbTable: DWORD → IDirect3DStateBlock9*"]
-        WRP["Resource wrappers\nD3D8 COM → D3D9 COM"]
+    subgraph D3D8["d3d8.dll (32-bit PE shim, planned)"]
+        F8["D3D8Factory (IDirect3D8)"]
+        D8["D3D8Device (IDirect3DDevice8)"]
+        SH["D3DVSD parser + D3DSIO_DCL synthesizer"]
+        HT["VS / PS / StateBlock handle tables"]
+        WR["Identity-cached COM wrappers"]
     end
 
-    subgraph D3D9["dxmt9 D3D9 layer (existing)"]
+    subgraph D3D9["d3d9.dll (existing dxmt9 PE frontend)"]
         F9["IDirect3D9"]
         D9["IDirect3DDevice9"]
-        R9["IDirect3DResource9 family"]
+        R9["IDirect3DResource9 / Surface9 / Volume9 / SwapChain9"]
+    end
+
+    subgraph Unix["winemetal_dxmt9.so (existing Metal 4 backend)"]
+        M4["DirectWireEncode + SM 1.x AIR/MSL + Tier 1/2 compat"]
     end
 
     A --> F8
-    F8 -- "CreateDevice → CreateDevice" --> F9
-    F8 -- "holds ref" --> D8
-    D8 -- "draw/state/resource calls" --> D9
-    D8 --> VST
-    D8 --> PST
-    D8 --> SBT
-    D8 -- "wraps" --> WRP
-    WRP -- "inner pointer" --> R9
+    F8 --> F9
+    D8 --> D9
+    D8 --> SH
+    D8 --> HT
+    D8 --> WR
+    WR --> R9
+    D9 --> M4
 ```
+
+- **Owned by `d3d8.dll`:** D3D8 PE exports, D3D8 COM vtables and struct
+  layouts, `D3DVSD_*` parsing and `D3DSIO_DCL` synthesis, `D3DFVF_RESERVED0`
+  handle discrimination, shader/state-block tables, `BaseVertexIndex` and
+  D3D8-only render-state shadows, `CopyRects` pool dispatch, flattened adapter
+  mode snapshots, and wrapper identity caching.
+- **Delegated to `d3d9.dll` / Metal 4:** Command chunk recording, PE/unix ring
+  transport, SM 1.x shader lowering (`src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp`),
+  Tier 1/Tier 2 legacy compatibility features (tracked in
+  [gap_d3d9.md](../d3d9/gap_d3d9.md)), and WSI presentation.
+- **Hard boundary:** `d3d8.dll` MUST NOT import `winemetal_dxmt9.dll`, invoke
+  `wine_unix_call`, or include macOS/Metal headers.
 
 ---
 
-## 2. Object Model
+## Constraints & Solution Strategy
 
-Each D3D8 COM object is a thin wrapper around the corresponding D3D9 object.
-The wrapper holds a pointer to the inner D3D9 object and exposes the D3D8
-vtable. Reference counting is independent: the wrapper's refcount governs its
-lifetime; the inner D3D9 object is released when the wrapper is destroyed.
+- **Single translation boundary:** Every D3D8 hot-path call maps directly to
+  existing `IDirect3DDevice9` calls, automatically inheriting dxmt9's PE
+  `CommandRecorder` batching and Shared-Ring transport without regressing to
+  per-draw bridge calls.
+- **Pure-value translation core:** Keep `D3DVSD_*` decoding, `D3DSIO_DCL`
+  synthesis, TSS↔Sampler remapping, RS translation, present-parameter
+  conversion, descriptor `Size` math, and `D3DCAPS8` clamping in
+  `<windows.h>`-free headers so they can be proven in Lean 4 and tested
+  natively on macOS without Wine.
+- **In-process `d3d9.dll` binding:** Exact linkage (`LoadLibraryW(L"d3d9.dll")`
+  vs. static PE frontend library) is tracked as `TBD(Q-D3D8-2)`.
+- **32-bit x86 PE only:** Direct3D 8 had no official 64-bit Windows ABI, so
+  `d3d8.dll` targets `cross/i686-windows.ini` (WoW64) only.
+
+---
+
+## Building Blocks
+
+### COM Object Hierarchy
+
+Windows D3D8 places `IDirect3DSurface8` and `IDirect3DVolume8` directly under
+`IUnknown` (not `IDirect3DResource8`), and exposes `IDirect3DSwapChain8` for
+additional swap chains:
 
 ```mermaid
 classDiagram
-    class D3D8Factory {
-        -IDirect3D9* m_pD3D9
-        +IDirect3D8 vtable
-    }
-    class D3D8Device {
-        -IDirect3DDevice9* m_pDevice9
-        -HandleTable~VS~ m_vsTable
-        -HandleTable~PS~ m_psTable
-        -HandleTable~SB~ m_sbTable
-        -DWORD m_nextHandle
-        -DWORD m_activeVSHandle
-        +IDirect3DDevice8 vtable
-    }
-    class D3D8Surface {
-        -IDirect3DSurface9* m_pSurf9
-        +IDirect3DSurface8 vtable
-    }
-    class D3D8Texture {
-        -IDirect3DTexture9* m_pTex9
-        +IDirect3DTexture8 vtable
-    }
-    class D3D8VertexBuffer {
-        -IDirect3DVertexBuffer9* m_pVB9
-        +IDirect3DVertexBuffer8 vtable
-    }
-    class D3D8IndexBuffer {
-        -IDirect3DIndexBuffer9* m_pIB9
-        +IDirect3DIndexBuffer8 vtable
-    }
-
-    D3D8Factory --> D3D8Device : CreateDevice
-    D3D8Device --> D3D8Surface : CreateRenderTarget etc.
-    D3D8Device --> D3D8Texture : CreateTexture
-    D3D8Device --> D3D8VertexBuffer : CreateVertexBuffer
-    D3D8Device --> D3D8IndexBuffer : CreateIndexBuffer
+    IUnknown <|-- IDirect3D8
+    IUnknown <|-- IDirect3DDevice8
+    IUnknown <|-- IDirect3DSurface8
+    IUnknown <|-- IDirect3DVolume8
+    IUnknown <|-- IDirect3DSwapChain8
+    IUnknown <|-- IDirect3DResource8
+    IDirect3DResource8 <|-- IDirect3DBaseTexture8
+    IDirect3DResource8 <|-- IDirect3DVertexBuffer8
+    IDirect3DResource8 <|-- IDirect3DIndexBuffer8
+    IDirect3DBaseTexture8 <|-- IDirect3DTexture8
+    IDirect3DBaseTexture8 <|-- IDirect3DCubeTexture8
+    IDirect3DBaseTexture8 <|-- IDirect3DVolumeTexture8
 ```
+
+### Planned Module Layout
+
+```text
+src/d3d8/
+  d3d8_entry.cpp      DllMain, Direct3DCreate8, Validate{Pixel,Vertex}Shader, DebugSetMute, D3D8GetSWInfo
+  d3d8_factory.cpp    D3D8Factory (IDirect3D8), flattened EnumAdapterModes snapshot, D3DCAPS8 clamping
+  d3d8_device.cpp     D3D8Device (IDirect3DDevice8), handle/state-block tables, BaseVertexIndex & RS shadows
+  d3d8_resources.cpp  Identity-cached wrappers for Surface8, Volume8, SwapChain8, Textures, VB, IB
+  d3d8_translate.hpp  Pure-value D3DVSD parser, D3DSIO_DCL synthesizer, TSS/RS/PP/Desc/Caps helpers
+  d3d8.def            32-bit x86 PE export table
+```
+
+### PE Export Table (`d3d8.def`)
+
+Matches Wine `dlls/d3d8/d3d8.spec` and Windows `d3d8.dll`:
+
+| Export | Behavior |
+|---|---|
+| `Direct3DCreate8(UINT)` | Masks `0x80000000`, accepts `220` (DX8.1) and `120` (DX8.0), returns `IDirect3D8*` or `NULL`. |
+| `ValidatePixelShader(...)` | `D3D_OK` for non-null shader pointer (clears `*ppErrors`); `E_FAIL` on `NULL`. |
+| `ValidateVertexShader(...)` | `D3D_OK` for non-null shader pointer (clears `*ppErrors`); `E_FAIL` on `NULL`. |
+| `DebugSetMute()` | Loader-safe no-op stub. |
+| `D3D8GetSWInfo()` | Loader-safe stub. |
+
+### `D3DVSD_*` Bit Layout and Parser
+
+Matches `d3d8types.h` (`D3DVSD_TOKENTYPE` in bits `[31:29]`):
+
+| Token | Bits `[31:29]` | Bit `28` | Fields | Parser Action |
+|---|---|---|---|---|
+| `D3DVSD_NOP()` | `0` | `0` | — | Advance 1 `DWORD` |
+| `D3DVSD_STREAM(n)` | `1` | `0` | `n = tok & 0xF` | Set `stream = n`, `offset = 0` |
+| `D3DVSD_STREAM_TESS()` | `1` | `1` | — | Return `D3DERR_INVALIDCALL` |
+| `D3DVSD_REG(reg, type)` | `2` | `0` | `reg = tok & 0x1F`, `type = (tok >> 16) & 0xF` | Validate `reg <= 16`, `type <= 7`, emit `D3DVERTEXELEMENT9`, `offset += kVsdtSize[type]` |
+| `D3DVSD_SKIP(count)` | `2` | `1` | `count = (tok >> 16) & 0xF` | `offset += count * 4` |
+| `D3DVSD_TOKEN_TESSELLATOR` | `3` | `0`/`1` | — | Return `D3DERR_INVALIDCALL` unless mapped |
+| `D3DVSD_CONST(addr, cnt)` | `4` | `0` | `addr = tok & 0x7F`, `cnt = (tok >> 25) & 0xF` | Record `ConstPatch{addr, cnt, payload}`, skip `cnt * 4` payload `DWORD`s |
+| `D3DVSD_TOKEN_EXT` | `5` | — | `cnt = (tok >> 24) & 0x1F` | Skip `cnt` trailing payload `DWORD`s |
+| Reserved | `6` | — | — | Return `D3DERR_INVALIDCALL` |
+| `D3DVSD_END()` | `7` | `1` | `tok == 0xFFFFFFFF` | Emit `D3DDECL_END()` and stop |
+
+`kVsdtSize = {4, 8, 12, 16, 4, 4, 4, 8}` for `FLOAT1`, `FLOAT2`, `FLOAT3`,
+`FLOAT4`, `D3DCOLOR`, `UBYTE4`, `SHORT2`, `SHORT4`.
+
+`D3DVSDE_*` register mapping (`vsRegister` → `(D3DDECLUSAGE, UsageIndex)`):
+`0→(POSITION,0)`, `1→(BLENDWEIGHT,0)`, `2→(BLENDINDICES,0)`, `3→(NORMAL,0)`,
+`4→(PSIZE,0)`, `5→(COLOR,0)`, `6→(COLOR,1)`, `7..14→(TEXCOORD,0..7)`,
+`15→(POSITION,1)`, `16→(NORMAL,1)`.
+
+### `vs_1_1` `D3DSIO_DCL` Synthesis
+
+When `CreateVertexShader` receives non-null `pFunction` with version token
+`0xFFFE0101` (`vs_1_1`), synthesize one D3D9 `D3DSIO_DCL` token pair per unique
+`D3DVSD_REG` binding immediately after the version token in a temporary
+`std::vector<DWORD>`:
+
+- Opcode token: `D3DSIO_DCL` (`0x0000001F`).
+- Usage token: `0x80000000 | (UsageIndex << 16) | Usage`.
+- Register token: `0x900F0000 | vsRegister` (input register `v[vsRegister]`,
+  full write mask `.xyzw`).
+
+Preserve the unmodified original `pFunction` bytes inside the handle-table
+entry so `GetVertexShaderFunction` returns exact caller bytecode.
+
+### State Translation Tables
+
+- **TSS → Sampler (`R-D3D8-8.1`–`8.2`):** Compile-time switch redirecting
+  `13..21` and `25` to `D3DSAMP_*`; all other indices forward to
+  `SetTextureStageState` / `GetTextureStageState`.
+- **D3D8 Render States (`R-D3D8-8.3`):**
+  - `D3DRS_ZBIAS` (`47`): store integer `zbias`, convert to `float` bias for
+    `D3DRS_DEPTHBIAS` (note sign/scale convention verified against Wine `d3d8`
+    tests).
+  - `D3DRS_SOFTWAREVERTEXPROCESSING` (`153`): route to
+    `SetSoftwareVertexProcessing` / `GetSoftwareVertexProcessing` and mirror in
+    device shadow.
+  - `D3DRS_PATCHSEGMENTS` (`164`): route to `SetNPatchMode` / `GetNPatchMode`
+    via `std::bit_cast<float>(value)`.
+  - `D3DRS_LINEPATTERN` (`10`), `D3DRS_ZVISIBLE` (`30`),
+    `D3DRS_EDGEANTIALIAS` (`40`): shadow locally, return `D3D_OK`.
+- **Present Parameters (`R-D3D8-2.3`):** Preserve `Flags`, inject
+  `MultiSampleQuality = 0`, rename `FullScreen_PresentationInterval` →
+  `PresentationInterval`, map `D3DSWAPEFFECT_COPY_VSYNC` (`4`) →
+  `D3DSWAPEFFECT_COPY` (`3`) + `D3DPRESENT_INTERVAL_ONE` when fullscreen.
+- **Adapter Identifier (`R-D3D8-2.1`):** Copy all fields of
+  `D3DADAPTER_IDENTIFIER9` except `DeviceName[32]`; invert WHQL flag
+  (`flags9 = (flags8 & D3DENUM_NO_WHQL_LEVEL) ? 0 : D3DENUM_WHQL_LEVEL`).
+- **Descriptors (`R-D3D8-7.5`):** Populate `D3DSURFACE_DESC8` /
+  `D3DVOLUME_DESC8` with computed `UINT Size` and without `MultiSampleQuality`.
+- **Capabilities (`R-D3D8-10.1`):** Copy `D3DCAPS8`-sized fields, set
+  `MaxPixelShaderValue = caps9.PixelShader1xMaxValue`, clamp VS `<= 1.1`, PS
+  `<= 1.4`, `MaxVertexShaderConst <= 256`, strip `D3DCAPS2_CANAUTOGENMIPMAP`.
+
+### `CopyRects` Four-Path Dispatch (`R-D3D8-7.4`)
+
+| Source Pool | Dest Pool | D3D9 Path |
+|---|---|---|
+| `SYSTEMMEM` | `DEFAULT` | `UpdateSurface` per rect (or full surface if `cRects == 0`) |
+| `DEFAULT` | `DEFAULT` | `StretchRect(..., D3DTEXF_NONE)` per rect |
+| `DEFAULT` | `SYSTEMMEM` | `GetRenderTargetData` (via scratch `SYSTEMMEM` surface if partial/offset copy) |
+| `SYSTEMMEM` / `MANAGED` | `SYSTEMMEM` / `MANAGED` | CPU `LockRect` row-by-row copy per rect |
+
+### Wrapper Identity Cache (`R-D3D8-11.1`)
+
+Attach a private-data GUID (`IID_D3D8WrapperCache` using `D3DSPD_IUNKNOWN` or
+non-owning weak pointer cleared on wrapper destruction) to each inner D3D9
+object so `GetRenderTarget`, `GetDepthStencilSurface`, `GetBackBuffer`,
+`GetSurfaceLevel`, `GetTexture`, `GetStreamSource`, and `GetIndices` return the
+canonical D3D8 wrapper without creating duplicate aliases or leaking reference
+counts.
 
 ---
 
-## 3. Handle Table
+## Runtime Behavior
 
-Both the vertex shader table and pixel shader table use the same monotonic
-counter starting at `D3DVS_MAXTYPES` (16). This guarantees no handle value
-can be confused with an FVF code.
-
-```cpp
-struct VSEntry {
-    IDirect3DVertexShader9*      pShader9;  // may be nullptr (decl-only)
-    IDirect3DVertexDeclaration9* pDecl9;
-    std::vector<DWORD>           rawDecl;   // original D3D8 token stream
-    std::vector<DWORD>           rawFunc;   // original bytecode
-};
-
-struct PSEntry {
-    IDirect3DPixelShader9* pShader9;
-    std::vector<DWORD>     rawFunc;
-};
-
-struct SBEntry {
-    IDirect3DStateBlock9* pSB9;
-};
-
-class HandleTable {
-    std::unordered_map<DWORD, VSEntry> vs;
-    std::unordered_map<DWORD, PSEntry> ps;
-    std::unordered_map<DWORD, SBEntry> sb;
-    DWORD nextHandle = D3DVS_MAXTYPES;
-
-    DWORD alloc() { return nextHandle++; }
-};
-```
-
-`SetVertexShader` dispatch logic:
+### `SetVertexShader` Handle vs. FVF Discrimination
 
 ```mermaid
 flowchart TD
     SV["SetVertexShader(handle)"]
-    FVF{handle < 16?}
-    SETFVF["SetFVF(handle)\nSetVertexShader(NULL)"]
-    LOOKUP["Look up vsTable[handle]"]
-    HASFUNC{has shader?}
-    SETBOTH["SetVertexDeclaration(pDecl9)\nSetVertexShader(pShader9)"]
-    SETDECL["SetVertexDeclaration(pDecl9)\nSetVertexShader(NULL)"]
+    IS_HANDLE{"(handle & D3DFVF_RESERVED0) != 0?"}
+    FVF["SetFVF(handle) + SetVertexShader(NULL)"]
+    LOOKUP{"handle in vsTable?"}
+    ERR["return D3DERR_INVALIDCALL"]
+    BIND["SetVertexDeclaration(pDecl9) + SetVertexShader(pVS9 or NULL)"]
+    CONST["Replay stored D3DVSD_CONST via SetVertexShaderConstantF"]
 
-    SV --> FVF
-    FVF -->|yes| SETFVF
-    FVF -->|no| LOOKUP
-    LOOKUP --> HASFUNC
-    HASFUNC -->|yes| SETBOTH
-    HASFUNC -->|no| SETDECL
+    SV --> IS_HANDLE
+    IS_HANDLE -->|no| FVF
+    IS_HANDLE -->|yes| LOOKUP
+    LOOKUP -->|no| ERR
+    LOOKUP -->|yes| BIND
+    BIND --> CONST
 ```
+
+Vertex shader handles are allocated monotonically as `(slot << 1) | 1`
+(guaranteeing bit 0 `== 1` and strictly avoiding `0` and all valid FVFs).
+
+### `SetIndices` / `DrawIndexedPrimitive` and State Block Shadow Flow
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant D8 as D3D8Device
+    participant SB as StateBlockShadow
+    participant D9 as IDirect3DDevice9
+
+    App->>D8: SetIndices(pIB8, baseVtx)
+    D8->>D9: SetIndices(Unwrap(pIB8))
+    D8->>D8: m_baseVertexIndex = baseVtx
+    alt recording state block
+        D8->>SB: recordBaseVertexIndex(baseVtx)
+    end
+    App->>D8: DrawIndexedPrimitive(type, minV, numV, startI, primCount)
+    D8->>D9: DrawIndexedPrimitive(type, m_baseVertexIndex, minV, numV, startI, primCount)
+    App->>D8: ApplyStateBlock(token)
+    D8->>D9: pSB9->Apply()
+    D8->>SB: replay shadow fields (VS/PS/FVF, baseVtx, ZBIAS, SWVP, PATCHSEGMENTS, obsolete RS)
+```
+
+### `SetRenderTarget` NULL Preservation
+
+When `SetRenderTarget(NULL, pDS)` is called, `D3D8Device` MUST skip
+`IDirect3DDevice9::SetRenderTarget(0, ...)` and only call
+`IDirect3DDevice9::SetDepthStencilSurface(Unwrap(pDS))`, preserving the
+previously bound color render target.
 
 ---
 
-## 4. Vertex Declaration Parser
+## Verification
 
-The D3D8 declaration token stream is parsed once at `CreateVertexShader` time.
-The result is a static `D3DVERTEXELEMENT9[]` stored in the handle table entry.
-
-```cpp
-std::vector<D3DVERTEXELEMENT9> ParseD3D8Decl(const DWORD* pDecl) {
-    std::vector<D3DVERTEXELEMENT9> out;
-    WORD stream = 0;
-    WORD offset = 0;
-
-    static const BYTE vsdt_size[] = {4, 8, 12, 16, 4, 4, 4, 8}; // bytes per D3DVSDT_*
-
-    // D3DVSDE_* → (D3DDECLUSAGE, UsageIndex)
-    static const struct { BYTE usage; BYTE idx; } vsde_map[] = {
-        {D3DDECLUSAGE_POSITION,    0}, // 0 POSITION
-        {D3DDECLUSAGE_BLENDWEIGHT, 0}, // 1
-        {D3DDECLUSAGE_BLENDINDICES,0}, // 2
-        {D3DDECLUSAGE_NORMAL,      0}, // 3
-        {D3DDECLUSAGE_PSIZE,       0}, // 4
-        {D3DDECLUSAGE_COLOR,       0}, // 5 DIFFUSE
-        {D3DDECLUSAGE_COLOR,       1}, // 6 SPECULAR
-        {D3DDECLUSAGE_TEXCOORD,    0}, // 7–14 TEX0–7
-        {D3DDECLUSAGE_TEXCOORD,    1},
-        {D3DDECLUSAGE_TEXCOORD,    2},
-        {D3DDECLUSAGE_TEXCOORD,    3},
-        {D3DDECLUSAGE_TEXCOORD,    4},
-        {D3DDECLUSAGE_TEXCOORD,    5},
-        {D3DDECLUSAGE_TEXCOORD,    6},
-        {D3DDECLUSAGE_TEXCOORD,    7},
-        {D3DDECLUSAGE_POSITION,    1}, // 15 POSITION2
-        {D3DDECLUSAGE_NORMAL,      1}, // 16 NORMAL2
-    };
-
-    for (; *pDecl != 0xFFFFFFFF; pDecl++) {
-        DWORD tok  = *pDecl;
-        DWORD type = (tok >> 29) & 0x7;
-        if (type == 1) {                    // D3DVSD_STREAM
-            stream = tok & 0xFFFF;
-            offset = 0;
-        } else if (type == 2) {             // D3DVSD_REG
-            BYTE vsde  = (tok >> 16) & 0x1F;
-            BYTE vsdt  = tok & 0xF;
-            D3DVERTEXELEMENT9 e = {
-                stream, offset,
-                (BYTE)vsdt,                 // D3DVSDT matches D3DDECLTYPE 0–7
-                D3DDECLMETHOD_DEFAULT,
-                vsde_map[vsde].usage,
-                vsde_map[vsde].idx,
-            };
-            out.push_back(e);
-            offset += vsdt_size[vsdt];
-        } else if (type == 3) {             // D3DVSD_SKIP
-            offset += ((tok & 0xF) + 1) * 4;
-        }
-        // D3DVSD_CONST tokens ignored (section R-D3D8-4.5)
-    }
-    out.push_back(D3DDECL_END());
-    return out;
-}
-```
+| Contract | Verification Boundary | Planned Artifact / Oracle | Exclusions |
+|---|---|---|---|
+| `R-D3D8-4.1`–`4.7`, `R-D3D8-3.11`, `F-D3D8-1.1` | Pure-value `D3DVSD_*` parser and `D3DSIO_DCL` synthesizer | Lean 4 `D3d8DeclSemantics` + generated header + native host Meson unit/property spec | Driver-side shader link errors |
+| `R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7`, `F-D3D8-1.2` | `D3DFVF_RESERVED0` discrimination, handle tables, state-block shadow coherence | Lean 4 `D3d8HandleStateBlockSemantics` + native host fake-D3D9 test | Concurrent unlocked COM calls |
+| `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1`, `F-D3D8-1.3` | Stateless TSS/RS/PP/Caps/Desc translators | Lean 4 `D3d8StateTranslateSemantics` + generated header + native host differential spec | Metal hardware-queried cap limits |
+| `R-D3D8-11.1`, `F-D3D8-1.4` | Wrapper identity cache & COM refcount conservation | Extended [ComOwnershipVramSemantics.lean](../../formal/lean/Dxmt9Semantics/ComOwnershipVramSemantics.lean) + native fake-D3D9 test | Post-zero caller UAF |
+| `R-D3D8-1.1`–`1.2`, `2.1`–`2.5`, `6.1`–`6.3`, `7.1`–`7.5`, `9.1`–`9.3`, `11.2`–`11.4` | Full 32-bit x86 PE ABI, `CopyRects`, `EnumAdapterModes`, visual readback | Wine `dlls/d3d8/tests/{device,visual}.c` behavioral oracle under WoW64 | D3D8-only N-patch tessellation (`Draw*Patch`) |
 
 ---
 
-## 5. TSS → Sampler State Remapping
+## Trade-offs / Pros & Cons
 
-A compile-time lookup table drives `SetTextureStageState` / `GetTextureStageState`
-dispatch. Only ten indices are redirected; all others pass through unchanged.
+#### Approach: Delegate `d3d8.dll` to in-process `IDirect3D9` / `IDirect3DDevice9`
 
-```cpp
-// Returns the D3DSAMPLERSTATETYPE if this TSS index is a sampler state,
-// or 0 if it should remain a TSS call.
-static D3DSAMPLERSTATETYPE tss_to_samp(D3DTEXTURESTAGESTATETYPE tss) {
-    switch (tss) {
-    case 13: return D3DSAMP_ADDRESSU;
-    case 14: return D3DSAMP_ADDRESSV;
-    case 15: return D3DSAMP_BORDERCOLOR;
-    case 16: return D3DSAMP_MAGFILTER;
-    case 17: return D3DSAMP_MINFILTER;
-    case 18: return D3DSAMP_MIPFILTER;
-    case 19: return D3DSAMP_MIPMAPLODBIAS;
-    case 20: return D3DSAMP_MAXMIPLEVEL;
-    case 21: return D3DSAMP_MAXANISOTROPY;
-    case 25: return D3DSAMP_ADDRESSW;
-    default: return (D3DSAMPLERSTATETYPE)0;
-    }
-}
-
-HRESULT D3D8Device::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value) {
-    auto samp = tss_to_samp(Type);
-    if (samp)
-        return m_pDevice9->SetSamplerState(Stage, samp, Value);
-    return m_pDevice9->SetTextureStageState(Stage, Type, Value);
-}
-```
-
----
-
-## 6. Present Parameters Translation
-
-```cpp
-D3DPRESENT_PARAMETERS9 Translate(const D3DPRESENT_PARAMETERS8& pp8) {
-    D3DPRESENT_PARAMETERS9 pp9 = {};
-    pp9.BackBufferWidth              = pp8.BackBufferWidth;
-    pp9.BackBufferHeight             = pp8.BackBufferHeight;
-    pp9.BackBufferFormat             = pp8.BackBufferFormat;
-    pp9.BackBufferCount              = pp8.BackBufferCount;
-    pp9.MultiSampleType              = pp8.MultiSampleType;
-    pp9.MultiSampleQuality           = 0;   // not in D3D8
-    pp9.SwapEffect                   = pp8.SwapEffect == D3DSWAPEFFECT_COPY_VSYNC
-                                       ? D3DSWAPEFFECT_COPY
-                                       : pp8.SwapEffect;
-    pp9.hDeviceWindow                = pp8.hDeviceWindow;
-    pp9.Windowed                     = pp8.Windowed;
-    pp9.EnableAutoDepthStencil       = pp8.EnableAutoDepthStencil;
-    pp9.AutoDepthStencilFormat       = pp8.AutoDepthStencilFormat;
-    pp9.Flags                        = pp8.Flags;
-    pp9.FullScreen_RefreshRateInHz   = pp8.FullScreen_RefreshRateInHz;
-    pp9.PresentationInterval         = pp8.FullScreen_PresentationInterval;
-    // Upgrade COPY_VSYNC's interval
-    if (pp8.SwapEffect == D3DSWAPEFFECT_COPY_VSYNC)
-        pp9.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
-    return pp9;
-}
-```
-
----
-
-## 7. Resource Wrapper Unwrapping
-
-Every D3D8 resource COM pointer passed into the device must be unwrapped to its
-inner D3D9 pointer before forwarding. The idiomatic approach is a helper:
-
-```cpp
-template<typename D3D8T, typename D3D9T>
-D3D9T* Unwrap(D3D8T* p) {
-    if (!p) return nullptr;
-    // Every D3D8 wrapper derives from a base that exposes GetInner():
-    return static_cast<D3D8Wrapper<D3D9T>*>(p)->GetInner();
-}
-```
-
-All `IDirect3DSurface8*`, `IDirect3DTexture8*`, `IDirect3DVertexBuffer8*`, and
-`IDirect3DIndexBuffer8*` parameters must be unwrapped before the delegate call.
-
----
-
-## 8. File Layout
-
-```
-src/d3d8/
-    entry.cpp        DllMain; Direct3DCreate8; ValidatePixelShader stub
-    factory.cpp      D3D8Factory — IDirect3D8 impl, delegates to IDirect3D9
-    device.cpp       D3D8Device — IDirect3DDevice8 impl, handle tables
-    shader.cpp       ParseD3D8Decl; tss_to_samp table
-    resources.cpp    D3D8Surface/Texture/VB/IB/CubeTexture/VolumeTexture wrappers
-    d3d8.def         PE export table
-```
-
----
-
-## 9. PE Bridge Integration
-
-`d3d8.dll` follows the same upstream-DXMT-style `winemetal` bridge model as the
-D3D9 PE layer:
-
-```
-d3d8.dll  (PE, user-facing)
-  └── imports winemetal_dxmt9.dll
-        └── dispatches to winemetal_dxmt9.so (Wine unix module, Metal backend)
-```
-
-`d3d8.dll` is built with the same `llvm-mingw` cross-compile setup used for
-`d3d9.dll`. It may use the same provider C ABI exposed through `winemetal_dxmt9.dll`
-if needed, but in practice it should delegate through the in-process
-`IDirect3D9` / `IDirect3DDevice9` COM interfaces exposed by the D3D9 layer.
+- **Pros:** Zero changes to `winemetal` bridge ABI or Metal 4 backend; reuses
+  dxmt9's PE recorder batching, SM 1.x AIR/MSL lowering, and Tier 1/Tier 2
+  legacy compatibility pack; keeps `d3d8.dll` small and independently testable.
+- **Cons:** Adds one thin COM wrapper hop and requires PE-side shadow state for
+  D3D8 concepts missing from D3D9 (`BaseVertexIndex`, handle tables,
+  `D3DRS_ZBIAS`, obsolete states, `D3DVSD_CONST`).
+- **Considered alternatives:** Direct `d3d8.dll` → `winemetal_dxmt9.dll` bridge
+  (rejected: duplicates PE state/recorder/resource validation already maintained
+  in `src/d3d9/pe/` and breaks single-source SM 1.x / legacy compat semantics).
+- **Why this won:** Minimizes ABI surface while inheriting all existing D3D9
+  correctness, formal proofs, and Metal 4 performance work.
