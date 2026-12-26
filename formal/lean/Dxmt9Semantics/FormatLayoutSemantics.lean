@@ -43,16 +43,18 @@ def lookupD3d9FormatLayout (d3dFmt : Nat) : Option FormatLayoutInfo :=
   | 24 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- X1R5G5B5 (needs swizzle/alpha handling on non-UMA path)
   | 25 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A1R5G5B5
   | 26 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A4R4G4B4
-  | 30 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- X4R4G4B4
+  | 30 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- X4R4G4B4
   | 40 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- A8P8
   | 51 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A8L8
   | 60 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- V8U8
+  | 61 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- L6V5U5
   | 70 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D16_LOCKABLE
   | 73 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D15S1
   | 80 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D16
   | 81 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- L16
   | 101 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- INDEX16
   | 111 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false } -- R16F
+  | 117 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- CxV8U8
   | 909198916 => some { blockWidth := 1, blockHeight := 1, blockBytes := 2, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- DF16
   -- 3-byte uncompressed
   | 20 => some { blockWidth := 1, blockHeight := 1, blockBytes := 3, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- R8G8B8
@@ -64,6 +66,7 @@ def lookupD3d9FormatLayout (d3dFmt : Nat) : Option FormatLayoutInfo :=
   | 31 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A2B10G10R10
   | 34 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- G16R16
   | 35 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- A2R10G10B10
+  | 62 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- X8L8V8U8
   | 63 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- Q8W8V8U8
   | 64 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := true, needsX8AlphaFill := false }  -- V16U16
   | 71 => some { blockWidth := 1, blockHeight := 1, blockBytes := 4, compressed := false, umaDirectUpload := false, needsX8AlphaFill := false } -- D32

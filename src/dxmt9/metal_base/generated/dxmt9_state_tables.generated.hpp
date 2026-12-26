@@ -152,6 +152,8 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
       return metal_base::PixelFormat::BGR5A1Unorm;
     case core::Format::A4R4G4B4:
       return metal_base::PixelFormat::ABGR4Unorm;
+    case core::Format::X4R4G4B4:
+      return metal_base::PixelFormat::ABGR4Unorm;
     case core::Format::A8:
       return metal_base::PixelFormat::A8Unorm;
     case core::Format::A16B16G16R16F:
@@ -182,12 +184,20 @@ inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{
       return metal_base::PixelFormat::R16Unorm;
     case core::Format::A8L8:
       return metal_base::PixelFormat::RG8Unorm;
+    case core::Format::A4L4:
+      return metal_base::PixelFormat::RG8Unorm;
     case core::Format::V8U8:
       return metal_base::PixelFormat::RG8Snorm;
     case core::Format::Q8W8V8U8:
       return metal_base::PixelFormat::RGBA8Snorm;
     case core::Format::V16U16:
       return metal_base::PixelFormat::RG16Snorm;
+    case core::Format::L6V5U5:
+      return metal_base::PixelFormat::RGBA16Float;
+    case core::Format::X8L8V8U8:
+      return metal_base::PixelFormat::RGBA16Float;
+    case core::Format::CxV8U8:
+      return metal_base::PixelFormat::RGBA16Float;
     case core::Format::DXT1:
       return metal_base::PixelFormat::BC1_RGBA;
     case core::Format::DXT2:
@@ -276,6 +286,9 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
     case core::Format::A4R4G4B4:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Green, metal_base::TextureSwizzle::Blue,
                                                 metal_base::TextureSwizzle::Alpha, metal_base::TextureSwizzle::Red};
+    case core::Format::X4R4G4B4:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Green, metal_base::TextureSwizzle::Blue,
+                                                metal_base::TextureSwizzle::Alpha, metal_base::TextureSwizzle::One};
     case core::Format::G16R16F:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
                                                 metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
@@ -300,6 +313,18 @@ lookupShaderReadSwizzle(core::Format format) noexcept {
     case core::Format::A8L8:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
                                                 metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green};
+    case core::Format::A4L4:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Red,
+                                                metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green};
+    case core::Format::L6V5U5:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
+    case core::Format::X8L8V8U8:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
+    case core::Format::CxV8U8:
+      return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                                                metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::One};
     case core::Format::ATI2:
       return metal_base::TextureSwizzleChannels{metal_base::TextureSwizzle::Green, metal_base::TextureSwizzle::Red,
                                                 metal_base::TextureSwizzle::One, metal_base::TextureSwizzle::One};
@@ -444,6 +469,24 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
         } else {
           return static_cast<std::uint32_t>(1u);
         }
+      }
+    }
+  }
+}
+
+// Proved 16-bit render target ordered 4x4 Bayer dither classifier (StateFormatSemantics.lean).
+// @lean-extracted: Dxmt9Semantics.StateFormat.ditherTargetKindFromMetalFormat
+[[nodiscard]] inline constexpr std::uint8_t ditherTargetKindRaw(std::uint32_t metalFmtRaw) noexcept {
+  if ((metalFmtRaw) == (40u)) {
+    return static_cast<std::uint8_t>(1u);
+  } else {
+    if ((metalFmtRaw) == (43u)) {
+      return static_cast<std::uint8_t>(2u);
+    } else {
+      if ((metalFmtRaw) == (42u)) {
+        return static_cast<std::uint8_t>(3u);
+      } else {
+        return static_cast<std::uint8_t>(0u);
       }
     }
   }

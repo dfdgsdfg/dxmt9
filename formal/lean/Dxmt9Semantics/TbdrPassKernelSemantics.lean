@@ -468,6 +468,7 @@ def renderStateDirtyBits (state : Nat) : Nat :=
     else if state == kD3DRS_FILLMODE || state == kD3DRS_SLOPESCALEDEPTHBIAS ||
             state == kD3DRS_DEPTHBIAS then kDirtyCullRasterizer
     else if state == kD3DRS_CULLMODE then kDirtyDepthAndCull
+    else if state == kD3DRS_CLIPPING then kDirtyGenericRenderState ||| kDirtyCullRasterizer
     else if state == kD3DRS_SCISSORTESTENABLE then kDirtyCullAndScissor
     else if state == kD3DRS_SRCBLEND || state == kD3DRS_DESTBLEND ||
             state == kD3DRS_ALPHABLENDENABLE || state == kD3DRS_COLORWRITEENABLE ||
@@ -519,6 +520,14 @@ theorem render_state_cull_mode_dirties_depth_stencil_and_draw_pred :
     renderStateDirtyBits 22 = (6 ||| 2147483648) ∧
     (renderStateDirtyBits 22 &&& 2) != 0 ∧
     (renderStateDirtyBits 22 &&& 4) != 0 := by
+  decide
+
+theorem render_state_clipping_dirties_cull_and_generic :
+    (renderStateDirtyBits kD3DRS_CLIPPING &&& kDirtyCullRasterizer) != 0 ∧
+    (renderStateDirtyBits kD3DRS_CLIPPING &&& kDirtyPipeline) != 0 ∧
+    (renderStateDirtyBits kD3DRS_CLIPPING &&& kDirtyFfpVs) != 0 ∧
+    (renderStateDirtyBits kD3DRS_CLIPPING &&& kDirtyFfpPs) != 0 ∧
+    (renderStateDirtyBits kD3DRS_CLIPPING &&& kDirtyDrawVolatile) != 0 := by
   decide
 
 theorem render_state_color_write_and_stencil_set_draw_pred_bit :

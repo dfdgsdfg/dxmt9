@@ -134,6 +134,9 @@ struct ShaderSourceContext {
   // Packed 2-bit per-stage (0..7) D3DTTFF_PROJECTED divisor lane for PS 1.0-1.3
   // `tex` instructions: 0=none, 1=y, 2=z, 3=w.
   std::uint16_t ps1ProjectedDivisorPacked = 0u;
+  // Packed 2-bit per-RT (0..3) 16-bit Bayer dither target kind when
+  // D3DRS_DITHERENABLE is active (0=none, 1=B5G6R5, 2=BGR5A1, 3=ABGR4).
+  std::uint8_t ditherTargetPacked = 0u;
   // True when drawing D3DPT_POINTLIST (or conservative offline/test context);
   // false for triangle/line draws so VSOut drops [[point_size]].
   bool isPointPrimitive = true;

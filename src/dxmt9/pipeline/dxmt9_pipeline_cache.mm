@@ -105,6 +105,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   modeBits = mix(modeBits, static_cast<u64>(key.psDirectBankedFloat));
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
   modeBits = mix(modeBits, static_cast<u64>(key.flatShading));
+  modeBits = mix(modeBits, static_cast<u64>(key.ditherTargetPacked));
   modeBits = mix(modeBits, static_cast<u64>(key.airBackend));
   modeBits = mix(modeBits, static_cast<u64>(key.fragmentlessDepthOnly));
 
@@ -673,6 +674,7 @@ StageAirCacheKey makeStageAirCacheKey(
         ctx.psDirectBankedFloat, ctx.sampleCount > 1u && ctx.multisampleMaskActive,
         ctx.forceTextureWhiteForDebug, ctx.forceSampledDepthWhiteForDebug, ctx.pointSpriteEnable,
         ctx.flatShading));
+    m(static_cast<u64>(ctx.ditherTargetPacked));
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));

@@ -420,6 +420,10 @@ enum class Format : u32 {
   UYVY,
   INDEX16,
   INDEX32,
+  X4R4G4B4,
+  A4L4,
+  L6V5U5,
+  X8L8V8U8,
 };
 
 [[nodiscard]] inline constexpr bool isPlanarYuvFormat(Format format) noexcept {
@@ -489,7 +493,9 @@ inline constexpr u32 UsageNoOverwrite = 1u << 9;
 inline constexpr u32 UsageQueryPostPixelShaderBlending = 1u << 10;
 inline constexpr u32 UsageReadOnly = 1u << 11;
 
+inline constexpr u32 RS_DITHER_ENABLE = 26;
 inline constexpr u32 RS_CLIPPING = 136;
+inline constexpr u32 RS_TWEEN_FACTOR = 170;
 inline constexpr u32 RS_SHADE_MODE = 9;
 inline constexpr u32 RS_LIGHTING = 137;
 

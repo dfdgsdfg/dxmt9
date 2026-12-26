@@ -31,12 +31,12 @@ structure RgbaSem where
 
 inductive D3dFormat where
   | a8r8g8b8 | x8r8g8b8 | a8b8g8r8 | x8b8g8r8
-  | r5g6b5 | a1r5g5b5 | x1r5g5b5 | a4r4g4b4
+  | r5g6b5 | a1r5g5b5 | x1r5g5b5 | a4r4g4b4 | x4r4g4b4
   | a8 | r16f | r32f | g16r16f | g32r32f | g16r16
   | a16b16g16r16f | a32b32g32r32f | a16b16g16r16 | q16w16v16u16
   | a2r10g10b10 | a2b10g10r10
-  | l8 | l16 | a8l8
-  | v8u8 | q8w8v8u8 | v16u16
+  | l8 | l16 | a8l8 | a4l4
+  | v8u8 | q8w8v8u8 | v16u16 | l6v5u5 | x8l8v8u8 | cxv8u8
   | dxt1 | dxt3 | dxt5 | ati1 | ati2
   | d24s8 | d24x8 | d16 | d32 | d32f | intz | df16 | df24 | d24fs8
   deriving DecidableEq, Repr
@@ -80,7 +80,8 @@ def semD3d9FormatRgba : D3dFormat → RgbaSem
   | .a2r10g10b10 | .a2b10g10r10 | .q8w8v8u8
   | .dxt1 | .dxt3 | .dxt5 =>
     { r := .r, g := .g, b := .b, a := .a }
-  | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 | .r5g6b5 =>
+  | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 | .x4r4g4b4 | .r5g6b5
+  | .l6v5u5 | .x8l8v8u8 | .cxv8u8 =>
     { r := .r, g := .g, b := .b, a := .one }
   | .a8 =>
     { r := .zero, g := .zero, b := .zero, a := .a }
@@ -90,7 +91,7 @@ def semD3d9FormatRgba : D3dFormat → RgbaSem
     { r := .r, g := .g, b := .one, a := .one }
   | .l8 | .l16 =>
     { r := .r, g := .r, b := .r, a := .one }
-  | .a8l8 =>
+  | .a8l8 | .a4l4 =>
     { r := .r, g := .r, b := .r, a := .g }
   | .v8u8 | .v16u16 =>
     { r := .r, g := .g, b := .zero, a := .one }
@@ -168,14 +169,14 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
   | .a8b8g8r8 | .x8b8g8r8 => .rgba8Unorm
   | .r5g6b5 => .b5g6r5Unorm
   | .a1r5g5b5 | .x1r5g5b5 => .bgr5a1Unorm
-  | .a4r4g4b4 => .abgr4Unorm
+  | .a4r4g4b4 | .x4r4g4b4 => .abgr4Unorm
   | .a8 => .a8Unorm
   | .r16f => .r16Float
   | .r32f => .r32Float
   | .g16r16f => .rg16Float
   | .g32r32f => .rg32Float
   | .g16r16 => .rg16Unorm
-  | .a16b16g16r16f => .rgba16Float
+  | .a16b16g16r16f | .l6v5u5 | .x8l8v8u8 | .cxv8u8 => .rgba16Float
   | .a32b32g32r32f => .rgba32Float
   | .a16b16g16r16 => .rgba16Unorm
   | .q16w16v16u16 => .rgba16Snorm
@@ -186,7 +187,7 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
   | .a2b10g10r10 => .rgb10a2Unorm
   | .l8 => .r8Unorm
   | .l16 => .r16Unorm
-  | .a8l8 => .rg8Unorm
+  | .a8l8 | .a4l4 => .rg8Unorm
   | .v8u8 => .rg8Snorm
   | .q8w8v8u8 => .rgba8Snorm
   | .v16u16 => .rg16Snorm
@@ -206,12 +207,14 @@ def toMetalPixelFormat (supportsD24S8 supportsD32FS8 : Bool) : D3dFormat → Met
   | .d24fs8 | .intz => .depth32FloatStencil8
 
 def toShaderReadSwizzle : D3dFormat → SwizzleChannels
-  | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 => { r := .red, g := .green, b := .blue, a := .one }
+  | .x8r8g8b8 | .x8b8g8r8 | .x1r5g5b5 | .l6v5u5 | .x8l8v8u8 | .cxv8u8 =>
+    { r := .red, g := .green, b := .blue, a := .one }
   | .a4r4g4b4 => { r := .green, g := .blue, b := .alpha, a := .red }
+  | .x4r4g4b4 => { r := .green, g := .blue, b := .alpha, a := .one }
   | .r16f | .r32f => { r := .red, g := .one, b := .one, a := .one }
   | .g16r16f | .g32r32f | .g16r16 => { r := .red, g := .green, b := .one, a := .one }
   | .l8 | .l16 => { r := .red, g := .red, b := .red, a := .one }
-  | .a8l8 => { r := .red, g := .red, b := .red, a := .green }
+  | .a8l8 | .a4l4 => { r := .red, g := .red, b := .red, a := .green }
   | .ati2 => { r := .green, g := .red, b := .one, a := .one }
   | _ => idSwizzle
 
@@ -280,12 +283,14 @@ inductive Packed16BitOrder where
   | b5g6r5_bLsb
   | bgr5a1_bLsb
   | bgra4_viaAbgr4Swizzle
+  | x4r4g4b4_viaAbgr4Swizzle
   deriving DecidableEq, Repr
 
 def semD3d9Packed16BitOrder : D3dFormat → Option Packed16BitOrder
   | .r5g6b5 => some .b5g6r5_bLsb
   | .a1r5g5b5 | .x1r5g5b5 => some .bgr5a1_bLsb
   | .a4r4g4b4 => some .bgra4_viaAbgr4Swizzle
+  | .x4r4g4b4 => some .x4r4g4b4_viaAbgr4Swizzle
   | _ => none
 
 def semMetalPacked16BitOrder (pf : MetalPixelFormat) (sw : SwizzleChannels) :
@@ -296,6 +301,8 @@ def semMetalPacked16BitOrder (pf : MetalPixelFormat) (sw : SwizzleChannels) :
   | .abgr4Unorm =>
     if sw == { r := .green, g := .blue, b := .alpha, a := .red } then
       some .bgra4_viaAbgr4Swizzle
+    else if sw == { r := .green, g := .blue, b := .alpha, a := .one } then
+      some .x4r4g4b4_viaAbgr4Swizzle
     else
       none
   | _ => none
@@ -1118,5 +1125,41 @@ theorem d3d9BufferLockSanitizeTableIndex_lt_128
     (d r n w p dyn allow : Bool) :
     d3d9BufferLockSanitizeTableIndex d r n w p dyn allow < 128 := by
   cases d <;> cases r <;> cases n <;> cases w <;> cases p <;> cases dyn <;> cases allow <;> decide
+
+-- ============================================================================
+-- 16-Bit Render Target Ordered 4×4 Bayer Dither (`D3DRS_DITHERENABLE`)
+-- ============================================================================
+
+/-- Maps raw `metal_base::PixelFormat` integer values to 16-bit dither target
+    kinds: `0` = none, `1` = `B5G6R5Unorm (40)`, `2` = `BGR5A1Unorm (43)`,
+    `3` = `ABGR4Unorm (42)`. -/
+def ditherTargetKindFromMetalFormat (metalFmtRaw : Nat) : Nat :=
+  match metalFmtRaw with
+  | 40 => 1
+  | 43 => 2
+  | 42 => 3
+  | _ => 0
+
+def bayer4x4 (x y : Fin 4) : Nat :=
+  let x0 := x.val &&& 1
+  let y0 := y.val &&& 1
+  let x1 := (x.val >>> 1) &&& 1
+  let y1 := (y.val >>> 1) &&& 1
+  8 * (x0 ^^^ y0) + 4 * y0 + 2 * (x1 ^^^ y1) + y1
+
+/-- `bayer4x4` is a bijection `Fin 4 × Fin 4 → {0..15}` whose 16 entries sum
+    to `120` (centered mean = `0`), and `ditherTargetKindFromMetalFormat`
+    selects exactly the three 16-bit render target formats. -/
+theorem bayer4x4_bijection_and_zero_mean :
+    (∀ x y : Fin 4, bayer4x4 x y < 16) ∧
+    (∀ x1 y1 x2 y2 : Fin 4, bayer4x4 x1 y1 = bayer4x4 x2 y2 → x1 = x2 ∧ y1 = y2) ∧
+    ((List.finRange 4).foldl (fun acc x =>
+      acc + (List.finRange 4).foldl (fun a y => a + bayer4x4 x y) 0) 0 = 120) ∧
+    ditherTargetKindFromMetalFormat 40 = 1 ∧
+    ditherTargetKindFromMetalFormat 43 = 2 ∧
+    ditherTargetKindFromMetalFormat 42 = 3 ∧
+    ditherTargetKindFromMetalFormat 80 = 0 ∧
+    ditherTargetKindFromMetalFormat 115 = 0 := by
+  decide
 
 end Dxmt9Semantics.StateFormat

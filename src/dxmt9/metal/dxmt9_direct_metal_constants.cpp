@@ -318,6 +318,7 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   out.pointScaleA = f(RS_POINTSCALE_A);
   out.pointScaleB = f(RS_POINTSCALE_B);
   out.pointScaleC = f(RS_POINTSCALE_C);
+  out.tweenFactor = f(RS_TWEEN_FACTOR);
   return out;
 }
 

@@ -45,6 +45,10 @@ u64 hashFixedFunctionLayoutImpl(const FixedFunctionVertexLayout& layout,
   hash *= 1099511628211ull;
   hash ^= static_cast<u64>(layout.hasNormal);
   hash *= 1099511628211ull;
+  hash ^= static_cast<u64>(layout.hasPosition1);
+  hash *= 1099511628211ull;
+  hash ^= static_cast<u64>(layout.hasNormal1);
+  hash *= 1099511628211ull;
   hash ^= static_cast<u64>(layout.hasPointSize);
   hash *= 1099511628211ull;
   hash ^= static_cast<u64>(layout.hasBlendWeight);
@@ -71,6 +75,10 @@ u64 hashFixedFunctionLayoutImpl(const FixedFunctionVertexLayout& layout,
   hash *= 1099511628211ull;
   hash ^= layout.normalStream;
   hash *= 1099511628211ull;
+  hash ^= layout.position1Stream;
+  hash *= 1099511628211ull;
+  hash ^= layout.normal1Stream;
+  hash *= 1099511628211ull;
   hash ^= layout.pointSizeStream;
   hash *= 1099511628211ull;
   hash ^= layout.blendWeightStream;
@@ -84,6 +92,10 @@ u64 hashFixedFunctionLayoutImpl(const FixedFunctionVertexLayout& layout,
   hash ^= layout.specularOffset;
   hash *= 1099511628211ull;
   hash ^= layout.normalOffset;
+  hash *= 1099511628211ull;
+  hash ^= layout.position1Offset;
+  hash *= 1099511628211ull;
+  hash ^= layout.normal1Offset;
   hash *= 1099511628211ull;
   hash ^= layout.pointSizeOffset;
   hash *= 1099511628211ull;
@@ -100,6 +112,10 @@ u64 hashFixedFunctionLayoutImpl(const FixedFunctionVertexLayout& layout,
   hash ^= layout.specularType;
   hash *= 1099511628211ull;
   hash ^= layout.normalType;
+  hash *= 1099511628211ull;
+  hash ^= layout.position1Type;
+  hash *= 1099511628211ull;
+  hash ^= layout.normal1Type;
   hash *= 1099511628211ull;
   hash ^= layout.pointSizeType;
   hash *= 1099511628211ull;
@@ -283,6 +299,20 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
           layout.blendIndicesStream = st;
           layout.blendIndicesOffset = element.offset;
           layout.blendIndicesType = static_cast<u8>(element.type);
+          layout.streamMask |= (1u << st);
+          break;
+        case 17u:
+          layout.hasPosition1 = true;
+          layout.position1Stream = st;
+          layout.position1Offset = element.offset;
+          layout.position1Type = static_cast<u8>(element.type);
+          layout.streamMask |= (1u << st);
+          break;
+        case 18u:
+          layout.hasNormal1 = true;
+          layout.normal1Stream = st;
+          layout.normal1Offset = element.offset;
+          layout.normal1Type = static_cast<u8>(element.type);
           layout.streamMask |= (1u << st);
           break;
         default:

@@ -37,7 +37,7 @@ open Dxmt9Semantics.StateFormat
 inductive CoreFormat where
   | metal (f : D3dFormat)
   | dxt2 | dxt4 | bc4 | bc5 | d32Lockable | d16Lockable
-  | r8g8b8 | a8p8 | p8 | cxv8u8 | d15s1 | d24x4s4 | s8Lockable
+  | r8g8b8 | a8p8 | p8 | d15s1 | d24x4s4 | s8Lockable
   | resz | nullRt | atoc | nvdb | rawz | index16 | index32 | unknown
   deriving DecidableEq, Repr
 
@@ -71,7 +71,7 @@ structure FormatCapsEntry where
 
 def lookupFormatCaps : CoreFormat → FormatCapsEntry
   -- Unsupported formats
-  | .r8g8b8 | .a8p8 | .p8 | .cxv8u8 | .d15s1 | .d24x4s4 | .s8Lockable
+  | .r8g8b8 | .a8p8 | .p8 | .d15s1 | .d24x4s4 | .s8Lockable
   | .resz | .nvdb | .rawz | .unknown =>
     { support := .unsupported, hasBackend := false, renderTarget := false,
       depthStencil := false, compressed := false, autoGenMipmap := false, postPsBlend := false }
@@ -97,9 +97,13 @@ def lookupFormatCaps : CoreFormat → FormatCapsEntry
   | .metal .g32r32f | .metal .a32b32g32r32f =>
     { support := .required, hasBackend := true, renderTarget := true,
       depthStencil := false, compressed := false, autoGenMipmap := false, postPsBlend := false }
-  -- Non-RT sampleable color formats (luminance)
-  | .metal .l8 | .metal .l16 | .metal .a8l8 =>
+  -- Non-RT sampleable color & legacy bump/luminance formats
+  | .metal .l8 | .metal .l16 | .metal .a8l8 | .metal .a4l4
+  | .metal .l6v5u5 | .metal .x8l8v8u8 | .metal .cxv8u8 =>
     { support := .required, hasBackend := true, renderTarget := false,
+      depthStencil := false, compressed := false, autoGenMipmap := true, postPsBlend := false }
+  | .metal .x4r4g4b4 =>
+    { support := .optional, hasBackend := true, renderTarget := false,
       depthStencil := false, compressed := false, autoGenMipmap := true, postPsBlend := false }
   -- Compressed BCn formats
   | .metal .dxt1 | .metal .dxt3 | .metal .dxt5 | .metal .ati1 | .metal .ati2

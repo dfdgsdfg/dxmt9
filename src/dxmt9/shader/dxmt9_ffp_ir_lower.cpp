@@ -359,6 +359,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   abi.fetch4SamplerMask = sm.fetch4SamplerMask;
   abi.x8AlphaOneTextureMask = context.x8AlphaOneTextureMask;
   abi.floatRtOneFillPacked = context.floatRtOneFillPacked;
+  abi.ditherTargetPacked = context.ditherTargetPacked;
   abi.halfColorOutputMask = context.halfColorOutputMask;
   abi.samplerLodBias = emitLodBias;
   abi.usesSamplerLodBias = emitLodBias;
@@ -395,8 +396,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   }
   InputId inPosId{};
   InputId inFogId{};
-  if (emitFog) {
+  if (emitFog || abi.ditherTargetPacked != 0u) {
     inPosId = b.addInput(0u, 0u, InputSemantic::VPos, 0u, 0u);
+  }
+  if (emitFog) {
     inFogId = b.addInput(0u, 10u, InputSemantic::Fog, 11u, 0u, ValueType::f32Ty(1u));
   }
   InputId inPointCoordId{};
@@ -773,6 +776,47 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     color = b.merge4(color, fogged, 0x7u);
   }
 
+  if (const u32 ditherKind = abi.ditherTargetPacked & 0x3u; ditherKind != 0u) {
+    float sr = 0.0f;
+    float sg = 0.0f;
+    float sb = 0.0f;
+    float sa = 0.0f;
+    if (ditherKind == 1u) {
+      sr = 1.0f / 31.0f;
+      sg = 1.0f / 63.0f;
+      sb = 1.0f / 31.0f;
+    } else if (ditherKind == 2u) {
+      sr = 1.0f / 31.0f;
+      sg = 1.0f / 31.0f;
+      sb = 1.0f / 31.0f;
+    } else if (ditherKind == 3u) {
+      sr = 1.0f / 15.0f;
+      sg = 1.0f / 15.0f;
+      sb = 1.0f / 15.0f;
+      sa = 1.0f / 15.0f;
+    }
+    const ValueId vpos = b.emit(ValueType::f32Ty(4u), LoadInput{inPosId});
+    const ValueId px = b.un(UnaryKind::Floor, ValueType::f32Ty(1u), b.lane(vpos, 0u));
+    const ValueId py = b.un(UnaryKind::Floor, ValueType::f32Ty(1u), b.lane(vpos, 1u));
+    auto bitOf = [&](ValueId coord, float scale) -> ValueId {
+      return b.un(UnaryKind::Floor, ValueType::f32Ty(1u),
+                  b.mul1(b.un(UnaryKind::Frc, ValueType::f32Ty(1u), b.mul1(coord, b.cF(scale))),
+                         b.cF(2.0f)));
+    };
+    const ValueId x0 = bitOf(px, 0.5f);
+    const ValueId y0 = bitOf(py, 0.5f);
+    const ValueId x1 = bitOf(px, 0.25f);
+    const ValueId y1 = bitOf(py, 0.25f);
+    const ValueId d0 = b.abs1(b.sub1(x0, y0));
+    const ValueId d1 = b.abs1(b.sub1(x1, y1));
+    ValueId idx = b.mul1(d0, b.cF(8.0f));
+    idx = b.add1(idx, b.mul1(y0, b.cF(4.0f)));
+    idx = b.add1(idx, b.mul1(d1, b.cF(2.0f)));
+    idx = b.add1(idx, y1);
+    const ValueId bayer = b.sub1(b.mul1(idx, b.cF(1.0f / 16.0f)), b.cF(15.0f / 32.0f));
+    color = b.sat4(b.add4(b.sat4(color), b.mul4(b.splat4(bayer), b.cF4(sr, sg, sb, sa))));
+  }
+
   const ValueId finalColor =
       halfColor0 ? b.un(UnaryKind::CastF32ToF16, ValueType::f16Ty(4u), color) : color;
   b.emitVoid(StoreOutput{outColor0, finalColor});
@@ -992,13 +1036,34 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
         b.mk4(b.mul1(ndcX, clipW), b.mul1(ndcY, clipW), b.mul1(b.lane(rawPos, 2u), clipW), clipW);
   } else {
     // Transformed path: force homogeneous W = 1.0f (Wine `test_ffp_w`).
-    const ValueId inPosition = b.merge4(rawPos, b.cF4Splat(1.0f), 0x8u);
-    const ValueId inNormal =
+    ValueId inPosition = b.merge4(rawPos, b.cF4Splat(1.0f), 0x8u);
+    ValueId inNormal =
         layout->hasNormal
             ? b.merge4(registerAttr(1u, layout->normalStream,
                                     static_cast<u16>(layout->normalOffset), layout->normalType),
                        b.cF4Splat(0.0f), 0x8u)
             : b.cF4Splat(0.0f);
+
+    if (shaders::generated::ffpTweenActive(key.vertexBlend, layout->preTransformed,
+                                           layout->hasPosition1, layout->hasNormal1)) {
+      const ValueId t4 = b.splat4(b.loadFfpVsScalarF32(offsetof(FfpVsConsts, tweenFactor)));
+      if (layout->hasPosition1) {
+        const ValueId rawPos1 =
+            registerAttr(15u, layout->position1Stream, static_cast<u16>(layout->position1Offset),
+                         layout->position1Type);
+        const ValueId inPos1 = b.merge4(rawPos1, b.cF4Splat(1.0f), 0x8u);
+        inPosition = b.merge4(b.mix4(inPosition, inPos1, t4), b.cF4Splat(1.0f), 0x8u);
+      }
+      if (layout->hasNormal1 && layout->hasNormal) {
+        if (const auto n1Idx = ffp::ffpNormal1AttrIndex(*layout)) {
+          const ValueId rawNorm1 =
+              registerAttr(*n1Idx, layout->normal1Stream, static_cast<u16>(layout->normal1Offset),
+                           layout->normal1Type);
+          const ValueId inNorm1 = b.merge4(rawNorm1, b.cF4Splat(0.0f), 0x8u);
+          inNormal = b.merge4(b.mix4(inNormal, inNorm1, t4), b.cF4Splat(0.0f), 0x8u);
+        }
+      }
+    }
 
     const auto blendPlan = shaders::generated::resolveVertexBlendPlan(
         key.vertexBlend, key.indexedVertexBlend, layout->hasBlendWeight, layout->hasBlendIndices);

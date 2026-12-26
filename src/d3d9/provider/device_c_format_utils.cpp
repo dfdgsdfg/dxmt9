@@ -63,6 +63,8 @@ dxmt9::core::Format fmtFromD3D(uint32_t d3d) {
       return F::X1R5G5B5;
     case 26:
       return F::A4R4G4B4;
+    case 30:
+      return F::X4R4G4B4;
     case 28:
       return F::A8;
     case 20:
@@ -95,12 +97,18 @@ dxmt9::core::Format fmtFromD3D(uint32_t d3d) {
       return F::L16;
     case 51:
       return F::A8L8;
+    case 52:
+      return F::A4L4;
     case 40:
       return F::A8P8;
     case 41:
       return F::P8;
     case 60:
       return F::V8U8;
+    case 61:
+      return F::L6V5U5;
+    case 62:
+      return F::X8L8V8U8;
     case 63:
       return F::Q8W8V8U8;
     case 64:
@@ -205,6 +213,8 @@ uint32_t fmtToD3D(dxmt9::core::Format format) {
       return 24;
     case F::A4R4G4B4:
       return 26;
+    case F::X4R4G4B4:
+      return 30;
     case F::A8:
       return 28;
     case F::R8G8B8:
@@ -237,12 +247,18 @@ uint32_t fmtToD3D(dxmt9::core::Format format) {
       return 81;
     case F::A8L8:
       return 51;
+    case F::A4L4:
+      return 52;
     case F::A8P8:
       return 40;
     case F::P8:
       return 41;
     case F::V8U8:
       return 60;
+    case F::L6V5U5:
+      return 61;
+    case F::X8L8V8U8:
+      return 62;
     case F::Q8W8V8U8:
       return 63;
     case F::V16U16:

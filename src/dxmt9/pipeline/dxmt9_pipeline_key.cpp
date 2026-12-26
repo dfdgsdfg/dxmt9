@@ -461,6 +461,7 @@ u64 computeCanonicalShaderVariantKeyHash(const ShaderVariantKey& key) noexcept {
   hash = mix(hash, key.x8AlphaOneTextureMask);
   hash = mix(hash, key.floatRtOneFillPacked);
   hash = mix(hash, static_cast<u64>(key.halfSampleSafeMask));
+  hash = mix(hash, static_cast<u64>(key.ditherTargetPacked));
   hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
   hash = mix(hash, key.vertexDescriptorHash);
   hash = mix(hash, key.sampleCount);
@@ -676,6 +677,8 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   }
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
+  key.ditherTargetPacked = convert::packDitherTargetKinds(
+      core::flatStateOr(hot.renderStates, core::RS_DITHER_ENABLE, 0u) != 0u, colorFormats);
   key.airBackend = airBackendOverride ? *airBackendOverride : shaders::useAirShaderBackend();
   finalizeShaderVariantKeyHash(key);
   return key;
@@ -798,6 +801,8 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   }
   key.depthFormat = input.depthFormat;
   key.stencilFormat = input.stencilFormat;
+  key.ditherTargetPacked =
+      convert::packDitherTargetKinds(stateOr(core::RS_DITHER_ENABLE, 0u) != 0u, input.colorFormats);
   finalizeShaderVariantKeyHash(key);
   return key;
 }

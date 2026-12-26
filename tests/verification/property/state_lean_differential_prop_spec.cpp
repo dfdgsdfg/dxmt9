@@ -231,12 +231,15 @@ void testDirectBindingShadowDifferential(LeanOracleClient& oracle) {
       const std::uint32_t cm = static_cast<std::uint32_t>(rng() % 3u);
       const std::uint32_t db = static_cast<std::uint32_t>(rng() % 3u);
       const std::uint32_t sb = static_cast<std::uint32_t>(rng() % 3u);
-      const auto d = sh.decideRasterizerBindDelta(fm, cm, db, sb);
+      const std::uint32_t dc = static_cast<std::uint32_t>(rng() % 2u);
+      const auto d = sh.decideRasterizerBindDelta(fm, cm, db, sb, dc);
       const std::string local = bool01(d.initClipWinding) + " " + bool01(d.fillChanged) + " " +
-                                bool01(d.cullChanged) + " " + bool01(d.biasChanged);
-      CHECK_EQ(oracle.query("sh_rast " + std::to_string(fm) + " " + std::to_string(cm) + " " +
-                            std::to_string(db) + " " + std::to_string(sb)),
-               local);
+                                bool01(d.cullChanged) + " " + bool01(d.biasChanged) + " " +
+                                bool01(d.depthClipChanged);
+      CHECK_EQ(
+          oracle.query("sh_rast " + std::to_string(fm) + " " + std::to_string(cm) + " " +
+                       std::to_string(db) + " " + std::to_string(sb) + " " + std::to_string(dc)),
+          local);
     }
   }
 }

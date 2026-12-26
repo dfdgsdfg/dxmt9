@@ -66,6 +66,7 @@ struct AbiInputSnapshot {
   bool writesDepth = false;
   bool multisampleMaskActive = false;
   bool hasPointCoordInput = false;
+  u8 ditherTargetPacked = 0u;
 };
 
 struct AbiContractSnapshot {

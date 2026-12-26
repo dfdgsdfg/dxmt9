@@ -82,12 +82,12 @@ All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-siz
 | State | Code | Status | Notes |
 |---|---|---|---|
 | `LASTPIXEL` | 16 | 🟡 | Shadowed/round-tripped; accepted no-op (no Metal line last-pixel control). |
-| `DITHERENABLE` | 26 | 🟡 | Shadowed/round-tripped; accepted no-op (`RasterCaps` omits `DITHER`). |
+| `DITHERENABLE` | 26 | ✅ | Ordered 4×4 Bayer dithering in SSA IR (both Direct AIR & MSL) for 16-bit color RTs (`B5G6R5`, `BGR5A1`, `ABGR4`); zero overhead on 32-bit/FP16 RTs (`D3DPRASTERCAPS_DITHER` advertised). |
 | `WRAP0`..`WRAP15` | `128..135`, `198..205` | 🟡 | Shadowed/round-tripped; accepted no-op (no cylindrical UV wrap in Metal sampler). |
 | `MULTISAMPLEANTIALIAS` | 161 | ⚠️ | Shadow/default only (`D3DRS_MULTISAMPLEMASK` works; Metal MSAA is per-attachment). |
 | `PATCHEDGESTYLE` | 163 | 🚫 | Shadowed only; N-patch deferred. |
 | `DEBUGMONITORTOKEN` | 165 | 🟡 | Generic shadow slot only; debug-time no-op. |
-| `TWEENFACTOR` | 170 | 🚫 | Shadowed only; FFP vertex tweening unimplemented. |
+| `TWEENFACTOR` | 170 | ✅ | FFP vertex tweening (`D3DVBF_TWEENING = 255`) interpolates `POSITION0`/`POSITION1` and `NORMAL0`/`NORMAL1` in `dxmt9_ffp_ir_lower.cpp` (both Direct AIR & MSL). |
 | `POSITIONDEGREE` / `NORMALDEGREE` | `172`, `173` | 🚫 | Shadowed only; N-patch deferred. |
 | `MINTESSELLATIONLEVEL`..`ENABLEADAPTIVETESSELLATION` | `178..184` | 🚫 | N-patch/adaptive tessellation unimplemented (`ADAPTIVETESS_Y` only carries vendor `ATOC` token). |
 | Narrow unit-test breadth | various | ⚠️ | `CULLMODE`, `FOG*` (`COLOR`/`END`/`DENSITY`), `STENCILFAIL`/`ZFAIL`/`PASS`/`FUNC`, `CCW_STENCIL*`, `AMBIENT`, `POINTSPRITEENABLE`, `POINTSCALE*`, `SCISSORTESTENABLE`, `COLORWRITEENABLE`, `BLENDFACTOR` are wired in backend/encoders without isolated per-state specs. |
@@ -128,7 +128,7 @@ Shadowed, bridged via unix call, and applied to non-identity present path (`core
 
 ### B.10 Section summary
 
-Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and GammaRamp paths are wired into `draw_state` / `pipeline_cache` / `direct_metal_encoder`. Remaining open gaps: `MULTISAMPLEANTIALIAS`, `WRAP0..15` cylindrical wrap, N-patch/tween RS, and `D3DCLIPSTATUS9` accumulation (intentional no-op).
+Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and GammaRamp paths are wired into `draw_state` / `pipeline_cache` / `direct_metal_encoder`. Remaining open gaps: `MULTISAMPLEANTIALIAS`, `WRAP0..15` cylindrical wrap, N-patch RS, and `D3DCLIPSTATUS9` accumulation (intentional no-op).
 
 ---
 
@@ -136,7 +136,7 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.1 D3DFORMAT — Standard color/alpha (`UNKNOWN` .. `A16B16G16R16`)
 
-`UNKNOWN`, `A8R8G8B8`, `X8R8G8B8`, `R5G6B5`, `X1R5G5B5`, `A1R5G5B5`, `A4R4G4B4`, `A8`, `A2B10G10R10` (optional), `A8B8G8R8`, `X8B8G8R8`, `G16R16`, `A2R10G10B10`, `A16B16G16R16` are mapped and used (`6` formats use conformance/indirect test coverage rather than dedicated caps specs). `R3G3B2`, `A8R3G3B2`, and `X4R4G4B4` are explicitly unsupported per [formats spec](formats/spec.md). Explicit safe-reject:
+`UNKNOWN`, `A8R8G8B8`, `X8R8G8B8`, `R5G6B5`, `X1R5G5B5`, `A1R5G5B5`, `A4R4G4B4`, `X4R4G4B4` (optional, default-enabled via `d3d9.supportX4R4G4B4`), `A8`, `A2B10G10R10` (optional), `A8B8G8R8`, `X8B8G8R8`, `G16R16`, `A2R10G10B10`, `A16B16G16R16` are mapped and used (`6` formats use conformance/indirect test coverage rather than dedicated caps specs). `R3G3B2` and `A8R3G3B2` are explicitly unsupported per [formats spec](formats/spec.md). Explicit safe-reject:
 
 | Format | Code | Status | Notes |
 |---|---|---|---|
@@ -144,7 +144,7 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.2 D3DFORMAT — Palette / Luminance / Bumpmap / etc.
 
-`L8`, `A8L8`, `V8U8`, `Q8W8V8U8`, `V16U16`, `L16`, and `Q16W16V16U16` (`RGBA16Snorm`) map to Metal formats; `CxV8U8` (117) is explicitly `FormatClass::Unsupported` (`🔵`); `A4L4`, `L6V5U5`, `X8L8V8U8`, and `A2W10V10U10` are explicitly unsupported per [formats spec](formats/spec.md). Remaining gaps:
+`L8`, `A8L8`, `A4L4` (upload-expanded to `RG8Unorm`), `V8U8`, `Q8W8V8U8`, `V16U16`, `L16`, `L6V5U5`, `X8L8V8U8`, `CxV8U8` (upload-expanded to `RGBA16Float` with `A=1`), and `Q16W16V16U16` (`RGBA16Snorm`) map to Metal formats; `A2W10V10U10` is explicitly unsupported per [formats spec](formats/spec.md). Remaining gaps:
 
 | Format | Code | Status | Notes |
 |---|---|---|---|
@@ -172,7 +172,7 @@ Active RS, TSS, Sampler (`0..11`), Transform, Light, Material, Viewport, and Gam
 
 ### C.7 D3DCAPS9 fields
 
-75 `D3DCAPS9` fields populated (`DITHER`, `READ_SCANLINE`, `MIRRORONCE`, hardware cursor, displacement-map/adaptive-tessellation bits deliberately clear). Open test/semantics notes:
+75 `D3DCAPS9` fields populated (`D3DPRASTERCAPS_DITHER` and `D3DPTADDRESSCAPS_MIRRORONCE` enabled; `READ_SCANLINE`, hardware cursor, displacement-map/adaptive-tessellation bits deliberately clear). Open test/semantics notes:
 
 | Field | Status | Notes |
 |---|---|---|
@@ -207,7 +207,7 @@ All 10 fields implemented (`DeviceIdentifier` stable per adapter; `WHQLLevel = 0
 
 ### C.12 Section summary
 
-`D3DFORMAT`: `45/72` defined and runtime-used (including `Q16W16V16U16` and `D32_LOCKABLE`); `R8G8B8`/`RAWZ`/`NVDB`/`CxV8U8`/legacy packed color, bump, depth, video, and `R2VB` formats are explicitly classified unsupported in [formats spec](formats/spec.md); `P8`/`A8P8` use A8R8G8B8 backing. `D3DCAPS9`, `D3DPRESENT_PARAMETERS`, `D3DDISPLAYMODE`, `D3DADAPTER_IDENTIFIER9`, `D3DRASTER_STATUS` are wired with documented single-adapter/synthetic defaults and remaining `Flags`/`RefreshRate`/`PresentationInterval` semantic gaps.
+`D3DFORMAT`: `50/72` defined and runtime-used (including `Q16W16V16U16`, `D32_LOCKABLE`, `X4R4G4B4`, `A4L4`, `L6V5U5`, `X8L8V8U8`, and `CxV8U8`); `R8G8B8`/`RAWZ`/`NVDB`/`R2VB` and remaining legacy packed color, bump, depth, and video formats are explicitly classified unsupported in [formats spec](formats/spec.md); `P8`/`A8P8` use A8R8G8B8 backing. `D3DCAPS9`, `D3DPRESENT_PARAMETERS`, `D3DDISPLAYMODE`, `D3DADAPTER_IDENTIFIER9`, `D3DRASTER_STATUS` are wired with documented single-adapter/synthetic defaults and remaining `Flags`/`RefreshRate`/`PresentationInterval` semantic gaps.
 
 ---
 

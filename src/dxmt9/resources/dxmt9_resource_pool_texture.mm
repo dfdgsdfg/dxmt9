@@ -1037,6 +1037,102 @@ bool Pool::readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32
     return false;
   }
   const u32 readImagePitch = desc.type == core::TextureType::Volume ? imagePitch : 0u;
+  const bool isLegacyExpanded =
+      desc.format == core::Format::A4L4 || desc.format == core::Format::L6V5U5 ||
+      desc.format == core::Format::X8L8V8U8 || desc.format == core::Format::CxV8U8;
+  if (isLegacyExpanded) {
+    auto halfBitsToFloat = [](std::uint16_t h) noexcept -> float {
+      const std::uint32_t sign = (static_cast<std::uint32_t>(h & 0x8000u)) << 16u;
+      std::uint32_t exp = (h >> 10u) & 0x1fu;
+      std::uint32_t mant = h & 0x3ffu;
+      if (exp == 0u) {
+        if (mant == 0u) return std::bit_cast<float>(sign);
+        exp = 127u - 14u;
+        while ((mant & 0x400u) == 0u) {
+          mant <<= 1u;
+          --exp;
+        }
+        mant &= 0x3ffu;
+        return std::bit_cast<float>(sign | (exp << 23u) | (mant << 13u));
+      }
+      if (exp == 31u) {
+        return std::bit_cast<float>(sign | 0x7f800000u | (mant << 13u));
+      }
+      return std::bit_cast<float>(sign | ((exp + (127u - 15u)) << 23u) | (mant << 13u));
+    };
+    const u32 metalBpp = desc.format == core::Format::A4L4 ? 2u : 8u;
+    const u32 metalRowPitch = mipWidth * metalBpp;
+    const u32 metalSlicePitch = metalRowPitch * mipHeight;
+    const std::size_t metalTotal =
+        static_cast<std::size_t>(metalSlicePitch) * static_cast<std::size_t>(mipDepth);
+    std::vector<u8> tmp(metalTotal);
+    [metal_direct::mtlTexture(metal_base::MtlTextureRef{textureRef.handle})
+             getBytes:tmp.data()
+          bytesPerRow:metalRowPitch
+        bytesPerImage:(desc.type == core::TextureType::Volume ? metalSlicePitch : 0u)
+           fromRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:subresource.mipLevel
+                slice:subresource.slice];
+    for (u32 z = 0; z < mipDepth; ++z) {
+      const u8* srcSlice = tmp.data() + static_cast<std::size_t>(z) * metalSlicePitch;
+      u8* dstSlice = dst.data() + static_cast<std::size_t>(z) * imagePitch;
+      for (u32 y = 0; y < mipHeight; ++y) {
+        const u8* srcRow = srcSlice + static_cast<std::size_t>(y) * metalRowPitch;
+        u8* dstRow = dstSlice + static_cast<std::size_t>(y) * pitch;
+        if (desc.format == core::Format::A4L4) {
+          for (u32 x = 0; x < mipWidth; ++x) {
+            const u32 l4 = std::min(15u, (static_cast<u32>(srcRow[x * 2u]) + 8u) / 17u);
+            const u32 a4 = std::min(15u, (static_cast<u32>(srcRow[x * 2u + 1u]) + 8u) / 17u);
+            dstRow[x] = static_cast<u8>(l4 | (a4 << 4u));
+          }
+        } else if (desc.format == core::Format::L6V5U5) {
+          for (u32 x = 0; x < mipWidth; ++x) {
+            std::uint16_t h[4]{};
+            std::memcpy(h, srcRow + static_cast<std::size_t>(x) * 8u, sizeof(h));
+            const int u5 =
+                std::clamp(static_cast<int>(std::lround(halfBitsToFloat(h[0]) * 15.0f)), -16, 15);
+            const int v5 =
+                std::clamp(static_cast<int>(std::lround(halfBitsToFloat(h[1]) * 15.0f)), -16, 15);
+            const u32 l6 = static_cast<u32>(
+                std::clamp(static_cast<int>(std::lround(halfBitsToFloat(h[2]) * 63.0f)), 0, 63));
+            const std::uint16_t packed =
+                static_cast<std::uint16_t>((static_cast<u32>(u5) & 0x1fu) |
+                                           ((static_cast<u32>(v5) & 0x1fu) << 5u) | (l6 << 10u));
+            std::memcpy(dstRow + static_cast<std::size_t>(x) * 2u, &packed, sizeof(packed));
+          }
+        } else if (desc.format == core::Format::X8L8V8U8) {
+          for (u32 x = 0; x < mipWidth; ++x) {
+            std::uint16_t h[4]{};
+            std::memcpy(h, srcRow + static_cast<std::size_t>(x) * 8u, sizeof(h));
+            const int u8v = std::clamp(
+                static_cast<int>(std::lround(halfBitsToFloat(h[0]) * 127.0f)), -128, 127);
+            const int v8v = std::clamp(
+                static_cast<int>(std::lround(halfBitsToFloat(h[1]) * 127.0f)), -128, 127);
+            const u8 l8v = static_cast<u8>(
+                std::clamp(static_cast<int>(std::lround(halfBitsToFloat(h[2]) * 255.0f)), 0, 255));
+            u8* p = dstRow + static_cast<std::size_t>(x) * 4u;
+            p[0] = static_cast<u8>(static_cast<std::int8_t>(u8v));
+            p[1] = static_cast<u8>(static_cast<std::int8_t>(v8v));
+            p[2] = l8v;
+            p[3] = 0xffu;
+          }
+        } else {
+          for (u32 x = 0; x < mipWidth; ++x) {
+            std::uint16_t h[4]{};
+            std::memcpy(h, srcRow + static_cast<std::size_t>(x) * 8u, sizeof(h));
+            const int u8v = std::clamp(
+                static_cast<int>(std::lround(halfBitsToFloat(h[0]) * 127.0f)), -128, 127);
+            const int v8v = std::clamp(
+                static_cast<int>(std::lround(halfBitsToFloat(h[1]) * 127.0f)), -128, 127);
+            u8* p = dstRow + static_cast<std::size_t>(x) * 2u;
+            p[0] = static_cast<u8>(static_cast<std::int8_t>(u8v));
+            p[1] = static_cast<u8>(static_cast<std::int8_t>(v8v));
+          }
+        }
+      }
+    }
+    return true;
+  }
   [metal_direct::mtlTexture(metal_base::MtlTextureRef{textureRef.handle})
            getBytes:dst.data()
         bytesPerRow:pitch
@@ -1047,20 +1143,43 @@ bool Pool::readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32
   return true;
 }
 
-std::span<const std::uint8_t> Pool::normalizeTextureUploadBytes(
+Pool::NormalizedTextureUpload Pool::normalizeTextureUploadBytes(
     core::Format format, u32 width, u32 height, u32 depth, u32 pitch, u32 slicePitch,
     std::span<const std::uint8_t> bytes, std::vector<std::uint8_t>& scratch) {
+  const u32 effectiveSlicePitch =
+      slicePitch != 0u ? slicePitch : pitch * core::formatRowCount(format, height);
+  NormalizedTextureUpload unchanged{bytes, pitch, effectiveSlicePitch, 0u};
   if (bytes.empty()) {
-    return bytes;
+    return unchanged;
   }
+  auto floatToHalfBits = [](float f) noexcept -> std::uint16_t {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(f);
+    const std::uint32_t sign = (bits >> 16u) & 0x8000u;
+    std::int32_t exp = static_cast<std::int32_t>((bits >> 23u) & 0xffu) - 127 + 15;
+    std::uint32_t mant = bits & 0x7fffffu;
+    if (exp <= 0) {
+      if (exp < -10) return static_cast<std::uint16_t>(sign);
+      mant |= 0x800000u;
+      const std::uint32_t shift = static_cast<std::uint32_t>(14 - exp);
+      const std::uint32_t roundBit = (mant >> (shift - 1u)) & 1u;
+      return static_cast<std::uint16_t>(sign | ((mant >> shift) + roundBit));
+    }
+    if (exp >= 31) {
+      if (exp == 143 && mant != 0u) return static_cast<std::uint16_t>(sign | 0x7e00u);
+      return static_cast<std::uint16_t>(sign | 0x7c00u);
+    }
+    const std::uint32_t roundBit = (mant >> 12u) & 1u;
+    std::uint32_t half = sign | (static_cast<std::uint32_t>(exp) << 10u) | (mant >> 13u);
+    return static_cast<std::uint16_t>(half + roundBit);
+  };
   switch (format) {
     case core::Format::X8R8G8B8:
     case core::Format::X8B8G8R8: {
       const std::size_t rowBytes = static_cast<std::size_t>(pitch);
-      const std::size_t imageBytes = static_cast<std::size_t>(slicePitch);
+      const std::size_t imageBytes = static_cast<std::size_t>(effectiveSlicePitch);
       const std::size_t expected = imageBytes * static_cast<std::size_t>(depth);
       if (expected == 0 || bytes.size() < expected) {
-        return bytes;
+        return unchanged;
       }
       scratch.assign(bytes.begin(), bytes.begin() + expected);
       for (u32 z = 0; z < depth; ++z) {
@@ -1072,14 +1191,14 @@ std::span<const std::uint8_t> Pool::normalizeTextureUploadBytes(
           }
         }
       }
-      return scratch;
+      return {scratch, pitch, effectiveSlicePitch, 0u};
     }
     case core::Format::X1R5G5B5: {
       const std::size_t rowBytes = static_cast<std::size_t>(pitch);
-      const std::size_t imageBytes = static_cast<std::size_t>(slicePitch);
+      const std::size_t imageBytes = static_cast<std::size_t>(effectiveSlicePitch);
       const std::size_t expected = imageBytes * static_cast<std::size_t>(depth);
       if (expected == 0 || bytes.size() < expected) {
-        return bytes;
+        return unchanged;
       }
       scratch.assign(bytes.begin(), bytes.begin() + expected);
       for (u32 z = 0; z < depth; ++z) {
@@ -1092,10 +1211,86 @@ std::span<const std::uint8_t> Pool::normalizeTextureUploadBytes(
           }
         }
       }
-      return scratch;
+      return {scratch, pitch, effectiveSlicePitch, 0u};
+    }
+    case core::Format::A4L4: {
+      const u32 mipW = std::max(1u, width);
+      const u32 mipH = std::max(1u, height);
+      const u32 mipD = std::max(1u, depth);
+      const u32 dstPitch = mipW * 2u;
+      const u32 dstSlicePitch = dstPitch * mipH;
+      scratch.assign(static_cast<std::size_t>(dstSlicePitch) * mipD, 0u);
+      for (u32 z = 0; z < mipD; ++z) {
+        const std::size_t srcSliceOff = static_cast<std::size_t>(z) * effectiveSlicePitch;
+        u8* dstSlice = scratch.data() + static_cast<std::size_t>(z) * dstSlicePitch;
+        for (u32 y = 0; y < mipH; ++y) {
+          const std::size_t srcRowOff = srcSliceOff + static_cast<std::size_t>(y) * pitch;
+          u8* dstRow = dstSlice + static_cast<std::size_t>(y) * dstPitch;
+          for (u32 x = 0; x < mipW; ++x) {
+            if (srcRowOff + x >= bytes.size()) break;
+            const u8 v = bytes[srcRowOff + x];
+            dstRow[x * 2u] = static_cast<u8>((v & 0xfu) * 17u);
+            dstRow[x * 2u + 1u] = static_cast<u8>(((v >> 4u) & 0xfu) * 17u);
+          }
+        }
+      }
+      return {scratch, dstPitch, dstSlicePitch, 2u};
+    }
+    case core::Format::L6V5U5:
+    case core::Format::X8L8V8U8:
+    case core::Format::CxV8U8: {
+      const u32 mipW = std::max(1u, width);
+      const u32 mipH = std::max(1u, height);
+      const u32 mipD = std::max(1u, depth);
+      const u32 srcBpp = format == core::Format::X8L8V8U8 ? 4u : 2u;
+      const u32 dstPitch = mipW * 8u;
+      const u32 dstSlicePitch = dstPitch * mipH;
+      scratch.assign(static_cast<std::size_t>(dstSlicePitch) * mipD, 0u);
+      const std::uint16_t oneHalf = floatToHalfBits(1.0f);
+      for (u32 z = 0; z < mipD; ++z) {
+        const std::size_t srcSliceOff = static_cast<std::size_t>(z) * effectiveSlicePitch;
+        u8* dstSlice = scratch.data() + static_cast<std::size_t>(z) * dstSlicePitch;
+        for (u32 y = 0; y < mipH; ++y) {
+          const std::size_t srcRowOff = srcSliceOff + static_cast<std::size_t>(y) * pitch;
+          u8* dstRow = dstSlice + static_cast<std::size_t>(y) * dstPitch;
+          for (u32 x = 0; x < mipW; ++x) {
+            const std::size_t pxOff = srcRowOff + static_cast<std::size_t>(x) * srcBpp;
+            if (pxOff + srcBpp > bytes.size()) break;
+            float r = 0.0f;
+            float g = 0.0f;
+            float b = 0.0f;
+            if (format == core::Format::L6V5U5) {
+              std::uint16_t v = 0u;
+              std::memcpy(&v, bytes.data() + pxOff, sizeof(v));
+              const int u5 = static_cast<std::int8_t>(static_cast<u8>(v << 3u)) >> 3;
+              const int v5 = static_cast<std::int8_t>(static_cast<u8>((v >> 5u) << 3u)) >> 3;
+              const u32 l6 = (v >> 10u) & 0x3fu;
+              r = std::max(-1.0f, static_cast<float>(u5) / 15.0f);
+              g = std::max(-1.0f, static_cast<float>(v5) / 15.0f);
+              b = static_cast<float>(l6) / 63.0f;
+            } else if (format == core::Format::X8L8V8U8) {
+              r = std::max(-1.0f,
+                           static_cast<float>(static_cast<std::int8_t>(bytes[pxOff])) / 127.0f);
+              g = std::max(
+                  -1.0f, static_cast<float>(static_cast<std::int8_t>(bytes[pxOff + 1u])) / 127.0f);
+              b = static_cast<float>(bytes[pxOff + 2u]) / 255.0f;
+            } else {
+              r = std::max(-1.0f,
+                           static_cast<float>(static_cast<std::int8_t>(bytes[pxOff])) / 127.0f);
+              g = std::max(
+                  -1.0f, static_cast<float>(static_cast<std::int8_t>(bytes[pxOff + 1u])) / 127.0f);
+              b = std::sqrt(std::max(0.0f, 1.0f - r * r - g * g));
+            }
+            const std::uint16_t outPx[4]{floatToHalfBits(r), floatToHalfBits(g), floatToHalfBits(b),
+                                         oneHalf};
+            std::memcpy(dstRow + static_cast<std::size_t>(x) * 8u, outPx, sizeof(outPx));
+          }
+        }
+      }
+      return {scratch, dstPitch, dstSlicePitch, 8u};
     }
     default:
-      return bytes;
+      return unchanged;
   }
 }
 
@@ -1171,8 +1366,8 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   const u32 mipWidth = std::max(1u, width);
   const u32 mipHeight = std::max(1u, height);
   const u32 mipDepth = std::max(1u, depth);
-  const u32 imagePitch =
-      slicePitch != 0 ? slicePitch : pitch * core::formatRowCount(desc.format, height);
+  const u32 uploadRowPitch = normalized.rowPitch;
+  const u32 imagePitch = normalized.slicePitch;
   const u32 uploadImagePitch = desc.type == core::TextureType::Volume ? imagePitch : 0u;
 
   if (!needsStagingBlit && !forceStagingBlit) {
@@ -1180,8 +1375,8 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:mipLevel
                 slice:slice
-            withBytes:normalized.data()
-          bytesPerRow:pitch
+            withBytes:normalized.bytes.data()
+          bytesPerRow:uploadRowPitch
         bytesPerImage:uploadImagePitch];
     return result;
   }
@@ -1214,28 +1409,28 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
                                 dstFmt == metal_base::PixelFormat::Depth32Float_Stencil8 ||
                                 dstFmt == metal_base::PixelFormat::X24_Stencil8 ||
                                 dstFmt == metal_base::PixelFormat::X32_Stencil8;
-  const bool canUseUmaBufferStaging = !isDepthOrStencil && pitch != 0u;
+  const bool canUseUmaBufferStaging = !isDepthOrStencil && uploadRowPitch != 0u;
   if (canUseUmaBufferStaging) {
     const std::size_t rowCount = core::formatRowCount(desc.format, mipHeight);
     const std::size_t requiredBytes = (desc.type == core::TextureType::Volume)
                                           ? static_cast<std::size_t>(imagePitch) * mipDepth
-                                          : static_cast<std::size_t>(pitch) * rowCount;
-    const std::size_t allocBytes = std::max(requiredBytes, normalized.size());
+                                          : static_cast<std::size_t>(uploadRowPitch) * rowCount;
+    const std::size_t allocBytes = std::max(requiredBytes, normalized.bytes.size());
     void* bufPtr = nullptr;
     auto stagingBuf = metal_direct::newBufferDirect(
         device, allocBytes, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
         &bufPtr);
     if (stagingBuf && bufPtr) {
       perf::countMetalBuffer(allocBytes);
-      const std::size_t copyBytes = std::min(normalized.size(), allocBytes);
+      const std::size_t copyBytes = std::min(normalized.bytes.size(), allocBytes);
       if (copyBytes != 0u) {
-        std::memcpy(bufPtr, normalized.data(), copyBytes);
+        std::memcpy(bufPtr, normalized.bytes.data(), copyBytes);
       }
       if (copyBytes < allocBytes) {
         std::memset(static_cast<std::uint8_t*>(bufPtr) + copyBytes, 0, allocBytes - copyBytes);
       }
       out.stagingBuffer = std::move(stagingBuf);
-      out.stagingBytesPerRow = pitch;
+      out.stagingBytesPerRow = uploadRowPitch;
       out.stagingBytesPerImage = uploadImagePitch;
       result.staging = std::move(out);
       return result;
@@ -1274,8 +1469,8 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
     [stagingMtlTex replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
                      mipmapLevel:0
                            slice:0
-                       withBytes:normalized.data()
-                     bytesPerRow:pitch
+                       withBytes:normalized.bytes.data()
+                     bytesPerRow:uploadRowPitch
                    bytesPerImage:uploadImagePitch];
   }
   out.stagingTexture = std::move(stagingTexture);
@@ -1384,10 +1579,14 @@ void Pool::uploadSurface(core::SurfaceHandle handle, const void* data, u32 rowPi
   const std::uint32_t rows = std::max(1u, core::formatRowCount(desc.format, h));
   if ([tex storageMode] == MTLStorageModeShared &&
       byteSize >= static_cast<std::size_t>(rowPitch) * rows) {
+    thread_local std::vector<u8> tlsSurfScratch;
+    const auto normalized =
+        normalizeTextureUploadBytes(desc.format, w, h, 1u, rowPitch, static_cast<u32>(byteSize),
+                                    {src, byteSize}, tlsSurfScratch);
     [tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
            mipmapLevel:0
-             withBytes:src
-           bytesPerRow:rowPitch];
+             withBytes:normalized.bytes.data()
+           bytesPerRow:normalized.rowPitch];
     updateSurfaceUndefinedAspectMask(handle, 1u, 0u);
   }
 }

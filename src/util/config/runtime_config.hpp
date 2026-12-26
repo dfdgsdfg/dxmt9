@@ -109,7 +109,7 @@ struct RuntimeConfig {
   std::int32_t textureMemoryMiB = -1;
   bool memoryTrackTest = false;
   bool disableA8RT = false;
-  bool supportX4R4G4B4 = false;
+  bool supportX4R4G4B4 = true;
   bool cachedWriteOnlyBuffers = false;
   bool forceSamplerTypeSpecConstants = false;
   bool extraFrontbuffer = false;

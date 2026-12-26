@@ -581,6 +581,11 @@ def emitShaderSemanticsHeader : String :=
         as "blendMatrixUploadCount"
         (rawVertexBlend : "std::uint32_t", indexedBlendEnable : "bool") -> "std::uint32_t"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.ffpTweenActive
+        as "ffpTweenActive"
+        (rawVertexBlend : "std::uint32_t", preTransformed : "bool",
+         hasPosition1 : "bool", hasNormal1 : "bool") -> "bool"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.FfpSkinningPoint.pointSpriteActive
         as "pointSpriteActive"
         (isPointPrimitive : "bool", pointSpriteEnable : "bool") -> "bool"

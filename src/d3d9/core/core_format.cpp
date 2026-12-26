@@ -39,6 +39,8 @@ constexpr u32 toLayoutD3d9Format(Format format) noexcept {
       return 25u;
     case Format::A4R4G4B4:
       return 26u;
+    case Format::X4R4G4B4:
+      return 30u;
     case Format::A8:
       return 28u;
     case Format::A2B10G10R10:
@@ -61,12 +63,20 @@ constexpr u32 toLayoutD3d9Format(Format format) noexcept {
       return 50u;
     case Format::A8L8:
       return 51u;
+    case Format::A4L4:
+      return 52u;
     case Format::V8U8:
       return 60u;
+    case Format::L6V5U5:
+      return 61u;
+    case Format::X8L8V8U8:
+      return 62u;
     case Format::Q8W8V8U8:
       return 63u;
     case Format::V16U16:
       return 64u;
+    case Format::CxV8U8:
+      return 117u;
     case Format::D16_LOCKABLE:
       return 70u;
     case Format::D32:
@@ -181,6 +191,8 @@ const std::vector<FormatEntry>& formatEntries() {
         false, true}},
       {{Format::A4R4G4B4, BackendPixelFormat::ABGR4Unorm, FormatClass::Required, 2, false, false,
         false, true}},
+      {{Format::X4R4G4B4, BackendPixelFormat::ABGR4Unorm, FormatClass::Optional, 2, false, false,
+        false, true}},
       {{Format::A8, BackendPixelFormat::A8Unorm, FormatClass::Required, 1, false, false, false,
         true}},
       {{Format::R8G8B8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 3, false, false,
@@ -220,6 +232,8 @@ const std::vector<FormatEntry>& formatEntries() {
         true}},
       {{Format::A8L8, BackendPixelFormat::RG8Unorm, FormatClass::Required, 2, false, false, false,
         true}},
+      {{Format::A4L4, BackendPixelFormat::RG8Unorm, FormatClass::Required, 1, false, false, false,
+        true}},
       // A8P8/P8 are explicit core enum values so D3DFMT mapping and byte
       // layout helpers do not collapse them to Unknown. Direct core storage is
       // unsupported: D3D9 runtime sampling uses a PE/C palette-index shadow
@@ -230,11 +244,15 @@ const std::vector<FormatEntry>& formatEntries() {
         true}},
       {{Format::V8U8, BackendPixelFormat::RG8Snorm, FormatClass::Required, 2, true, false, false,
         true}},
+      {{Format::L6V5U5, BackendPixelFormat::RGBA16Float, FormatClass::Required, 2, false, false,
+        false, true}},
+      {{Format::X8L8V8U8, BackendPixelFormat::RGBA16Float, FormatClass::Required, 4, false, false,
+        false, true}},
       {{Format::Q8W8V8U8, BackendPixelFormat::RGBA8Snorm, FormatClass::Required, 4, true, false,
         false, true}},
       {{Format::V16U16, BackendPixelFormat::RG16Snorm, FormatClass::Required, 4, true, false, false,
         true}},
-      {{Format::CxV8U8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 0, false, false,
+      {{Format::CxV8U8, BackendPixelFormat::RGBA16Float, FormatClass::Required, 2, false, false,
         false, true}},
       {{Format::DXT1, BackendPixelFormat::BC1_RGBA, FormatClass::Required, 0, false, false, true,
         true}},
@@ -489,6 +507,8 @@ std::string formatName(Format format) {
       return "X1R5G5B5";
     case Format::A4R4G4B4:
       return "A4R4G4B4";
+    case Format::X4R4G4B4:
+      return "X4R4G4B4";
     case Format::A8:
       return "A8";
     case Format::R8G8B8:
@@ -521,12 +541,18 @@ std::string formatName(Format format) {
       return "L16";
     case Format::A8L8:
       return "A8L8";
+    case Format::A4L4:
+      return "A4L4";
     case Format::A8P8:
       return "A8P8";
     case Format::P8:
       return "P8";
     case Format::V8U8:
       return "V8U8";
+    case Format::L6V5U5:
+      return "L6V5U5";
+    case Format::X8L8V8U8:
+      return "X8L8V8U8";
     case Format::Q8W8V8U8:
       return "Q8W8V8U8";
     case Format::V16U16:
@@ -768,10 +794,9 @@ DeviceCaps makeDefaultCaps(const BackendLimits& limits) {
   // D3DCURSORCAPS_LOWRES remains clear.
   constexpr u32 kCursorCaps = 0x00000001u;
   constexpr u32 kPrimitiveMiscCaps = 0x002ecff2u;
-  // D3DRS_DITHERENABLE is accepted as a shadow-only compatibility state;
-  // do not advertise D3DPRASTERCAPS_DITHER until a real output dither path
-  // exists (R-CAPS-1, R-CAPS-8).
-  constexpr u32 kRasterCaps = 0x07332190u;
+  // D3DPRASTERCAPS_DITHER (0x01) is backed by ordered 4x4 Bayer dithering on
+  // 16-bit color render targets (B5G6R5, BGR5A1, ABGR4).
+  constexpr u32 kRasterCaps = 0x07332191u;
   constexpr u32 kCmpCaps = 0x000000ffu;
   constexpr u32 kShadeCaps = 0x00000008u | 0x00000200u | 0x00004000u | 0x00080000u;
   constexpr u32 kTextureCaps = 0x0001ec85u;
@@ -779,7 +804,9 @@ DeviceCaps makeDefaultCaps(const BackendLimits& limits) {
   constexpr u32 kCubeFilterCaps = 0x07030700u;
   constexpr u32 kVolumeFilterCaps = 0x03030300u;
   constexpr u32 kStretchRectFilterCaps = 0x03000300u;
-  constexpr u32 kAddressCaps = 0x0000001fu;
+  // Includes D3DPTADDRESSCAPS_MIRRORONCE (0x20), mapped to
+  // MTLSamplerAddressModeMirrorClampToEdge.
+  constexpr u32 kAddressCaps = 0x0000003fu;
   constexpr u32 kStencilCaps = 0x00000001u | 0x00000002u | 0x00000004u | 0x00000008u | 0x00000010u |
                                0x00000020u | 0x00000040u | 0x00000080u | 0x00000100u;
   constexpr u32 kSrcBlendCaps = 0x00003fffu;

@@ -23,9 +23,10 @@ format as **Required**, **Optional**, or **Unsupported** for dxmt9.
 | D3DFMT_A1R5G5B5 | BGR5A1Unorm | **Required** | |
 | D3DFMT_X1R5G5B5 | BGR5A1Unorm | **Required** | Alpha forced to 1 |
 | D3DFMT_A4R4G4B4 | ABGR4Unorm | **Required** | |
+| D3DFMT_X4R4G4B4 | ABGR4Unorm | **Optional** | Swizzle `(G, B, A, 1)`; default-enabled via `d3d9.supportX4R4G4B4` |
 | D3DFMT_A8 | A8Unorm | **Required** | Alpha-only |
 | D3DFMT_R8G8B8 | none | **Unsupported** | No 24-bit Metal format; apps must use A8R8G8B8 |
-| D3DFMT_R3G3B2 / D3DFMT_A8R3G3B2 / D3DFMT_X4R4G4B4 | none | **Unsupported** | Legacy packed 8/16-bit color; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`) |
+| D3DFMT_R3G3B2 / D3DFMT_A8R3G3B2 | none | **Unsupported** | Legacy packed 8-bit color; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`) |
 | D3DFMT_A16B16G16R16F | RGBA16Float | **Required** | HDR render target |
 | D3DFMT_A32B32G32R32F | RGBA32Float | **Required** | Full precision HDR |
 | D3DFMT_G16R16F | RG16Float | **Required** | Two-component FP |
@@ -39,12 +40,15 @@ format as **Required**, **Optional**, or **Unsupported** for dxmt9.
 | D3DFMT_L8 | R8Unorm | **Required** | Single channel; shader must replicate to RGB |
 | D3DFMT_L16 | R16Unorm | **Required** | |
 | D3DFMT_A8L8 | RG8Unorm | **Required** | R=luminance, G=alpha; shader remaps |
+| D3DFMT_A4L4 | RG8Unorm | **Required** | Upload-expanded 4-bit `(L, A)` to `RG8Unorm`; shader remaps `(L, L, L, A)` |
 | D3DFMT_V8U8 | RG8Snorm | **Required** | Signed two-channel (bump) |
+| D3DFMT_L6V5U5 | RGBA16Float | **Required** | Upload-expanded mixed signed `(U, V)` + unsigned `L` with `A=1` |
+| D3DFMT_X8L8V8U8 | RGBA16Float | **Required** | Upload-expanded mixed signed `(U, V)` + unsigned `L` with `A=1` |
 | D3DFMT_Q8W8V8U8 | RGBA8Snorm | **Required** | Signed four-channel |
 | D3DFMT_V16U16 | RG16Snorm | **Required** | |
 | D3DFMT_Q16W16V16U16 | RGBA16Snorm | **Optional** | Signed four-channel 16-bit (bump). Color/sampling supported; FormatInfo currently mirrors `A16B16G16R16` including `renderTarget=true` — real D3D9 may not advertise RT for it (minor caps over-report, tracked in `specs/d3d9/gap_d3d9.md`) |
-| D3DFMT_A4L4 / D3DFMT_L6V5U5 / D3DFMT_X8L8V8U8 / D3DFMT_A2W10V10U10 | none | **Unsupported** | Legacy luminance/mixed bump formats; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`) |
-| D3DFMT_CxV8U8 | none | **Unsupported** | Computed normal map; no Metal equivalent |
+| D3DFMT_A2W10V10U10 | none | **Unsupported** | Legacy mixed bump format; no Metal equivalent (`CheckDeviceFormat` → `D3DERR_NOTAVAILABLE`) |
+| D3DFMT_CxV8U8 | RGBA16Float | **Required** | Upload-expanded signed `(U, V)` with `C = sqrt(saturate(1 - U^2 - V^2))` and `A=1` |
 
 ### BGRA Byte-Order Note
 

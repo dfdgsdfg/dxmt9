@@ -89,7 +89,8 @@ struct DirectPsoInputs {
                                            core::RS_CLIPPING,
                                            core::RS_CLIP_PLANE_ENABLE,
                                            core::RS_POINT_SPRITE_ENABLE,
-                                           core::RS_SHADE_MODE};
+                                           core::RS_SHADE_MODE,
+                                           core::RS_DITHER_ENABLE};
 
   core::Handle vs{}, ps{}, decl{};
   std::uint64_t resetGeneration = 0u;
@@ -101,6 +102,7 @@ struct DirectPsoInputs {
   std::uint16_t fetch4BiasMask = 0u;
   std::uint16_t pointFilters = 0u;
   std::uint16_t ps1ProjectedDivisorPacked = 0u;
+  std::uint8_t ditherTargetPacked = 0u;
   std::uint64_t suppressedSwizzlePacked = 0ull;
   std::array<std::uint32_t, core::kMaxRenderTargets> colorWrite{};
   std::array<std::uint8_t, core::kMaxFragmentSamplers> shapes{};
@@ -114,6 +116,7 @@ struct DirectPsoInputs {
         textures != rhs.textures || fetch4BiasMask != rhs.fetch4BiasMask ||
         pointFilters != rhs.pointFilters ||
         ps1ProjectedDivisorPacked != rhs.ps1ProjectedDivisorPacked ||
+        ditherTargetPacked != rhs.ditherTargetPacked ||
         suppressedSwizzlePacked != rhs.suppressedSwizzlePacked || clipMask != rhs.clipMask ||
         resetGeneration != rhs.resetGeneration || context != rhs.context) {
       return false;
@@ -147,6 +150,7 @@ struct DirectPsoInputs {
         fetch4BiasMask(o.fetch4BiasMask),
         pointFilters(o.pointFilters),
         ps1ProjectedDivisorPacked(o.ps1ProjectedDivisorPacked),
+        ditherTargetPacked(o.ditherTargetPacked),
         suppressedSwizzlePacked(o.suppressedSwizzlePacked),
         colorWrite(o.colorWrite),
         shapes(o.shapes) {
@@ -170,6 +174,7 @@ struct DirectPsoInputs {
     fetch4BiasMask = o.fetch4BiasMask;
     pointFilters = o.pointFilters;
     ps1ProjectedDivisorPacked = o.ps1ProjectedDivisorPacked;
+    ditherTargetPacked = o.ditherTargetPacked;
     suppressedSwizzlePacked = o.suppressedSwizzlePacked;
     colorWrite = o.colorWrite;
     shapes = o.shapes;
@@ -294,6 +299,8 @@ struct DirectPsoInputs {
       }
     }
     ps1ProjectedDivisorPacked = computePs1ProjectedDivisorPacked(s, textures, boundShapes);
+    ditherTargetPacked =
+        convert::packDitherTargetKinds(rs[core::RS_DITHER_ENABLE] != 0u, context.formats);
     packedFlags = flags;
   }
 };
@@ -331,6 +338,7 @@ public:
         input.vs.value ^ std::rotl(input.ps.value, 17) ^ std::rotl(input.decl.value, 33) ^
         input.textures ^ std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
         std::rotl(static_cast<std::uint64_t>(input.ps1ProjectedDivisorPacked), 41) ^
+        std::rotl(static_cast<std::uint64_t>(input.ditherTargetPacked), 53) ^
         std::rotl(input.suppressedSwizzlePacked, 11) ^ std::rotl(stateWord, 23) ^
         input.context.descriptorHash;
     return raw * 0x9e3779b97f4a7c15ull;

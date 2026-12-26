@@ -84,7 +84,7 @@ struct FfpVsConsts {
   f32 pointScaleA = 1.0f;
   f32 pointScaleB = 0.0f;
   f32 pointScaleC = 0.0f;
-  f32 _pad0 = 0.0f;
+  f32 tweenFactor = 0.0f;
   f32 _pad1 = 0.0f;
 };
 static_assert(sizeof(FfpVsConsts) == 2640, "FfpVsConsts layout must match MSL prelude declaration");

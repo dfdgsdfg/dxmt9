@@ -80,10 +80,11 @@ ColorRGBA decodeColor(Format format, const u8* src) {
               : ((v >> 15) & 1u)         ? 1.0f
                                          : 0.0f};
     }
-    case Format::A4R4G4B4: {
+    case Format::A4R4G4B4:
+    case Format::X4R4G4B4: {
       const u16 v = std::bit_cast<u16>(std::array<u8, 2>{src[0], src[1]});
       return {((v >> 8) & 0xf) / 15.0f, ((v >> 4) & 0xf) / 15.0f, (v & 0xf) / 15.0f,
-              ((v >> 12) & 0xf) / 15.0f};
+              format == Format::X4R4G4B4 ? 1.0f : ((v >> 12) & 0xf) / 15.0f};
     }
     case Format::A8:
       return {0.0f, 0.0f, 0.0f, src[0] / 255.0f};
@@ -93,6 +94,30 @@ ColorRGBA decodeColor(Format format, const u8* src) {
     }
     case Format::A8L8:
       return {src[0] / 255.0f, src[0] / 255.0f, src[0] / 255.0f, src[1] / 255.0f};
+    case Format::A4L4: {
+      const float l = (src[0] & 0xfu) / 15.0f;
+      const float a = ((src[0] >> 4u) & 0xfu) / 15.0f;
+      return {l, l, l, a};
+    }
+    case Format::L6V5U5: {
+      const u16 v = std::bit_cast<u16>(std::array<u8, 2>{src[0], src[1]});
+      const auto u5 = static_cast<std::int8_t>(static_cast<u8>(v << 3u)) >> 3;
+      const auto v5 = static_cast<std::int8_t>(static_cast<u8>((v >> 5u) << 3u)) >> 3;
+      const u32 l6 = (v >> 10u) & 0x3fu;
+      return {std::max(-1.0f, u5 / 15.0f), std::max(-1.0f, v5 / 15.0f), l6 / 63.0f, 1.0f};
+    }
+    case Format::X8L8V8U8: {
+      const float u = std::max(-1.0f, static_cast<std::int8_t>(src[0]) / 127.0f);
+      const float v = std::max(-1.0f, static_cast<std::int8_t>(src[1]) / 127.0f);
+      const float l = src[2] / 255.0f;
+      return {u, v, l, 1.0f};
+    }
+    case Format::CxV8U8: {
+      const float u = std::max(-1.0f, static_cast<std::int8_t>(src[0]) / 127.0f);
+      const float v = std::max(-1.0f, static_cast<std::int8_t>(src[1]) / 127.0f);
+      const float c = std::sqrt(std::max(0.0f, 1.0f - u * u - v * v));
+      return {u, v, c, 1.0f};
+    }
     case Format::A2R10G10B10: {
       const u32 v = std::bit_cast<u32>(std::array<u8, 4>{src[0], src[1], src[2], src[3]});
       return {((v >> 20) & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f, (v & 0x3ff) / 1023.0f,
@@ -139,8 +164,9 @@ bool encodeColor(Format format, ColorRGBA c, u8* dst) {
       dst[1] = raw[1];
       return true;
     }
-    case Format::A4R4G4B4: {
-      const u16 v = pack4444(c);
+    case Format::A4R4G4B4:
+    case Format::X4R4G4B4: {
+      const u16 v = pack4444(format == Format::X4R4G4B4 ? ColorRGBA{c.r, c.g, c.b, 1.0f} : c);
       const auto raw = std::bit_cast<std::array<u8, 2>>(v);
       dst[0] = raw[0];
       dst[1] = raw[1];
@@ -156,6 +182,40 @@ bool encodeColor(Format format, ColorRGBA c, u8* dst) {
       dst[0] = static_cast<u8>(clampToByte((c.r + c.g + c.b) / 3.0f));
       dst[1] = static_cast<u8>(clampToByte(c.a));
       return true;
+    case Format::A4L4: {
+      const u8 l4 = static_cast<u8>(clampToBits((c.r + c.g + c.b) / 3.0f, 4));
+      const u8 a4 = static_cast<u8>(clampToBits(c.a, 4));
+      dst[0] = static_cast<u8>(l4 | (a4 << 4u));
+      return true;
+    }
+    case Format::L6V5U5: {
+      const int u5 = std::clamp(static_cast<int>(std::lround(c.r * 15.0f)), -16, 15);
+      const int v5 = std::clamp(static_cast<int>(std::lround(c.g * 15.0f)), -16, 15);
+      const u32 l6 =
+          static_cast<u32>(std::clamp(static_cast<int>(std::lround(c.b * 63.0f)), 0, 63));
+      const u16 v = static_cast<u16>((static_cast<u32>(u5) & 0x1fu) |
+                                     ((static_cast<u32>(v5) & 0x1fu) << 5u) | (l6 << 10u));
+      const auto raw = std::bit_cast<std::array<u8, 2>>(v);
+      dst[0] = raw[0];
+      dst[1] = raw[1];
+      return true;
+    }
+    case Format::X8L8V8U8: {
+      dst[0] = static_cast<u8>(static_cast<std::int8_t>(
+          std::clamp(static_cast<int>(std::lround(c.r * 127.0f)), -128, 127)));
+      dst[1] = static_cast<u8>(static_cast<std::int8_t>(
+          std::clamp(static_cast<int>(std::lround(c.g * 127.0f)), -128, 127)));
+      dst[2] = static_cast<u8>(clampToByte(c.b));
+      dst[3] = 0xffu;
+      return true;
+    }
+    case Format::CxV8U8: {
+      dst[0] = static_cast<u8>(static_cast<std::int8_t>(
+          std::clamp(static_cast<int>(std::lround(c.r * 127.0f)), -128, 127)));
+      dst[1] = static_cast<u8>(static_cast<std::int8_t>(
+          std::clamp(static_cast<int>(std::lround(c.g * 127.0f)), -128, 127)));
+      return true;
+    }
     case Format::A2R10G10B10: {
       const u32 v = pack2101010(c, false);
       const auto raw = std::bit_cast<std::array<u8, 4>>(v);

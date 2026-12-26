@@ -46,6 +46,7 @@ structure AbiInputConfig where
   writesDepth : Bool
   multisampleMaskActive : Bool
   hasPointCoordInput : Bool
+  ditherTargetPacked : Nat := 0
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Summary extracted from `dxmt9::ir::IrAbiContract`. -/

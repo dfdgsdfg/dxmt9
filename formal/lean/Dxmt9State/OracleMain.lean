@@ -98,14 +98,16 @@ private def handleLine (st : Session) (line : String) : Session × Option String
         | _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
     | "sh_rast" =>
-      if toks.size == 5 then
-        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with
-        | some fm, some cm, some db, some sb =>
+      if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]! with
+        | some fm, some cm, some db, some sb, some dc =>
           let (sh', d) := BindingShadow.decideRasterizerBindDelta st.sh
-            { fillMode := fm, cullMode := cm, depthBiasBits := db, slopeBiasBits := sb }
+            { fillMode := fm, cullMode := cm, depthBiasBits := db, slopeBiasBits := sb,
+              depthClipMode := dc }
           ({ st with sh := sh' },
-           some s!"{bool01 d.initClipWinding} {bool01 d.fillChanged} {bool01 d.cullChanged} {bool01 d.biasChanged}")
-        | _, _, _, _ => (st, some "error bad_args")
+           some s!"{bool01 d.initClipWinding} {bool01 d.fillChanged} {bool01 d.cullChanged} {bool01 d.biasChanged} {bool01 d.depthClipChanged}")
+        | _, _, _, _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
     -- DirectPsoMemo commands
     | "memo_clear" =>

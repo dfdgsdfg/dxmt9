@@ -330,7 +330,7 @@ private def checkAbiDeclsConsistent (cfg : AbiInputConfig) (preIr midIr : IrModu
     | none => throw s!"abi decl missing added input {idx}"
     | some mi =>
       if mi.id != idx then throw s!"abi decl added input {idx} id mismatch"
-      let okVpos := mi.kindTag == 1 && (cfg.fogActive || cfg.writesDepth)
+      let okVpos := mi.kindTag == 1 && (cfg.fogActive || cfg.writesDepth || cfg.ditherTargetPacked != 0)
       let okPt := mi.kindTag == 3 && cfg.hasPointCoordInput
       let okFog := cfg.fogActive && (mi.kindTag == 4 || mi.kindTag == 5 || mi.kindTag == 6 ||
                                      mi.kindTag == 7 || mi.kindTag == 8)
@@ -579,6 +579,25 @@ private def collectSynthConePreRoots (midIr : IrModule) (aw : AbiWitness)
           (abiNonPhiOperands inst.payload).foldl
             (fun a u => collectSynthConePreRoots midIr aw replacedMidToPre fuel u a) acc
 
+private def synthConeReadsRewrittenLeafInput (cfg : AbiInputConfig) (midIr : IrModule) :
+    Nat → Nat → Bool
+  | 0, _ => false
+  | fuel + 1, id =>
+    match midIr.insts[id]? with
+    | none => false
+    | some inst =>
+      if inst.dead then false
+      else
+        let hit :=
+          match inst.payload with
+          | .loadInput inId =>
+            !cfg.isVs && cfg.hasPointCoordInput &&
+              (midIr.inputs[inId]?.map (·.kindTag) == some 3)
+          | .loadVertexStream .. => cfg.isVs && cfg.isRawBufferPull
+          | _ => false
+        hit || (abiNonPhiOperands inst.payload).any
+          (fun u => synthConeReadsRewrittenLeafInput cfg midIr fuel u)
+
 private def expandAllowedPreRoots (cfg : AbiInputConfig) (preIr : IrModule) :
     Nat → Nat → List Nat → List Nat
   | 0, _, acc => acc
@@ -813,6 +832,13 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
                   match preIr.insts[pVal]? with
                   | some pi => isKilledAllowlistedValuePreInst cfg preIr pi
                   | none => false
+                let pValLeafInputRewritten :=
+                  match preIr.insts[pVal]? with
+                  | some pi =>
+                    match pi.payload with
+                    | .loadInput _ => isKilledAllowlistedValuePreInst cfg preIr pi
+                    | _ => false
+                  | none => false
                 let pAllowed := expandAllowedPreRoots cfg preIr 8 pVal []
                 let covered := synthOuts.any fun (mOid, mVal) =>
                   let targetMatches :=
@@ -827,7 +853,9 @@ def validateAbiTransformWithReason (mm : MathMode) (cfg : AbiInputConfig)
                   if !targetMatches then false
                   else
                     let rs := collectSynthConePreRoots midIr aw replacedMidToPre 64 mVal []
-                    rs.contains pVal || (pValRewritten && (pAllowed.isEmpty || rs.any (pAllowed.contains ·)))
+                    rs.contains pVal ||
+                      (pValLeafInputRewritten && synthConeReadsRewrittenLeafInput cfg midIr 64 mVal) ||
+                      (pValRewritten && (pAllowed.isEmpty || rs.any (pAllowed.contains ·)))
                 if !covered then
                   throw s!"abi epilogue missing required provenance for StoreOutput oid={pOid} preVal={pVal}"
       | _, _ => pure ()

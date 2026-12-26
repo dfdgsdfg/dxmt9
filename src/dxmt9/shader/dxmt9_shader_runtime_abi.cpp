@@ -684,6 +684,77 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   return b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, active, fogged, color0});
 }
 
+ValueId emitOrderedBayerDither(AbiBuilder& b, ValueId color, InputId vposIn, u32 kind) {
+  float sr = 0.0f;
+  float sg = 0.0f;
+  float sb = 0.0f;
+  float sa = 0.0f;
+  if (kind == 1u) {
+    sr = 1.0f / 31.0f;
+    sg = 1.0f / 63.0f;
+    sb = 1.0f / 31.0f;
+  } else if (kind == 2u) {
+    sr = 1.0f / 31.0f;
+    sg = 1.0f / 31.0f;
+    sb = 1.0f / 31.0f;
+  } else if (kind == 3u) {
+    sr = 1.0f / 15.0f;
+    sg = 1.0f / 15.0f;
+    sb = 1.0f / 15.0f;
+    sa = 1.0f / 15.0f;
+  } else {
+    return color;
+  }
+  const ValueId vpos = b.emit(ValueType::f32Ty(4u), LoadInput{vposIn});
+  const ValueId px =
+      b.emit(ValueType::f32Ty(1u),
+             UnaryOp{UnaryKind::Floor, b.emit(ValueType::f32Ty(1u), ExtractLane{vpos, 0u})});
+  const ValueId py =
+      b.emit(ValueType::f32Ty(1u),
+             UnaryOp{UnaryKind::Floor, b.emit(ValueType::f32Ty(1u), ExtractLane{vpos, 1u})});
+  auto bitOf = [&](ValueId coord, float scale) -> ValueId {
+    const ValueId scaled =
+        b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, coord, b.constF32(scale)});
+    const ValueId frac = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Frc, scaled});
+    return b.emit(
+        ValueType::f32Ty(1u),
+        UnaryOp{UnaryKind::Floor,
+                b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, frac, b.constF32(2.0f)})});
+  };
+  const ValueId x0 = bitOf(px, 0.5f);
+  const ValueId y0 = bitOf(py, 0.5f);
+  const ValueId x1 = bitOf(px, 0.25f);
+  const ValueId y1 = bitOf(py, 0.25f);
+  const ValueId d0 = b.emit(
+      ValueType::f32Ty(1u),
+      UnaryOp{UnaryKind::Abs, b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, x0, y0})});
+  const ValueId d1 = b.emit(
+      ValueType::f32Ty(1u),
+      UnaryOp{UnaryKind::Abs, b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Sub, x1, y1})});
+  ValueId idx = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, d0, b.constF32(8.0f)});
+  idx = b.emit(
+      ValueType::f32Ty(1u),
+      BinaryOp{BinaryKind::Add, idx,
+               b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, y0, b.constF32(4.0f)})});
+  idx = b.emit(
+      ValueType::f32Ty(1u),
+      BinaryOp{BinaryKind::Add, idx,
+               b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, d1, b.constF32(2.0f)})});
+  idx = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, idx, y1});
+  const ValueId bayer = b.emit(
+      ValueType::f32Ty(1u),
+      BinaryOp{
+          BinaryKind::Sub,
+          b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, idx, b.constF32(1.0f / 16.0f)}),
+          b.constF32(15.0f / 32.0f)});
+  const ValueId step = b.constF32x4(sr, sg, sb, sa);
+  const ValueId offset =
+      b.emit(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, b.splat4(bayer), step});
+  const ValueId clamped = b.emit(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, color});
+  const ValueId shifted = b.emit(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, clamped, offset});
+  return b.emit(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, shifted});
+}
+
 void emitFragmentReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
                                 const std::map<OutputSlotKey, ValueId>& oldOutputs, InputId vposIn,
                                 std::optional<InputId> fogIn) {
@@ -707,6 +778,10 @@ void emitFragmentReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
         (i == 0u)
             ? color0
             : findOld(OutputSemantic::Color, i).value_or(b.constF32x4(1.0f, 1.0f, 1.0f, 1.0f));
+    const u32 ditherKind = (abi.ditherTargetPacked >> (i * 2u)) & 0x3u;
+    if (ditherKind != 0u) {
+      ci = emitOrderedBayerDither(b, ci, vposIn, ditherKind);
+    }
     const OutputId oid = *findOutputSlot(b.mod, OutputSemantic::Color, i);
     if (b.mod.outputs[oid.id].type.scalar == ScalarType::Float16) {
       ci = b.emit(ValueType::f16Ty(4u), UnaryOp{UnaryKind::CastF32ToF16, ci});
@@ -913,6 +988,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
   abi.useFunctionConstants = ctx.useFunctionConstants;
   abi.fcFogEligible = false;
   abi.vsOutLayout = ctx.vsOutLayout;
+  abi.ditherTargetPacked = ctx.ditherTargetPacked;
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
@@ -1193,7 +1269,8 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
   InputId fragVposIn{};
   std::optional<InputId> fragFogIn;
   InputId fragPointCoordIn{};
-  if (mod.stage == D3DShaderStage::Pixel && (abi.fogActive || abi.writesDepth)) {
+  if (mod.stage == D3DShaderStage::Pixel &&
+      (abi.fogActive || abi.writesDepth || abi.ditherTargetPacked != 0u)) {
     fragVposIn =
         findOrCreateInput(mod, InputSemantic::VPos, 0u, translator::detail_::kD3DDeclUsagePosition,
                           0u, ValueType::f32Ty(4u));
@@ -1514,6 +1591,7 @@ void lowerRuntimeAbiImpl(IrModule& mod, const ShaderIR* decodedForLayout,
     inSnap.writesDepth = !isVs && finalAbi.writesDepth;
     inSnap.multisampleMaskActive = !isVs && finalAbi.multisampleMaskActive;
     inSnap.hasPointCoordInput = !isVs && finalAbi.usesPointCoordInput;
+    inSnap.ditherTargetPacked = isVs ? 0u : finalAbi.ditherTargetPacked;
 
     AbiContractSnapshot cSnap{};
     cSnap.usedSamplerMask = finalAbi.usedSamplerMask;

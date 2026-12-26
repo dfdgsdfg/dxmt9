@@ -219,6 +219,9 @@ HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage
        resolveAdapterIdentity(util::runtimeConfig()).vendorId == 0x10deu)) {
     return D3DERR_NOTAVAILABLE;
   }
+  if (format == Format::X4R4G4B4 && !util::runtimeConfig().supportX4R4G4B4) {
+    return D3DERR_NOTAVAILABLE;
+  }
   if ((usage & UsageAutoGenMipmap) != 0u) {
     if (formatSupportsUsage(format, usage, limits_)) {
       return D3D_OK;

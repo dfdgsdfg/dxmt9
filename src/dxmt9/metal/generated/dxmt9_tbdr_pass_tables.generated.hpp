@@ -319,7 +319,7 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.renderStateDirtyBits
 [[nodiscard]] inline constexpr std::uint32_t renderStateDirtyBits(std::uint32_t state) noexcept {
-  const auto base_0 = ((((((((((((((((((((((((((((((((state) == (7u))) || (((state) == (14u))))) || (((state) == (23u))))) || (((state) == (52u))))) || (((state) == (53u))))) || (((state) == (54u))))) || (((state) == (55u))))) || (((state) == (56u))))) || (((state) == (58u))))) || (((state) == (59u))))) || (((state) == (185u))))) || (((state) == (186u))))) || (((state) == (187u))))) || (((state) == (188u))))) || (((state) == (189u))))) ? (2u) : (((((state) == (57u))) ? (32u) : (((((state) == (193u))) ? (64u) : (((((((((state) == (8u))) || (((state) == (175u))))) || (((state) == (195u))))) ? (4u) : (((((state) == (22u))) ? (6u) : (((((state) == (174u))) ? (20u) : (((((((((((((((((((((((((((((state) == (19u))) || (((state) == (20u))))) || (((state) == (27u))))) || (((state) == (168u))))) || (((state) == (171u))))) || (((state) == (190u))))) || (((state) == (191u))))) || (((state) == (192u))))) || (((state) == (194u))))) || (((state) == (206u))))) || (((state) == (207u))))) || (((state) == (208u))))) || (((state) == (209u))))) ? (1u) : (((((((((((state) == (15u))) || (((state) == (24u))))) || (((state) == (25u))))) || (((state) == (162u))))) ? (1572865u) : (1835009u))))))))))))))));
+  const auto base_0 = ((((((((((((((((((((((((((((((((state) == (7u))) || (((state) == (14u))))) || (((state) == (23u))))) || (((state) == (52u))))) || (((state) == (53u))))) || (((state) == (54u))))) || (((state) == (55u))))) || (((state) == (56u))))) || (((state) == (58u))))) || (((state) == (59u))))) || (((state) == (185u))))) || (((state) == (186u))))) || (((state) == (187u))))) || (((state) == (188u))))) || (((state) == (189u))))) ? (2u) : (((((state) == (57u))) ? (32u) : (((((state) == (193u))) ? (64u) : (((((((((state) == (8u))) || (((state) == (175u))))) || (((state) == (195u))))) ? (4u) : (((((state) == (22u))) ? (6u) : (((((state) == (136u))) ? (((1835009u) | (4u))) : (((((state) == (174u))) ? (20u) : (((((((((((((((((((((((((((((state) == (19u))) || (((state) == (20u))))) || (((state) == (27u))))) || (((state) == (168u))))) || (((state) == (171u))))) || (((state) == (190u))))) || (((state) == (191u))))) || (((state) == (192u))))) || (((state) == (194u))))) || (((state) == (206u))))) || (((state) == (207u))))) || (((state) == (208u))))) || (((state) == (209u))))) ? (1u) : (((((((((((state) == (15u))) || (((state) == (24u))))) || (((state) == (25u))))) || (((state) == (162u))))) ? (1572865u) : (1835009u))))))))))))))))));
   const auto pred_1 = ((((((((((((((((((((((((((((((state) == (22u))) || (((state) == (52u))))) || (((state) == (53u))))) || (((state) == (54u))))) || (((state) == (55u))))) || (((state) == (59u))))) || (((state) == (168u))))) || (((state) == (185u))))) || (((state) == (186u))))) || (((state) == (187u))))) || (((state) == (188u))))) || (((state) == (190u))))) || (((state) == (191u))))) || (((state) == (192u))))) ? (2147483648u) : (0u));
   return static_cast<std::uint32_t>(((base_0) | (pred_1)));
 }
@@ -675,6 +675,7 @@ struct ShadowRasterizerDelta {
   bool fillChanged = false;
   bool cullChanged = false;
   bool biasChanged = false;
+  bool depthClipChanged = false;
 };
 
 // @lean-extracted: Dxmt9State.BindingShadow.decidePsoBindScalar
@@ -718,11 +719,11 @@ struct ShadowRasterizerDelta {
 }
 
 // @lean-extracted: Dxmt9State.BindingShadow.decideRasterizerDeltaScalar
-[[nodiscard]] inline constexpr ShadowRasterizerDelta shadowDecideRasterizerDelta(bool hasBound, std::uint32_t lastFill, std::uint32_t lastCull, std::uint32_t lastDepth, std::uint32_t lastSlope, std::uint32_t fill, std::uint32_t cull, std::uint32_t depth, std::uint32_t slope) noexcept {
+[[nodiscard]] inline constexpr ShadowRasterizerDelta shadowDecideRasterizerDelta(bool hasBound, std::uint32_t lastFill, std::uint32_t lastCull, std::uint32_t lastDepth, std::uint32_t lastSlope, std::uint32_t lastDepthClip, std::uint32_t fill, std::uint32_t cull, std::uint32_t depth, std::uint32_t slope, std::uint32_t depthClip) noexcept {
   if (!(hasBound)) {
-    return ShadowRasterizerDelta{static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true)};
+    return ShadowRasterizerDelta{static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true), static_cast<bool>(true)};
   } else {
-    return ShadowRasterizerDelta{static_cast<bool>(false), static_cast<bool>(((lastFill) != (fill))), static_cast<bool>(((lastCull) != (cull))), static_cast<bool>(((((lastDepth) != (depth))) || (((lastSlope) != (slope)))))};
+    return ShadowRasterizerDelta{static_cast<bool>(false), static_cast<bool>(((lastFill) != (fill))), static_cast<bool>(((lastCull) != (cull))), static_cast<bool>(((((lastDepth) != (depth))) || (((lastSlope) != (slope))))), static_cast<bool>(((lastDepthClip) != (depthClip)))};
   }
 }
 

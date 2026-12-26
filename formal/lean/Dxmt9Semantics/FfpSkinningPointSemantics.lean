@@ -31,7 +31,11 @@ def kD3dVbfDisable : Nat := 0
 def kD3dVbf1Weights : Nat := 1
 def kD3dVbf2Weights : Nat := 2
 def kD3dVbf3Weights : Nat := 3
+def kD3dVbfTweening : Nat := 255
 def kD3dVbf0Weights : Nat := 256
+
+def ffpTweenActive (rawVertexBlend : Nat) (preTransformed hasPosition1 hasNormal1 : Bool) : Bool :=
+  !preTransformed && rawVertexBlend == kD3dVbfTweening && (hasPosition1 || hasNormal1)
 
 inductive VertexBlendPlan where
   | disabled
@@ -107,6 +111,14 @@ theorem vertex_blend_0weights_indexed_selects_rigid (hasWeight : Bool) :
     resolveVertexBlendPlan kD3dVbf0Weights false hasWeight true = .disabled ∧
     resolveVertexBlendPlan kD3dVbf0Weights true hasWeight false = .disabled := by
   cases hasWeight <;> decide
+
+theorem ffp_tween_disables_skinning_and_requires_attr
+    (indexed hasWeight hasIdx hasPos1 hasNorm1 : Bool) :
+    resolveVertexBlendPlan kD3dVbfTweening indexed hasWeight hasIdx = .disabled ∧
+    blendMatrixUploadCount kD3dVbfTweening indexed = 1 ∧
+    ffpTweenActive kD3dVbfTweening true hasPos1 hasNorm1 = false ∧
+    ffpTweenActive kD3dVbfTweening false false false = false := by
+  cases indexed <;> cases hasWeight <;> cases hasIdx <;> cases hasPos1 <;> cases hasNorm1 <;> decide
 
 /-- **R-VERIF-37.1 (2) — Indexed Palette Upload Completeness + Bug Refutation**:
     Whenever indexed skinning is active (`resolveVertexBlendPlan` uses `indexed`),

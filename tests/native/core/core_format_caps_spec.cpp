@@ -155,10 +155,13 @@ void testFormatAndCaps() {
                                     kD3DPCMPCAPS_NOTEQUAL | kD3DPCMPCAPS_GREATEREQUAL |
                                     kD3DPCMPCAPS_ALWAYS;
   const auto& caps0 = factory.caps(0);
-  // R-CAPS-8: accepted shadow state is not equivalent to backend support.
   constexpr u32 kD3DPRASTERCAPS_DITHER = 0x00000001u;
-  check((caps0.rasterCaps & kD3DPRASTERCAPS_DITHER) == 0u,
-        "RasterCaps must not advertise dithering while DITHERENABLE is shadow-only");
+  check((caps0.rasterCaps & kD3DPRASTERCAPS_DITHER) != 0u,
+        "RasterCaps must advertise D3DPRASTERCAPS_DITHER for 16-bit Bayer dithering");
+  constexpr u32 kD3DPTADDRESSCAPS_MIRRORONCE = 0x00000020u;
+  check((caps0.textureAddressCaps & kD3DPTADDRESSCAPS_MIRRORONCE) != 0u &&
+            (caps0.volumeTextureAddressCaps & kD3DPTADDRESSCAPS_MIRRORONCE) != 0u,
+        "TextureAddressCaps must advertise D3DPTADDRESSCAPS_MIRRORONCE");
   // R-CAPS-9: PE cursor methods drive a Win32 color HCURSOR via
   // CreateIconIndirect / SetCursor / SetCursorPos, so D3DCURSORCAPS_COLOR
   // (0x1) is advertised while D3DCURSORCAPS_LOWRES remains clear.
@@ -298,12 +301,28 @@ void testSigned3DcAndUnsupportedFormatCaps() {
 
   const auto* cxv8u8 = findFormatInfo(Format::CxV8U8);
   check(cxv8u8 != nullptr, "CxV8U8 format info missing");
-  checkEq(cxv8u8->support, FormatClass::Unsupported, "CxV8U8 unsupported vendor format class");
-  checkEq(cxv8u8->backendFormat, BackendPixelFormat::Unknown, "CxV8U8 has no backend format");
+  checkEq(cxv8u8->support, FormatClass::Required, "CxV8U8 supported format class");
+  checkEq(cxv8u8->backendFormat, BackendPixelFormat::RGBA16Float, "CxV8U8 expands to RGBA16Float");
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(117u), Format::CxV8U8,
-          "CxV8U8 D3DFORMAT maps to explicit unsupported core value");
-  checkEq(factory.checkDeviceFormat(0, Format::CxV8U8, UsageTexture), D3DERR_NOTAVAILABLE,
-          "CxV8U8 texture caps rejected");
+          "CxV8U8 D3DFORMAT maps to core Format::CxV8U8");
+  checkEq(factory.checkDeviceFormat(0, Format::CxV8U8, UsageTexture), D3D_OK,
+          "CxV8U8 texture caps accepted");
+  for (const auto [d3dFmt, coreFmt, metalFmt] :
+       std::array<std::tuple<u32, Format, dxmt9::metal_base::PixelFormat>, 4>{{
+           {30u, Format::X4R4G4B4, dxmt9::metal_base::PixelFormat::ABGR4Unorm},
+           {52u, Format::A4L4, dxmt9::metal_base::PixelFormat::RG8Unorm},
+           {61u, Format::L6V5U5, dxmt9::metal_base::PixelFormat::RGBA16Float},
+           {62u, Format::X8L8V8U8, dxmt9::metal_base::PixelFormat::RGBA16Float},
+       }}) {
+    checkEq(dxmt9::d3d9::devicec::fmtFromD3D(d3dFmt), coreFmt, "legacy D3DFORMAT -> core");
+    checkEq(dxmt9::d3d9::devicec::fmtToD3D(coreFmt), d3dFmt, "legacy core -> D3DFORMAT");
+    checkEq(dxmt9::convert::toPixelFormat(coreFmt, BackendLimits{}), metalFmt,
+            "legacy format Metal backing");
+    checkEq(factory.checkDeviceFormat(0, coreFmt, UsageTexture), D3D_OK,
+            "legacy texture caps accepted");
+    checkEq(factory.checkDeviceFormat(0, coreFmt, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+            "legacy texture format rejects RenderTarget");
+  }
   checkEq(factory.checkDeviceFormat(0, Format::Unknown, UsageTexture), D3DERR_NOTAVAILABLE,
           "unknown/null-like format caps rejected");
 }

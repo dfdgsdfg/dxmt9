@@ -90,6 +90,8 @@ struct FixedFunctionVertexLayout {
   bool hasDiffuse = false;
   bool hasSpecular = false;
   bool hasNormal = false;
+  bool hasPosition1 = false;
+  bool hasNormal1 = false;
   bool hasPointSize = false;
   bool hasBlendWeight = false;
   bool hasBlendIndices = false;
@@ -103,6 +105,8 @@ struct FixedFunctionVertexLayout {
   u32 diffuseStream = 0;
   u32 specularStream = 0;
   u32 normalStream = 0;
+  u32 position1Stream = 0;
+  u32 normal1Stream = 0;
   u32 pointSizeStream = 0;
   u32 blendWeightStream = 0;
   u32 blendIndicesStream = 0;
@@ -111,6 +115,8 @@ struct FixedFunctionVertexLayout {
   u32 diffuseOffset = 0;
   u32 specularOffset = 0;
   u32 normalOffset = 0;
+  u32 position1Offset = 0;
+  u32 normal1Offset = 0;
   u32 pointSizeOffset = 0;
   u32 blendWeightOffset = 0;
   u32 blendWeightComponents = 0;
@@ -120,6 +126,8 @@ struct FixedFunctionVertexLayout {
   u8 diffuseType = static_cast<u8>(kD3DDeclTypeD3DColor);
   u8 specularType = static_cast<u8>(kD3DDeclTypeD3DColor);
   u8 normalType = static_cast<u8>(kD3DDeclTypeFloat3);
+  u8 position1Type = static_cast<u8>(kD3DDeclTypeFloat3);
+  u8 normal1Type = static_cast<u8>(kD3DDeclTypeFloat3);
   u8 pointSizeType = static_cast<u8>(kD3DDeclTypeFloat1);
   u8 blendWeightType = static_cast<u8>(kD3DDeclTypeFloat1);
   u8 blendIndicesType = static_cast<u8>(kD3DDeclTypeUByte4);
@@ -181,6 +189,18 @@ u64 hashVertexDeclaration(const core::VertexDeclSnapshot& decl);
 // recognizable as FFP (e.g., it's a programmable-pipeline decl).
 std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
     const core::VertexDeclSnapshot& decl);
+
+inline std::optional<u8> ffpNormal1AttrIndex(const FixedFunctionVertexLayout& layout) noexcept {
+  if (!layout.hasBlendIndices) return static_cast<u8>(6u);
+  if (!layout.hasBlendWeight) return static_cast<u8>(5u);
+  if (!layout.hasPointSize) return static_cast<u8>(4u);
+  for (int st = static_cast<int>(core::kMaxTextureStages) - 1; st >= 0; --st) {
+    if (!layout.hasTexcoord[static_cast<std::size_t>(st)]) {
+      return static_cast<u8>(7u + static_cast<u32>(st));
+    }
+  }
+  return std::nullopt;
+}
 
 // Build hardware MTLVertexDescriptor spec for single- or multi-stream FFP
 // layouts. Returns false when alignment, stride, frequency, or stream backing
@@ -272,6 +292,17 @@ inline bool buildFfpVertexDescriptorSpecInto(const FixedFunctionVertexLayout& la
     if (!addAttr(static_cast<u8>(7u + st), layout.texcoordStream[st], tcType,
                  layout.texcoordOffset[st])) {
       return false;
+    }
+  }
+  if (layout.hasPosition1 &&
+      !addAttr(15u, layout.position1Stream, layout.position1Type, layout.position1Offset)) {
+    return false;
+  }
+  if (layout.hasNormal1) {
+    if (const auto n1Idx = ffpNormal1AttrIndex(layout)) {
+      if (!addAttr(*n1Idx, layout.normal1Stream, layout.normal1Type, layout.normal1Offset)) {
+        return false;
+      }
     }
   }
   return out.attributeCount != 0u;

@@ -114,7 +114,15 @@ inline constexpr std::array<VertexDeclFormatEntry, 17> kVertexDeclFormatTable = 
                     if ((((usage) == (5u))) && (((usageIndex) < (8u)))) {
                       return static_cast<std::uint32_t>((static_cast<std::uint64_t>(9u) + static_cast<std::uint64_t>(usageIndex)));
                     } else {
-                      return static_cast<std::uint32_t>(0u);
+                      if ((((usage) == (0u))) && (((usageIndex) == (1u)))) {
+                        return static_cast<std::uint32_t>(17u);
+                      } else {
+                        if ((((usage) == (3u))) && (((usageIndex) == (1u)))) {
+                          return static_cast<std::uint32_t>(18u);
+                        } else {
+                          return static_cast<std::uint32_t>(0u);
+                        }
+                      }
                     }
                   }
                 }
@@ -499,6 +507,11 @@ using VertexBlendPlan =
       }
     }
   }
+}
+
+// @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.ffpTweenActive
+[[nodiscard]] inline constexpr bool ffpTweenActive(std::uint32_t rawVertexBlend, bool preTransformed, bool hasPosition1, bool hasNormal1) noexcept {
+  return (((((!(preTransformed))) && (((rawVertexBlend) == (255u))))) && (((hasPosition1) || (hasNormal1))));
 }
 
 // @lean-extracted: Dxmt9Semantics.FfpSkinningPoint.pointSpriteActive

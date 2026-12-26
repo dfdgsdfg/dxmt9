@@ -173,6 +173,24 @@ void testProjection() {
     state.vertexShader = {101u};
     state.textureStageStates[0][core::TSS_TEXTURE_TRANSFORM_FLAGS] = 0u;
   }
+  {
+    // RS_DITHER_ENABLE partitions 16-bit RTs (B5G6R5=40, ABGR4=42, BGR5A1=43)
+    // and is a zero-overhead no-op on 32-bit RTs (BGRA8=80).
+    DirectPsoDrawContext d32{.formats = {80u, 0u, 0u, 0u}, .sampleCount = 1u};
+    DirectPsoDrawContext d16{.formats = {40u, 0u, 0u, 0u}, .sampleCount = 1u};
+    state.renderStates[core::RS_DITHER_ENABLE] = 0u;
+    const DirectPsoInputs p32Off{state, d32, shapes, false, 0u};
+    const DirectPsoInputs p16Off{state, d16, shapes, false, 0u};
+    state.renderStates[core::RS_DITHER_ENABLE] = 1u;
+    const DirectPsoInputs p32On{state, d32, shapes, false, 0u};
+    const DirectPsoInputs p16On{state, d16, shapes, false, 0u};
+    require(p32Off == p32On && serial(state, d32, shapes).ditherTargetPacked == 0u,
+            "DITHERENABLE must not partition 32-bit RT PSOs");
+    require(p16Off != p16On && p16On.ditherTargetPacked == 1u &&
+                serial(state, d16, shapes).ditherTargetPacked == 1u,
+            "DITHERENABLE must partition 16-bit B5G6R5 RT PSOs");
+    state.renderStates[core::RS_DITHER_ENABLE] = 0u;
+  }
 }
 
 void testCollisionsAndRestarts() {

@@ -1227,9 +1227,9 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   // GPU-visible texUploadRing_ so Apple Silicon's hardware blit engine handles
   // tiled/DXT swizzling instead of burning CPU time in [MTLTexture replaceRegion:].
   const bool preferGpuRingDma =
-      !isDepthStencil && normalized.size() <= kMaxRingUploadBytes &&
-      (normalized.size() > 32u * 1024u ||
-       (core::isCompressedFormat(target.desc.format) && normalized.size() > 8u * 1024u));
+      !isDepthStencil && normalized.bytes.size() <= kMaxRingUploadBytes &&
+      (normalized.bytes.size() > 32u * 1024u ||
+       (core::isCompressedFormat(target.desc.format) && normalized.bytes.size() > 8u * 1024u));
 
   // Fast Path A: small unified-memory Shared texture that is completely idle
   // (either never referenced on the GPU yet or retired past completedSeqId),
@@ -1242,9 +1242,9 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:target.mipLevel
                 slice:target.slice
-            withBytes:normalized.data()
-          bytesPerRow:pitch
-        bytesPerImage:(target.desc.type == core::TextureType::Volume ? srcImagePitch : 0u)];
+            withBytes:normalized.bytes.data()
+          bytesPerRow:normalized.rowPitch
+        bytesPerImage:(target.desc.type == core::TextureType::Volume ? normalized.slicePitch : 0u)];
     return true;
   }
 
@@ -1254,8 +1254,10 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   if (!isDepthStencil) {
     const bool compressed = core::isCompressedFormat(target.desc.format);
     const std::size_t elementBytes =
-        compressed ? static_cast<std::size_t>(core::formatBlockBytes(target.desc.format))
-                   : static_cast<std::size_t>(core::bytesPerPixel(target.desc.format));
+        normalized.elementBytes != 0u
+            ? static_cast<std::size_t>(normalized.elementBytes)
+            : (compressed ? static_cast<std::size_t>(core::formatBlockBytes(target.desc.format))
+                          : static_cast<std::size_t>(core::bytesPerPixel(target.desc.format)));
     const std::size_t rowElements =
         compressed ? static_cast<std::size_t>(
                          (mipWidth + core::formatBlockWidth(target.desc.format) - 1u) /
@@ -1268,7 +1270,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
     const std::size_t totalBytes = imageBytes * mipDepth;
 
     if (elementBytes > 0u && rowCount > 0u && totalBytes > 0u &&
-        totalBytes <= kMaxRingUploadBytes && minRowBytes <= pitch) {
+        totalBytes <= kMaxRingUploadBytes && minRowBytes <= normalized.rowPitch) {
       if (renderPassOpen_) {
         closeRenderPassWithDiscard(0u, 0u, perf::EncoderSplitReason::Upload);
       }
@@ -1282,21 +1284,23 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
                           ringPtr)) {
         auto* dstBytes = reinterpret_cast<std::uint8_t*>(ringPtr);
         const auto copyPayload = [&]() {
-          if (alignedRowBytes == pitch && (mipDepth == 1u || imageBytes == srcImagePitch) &&
-              totalBytes <= normalized.size()) {
-            std::memcpy(dstBytes, normalized.data(), totalBytes);
+          if (alignedRowBytes == normalized.rowPitch &&
+              (mipDepth == 1u || imageBytes == normalized.slicePitch) &&
+              totalBytes <= normalized.bytes.size()) {
+            std::memcpy(dstBytes, normalized.bytes.data(), totalBytes);
             return;
           }
           for (std::uint32_t z = 0; z < mipDepth; ++z) {
-            const std::size_t srcSliceOff = static_cast<std::size_t>(z) * srcImagePitch;
+            const std::size_t srcSliceOff = static_cast<std::size_t>(z) * normalized.slicePitch;
             std::uint8_t* dstSlice = dstBytes + static_cast<std::size_t>(z) * imageBytes;
             for (std::uint32_t y = 0; y < rowCount; ++y) {
-              const std::size_t srcRowOff = srcSliceOff + static_cast<std::size_t>(y) * pitch;
+              const std::size_t srcRowOff =
+                  srcSliceOff + static_cast<std::size_t>(y) * normalized.rowPitch;
               std::uint8_t* dstRow = dstSlice + static_cast<std::size_t>(y) * alignedRowBytes;
-              if (srcRowOff < normalized.size()) {
-                const std::size_t avail = normalized.size() - srcRowOff;
+              if (srcRowOff < normalized.bytes.size()) {
+                const std::size_t avail = normalized.bytes.size() - srcRowOff;
                 const std::size_t copyLen = std::min(minRowBytes, avail);
-                std::memcpy(dstRow, normalized.data() + srcRowOff, copyLen);
+                std::memcpy(dstRow, normalized.bytes.data() + srcRowOff, copyLen);
                 if (alignedRowBytes > copyLen) {
                   std::memset(dstRow + copyLen, 0, alignedRowBytes - copyLen);
                 }

@@ -773,6 +773,29 @@ std::uint8_t MetalDirectBackendOps::resolveSurfaceSupportedAspectMask(
                                    (convert::formatHasStencilAspect(s->desc.format) ? 4u : 0u));
 }
 
+bool MetalDirectBackendOps::resolveDepthStencilCompatibleWithRenderTargets(
+    const std::array<core::Handle, core::kMaxRenderTargets>& renderTargets,
+    core::Handle depthStencil) const noexcept {
+  if (!depthStencil) return true;
+  bool any = false;
+  std::uint32_t width = 0u, height = 0u, samples = 1u;
+  for (std::size_t i = 0u; i < renderTargets.size(); ++i) {
+    if (!renderTargets[i]) continue;
+    const auto* s = findCachedSurface(renderTargets[i].value);
+    if (!s || !s->texture || s->desc.depthStencil) continue;
+    any = true;
+    width = s->desc.width;
+    height = s->desc.height;
+    samples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
+    break;
+  }
+  if (!any) return true;
+  const auto* dsRec = findCachedSurface(depthStencil.value);
+  if (!dsRec || !dsRec->texture || !dsRec->desc.depthStencil) return false;
+  const auto depthSamples = std::max(1u, core::sampleCount(dsRec->desc.multiSampleType));
+  return !(depthSamples != samples || dsRec->desc.width < width || dsRec->desc.height < height);
+}
+
 bool MetalDirectBackendOps::resolveSurfaceTraceState(core::Handle surface, std::uint64_t& owningId,
                                                      std::uint8_t& undefMask, bool& isMemoryless,
                                                      bool& isDepthStencil) const noexcept {

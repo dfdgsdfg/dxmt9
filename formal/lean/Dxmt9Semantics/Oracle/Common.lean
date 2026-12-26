@@ -103,6 +103,7 @@ def parseD3dFormat? : String → Option D3dFormat
   | "A1R5G5B5" => some .a1r5g5b5
   | "X1R5G5B5" => some .x1r5g5b5
   | "A4R4G4B4" => some .a4r4g4b4
+  | "X4R4G4B4" => some .x4r4g4b4
   | "A8" => some .a8
   | "R16F" => some .r16f
   | "R32F" => some .r32f
@@ -118,9 +119,13 @@ def parseD3dFormat? : String → Option D3dFormat
   | "L8" => some .l8
   | "L16" => some .l16
   | "A8L8" => some .a8l8
+  | "A4L4" => some .a4l4
   | "V8U8" => some .v8u8
   | "Q8W8V8U8" => some .q8w8v8u8
   | "V16U16" => some .v16u16
+  | "L6V5U5" => some .l6v5u5
+  | "X8L8V8U8" => some .x8l8v8u8
+  | "CxV8U8" => some .cxv8u8
   | "DXT1" => some .dxt1
   | "DXT3" => some .dxt3
   | "DXT5" => some .dxt5

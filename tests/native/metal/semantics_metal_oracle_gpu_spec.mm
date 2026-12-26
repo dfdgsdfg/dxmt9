@@ -26,8 +26,10 @@
 #include <mach/mach.h>
 
 #include "dxmt9/core.hpp"
+#include "dxmt9/generated/dxmt9_api_constants.generated.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "present/dxmt9_async_present_ring.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_ffp_ir_lower.hpp"
@@ -40,6 +42,7 @@
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_vertex_descriptor.hpp"
+#include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>
 #include <bit>
@@ -1902,6 +1905,706 @@ void testStrictFloatEmulationGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue>
   std::cout << "  Strict Float Emulation (0*Inf/NaN=0 MSL + Direct AIR) GPU Grounding: PASS\n";
 }
 
+// ============================================================================
+// Tier 1 D3D7/D3D8/D3D9 Compatibility Pack GPU Grounding Oracles
+// ============================================================================
+
+void testMirrorOnceGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  MTLTextureDescriptor* td =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                         width:4
+                                                        height:1
+                                                     mipmapped:NO];
+  td.storageMode = MTLStorageModeShared;
+  td.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+  const std::uint8_t texels[16] = {
+      255, 0,   0,   255,  // [0] red
+      0,   255, 0,   255,  // [1] green
+      0,   0,   255, 255,  // [2] blue
+      255, 255, 255, 255,  // [3] white
+  };
+  [tex replaceRegion:MTLRegionMake2D(0, 0, 4, 1) mipmapLevel:0 withBytes:texels bytesPerRow:16];
+
+  check(convert::generated::kSamplerAddressModeTable[5] ==
+            metal_base::SamplerAddressMode::MirrorClampToEdge,
+        "D3DTADDRESS_MIRRORONCE must map to MirrorClampToEdge");
+  MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor alloc] init];
+  sd.minFilter = MTLSamplerMinMagFilterNearest;
+  sd.magFilter = MTLSamplerMinMagFilterNearest;
+  sd.sAddressMode =
+      static_cast<MTLSamplerAddressMode>(convert::generated::kSamplerAddressModeTable[5]);
+  sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
+  id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sd];
+  check(samp != nil, "MIRRORONCE sampler creation failed");
+
+  NSError* err = nil;
+  NSString* msl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    vertex float4 vs_pt(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      return float4(pos[vid], 0.0, 1.0);
+    }
+    fragment float4 fs_sample(float4 pos [[position]],
+                              texture2d<float> t [[texture(0)]],
+                              sampler s [[sampler(0)]],
+                              constant float& u [[buffer(0)]]) {
+      return t.sample(s, float2(u, 0.5));
+    }
+  )";
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "MIRRORONCE MSL compile failed");
+  MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+  pd.vertexFunction = [lib newFunctionWithName:@"vs_pt"];
+  pd.fragmentFunction = [lib newFunctionWithName:@"fs_sample"];
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+  check(pso != nil, "MIRRORONCE PSO failed");
+
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 4, 4);
+  auto sampleAt = [&](float u) {
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setFragmentTexture:tex atIndex:0];
+    [enc setFragmentSamplerState:samp atIndex:0];
+    [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "MIRRORONCE CB failed");
+    return readRgba32f(rt, 4, 4)[0];
+  };
+
+  const auto pMirNear = sampleAt(-0.125f);  // mirrors to +0.125 -> red
+  const auto pMirFar = sampleAt(-0.875f);   // mirrors to +0.875 -> white
+  const auto pClampNeg = sampleAt(-1.5f);   // clamps to edge (1.0) -> white
+  const auto pClampPos = sampleAt(1.5f);    // clamps to edge (1.0) -> white
+  check(pMirNear[0] > 0.9f && pMirNear[1] < 0.1f && pMirNear[2] < 0.1f,
+        "MIRRORONCE u=-0.125 must mirror to red");
+  check(pMirFar[0] > 0.9f && pMirFar[1] > 0.9f && pMirFar[2] > 0.9f,
+        "MIRRORONCE u=-0.875 must mirror to white");
+  check(pClampNeg[0] > 0.9f && pClampNeg[1] > 0.9f && pClampNeg[2] > 0.9f,
+        "MIRRORONCE u=-1.5 must clamp to edge (white)");
+  check(pClampPos[0] > 0.9f && pClampPos[1] > 0.9f && pClampPos[2] > 0.9f,
+        "MIRRORONCE u=+1.5 must clamp to edge (white)");
+  std::cout << "  MIRRORONCE (MirrorClampToEdge) GPU Grounding: PASS\n";
+}
+
+void testDepthClipModeClampGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  NSError* err = nil;
+  NSString* msl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    vertex float4 vs_far(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      return float4(pos[vid], 1.5, 1.0);
+    }
+    fragment float4 fs_red() {
+      return float4(1.0, 0.0, 0.0, 1.0);
+    }
+  )";
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "DepthClipMode MSL compile failed");
+  MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+  pd.vertexFunction = [lib newFunctionWithName:@"vs_far"];
+  pd.fragmentFunction = [lib newFunctionWithName:@"fs_red"];
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+  check(pso != nil, "DepthClipMode PSO failed");
+
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 4, 4);
+  auto drawWithClipMode = [&](MTLDepthClipMode mode) {
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setDepthClipMode:mode];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "DepthClipMode CB failed");
+    return readRgba32f(rt, 4, 4)[0];
+  };
+
+  const auto clipped = drawWithClipMode(MTLDepthClipModeClip);
+  const auto clamped = drawWithClipMode(MTLDepthClipModeClamp);
+  check(clipped[0] < 0.01f, "D3DRS_CLIPPING=TRUE (Clip) must discard z=1.5");
+  check(clamped[0] > 0.99f, "D3DRS_CLIPPING=FALSE (Clamp) must draw z=1.5");
+  std::cout << "  D3DRS_CLIPPING=FALSE (MTLDepthClipModeClamp) GPU Grounding: PASS\n";
+}
+
+void testLegacyFormatsUploadSampleAndReadbackGpuGrounding(id<MTLDevice> dev,
+                                                          id<MTLCommandQueue> q) {
+  NSError* err = nil;
+  NSString* msl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    vertex float4 vs_full(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      return float4(pos[vid], 0.0, 1.0);
+    }
+    fragment float4 fs_tex(float4 pos [[position]], texture2d<float> t [[texture(0)]]) {
+      constexpr sampler s(coord::normalized, filter::nearest);
+      return t.sample(s, float2(0.5, 0.5));
+    }
+  )";
+  id<MTLLibrary> lib = [dev newLibraryWithSource:msl options:nil error:&err];
+  check(lib != nil, "legacy format MSL compile failed");
+  MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+  pd.vertexFunction = [lib newFunctionWithName:@"vs_full"];
+  pd.fragmentFunction = [lib newFunctionWithName:@"fs_tex"];
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+  check(pso != nil, "legacy format PSO failed");
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 4, 4);
+
+  auto uploadAndSample = [&](core::Format fmt, std::span<const std::uint8_t> raw,
+                             std::uint32_t pitch) -> std::array<float, 4> {
+    core::TextureDesc desc{};
+    desc.type = core::TextureType::TwoD;
+    desc.width = 1u;
+    desc.height = 1u;
+    desc.depth = 1u;
+    desc.levels = 1u;
+    desc.format = fmt;
+    const auto policy = convert::toFormatMetalPolicy(desc, core::BackendLimits{});
+    MTLTextureDescriptor* td = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:static_cast<MTLPixelFormat>(policy.pixelFormat)
+                                     width:1
+                                    height:1
+                                 mipmapped:NO];
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+    id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    check(tex != nil, "legacy format backing tex failed");
+    std::vector<std::uint8_t> scratch;
+    const auto norm =
+        resources::Pool::normalizeTextureUploadBytes(fmt, 1u, 1u, 1u, pitch, pitch, raw, scratch);
+    [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1)
+           mipmapLevel:0
+             withBytes:norm.bytes.data()
+           bytesPerRow:norm.rowPitch];
+    MTLTextureSwizzleChannels sw{
+        toMtlSwizzle(policy.shaderReadSwizzle.r), toMtlSwizzle(policy.shaderReadSwizzle.g),
+        toMtlSwizzle(policy.shaderReadSwizzle.b), toMtlSwizzle(policy.shaderReadSwizzle.a)};
+    id<MTLTexture> view =
+        policy.needsShaderReadView
+            ? [tex newTextureViewWithPixelFormat:static_cast<MTLPixelFormat>(policy.pixelFormat)
+                                     textureType:MTLTextureType2D
+                                          levels:NSMakeRange(0, 1)
+                                          slices:NSMakeRange(0, 1)
+                                         swizzle:sw]
+            : tex;
+    check(view != nil, "legacy format swizzle view failed");
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setFragmentTexture:view atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "legacy format sample CB failed");
+    return readRgba32f(rt, 4, 4)[0];
+  };
+
+  // X4R4G4B4: X=0, R=15, G=3, B=10 -> (1.0, 3/15, 10/15, 1.0)
+  {
+    const std::uint8_t px[2] = {0x3au, 0x0fu};
+    const auto s = uploadAndSample(core::Format::X4R4G4B4, px, 2u);
+    check(std::fabs(s[0] - 1.0f) < 0.02f && std::fabs(s[1] - 3.0f / 15.0f) < 0.02f &&
+              std::fabs(s[2] - 10.0f / 15.0f) < 0.02f && std::fabs(s[3] - 1.0f) < 0.01f,
+          "X4R4G4B4 sample swizzle mismatch");
+  }
+  // A4L4: A=10, L=5 -> (5/15, 5/15, 5/15, 10/15)
+  {
+    const std::uint8_t px[1] = {0xa5u};
+    const auto s = uploadAndSample(core::Format::A4L4, px, 1u);
+    check(std::fabs(s[0] - 5.0f / 15.0f) < 0.02f && std::fabs(s[1] - 5.0f / 15.0f) < 0.02f &&
+              std::fabs(s[2] - 5.0f / 15.0f) < 0.02f && std::fabs(s[3] - 10.0f / 15.0f) < 0.02f,
+          "A4L4 sample expansion mismatch");
+  }
+  // L6V5U5: u=+15, v=-15, l=63 -> (1.0, -1.0, 1.0, 1.0)
+  {
+    const std::uint16_t v = static_cast<std::uint16_t>(15u | (17u << 5u) | (63u << 10u));
+    const std::uint8_t px[2] = {static_cast<std::uint8_t>(v & 0xffu),
+                                static_cast<std::uint8_t>(v >> 8u)};
+    const auto s = uploadAndSample(core::Format::L6V5U5, px, 2u);
+    check(std::fabs(s[0] - 1.0f) < 0.02f && std::fabs(s[1] + 1.0f) < 0.02f &&
+              std::fabs(s[2] - 1.0f) < 0.02f && std::fabs(s[3] - 1.0f) < 0.01f,
+          "L6V5U5 sample expansion mismatch");
+  }
+  // X8L8V8U8: u=+64, v=-64, l=128, x=0 -> (64/127, -64/127, 128/255, 1.0)
+  {
+    const std::uint8_t px[4] = {64u, static_cast<std::uint8_t>(static_cast<std::int8_t>(-64)), 128u,
+                                0u};
+    const auto s = uploadAndSample(core::Format::X8L8V8U8, px, 4u);
+    check(std::fabs(s[0] - 64.0f / 127.0f) < 0.02f && std::fabs(s[1] + 64.0f / 127.0f) < 0.02f &&
+              std::fabs(s[2] - 128.0f / 255.0f) < 0.02f && std::fabs(s[3] - 1.0f) < 0.01f,
+          "X8L8V8U8 sample expansion mismatch");
+  }
+  // CxV8U8: u=76 (~0.598), v=0 -> c=sqrt(1-u^2) (~0.801), a=1
+  {
+    const std::uint8_t px[2] = {76u, 0u};
+    const auto s = uploadAndSample(core::Format::CxV8U8, px, 2u);
+    check(std::fabs(s[0] - 76.0f / 127.0f) < 0.02f && std::fabs(s[1]) < 0.02f &&
+              std::fabs(s[2] - 0.801f) < 0.02f && std::fabs(s[3] - 1.0f) < 0.01f,
+          "CxV8U8 sample expansion mismatch");
+  }
+  // Pool::readbackSharedTextureLevel round-trip check for A4L4, L6V5U5, X8L8V8U8, CxV8U8
+  {
+    resources::Pool pool;
+    metal_base::MtlDeviceRef devRef{reinterpret_cast<std::uintptr_t>((__bridge void*)dev)};
+    auto checkRoundTrip = [&](core::Format fmt, std::vector<std::uint8_t> raw, std::uint32_t pitch,
+                              std::size_t cmpLen) {
+      core::TextureDesc d{};
+      d.type = core::TextureType::TwoD;
+      d.width = 2u;
+      d.height = 1u;
+      d.depth = 1u;
+      d.levels = 1u;
+      d.format = fmt;
+      d.pool = core::Pool::Managed;
+      const core::TextureHandle h = pool.createTexture(devRef, core::BackendLimits{}, d);
+      check(static_cast<bool>(h), "Pool::createTexture failed for legacy format");
+      auto staged = pool.stageTextureUploadWithOutcome(devRef, h, 0u, 2u, 1u, 1u, pitch, pitch,
+                                                       raw.data(), raw.size(), false);
+      check(staged.destinationPresent && staged.physicalBackingPresent && staged.subresourceValid,
+            "Pool upload failed for legacy format");
+      std::vector<std::uint8_t> rb(raw.size(), 0u);
+      check(pool.readbackSharedTextureLevel(h, 0u, 2u, 1u, 1u, pitch, pitch, rb),
+            "Pool::readbackSharedTextureLevel failed for legacy format");
+      check(std::memcmp(raw.data(), rb.data(), cmpLen) == 0,
+            "Pool legacy format readback byte mismatch");
+    };
+    checkRoundTrip(core::Format::A4L4, {0xa5u, 0x3cu}, 2u, 2u);
+    checkRoundTrip(core::Format::L6V5U5, {0x2fu, 0xfdu, 0x00u, 0x00u}, 4u, 4u);
+    checkRoundTrip(core::Format::X8L8V8U8, {64u, 192u, 128u, 0xffu, 0u, 127u, 255u, 0xffu}, 8u, 8u);
+    checkRoundTrip(core::Format::CxV8U8, {76u, 0u, 0u, 76u}, 4u, 4u);
+  }
+  std::cout << "  Legacy Formats (X4R4G4B4/A4L4/L6V5U5/X8L8V8U8/CxV8U8) GPU Grounding: PASS\n";
+}
+
+void testFfpVertexTweeningDualBackendGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  core::VertexDeclSnapshot decl{};
+  decl.elements = {
+      {0u, 0u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat3), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsagePosition), 0u},
+      {0u, 12u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat3), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsagePosition), 1u},
+      {0u, 24u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat3), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsageNormal), 0u},
+      {0u, 36u, static_cast<std::uint8_t>(ffp::kD3DDeclTypeFloat3), 0u,
+       static_cast<std::uint8_t>(ffp::kD3DDeclUsageNormal), 1u},
+  };
+  decl.streams[0].stride = 48u;
+  const auto layout = ffp::decodeFixedFunctionVertexLayout(decl);
+  check(layout.has_value() && layout->hasPosition1 && layout->hasNormal1,
+        "decodeFixedFunctionVertexLayout must recognize POSITION1/NORMAL1");
+
+  core::FfpVertexKey vk{};
+  vk.vertexBlend = 255u;  // D3DVBF_TWEENING
+  vk.lightingEnabled = true;
+  vk.normalizeNormals = true;
+  vk.lightEnabled[0] = true;
+  vk.lightType[0] = static_cast<std::uint32_t>(core::LightType::Directional);
+
+  drawshader::ShaderSourceContext ctx{};
+  ctx.vertexDecl = decl;
+  ctx.vsOutLayout = shaders::fullVSOutLayout();
+  ctx.useStageInVertexFetch = true;
+
+  auto irMod = ir::lowerFfpVertexToSsaIr(vk, ctx, false);
+  check(irMod.has_value() && ir::verifyIr(*irMod).has_value(),
+        "FFP tweening vertex SSA IR must lower and verify");
+  ir::optimizeSsaIr(*irMod, ir::IrOptOptions{.fastMath = true});
+  auto mslSrc = ir::tryEmitRuntimeMsl(*irMod);
+  check(mslSrc.has_value(), "FFP tweening vertex MSL emit failed");
+  auto airOut = air::emitSsaIrToMetallib(
+      *irMod, {.fastMath = true, .abiMode = air::AirAbiMode::RuntimeDirect});
+  check(airOut.has_value() && !airOut->metallibBytes.empty(),
+        "FFP tweening vertex Direct AIR emit failed");
+
+  NSError* err = nil;
+  NSString* fullMsl = [NSString stringWithUTF8String:mslSrc->c_str()];
+  id<MTLLibrary> vsLibMsl = [dev newLibraryWithSource:fullMsl options:nil error:&err];
+  check(vsLibMsl != nil, "FFP tweening MSL compile failed");
+  dispatch_data_t airData =
+      dispatch_data_create(airOut->metallibBytes.data(), airOut->metallibBytes.size(),
+                           dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> vsLibAir = [dev newLibraryWithData:airData error:&err];
+  check(vsLibAir != nil, "FFP tweening AIR metallib load failed");
+
+  NSString* fsMsl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    struct VSOutMsl {
+      float4 position [[position, invariant]];
+      float4 color;
+      float4 secondaryColor;
+      float4 texcoord0; float4 texcoord1; float4 texcoord2; float4 texcoord3;
+      float4 texcoord4; float4 texcoord5; float4 texcoord6; float4 texcoord7;
+      float fogFactor;
+      float pointSize [[point_size]];
+    };
+    struct VSOutAir {
+      float4 pos [[position]];
+      float4 color [[user(locn0)]];
+    };
+    fragment float4 fs_col_msl(VSOutMsl in [[stage_in]]) { return in.color; }
+    fragment float4 fs_col_air(VSOutAir in [[stage_in]]) { return in.color; }
+  )";
+  id<MTLLibrary> fsLib = [dev newLibraryWithSource:fsMsl options:nil error:&err];
+  check(fsLib != nil, "tween fs MSL failed");
+
+  MTLVertexDescriptor* vd = [[MTLVertexDescriptor alloc] init];
+  const auto spec = ffp::buildFfpVertexDescriptorSpec(
+      *layout, ffp::makeSyntheticFfpStreamFacts(*layout, 48u, true, true));
+  check(spec.has_value(), "buildFfpVertexDescriptorSpec failed for tween layout");
+  for (std::uint8_t i = 0u; i < spec->attributeCount; ++i) {
+    const auto& a = spec->attributes[i];
+    vd.attributes[a.attrIndex].format = MTLVertexFormatFloat3;
+    vd.attributes[a.attrIndex].offset = a.offset;
+    vd.attributes[a.attrIndex].bufferIndex = a.bufferIndex;
+  }
+  for (std::uint8_t i = 0u; i < spec->layoutCount; ++i) {
+    const auto& l = spec->layouts[i];
+    vd.layouts[l.bufferIndex].stride = l.stride;
+    vd.layouts[l.bufferIndex].stepFunction = MTLVertexStepFunctionPerVertex;
+  }
+
+  struct TweenVtx {
+    float p0[3], p1[3], n0[3], n1[3];
+  };
+  // Triangle at left (x=-1..0) when t=0, shifts right (x=0..+1) when t=1.
+  // Normal points away from light at t=0, toward light at t=1.
+  const TweenVtx verts[3] = {
+      {{-1.0f, -1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, 1.0f}},
+      {{0.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, 1.0f}},
+      {{0.0f, 1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, 1.0f}},
+  };
+  id<MTLBuffer> vbuf = [dev newBufferWithBytes:verts
+                                        length:sizeof(verts)
+                                       options:MTLResourceStorageModeShared];
+  state::FfpVsConsts c{};
+  for (std::size_t i = 0; i < 4; ++i) {
+    c.ffpWorldViewProj[i][i] = 1.0f;
+    c.ffpWorldView[i][i] = 1.0f;
+    c.ffpNormalMatrix[i][i] = 1.0f;
+  }
+  c.materialDiffuse = {1.0f, 1.0f, 1.0f, 1.0f};
+  c.lightDiffuse[0] = {1.0f, 1.0f, 1.0f, 1.0f};
+  c.lightDirection[0] = {0.0f, 0.0f, -1.0f, 0.0f};
+
+  id<MTLTexture> rt = makeRgba32fTarget(dev, 8, 8);
+  const std::array<std::tuple<const char*, id<MTLLibrary>, NSString*>, 2> backends{{
+      {"MSL", vsLibMsl, @"fs_col_msl"},
+      {"AIR", vsLibAir, @"fs_col_air"},
+  }};
+  for (const auto& [name, vsLib, fsName] : backends) {
+    MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+    pd.vertexFunction = [vsLib newFunctionWithName:@"dxmt9_vs"];
+    pd.fragmentFunction = [fsLib newFunctionWithName:fsName];
+    pd.vertexDescriptor = vd;
+    pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+    check(pso != nil, std::string("FFP tweening PSO failed for ") + name);
+
+    auto runTween = [&](float t) {
+      c.tweenFactor = t;
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+      rpd.colorAttachments[0].texture = rt;
+      rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.25, 0.0, 0.0, 1.0);
+      rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+      [enc setRenderPipelineState:pso];
+      [enc setVertexBuffer:vbuf offset:0 atIndex:spec->layouts[0].bufferIndex];
+      [enc setVertexBytes:&c length:sizeof(c) atIndex:3];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      check(cb.status == MTLCommandBufferStatusCompleted, "FFP tweening CB failed");
+      return readRgba32f(rt, 8, 8);
+    };
+
+    const auto img0 = runTween(0.0f);
+    const auto img1 = runTween(1.0f);
+    // At t=0: left pixel (2,6) is covered and dark (0.0); right pixel (6,6) is cleared (0.25).
+    check(img0[6 * 8 + 2][0] < 0.05f && std::fabs(img0[6 * 8 + 6][0] - 0.25f) < 0.02f,
+          std::string("FFP tweening t=0 position/normal mismatch on ") + name);
+    // At t=1: left pixel (2,6) is cleared (0.25); right pixel (6,6) is covered and lit (1.0).
+    check(std::fabs(img1[6 * 8 + 2][0] - 0.25f) < 0.02f && img1[6 * 8 + 6][0] > 0.95f,
+          std::string("FFP tweening t=1 position/normal mismatch on ") + name);
+  }
+  std::cout << "  D3DRS_TWEENFACTOR (FFP Vertex Tweening MSL + Direct AIR) GPU Grounding: PASS\n";
+}
+
+void testOrderedBayerDither16BitDualBackendGpuGrounding(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr NSUInteger kW = 8;
+  constexpr NSUInteger kH = 8;
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatB5G6R5Unorm
+                                                         width:kW
+                                                        height:kH
+                                                     mipmapped:NO];
+  rtDesc.storageMode = MTLStorageModeShared;
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  id<MTLTexture> rt16 = [dev newTextureWithDescriptor:rtDesc];
+
+  NSError* err = nil;
+  NSString* ffpVsMsl = @R"(
+    #include <metal_stdlib>
+    using namespace metal;
+    struct VSOutMsl {
+      float4 position [[position, invariant]];
+      float4 color;
+      float4 secondaryColor;
+      float4 texcoord0; float4 texcoord1; float4 texcoord2; float4 texcoord3;
+      float4 texcoord4; float4 texcoord5; float4 texcoord6; float4 texcoord7;
+      float fogFactor;
+      float pointSize [[point_size]];
+    };
+    struct VSOutAir {
+      float4 position [[position, invariant]];
+      float4 color [[user(locn0)]];
+      float4 secondaryColor [[user(locn1)]];
+      float4 texcoord0 [[user(locn2)]]; float4 texcoord1 [[user(locn3)]];
+      float4 texcoord2 [[user(locn4)]]; float4 texcoord3 [[user(locn5)]];
+      float4 texcoord4 [[user(locn6)]]; float4 texcoord5 [[user(locn7)]];
+      float4 texcoord6 [[user(locn8)]]; float4 texcoord7 [[user(locn9)]];
+      float fogFactor [[user(locn10)]];
+    };
+    vertex VSOutMsl vs_ffp_msl(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      VSOutMsl o{};
+      o.position = float4(pos[vid], 0.0, 1.0);
+      o.color = float4(1.0);
+      o.pointSize = 1.0f;
+      return o;
+    }
+    vertex VSOutAir vs_ffp_air(uint vid [[vertex_id]]) {
+      const float2 pos[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+      VSOutAir o{};
+      o.position = float4(pos[vid], 0.0, 1.0);
+      o.color = float4(1.0);
+      return o;
+    }
+  )";
+  id<MTLLibrary> ffpVsLib = [dev newLibraryWithSource:ffpVsMsl options:nil error:&err];
+  check(ffpVsLib != nil, "dither vs compile failed");
+
+  dxmt9::d3d9bc::ShaderIR dec{};
+  dec.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  dec.major = 2u;
+  dec.minor = 0u;
+  dec.hash = 0xd174e001ull;
+  auto reg = [](std::uint32_t type, std::uint32_t num, std::uint32_t swizOrMask) {
+    return (0x80000000u) | ((type & 0x7u) << 28u) | ((type & 0x18u) << 8u) | (swizOrMask << 16u) |
+           (num & 0x7ffu);
+  };
+  dxmt9::d3d9bc::D3DDecodedInstruction movInst{};
+  movInst.opcode = dxmt9::d3d9bc::kD3DSIO_MOV;
+  movInst.operands = {reg(8u, 0u, 0xfu), reg(2u, 0u, 0xe4u)};
+  dec.instructions.push_back(std::move(movInst));
+
+  auto buildFsLib = [&](std::uint8_t ditherPacked, bool useAir) -> id<MTLLibrary> {
+    drawshader::ShaderSourceContext ctx{};
+    ctx.vsOutLayout = shaders::fullVSOutLayout();
+    ctx.fogActive = false;
+    ctx.ditherTargetPacked = ditherPacked;
+    auto irMod = ir::lowerD3dbcToSsaIr(dec, false);
+    ir::lowerRuntimeAbi(irMod, &dec, ctx, true);
+    check(ir::verifyIr(irMod).has_value(), "dither PS IR failed verify");
+    if (useAir) {
+      auto airOut = air::emitSsaIrToMetallib(
+          irMod, {.fastMath = true, .abiMode = air::AirAbiMode::RuntimeDirect});
+      check(airOut.has_value(), "dither AIR emit failed");
+      dispatch_data_t d =
+          dispatch_data_create(airOut->metallibBytes.data(), airOut->metallibBytes.size(),
+                               dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+      id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
+      check(lib != nil, "dither AIR load failed");
+      return lib;
+    }
+    auto msl = ir::tryEmitRuntimeMsl(irMod);
+    check(msl.has_value(), "dither MSL emit failed");
+    id<MTLLibrary> lib = [dev newLibraryWithSource:[NSString stringWithUTF8String:msl->c_str()]
+                                           options:nil
+                                             error:&err];
+    check(lib != nil, "dither MSL compile failed");
+    return lib;
+  };
+
+  for (const bool useAir : {false, true}) {
+    id<MTLLibrary> fsOff = buildFsLib(0u, useAir);
+    id<MTLLibrary> fsOn = buildFsLib(1u, useAir);  // RT0 = B5G6R5
+    NSString* vsName = useAir ? @"vs_ffp_air" : @"vs_ffp_msl";
+    auto makePso = [&](id<MTLLibrary> fsLib) {
+      MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+      pd.vertexFunction = [ffpVsLib newFunctionWithName:vsName];
+      pd.fragmentFunction = [fsLib newFunctionWithName:@"dxmt9_fs"];
+      pd.colorAttachments[0].pixelFormat = MTLPixelFormatB5G6R5Unorm;
+      id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+      check(pso != nil,
+            std::string("dither PSO creation failed (") + (useAir ? "AIR" : "MSL") +
+                "): " + (err ? std::string(err.localizedDescription.UTF8String) : "unknown"));
+      return pso;
+    };
+    id<MTLRenderPipelineState> psoOff = makePso(fsOff);
+    id<MTLRenderPipelineState> psoOn = makePso(fsOn);
+
+    auto drawAndCountR = [&](id<MTLRenderPipelineState> pso, float r) {
+      state::PsConsts pc{};
+      pc.psFloatConst[0] = {r, 0.0f, 0.0f, 1.0f};
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+      rpd.colorAttachments[0].texture = rt16;
+      rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+      [enc setRenderPipelineState:pso];
+      [enc setFragmentBytes:&pc length:sizeof(pc) atIndex:0];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      check(cb.status == MTLCommandBufferStatusCompleted, "dither CB failed");
+      std::uint16_t raw[kW * kH]{};
+      [rt16 getBytes:raw bytesPerRow:kW * 2 fromRegion:MTLRegionMake2D(0, 0, kW, kH) mipmapLevel:0];
+      std::array<std::uint32_t, 32> hist{};
+      for (std::uint16_t px : raw) {
+        hist[(px >> 11u) & 0x1fu]++;
+      }
+      return hist;
+    };
+
+    const auto hOff = drawAndCountR(psoOff, 0.5f / 31.0f);
+    const auto hOn = drawAndCountR(psoOn, 0.5f / 31.0f);
+    const auto hZero = drawAndCountR(psoOn, 0.0f);
+    const auto hOne = drawAndCountR(psoOn, 1.0f);
+    check(hOff[0] == 64u || hOff[1] == 64u, "undithered 0.5/31 must be uniform");
+    check(hOn[0] == 32u && hOn[1] == 32u,
+          "4x4 Bayer dither at 0.5/31 must split 50/50 between 0 and 1");
+    check(hZero[0] == 64u, "dithered 0.0 must stay exact 0");
+    check(hOne[31] == 64u, "dithered 1.0 must stay exact 31");
+  }
+
+  // FFP pixel shader ordered 4x4 Bayer dithering on both MSL and Direct AIR.
+
+  core::FfpPixelKey ffpPk{};
+  ffpPk.hash = 0xd174f001ull;
+  ffpPk.stages[0].colorOp = static_cast<std::uint32_t>(core::TextureOp::SelectArg1);
+  ffpPk.stages[0].colorArg1 = dxmt9::api_constants::kD3DTA_TFACTOR;
+  ffpPk.stages[0].alphaOp = static_cast<std::uint32_t>(core::TextureOp::SelectArg1);
+  ffpPk.stages[0].alphaArg1 = dxmt9::api_constants::kD3DTA_TFACTOR;
+
+  auto buildFfpFsLib = [&](std::uint8_t ditherPacked, bool useAir) -> id<MTLLibrary> {
+    drawshader::ShaderSourceContext ctx{};
+    ctx.vsOutLayout = shaders::fullVSOutLayout();
+    ctx.fogActive = false;
+    ctx.ditherTargetPacked = ditherPacked;
+    auto irMod = ir::lowerFfpPixelToSsaIr(ffpPk, ctx, false);
+    check(irMod.has_value() && ir::verifyIr(*irMod).has_value(),
+          "FFP dither PS IR failed lower/verify");
+    ir::optimizeSsaIr(*irMod, ir::IrOptOptions{.fastMath = true});
+    if (useAir) {
+      auto airOut = air::emitSsaIrToMetallib(
+          *irMod, {.fastMath = true, .abiMode = air::AirAbiMode::RuntimeDirect});
+      check(airOut.has_value() && !airOut->metallibBytes.empty(), "FFP dither AIR emit failed");
+      dispatch_data_t d =
+          dispatch_data_create(airOut->metallibBytes.data(), airOut->metallibBytes.size(),
+                               dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+      id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
+      check(lib != nil, "FFP dither AIR load failed");
+      return lib;
+    }
+    auto msl = ir::tryEmitRuntimeMsl(*irMod);
+    check(msl.has_value(), "FFP dither MSL emit failed");
+    id<MTLLibrary> lib = [dev newLibraryWithSource:[NSString stringWithUTF8String:msl->c_str()]
+                                           options:nil
+                                             error:&err];
+    check(lib != nil, "FFP dither MSL compile failed");
+    return lib;
+  };
+
+  const std::uint32_t ffpPsSlot =
+      shaders::generated::canonicalBufferSlot(false, shaders::generated::MslBufferRole::FfpPs, 0u)
+          .value_or(3u);
+  for (const bool useAir : {false, true}) {
+    id<MTLLibrary> fsOff = buildFfpFsLib(0u, useAir);
+    id<MTLLibrary> fsOn = buildFfpFsLib(1u, useAir);
+    NSString* vsName = useAir ? @"vs_ffp_air" : @"vs_ffp_msl";
+    auto makePso = [&](id<MTLLibrary> fsLib) {
+      MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
+      pd.vertexFunction = [ffpVsLib newFunctionWithName:vsName];
+      pd.fragmentFunction = [fsLib newFunctionWithName:@"dxmt9_fs"];
+      pd.colorAttachments[0].pixelFormat = MTLPixelFormatB5G6R5Unorm;
+      id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+      check(pso != nil, std::string("FFP dither PSO creation failed for ") +
+                            (useAir ? "AIR" : "MSL") + ": " +
+                            (err ? std::string(err.localizedDescription.UTF8String) : "unknown"));
+      return pso;
+    };
+    id<MTLRenderPipelineState> psoOff = makePso(fsOff);
+    id<MTLRenderPipelineState> psoOn = makePso(fsOn);
+
+    auto drawAndCountR = [&](id<MTLRenderPipelineState> pso, float r) {
+      state::FfpPsConsts fpc{};
+      fpc.textureFactor = {r, 0.0f, 0.0f, 1.0f};
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+      rpd.colorAttachments[0].texture = rt16;
+      rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+      [enc setRenderPipelineState:pso];
+      [enc setFragmentBytes:&fpc length:sizeof(fpc) atIndex:ffpPsSlot];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      check(cb.status == MTLCommandBufferStatusCompleted, "FFP dither CB failed");
+      std::uint16_t raw[kW * kH]{};
+      [rt16 getBytes:raw bytesPerRow:kW * 2 fromRegion:MTLRegionMake2D(0, 0, kW, kH) mipmapLevel:0];
+      std::array<std::uint32_t, 32> hist{};
+      for (std::uint16_t px : raw) {
+        hist[(px >> 11u) & 0x1fu]++;
+      }
+      return hist;
+    };
+
+    const auto hOff = drawAndCountR(psoOff, 0.5f / 31.0f);
+    const auto hOn = drawAndCountR(psoOn, 0.5f / 31.0f);
+    const auto hZero = drawAndCountR(psoOn, 0.0f);
+    const auto hOne = drawAndCountR(psoOn, 1.0f);
+    check(hOff[0] == 64u || hOff[1] == 64u, "undithered FFP 0.5/31 must be uniform");
+    check(hOn[0] == 32u && hOn[1] == 32u,
+          "FFP 4x4 Bayer dither at 0.5/31 must split 50/50 between 0 and 1");
+    check(hZero[0] == 64u, "FFP dithered 0.0 must stay exact 0");
+    check(hOne[31] == 64u, "FFP dithered 1.0 must stay exact 31");
+  }
+  std::cout << "  D3DRS_DITHERENABLE (16-bit 4x4 Bayer MSL + Direct AIR) GPU Grounding: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -1931,6 +2634,11 @@ int main() {
       testAsyncLatestFrameRingGpuGrounding(dev, q);
       testAliasSameSizeDepthGpuGrounding(dev, q);
       testStrictFloatEmulationGpuGrounding(dev, q);
+      testMirrorOnceGpuGrounding(dev, q);
+      testDepthClipModeClampGpuGrounding(dev, q);
+      testLegacyFormatsUploadSampleAndReadbackGpuGrounding(dev, q);
+      testFfpVertexTweeningDualBackendGpuGrounding(dev, q);
+      testOrderedBayerDither16BitDualBackendGpuGrounding(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "semantics_metal_gpu_oracle_spec FAIL: " << ex.what() << "\n";
       return 1;

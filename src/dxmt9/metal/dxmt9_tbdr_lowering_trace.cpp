@@ -506,13 +506,18 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             rtSubMasks[s] = ops.resolveSurfaceSubresourceMask(scratch.renderTargets[s]);
           }
         }
-        if (scratch.depthStencil) {
-          session.noteDiscardableSurface(scratch.depthStencil, ops);
+        const core::Handle effectiveDs =
+            (scratch.depthStencil && ops.resolveDepthStencilCompatibleWithRenderTargets(
+                                         scratch.renderTargets, scratch.depthStencil))
+                ? scratch.depthStencil
+                : core::Handle{};
+        if (effectiveDs) {
+          session.noteDiscardableSurface(effectiveDs, ops);
         }
         const std::uint64_t dsSubMask =
-            scratch.depthStencil ? ops.resolveSurfaceSubresourceMask(scratch.depthStencil) : 0u;
+            effectiveDs ? ops.resolveSurfaceSubresourceMask(effectiveDs) : 0u;
         const std::uint8_t dsMask =
-            scratch.depthStencil ? ops.resolveSurfaceSupportedAspectMask(scratch.depthStencil) : 0u;
+            effectiveDs ? ops.resolveSurfaceSupportedAspectMask(effectiveDs) : 0u;
         const auto access = computeTracedDrawAccess(scratch, dsMask, rtOwningIds);
         std::span<const std::byte> upV, upI;
         if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
@@ -529,13 +534,13 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.opId = opId;
         d.rts = rtOwningIds;
         d.rtSubMasks = rtSubMasks;
-        d.ds = scratch.depthStencil ? ops.resolveOwningTextureId(scratch.depthStencil) : 0u;
+        d.ds = effectiveDs ? ops.resolveOwningTextureId(effectiveDs) : 0u;
         d.dsSubMask = dsSubMask;
         d.colorWriteMask = access.colorWriteMask;
         d.writesDepth = access.writesDepth;
         d.writesStencil = access.writesStencil;
         d.fullOverColorMask = static_cast<std::uint8_t>(overwriteMask & 0x0fu);
-        d.fullOverDepth = (overwriteMask & 0x10u) != 0u;
+        d.fullOverDepth = effectiveDs ? ((overwriteMask & 0x10u) != 0u) : false;
         d.fullOverStencil = false;
         d.readsDepth = access.readsDepth;
         d.readsStencil = access.readsStencil;

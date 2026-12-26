@@ -248,6 +248,7 @@ private def cppCoreFormats : List (String × D3dFormat) :=
   , ("A1R5G5B5", .a1r5g5b5)
   , ("X1R5G5B5", .x1r5g5b5)
   , ("A4R4G4B4", .a4r4g4b4)
+  , ("X4R4G4B4", .x4r4g4b4)
   , ("A8", .a8)
   , ("A16B16G16R16F", .a16b16g16r16f)
   , ("A32B32G32R32F", .a32b32g32r32f)
@@ -263,9 +264,13 @@ private def cppCoreFormats : List (String × D3dFormat) :=
   , ("L8", .l8)
   , ("L16", .l16)
   , ("A8L8", .a8l8)
+  , ("A4L4", .a4l4)
   , ("V8U8", .v8u8)
   , ("Q8W8V8U8", .q8w8v8u8)
   , ("V16U16", .v16u16)
+  , ("L6V5U5", .l6v5u5)
+  , ("X8L8V8U8", .x8l8v8u8)
+  , ("CxV8U8", .cxv8u8)
   , ("DXT1", .dxt1)
   , ("DXT2", .dxt3)
   , ("DXT3", .dxt3)
@@ -537,6 +542,11 @@ def emitStateTablesHeader : String :=
         (minFilter : "std::uint32_t", magFilter : "std::uint32_t", rawMaxAniso : "std::uint32_t",
          depthCompare : "bool", isFetch4 : "bool", hasOverride : "bool",
          overrideLevel : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , "// Proved 16-bit render target ordered 4x4 Bayer dither classifier (StateFormatSemantics.lean)."
+    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.ditherTargetKindFromMetalFormat
+        as "ditherTargetKindRaw"
+        (metalFmtRaw : "std::uint32_t") -> "std::uint8_t"
     , ""
     , "// W1.2: Unified view & shader-read one-fill suppression policy (StateFormatSemantics.lean)."
     , "enum class SuppressedSwizzleKind : std::uint8_t {"
@@ -1295,6 +1305,7 @@ def emitTbdrPassTablesHeader : String :=
     , "  bool fillChanged = false;"
     , "  bool cullChanged = false;"
     , "  bool biasChanged = false;"
+    , "  bool depthClipChanged = false;"
     , "};"
     , ""
     , dxmt9_cpp_fn% Dxmt9State.BindingShadow.decidePsoBindScalar
@@ -1330,10 +1341,12 @@ def emitTbdrPassTablesHeader : String :=
         as "shadowDecideRasterizerDelta"
         (hasBound : "bool", lastFill : "std::uint32_t", lastCull : "std::uint32_t",
          lastDepth : "std::uint32_t", lastSlope : "std::uint32_t",
+         lastDepthClip : "std::uint32_t",
          fill : "std::uint32_t", cull : "std::uint32_t",
-         depth : "std::uint32_t", slope : "std::uint32_t") -> "ShadowRasterizerDelta"
+         depth : "std::uint32_t", slope : "std::uint32_t",
+         depthClip : "std::uint32_t") -> "ShadowRasterizerDelta"
         structs (Dxmt9State.BindingShadow.RasterizerBindDelta.mk => "ShadowRasterizerDelta"
-                   ["bool", "bool", "bool", "bool"])
+                   ["bool", "bool", "bool", "bool", "bool"])
     , ""
     , "// ============================================================================"
     , "// Stage 1-B2: ProgressLedger Monotonic Watermark & Fail-Stop Rebase Kernels"

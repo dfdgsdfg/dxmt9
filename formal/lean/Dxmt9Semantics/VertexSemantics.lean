@@ -368,6 +368,8 @@ def classifyFfpDeclAttribute (stream usage usageIndex declType : Nat) : Nat :=
   else if usage == 1 && usageIndex == 0 then 7
   else if usage == 2 && usageIndex == 0 then 8
   else if usage == 5 && usageIndex < 8 then 9 + usageIndex
+  else if usage == 0 && usageIndex == 1 then 17
+  else if usage == 3 && usageIndex == 1 then 18
   else 0
 
 /-- Runtime StageIn stream eligibility predicate shared by multi-stream FFP
@@ -413,6 +415,15 @@ theorem ffp_decl_classify_stream_invariant (stream usage usageIndex declType : N
   unfold classifyFfpDeclAttribute kMaxVertexStreams at *
   have hnot : ¬ (stream ≥ 16) := by omega
   simp [hnot]
+
+theorem ffp_decl_classify_tween_attrs_invariant (stream declType : Nat)
+    (hs : stream < kMaxVertexStreams) (ht : declType ≤ 16) :
+    classifyFfpDeclAttribute stream 0 1 declType = 17 ∧
+    classifyFfpDeclAttribute stream 3 1 declType = 18 := by
+  unfold classifyFfpDeclAttribute kMaxVertexStreams at *
+  have hnot : ¬ (stream ≥ 16) := by omega
+  have hdt : ¬ (declType > 16) := by omega
+  simp [hnot, hdt]
 
 /-- **R-VERIF-23.5 (3)**: `ffpStageInStreamEligible` guarantees valid stream
     bounds, positive 4-byte-aligned stride, and non-zero instance divisor. -/

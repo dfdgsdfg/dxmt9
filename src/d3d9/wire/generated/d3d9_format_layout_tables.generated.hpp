@@ -41,7 +41,7 @@ struct FormatLayoutInfo {
     case 28u:
       return FormatLayoutInfo{1u, 1u, 1u, false, true, false};
     case 30u:
-      return FormatLayoutInfo{1u, 1u, 2u, false, false, false};
+      return FormatLayoutInfo{1u, 1u, 2u, false, true, false};
     case 31u:
       return FormatLayoutInfo{1u, 1u, 4u, false, true, false};
     case 32u:

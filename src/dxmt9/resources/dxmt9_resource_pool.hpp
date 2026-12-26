@@ -553,12 +553,13 @@ constexpr std::uint8_t computeDirectTextureShape(core::TextureType type,
       !depth &&
       (format == Format::A8R8G8B8 || format == Format::X8R8G8B8 || format == Format::A8B8G8R8 ||
        format == Format::X8B8G8R8 || format == Format::R5G6B5 || format == Format::X1R5G5B5 ||
-       format == Format::A1R5G5B5 || format == Format::A4R4G4B4 || format == Format::A8 ||
-       format == Format::L8 || format == Format::A8L8 || format == Format::DXT1 ||
-       format == Format::DXT2 || format == Format::DXT3 || format == Format::DXT4 ||
-       format == Format::DXT5 || format == Format::A16B16G16R16F || format == Format::G16R16F ||
-       format == Format::R16F || format == Format::V8U8 || format == Format::Q8W8V8U8 ||
-       format == Format::ATI1 || format == Format::ATI2);
+       format == Format::A1R5G5B5 || format == Format::A4R4G4B4 || format == Format::X4R4G4B4 ||
+       format == Format::A8 || format == Format::L8 || format == Format::A8L8 ||
+       format == Format::A4L4 || format == Format::DXT1 || format == Format::DXT2 ||
+       format == Format::DXT3 || format == Format::DXT4 || format == Format::DXT5 ||
+       format == Format::A16B16G16R16F || format == Format::G16R16F || format == Format::R16F ||
+       format == Format::V8U8 || format == Format::Q8W8V8U8 || format == Format::ATI1 ||
+       format == Format::ATI2);
   return static_cast<std::uint8_t>(1u | (static_cast<std::uint8_t>(type) << 1u) |
                                    (shadowDepth ? 0x10u : 0u) | (halfSafe ? 0x20u : 0u) |
                                    (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u));
@@ -1623,9 +1624,17 @@ public:
   };
   InlineTextureUploadTarget inspectTextureForInlineUpload(core::TextureHandle handle,
                                                           u32 level) const;
-  static std::span<const std::uint8_t> normalizeTextureUploadBytes(
-      core::Format format, u32 width, u32 height, u32 depth, u32 pitch, u32 slicePitch,
-      std::span<const std::uint8_t> bytes, std::vector<std::uint8_t>& scratch);
+  struct NormalizedTextureUpload {
+    std::span<const std::uint8_t> bytes{};
+    u32 rowPitch = 0u;
+    u32 slicePitch = 0u;
+    u32 elementBytes = 0u;
+  };
+  static NormalizedTextureUpload normalizeTextureUploadBytes(core::Format format, u32 width,
+                                                             u32 height, u32 depth, u32 pitch,
+                                                             u32 slicePitch,
+                                                             std::span<const std::uint8_t> bytes,
+                                                             std::vector<std::uint8_t>& scratch);
 
   struct TextureUploadStageResult {
     std::optional<StagingCopy> staging{};

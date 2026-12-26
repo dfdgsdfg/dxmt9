@@ -194,6 +194,7 @@ struct ShaderVariantKey {
   u64 floatRtOneFillPacked = 0;
   std::uint16_t halfSampleSafeMask = 0u;
   std::uint16_t ps1ProjectedDivisorPacked = 0u;
+  std::uint8_t ditherTargetPacked = 0u;
   bool useStageInVertexFetch = false;
   u64 vertexDescriptorHash = 0;
   u32 sampleCount = 1;
@@ -234,6 +235,7 @@ struct ShaderVariantKey {
            floatRtOneFillPacked == rhs.floatRtOneFillPacked &&
            halfSampleSafeMask == rhs.halfSampleSafeMask &&
            ps1ProjectedDivisorPacked == rhs.ps1ProjectedDivisorPacked &&
+           ditherTargetPacked == rhs.ditherTargetPacked &&
            useStageInVertexFetch == rhs.useStageInVertexFetch &&
            vertexDescriptorHash == rhs.vertexDescriptorHash && sampleCount == rhs.sampleCount &&
            textureTypes == rhs.textureTypes && colorFormats == rhs.colorFormats &&

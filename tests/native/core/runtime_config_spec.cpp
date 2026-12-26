@@ -457,9 +457,12 @@ void testDxvkOptionsAndProfileCatalog() {
             !def.lenientClear && def.countLosableResources && !def.deviceLossOnFocusLoss &&
             def.allowDiscard && def.allowDirectBufferMapping && !def.modeCountCompatibility &&
             def.textureMemoryMiB == -1 && !def.memoryTrackTest && !def.disableA8RT &&
-            !def.supportX4R4G4B4 && !def.cachedWriteOnlyBuffers &&
+            def.supportX4R4G4B4 && !def.cachedWriteOnlyBuffers &&
             !def.forceSamplerTypeSpecConstants && !def.extraFrontbuffer,
         "DXVK compatibility options must retain strict defaults");
+  const auto noX4 = parseRuntimeConfig("d3d9.supportX4R4G4B4 = False\n", "", "unlisted_title.exe",
+                                       nullptr, nullptr);
+  check(!noX4.supportX4R4G4B4, "d3d9.supportX4R4G4B4 = False must disable X4R4G4B4");
 
   // 2. Steam-optional DXVK catalog lookups.
   const auto bl2 = parseRuntimeConfig("", "", "Borderlands2.exe", nullptr, nullptr);

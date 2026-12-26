@@ -11,7 +11,9 @@
 #include "dxmt9_objc_handle.hpp"
 #include "generated/dxmt9_state_tables.generated.hpp"
 
+#include <array>
 #include <cstdint>
+#include <span>
 
 namespace dxmt9::convert {
 
@@ -47,6 +49,25 @@ float toMetalDepthBiasConstant(float normalizedBias, core::Format logicalDepthFo
 
 bool formatHasStencilAspect(core::Format format);
 bool formatHasDepthAspect(core::Format format);
+
+[[nodiscard]] inline constexpr std::uint8_t packDitherTargetKinds(
+    bool ditherEnable, std::span<const std::uint32_t> colorFormats) noexcept {
+  if (!ditherEnable) return 0u;
+  std::uint8_t packed = 0u;
+  const std::size_t n =
+      colorFormats.size() < core::kMaxRenderTargets ? colorFormats.size() : core::kMaxRenderTargets;
+  for (std::size_t i = 0u; i < n; ++i) {
+    const std::uint8_t kind = generated::ditherTargetKindRaw(colorFormats[i]);
+    packed = static_cast<std::uint8_t>(packed | ((kind & 0x3u) << (i * 2u)));
+  }
+  return packed;
+}
+
+[[nodiscard]] inline constexpr std::uint8_t packDitherTargetKinds(
+    bool ditherEnable,
+    const std::array<std::uint32_t, core::kMaxRenderTargets>& colorFormats) noexcept {
+  return packDitherTargetKinds(ditherEnable, std::span<const std::uint32_t>(colorFormats));
+}
 
 metal_base::TextureType toTextureType(core::TextureType type, bool multisample);
 bool formatNeedsShaderReadSwizzle(core::Format format);

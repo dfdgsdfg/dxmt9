@@ -191,6 +191,9 @@ public:
   std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override;
   std::uint8_t resolveSampledTextureAspect(core::Handle tex) const noexcept override;
   std::uint8_t resolveSurfaceSupportedAspectMask(core::Handle surface) const noexcept override;
+  bool resolveDepthStencilCompatibleWithRenderTargets(
+      const std::array<core::Handle, core::kMaxRenderTargets>& renderTargets,
+      core::Handle depthStencil) const noexcept override;
   bool resolveSurfaceTraceState(core::Handle surface, std::uint64_t& owningId,
                                 std::uint8_t& undefMask, bool& isMemoryless,
                                 bool& isDepthStencil) const noexcept override;

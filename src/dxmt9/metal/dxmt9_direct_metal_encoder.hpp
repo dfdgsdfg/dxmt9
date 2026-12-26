@@ -289,6 +289,13 @@ public:
     (void)surface;
     return 1u;
   }
+  virtual bool resolveDepthStencilCompatibleWithRenderTargets(
+      const std::array<core::Handle, core::kMaxRenderTargets>& renderTargets,
+      core::Handle depthStencil) const noexcept {
+    (void)renderTargets;
+    (void)depthStencil;
+    return true;
+  }
   virtual bool resolveSurfaceTraceState(core::Handle surface, std::uint64_t& owningId,
                                         std::uint8_t& undefMask, bool& isMemoryless,
                                         bool& isDepthStencil) const noexcept {

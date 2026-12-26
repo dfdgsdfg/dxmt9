@@ -387,7 +387,8 @@ std::string serializeAbiTraceV1(
      << (cfg.clampPointSize ? 1u : 0u) << ' ' << (cfg.alphaTestActive ? 1u : 0u) << ' '
      << (cfg.fogActive ? 1u : 0u) << ' ' << cfg.fogMode << ' ' << cfg.colorOutputCount << ' '
      << cfg.halfColorOutputMask << ' ' << (cfg.writesDepth ? 1u : 0u) << ' '
-     << (cfg.multisampleMaskActive ? 1u : 0u) << ' ' << (cfg.hasPointCoordInput ? 1u : 0u) << '\n';
+     << (cfg.multisampleMaskActive ? 1u : 0u) << ' ' << (cfg.hasPointCoordInput ? 1u : 0u) << ' '
+     << static_cast<u32>(cfg.ditherTargetPacked) << '\n';
   os << "ABI_INPUT_TILES " << cfg.fusedTilePairs.size();
   for (const auto& [smp, slot] : cfg.fusedTilePairs) {
     os << ' ' << smp << ' ' << slot;

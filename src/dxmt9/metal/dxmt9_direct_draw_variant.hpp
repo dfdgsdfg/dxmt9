@@ -159,6 +159,8 @@ struct ResolvedDrawVariant {
   }
   key.vsDirectBankedFloat = facts.vsDirectBankedFloat;
   key.psDirectBankedFloat = facts.psDirectBankedFloat;
+  key.ditherTargetPacked = convert::packDitherTargetKinds(
+      s.renderStates[core::RS_DITHER_ENABLE] != 0u, facts.colorFormats);
   if (facts.hasProgrammablePixelShader) {
     std::uint16_t halfMask = 0u;
     std::uint32_t psSamp = facts.psUsedSamplerMask & 0xffffu;
@@ -232,6 +234,7 @@ inline void applyResolvedVariantToSourceContext(drawshader::ShaderSourceContext&
   source.psDirectBankedFloat = key.psDirectBankedFloat;
   source.halfSampleSafeMask = key.halfSampleSafeMask;
   source.ps1ProjectedDivisorPacked = key.ps1ProjectedDivisorPacked;
+  source.ditherTargetPacked = key.ditherTargetPacked;
   source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
   source.multisampleMaskActive = key.multisampleMaskActive;
   if (key.usesColorAttachmentMapping) {

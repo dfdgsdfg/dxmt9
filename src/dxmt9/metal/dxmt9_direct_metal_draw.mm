@@ -305,8 +305,10 @@ struct DirectRenderEncoder {
                                                      static_cast<SEL>(imps->selSetCull),
                                                      static_cast<MTLCullMode>(cullMode));
     }
-    if (delta.initClipWinding) {
+    if (delta.initClipWinding || delta.depthClipChanged) {
       [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
+    }
+    if (delta.initClipWinding) {
       [enc4 setFrontFacingWinding:static_cast<MTLWinding>(winding)];
     }
     if (delta.biasChanged) {
@@ -1414,12 +1416,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const auto fillMode = s.renderStates[RS_FILL_MODE] == 2 ? metal_base::TriangleFillMode::Lines
                                                             : metal_base::TriangleFillMode::Fill;
     const auto cullMode = convert::toCullMode(s.renderStates[RS_CULL_MODE]);
+    const auto depthClipMode = s.renderStates[RS_CLIPPING] != 0u ? metal_base::DepthClipMode::Clip
+                                                                 : metal_base::DepthClipMode::Clamp;
     const float slopeBias = std::bit_cast<float>(s.renderStates[RS_SLOPE_SCALE_DEPTH_BIAS]);
     if (const auto delta = bindingShadow_.decideRasterizerBindDelta(
             static_cast<std::uint32_t>(fillMode), static_cast<std::uint32_t>(cullMode),
-            std::bit_cast<u32>(bias), std::bit_cast<u32>(slopeBias));
+            std::bit_cast<u32>(bias), std::bit_cast<u32>(slopeBias),
+            static_cast<std::uint32_t>(depthClipMode));
         delta.any()) {
-      encoder.setRasterizerStateDelta(delta, fillMode, cullMode, metal_base::DepthClipMode::Clip,
+      encoder.setRasterizerStateDelta(delta, fillMode, cullMode, depthClipMode,
                                       metal_base::Winding::Clockwise, bias, slopeBias, 0);
     }
     clean(s, DirectDirtyMask::CullRasterizer);

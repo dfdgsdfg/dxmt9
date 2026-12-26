@@ -83,7 +83,7 @@ void checkInfo(Format format, BackendPixelFormat backend, FormatClass support,
 
 void testFormatTableCoverageAndClassifierPolicy() {
   const auto& table = formatTable();
-  constexpr auto kLastFormatIndex = static_cast<std::size_t>(Format::INDEX32);
+  constexpr auto kLastFormatIndex = static_cast<std::size_t>(Format::X8L8V8U8);
   checkEq(table.size(), kLastFormatIndex,
           "format table covers every non-Unknown public enum value");
 
@@ -187,8 +187,16 @@ void testUnsupportedFormatBehavior() {
 
   checkInfo(Format::R8G8B8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 3u, false, false,
             false);
-  checkInfo(Format::CxV8U8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 0u, false, false,
+  checkInfo(Format::X4R4G4B4, BackendPixelFormat::ABGR4Unorm, FormatClass::Optional, 2u, false,
+            false, false);
+  checkInfo(Format::A4L4, BackendPixelFormat::RG8Unorm, FormatClass::Required, 1u, false, false,
             false);
+  checkInfo(Format::L6V5U5, BackendPixelFormat::RGBA16Float, FormatClass::Required, 2u, false,
+            false, false);
+  checkInfo(Format::X8L8V8U8, BackendPixelFormat::RGBA16Float, FormatClass::Required, 4u, false,
+            false, false);
+  checkInfo(Format::CxV8U8, BackendPixelFormat::RGBA16Float, FormatClass::Required, 2u, false,
+            false, false);
   checkInfo(Format::S8_LOCKABLE, BackendPixelFormat::Unknown, FormatClass::Unsupported, 1u, false,
             false, false);
   check(!formatSupportsUsage(Format::P8, UsageTexture, defaultLimits()),

@@ -33,6 +33,7 @@ structure RasterizerState where
   cullMode : Nat := 0
   depthBiasBits : Nat := 0
   slopeBiasBits : Nat := 0
+  depthClipMode : Nat := 0
   deriving Repr, DecidableEq, BEq
 
 structure RasterizerBindDelta where
@@ -40,10 +41,11 @@ structure RasterizerBindDelta where
   fillChanged : Bool := false
   cullChanged : Bool := false
   biasChanged : Bool := false
+  depthClipChanged : Bool := false
   deriving Repr, DecidableEq, BEq
 
 def RasterizerBindDelta.any (d : RasterizerBindDelta) : Bool :=
-  d.initClipWinding || d.fillChanged || d.cullChanged || d.biasChanged
+  d.initClipWinding || d.fillChanged || d.cullChanged || d.biasChanged || d.depthClipChanged
 
 structure StreamSlot where
   handle : Nat := 0
@@ -229,13 +231,18 @@ def decideRasterizerBindDelta (sh : Shadow) (next : RasterizerState) :
     Shadow × RasterizerBindDelta :=
   let delta : RasterizerBindDelta :=
     if !sh.hasRasterizer then
-      { initClipWinding := true, fillChanged := true, cullChanged := true, biasChanged := true }
+      { initClipWinding := true
+      , fillChanged := true
+      , cullChanged := true
+      , biasChanged := true
+      , depthClipChanged := true }
     else
       { initClipWinding := false
       , fillChanged := sh.lastRasterizer.fillMode != next.fillMode
       , cullChanged := sh.lastRasterizer.cullMode != next.cullMode
       , biasChanged := sh.lastRasterizer.depthBiasBits != next.depthBiasBits ||
-                       sh.lastRasterizer.slopeBiasBits != next.slopeBiasBits }
+                       sh.lastRasterizer.slopeBiasBits != next.slopeBiasBits
+      , depthClipChanged := sh.lastRasterizer.depthClipMode != next.depthClipMode }
   ({ sh with hasRasterizer := true, lastRasterizer := next }, delta)
 
 /-! ### Hardware Application Helpers -/
@@ -271,7 +278,8 @@ def applyRasterizerDelta (hw : HwState) (next : RasterizerState) (d : Rasterizer
       { fillMode := if d.fillChanged then next.fillMode else hw.rasterizer.fillMode
       , cullMode := if d.cullChanged then next.cullMode else hw.rasterizer.cullMode
       , depthBiasBits := if d.biasChanged then next.depthBiasBits else hw.rasterizer.depthBiasBits
-      , slopeBiasBits := if d.biasChanged then next.slopeBiasBits else hw.rasterizer.slopeBiasBits } }
+      , slopeBiasBits := if d.biasChanged then next.slopeBiasBits else hw.rasterizer.slopeBiasBits
+      , depthClipMode := if d.depthClipChanged then next.depthClipMode else hw.rasterizer.depthClipMode } }
 
 /-! ### Unbounded Soundness & Invalidation Preservation Theorems -/
 
@@ -623,14 +631,16 @@ theorem decideRasterizerBindDelta_sound {sh : Shadow} {hw : HwState}
            then next.depthBiasBits else hw.rasterizer.depthBiasBits)
           (if ((sh.lastRasterizer.depthBiasBits != next.depthBiasBits) ||
                (sh.lastRasterizer.slopeBiasBits != next.slopeBiasBits)) = true
-           then next.slopeBiasBits else hw.rasterizer.slopeBiasBits) = next := by
+           then next.slopeBiasBits else hw.rasterizer.slopeBiasBits)
+          (if (sh.lastRasterizer.depthClipMode != next.depthClipMode) = true
+           then next.depthClipMode else hw.rasterizer.depthClipMode) = next := by
       rw [hprev.2]
       cases hlr : sh.lastRasterizer with
-      | mk fm cm db sb =>
+      | mk fm cm db sb dc =>
         cases next with
-        | mk fm2 cm2 db2 sb2 =>
+        | mk fm2 cm2 db2 sb2 dc2 =>
           simp only [RasterizerState.mk.injEq]
-          refine ⟨?_, ?_, ?_, ?_⟩
+          refine ⟨?_, ?_, ?_, ?_, ?_⟩
           · by_cases h : fm = fm2 <;> simp [h]
           · by_cases h : cm = cm2 <;> simp [h]
           · by_cases hd : db = db2
@@ -639,6 +649,7 @@ theorem decideRasterizerBindDelta_sound {sh : Shadow} {hw : HwState}
           · by_cases hd : db = db2
             · by_cases hs : sb = sb2 <;> simp [hd, hs]
             · simp [hd]
+          · by_cases h : dc = dc2 <;> simp [h]
     refine ⟨?_, hprev.1, hrastEq⟩
     exact
       { psoMatch := hInv.psoMatch
@@ -675,14 +686,20 @@ def decideSimpleHandleSlotBind (valid : Bool) (curHandle handle : Nat) : Bool :=
   !(valid && curHandle == handle)
 
 def decideRasterizerDeltaScalar (hasBound : Bool)
-    (lastFill lastCull lastDepth lastSlope fill cull depth slope : Nat) : RasterizerBindDelta :=
+    (lastFill lastCull lastDepth lastSlope lastDepthClip
+     fill cull depth slope depthClip : Nat) : RasterizerBindDelta :=
   if !hasBound then
-    { initClipWinding := true, fillChanged := true, cullChanged := true, biasChanged := true }
+    { initClipWinding := true
+    , fillChanged := true
+    , cullChanged := true
+    , biasChanged := true
+    , depthClipChanged := true }
   else
     { initClipWinding := false
     , fillChanged := lastFill != fill
     , cullChanged := lastCull != cull
-    , biasChanged := lastDepth != depth || lastSlope != slope }
+    , biasChanged := lastDepth != depth || lastSlope != slope
+    , depthClipChanged := lastDepthClip != depthClip }
 
 theorem decidePsoBindScalar_eq (sh : Shadow) (psoHandle : Nat) :
     decidePsoBindScalar sh.lastBoundPso psoHandle = (decidePsoBind sh psoHandle).2 := by
@@ -735,7 +752,9 @@ theorem decideRasterizerDeltaScalar_eq (sh : Shadow) (next : RasterizerState) :
     decideRasterizerDeltaScalar sh.hasRasterizer
       sh.lastRasterizer.fillMode sh.lastRasterizer.cullMode
       sh.lastRasterizer.depthBiasBits sh.lastRasterizer.slopeBiasBits
-      next.fillMode next.cullMode next.depthBiasBits next.slopeBiasBits =
+      sh.lastRasterizer.depthClipMode
+      next.fillMode next.cullMode next.depthBiasBits next.slopeBiasBits
+      next.depthClipMode =
       (decideRasterizerBindDelta sh next).2 := by
   unfold decideRasterizerDeltaScalar decideRasterizerBindDelta
   rfl
