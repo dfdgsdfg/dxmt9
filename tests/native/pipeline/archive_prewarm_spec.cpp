@@ -30,10 +30,12 @@
 namespace {
 
 using dxmt9::archive_prewarm::CompactionCommitInput;
+using dxmt9::archive_prewarm::CompactionPromoteBytesInput;
 using dxmt9::archive_prewarm::CompactionTriggerInput;
 using dxmt9::archive_prewarm::composeArchivePath;
 using dxmt9::archive_prewarm::kArchiveAbiVersion;
 using dxmt9::archive_prewarm::kDefaultCompactionMinCaptured;
+using dxmt9::archive_prewarm::kDefaultCompactionMinRetentionPercent;
 using dxmt9::archive_prewarm::kDefaultMilestonePresents;
 using dxmt9::archive_prewarm::kDefaultQuiescencePresents;
 using dxmt9::archive_prewarm::kDefaultReArmBatchEntries;
@@ -45,6 +47,7 @@ using dxmt9::archive_prewarm::shouldCommitCompactedBase;
 using dxmt9::archive_prewarm::shouldDemoteForSize;
 using dxmt9::archive_prewarm::shouldEnableSessionCompaction;
 using dxmt9::archive_prewarm::shouldMilestoneSave;
+using dxmt9::archive_prewarm::shouldPromoteCompactedBaseBytes;
 using dxmt9::archive_prewarm::totalArchiveSetBytes;
 
 struct TestFailure : std::runtime_error {
@@ -266,6 +269,48 @@ void testCompactionTriggerAndCommitPolicy() {
             .minCapturedForCommit = kDefaultCompactionMinCaptured,
         }),
         "compacting session meeting coverage threshold commits compacted base");
+  check(!shouldPromoteCompactedBaseBytes(CompactionPromoteBytesInput{
+            .candidateBytes = 0u,
+            .existingBaseBytes = 0u,
+            .maxExistingDeltaBytes = 0u,
+            .minRetentionPercent = kDefaultCompactionMinRetentionPercent,
+        }),
+        "zero-byte replacement base must never be promoted");
+  check(shouldPromoteCompactedBaseBytes(CompactionPromoteBytesInput{
+            .candidateBytes = 205808u,
+            .existingBaseBytes = 0u,
+            .maxExistingDeltaBytes = 0u,
+            .minRetentionPercent = kDefaultCompactionMinRetentionPercent,
+        }),
+        "fresh archive with no existing base/delta allows non-zero write");
+  check(!shouldPromoteCompactedBaseBytes(CompactionPromoteBytesInput{
+            .candidateBytes = 205808u,
+            .existingBaseBytes = 2460000u,
+            .maxExistingDeltaBytes = 0u,
+            .minRetentionPercent = kDefaultCompactionMinRetentionPercent,
+        }),
+        "menu-only replacement must not truncate populated base archive");
+  check(!shouldPromoteCompactedBaseBytes(CompactionPromoteBytesInput{
+            .candidateBytes = 205808u,
+            .existingBaseBytes = 205808u,
+            .maxExistingDeltaBytes = 2097152u,
+            .minRetentionPercent = kDefaultCompactionMinRetentionPercent,
+        }),
+        "menu-only replacement must not discard much larger delta archive");
+  check(!shouldPromoteCompactedBaseBytes(CompactionPromoteBytesInput{
+            .candidateBytes = 1229999u,
+            .existingBaseBytes = 2460000u,
+            .maxExistingDeltaBytes = 0u,
+            .minRetentionPercent = kDefaultCompactionMinRetentionPercent,
+        }),
+        "replacement one byte below 50% retention floor must be rejected");
+  check(shouldPromoteCompactedBaseBytes(CompactionPromoteBytesInput{
+            .candidateBytes = 1230000u,
+            .existingBaseBytes = 2460000u,
+            .maxExistingDeltaBytes = 0u,
+            .minRetentionPercent = kDefaultCompactionMinRetentionPercent,
+        }),
+        "replacement meeting 50% retention floor must be promoted");
   check(totalArchiveSetBytes("") == 0u, "empty path has zero total archive bytes");
 }
 

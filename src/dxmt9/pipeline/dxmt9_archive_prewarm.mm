@@ -667,6 +667,12 @@ bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept {
       input.compactionSessionActive, input.capturedPipelines, input.minCapturedForCommit);
 }
 
+bool shouldPromoteCompactedBaseBytes(const CompactionPromoteBytesInput& input) noexcept {
+  return pipeline::generated::shouldPromoteCompactedBaseBytes(
+      input.candidateBytes, input.existingBaseBytes, input.maxExistingDeltaBytes,
+      input.minRetentionPercent);
+}
+
 std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept {
   if (basePath.empty()) {
     return 0u;

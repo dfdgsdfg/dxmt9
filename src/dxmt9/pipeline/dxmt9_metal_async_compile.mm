@@ -1016,6 +1016,38 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           }
           return std::unexpected(errStr);
         }
+        if (!writeDelta) {
+          const std::uint64_t candidateBytes = regularFileSize(tempPath);
+          const std::uint64_t existingBaseBytes = regularFileSize(path);
+          std::uint64_t maxExistingDeltaBytes = 0u;
+          for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
+            const std::uint64_t dBytes = regularFileSize(deltaSlotPath(path, slot));
+            if (dBytes > maxExistingDeltaBytes) {
+              maxExistingDeltaBytes = dBytes;
+            }
+          }
+          const std::uint64_t maxPrewarmBytes = archive_prewarm::resolveMaxPrewarmBytes();
+          const bool allowOversizedSelfHeal =
+              existingBaseBytes > maxPrewarmBytes || maxExistingDeltaBytes > maxPrewarmBytes;
+          if (!allowOversizedSelfHeal &&
+              !archive_prewarm::shouldPromoteCompactedBaseBytes(
+                  archive_prewarm::CompactionPromoteBytesInput{
+                      .candidateBytes = candidateBytes,
+                      .existingBaseBytes = existingBaseBytes,
+                      .maxExistingDeltaBytes = maxExistingDeltaBytes,
+                  })) {
+            // serializeAsArchiveAndFlushToURL: already drained the serializer.
+            bundle->lastFlushedCaptured.store(capturedNow, std::memory_order_release);
+            (void)::unlink(tempPath.c_str());
+            util::logf(util::LogLevel::Info, "dxmt9-archive",
+                       "compacted base skipped (below retention floor): path=\"%s\" "
+                       "candidate_bytes=%llu existing_base_bytes=%llu max_delta_bytes=%llu",
+                       path.c_str(), static_cast<unsigned long long>(candidateBytes),
+                       static_cast<unsigned long long>(existingBaseBytes),
+                       static_cast<unsigned long long>(maxExistingDeltaBytes));
+            return std::unexpected(std::string("compacted base below retention floor"));
+          }
+        }
         // C37: drop any stale `.meta` sidecar before replacing the archive so a
         // crash between rename and sidecar write never pairs the new valid
         // archive with an old mismatched checksum.

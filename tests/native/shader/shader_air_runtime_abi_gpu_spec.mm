@@ -26,11 +26,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <fcntl.h>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 using namespace dxmt9::air;
@@ -2887,6 +2890,15 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
   info.colors[0].pixel_format = dxmt9::metal_base::PixelFormat::RGBA8Unorm;
   info.raster_sample_count = 1u;
 
+  // Drain any PSOs accumulated by earlier tests in the shared per-device
+  // serializer so `basePath` starts with only this test's pipelines.
+  {
+    const std::string drainPath = std::string(tmpDir) + "/drain_prior.metallib-archive";
+    (void)dxmt9::metal_async::serializeMetal4Archive(mtlDev, drainPath, /*writeDelta=*/false);
+    ::unlink(drainPath.c_str());
+    ::unlink((drainPath + ".meta").c_str());
+  }
+
   const auto stages0 = makeStageFn(0u);
   const auto stages1 = makeStageFn(1u);
   bool hit = false;
@@ -3168,6 +3180,42 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     check(bool(psoMc) && hitMc, "reloaded milestone-compacted base must hit directly");
     dxmt9::metal_async::releaseMetal4ArchiveDeltas(mcRef);
     reloadedMc->reset();
+
+    // (d) Byte-retention guard: serializeMetal4Archive(..., writeDelta=false)
+    //     must refuse to overwrite a much larger existing base/delta set with a
+    //     tiny candidate archive and must preserve `.delta.0` intact.
+    const std::string guardPath = std::string(tmpDir) + "/retention_guard.metallib-archive";
+    const std::string guardDeltaPath = guardPath + ".delta.0";
+    constexpr off_t kLargeExistingBytes = 4 * 1024 * 1024;
+    {
+      const int bfd = ::open(guardPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      check(bfd >= 0 && ::ftruncate(bfd, kLargeExistingBytes) == 0, "seed large base failed");
+      ::close(bfd);
+      const int dfd = ::open(guardDeltaPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      check(dfd >= 0 && ::ftruncate(dfd, kLargeExistingBytes) == 0, "seed large delta failed");
+      ::close(dfd);
+    }
+    {
+      auto stGuard = stages5;
+      stGuard.fragmentConstants.active = true;
+      stGuard.fragmentConstants.alphaTestFunc = 3u;
+      stGuard.fragmentConstants.fogConfig = 5u;
+      bool guardHit = false;
+      auto guardPso = dxmt9::metal_async::compileRenderPipelineSync(
+          mtlDev, stGuard, info, dxmt9::metal_base::MtlArchiveRef{}, guardHit);
+      check(bool(guardPso), "retention guard PSO compile failed");
+      const auto res = dxmt9::metal_async::serializeMetal4Archive(mtlDev, guardPath, false);
+      check(!res.has_value() && res.error().find("retention floor") != std::string::npos,
+            "serializeMetal4Archive must reject tiny compacted base over large existing set");
+      struct stat baseSt{};
+      struct stat deltaSt{};
+      check(::stat(guardPath.c_str(), &baseSt) == 0 && baseSt.st_size == kLargeExistingBytes,
+            "rejected compaction must preserve existing base archive size");
+      check(::stat(guardDeltaPath.c_str(), &deltaSt) == 0 && deltaSt.st_size == kLargeExistingBytes,
+            "rejected compaction must preserve existing .delta.0 file");
+      ::unlink(guardPath.c_str());
+      ::unlink(guardDeltaPath.c_str());
+    }
   }
 
   // Also verify with a brand-new MTL4Compiler + MTL4PipelineDataSetSerializer (simulating a

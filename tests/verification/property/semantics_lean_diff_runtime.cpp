@@ -1491,6 +1491,20 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK(pipeline::generated::shouldEnableSessionCompaction(true, 0u, 4u, 0ull, 0ull));
     CHECK(!pipeline::generated::shouldCommitCompactedBase(true, 7ull, 8ull));
     CHECK(pipeline::generated::shouldCommitCompactedBase(true, 8ull, 8ull));
+    CHECK_EQ(pipeline::generated::compactedBaseMinBytes(0ull, 0ull, 50ull), 0ull);
+    CHECK_EQ(pipeline::generated::compactedBaseMinBytes(2460000ull, 0ull, 50ull), 1230000ull);
+    CHECK_EQ(pipeline::generated::compactedBaseMinBytes(205808ull, 2097152ull, 50ull), 1048576ull);
+    CHECK_EQ(pipeline::generated::compactedBaseMinBytes(100ull, 0ull, 0ull), 0ull);
+    CHECK_EQ(pipeline::generated::compactedBaseMinBytes(100ull, 0ull, 100ull), 100ull);
+    CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(0ull, 0ull, 0ull, 50ull));
+    CHECK(pipeline::generated::shouldPromoteCompactedBaseBytes(1ull, 0ull, 0ull, 50ull));
+    CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(49ull, 100ull, 0ull, 50ull));
+    CHECK(pipeline::generated::shouldPromoteCompactedBaseBytes(50ull, 100ull, 0ull, 50ull));
+    CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(205808ull, 2460000ull, 0ull, 50ull));
+    CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(205808ull, 205808ull, 2097152ull,
+                                                                50ull));
+    CHECK(pipeline::generated::shouldPromoteCompactedBaseBytes(2100000ull, 205808ull, 2097152ull,
+                                                               50ull));
     CHECK(!pipeline::generated::shouldMilestoneSave(true, 500ull, 1ull, 100ull, 0ull, 0ull, 300ull,
                                                     120ull, 50ull));
     CHECK(pipeline::generated::shouldMilestoneSave(false, 500ull, 1ull, 100ull, 0ull, 0ull, 300ull,

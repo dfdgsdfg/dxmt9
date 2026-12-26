@@ -176,6 +176,12 @@ inline constexpr std::uint32_t kMaxDeltaArchiveSlots = 8u;
 // short-lived session from truncating a populated base archive).
 inline constexpr std::uint64_t kDefaultCompactionMinCaptured = 8u;
 
+// Default minimum fraction (percent) of the largest existing base/delta file
+// that a compacted replacement base archive must reach before atomic promotion
+// is allowed (prevents a short menu-only session that compiles >= 8 PSOs from
+// overwriting a multi-MB gameplay archive).
+inline constexpr std::uint64_t kDefaultCompactionMinRetentionPercent = 50u;
+
 struct CompactionTriggerInput {
   std::uint32_t populatedDeltaSlots = 0u;
   std::uint64_t totalDeltaBytes = 0u;
@@ -189,6 +195,13 @@ struct CompactionCommitInput {
   std::uint64_t minCapturedForCommit = kDefaultCompactionMinCaptured;
 };
 
+struct CompactionPromoteBytesInput {
+  std::uint64_t candidateBytes = 0u;
+  std::uint64_t existingBaseBytes = 0u;
+  std::uint64_t maxExistingDeltaBytes = 0u;
+  std::uint64_t minRetentionPercent = kDefaultCompactionMinRetentionPercent;
+};
+
 // Pure decision: true when a session loading `base + .delta.0..3` should route
 // PSO lookups through MTL4Compiler+lookupArchives so the serializer captures a
 // compacted replacement base archive for shutdown promotion.
@@ -198,6 +211,10 @@ bool shouldEnableSessionCompaction(const CompactionTriggerInput& input) noexcept
 // atomically replace `base` and reclaim `.delta.0..3` without truncating a warm
 // archive on a short-lived run.
 bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept;
+
+// Pure decision: true when a serialized replacement base archive meets the
+// byte-retention floor relative to the existing base and delta files.
+bool shouldPromoteCompactedBaseBytes(const CompactionPromoteBytesInput& input) noexcept;
 
 // Sums the on-disk byte size of `basePath` plus any populated `.delta.0..3`
 // companion files. Missing/unreadable files contribute 0.

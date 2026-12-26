@@ -358,6 +358,21 @@ def shouldCommitCompactedBase (compactionSessionActive : Bool)
     (capturedPipelines minCapturedForCommit : UInt64) : Bool :=
   compactionSessionActive && capturedPipelines > 0 && capturedPipelines >= minCapturedForCommit
 
+def compactedBaseMinBytes (existingBaseBytes maxExistingDeltaBytes
+    minRetentionPercent : UInt64) : UInt64 :=
+  let peakExisting :=
+    if existingBaseBytes >= maxExistingDeltaBytes then existingBaseBytes
+    else maxExistingDeltaBytes
+  if minRetentionPercent == 0 then 0
+  else if minRetentionPercent >= 100 then peakExisting
+  else (peakExisting / 100) * minRetentionPercent +
+       ((peakExisting % 100) * minRetentionPercent) / 100
+
+def shouldPromoteCompactedBaseBytes (candidateBytes existingBaseBytes maxExistingDeltaBytes
+    minRetentionPercent : UInt64) : Bool :=
+  candidateBytes > 0 &&
+    candidateBytes >= compactedBaseMinBytes existingBaseBytes maxExistingDeltaBytes minRetentionPercent
+
 def shouldMilestoneSave (savePoisoned : Bool)
     (presentCount lastNewEntryPresent entriesAddedThisSession entriesAddedAtLastSave
      savesPerformed presentMilestone quiescencePresents reArmBatchEntries : UInt64) : Bool :=
@@ -421,6 +436,36 @@ theorem compacted_base_requires_active_and_coverage
   unfold shouldCommitCompactedBase at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨h.1.1, h.1.2, h.2⟩
+
+theorem compacted_base_bytes_zero_candidate_rejected
+    (eb md pct : UInt64) :
+    shouldPromoteCompactedBaseBytes 0 eb md pct = false := by
+  simp [shouldPromoteCompactedBaseBytes]
+
+theorem compacted_base_bytes_fresh_allows_nonzero
+    (cand pct : UInt64) (hPos : cand > 0) :
+    shouldPromoteCompactedBaseBytes cand 0 0 pct = true := by
+  have hMin : compactedBaseMinBytes 0 0 pct = 0 := by
+    unfold compactedBaseMinBytes
+    simp
+  unfold shouldPromoteCompactedBaseBytes
+  rw [hMin]
+  simp [hPos]
+
+theorem compacted_base_bytes_requires_retention
+    (cand eb md pct : UInt64) :
+    shouldPromoteCompactedBaseBytes cand eb md pct = true →
+      cand > 0 ∧ cand >= compactedBaseMinBytes eb md pct := by
+  intro h
+  unfold shouldPromoteCompactedBaseBytes at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h
+
+theorem compacted_base_bytes_blocks_menu_truncation :
+    shouldPromoteCompactedBaseBytes 205808 2460000 0 50 = false ∧
+    shouldPromoteCompactedBaseBytes 205808 205808 2097152 50 = false ∧
+    shouldPromoteCompactedBaseBytes 2100000 205808 2097152 50 = true := by
+  decide
 
 theorem remediation_never_quarantines_missing_file
     (ts ap am ls : Bool) (fk : UInt32) :

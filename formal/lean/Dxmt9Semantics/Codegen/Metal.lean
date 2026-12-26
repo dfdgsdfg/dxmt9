@@ -1584,6 +1584,17 @@ def emitPipelinePolicyTablesHeader : String :=
         (compactionSessionActive : "bool", capturedPipelines : "std::uint64_t",
          minCapturedForCommit : "std::uint64_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.compactedBaseMinBytes
+        as "compactedBaseMinBytes"
+        (existingBaseBytes : "std::uint64_t", maxExistingDeltaBytes : "std::uint64_t",
+         minRetentionPercent : "std::uint64_t") -> "std::uint64_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldPromoteCompactedBaseBytes
+        as "shouldPromoteCompactedBaseBytes"
+        (candidateBytes : "std::uint64_t", existingBaseBytes : "std::uint64_t",
+         maxExistingDeltaBytes : "std::uint64_t",
+         minRetentionPercent : "std::uint64_t") -> "bool"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldMilestoneSave
         as "shouldMilestoneSave"
         (savePoisoned : "bool", presentCount : "std::uint64_t",

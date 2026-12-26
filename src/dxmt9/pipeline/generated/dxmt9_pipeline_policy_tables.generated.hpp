@@ -276,6 +276,25 @@ enum class ArchiveRemediationAction : std::uint8_t {
   return ((((compactionSessionActive) && (((capturedPipelines) > (0ull))))) && (((capturedPipelines) >= (minCapturedForCommit))));
 }
 
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.compactedBaseMinBytes
+[[nodiscard]] inline constexpr std::uint64_t compactedBaseMinBytes(std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
+  const auto peakExisting_0 = ((((existingBaseBytes) >= (maxExistingDeltaBytes))) ? (existingBaseBytes) : (maxExistingDeltaBytes));
+  if ((minRetentionPercent) == (0ull)) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    if ((minRetentionPercent) >= (100ull)) {
+      return static_cast<std::uint64_t>(peakExisting_0);
+    } else {
+      return static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) / static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakExisting_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) % static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(100ull)))))));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldPromoteCompactedBaseBytes
+[[nodiscard]] inline constexpr bool shouldPromoteCompactedBaseBytes(std::uint64_t candidateBytes, std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
+  return ((((candidateBytes) > (0ull))) && (((candidateBytes) >= (([&]() constexpr noexcept { const auto peakExisting_0 = ((((existingBaseBytes) >= (maxExistingDeltaBytes))) ? (existingBaseBytes) : (maxExistingDeltaBytes)); return ((((minRetentionPercent) == (0ull))) ? (0ull) : (((((minRetentionPercent) >= (100ull))) ? (peakExisting_0) : (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) / static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakExisting_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) % static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(100ull)))))))))); }())))));
+}
+
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldMilestoneSave
 [[nodiscard]] inline constexpr bool shouldMilestoneSave(bool savePoisoned, std::uint64_t presentCount, std::uint64_t lastNewEntryPresent, std::uint64_t entriesAddedThisSession, std::uint64_t entriesAddedAtLastSave, std::uint64_t savesPerformed, std::uint64_t presentMilestone, std::uint64_t quiescencePresents, std::uint64_t reArmBatchEntries) noexcept {
   if (savePoisoned) {
