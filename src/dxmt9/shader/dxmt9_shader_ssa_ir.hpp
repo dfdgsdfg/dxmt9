@@ -587,6 +587,7 @@ struct IrAbiContract {
   bool usesVsConsts = false;
   bool usesPsConsts = false;
   bool usesProgVsFixup = false;
+  bool usesFfpVsConsts = false;
   bool usesFfpPsConsts = false;
   bool usesDrawVolatile = false;
   bool usesFsVolatile = false;

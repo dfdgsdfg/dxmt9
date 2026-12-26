@@ -50,6 +50,7 @@ struct FfpIrBuilder {
     entry.label = "entry";
     entry.terminator = Return{};
     mod.blocks.push_back(std::move(entry));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
   }
 
   ValueId emit(ValueType ty, InstPayload payload) {
@@ -264,37 +265,53 @@ struct FfpIrBuilder {
   }
 };
 
+u8 parseFfpFragmentDebugMode() noexcept {
+  const std::string mode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
+  if (mode.empty() || mode == "sanitize_nonfinite") return 0u;
+  if (mode == "uv") return 1u;
+  if (mode == "uv_saturate") return 2u;
+  if (mode == "tex0_center") return 3u;
+  if (mode == "tex0_uv") return 4u;
+  if (mode == "tex0_uv_clamp") return 5u;
+  if (mode == "tex0_uv_flip") return 6u;
+  return 7u;
+}
+
 }  // namespace
 
 // ============================================================================
 // Fixed-Function Pixel Pipeline -> SSA IR
 // ============================================================================
 std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
-                                             const drawshader::ShaderSourceContext& context) {
-  // Fail closed to MSL when any diagnostic override is active.
-  if (::dxmt9::debug::forceFragmentShaderColor() || context.forceTextureWhiteForDebug ||
-      context.forceSampledDepthWhiteForDebug ||
-      util::getenvOptionalString("DXMT9_DEBUG_FRAGMENT_MODE").has_value()) {
+                                             const drawshader::ShaderSourceContext& context,
+                                             bool allowDebugOverrides) {
+  // Fail closed to MSL when any diagnostic override is active on Direct AIR.
+  if (!allowDebugOverrides &&
+      (::dxmt9::debug::forceFragmentShaderColor() || context.forceTextureWhiteForDebug ||
+       context.forceSampledDepthWhiteForDebug ||
+       util::getenvOptionalString("DXMT9_DEBUG_FRAGMENT_MODE").has_value())) {
     return std::nullopt;
   }
 
   FfpIrBuilder b(d3d9bc::D3DShaderStage::Pixel);
+  b.mod.hash = key.hash;
 
   std::array<bool, kMaxTextureStages> stageEnabled{};
   bool hasEnabledStages = false;
-  bool hasTextureParams = false;
+  u16 rawUsedMask = 0u;
   for (size_t st = 0u; st < kMaxTextureStages; ++st) {
-    if (key.stages[st].colorOp == static_cast<u32>(TextureOp::Disable)) {
+    if (key.stages[st].colorOp == 0u ||
+        key.stages[st].colorOp == static_cast<u32>(TextureOp::Disable)) {
       break;
     }
     stageEnabled[st] = true;
     hasEnabledStages = true;
     if (context.textures[st]) {
-      hasTextureParams = true;
+      rawUsedMask = static_cast<u16>(rawUsedMask | (1u << st));
     }
   }
+  const bool hasTextureParams = rawUsedMask != 0u;
 
-  const bool emitLodBias = context.samplerLodBias && hasTextureParams;
   const bool fcEnabled = context.useFunctionConstants;
   const bool fcFogEligible = fcEnabled && (key.fogMode != FogMode::None || context.fogActive) &&
                              shaders::vsoutEmitFogFactor(context.vsOutLayout);
@@ -303,22 +320,12 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
   const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
   const bool halfColor0 = (context.halfColorOutputMask & 1u) != 0u;
+  const bool flatColor = key.flatShading || context.flatShading;
 
   IrAbiContract abi{};
   abi.bindingMode = BindingMode::DirectSlots;
   abi.vsOutLayout = context.vsOutLayout;
-  abi.sampledDepthUsedMask = static_cast<u16>(context.sampledDepthTextureMask);
-  abi.shadowCompareUsedMask = context.shadowCompareMask;
-  abi.fetch4SamplerMask = static_cast<u16>(context.fetch4SamplerMask);
-  abi.x8AlphaOneTextureMask = context.x8AlphaOneTextureMask;
-  abi.floatRtOneFillPacked = context.floatRtOneFillPacked;
-  abi.halfColorOutputMask = context.halfColorOutputMask;
-  abi.samplerLodBias = emitLodBias;
-  abi.useFunctionConstants = fcEnabled;
-  abi.alphaTestActive = emitAlphaTest;
-  abi.fogActive = emitFog;
-  abi.multisampleMaskActive = emitSampleMask;
-  abi.colorOutputCount = 1u;
+  u16 fusedTileMask = 0u;
   for (size_t i = 0u; i < context.fusedTileInputSamplers.size(); ++i) {
     const u8 sampler = context.fusedTileInputSamplers[i];
     const u8 logicalSlot = context.fusedTileLogicalSlots[i];
@@ -335,13 +342,47 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
         const u8 idx = abi.fusedTileInputCount++;
         abi.fusedTileInputSamplers[idx] = sampler;
         abi.fusedTileLogicalSlots[idx] = logicalSlot;
+        fusedTileMask = static_cast<u16>(fusedTileMask | (1u << sampler));
       }
     }
   }
+  const auto sm = shaders::generated::computeRuntimeAbiSamplerMasks(
+      true, rawUsedMask, /*halfSampleSafeMask=*/0u, context.sampledDepthTextureMask,
+      context.shadowCompareMask, context.fetch4SamplerMask, fusedTileMask, context.samplerLodBias);
+  const bool emitLodBias = sm.usesSamplerLodBias;
+  abi.usedSamplerMask = sm.usedSamplerMask;
+  abi.sampledDepthTextureMask = sm.sampledDepthTextureMask;
+  abi.sampledDepthUsedMask = sm.sampledDepthUsedMask;
+  abi.shadowCompareMask = context.shadowCompareMask;
+  abi.shadowCompareUsedMask = sm.shadowCompareUsedMask;
+  abi.halfSampleSafeMask = 0u;
+  abi.fetch4SamplerMask = sm.fetch4SamplerMask;
+  abi.x8AlphaOneTextureMask = context.x8AlphaOneTextureMask;
+  abi.floatRtOneFillPacked = context.floatRtOneFillPacked;
+  abi.halfColorOutputMask = context.halfColorOutputMask;
+  abi.samplerLodBias = emitLodBias;
+  abi.usesSamplerLodBias = emitLodBias;
+  abi.useFunctionConstants = fcEnabled;
+  abi.alphaTestActive = emitAlphaTest;
+  abi.fogActive = emitFog;
+  abi.multisampleMaskActive = emitSampleMask;
+  abi.usesFsVolatile = emitAlphaTest || emitSampleMask;
+  abi.usesPsConsts = false;
+  abi.sampleCount = context.sampleCount;
+  abi.stripAlphaTestForDebug = context.stripAlphaTestForDebug;
+  abi.stripFogForDebug = context.stripFogForDebug;
+  abi.flatColor = flatColor;
+  abi.flatSecondaryColor = flatColor;
+  abi.usesPointCoordInput = key.pointSpriteEnable;
+  if (allowDebugOverrides) {
+    abi.forceFragmentColor = ::dxmt9::debug::forceFragmentShaderColor();
+    abi.fragmentDebugMode = parseFfpFragmentDebugMode();
+    abi.sanitizeNonFinite = util::getenvEquals("DXMT9_DEBUG_FRAGMENT_MODE", "sanitize_nonfinite");
+  }
+  abi.colorOutputCount = 1u;
   b.mod.abiContract = abi;
 
   // Stage inputs matching VSOut layout.
-  const bool flatColor = key.flatShading || context.flatShading;
   const InputId inDiffuseId = b.addInput(0u, 0u, InputSemantic::Color, 10u, 0u);
   const InputId inSpecularId = b.addInput(1u, 1u, InputSemantic::Color, 10u, 1u);
   if (flatColor) {
@@ -452,6 +493,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   auto applyTextureOp = [&](u32 op, ValueId arg1, ValueId arg2, ValueId arg0, ValueId cur,
                             ValueId tex) -> ValueId {
     switch (op) {
+      case 0u:
       case 1u:  // Disable
         return cur;
       case 2u:  // SelectArg1
@@ -519,11 +561,21 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   };
 
   auto emitStageSample = [&](u32 stage, ValueId coord4) -> ValueId {
+    const bool isFusedTile = abi.findFusedTileInputIndex(stage) >= 0;
     const bool isFetch4 = (context.fetch4SamplerMask & (1u << stage)) != 0u;
+    const bool isDepth = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
+    const bool isShadow = (context.shadowCompareMask & (1u << stage)) != 0u;
+    if (!isFusedTile && allowDebugOverrides &&
+        (context.forceTextureWhiteForDebug ||
+         (context.forceSampledDepthWhiteForDebug && isDepth))) {
+      return b.cF4Splat(1.0f);
+    }
     SampleTex st{};
     st.sampler = samplerIds[stage];
     st.coord = coord4;
-    if (isFetch4) {
+    if (isFusedTile) {
+      st.kind = SampleKind::Plain;
+    } else if (isFetch4) {
       st.kind = SampleKind::Fetch4;
     } else if (emitLodBias) {
       st.kind = SampleKind::Bias;
@@ -534,6 +586,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       st.kind = SampleKind::Plain;
     }
     ValueId sampled = b.emit(ValueType::f32Ty(4u), st);
+    if (!isFusedTile && isDepth && !isFetch4 && !isShadow) {
+      // D3D9 FFP depth-texture combine exposes (d, d, d, 1.0f).
+      sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0x8u);
+    }
     if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
       sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0x8u);
     }
@@ -721,11 +777,22 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
       halfColor0 ? b.un(UnaryKind::CastF32ToF16, ValueType::f16Ty(4u), color) : color;
   b.emitVoid(StoreOutput{outColor0, finalColor});
   if (emitSampleMask) {
-    const ValueId sm = b.loadU(RuntimeUniformSource::FsVolatile,
-                               RuntimeUniformField::FsVolatileSampleMask, ValueType::u32Ty(1u));
-    b.emitVoid(StoreOutput{outSampleMask, sm});
+    const ValueId smVal = b.loadU(RuntimeUniformSource::FsVolatile,
+                                  RuntimeUniformField::FsVolatileSampleMask, ValueType::u32Ty(1u));
+    b.emitVoid(StoreOutput{outSampleMask, smVal});
   }
 
+  abi.usesFfpPsConsts = false;
+  for (const auto& inst : b.mod.instructions) {
+    if (inst.dead) continue;
+    if (const auto* lru = std::get_if<LoadRuntimeUniform>(&inst.payload)) {
+      if (lru->source == RuntimeUniformSource::FfpPsConsts) {
+        abi.usesFfpPsConsts = true;
+        break;
+      }
+    }
+  }
+  b.mod.abiContract = abi;
   return std::move(b.mod);
 }
 
@@ -733,9 +800,10 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
 // Fixed-Function Vertex Pipeline -> SSA IR
 // ============================================================================
 std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
-                                              const drawshader::ShaderSourceContext& context) {
+                                              const drawshader::ShaderSourceContext& context,
+                                              bool allowDebugOverrides) {
   if (util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX") ||
-      util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y")) {
+      (!allowDebugOverrides && util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y"))) {
     return std::nullopt;
   }
   const auto layout = ffp::decodeFixedFunctionVertexLayout(context.vertexDecl);
@@ -752,6 +820,7 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
   const bool useStageIn = ffpStageInSpec.has_value();
 
   FfpIrBuilder b(d3d9bc::D3DShaderStage::Vertex);
+  b.mod.hash = key.hash;
 
   IrAbiContract abi{};
   abi.bindingMode = BindingMode::DirectSlots;
@@ -762,7 +831,13 @@ std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
     abi.vertexStreamStrides[st] = layout->streamStrides[st];
   }
   abi.vertexDefaultStride = layout->stride;
-  abi.clipPlaneMask = static_cast<u8>(key.clipPlaneMask | context.clipPlaneMask);
+  abi.clipPlaneMask = static_cast<u8>((key.clipPlaneMask | context.clipPlaneMask) &
+                                      ((1u << core::kMaxClipPlanes) - 1u));
+  abi.usesFfpVsConsts = true;
+  abi.usesProgVsFixup = false;
+  abi.usesVsConsts = false;
+  abi.needsVertexFetch = true;
+  abi.usesDrawVolatile = (abi.vertexFetchMode != VertexFetchMode::StageIn);
 
   // Register vertex inputs matching buildFfpVertexDescriptorSpec attribute indices 0..14.
   std::array<InputId, 16> attrInputIds{};

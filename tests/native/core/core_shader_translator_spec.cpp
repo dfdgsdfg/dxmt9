@@ -104,7 +104,9 @@ void testShaderThunk() {
   const auto ffpVertexHandle = dxmt9_winemetal_compile_shader(&ffpVertexRequest);
   check(ffpVertexHandle != 0, "ffp vertex shader thunk");
   const auto ffpVertexSource = shaderSourceToString(ffpVertexHandle);
-  checkContains(ffpVertexSource, "ffp vertex hash", "ffp vertex source");
+  checkContains(ffpVertexSource, "vertex VSOut dxmt9_vs", "ffp vertex entry");
+  checkContains(ffpVertexSource, "// decoded d3d hash " + std::to_string(vertexKey.hash),
+                "ffp vertex source");
   checkContains(ffpVertexSource, "halfPixelFixup", "ffp vertex half-pixel");
   dxmt9_winemetal_destroy_shader(ffpVertexHandle);
 
@@ -119,7 +121,9 @@ void testShaderThunk() {
   const auto ffpPixelHandle = dxmt9_winemetal_compile_shader(&ffpPixelRequest);
   check(ffpPixelHandle != 0, "ffp pixel shader thunk");
   const auto ffpPixelSource = shaderSourceToString(ffpPixelHandle);
-  checkContains(ffpPixelSource, "ffp pixel hash", "ffp pixel source");
+  checkContains(ffpPixelSource, "fragment FSOut dxmt9_fs", "ffp pixel entry");
+  checkContains(ffpPixelSource, "// decoded d3d hash " + std::to_string(pixelKey.hash),
+                "ffp pixel source");
   checkContains(ffpPixelSource, "discard_fragment()", "ffp pixel alpha test");
   dxmt9_winemetal_destroy_shader(ffpPixelHandle);
 

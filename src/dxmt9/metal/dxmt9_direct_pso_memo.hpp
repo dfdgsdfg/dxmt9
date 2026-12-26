@@ -17,7 +17,7 @@
 
 namespace dxmt9::direct_wire {
 
-inline constexpr std::uint32_t kDirectPsoMemoCoveredEmitterVersion = 25u;
+inline constexpr std::uint32_t kDirectPsoMemoCoveredEmitterVersion = 26u;
 
 // Programmable shader usage, bytecode versions and declaration elements are
 // immutable within an adapter metadata epoch. The backend discards all ways

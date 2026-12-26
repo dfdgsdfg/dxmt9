@@ -15,15 +15,18 @@ namespace dxmt9::ir {
 
 // Lowers a Fixed-Function Pixel Pipeline key + draw context into an ABI-lowered
 // SSA IR module matching `ffp::makeFfpPixelSource` semantics. Returns nullopt
-// when an MSL-only debug override is active (fail-closed fallback to MSL).
+// when an MSL-only debug override is active and `allowDebugOverrides` is false.
 std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
-                                             const drawshader::ShaderSourceContext& context);
+                                             const drawshader::ShaderSourceContext& context,
+                                             bool allowDebugOverrides = false);
 
 // Lowers a Fixed-Function Vertex Pipeline key + draw context into an ABI-lowered
 // SSA IR module matching `ffp::makeFfpVertexSource` semantics. Returns nullopt
 // when no valid vertex layout is present (fallback fullscreen triangle) or an
-// MSL-only debug override is active.
+// MSL-only debug override is active (unless `allowDebugOverrides` is true for
+// non-fullscreen overrides).
 std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
-                                              const drawshader::ShaderSourceContext& context);
+                                              const drawshader::ShaderSourceContext& context,
+                                              bool allowDebugOverrides = false);
 
 }  // namespace dxmt9::ir

@@ -62,7 +62,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 25u;
+inline constexpr u32 kShaderEmitterVersion = 26u;
 inline constexpr u32 kShaderSourceLayoutVersion = 6u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 

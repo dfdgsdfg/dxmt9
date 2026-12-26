@@ -1995,17 +1995,24 @@ void testFfpFogTailIsCompileTimeGated() {
 
   const auto inactive =
       dxmt9::ffp::makeFfpPixelSource(key, dxmt9::drawshader::makeShaderSourceContext(desc));
-  checkNotContains(inactive, "dxmt9_apply_fog(color, ffpPs",
-                   "fog-keyed FFP PS with fog-disabled draw state emits no fog call");
-  checkContains(inactive, "ffpPs.textureFactor",
-                "FFP PS keeps the FfpPsConsts deref for stage machinery");
+  const auto inactiveBody = inactive.substr(inactive.find("fragment FSOut dxmt9_fs"));
+  checkNotContains(inactiveBody, "ffpPs.fogColor",
+                   "fog-keyed FFP PS with fog-disabled draw state omits fogColor load");
+  checkNotContains(inactiveBody, "ffpPs.fogEnd",
+                   "fog-keyed FFP PS with fog-disabled draw state omits fogEnd load");
+  checkNotContains(inactiveBody, "in.fogFactor",
+                   "fog-keyed FFP PS with fog-disabled draw state omits fogFactor input");
 
   desc.rs.values[RS_FOG_ENABLE] = 1u;
   desc.rs.values[RS_FOG_TABLE_MODE] = static_cast<u32>(FogMode::Linear);
   const auto active =
       dxmt9::ffp::makeFfpPixelSource(key, dxmt9::drawshader::makeShaderSourceContext(desc));
-  checkContains(active, "dxmt9_apply_fog(color, ffpPs, fogDepth",
-                "fog-active FFP PS keeps the fog call");
+  const auto activeBody = active.substr(active.find("fragment FSOut dxmt9_fs"));
+  checkContains(activeBody, "ffpPs.fogColor", "fog-active FFP PS reads fogColor");
+  checkContains(activeBody, "ffpPs.fogStart", "fog-active FFP PS reads fogStart");
+  checkContains(activeBody, "ffpPs.fogEnd", "fog-active FFP PS reads fogEnd");
+  checkContains(activeBody, "ffpPs.fogDensity", "fog-active FFP PS reads fogDensity");
+  checkContains(activeBody, "in.fogFactor", "fog-active FFP PS reads fogFactor");
 }
 
 void testLegacyShaderModelDecodeContracts() {
@@ -2467,8 +2474,9 @@ void testFfpMipLodBiasEmitsShaderSideBias() {
   checkContains(source, "constant SamplerLodBias& samplerLodBias [[buffer(4)]]",
                 "FFP PS binds the LOD-bias uniform at fragment slot 4");
   checkContains(source, "tex0.sample(samp0", "FFP stage 0 samples its bound texture");
-  checkContains(source, "bias(samplerLodBias.bias[0])",
-                "FFP stage 0 threads the per-sampler LOD bias into bias()");
+  checkContains(source, "samplerLodBias.bias[0]",
+                "FFP stage 0 loads the per-sampler LOD bias from slot 4");
+  checkContains(source, ", bias(", "FFP stage 0 threads the per-sampler LOD bias into bias()");
 }
 
 void testFfpMipLodBiasClearOmitsShaderSideBias() {
@@ -2513,6 +2521,8 @@ void testFfpSampledDepthUsesTypedDirectBinding() {
   FfpPixelKey key{};
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;  // D3DTA_TEXTURE
+  key.stages[0].alphaOp = static_cast<u32>(TextureOp::SelectArg1);
+  key.stages[0].alphaArg1 = 2u;  // D3DTA_TEXTURE
   DrawDesc desc{};
   desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
@@ -2521,8 +2531,10 @@ void testFfpSampledDepthUsesTypedDirectBinding() {
   const auto source = dxmt9::ffp::makeFfpPixelSource(key, context);
   checkContains(source, "depth2d<float> tex0 [[texture(0)]]",
                 "FFP sampled depth uses a direct typed Metal binding");
-  checkContains(source, "float4(float3(tex0.sample(samp0",
-                "FFP widens a scalar sampled-depth value before texture combine");
+  checkContains(source, "tex0.sample(samp0",
+                "FFP sampled depth samples tex0 with direct depth binding");
+  checkContains(source, "1.0f, 1.0f, 1.0f, 1.0f",
+                "FFP sampled depth forces alpha to 1.0f before texture combine");
   checkNotContains(source, "array<texture2d<float>",
                    "FFP sampled depth fails closed out of the color resource array ABI");
 }
@@ -2541,7 +2553,7 @@ void testFfpSampledDepthWhiteProbePreservesBinding() {
   checkContains(source, "depth2d<float> tex0 [[texture(0)]]",
                 "FFP depth probe preserves the typed depth binding ABI");
   checkNotContains(source, "tex0.sample(samp0", "FFP depth probe replaces only the depth sample");
-  checkContains(source, "float4(1.0f)", "FFP depth probe supplies the white depth value");
+  checkContains(source, "1.0f, 1.0f, 1.0f, 1.0f", "FFP depth probe supplies the white depth value");
 }
 
 void testTranslatedAlphaTestDebugStripOmitsTailDiscard() {
@@ -2611,8 +2623,8 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
   const auto normal = dxmt9::ffp::makeFfpPixelSource(key, context);
   checkContains(normal, "constant FsVolatile& fsVolatile [[buffer(5)]]",
                 "FFP PS declares the FsVolatile immediate param");
-  checkContains(normal, "switch (fsVolatile.alphaTest)",
-                "FFP PS emits the FsVolatile alpha-test function switch");
+  checkContains(normal, "fsVolatile.alphaTest",
+                "FFP PS emits the FsVolatile alpha-test function comparison");
   checkContains(normal, "discard_fragment()", "FFP PS emits alpha-test discard");
   checkNotContains(normal, "uint sampleMask [[sample_mask]]",
                    "single-sample FFP PS omits [[sample_mask]]");

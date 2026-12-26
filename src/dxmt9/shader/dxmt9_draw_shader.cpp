@@ -77,7 +77,8 @@ std::uint32_t activeFragmentTextureMaskForShader(const ShaderRef& pixelShader,
 
   std::uint32_t ffpMask = 0u;
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
-    if (key->stages[stage].colorOp == static_cast<u32>(TextureOp::Disable)) {
+    if (key->stages[stage].colorOp == 0u ||
+        key->stages[stage].colorOp == static_cast<u32>(TextureOp::Disable)) {
       break;
     }
     ffpMask |= 1u << stage;
@@ -146,7 +147,7 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
 
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
     const auto& stageKey = key.stages[stage];
-    if (stageKey.colorOp == static_cast<u32>(TextureOp::Disable)) {
+    if (stageKey.colorOp == 0u || stageKey.colorOp == static_cast<u32>(TextureOp::Disable)) {
       break;
     }
     if ((textureMask & (1u << stage)) == 0u) {

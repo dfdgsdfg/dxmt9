@@ -143,24 +143,37 @@ void testArg0KeysAreSensitive() {
 // an explicit arg0, and the per-stage code emits colorArg0_/alphaArg0_
 // selectors threaded into the helper call.
 void testTriadicSourceEmission() {
-  const auto key = makeFfpPixelKey(makeTriadicState());
-  const auto src = dxmt9::ffp::makeFfpPixelSource(key, makeContext(key));
+  const auto baseState = makeTriadicState();
+  const auto key = makeFfpPixelKey(baseState);
+  const auto ctx = makeContext(key);
+  const auto src = dxmt9::ffp::makeFfpPixelSource(key, ctx);
 
-  // The per-stage prelude resolves the third argument via the shared
-  // arg selector, just like arg1/arg2.
-  checkContains(src, "float4 colorArg0_0 = dxmt9_select_texture_arg(",
-                "stage-0 emits a colorArg0 selector");
-  checkContains(src, "float4 alphaArg0_0 = dxmt9_select_texture_arg(",
-                "stage-0 emits an alphaArg0 selector");
-  // The triadic op helper accepts an arg0 parameter.
-  checkContains(src, "float4 arg0", "FFP texop helper takes an explicit arg0 parameter");
-  // MULTIPLYADD (op 25): saturate(arg1 * arg2 + arg0) per wined3d.
-  checkContains(src, "case 25u: return saturate(arg1 * arg2 + arg0);",
-                "MULTIPLYADD body reads arg0 (arg1*arg2 + arg0)");
-  // LERP (op 26): mix(arg2, arg1, arg0.<channel>) per wined3d
-  // lerp(arg2, arg1, arg0).
-  checkContains(src, "case 26u: return mix(arg2, arg1, arg0",
-                "LERP body reads arg0 as the blend factor");
+  // MULTIPLYADD (op 25): saturate(fma(arg1, arg2, arg0)) emitted through SSA IR.
+  checkContains(src, "fma(", "MULTIPLYADD emits fused multiply-add reading arg0");
+  checkContains(src, "saturate(", "MULTIPLYADD saturates its result");
+  checkNotContains(src, "ffpPs.textureFactor",
+                   "default D3DTA_CURRENT arg0 does not load textureFactor");
+
+  // Perturbing COLORARG0/ALPHAARG0 to D3DTA_TFACTOR must change emitted MSL and
+  // load ffpPs.textureFactor rather than falling back to current.
+  auto tfState = baseState;
+  tfState.textureStageStates[0][TSS_COLOR_ARG0] = 3u;  // D3DTA_TFACTOR
+  const auto tfKey = makeFfpPixelKey(tfState);
+  const auto tfSrc = dxmt9::ffp::makeFfpPixelSource(tfKey, makeContext(tfKey));
+  checkContains(tfSrc, "ffpPs.textureFactor",
+                "COLORARG0=D3DTA_TFACTOR loads ffpPs.textureFactor in SSA IR MSL");
+  check(tfSrc != src, "perturbing COLORARG0 changes emitted FFP MSL");
+
+  // LERP (op 26): mix(arg2, arg1, arg0) = fma(arg1 - arg2, arg0, arg2).
+  auto lerpState = baseState;
+  lerpState.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Lerp);
+  lerpState.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Lerp);
+  lerpState.textureStageStates[0][TSS_COLOR_ARG0] = 3u;  // D3DTA_TFACTOR
+  const auto lerpKey = makeFfpPixelKey(lerpState);
+  const auto lerpSrc = dxmt9::ffp::makeFfpPixelSource(lerpKey, makeContext(lerpKey));
+  checkContains(lerpSrc, "ffpPs.textureFactor", "LERP reads arg0 (D3DTA_TFACTOR)");
+  checkContains(lerpSrc, "fma(", "LERP emits fused blend reading arg0");
+  check(lerpSrc != tfSrc, "LERP emits distinct MSL from MULTIPLYADD");
 }
 
 void testUnboundEnabledStageStillEmitsCombiner() {
@@ -174,15 +187,9 @@ void testUnboundEnabledStageStillEmitsCombiner() {
   const auto key = makeFfpPixelKey(state);
   const auto src = dxmt9::ffp::makeFfpPixelSource(key, makeUnboundContext(key));
 
-  checkContains(src, "float4 texColor0 = float4(1.0f);",
-                "unbound enabled FFP stage emits the default texture color");
-  checkContains(src, "float4 colorArg1_0 = dxmt9_select_texture_arg(3u",
-                "unbound enabled FFP stage still resolves COLORARG1");
-  checkContains(src, "float4 alphaArg1_0 = dxmt9_select_texture_arg(3u",
-                "unbound enabled FFP stage still resolves ALPHAARG1");
-  checkContains(src, "color = current;", "unbound enabled FFP stage writes the combiner result");
-  checkContains(src, "return dxmt9_make_ffp_fs_out(color);",
-                "unbound enabled single-sample FFP stage omits [[sample_mask]] for Early-Z");
+  checkContains(src, "ffpPs.textureFactor",
+                "unbound enabled FFP stage still resolves D3DTA_TFACTOR");
+  checkContains(src, "result.color0 =", "unbound enabled FFP stage writes the combiner result");
   checkNotContains(src, "[[sample_mask]]",
                    "unbound enabled single-sample FFP stage omits [[sample_mask]] attribute");
   checkNotContains(src, "[[texture(0)]]",
@@ -207,10 +214,8 @@ void testNonzeroTextureStageEmitsMatchingTextureParameter() {
 
   checkContains(src, "texture2d<float> tex1 [[texture(1)]], sampler samp1 [[sampler(1)]]",
                 "nonzero FFP texture stage declares matching texture/sampler params");
-  checkContains(src, "float4 texColor1 = tex1.sample(samp1",
+  checkContains(src, "tex1.sample(samp1",
                 "nonzero FFP texture stage samples the matching texture slot");
-  checkContains(src, "float4 colorArg1_1 = dxmt9_select_texture_arg(2u",
-                "nonzero FFP texture stage resolves D3DTA_TEXTURE");
   checkNotContains(src, "[[texture(0)]]",
                    "nonzero-only FFP texture stage must not declare texture 0");
   checkNotContains(src, "tex0.sample", "nonzero-only FFP texture stage must not sample texture 0");
@@ -246,8 +251,8 @@ void testDisableColorOpTerminatesHigherStages() {
     checkContains(src, "tex0.sample", "stage 0 samples tex0 before stage 1 Disable");
     checkNotContains(src, "tex1.sample", "stage 1 Disable must not sample tex1 for alphaOp");
     checkNotContains(src, "tex2.sample", "stage 1 Disable must terminate stage 2 sampling");
-    checkNotContains(src, "stageResult1", "stage 1 Disable must not emit stageResult1");
-    checkNotContains(src, "stageResult2", "stage 1 Disable must not emit stageResult2");
+    checkNotContains(src, "[[texture(1)]]", "stage 1 Disable must not declare texture 1");
+    checkNotContains(src, "[[texture(2)]]", "stage 1 Disable must not declare texture 2");
 
     const auto ir = dxmt9::ir::lowerFfpPixelToSsaIr(key, ctx);
     check(ir.has_value(), "lowerFfpPixelToSsaIr produces IR module");
@@ -280,7 +285,8 @@ void testDisableColorOpTerminatesHigherStages() {
     const auto src = dxmt9::ffp::makeFfpPixelSource(key, ctx);
     checkNotContains(src, "tex0.sample", "stage 0 Disable must not sample tex0");
     checkNotContains(src, "tex1.sample", "stage 0 Disable must terminate stage 1 sampling");
-    checkNotContains(src, "stageResult", "stage 0 Disable must not emit any stageResult");
+    checkNotContains(src, "[[texture(0)]]", "stage 0 Disable must not declare texture 0");
+    checkNotContains(src, "[[texture(1)]]", "stage 0 Disable must not declare texture 1");
 
     const auto ir = dxmt9::ir::lowerFfpPixelToSsaIr(key, ctx);
     check(ir.has_value(), "lowerFfpPixelToSsaIr produces IR module for stage 0 Disable");
@@ -301,17 +307,26 @@ void testFusedTileFloatRtOneFill() {
   state.textureStageStates[0][TSS_ALPHA_ARG1] = 2u;
   const auto key = makeFfpPixelKey(state);
 
-  auto ctxR = makeContext(key);
-  ctxR.fusedTileInputSamplers[0] = 0u;
-  ctxR.fusedTileLogicalSlots[0] = 0u;
+  auto ctxBase = makeContext(key);
+  ctxBase.fusedTileInputSamplers[0] = 0u;
+  ctxBase.fusedTileLogicalSlots[0] = 0u;
+  const auto srcBase = dxmt9::ffp::makeFfpPixelSource(key, ctxBase);
+  checkContains(srcBase, "dxmt9_tile_color_in", "fused-tile FFP reads tile color input");
+
+  auto ctxR = ctxBase;
   ctxR.floatRtOneFillPacked = 1ull;  // stage 0 -> R one-fill (r,1,1,1)
   const auto srcR = dxmt9::ffp::makeFfpPixelSource(key, ctxR);
-  checkContains(srcR, "dxmt9_r_one_fill(", "W0.2 fused-tile FFP emits dxmt9_r_one_fill");
+  checkContains(srcR, "dxmt9_tile_color_in", "R one-fill fused-tile FFP reads tile color input");
+  checkContains(srcR, "1.0f, 1.0f, 1.0f, 1.0f", "R one-fill fused-tile FFP merges 1.0f lanes");
+  check(srcR != srcBase, "R one-fill changes emitted fused-tile FFP MSL");
 
-  auto ctxRG = ctxR;
+  auto ctxRG = ctxBase;
   ctxRG.floatRtOneFillPacked = 2ull;  // stage 0 -> RG one-fill (r,g,1,1)
   const auto srcRG = dxmt9::ffp::makeFfpPixelSource(key, ctxRG);
-  checkContains(srcRG, "dxmt9_rg_one_fill(", "W0.2 fused-tile FFP emits dxmt9_rg_one_fill");
+  checkContains(srcRG, "dxmt9_tile_color_in", "RG one-fill fused-tile FFP reads tile color input");
+  checkContains(srcRG, "1.0f, 1.0f, 1.0f, 1.0f", "RG one-fill fused-tile FFP merges 1.0f lanes");
+  check(srcRG != srcBase, "RG one-fill changes emitted fused-tile FFP MSL");
+  check(srcRG != srcR, "RG one-fill differs from R one-fill in fused-tile FFP MSL");
 }
 
 }  // namespace

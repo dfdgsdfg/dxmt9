@@ -141,17 +141,19 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
   }
   if (mod.major >= 3u) {
     if (inDecl.usage > shaders::kMaxD3dDeclUsage) {
-      return "float4(0.0f)";
+      return inDecl.type.lanes == 1u ? "0.0f" : "float4(0.0f)";
     }
     const auto resolved = shaders::resolveSm3VaryingSlot(
         abi.vsOutLayout, static_cast<u8>(inDecl.usage), static_cast<u8>(inDecl.usageIndex));
+    const bool scalar = inDecl.type.lanes == 1u;
     switch (resolved.kind) {
       case shaders::ResolvedVaryingKind::SystemPosition:
         return "float4(in.position.xy - float2(0.5f), in.position.zw)";
       case shaders::ResolvedVaryingKind::SystemPointSize:
-        return abi.vsOutLayout.pointSize ? "float4(in.pointSize)" : "float4(1.0f)";
+        return abi.vsOutLayout.pointSize ? (scalar ? "in.pointSize" : "float4(in.pointSize)")
+                                         : (scalar ? "1.0f" : "float4(1.0f)");
       case shaders::ResolvedVaryingKind::LocnScalarF32:
-        return "float4(in.fogFactor)";
+        return scalar ? "in.fogFactor" : "float4(in.fogFactor)";
       case shaders::ResolvedVaryingKind::LocnFloat4: {
         if (resolved.extraSlot >= 0) {
           return "float4(in.extraVarying" + std::to_string(resolved.extraSlot) + ")";
@@ -164,18 +166,24 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
         return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(tcIdx), w);
       }
       case shaders::ResolvedVaryingKind::FallbackOne:
-        return "float4(1.0f)";
+        return scalar ? "1.0f" : "float4(1.0f)";
       case shaders::ResolvedVaryingKind::FallbackZero:
-        return "float4(0.0f)";
+        return scalar ? "0.0f" : "float4(0.0f)";
       case shaders::ResolvedVaryingKind::FallbackTexDefault:
         return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
     }
   }
   switch (inDecl.semantic) {
-    case InputSemantic::Fog:
-      return abi.vsOutLayout.fogFactor ? "float4(in.fogFactor)" : "float4(1.0f)";
-    case InputSemantic::PointSize:
-      return abi.vsOutLayout.pointSize ? "float4(in.pointSize)" : "float4(1.0f)";
+    case InputSemantic::Fog: {
+      const bool scalar = inDecl.type.lanes == 1u;
+      return abi.vsOutLayout.fogFactor ? (scalar ? "in.fogFactor" : "float4(in.fogFactor)")
+                                       : (scalar ? "1.0f" : "float4(1.0f)");
+    }
+    case InputSemantic::PointSize: {
+      const bool scalar = inDecl.type.lanes == 1u;
+      return abi.vsOutLayout.pointSize ? (scalar ? "in.pointSize" : "float4(in.pointSize)")
+                                       : (scalar ? "1.0f" : "float4(1.0f)");
+    }
     case InputSemantic::Texcoord: {
       const u32 tcIdx = inDecl.registerIndex;
       if (tcIdx < shaders::kMaxVsOutTexcoords &&
@@ -268,7 +276,14 @@ std::string emitRuntimeUniformExpr(const IrAbiContract& abi, const LoadRuntimeUn
       return "fsVolatile.psBoolMask";
     case RuntimeUniformField::SamplerLodBiasValue:
       return abi.samplerLodBias ? ("samplerLodBias.bias[" + std::to_string(u.index) + "]") : "0.0f";
+    case RuntimeUniformField::FfpVsScalarU32:
+      return "as_type<uint>(ffpVs[" + std::to_string(u.index >> 2u) + "u][" +
+             std::to_string(u.index & 3u) + "u])";
     case RuntimeUniformField::RawFloat4:
+      if (u.source == RuntimeUniformSource::FfpVsConsts && abi.usesFfpVsConsts) {
+        return "ffpVs[" + std::to_string(u.index) + "u]";
+      }
+      return "float4(0.0f)";
     default:
       return "float4(0.0f)";
   }
@@ -498,8 +513,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
     const u32 ffpVsSlot =
         shaders::generated::canonicalBufferSlot(true, shaders::generated::MslBufferRole::FfpVs, 0u)
             .value_or(3u);
-    out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(" << ffpVsSlot
-        << ")]],\n";
+    if (abi.usesFfpVsConsts) {
+      out << "                     constant float4* ffpVs [[buffer(" << ffpVsSlot << ")]],\n";
+    } else {
+      out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(" << ffpVsSlot
+          << ")]],\n";
+    }
     if (trace != nullptr) {
       trace->paramLines.push_back("PARAM BUF " + std::to_string(MslTraceBufRole::kFfpVs) + " 0 " +
                                   std::to_string(ffpVsSlot));
@@ -774,6 +793,22 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
     }
     if (abi.usesFfpPsConsts) {
       out << "  (void)ffpPs;\n";
+    }
+    if (hasPointCoordInput) {
+      bool readsPointCoord = false;
+      for (const auto& inst : mod.instructions) {
+        if (inst.dead) continue;
+        if (const auto* li = std::get_if<LoadInput>(&inst.payload)) {
+          if (li->input.valid() && li->input.id < mod.inputs.size() &&
+              mod.inputs[li->input.id].semantic == InputSemantic::PointCoord) {
+            readsPointCoord = true;
+            break;
+          }
+        }
+      }
+      if (!readsPointCoord) {
+        out << "  (void)dxmt9_pointCoord;\n";
+      }
     }
 
     if (abi.forceFragmentColor) {
@@ -1546,7 +1581,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x";
                   break;
                 case TernaryKind::Select:
-                  expr = "select(" + c + ", " + b + ", " + a + ")";
+                  if (mod.instructions[x.a.id].type.lanes == 1u &&
+                      (inst.type.lanes > 1u || inst.type.scalar == ScalarType::Bool)) {
+                    expr = "((" + a + ") ? (" + b + ") : (" + c + "))";
+                  } else {
+                    expr = "select(" + c + ", " + b + ", " + a + ")";
+                  }
                   break;
               }
               out << indent << decl << expr << ";\n";
@@ -1555,10 +1595,16 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                                             " " + std::to_string(x.c.id));
             },
             [&](const Swizzle& x) {
-              std::string swz;
-              for (u8 i = 0u; i < x.outLanes; ++i)
-                swz += laneChar(x.lanes[i]);
-              out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
+              if (mod.instructions[x.src.id].type.lanes == 1u) {
+                const std::string s = castExpr(x.src, dstScalar);
+                out << indent << decl << (x.outLanes == 1u ? s : (dstTypeStr + "(" + s + ")"))
+                    << ";\n";
+              } else {
+                std::string swz;
+                for (u8 i = 0u; i < x.outLanes; ++i)
+                  swz += laneChar(x.lanes[i]);
+                out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
+              }
               pushAssignAction(instIdx, "SWZ " + std::to_string(x.src.id) + " " +
                                             std::to_string(static_cast<u32>(x.lanes[0])) + " " +
                                             std::to_string(static_cast<u32>(x.lanes[1])) + " " +
@@ -1567,8 +1613,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                                             std::to_string(static_cast<u32>(x.outLanes)));
             },
             [&](const ExtractLane& x) {
-              out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << laneChar(x.lane)
-                  << ";\n";
+              if (mod.instructions[x.src.id].type.lanes == 1u) {
+                out << indent << decl << castExpr(x.src, dstScalar) << ";\n";
+              } else {
+                out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")."
+                    << laneChar(x.lane) << ";\n";
+              }
               pushAssignAction(instIdx, "EXT " + std::to_string(x.src.id) + " " +
                                             std::to_string(static_cast<u32>(x.lane)));
             },

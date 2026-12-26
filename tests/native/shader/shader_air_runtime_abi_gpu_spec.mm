@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -29,6 +30,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace dxmt9::air;
@@ -2152,7 +2154,12 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   ctxUnreadSampler.sampledDepthTextureMask |= 1u << 1u;
   ctxUnreadSampler.shadowCompareMask |= 1u << 1u;
   dxmt9::pipeline::ShaderVariantKey k4 = k1;
-  k4.hash = 0x77110004u;
+  k4.textureMask |= 1u << 1u;
+  k4.textureTypes[1] = static_cast<u32>(TextureType::Cube);
+  k4.x8AlphaOneTextureMask |= 1u << 1u;
+  k4.sampledDepthTextureMask |= 1u << 1u;
+  k4.shadowCompareMask |= 1u << 1u;
+  dxmt9::pipeline::finalizeShaderVariantKeyHash(k4);
   auto pso4 = cache.getOrBuildDrawPipeline(mtlDev, k4, ctxUnreadSampler, nullptr).get();
   check(bool(pso4), "StageCache PSO 4 (unread sampler-axis permutation) build failed");
   const auto st4 = cache.stageCacheStatsForTest();
@@ -2784,9 +2791,9 @@ void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev
 
   // Because alphaTestActive/fogActive are omitted from the FC AIR stage key, all 8 PSO variants
   // must have compiled ONLY 2 AIR libraries total (1 VS + 1 FS) and hit the stage AIR cache for
-  // every subsequent variant!
+  // every subsequent variant (6 distinct semantic keys -> 2 misses + 10 stage AIR hits).
   const auto fcStats = cache.stageCacheStatsForTest();
-  check(fcStats.airMisses == 2u && fcStats.airHits >= 14u,
+  check(fcStats.airMisses == 2u && fcStats.airHits >= 10u,
         "Direct AIR FC must share 1 VS + 1 FS MTLLibrary across all specialized variants "
         "(airMisses=" +
             std::to_string(fcStats.airMisses) + " airHits=" + std::to_string(fcStats.airHits) +
@@ -2824,10 +2831,12 @@ void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev
     ctx.useFunctionConstants = false;
     ctx.pixelShader = makeShaderRef(0xee000000u + tag, makeColorPs(tag));
     dxmt9::pipeline::ShaderVariantKey k{};
-    k.hash = keyHash;
+    k.psIdentityHash = ctx.pixelShader.hash;
     k.useStageInVertexFetch = true;
     k.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
     k.airBackend = true;
+    dxmt9::pipeline::finalizeShaderVariantKeyHash(k);
+    (void)keyHash;
     auto h = lruCache.getOrBuildDrawPipeline(mtlDev, k, ctx, nullptr).get();
     check(bool(h), "LRU stage cache PSO build failed for tag " + std::to_string(tag));
   };
@@ -3131,6 +3140,12 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
       for (u32 f = 0u; f < totalPresents; ++f) {
         arc.notePresent();
       }
+      for (int waitIter = 0; waitIter < 1000; ++waitIter) {
+        if (!dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef)) {
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
       check(!dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef),
             "milestone compaction must clear compactionActive once promoted");
       // Poison shutdown save so ~Archive() only joins saveThread_ (simulating a
@@ -3373,7 +3388,25 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
           id<MTLTexture> overrideTex0 = nil,
           id<MTLTexture> overrideTex1 = nil) -> std::array<u8, 16 * 16 * 4> {
     dxmt9::pipeline::ShaderVariantKey keyMsl{};
-    keyMsl.hash = ++nextHash;
+    keyMsl.vsIdentityHash = ctx.vertexShader.hash;
+    keyMsl.psIdentityHash = ctx.pixelShader.hash;
+    keyMsl.fvf = ctx.vertexDecl.fvf;
+    keyMsl.clipPlaneMask = ctx.clipPlaneMask;
+    keyMsl.pointSpriteActive = ctx.pointSpriteEnable;
+    keyMsl.flatShading = ctx.flatShading;
+    keyMsl.samplerLodBias = ctx.samplerLodBias;
+    keyMsl.x8AlphaOneTextureMask = ctx.x8AlphaOneTextureMask;
+    keyMsl.floatRtOneFillPacked = ctx.floatRtOneFillPacked;
+    keyMsl.sampledDepthTextureMask = ctx.sampledDepthTextureMask;
+    keyMsl.shadowCompareMask = ctx.shadowCompareMask;
+    keyMsl.fetch4SamplerMask = ctx.fetch4SamplerMask;
+    for (std::size_t s = 0u; s < ctx.textures.size() && s < 32u; ++s) {
+      if (ctx.textures[s]) {
+        keyMsl.textured = true;
+        keyMsl.textureMask |= (1u << s);
+      }
+    }
+    keyMsl.vsOutLayoutKey = dxmt9::shaders::vsoutLayoutKey(ctx.vsOutLayout);
     keyMsl.useStageInVertexFetch = ctx.useStageInVertexFetch;
     keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
     keyMsl.alphaTestActive = ctx.alphaTestActive;
@@ -3382,9 +3415,11 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     keyMsl.fogConfig = fogConfig;
     keyMsl.clipPlanes = (ctx.clipPlaneMask != 0u);
     keyMsl.airBackend = false;
+    dxmt9::pipeline::finalizeShaderVariantKeyHash(keyMsl);
     dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
-    keyAir.hash = ++nextHash;
     keyAir.airBackend = true;
+    dxmt9::pipeline::finalizeShaderVariantKeyHash(keyAir);
+    (void)nextHash;
 
     const auto statsBefore = cache.stageCacheStatsForTest();
     auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();

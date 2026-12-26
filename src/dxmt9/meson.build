@@ -142,6 +142,7 @@ dxmt9_perf_cpu_srcs = files(
 )
 dxmt9_ephyra_shader_msl_srcs = files(
   'shader/dxmt9_draw_shader.cpp',
+  'shader/dxmt9_ffp_ir_lower.cpp',
   'shader/dxmt9_ffp_shaders.cpp',
   'shader/dxmt9_shader_d3dbc_trace.cpp',
   'shader/dxmt9_shader_d3dbc_validator_client.cpp',
