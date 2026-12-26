@@ -209,14 +209,14 @@ A second object spans three passes with sRGB writes toggled twice. Its
 full and half-width draws contribute 256 and 128 samples. The final
 hidden draw contributes zero. Check 384 samples and a green left half
 with a blue right half.
-The [public regression](../../../docs/performance/baselines/baselines-pass-planning-20261216.md#physical-query-boundaries)
+The public regression (local `docs/performance/baselines/baselines-pass-planning-20261216.md#physical-query-boundaries`)
 records the provider control. The visibility fixture checks two objects sharing one
 budget, expiry after two clean issues, adjacent queries, a cut inside an outer
 query and FLUSH with no later draw. With `DXMT9_PE_CHUNK_MAX_RECORDS=16` it
 also fills the writer with 15 clears and a Present before the next hint.
 Both fixtures check non-FLUSH completion of predicted cuts, ordinary FLUSH
 fallback, sentinel bytes and pixel readback.
-The [CoP Day comparison](../../../docs/performance/baselines/baselines-cop-query-submission-20261215.md)
+The CoP Day comparison (local `docs/performance/baselines/baselines-cop-query-submission-20261215.md`)
 records the trade-off between whole-scene frame times and later isolated
 queries. [Qualification gaps](../gap.md) cover remaining workload and fault
 evidence.
@@ -280,7 +280,7 @@ also apply to a completely hidden draw.
 and `QueryOcclusionResults.tla` cover bounded ownership and counting.
 The shared predicates in `include/dxmt9/query_occlusion.hpp` and
 `dxmt9_direct_wire_query_adapter.hpp` bind these decisions to the provider.
-Core lifecycle tests and [Metal oracles](../../../docs/performance/baselines/baselines-pass-planning-20261216.md#visibility-across-encoders)
+Core lifecycle tests and Metal oracles (local `docs/performance/baselines/baselines-pass-planning-20261216.md#visibility-across-encoders`)
 check sample counts and pixels. The 515-draw rotation test verifies the
 outer query across both buffers and the latest generation of the reissued
 inner query. Remaining qualification gates belong to the D3D9 and

@@ -1563,7 +1563,7 @@ is permitted.
 ### 6.4 Command stream paths
 
 These five paths run automatically when their guards hold. P0 through P4
-identify the mechanisms in the [historical measurements](../../../docs/performance/baselines/baselines-cop-command-stream-20261216.md).
+identify the mechanisms in the historical measurements (local `docs/performance/baselines/baselines-cop-command-stream-20261216.md`).
 Public binding semantics, record order and failure handling apply on all paths.
 
 | Path | Decision | Observation |

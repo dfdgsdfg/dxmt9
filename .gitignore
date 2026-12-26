@@ -85,3 +85,5 @@ uv-cache/
 /subprojects/.wraplock
 # Local Lean 4 / Lake build cache.
 formal/lean/.lake/
+# Local performance investigation logs and benchmark baseline notes.
+docs/performance/

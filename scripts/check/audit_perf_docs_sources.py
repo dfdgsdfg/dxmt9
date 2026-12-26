@@ -92,6 +92,8 @@ def current_accepted_verdict_perf_docs(repo_root: Path = REPO_ROOT) -> list[Path
     """
 
     root = repo_root / "docs" / "performance"
+    if not root.is_dir():
+        return []
     paths: list[Path] = []
     for path in sorted(root.rglob("*.md")):
         if not is_leaf(path, repo_root):

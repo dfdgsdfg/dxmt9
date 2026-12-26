@@ -117,14 +117,7 @@ under `FEX_SMCCHECKS=full`); `Unigine Heaven` was not run on CrossOver Preview.
 | Cooldown | At least 60 seconds between runs, then all monitored sensors at 50 °C or less |
 
 Other settings were left at their defaults, and shader caches were not
-equalized between `dxmt9` and `DXVK / KosmicKrisp`. See the
-[CrossOver Preview notes](docs/performance/baselines/baselines-crossover-preview-arm64-20261224.md),
-[Hadron dxmt9 notes](docs/performance/baselines/baselines-hadron-arm64-20261225.md),
-[Hadron DXVK / KosmicKrisp notes](docs/performance/baselines/baselines-hadron-dxvk-kosmickrisp-20261225.md),
-[Sikarugir 11.0 notes](docs/performance/baselines/baselines-sikarugir11-x86_64-20261225.md),
-and
-[Sikarugir 11.0 DXVK / KosmicKrisp notes](docs/performance/baselines/baselines-sikarugir11-dxvk-kosmickrisp-20261225.md)
-for artifact hashes, counters, and blocked-workload diagnostics.
+equalized between `dxmt9` and `DXVK / KosmicKrisp`.
 
 ## Requirements
 
