@@ -241,6 +241,30 @@ void testHeadlessProtocolPredicates() {
         "Headless binding with stray surface token is rejected");
 }
 
+void testFullscreenWindowRectResolution() {
+  const auto lowRes = dxmt9::wsi::resolveFullscreenWindowRect(true, 0, 0, 1440, 900, 1280u, 800u);
+  check(lowRes.x == 0 && lowRes.y == 0 && lowRes.width == 1440 && lowRes.height == 900,
+        "low-res fullscreen backbuffer must fill the monitor bounds");
+
+  const auto hiRes = dxmt9::wsi::resolveFullscreenWindowRect(true, 0, 0, 1440, 900, 2560u, 1600u);
+  check(hiRes.x == 0 && hiRes.y == 0 && hiRes.width == 1440 && hiRes.height == 900,
+        "supersampled fullscreen backbuffer must clamp to the monitor bounds");
+
+  const auto secondary =
+      dxmt9::wsi::resolveFullscreenWindowRect(true, -1920, 0, 0, 1080, 1280u, 720u);
+  check(secondary.x == -1920 && secondary.y == 0 && secondary.width == 1920 &&
+            secondary.height == 1080,
+        "secondary monitor offset and dimensions must be preserved");
+
+  const auto missing = dxmt9::wsi::resolveFullscreenWindowRect(false, 10, 20, 100, 200, 1280u, 800u);
+  check(missing.x == 0 && missing.y == 0 && missing.width == 1280 && missing.height == 800,
+        "missing monitor info falls back to origin + backbuffer size");
+
+  const auto invalid = dxmt9::wsi::resolveFullscreenWindowRect(true, 10, 20, 10, 900, 1280u, 800u);
+  check(invalid.x == 10 && invalid.y == 20 && invalid.width == 1280 && invalid.height == 800,
+        "non-positive monitor extent falls back to monitor origin + backbuffer size");
+}
+
 }  // namespace
 
 int main() {
@@ -254,6 +278,7 @@ int main() {
     testReleaseIsExactlyOnceAfterQuiescence();
     testProductionReleaseSeamBalancesCounts();
     testHeadlessProtocolPredicates();
+    testFullscreenWindowRectResolution();
   } catch (const std::exception& error) {
     std::cerr << "wsi_surface_protocol_spec failed: " << error.what() << '\n';
     return EXIT_FAILURE;

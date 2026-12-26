@@ -422,17 +422,13 @@ void dxmt9PeApplyFullscreenWindowState(const void* ownerDevice, HWND hwnd, HMONI
       map[hwnd].behaviorFlags = behaviorFlags;
     }
   }
-  int originX = 0;
-  int originY = 0;
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
   HMONITOR resolvedMonitor = monitor ? monitor : MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
-  if (resolvedMonitor) {
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    if (GetMonitorInfoW(resolvedMonitor, &mi)) {
-      originX = mi.rcMonitor.left;
-      originY = mi.rcMonitor.top;
-    }
-  }
+  const bool hasMonitorInfo = resolvedMonitor && GetMonitorInfoW(resolvedMonitor, &mi) != FALSE;
+  const auto targetRect = dxmt9::wsi::resolveFullscreenWindowRect(
+      hasMonitorInfo, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom,
+      width, height);
   constexpr LONG kFrameStyleMask =
       WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
   constexpr LONG kFrameExStyleMask =
@@ -441,8 +437,14 @@ void dxmt9PeApplyFullscreenWindowState(const void* ownerDevice, HWND hwnd, HMONI
   const LONG fsExStyle = exStyle & ~kFrameExStyleMask;
   SetWindowLongW(hwnd, GWL_STYLE, fsStyle);
   SetWindowLongW(hwnd, GWL_EXSTYLE, fsExStyle);
-  SetWindowPos(hwnd, HWND_TOPMOST, originX, originY, static_cast<int>(width),
-               static_cast<int>(height), SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  SetWindowPos(hwnd, HWND_TOPMOST, targetRect.x, targetRect.y, targetRect.width, targetRect.height,
+               SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  dxmt9::util::logf(
+      dxmt9::util::LogLevel::Info, "dxmt9-wsi",
+      "fullscreen style applied hwnd=0x%llx rect=%d,%d %dx%d backbuffer=%ux%u",
+      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)), targetRect.x,
+      targetRect.y, targetRect.width, targetRect.height, static_cast<unsigned>(width),
+      static_cast<unsigned>(height));
 }
 
 void dxmt9PeRestoreFullscreenWindowState(const void* ownerDevice, HWND hwnd,
