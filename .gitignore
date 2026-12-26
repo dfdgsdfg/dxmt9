@@ -6,6 +6,7 @@ builddir/
 # Offline Ephyra campaign scratch and Rust build artifacts.
 tests/verification/fuzz/out/
 tests/verification/fuzz/target/
+tests/verification/fuzz/Cargo.lock
 tests/verification/fuzz/**/*.profraw
 tests/verification/fuzz/**/*.profdata
 tests/ephyra/out/
