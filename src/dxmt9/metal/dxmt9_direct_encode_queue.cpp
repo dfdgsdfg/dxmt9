@@ -1,6 +1,7 @@
 // @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireEncodeLifecycle.tla
 #include "d3d9_shared_ring_abi.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
+#include "dxmt9_progress_ledger.hpp"
 #include "dxmt9/assert.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 
@@ -177,12 +178,10 @@ void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,
   sharedProgressOwner_ = std::move(lifetimeOwner);
   sharedProgressAtomic_.store(ptr, std::memory_order_release);
   if (ptr) {
-    __atomic_store_n(&ptr->completedSeqId, completedSeqAtomic_.load(std::memory_order_acquire),
-                     __ATOMIC_RELEASE);
-    __atomic_store_n(&ptr->encodedOrdinal, encodedOrdinalAtomic_.load(std::memory_order_acquire),
-                     __ATOMIC_RELEASE);
-    __atomic_store_n(&ptr->lastAdmittedOrdinal,
-                     lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire), __ATOMIC_RELEASE);
+    publishToSharedProgress(
+        ptr, ChunkSeqId{completedSeqAtomic_.load(std::memory_order_acquire)},
+        FifoOrdinal{encodedOrdinalAtomic_.load(std::memory_order_acquire)},
+        FifoOrdinal{lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire)});
     publishHealthWordLocked();
   }
 }
@@ -304,7 +303,15 @@ void DirectEncodeQueue::publishCompletedPresentOrdinal(
 }
 
 void DirectEncodeQueue::advancePresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept {
-  fetchMaxAtomic(lastPresentOrdinalAtomic_, ordinalFloor, std::memory_order_acq_rel);
+  std::uint64_t prev = lastPresentOrdinalAtomic_.load(std::memory_order_acquire);
+  while (true) {
+    const std::uint64_t next =
+        advanceWatermark(PresentOrdinal{prev}, PresentOrdinal{ordinalFloor}).value;
+    if (next == prev || lastPresentOrdinalAtomic_.compare_exchange_weak(
+                            prev, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+      break;
+    }
+  }
   publishCompletedPresentOrdinal(ordinalFloor);
 }
 
@@ -1559,8 +1566,15 @@ bool DirectEncodeQueue::resetAfterFailStop(
     slot.item.reset();
     slot.seq.store(pos, std::memory_order_relaxed);
   }
-  spscHead_.store(lastOrd, std::memory_order_release);
-  spscTail_.store(lastOrd, std::memory_order_release);
+  const std::uint64_t curPresentOrd = lastPresentOrdinalAtomic_.load(std::memory_order_acquire);
+  const auto rebase =
+      planFailStopRebase(ChunkSeqId{completedSeqAtomic_.load(std::memory_order_acquire)},
+                         ChunkSeqId{presentCompletedSeqAtomic_.load(std::memory_order_acquire)},
+                         ChunkSeqId{committedSeqAtomic_.load(std::memory_order_acquire)},
+                         PresentOrdinal{curPresentOrd}, ChunkSeqId{lastSeq}, FifoOrdinal{lastOrd},
+                         PresentOrdinal{curPresentOrd});
+  spscHead_.store(rebase.spscHead.value, std::memory_order_release);
+  spscTail_.store(rebase.spscTail.value, std::memory_order_release);
   for (std::size_t i = 0u; i < kPendingRingCapacity; ++i) {
     pendingRing_[i].rec.reset();
     pendingRing_[i].chunkSeqId.store(0u, std::memory_order_relaxed);
@@ -1576,19 +1590,17 @@ bool DirectEncodeQueue::resetAfterFailStop(
   queuedBytesAtomic_.store(0u, std::memory_order_release);
   failedSeqIdAtomic_.store(0u, std::memory_order_release);
   executingOrdinalAtomic_.store(0u, std::memory_order_release);
-  nextExecuteOrdinalAtomic_.store(lastOrd + 1u, std::memory_order_release);
-  encodedOrdinalAtomic_.store(lastOrd, std::memory_order_release);
-  completedSeqAtomic_.store(lastSeq, std::memory_order_release);
-  presentCompletedSeqAtomic_.store(lastSeq, std::memory_order_release);
-  committedSeqAtomic_.store(lastSeq, std::memory_order_release);
+  nextExecuteOrdinalAtomic_.store(rebase.nextExecuteOrdinal.value, std::memory_order_release);
+  encodedOrdinalAtomic_.store(rebase.encodedOrdinal.value, std::memory_order_release);
+  completedSeqAtomic_.store(rebase.completedSeq.value, std::memory_order_release);
+  presentCompletedSeqAtomic_.store(rebase.presentCompletedSeq.value, std::memory_order_release);
+  committedSeqAtomic_.store(rebase.directEncodedSeq.value, std::memory_order_release);
   flushThroughSeqAtomic_.store(0u, std::memory_order_release);
   flushRequestedAtomic_.store(false, std::memory_order_release);
   failStopAtomic_.store(false, std::memory_order_seq_cst);
   (void)deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->completedSeqId, lastSeq, __ATOMIC_RELEASE);
-    __atomic_store_n(&sp->encodedOrdinal, lastOrd, __ATOMIC_RELEASE);
-    __atomic_store_n(&sp->lastAdmittedOrdinal, lastOrd, __ATOMIC_RELEASE);
+    publishToSharedProgress(sp, rebase.completedSeq, rebase.encodedOrdinal, FifoOrdinal{lastOrd});
   }
   publishHealthWordLocked();
   broadcast();

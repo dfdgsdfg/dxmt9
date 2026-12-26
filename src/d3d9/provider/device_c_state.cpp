@@ -3,6 +3,7 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "metal/dxmt9_progress_ledger.hpp"
 #include "device_c_direct_queue.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
@@ -242,41 +243,36 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         dev->hasDirtyManagedPatches.store(!dev->dirtyManagedPatchBuffers.empty(),
                                           std::memory_order_release);
       }
-      if (dev->sharedCommandRing && dev->sharedCommandRing->header) {
-        auto* hdr = dev->sharedCommandRing->header;
-        const uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
-        for (uint32_t i = 0u; i < hdr->slotCount && i < D9C_SHARED_COMMAND_RING_SLOTS; ++i) {
-          __atomic_store_n(&hdr->slots[i].state, 0u, __ATOMIC_RELEASE);
-        }
-        __atomic_store_n(&hdr->consumerSeq, prod, __ATOMIC_RELEASE);
-        __atomic_store_n(&hdr->completedProducerSeq, prod, __ATOMIC_RELEASE);
-        __atomic_store_n(&hdr->requestedFlushProducerSeq, prod, __ATOMIC_RELEASE);
-        const uint64_t prodPresent =
-            __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
-        __atomic_store_n(&hdr->completedPresentOrdinal, prodPresent, __ATOMIC_RELEASE);
-        dev->lastIngestedPresentOrdinal.store(prodPresent, std::memory_order_release);
+      auto* cmdHdr = dev->sharedCommandRing ? dev->sharedCommandRing->header : nullptr;
+      auto* uploadHdr = dev->sharedUploadRing ? dev->sharedUploadRing->header : nullptr;
+      auto* constHdr = dev->sharedConstRing ? dev->sharedConstRing->header : nullptr;
+      const uint64_t cmdProd =
+          cmdHdr ? __atomic_load_n(&cmdHdr->producerSeq, __ATOMIC_ACQUIRE) : 0u;
+      const uint64_t cmdPresentProd =
+          cmdHdr ? __atomic_load_n(&cmdHdr->producerPresentOrdinal, __ATOMIC_ACQUIRE) : 0u;
+      const uint64_t uploadProd =
+          uploadHdr ? __atomic_load_n(&uploadHdr->producerCursor, __ATOMIC_ACQUIRE) : 0u;
+      const uint64_t constProd =
+          constHdr ? __atomic_load_n(&constHdr->producerCursor, __ATOMIC_ACQUIRE) : 0u;
+      const auto rebase = dxmt9::direct_wire::planSharedRingRebase(
+          dxmt9::direct_wire::ProducerSeq{cmdProd},
+          dxmt9::direct_wire::PresentOrdinal{cmdPresentProd}, uploadProd, constProd);
+      if (cmdHdr) {
+        dxmt9::direct_wire::rebaseSharedCommandRing(cmdHdr, rebase);
+        dev->lastIngestedPresentOrdinal.store(rebase.newCompletedPresentOrdinal,
+                                              std::memory_order_release);
         if (const auto u = dev->dev().upperDevice()) {
-          u->queue().syncPresentOrdinalFloor(prodPresent);
+          u->queue().syncPresentOrdinalFloor(rebase.newCompletedPresentOrdinal);
         }
-        __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
       }
       resetDirectQueryEpochState(dev, /*reconcilePending=*/true);
       if (const auto u = dev->dev().upperDevice(); u && u->directEncodeQueue()) {
         u->directEncodeQueue()->bumpSharedProgressEpoch();
       }
-      if (dev->sharedUploadRing && dev->sharedUploadRing->header) {
-        auto* hdr = dev->sharedUploadRing->header;
-        const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
-        dev->sharedUploadRing->consumerTracker.reset(prod);
-        __atomic_store_n(&hdr->consumerCursor, prod, __ATOMIC_RELEASE);
-        __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
+      if (uploadHdr) {
+        dev->sharedUploadRing->consumerTracker.reset(rebase.newUploadConsumerCursor);
       }
-      if (dev->sharedConstRing && dev->sharedConstRing->header) {
-        auto* hdr = dev->sharedConstRing->header;
-        const uint64_t prod = __atomic_load_n(&hdr->producerCursor, __ATOMIC_ACQUIRE);
-        __atomic_store_n(&hdr->gpuCompletedCursor, prod, __ATOMIC_RELEASE);
-        __atomic_store_n(&hdr->failStop, 0u, __ATOMIC_SEQ_CST);
-      }
+      dxmt9::direct_wire::rebaseSharedUploadAndConstRings(uploadHdr, constHdr, rebase);
     };
     if (!upper->recoverDirectEncodeQueueFromFailStop(resetSharedRings, d)) {
       return dxmt9::core::D3DERR_DEVICELOST;

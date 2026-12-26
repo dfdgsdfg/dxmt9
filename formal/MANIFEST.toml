@@ -169,6 +169,7 @@ required_files = [
   "Dxmt9Semantics/ShaderBankAbiSemantics.lean",
   "Dxmt9Semantics/PeRecorderSemantics.lean",
   "Dxmt9Semantics/SubresourceLockFsmSemantics.lean",
+  "Dxmt9Semantics/ProgressLedgerSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
   "Dxmt9Semantics/Oracle/Common.lean",
   "Dxmt9Semantics/Oracle/CorePart.lean",
@@ -227,6 +228,7 @@ proof_modules = [
   "Dxmt9Semantics/ShaderBankAbiSemantics.lean",
   "Dxmt9Semantics/PeRecorderSemantics.lean",
   "Dxmt9Semantics/SubresourceLockFsmSemantics.lean",
+  "Dxmt9Semantics/ProgressLedgerSemantics.lean",
 ]
 check_codegen = true
 
@@ -863,6 +865,7 @@ lean_modules = [
   "Dxmt9Semantics.CrossPathRefinementSemantics",
   "Dxmt9Semantics.TbdrPassKernelSemantics",
   "Dxmt9Semantics.DeviceLifecycleSemantics",
+  "Dxmt9Semantics.ProgressLedgerSemantics",
 ]
 tla_domain = "direct_wire"
 generated_headers = [
@@ -871,6 +874,7 @@ generated_headers = [
 ]
 bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_binding_shadow.hpp",
+  "src/dxmt9/metal/dxmt9_progress_ledger.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/dxmt9_direct_encode_state.cpp",
   "src/d3d9/provider/device_c_chunk_validate.cpp",

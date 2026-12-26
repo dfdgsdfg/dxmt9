@@ -726,4 +726,47 @@ struct ShadowRasterizerDelta {
   }
 }
 
+// ============================================================================
+// Stage 1-B2: ProgressLedger Monotonic Watermark & Fail-Stop Rebase Kernels
+// ============================================================================
+
+struct QueueFailStopRebaseDecision {
+  std::uint64_t newCompletedSeq = 0u;
+  std::uint64_t newPresentCompletedSeq = 0u;
+  std::uint64_t newDirectEncodedSeq = 0u;
+  std::uint64_t newCompletedPresentOrdinal = 0u;
+  std::uint64_t newEncodedOrdinal = 0u;
+  std::uint64_t newNextExecuteOrdinal = 0u;
+  std::uint64_t newSpscHead = 0u;
+  std::uint64_t newSpscTail = 0u;
+};
+
+struct SharedRingRebaseDecision {
+  std::uint64_t newConsumerSeq = 0u;
+  std::uint64_t newCompletedProducerSeq = 0u;
+  std::uint64_t newRequestedFlushSeq = 0u;
+  std::uint64_t newCompletedPresentOrdinal = 0u;
+  std::uint64_t newUploadConsumerCursor = 0u;
+  std::uint64_t newConstGpuCompletedCursor = 0u;
+};
+
+// @lean-extracted: Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic
+[[nodiscard]] inline constexpr std::uint64_t advanceWatermarkMonotonic(std::uint64_t cur, std::uint64_t target) noexcept {
+  if ((cur) >= (target)) {
+    return static_cast<std::uint64_t>(cur);
+  } else {
+    return static_cast<std::uint64_t>(target);
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.ProgressLedger.computeQueueFailStopRebase
+[[nodiscard]] inline constexpr QueueFailStopRebaseDecision computeQueueFailStopRebase(std::uint64_t curCompletedSeq, std::uint64_t curPresentCompletedSeq, std::uint64_t curDirectEncodedSeq, std::uint64_t curCompletedPresentOrd, std::uint64_t lastAdmittedSeq, std::uint64_t lastAdmittedOrd, std::uint64_t lastPresentOrd) noexcept {
+  return QueueFailStopRebaseDecision{static_cast<std::uint64_t>(((((curCompletedSeq) >= (lastAdmittedSeq))) ? (curCompletedSeq) : (lastAdmittedSeq))), static_cast<std::uint64_t>(((((curPresentCompletedSeq) >= (lastAdmittedSeq))) ? (curPresentCompletedSeq) : (lastAdmittedSeq))), static_cast<std::uint64_t>(((((curDirectEncodedSeq) >= (lastAdmittedSeq))) ? (curDirectEncodedSeq) : (lastAdmittedSeq))), static_cast<std::uint64_t>(((((curCompletedPresentOrd) >= (lastPresentOrd))) ? (curCompletedPresentOrd) : (lastPresentOrd))), static_cast<std::uint64_t>(lastAdmittedOrd), static_cast<std::uint64_t>((static_cast<std::uint64_t>(lastAdmittedOrd) + static_cast<std::uint64_t>(1ull))), static_cast<std::uint64_t>(lastAdmittedOrd), static_cast<std::uint64_t>(lastAdmittedOrd)};
+}
+
+// @lean-extracted: Dxmt9Semantics.ProgressLedger.computeSharedRingRebase
+[[nodiscard]] inline constexpr SharedRingRebaseDecision computeSharedRingRebase(std::uint64_t cmdProducerSeq, std::uint64_t cmdProducerPresentOrd, std::uint64_t uploadProducerCursor, std::uint64_t constProducerCursor) noexcept {
+  return SharedRingRebaseDecision{static_cast<std::uint64_t>(cmdProducerSeq), static_cast<std::uint64_t>(cmdProducerSeq), static_cast<std::uint64_t>(cmdProducerSeq), static_cast<std::uint64_t>(cmdProducerPresentOrd), static_cast<std::uint64_t>(uploadProducerCursor), static_cast<std::uint64_t>(constProducerCursor)};
+}
+
 }  // namespace dxmt9::direct_wire::generated

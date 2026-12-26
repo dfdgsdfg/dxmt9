@@ -690,3 +690,12 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceUnlock_umaCommit_only_from_umaLocked
 #print axioms Dxmt9Semantics.SubresourceLockFsm.providerBufferUnlockDrain_uma_and_dtu_never_drain
 #print axioms Dxmt9Semantics.SubresourceLockFsm.subresourceDecode_cube_mip_in_bounds
+
+-- Stage 1-B2 (Wave 4 Part 2): ProgressLedger monotonic watermarks & fail-stop rebase
+#print axioms Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic_ge_left
+#print axioms Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic_ge_right
+#print axioms Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic_idempotent
+#print axioms Dxmt9Semantics.ProgressLedger.computeQueueFailStopRebase_monotonic
+#print axioms Dxmt9Semantics.ProgressLedger.computeQueueFailStopRebase_spsc_drained
+#print axioms Dxmt9Semantics.ProgressLedger.computeQueueFailStopRebase_idempotent_on_same_admitted
+#print axioms Dxmt9Semantics.ProgressLedger.computeSharedRingRebase_drained

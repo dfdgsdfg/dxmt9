@@ -100,6 +100,13 @@ direct_wire_queue_spec = executable(
 )
 test('dxmt9-direct-wire-queue-spec', direct_wire_queue_spec, suite: ['metal', 'cpu'])
 
+progress_ledger_spec = executable(
+  'dxmt9-progress-ledger-spec', 'progress_ledger_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-progress-ledger-spec', progress_ledger_spec, suite: ['metal', 'cpu'])
+
 ring_concurrency_stress_spec = executable(
   'dxmt9-ring-concurrency-stress-spec', 'ring_concurrency_stress_spec.cpp',
   include_directories: [

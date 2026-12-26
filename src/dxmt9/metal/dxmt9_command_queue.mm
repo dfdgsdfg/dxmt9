@@ -4,6 +4,7 @@
 
 #include "resources/dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_command_queue.hpp"
+#include "dxmt9_progress_ledger.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_cross_validator_client.hpp"
@@ -188,7 +189,10 @@ void CommandQueue::syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept 
   std::uint64_t published = ordinalFloor;
   {
     std::lock_guard lock(completionMutex_);
-    completedPresentOrdinal_ = std::max(completedPresentOrdinal_, ordinalFloor);
+    completedPresentOrdinal_ =
+        direct_wire::advanceWatermark(direct_wire::PresentOrdinal{completedPresentOrdinal_},
+                                      direct_wire::PresentOrdinal{ordinalFloor})
+            .value;
     published = completedPresentOrdinal_;
   }
   directEncodeQueue_.publishCompletedPresentOrdinal(published);
@@ -522,19 +526,25 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerResta
   // the GPU is idle so late pre-fail-stop admissions cannot be missed.
   const auto p = directEncodeQueue_.progress();
   pool_.reclaimCompleted(p.lastAdmittedSeqId);
+  direct_wire::QueueFailStopRebasePlan rebase{};
   {
     std::lock_guard lock(completionMutex_);
     presentOrdinalAborted_ = false;
-    completedSeqId_.store(std::max(completedSeqIdAcquire(), p.lastAdmittedSeqId),
-                          std::memory_order_release);
-    presentCompletedSeqId_ = std::max(presentCompletedSeqId_, p.lastAdmittedSeqId);
-    completedPresentOrdinal_ = std::max(completedPresentOrdinal_, p.lastPresentOrdinal);
+    rebase = direct_wire::planFailStopRebase(
+        direct_wire::ChunkSeqId{completedSeqIdAcquire()},
+        direct_wire::ChunkSeqId{presentCompletedSeqId_},
+        direct_wire::ChunkSeqId{directEncodedSeqId_.load(std::memory_order_acquire)},
+        direct_wire::PresentOrdinal{completedPresentOrdinal_},
+        direct_wire::ChunkSeqId{p.lastAdmittedSeqId},
+        direct_wire::FifoOrdinal{p.lastAdmittedOrdinal},
+        direct_wire::PresentOrdinal{p.lastPresentOrdinal});
+    completedSeqId_.store(rebase.completedSeq.value, std::memory_order_release);
+    presentCompletedSeqId_ = rebase.presentCompletedSeq.value;
+    completedPresentOrdinal_ = rebase.completedPresentOrdinal.value;
   }
   // C20: wake any waiters blocked on present ordinal boundaries across recovery.
   presentCompletedCv_.notify_all();
-  directEncodedSeqId_.store(
-      std::max(directEncodedSeqId_.load(std::memory_order_acquire), p.lastAdmittedSeqId),
-      std::memory_order_release);
+  directEncodedSeqId_.store(rebase.directEncodedSeq.value, std::memory_order_release);
   queryPendingTerminal_.store(false, std::memory_order_release);
   orphanCbActive_.store(false, std::memory_order_release);
   const auto submittedOrphans = orphanBlitSubmitted_.load(std::memory_order_acquire);
@@ -648,8 +658,14 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
     }
     if (present) {
       perf::countCompletedPresentOrdinal();
-      presentCompletedSeqId_ = std::max(presentCompletedSeqId_, seq);
-      completedPresentOrdinal_ = std::max(completedPresentOrdinal_, ordinal);
+      presentCompletedSeqId_ =
+          direct_wire::advanceWatermark(direct_wire::ChunkSeqId{presentCompletedSeqId_},
+                                        direct_wire::ChunkSeqId{seq})
+              .value;
+      completedPresentOrdinal_ =
+          direct_wire::advanceWatermark(direct_wire::PresentOrdinal{completedPresentOrdinal_},
+                                        direct_wire::PresentOrdinal{ordinal})
+              .value;
       directEncodeQueue_.publishCompletedPresentOrdinal(completedPresentOrdinal_);
     }
   }

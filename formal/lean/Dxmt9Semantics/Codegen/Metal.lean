@@ -44,6 +44,7 @@ open Dxmt9Semantics.FlatOpcodeCodec
 open Dxmt9Semantics.CrossPathRefinement
 open Dxmt9Semantics.TracingHresult
 open Dxmt9Semantics.TbdrPassKernel
+open Dxmt9Semantics.ProgressLedger
 
 namespace Dxmt9Semantics.Codegen
 
@@ -1327,6 +1328,58 @@ def emitTbdrPassTablesHeader : String :=
          depth : "std::uint32_t", slope : "std::uint32_t") -> "ShadowRasterizerDelta"
         structs (Dxmt9State.BindingShadow.RasterizerBindDelta.mk => "ShadowRasterizerDelta"
                    ["bool", "bool", "bool", "bool"])
+    , ""
+    , "// ============================================================================"
+    , "// Stage 1-B2: ProgressLedger Monotonic Watermark & Fail-Stop Rebase Kernels"
+    , "// ============================================================================"
+    , ""
+    , "struct QueueFailStopRebaseDecision {"
+    , "  std::uint64_t newCompletedSeq = 0u;"
+    , "  std::uint64_t newPresentCompletedSeq = 0u;"
+    , "  std::uint64_t newDirectEncodedSeq = 0u;"
+    , "  std::uint64_t newCompletedPresentOrdinal = 0u;"
+    , "  std::uint64_t newEncodedOrdinal = 0u;"
+    , "  std::uint64_t newNextExecuteOrdinal = 0u;"
+    , "  std::uint64_t newSpscHead = 0u;"
+    , "  std::uint64_t newSpscTail = 0u;"
+    , "};"
+    , ""
+    , "struct SharedRingRebaseDecision {"
+    , "  std::uint64_t newConsumerSeq = 0u;"
+    , "  std::uint64_t newCompletedProducerSeq = 0u;"
+    , "  std::uint64_t newRequestedFlushSeq = 0u;"
+    , "  std::uint64_t newCompletedPresentOrdinal = 0u;"
+    , "  std::uint64_t newUploadConsumerCursor = 0u;"
+    , "  std::uint64_t newConstGpuCompletedCursor = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic
+        as "advanceWatermarkMonotonic"
+        (cur : "std::uint64_t", target : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ProgressLedger.computeQueueFailStopRebase
+        as "computeQueueFailStopRebase"
+        (curCompletedSeq : "std::uint64_t", curPresentCompletedSeq : "std::uint64_t",
+         curDirectEncodedSeq : "std::uint64_t", curCompletedPresentOrd : "std::uint64_t",
+         lastAdmittedSeq : "std::uint64_t", lastAdmittedOrd : "std::uint64_t",
+         lastPresentOrd : "std::uint64_t") -> "QueueFailStopRebaseDecision"
+        structs (Dxmt9Semantics.ProgressLedger.QueueFailStopRebaseResult.mk =>
+                   "QueueFailStopRebaseDecision"
+                   ["std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t",
+                    "std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t"])
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.ProgressLedger.computeSharedRingRebase
+        as "computeSharedRingRebase"
+        (cmdProducerSeq : "std::uint64_t", cmdProducerPresentOrd : "std::uint64_t",
+         uploadProducerCursor : "std::uint64_t",
+         constProducerCursor : "std::uint64_t") -> "SharedRingRebaseDecision"
+        structs (Dxmt9Semantics.ProgressLedger.SharedRingRebaseResult.mk =>
+                   "SharedRingRebaseDecision"
+                   ["std::uint64_t", "std::uint64_t", "std::uint64_t",
+                    "std::uint64_t", "std::uint64_t", "std::uint64_t"])
+        wide64
     , ""
     , "}  // namespace dxmt9::direct_wire::generated"
     ]
