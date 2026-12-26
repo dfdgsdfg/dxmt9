@@ -5,6 +5,64 @@ All notable changes to **dxmt9** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-26
+
+### Added
+- **Tier 1 legacy D3D7/D3D8/D3D9 compatibility pack (`e42c7ed6`)**: Added
+  `D3DTADDRESS_MIRRORONCE` address caps (`0x20`), `D3DRS_CLIPPING=FALSE` →
+  `MTLDepthClipModeClamp`, legacy formats (`X4R4G4B4` default-enabled via
+  `d3d9.supportX4R4G4B4`, `A4L4`, and `L6V5U5`/`X8L8V8U8`/`CxV8U8` lossless
+  `RGBA16Float` upload/readback), `D3DRS_TWEENFACTOR` FFP vertex tweening
+  (MSL + Direct AIR), and `D3DRS_DITHERENABLE` 16-bit RT 4×4 Bayer dithering
+  (MSL + Direct AIR), backed by Lean 4 proofs and dual-backend Metal GPU
+  oracles.
+- **Tier 2 legacy compatibility pack via Metal 4 Mesh Shaders (`9f1b029e`)**:
+  - Unified `MTL4MeshRenderPipelineDescriptor` emulation for `D3DFILL_POINT`
+    (exact homogeneous clip-space projective culling) and `D3DRS_WRAP0..15`
+    (shortest-arc cylindrical coordinate unwrapping across triangles and lines,
+    including SM3 `TEXCOORD8..15`), keeping the regular Direct AIR / `StageIn` /
+    `DirectPsoMemo` hot path zero-overhead when inactive.
+  - Completed `strictFloatEmulation` guards for `kD3DSIO_POW` (`pow(x, 0) = 1`)
+    and `kD3DSIO_CRS` (`0 * Inf/NaN = 0`) synced with `Dxmt9D3dbcValidator`.
+  - Added `P8`/`A8P8` GPU compute palette LUT expansion
+    (`Pool::expandPalettizedTextureLevelOnGpu`, MRC `ScopedObjC` ownership) and
+    32-bit word packing in `expandP8SubresourceToBackend`.
+  - Added Lean 4 `MeshPrimitiveSemantics`, `StateFormatSemantics::resolvePalettizedTexelRgba`,
+    and `TbdrPassKernelSemantics` dirty-bit theorems (606 core-only semantics
+    theorems, zero drift) plus Metal GPU oracle coverage.
+- **ARM64 Wine & FEX troubleshooting guide (`b2179344`)**: Added native ARM64
+  Wine / FEX troubleshooting guidance (`docs/troubleshooting.md` §10) covering
+  PE/unix architecture pairing, `FEX_X87REDUCEDPRECISION`, `FEX_DISKCACHE`,
+  `FEX_DYNAMICL1CACHE`, `FEX_SMCCHECKS` livelock caveats, TSO/sync modes,
+  `RetinaMode=N`, and `WINEDEBUG=+seh` / `d3d9=b` fault isolation.
+
+### Changed
+- **Lean 4 `CppExtract` direct extraction & state unification (`a3894836`,
+  `5f5c02db`, `b08f5045`, `c57882e4`)**: Direct-extracted proved
+  ring/query/pass/binding-shadow/PSO-memo kernels, unified `SubresourceLockFsm`
+  and tagged `BufferBackingMode`, introduced strongly-typed `ProgressLedger`
+  with Lean-extracted fail-stop rebase, and extracted `ChunkValidateV2` slice
+  bounds and loop-free O(1) `BumpRing` segment-capacity doubling.
+- **FFP MSL → SSA IR unification (`d8d9a3f0`)**: Unified `makeFfpVertexSource`
+  and `makeFfpPixelSource` onto the shared SSA IR lowering pipeline
+  (`dxmt9_ffp_shaders.cpp` 1,877 → 583 lines).
+- **Documentation & hygiene (`d18a2e4f`, `4e726992`, `10b94484`, `3b43200b`)**:
+  Documented Lean 4 translation validation and TLA+ models in `README.md`,
+  formatted drifted C/C++/ObjC++ sources, ignored offline Ephyra `Cargo.lock`,
+  and untracked/ignored local-only `docs/performance/` notes (with plain-text
+  spec references and a clean-checkout guard in `audit_perf_docs_sources.py`).
+
+### Fixed
+- **ABI validator & corpus AIR certification (`8e92207c`, `e42c7ed6`)**: Fixed
+  semantic output provenance in `Dxmt9MslValidator` (17 MSL ABI rejects),
+  post-ABI routing for SM1.x `ps_1_1..1_3` AIR (14 AIR rejects),
+  leaf-rewritten `LoadInput` provenance on `psPointSprite`, R46 mismatched
+  depth-attachment TBDR tracing, and `clang-tidy` designated initializers.
+- **Subresource lock, benchmark & CI fixes (`5f5c02db`, `12f9db5d`, `a1ab40db`)**:
+  Fixed Cube `READONLY` `UnlockRect` erroneously marking autogen dirty, cleared
+  stale lock state on UMA commit failure, passed `isExtended` in
+  `dxmt9_bench_gpu`, and fixed CI/WSI script tests.
+
 ## [0.2.1] - 2026-12-25
 
 ### Fixed
