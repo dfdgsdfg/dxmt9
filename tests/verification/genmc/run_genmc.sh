@@ -31,13 +31,19 @@ HARNESSES=(
 if [[ "$COMPILE_ONLY" -eq 0 ]] && command -v genmc >/dev/null 2>&1; then
   for h in "${HARNESSES[@]}"; do
     echo "=== GenMC (SAFE): $h ==="
-    genmc "$DIR/$h"
-    echo "=== GenMC (MUTANT_BUG expected fail): $h ==="
-    if genmc -- -DMUTANT_BUG "$DIR/$h" >/dev/null 2>&1; then
-      echo "ERROR: mutant $h unexpectedly passed GenMC!" >&2
+    genmc --disable-estimation "$DIR/$h"
+    echo "=== GenMC (MUTANT_BUG expected exit=42): $h ==="
+    set +e
+    mutant_out="$(genmc --disable-estimation -- -DMUTANT_BUG "$DIR/$h" 2>&1)"
+    mutant_rc=$?
+    set -e
+    if [[ "$mutant_rc" -ne 42 ]]; then
+      echo "ERROR: mutant $h exited with code $mutant_rc (expected 42)!" >&2
+      printf '%s\n' "$mutant_out" >&2
       exit 1
     fi
-    echo "PASS: mutant $h rejected by GenMC as expected."
+    err_line="$(printf '%s\n' "$mutant_out" | grep -m1 '^Error:' || true)"
+    echo "PASS: mutant $h rejected by GenMC (exit=42${err_line:+, $err_line})."
   done
   echo "genmc: ALL ${#HARNESSES[@]} harnesses + mutants PASS"
   exit 0
