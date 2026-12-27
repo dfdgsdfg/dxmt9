@@ -2818,3 +2818,31 @@ domain = "pipeline"
 proof = "ArchiveCompactionSafety_Proofs"
 min_obligations = 1
 required_theorems = ["ValidConfigSafety"]
+
+[[tlaps]]
+model = "DeviceResetDrain"
+domain = "present"
+proof = "DeviceResetDrain_Proofs"
+min_obligations = 1
+required_theorems = ["NormalSafety"]
+
+[[tlaps]]
+model = "AsyncLatestFrameRing"
+domain = "present"
+proof = "AsyncLatestFrameRing_Proofs"
+min_obligations = 1
+required_theorems = ["NormalSafety"]
+
+[[tlaps]]
+model = "Metal4CommandAllocatorAndSync"
+domain = "pipeline"
+proof = "Metal4CommandAllocatorAndSync_Proofs"
+min_obligations = 1
+required_theorems = ["NormalSafety"]
+
+[[tlaps]]
+model = "TracingGpuRetirement"
+domain = "tracing"
+proof = "TracingGpuRetirement_Proofs"
+min_obligations = 1
+required_theorems = ["NormalSafety"]
