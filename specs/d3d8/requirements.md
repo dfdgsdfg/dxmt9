@@ -142,15 +142,18 @@ vertex shader handle or FVF code, and MUST return `D3DERR_INVALIDCALL` if
 `pHandle == NULL`.
 
 **R-D3D8-3.5** `GetVertexShaderDeclaration(Handle, pData, pSizeOfData)` MUST
-return the unmodified raw D3D8 `D3DVSD_*` token stream captured at creation. It
-MUST support byte-size queries when `pData == NULL` and return
-`D3DERR_MOREDATA` when `*pSizeOfData` is smaller than the stored byte size
-while writing the required size to `*pSizeOfData`.
+return the unmodified raw D3D8 `D3DVSD_*` token stream captured at creation.
+When `pData == NULL`, it MUST write the required byte size to `*pSizeOfData` and
+return `D3D_OK`. When `pData != NULL` and `*pSizeOfData` is smaller than the
+stored byte size, it MUST return `D3DERR_INVALIDCALL` and leave `*pSizeOfData`
+unchanged (matching Windows D3D8 runtime behavior rather than MSDN's
+`D3DERR_MOREDATA` claim).
 
 **R-D3D8-3.6** `GetVertexShaderFunction(Handle, pData, pSizeOfData)` MUST
 return the unmodified raw D3D8 bytecode (without synthetic `D3DSIO_DCL` tokens)
-with `pData == NULL` size-query and `D3DERR_MOREDATA` semantics. For
-declaration-only handles it MUST report size `0`.
+with the same `pData == NULL` size-query and undersized-buffer
+(`D3DERR_INVALIDCALL` with `*pSizeOfData` unchanged) semantics as `R-D3D8-3.5`.
+For declaration-only handles it MUST report size `0`.
 
 **R-D3D8-3.7** `CreatePixelShader(pFunction, pHandle)` MUST validate non-null
 inputs, call `IDirect3DDevice9::CreatePixelShader`, store the resulting
@@ -166,7 +169,8 @@ handles with `D3DERR_INVALIDCALL`, unbind if active, release the retained
 the entry (returning `D3DERR_INVALIDCALL` if absent) and bind `pPS9`.
 `GetPixelShader(pHandle)` MUST return the active handle (or `0`), and
 `GetPixelShaderFunction(Handle, pData, pSizeOfData)` MUST return the raw
-bytecode with size-query and `D3DERR_MOREDATA` semantics.
+bytecode with the same `pData == NULL` size-query and undersized-buffer
+(`D3DERR_INVALIDCALL` with `*pSizeOfData` unchanged) semantics as `R-D3D8-3.5`.
 
 **R-D3D8-3.10** `SetVertexShaderConstant`, `GetVertexShaderConstant`,
 `SetPixelShaderConstant`, and `GetPixelShaderConstant` MUST delegate to the
@@ -456,10 +460,24 @@ executable Lean 4 models to generated C++ tables and host differential specs:
 
 | ID | Traces to | Obligation | Planned Artifact | Exclusions |
 |---|---|---|---|---|
-| `F-D3D8-1.1` | `R-D3D8-3.11`, `R-D3D8-4.1`–`4.7` | `D3DVSD_*` decode totality, `SKIP` = `count * 4`, `CONSTMEM` / `EXT` cursor bounds, and `vs_1_1` `D3DSIO_DCL` synthesis round-trip. | Lean 4 `D3d8DeclSemantics` + generated table header + host unit/differential spec. | Live `IDirect3DDevice9` driver validation errors. |
-| `F-D3D8-1.2` | `R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7` | `D3DFVF_RESERVED0` bit-0 disjointness between shader handles and FVFs; handle-table and state-block shadow capture/apply/delete safety. | Lean 4 `D3d8HandleStateBlockSemantics` + host unit/differential spec. | Concurrent multithreaded COM access outside device guard. |
-| `F-D3D8-1.3` | `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1` | Total `D3DTSS_*` ↔ `D3DSAMP_*`, D3D8 `D3DRS_*` (`ZBIAS`, `SWVP`, `PATCHSEGMENTS`, obsolete states), `D3DPRESENT_PARAMETERS8`, and `D3DCAPS8` clamp transforms. | Lean 4 `D3d8StateTranslateSemantics` + generated header + host differential spec. | Device-specific runtime caps queried from Metal. |
-| `F-D3D8-1.4` | `R-D3D8-11.1` | Wrapper identity-cache uniqueness and exact inner D3D9 COM refcount conservation across wrap/unwrap/release cycles. | Extension of [ComOwnershipVramSemantics.lean](../../formal/lean/Dxmt9Semantics/ComOwnershipVramSemantics.lean) + host fake-D3D9 test. | External caller refcount misuse after zero refcount. |
+| `F-D3D8-1.1` | `R-D3D8-3.11`, `R-D3D8-4.1`–`4.7` | `D3DVSD_*` decode totality, `SKIP` = `count * 4`, `CONSTMEM` / `EXT` cursor bounds, and `vs_1_1` `D3DSIO_DCL` synthesis round-trip. | Lean 4 `Dxmt9D3d8.DeclSemantics` + `dxmt9-d3d8-lean-oracle` (future generated table header + host differential spec). | Live `IDirect3DDevice9` driver validation errors. |
+| `F-D3D8-1.2` | `R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7` | `D3DFVF_RESERVED0` bit-0 disjointness between shader handles and FVFs; handle-table and state-block shadow capture/apply/delete safety. | Lean 4 `Dxmt9D3d8.HandleStateBlockSemantics` + TLA+ `formal/tla/d3d8/D3d8HandleStateBlockProtocol.tla` + `dxmt9-d3d8-lean-oracle`. | Concurrent multithreaded COM access outside device guard. |
+| `F-D3D8-1.3` | `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1` | Total `D3DTSS_*` ↔ `D3DSAMP_*`, D3D8 `D3DRS_*` (`ZBIAS`, `SWVP`, `PATCHSEGMENTS`, obsolete states), `D3DPRESENT_PARAMETERS8`, and `D3DCAPS8` clamp transforms. | Lean 4 `Dxmt9D3d8.StateTranslateSemantics` + `dxmt9-d3d8-lean-oracle` (future generated header + host differential spec). | Device-specific runtime caps queried from Metal. |
+| `F-D3D8-1.4` | `R-D3D8-11.1` | Wrapper identity-cache uniqueness and exact inner D3D9 COM refcount conservation across wrap/unwrap/release cycles. | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla` + `dxmt9-d3d8-lean-oracle`. | External caller refcount misuse after zero refcount. |
+
+- **F-D3D8-1.1** (`R-D3D8-3.11`, `R-D3D8-4.1`–`4.7`): Proven in
+  `Dxmt9D3d8.DeclSemantics` and differentially verified against
+  `src/d3d8/d3d8_translate.hpp` by `dxmt9-d3d8-lean-differential-spec`.
+- **F-D3D8-1.2** (`R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7`): Proven in
+  `Dxmt9D3d8.HandleStateBlockSemantics`, model-checked by
+  `formal/tla/d3d8/D3d8HandleStateBlockProtocol.tla`, and bound to
+  `src/d3d8/d3d8_device.cpp`.
+- **F-D3D8-1.3** (`R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1`): Proven in
+  `Dxmt9D3d8.StateTranslateSemantics` and differentially verified against
+  `src/d3d8/d3d8_translate.hpp`.
+- **F-D3D8-1.4** (`R-D3D8-11.1`): Proven in `Dxmt9D3d8.WrapperCacheSemantics`,
+  model-checked by `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla`, and bound to
+  `src/d3d8/d3d8_resources.cpp`.
 
 ---
 
@@ -474,13 +492,8 @@ executable Lean 4 models to generated C++ tables and host differential specs:
   - Resolve when: an audited D3D8 title or Wine `d3d8` conformance test requires
     `D3DFMT_R8G8B8` before shipping `d3d8.dll`.
 
-- **`Q-D3D8-2`** (`R-D3D8-1.1`, `spec.md` §3): Should `d3d8.dll` bind to
-  dxmt9's `d3d9.dll` via runtime `LoadLibraryW(L"d3d9.dll")` +
-  `GetProcAddress("Direct3DCreate9")`, or link a shared static PE D3D9 frontend
-  library?
-  - Options: (a) dynamic `LoadLibraryW(L"d3d9.dll")` (single D3D9 state/cache
-    in-process, small `d3d8.dll`, honors app-local/builtin `d3d9.dll`);
-    (b) link `d3d9` static library (standalone DLL without sibling `d3d9.dll`,
-    larger binary, duplicate runtime state).
-  - Blocked: `meson.build` target wiring for `d3d8.dll` and packaging layout.
-  - Resolve when: `src/d3d8/` scaffolding begins.
+- **Resolved (`Q-D3D8-2`, 2026-12-27):** `d3d8.dll` binds to dxmt9's
+  in-process `d3d9.dll` dynamically via `LoadLibraryW(L"d3d9.dll")` +
+  `GetProcAddress("Direct3DCreate9")` (Option A-1: thin COM wrapper, single
+  in-process D3D9 state/cache, zero new `winemetal` bridge or Metal backend
+  code; honors app-local and Wine-builtin `d3d9.dll`). See [log.md](log.md).

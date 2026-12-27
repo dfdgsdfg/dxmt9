@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 111
-progress = 18
-counterexample = 361
-total = 490
+safety = 113
+progress = 20
+counterexample = 368
+total = 501
 
 [generated]
 dir = "generated"
@@ -29,6 +29,14 @@ domain = "tracing"
 [[model]]
 name = "TracingBatchTransport"
 domain = "tracing"
+
+[[model]]
+name = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+
+[[model]]
+name = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
 
 [[model]]
 name = "AutogenMipGeneration"
@@ -554,6 +562,16 @@ config = "TracingSessionLifecycle.progress.cfg"
 model = "TracingBatchTransport"
 domain = "tracing"
 config = "TracingBatchTransport.progress.cfg"
+
+[[progress]]
+model = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+config = "D3d8WrapperCacheLifetime.progress.cfg"
+
+[[progress]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+config = "D3d8HandleStateBlockProtocol.progress.cfg"
 
 [[progress]]
 model = "SharedQueryTable"
@@ -2795,6 +2813,48 @@ model = "ArchiveCompactionSafety"
 domain = "pipeline"
 suffix = ".skip-lock-upgrade-revalidate.counterexample"
 expected = "Invariant NoStaleRemediationOverwrite is violated"
+
+[[counterexample]]
+model = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+suffix = ".evict-after-destroy.counterexample"
+expected = "Invariant NoUseAfterFreeOnCacheHit is violated"
+
+[[counterexample]]
+model = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+suffix = ".duplicate-wrapper.counterexample"
+expected = "Invariant WrapperIdentityUnique is violated"
+
+[[counterexample]]
+model = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+suffix = ".double-inner-release.counterexample"
+expected = "Invariant ExactInnerD3d9RefConservation is violated"
+
+[[counterexample]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+suffix = ".delete-leaves-bound-vs.counterexample"
+expected = "Invariant NoDanglingBoundShader is violated"
+
+[[counterexample]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+suffix = ".apply-skips-base-vertex.counterexample"
+expected = "Invariant ShadowMatchesInnerD3d9 is violated"
+
+[[counterexample]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+suffix = ".set-rt-null-clobbers-rt.counterexample"
+expected = "Invariant ShadowMatchesInnerD3d9 is violated"
+
+[[counterexample]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+suffix = ".fvf-handle-threshold-bug.counterexample"
+expected = "Invariant HandleFvfDisjoint is violated"
 
 # --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
 

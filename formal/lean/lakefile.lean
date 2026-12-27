@@ -55,6 +55,9 @@ lean_lib Dxmt9TbdrValidator where
 @[default_target]
 lean_lib Dxmt9CrossValidator where
 
+@[default_target]
+lean_lib Dxmt9D3d8 where
+
 lean_exe «dxmt9-ring-lean-oracle» where
   root := `Dxmt9Rings.OracleMain
 
@@ -84,3 +87,6 @@ lean_exe «dxmt9-tbdr-validator» where
 
 lean_exe «dxmt9-cross-validator» where
   root := `Dxmt9CrossValidator.ValidatorMain
+
+lean_exe «dxmt9-d3d8-lean-oracle» where
+  root := `Dxmt9D3d8.OracleMain

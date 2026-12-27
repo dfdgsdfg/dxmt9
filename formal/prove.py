@@ -868,7 +868,7 @@ def main(argv: list[str] | None = None) -> int:
         "--lean",
         nargs="?",
         const="all",
-        choices=["rings", "formal", "semantics", "air_validator", "msl_validator", "d3dbc_validator", "tbdr_validator", "cross_validator", "all"],
+        choices=["rings", "formal", "semantics", "air_validator", "msl_validator", "d3dbc_validator", "tbdr_validator", "cross_validator", "d3d8", "all"],
         help="Run Lean 4 proof suite(s)",
     )
     parser.add_argument("--tla", action="store_true", help="Run TLA+ inventory/TLC checks")

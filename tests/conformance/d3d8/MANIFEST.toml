@@ -1,0 +1,178 @@
+# Wine-oracle D3D8 PE conformance manifest (32-bit x86 / WoW64 only).
+# Wine anchors identify behavioral oracles only; local test code is dxmt9-authored.
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_factory.c"
+function = "test_d3d8_exports_and_sdk_version"
+source = "wine/dlls/d3d8/tests/device.c:test_validate_vs,test_validate_ps"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "exports"
+owner = "d3d8"
+requirements = ["R-D3D8-1.1", "R-D3D8-1.2"]
+acceptance = ["Accepts SDK 120, 220, and 220|0x80000000; exports Validate{Vertex,Pixel}Shader, DebugSetMute, D3D8GetSWInfo."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_factory.c"
+function = "test_d3d8_adapter_modes_and_identifier"
+source = "wine/dlls/d3d8/tests/device.c:test_display_modes"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "factory"
+owner = "d3d8"
+requirements = ["R-D3D8-2.1", "R-D3D8-2.4"]
+acceptance = ["Flattened EnumAdapterModes snapshot, OOB D3DERR_INVALIDCALL without clobbering out-param, inverted WHQL flag."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_factory.c"
+function = "test_d3d8_caps_clamping_and_multisample"
+source = "wine/dlls/d3d8/tests/device.c:test_checkdevicemultisampletype,test_limits"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "caps"
+owner = "d3d8"
+requirements = ["R-D3D8-2.2", "R-D3D8-2.5", "R-D3D8-10.1"]
+acceptance = ["VS <= 1.1, PS <= 1.4, MaxVertexShaderConst <= 256, 5-arg CheckDeviceMultiSampleType, RegisterSoftwareDevice rejects."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_factory.c"
+function = "test_d3d8_present_params_and_swapchain"
+source = "wine/dlls/d3d8/tests/device.c:test_swapchain,test_reset"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "swapchain"
+owner = "d3d8"
+requirements = ["R-D3D8-2.3", "R-D3D8-9.1", "R-D3D8-9.2", "R-D3D8-9.3"]
+acceptance = ["COPY_VSYNC swap chain creation, GetBackBuffer(0), Reset round-trip."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_shader_state.c"
+function = "test_d3d8_vertex_shader_decl_and_handles"
+source = "wine/dlls/d3d8/tests/device.c:test_shader"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "vertex-shader"
+owner = "d3d8"
+requirements = ["R-D3D8-3.1", "R-D3D8-3.2", "R-D3D8-3.3", "R-D3D8-3.5", "R-D3D8-3.6", "R-D3D8-4.1", "R-D3D8-4.2", "R-D3D8-4.3", "R-D3D8-4.4", "R-D3D8-4.5"]
+acceptance = ["D3DFVF_RESERVED0 bit-0 dispatch, D3DVSD_* raw retention, undersized-buffer D3DERR_INVALIDCALL with unchanged size, DeleteVertexShader unbinds active, STREAM_TESS/reserved rejected."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_shader_state.c"
+function = "test_d3d8_pixel_shader_handles_and_constants"
+source = "wine/dlls/d3d8/tests/device.c:test_shader"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "pixel-shader"
+owner = "d3d8"
+requirements = ["R-D3D8-3.7", "R-D3D8-3.8", "R-D3D8-3.9", "R-D3D8-3.10"]
+acceptance = ["ps_1_1 and ps_1_4 handle lifecycle, SetPixelShader(0), raw function size, undersized-buffer D3DERR_INVALIDCALL with unchanged size, bytecode round-trip, float4 constant round-trips."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_shader_state.c"
+function = "test_d3d8_tss_sampler_and_render_states"
+source = "wine/dlls/d3d8/tests/device.c:test_texture_stage_states,test_states"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "states"
+owner = "d3d8"
+requirements = ["R-D3D8-8.1", "R-D3D8-8.2", "R-D3D8-8.3"]
+acceptance = ["All 10 moved D3DTSS_* indices round-trip; ZBIAS, SWVP, PATCHSEGMENTS, LINEPATTERN, ZVISIBLE, EDGEANTIALIAS round-trip."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_shader_state.c"
+function = "test_d3d8_stateblock_tokens_and_shadows"
+source = "wine/dlls/d3d8/tests/stateblock.c"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "stateblock"
+owner = "d3d8"
+requirements = ["R-D3D8-5.1", "R-D3D8-5.2", "R-D3D8-5.3", "R-D3D8-5.4", "R-D3D8-5.5", "R-D3D8-5.6", "R-D3D8-5.7"]
+acceptance = ["StateBlock Create/Begin/End/Apply/Capture/Delete restores BaseVertexIndex, VS/FVF, ZBIAS, and moved TSS sampler state."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_resource_visual.c"
+function = "test_d3d8_rt_ds_null_preservation_and_wrapper_identity"
+source = "wine/dlls/d3d8/tests/device.c:test_refcount,test_set_rt_vp_scissor"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "render-target"
+owner = "d3d8"
+requirements = ["R-D3D8-6.1", "R-D3D8-6.2", "R-D3D8-6.3", "R-D3D8-11.1"]
+acceptance = ["SetRenderTarget(NULL, ds) preserves current RT; repeated GetRenderTarget returns identical wrapper pointer."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_resource_visual.c"
+function = "test_d3d8_image_surface_desc_and_copyrects"
+source = "wine/dlls/d3d8/tests/device.c:test_image_surface_pool"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "copyrects"
+owner = "d3d8"
+requirements = ["R-D3D8-7.1", "R-D3D8-7.3", "R-D3D8-7.4", "R-D3D8-7.5"]
+acceptance = ["D3DSURFACE_DESC.Size matches dimensions; CopyRects works across all pool pairs with exact pixel readback."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_resource_visual.c"
+function = "test_d3d8_indexed_base_vertex_and_visual_clear_draw"
+source = "wine/dlls/d3d8/tests/visual.c"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "visual"
+owner = "d3d8"
+requirements = ["R-D3D8-3.11", "R-D3D8-4.5", "R-D3D8-11.2"]
+acceptance = ["DrawIndexedPrimitive uses BaseVertexIndex=3 and vs_1_1 D3DVSD_CONST green triangle readback passes."]
+status = "scaffolded"

@@ -163,9 +163,15 @@ elif host_machine.system() == 'windows'
   subdir('src/winemetal')
   subdir('src/d3d9')
   subdir('src/win32')
+  if host_machine.cpu_family() == 'x86'
+    subdir('src/d3d8')
+  endif
   subdir('tools')
   if get_option('build_tests')
     subdir('tests/conformance/d3d9')
+    if host_machine.cpu_family() == 'x86'
+      subdir('tests/conformance/d3d8')
+    endif
   endif
 else
   error('dxmt9 supports darwin (native runtime) or windows-cross (PE shim) hosts only.')

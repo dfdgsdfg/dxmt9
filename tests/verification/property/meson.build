@@ -118,3 +118,14 @@ test('dxmt9-shader-tbdr-cross-certified-spec', shader_tbdr_cross_certified_spec,
                        'formal/lean/.lake/build/bin/dxmt9-cross-validator')],
      env: dxmt9_native_test_env,
      suite: ['verification', 'cpu'])
+
+d3d8_lean_differential_prop_spec = executable(
+  'dxmt9-d3d8-lean-differential-spec',
+  'd3d8_lean_differential_prop_spec.cpp',
+  include_directories: [dxmt9_d3d8_inc],
+)
+test('dxmt9-d3d8-lean-differential-spec', d3d8_lean_differential_prop_spec,
+     args: [join_paths(meson.project_source_root(),
+                       'formal/lean/.lake/build/bin/dxmt9-d3d8-lean-oracle')],
+     env: dxmt9_native_test_env,
+     suite: ['verification', 'cpu'])

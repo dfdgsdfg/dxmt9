@@ -123,7 +123,7 @@ test('dxmt9-verify-tla-inventory', bash, args: [verify_tla_script, '--inventory-
      suite: ['tla', 'audits', 'scripts'],
      is_parallel: false,
      timeout: 60)
-foreach tla_dom : ['direct_wire', 'pe', 'pipeline', 'present', 'queries', 'resources', 'rings', 'tracing']
+foreach tla_dom : ['d3d8', 'direct_wire', 'pe', 'pipeline', 'present', 'queries', 'resources', 'rings', 'tracing']
   test('dxmt9-verify-tla-' + tla_dom.replace('_', '-'), bash,
        args: [verify_tla_script, '--domain', tla_dom],
        suite: ['tla'],
@@ -176,6 +176,11 @@ test('dxmt9-verify-lean-tbdr-validator', bash, args: [verify_lean_tbdr_validator
      timeout: 180)
 verify_lean_cross_validator_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_cross_validator.sh')
 test('dxmt9-verify-lean-cross-validator', bash, args: [verify_lean_cross_validator_script],
+     suite: ['verification', 'scripts', 'cpu'],
+     is_parallel: false,
+     timeout: 180)
+verify_lean_d3d8_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_lean_d3d8.sh')
+test('dxmt9-verify-lean-d3d8', bash, args: [verify_lean_d3d8_script],
      suite: ['verification', 'scripts', 'cpu'],
      is_parallel: false,
      timeout: 180)

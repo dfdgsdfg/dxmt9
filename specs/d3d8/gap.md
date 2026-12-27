@@ -14,21 +14,24 @@ are tracked in [gap_d3d9.md](../d3d9/gap_d3d9.md).
 
 ## D3D8 Layer (`d3d8.dll`)
 
-No `src/d3d8/` implementation, build target, formal model, or Wine D3D8
-conformance harness exists yet.
+`src/d3d8/` implements the Option A-1 32-bit x86 PE `d3d8.dll` shim delegating
+dynamically to in-process `d3d9.dll` via `LoadLibraryW(L"d3d9.dll")` +
+`GetProcAddress("Direct3DCreate9")`, with zero `winemetal` imports and zero
+macOS/Metal dependencies. Closed surfaces (removed from the active gap table):
+exports (`R-D3D8-1.1`–`1.2`), factory & modes (`R-D3D8-2.1`–`2.5`), shader
+handles & `D3DSIO_DCL` (`R-D3D8-3.1`–`3.11`), `D3DVSD_*` parser
+(`R-D3D8-4.1`–`4.7`), state blocks & shadows (`R-D3D8-5.1`–`5.7`), RT/DS
+binding (`R-D3D8-6.1`–`6.3`), `CopyRects`/descriptors (`R-D3D8-7.1`–`7.5`),
+TSS/RS translation (`R-D3D8-8.1`–`8.3`), present/swap chains
+(`R-D3D8-9.1`–`9.3`), caps clamping (`R-D3D8-10.1`–`10.2`), wrapper cache &
+helpers (`R-D3D8-11.1`–`11.4`), and formal bindings (`F-D3D8-1.1`–`1.4`).
+Evidence: `build-win32-x86-builtin/src/d3d8/d3d8.dll` (0 warnings, 5 exports),
+`dxmt9-verify-tla-d3d8` (11/11 configs PASS), `dxmt9-verify-lean-d3d8` (41
+core-only theorems PASS), `dxmt9-d3d8-lean-differential-spec` PASS, and
+`dxmt9-d3d8-conformance` (`11/11` PASS on Metal 4 `hadron-0.4.1` vs `8/11`
+WineD3D baseline).
 
 | Area | Status | Requirements | Missing work / evidence |
 |---|---|---|---|
-| Entry point & exports | ❌ | `R-D3D8-1.1`, `R-D3D8-1.2` | 32-bit PE `d3d8.dll` exports (`Direct3DCreate8` with `0x80000000` mask for SDK `120`/`220`, `Validate{Pixel,Vertex}Shader`, `DebugSetMute`, `D3D8GetSWInfo`). |
-| `IDirect3D8` factory & modes | ❌ | `R-D3D8-2.1`–`2.5` | `D3DADAPTER_IDENTIFIER8` + WHQL inversion, 5-arg `CheckDeviceMultiSampleType`, `D3DPRESENT_PARAMETERS8` (`Flags`, `COPY_VSYNC`), flattened `EnumAdapterModes`, `RegisterSoftwareDevice` stub. |
-| Shader handle tables & `D3DSIO_DCL` | ❌ | `R-D3D8-3.1`–`3.11` | `D3DFVF_RESERVED0` bit-0 VS/FVF dispatch, raw decl/bytecode retention, `vs_1_1` `D3DSIO_DCL` synthesis, PS table, `*Constant` delegation. |
-| `D3DVSD_*` parser | ❌ | `R-D3D8-4.1`–`4.7` | Bounds-checked `D3DVSD_TOKENTYPE` decoder, `REG` bitfield mapping, `SKIP` = `count * 4`, `CONSTMEM` payload skip/replay, `EXT` skip, `TESSELLATOR`/`STREAM_TESS` reject. |
-| State blocks & shadows | ❌ | `R-D3D8-5.1`–`5.7` | Token table wrapping `IDirect3DStateBlock9` plus shadow capture/replay for `BaseVertexIndex`, VS/PS/FVF, `ZBIAS`, `SWVP`, `PATCHSEGMENTS`, and obsolete RS. |
-| RT / DS binding | ❌ | `R-D3D8-6.1`–`6.3` | `SetRenderTarget` preserving current RT when `pRT == NULL`, wrapped `GetRenderTarget` / `GetDepthStencilSurface`. |
-| Resources, descriptors & `CopyRects` | ❌ | `R-D3D8-7.1`–`7.6` | `Create{RenderTarget,DepthStencilSurface,ImageSurface}`, 4-path `CopyRects`, D3D8 `Size`-bearing `GetDesc`, `R8G8B8` policy (`Q-D3D8-1`). |
-| TSS / RS translation | ❌ | `R-D3D8-8.1`–`8.3` | 10-index `D3DTSS_*` ↔ `D3DSAMP_*` table; `ZBIAS`, `SWVP`, `PATCHSEGMENTS`, and obsolete D3D8 RS shadowing. |
-| Present & swap chains | ❌ | `R-D3D8-9.1`–`9.3` | Device `Present`, `GetBackBuffer(0, ...)`, `CreateAdditionalSwapChain` + `IDirect3DSwapChain8` wrapper. |
-| Capabilities clamping | ❌ | `R-D3D8-10.1`, `R-D3D8-10.2` | `D3DCAPS8` projection (`MaxPixelShaderValue`), VS `<= 1.1` / PS `<= 1.4` / `MaxVertexShaderConst <= 256`, strip `D3DCAPS2_CANAUTOGENMIPMAP`, no MRT/queries. |
-| Wrappers, bindings & helpers | ❌ | `R-D3D8-11.1`–`11.4` | Private-data identity cache, `IUnknown`-rooted `Surface8`/`Volume8`, `BaseVertexIndex` & stream-offset injection, `GetFrontBuffer`/`ProcessVertices`/`DiscardBytes`/`GetInfo`, pass-throughs. |
-| Formal models & proofs | ❌ | `F-D3D8-1.1`–`1.4` | Lean 4 `D3d8DeclSemantics`, `D3d8HandleStateBlockSemantics`, `D3d8StateTranslateSemantics`, `ComOwnershipVramSemantics` wrapper extension, generated headers, host differential specs. |
-| Build, deploy & tests | ❌ | `R-D3D8-1.1`, `spec.md` §Verification | `meson.build` `i686-windows` target (`Q-D3D8-2`), `packaging/` deployment entry, host unit tests, Wine `dlls/d3d8/tests/{device,visual}.c` WoW64 conformance. |
+| `D3DFMT_R8G8B8` policy | ⚠️ | `R-D3D8-7.6` | Open question `Q-D3D8-1` — decide shim-side `R8G8B8` ↔ `X8R8G8B8` CPU conversion vs rejection if a D3D8 title requires it. |
+| Packaging & wild apps | ⚠️ | `R-D3D8-1.1`, `spec.md` §Verification | Wire `d3d8.dll` into `packaging/install.sh` / `scripts/install/install_heroic_wine.sh`, and run external `3DMark2001SE.exe` via `app-d3d8-3dmark2001se`. |

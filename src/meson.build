@@ -1,4 +1,5 @@
 subdir('util')
+subdir('d3d8')
 subdir('d3d9')
 subdir('dxmt9')
 subdir('winemetal')

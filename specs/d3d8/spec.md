@@ -80,8 +80,10 @@ flowchart TD
   conversion, descriptor `Size` math, and `D3DCAPS8` clamping in
   `<windows.h>`-free headers so they can be proven in Lean 4 and tested
   natively on macOS without Wine.
-- **In-process `d3d9.dll` binding:** Exact linkage (`LoadLibraryW(L"d3d9.dll")`
-  vs. static PE frontend library) is tracked as `TBD(Q-D3D8-2)`.
+- **In-process `d3d9.dll` binding (Option A-1):** `d3d8.dll` dynamically loads
+  `d3d9.dll` via `LoadLibraryW(L"d3d9.dll")` + `GetProcAddress("Direct3DCreate9")`
+  so a single D3D9 runtime/cache serves both APIs without duplicating PE state
+  or adding `winemetal` bridge calls.
 - **32-bit x86 PE only:** Direct3D 8 had no official 64-bit Windows ABI, so
   `d3d8.dll` targets `cross/i686-windows.ini` (WoW64) only.
 
@@ -284,11 +286,11 @@ previously bound color render target.
 
 | Contract | Verification Boundary | Planned Artifact / Oracle | Exclusions |
 |---|---|---|---|
-| `R-D3D8-4.1`–`4.7`, `R-D3D8-3.11`, `F-D3D8-1.1` | Pure-value `D3DVSD_*` parser and `D3DSIO_DCL` synthesizer | Lean 4 `D3d8DeclSemantics` + generated header + native host Meson unit/property spec | Driver-side shader link errors |
-| `R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7`, `F-D3D8-1.2` | `D3DFVF_RESERVED0` discrimination, handle tables, state-block shadow coherence | Lean 4 `D3d8HandleStateBlockSemantics` + native host fake-D3D9 test | Concurrent unlocked COM calls |
-| `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1`, `F-D3D8-1.3` | Stateless TSS/RS/PP/Caps/Desc translators | Lean 4 `D3d8StateTranslateSemantics` + generated header + native host differential spec | Metal hardware-queried cap limits |
-| `R-D3D8-11.1`, `F-D3D8-1.4` | Wrapper identity cache & COM refcount conservation | Extended [ComOwnershipVramSemantics.lean](../../formal/lean/Dxmt9Semantics/ComOwnershipVramSemantics.lean) + native fake-D3D9 test | Post-zero caller UAF |
-| `R-D3D8-1.1`–`1.2`, `2.1`–`2.5`, `6.1`–`6.3`, `7.1`–`7.5`, `9.1`–`9.3`, `11.2`–`11.4` | Full 32-bit x86 PE ABI, `CopyRects`, `EnumAdapterModes`, visual readback | Wine `dlls/d3d8/tests/{device,visual}.c` behavioral oracle under WoW64 | D3D8-only N-patch tessellation (`Draw*Patch`) |
+| `R-D3D8-4.1`–`4.7`, `R-D3D8-3.11`, `F-D3D8-1.1` | Pure-value `D3DVSD_*` parser and `D3DSIO_DCL` synthesizer | Lean 4 `Dxmt9D3d8.DeclSemantics` + `dxmt9-d3d8-lean-oracle` (future generated header + differential spec) | Driver-side shader link errors |
+| `R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7`, `F-D3D8-1.2` | `D3DFVF_RESERVED0` discrimination, handle tables, state-block shadow coherence | Lean 4 `Dxmt9D3d8.HandleStateBlockSemantics` + TLA+ `formal/tla/d3d8/D3d8HandleStateBlockProtocol.tla` + `dxmt9-d3d8-lean-oracle` | Concurrent unlocked COM calls |
+| `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1`, `F-D3D8-1.3` | Stateless TSS/RS/PP/Caps/Desc translators | Lean 4 `Dxmt9D3d8.StateTranslateSemantics` + `dxmt9-d3d8-lean-oracle` (future generated header + differential spec) | Metal hardware-queried cap limits |
+| `R-D3D8-11.1`, `F-D3D8-1.4` | Wrapper identity cache & COM refcount conservation | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla` + `dxmt9-d3d8-lean-oracle` | Post-zero caller UAF |
+| `R-D3D8-1.1`–`1.2`, `2.1`–`2.5`, `6.1`–`6.3`, `7.1`–`7.5`, `9.1`–`9.3`, `11.2`–`11.4` | Full 32-bit x86 PE ABI, `CopyRects`, `EnumAdapterModes`, visual readback | `tests/conformance/d3d8/` (Wine `dlls/d3d8/tests/{device,stateblock,visual}.c` behavioral oracle) + `app-d3d8-3dmark2001se` | D3D8-only N-patch tessellation (`Draw*Patch`) |
 
 ---
 

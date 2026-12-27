@@ -828,6 +828,93 @@ binary = "dxmt9-cross-validator"
 input = "PING\nQUIT\n"
 expected = "PONG"
 
+[[lean_suite]]
+name = "d3d8"
+lake_targets = ["Dxmt9D3d8", "dxmt9-d3d8-lean-oracle"]
+required_files = [
+  "lean-toolchain",
+  "lakefile.lean",
+  "Dxmt9D3d8.lean",
+  "Dxmt9D3d8/DeclSemantics.lean",
+  "Dxmt9D3d8/HandleStateBlockSemantics.lean",
+  "Dxmt9D3d8/StateTranslateSemantics.lean",
+  "Dxmt9D3d8/WrapperCacheSemantics.lean",
+  "Dxmt9D3d8/AxiomAudit.lean",
+  "Dxmt9D3d8/StatementsAudit.lean",
+  "Dxmt9D3d8/OracleMain.lean",
+]
+proof_modules = [
+  "Dxmt9D3d8/DeclSemantics.lean",
+  "Dxmt9D3d8/HandleStateBlockSemantics.lean",
+  "Dxmt9D3d8/StateTranslateSemantics.lean",
+  "Dxmt9D3d8/WrapperCacheSemantics.lean",
+]
+check_codegen = false
+
+[[lean_suite.axiom_audit]]
+file = "Dxmt9D3d8/AxiomAudit.lean"
+min_theorems = 40
+required_theorems = [
+  "Dxmt9D3d8.Decl.skip_token_advances_exact_4n",
+  "Dxmt9D3d8.Decl.reg_bitfield_roundtrip",
+  "Dxmt9D3d8.HandleStateBlock.allocVsHandle_disjoint_from_fvf",
+  "Dxmt9D3d8.StateTranslate.tss_sampler_roundtrip",
+  "Dxmt9D3d8.StateTranslate.pp8_never_emits_copy_vsync",
+  "Dxmt9D3d8.StateTranslate.caps8_clamps_versions_const_and_autogen",
+  "Dxmt9D3d8.WrapperCache.inv_preserved_wrapGet",
+  "Dxmt9D3d8.WrapperCache.inv_preserved_release",
+]
+
+[[lean_suite.oracle_smoke]]
+binary = "dxmt9-d3d8-lean-oracle"
+input = """
+ping
+SDK_VER 220
+SDK_VER 2147483868
+WHQL 2
+TSS_SAMP 13
+TSS_SAMP 25
+TSS_SAMP 1
+RS_CLASS 47
+RS_CLASS 153
+RS_CLASS 10
+PP8 4 0 0 0
+CAPS8 4294967295 4294836992 4294902528 512
+COPY_POOL 2 0
+COPY_POOL 0 2
+SET_RT 2 0 1
+VSH_IS 1
+VSH_IS 16
+VSH_ALLOC 0
+VSD_PARSE 536870912 1073872896 4294967295
+WRAP_STEP 1 1 0 0 0 get
+WRAP_STEP 1 2 1 1 1 rel
+quit
+"""
+expected = """
+pong
+1
+1
+0
+1
+3
+none
+zbias
+swvp
+noop
+3 0 0 0 1
+3221225471 4294836481 4294902020 256
+update
+getrt
+2
+1
+0
+1
+ok 1 0
+2 1 1 1
+1 0 0 0
+"""
+
 [[domain]]
 name = "rings"
 spec = "specs/backend/direct-wire-encode/requirements.md"
@@ -1193,6 +1280,27 @@ bound_sources = ["src/util/config/runtime_config.cpp"]
 verification_tests = ["dxmt9-semantics-lean-differential-spec", "dxmt9-runtime-config-spec"]
 gpu_oracles = []
 exclusions = ["Filesystem I/O errors", "Win32/POSIX environment encoding"]
+
+[[domain]]
+name = "d3d8"
+spec = "specs/d3d8/requirements.md"
+requirements = ["F-D3D8-1.1", "F-D3D8-1.2", "F-D3D8-1.3", "F-D3D8-1.4"]
+lean_modules = [
+  "Dxmt9D3d8.DeclSemantics",
+  "Dxmt9D3d8.HandleStateBlockSemantics",
+  "Dxmt9D3d8.StateTranslateSemantics",
+  "Dxmt9D3d8.WrapperCacheSemantics",
+]
+tla_domain = "d3d8"
+generated_headers = []
+bound_sources = [
+  "src/d3d8/d3d8_translate.hpp",
+  "src/d3d8/d3d8_resources.cpp",
+  "src/d3d8/d3d8_device.cpp",
+]
+verification_tests = ["dxmt9-d3d8-lean-differential-spec"]
+gpu_oracles = []
+exclusions = ["Live IDirect3DDevice9 driver validation errors", "Concurrent unlocked COM access", "Post-zero caller UAF"]
 
 # --- API & internal constant SSOT codegen ---
 

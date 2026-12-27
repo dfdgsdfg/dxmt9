@@ -25,6 +25,7 @@ Per-app or synthetic-probe shell launchers invoked by
 - `app-d3d9-3dmark06.sh` — 3DMark06 (named SM2, HDR/SM3, CPU, feature, and
   batch lanes).
 - `app-d3d9-3dmark2001se.sh` — 3DMark2001 SE (D3D8 wrapped via D3d8to9).
+- `app-d3d8-3dmark2001se.sh` — 3DMark2001 SE (native D3D8.1 `d3d8.dll` → `d3d9.dll` shim, WineD3D baseline via `DXMT9_D3D8_MODE=wined3d`).
 - `app-d3d9-aquamark3.sh` — AquaMark 3.
 - `app-d3d9-dark-messiah-demo.sh` — Dark Messiah of Might and Magic demo.
 - `app-d3d9-dmc4-benchmark.sh` — Devil May Cry 4 Benchmark.

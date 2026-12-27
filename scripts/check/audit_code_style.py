@@ -91,7 +91,7 @@ UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
 
 
 def is_pe_side(rel: str) -> bool:
-    if rel.startswith(("src/d3d9/pe/", "src/d3d9/wire/", "src/win32/")):
+    if rel.startswith(("src/d3d8/", "src/d3d9/pe/", "src/d3d9/wire/", "src/win32/")):
         return True
     if rel.startswith("src/winemetal/") and not rel.startswith("src/winemetal/unix/"):
         return True
