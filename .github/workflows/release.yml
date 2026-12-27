@@ -91,6 +91,28 @@ jobs:
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x86
 
+      - name: Build x64 PE DLLs (Wine builtin for CrossOver overlay)
+        run: |
+          meson setup build-win32-x64-builtin \
+            --cross-file cross/x86_64-windows.ini \
+            --buildtype=release \
+            -Db_lto=true \
+            -Db_lto_mode=thin \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_builtin_dll=true
+          meson compile -C build-win32-x64-builtin
+
+      - name: Build x86 PE DLLs (Wine builtin for CrossOver overlay)
+        run: |
+          meson setup build-win32-x86-builtin \
+            --cross-file cross/i686-windows.ini \
+            --buildtype=release \
+            -Db_lto=true \
+            -Db_lto_mode=thin \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_builtin_dll=true
+          meson compile -C build-win32-x86-builtin
+
       # ARM64EC/ARM64X omit -Db_lto=true due to llvm-mingw ld.lld EC symbol resolution under LTO.
       - name: Build ARM64EC PE DLLs (app-local)
         run: |
@@ -173,6 +195,7 @@ jobs:
 
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch both \
+            --include-crossover-builtin \
             --unix-build-dir build-x86_64-builtin/src \
             --unix-arch x86_64-unix \
             --version "$ver" \
@@ -181,6 +204,7 @@ jobs:
 
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch all \
+            --include-crossover-builtin \
             --arm64-unix-build-dir build-arm64-builtin/src \
             --arm64ec-pe-build-dir build-win32-arm64ec/src \
             --arm64x-pe-build-dir build-win32-arm64x/src \

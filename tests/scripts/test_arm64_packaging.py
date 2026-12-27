@@ -193,6 +193,71 @@ class Arm64PackagingTests(unittest.TestCase):
             failures = audit_winemetal_install_names.audit_one(fat_bad)
             self.assertTrue(any("winemac.so" in msg for msg in failures), msg=failures)
 
+    def test_crossover_builtin_packaging_and_abi_lockstep(self) -> None:
+        if sys.platform != "darwin":
+            self.skipTest("CrossOver builtin packaging test requires macOS")
+
+        env = _darwin_env_without_mingw()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "so.c"
+            src.write_text("int dxmt9_dummy_symbol(void) { return 1; }\n", encoding="utf-8")
+            unix_dir = root / "unix-x86_64" / "src"
+            so_dir = unix_dir / "winemetal" / "unix"
+            so_dir.mkdir(parents=True)
+            (unix_dir.parent / "dxmt9_bridge_ops.generated.h").write_text("abi-v1\n", encoding="utf-8")
+            _build_dummy_so(src, so_dir / "winemetal_dxmt9.so", "x86_64", deps=[], env=env)
+
+            def make_pe_dir(name: str, abi_text: str) -> Path:
+                bdir = root / name / "src"
+                (bdir / "win32").mkdir(parents=True)
+                (bdir / "winemetal").mkdir(parents=True)
+                (bdir / "win32" / "d3d9.dll").write_bytes(b"d3d9-" + name.encode())
+                (bdir / "winemetal" / "winemetal_dxmt9.dll").write_bytes(b"wm-" + name.encode())
+                (bdir.parent / "dxmt9_bridge_ops.generated.h").write_text(abi_text, encoding="utf-8")
+                return bdir
+
+            x64_app = make_pe_dir("pe-x64", "abi-v1\n")
+            x86_app = make_pe_dir("pe-x86", "abi-v1\n")
+            x64_builtin = make_pe_dir("builtin-x64", "abi-v1\n")
+            x86_builtin = make_pe_dir("builtin-x86", "abi-v1\n")
+            lanes = [
+                package_app_local.PeLane("x64", "x86_64-windows", "x64", x64_app, root / "missing-x64", True),
+                package_app_local.PeLane("x86", "i386-windows", "x86", x86_app, root / "missing-x86", True),
+            ]
+            out_dir = root / "dist"
+            manifest = package_app_local.build_manifest(
+                output_dir=out_dir,
+                lanes=lanes,
+                unix_build_dir=unix_dir,
+                unix_arch="x86_64-unix",
+                builtin_lanes=[("x86_64-windows", x64_builtin), ("i386-windows", x86_builtin)],
+            )
+
+            self.assertIn("crossover_builtin", manifest)
+            for pe_arch, src_name in (("x86_64-windows", "builtin-x64"), ("i386-windows", "builtin-x86")):
+                entries = manifest["crossover_builtin"][pe_arch]
+                self.assertEqual(len(entries), 2)
+                for entry in entries:
+                    artifact_path = out_dir / entry["path"]
+                    self.assertTrue(artifact_path.is_file(), msg=entry["path"])
+                    self.assertEqual(len(entry["sha256"]), 64)
+                self.assertEqual((out_dir / "builtin" / pe_arch / "d3d9.dll").read_bytes(), b"d3d9-" + src_name.encode())
+                self.assertEqual(
+                    (out_dir / "builtin" / pe_arch / "winemetal_dxmt9.dll").read_bytes(),
+                    b"wm-" + src_name.encode(),
+                )
+
+            bad_builtin = make_pe_dir("builtin-bad", "abi-v2\n")
+            with self.assertRaises(RuntimeError):
+                package_app_local.build_manifest(
+                    output_dir=root / "dist-bad",
+                    lanes=lanes,
+                    unix_build_dir=unix_dir,
+                    unix_arch="x86_64-unix",
+                    builtin_lanes=[("x86_64-windows", x64_builtin), ("i386-windows", bad_builtin)],
+                )
+
     def test_link_arm64x_abi_lockstep_and_real_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

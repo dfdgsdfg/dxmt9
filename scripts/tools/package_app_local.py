@@ -14,6 +14,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_X64_PE_BUILD_DIR = REPO_ROOT / "build-win32-x64" / "src"
 DEFAULT_X86_PE_BUILD_DIR = REPO_ROOT / "build-win32-x86" / "src"
+DEFAULT_X64_BUILTIN_PE_BUILD_DIR = REPO_ROOT / "build-win32-x64-builtin" / "src"
+DEFAULT_X86_BUILTIN_PE_BUILD_DIR = REPO_ROOT / "build-win32-x86-builtin" / "src"
 DEFAULT_ARM64EC_PE_BUILD_DIR = REPO_ROOT / "build-win32-arm64ec" / "src"
 DEFAULT_ARM64X_PE_BUILD_DIR = REPO_ROOT / "build-win32-arm64x" / "src"
 DEFAULT_UNIX_BUILD_DIR = REPO_ROOT / "build-x86_64-builtin" / "src"
@@ -175,6 +177,26 @@ def validate_metal_surface_protocol(protocol: str) -> str:
     )
 
 
+def package_builtin_pe_lane(
+    output_dir: Path,
+    pe_arch: str,
+    build_dir: Path,
+) -> list[dict[str, str]]:
+    dest_dir = output_dir / "builtin" / pe_arch
+    return [
+        copy_required_binary(
+            output_dir,
+            build_dir / "win32" / "d3d9.dll",
+            dest_dir / "d3d9.dll",
+        ),
+        copy_required_binary(
+            output_dir,
+            build_dir / "winemetal" / "winemetal_dxmt9.dll",
+            dest_dir / "winemetal_dxmt9.dll",
+        ),
+    ]
+
+
 def build_manifest(
     output_dir: Path,
     lanes: list[PeLane],
@@ -184,6 +206,7 @@ def build_manifest(
     extra_unix_providers: list[tuple[str, Path]] | None = None,
     universal_unix: bool = False,
     metal_surface_protocol: str = "wine-surface-unixcall-v1",
+    builtin_lanes: list[tuple[str, Path]] | None = None,
 ) -> dict[str, Any]:
     validated_protocol = validate_metal_surface_protocol(metal_surface_protocol)
     unix_providers: list[tuple[str, Path]] = [(unix_arch, unix_build_dir)]
@@ -198,6 +221,9 @@ def build_manifest(
     ] + [
         provider_dir.parent / "dxmt9_bridge_ops.generated.h"
         for _, provider_dir in unix_providers
+    ] + [
+        builtin_dir.parent / "dxmt9_bridge_ops.generated.h"
+        for _, builtin_dir in (builtin_lanes or ())
     ])
 
     unix_artifacts: dict[str, dict[str, str]] = {}
@@ -251,6 +277,11 @@ def build_manifest(
     }
     if universal_artifact is not None:
         manifest["universal_unix_provider"] = universal_artifact
+    if builtin_lanes:
+        crossover_builtin: dict[str, list[dict[str, str]]] = {}
+        for pe_arch, builtin_dir in builtin_lanes:
+            crossover_builtin[pe_arch] = package_builtin_pe_lane(output_dir, pe_arch, builtin_dir)
+        manifest["crossover_builtin"] = crossover_builtin
     return manifest
 
 
@@ -261,6 +292,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--x64-pe-build-dir", type=Path, default=DEFAULT_X64_PE_BUILD_DIR)
     parser.add_argument("--x86-pe-build-dir", type=Path, default=DEFAULT_X86_PE_BUILD_DIR)
+    parser.add_argument("--x64-builtin-pe-build-dir", type=Path, default=None)
+    parser.add_argument("--x86-builtin-pe-build-dir", type=Path, default=None)
+    parser.add_argument(
+        "--include-crossover-builtin",
+        action="store_true",
+        help="Include builtin/{x86_64-windows,i386-windows} DLLs for install.sh --crossover.",
+    )
     parser.add_argument("--arm64ec-pe-build-dir", type=Path, default=DEFAULT_ARM64EC_PE_BUILD_DIR)
     parser.add_argument("--arm64x-pe-build-dir", type=Path, default=DEFAULT_ARM64X_PE_BUILD_DIR)
     parser.add_argument("--unix-build-dir", type=Path, default=DEFAULT_UNIX_BUILD_DIR)
@@ -344,6 +382,19 @@ def main() -> int:
     if args.arm64_unix_build_dir is not None:
         extra_unix_providers.append(("aarch64-unix", args.arm64_unix_build_dir.resolve()))
 
+    builtin_lanes: list[tuple[str, Path]] = []
+    x64_builtin_dir = args.x64_builtin_pe_build_dir
+    x86_builtin_dir = args.x86_builtin_pe_build_dir
+    if args.include_crossover_builtin:
+        if x64_builtin_dir is None:
+            x64_builtin_dir = DEFAULT_X64_BUILTIN_PE_BUILD_DIR
+        if x86_builtin_dir is None:
+            x86_builtin_dir = DEFAULT_X86_BUILTIN_PE_BUILD_DIR
+    if x64_builtin_dir is not None:
+        builtin_lanes.append(("x86_64-windows", x64_builtin_dir.resolve()))
+    if x86_builtin_dir is not None:
+        builtin_lanes.append(("i386-windows", x86_builtin_dir.resolve()))
+
     manifest = build_manifest(
         output_dir=output_dir,
         lanes=lanes,
@@ -353,6 +404,7 @@ def main() -> int:
         extra_unix_providers=extra_unix_providers,
         universal_unix=args.universal_unix,
         metal_surface_protocol=args.metal_surface_protocol,
+        builtin_lanes=builtin_lanes,
     )
     packaging_dir = REPO_ROOT / "packaging"
     for bundle_name in ("dxmt9.conf", "README.txt", "install.sh"):

@@ -7,6 +7,7 @@ usage() {
   cat <<'EOF'
 Usage:
   ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
+  ./install.sh --crossover <bottle> [--crossover-app <path>] [--overlay-root <dir>] [--retina-mode off|on] [--backup] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -15,9 +16,13 @@ Options:
   --wine-arch auto|x86_64|arm64
                         Target Wine host architecture (default: auto)
   --wine-prefix <dir>   Configure Wine Mac Driver RetinaMode in <dir> (default: off -> N, or reads dxmt9.retinaMode from <game-dir>/dxmt9.conf)
-  --retina-mode off|on  Override RetinaMode when used with --wine-prefix (default: off)
+  --retina-mode off|on  Override RetinaMode when used with --wine-prefix or --crossover (default: off)
   --fex-x87 auto|on|off Control FEX_X87REDUCEDPRECISION=1 setup with --wine-prefix (default: auto; sets only for libwow64fex.dll prefixes if unset)
   --wine-bin <path>     Explicit wine executable for --wine-prefix registry setup
+  --crossover <bottle>  Install/uninstall a non-destructive CX_ROOT overlay for a CrossOver bottle name or path
+  --crossover-app <path>
+                        Path to CrossOver.app (or Contents/SharedSupport/CrossOver)
+  --overlay-root <dir>  Base directory for per-bottle CrossOver overlays (default: ~/Library/Application Support/dxmt9/CrossOverBottles)
   --backup              Back up existing files as <name>.dxmt9-bak before overwriting
   --cleanup-legacy-dxmt9
                         Remove only dxmt9-owned legacy unqualified winemetal.dll/so
@@ -375,11 +380,402 @@ WINE_PREFIX=""
 RETINA_MODE=""
 FEX_X87=""
 WINE_BIN=""
+CROSSOVER_BOTTLE=""
+CROSSOVER_APP=""
+OVERLAY_ROOT=""
 BACKUP=0
 CLEANUP_LEGACY=0
 UNINSTALL=0
 CLEAR_CACHE=0
 CACHE_DIR=""
+
+codesign_if_macho() {
+  target="$1"
+  [ -f "$target" ] || return 0
+  command -v codesign >/dev/null 2>&1 || return 0
+  magic=$(dd if="$target" bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  case "$magic" in
+    cffaedfe|cefaedfe|cafebabe|bebafeca|fedcfaed|fedccefa)
+      codesign --force --sign - "$target" >/dev/null 2>&1 || \
+        printf 'warning: ad-hoc codesign failed for %s\n' "$target" >&2
+      ;;
+  esac
+}
+
+resolve_crossover_bottle() {
+  spec="$1"
+  case "$spec" in
+    */*)
+      bottle_dir="$spec"
+      ;;
+    *)
+      if [ -d "$spec" ] && [ -f "$spec/cxbottle.conf" ]; then
+        bottle_dir="$spec"
+      else
+        bottle_dir="${HOME:-/tmp}/Library/Application Support/CrossOver/Bottles/$spec"
+      fi
+      ;;
+  esac
+  if [ ! -d "$bottle_dir" ] || [ ! -f "$bottle_dir/cxbottle.conf" ]; then
+    printf 'error: CrossOver bottle not found or missing cxbottle.conf: %s\n' "$bottle_dir" >&2
+    return 1
+  fi
+  (CDPATH= cd -- "$bottle_dir" && pwd -P)
+}
+
+resolve_crossover_root() {
+  explicit="$1"
+  if [ -n "$explicit" ]; then
+    if [ -d "$explicit/Contents/SharedSupport/CrossOver" ]; then
+      (CDPATH= cd -- "$explicit/Contents/SharedSupport/CrossOver" && pwd -P)
+      return 0
+    fi
+    if [ -d "$explicit/lib/wine" ]; then
+      (CDPATH= cd -- "$explicit" && pwd -P)
+      return 0
+    fi
+    printf 'error: invalid --crossover-app path: %s\n' "$explicit" >&2
+    return 1
+  fi
+  for cand in \
+    "/Applications/CrossOver.app/Contents/SharedSupport/CrossOver" \
+    "${HOME:-/tmp}/Applications/CrossOver.app/Contents/SharedSupport/CrossOver" \
+    "/Applications/CrossOver Preview.app/Contents/SharedSupport/CrossOver" \
+    "${HOME:-/tmp}/Applications/CrossOver Preview.app/Contents/SharedSupport/CrossOver"
+  do
+    if [ -d "$cand/lib/wine" ]; then
+      (CDPATH= cd -- "$cand" && pwd -P)
+      return 0
+    fi
+  done
+  printf 'error: could not locate CrossOver.app; pass --crossover-app <path>\n' >&2
+  return 1
+}
+
+crossover_overlay_dir() {
+  bottle_dir="$1"
+  root_override="$2"
+  base_root="${root_override:-${HOME:-/tmp}/Library/Application Support/dxmt9/CrossOverBottles}"
+  leaf=$(basename "$bottle_dir" | tr -cs 'A-Za-z0-9._-' '_' | sed 's/^_*//;s/_*$//')
+  [ -n "$leaf" ] || leaf="bottle"
+  hash=$(printf '%s' "$bottle_dir" | cksum | awk '{print $1}')
+  printf '%s/%s-%s\n' "$base_root" "$leaf" "$hash"
+}
+
+marker_value() {
+  marker="$1"
+  key="$2"
+  [ -f "$marker" ] || return 0
+  awk -v k="$key" '
+    index($0, k "=") == 1 {
+      print substr($0, length(k) + 2)
+      exit
+    }
+  ' "$marker"
+}
+
+update_cxbottle_cx_root() {
+  conf="$1"
+  new_root="$2"
+  tmp="$conf.dxmt9-tmp.$$"
+  awk -v val="$new_root" '
+    BEGIN {
+      in_env = 0
+      saw_env = 0
+      replaced = 0
+    }
+    /^[[:space:]]*\[/ {
+      if (in_env && !replaced) {
+        print "\"CX_ROOT\" = \"" val "\""
+        replaced = 1
+      }
+      sec = tolower($0)
+      sub(/^[[:space:]]*\[/, "", sec)
+      sub(/\].*$/, "", sec)
+      gsub(/^[[:space:]]+|[[:space:]]+|\r$/, "", sec)
+      in_env = (sec == "environmentvariables")
+      if (in_env) saw_env = 1
+      print
+      next
+    }
+    in_env && $0 ~ /^[[:space:]]*"CX_ROOT"[[:space:]]*=/ {
+      if (!replaced) {
+        print "\"CX_ROOT\" = \"" val "\""
+        replaced = 1
+      }
+      next
+    }
+    { print }
+    END {
+      if (in_env && !replaced) {
+        print "\"CX_ROOT\" = \"" val "\""
+      } else if (!saw_env) {
+        print ""
+        print "[EnvironmentVariables]"
+        print "\"CX_ROOT\" = \"" val "\""
+      }
+    }
+  ' "$conf" > "$tmp"
+  mv -f -- "$tmp" "$conf"
+}
+
+restore_cxbottle_cx_root() {
+  conf="$1"
+  prev_line="$2"
+  tmp="$conf.dxmt9-tmp.$$"
+  awk -v prev="$prev_line" '
+    BEGIN { in_env = 0; restored = 0 }
+    /^[[:space:]]*\[/ {
+      if (in_env && !restored && prev != "") {
+        print prev
+        restored = 1
+      }
+      sec = tolower($0)
+      sub(/^[[:space:]]*\[/, "", sec)
+      sub(/\].*$/, "", sec)
+      gsub(/^[[:space:]]+|[[:space:]]+|\r$/, "", sec)
+      in_env = (sec == "environmentvariables")
+      print
+      next
+    }
+    in_env && $0 ~ /^[[:space:]]*"CX_ROOT"[[:space:]]*=/ {
+      if (prev != "" && !restored) {
+        print prev
+        restored = 1
+      }
+      next
+    }
+    { print }
+    END {
+      if (in_env && !restored && prev != "") {
+        print prev
+      }
+    }
+  ' "$conf" > "$tmp"
+  mv -f -- "$tmp" "$conf"
+}
+
+install_crossover_overlay() {
+  bottle_dir=$(resolve_crossover_bottle "$CROSSOVER_BOTTLE")
+  cx_root=$(resolve_crossover_root "$CROSSOVER_APP")
+  overlay_dir=$(crossover_overlay_dir "$bottle_dir" "$OVERLAY_ROOT")
+
+  case "$overlay_dir/" in
+    "$cx_root"/*)
+      printf 'error: refusing to place overlay inside CrossOver.app (%s)\n' "$overlay_dir" >&2
+      exit 1
+      ;;
+  esac
+
+  # Detect CrossOver host unix architecture.
+  if [ -e "$cx_root/lib/wine/aarch64-unix/ntdll.so" ]; then
+    cx_host_unix="aarch64-unix"
+    cx_wine_arch="arm64"
+  elif [ -e "$cx_root/lib/wine/x86_64-unix/ntdll.so" ]; then
+    cx_host_unix="x86_64-unix"
+    cx_wine_arch="x86_64"
+  else
+    printf 'error: could not detect host unix directory under %s/lib/wine\n' "$cx_root" >&2
+    exit 1
+  fi
+
+  x64_builtin="$SCRIPT_DIR/builtin/x86_64-windows"
+  x86_builtin="$SCRIPT_DIR/builtin/i386-windows"
+  unix_so=$(select_unix_so "auto" "$cx_wine_arch")
+
+  [ -f "$x64_builtin/d3d9.dll" ] || { printf 'error: missing %s/d3d9.dll (package with --include-crossover-builtin)\n' "$x64_builtin" >&2; exit 1; }
+  [ -f "$x64_builtin/winemetal_dxmt9.dll" ] || { printf 'error: missing %s/winemetal_dxmt9.dll\n' "$x64_builtin" >&2; exit 1; }
+  [ -f "$x86_builtin/d3d9.dll" ] || { printf 'error: missing %s/d3d9.dll (package with --include-crossover-builtin)\n' "$x86_builtin" >&2; exit 1; }
+  [ -f "$x86_builtin/winemetal_dxmt9.dll" ] || { printf 'error: missing %s/winemetal_dxmt9.dll\n' "$x86_builtin" >&2; exit 1; }
+  [ -f "$unix_so" ] || { printf 'error: missing %s\n' "$unix_so" >&2; exit 1; }
+
+  marker="$overlay_dir/.dxmt9-overlay"
+  prev_cx_root=""
+  prev_runtime_dlls=""
+  if [ -f "$marker" ]; then
+    prev_cx_root=$(marker_value "$marker" "prev_cx_root")
+    prev_runtime_dlls=$(awk 'index($0, "runtime_dll=") == 1 { print substr($0, 13) }' "$marker")
+  else
+    prev_cx_root=$(awk '
+      /^[[:space:]]*\[/ {
+        sec = tolower($0)
+        sub(/^[[:space:]]*\[/, "", sec)
+        sub(/\].*$/, "", sec)
+        gsub(/^[[:space:]]+|[[:space:]]+|\r$/, "", sec)
+        in_env = (sec == "environmentvariables")
+        next
+      }
+      in_env && $0 ~ /^[[:space:]]*"CX_ROOT"[[:space:]]*=/ {
+        print
+        exit
+      }
+    ' "$bottle_dir/cxbottle.conf")
+  fi
+
+  # Refresh overlay cleanly (never write into $cx_root).
+  if [ -e "$overlay_dir" ]; then
+    if [ ! -f "$marker" ]; then
+      printf 'error: overlay directory exists without .dxmt9-overlay marker: %s\n' "$overlay_dir" >&2
+      exit 1
+    fi
+    rm -rf -- "$overlay_dir"
+  fi
+  mkdir -p "$overlay_dir/bin" \
+    "$overlay_dir/lib/wine/$cx_host_unix" \
+    "$overlay_dir/lib/wine/x86_64-windows" \
+    "$overlay_dir/lib/wine/i386-windows"
+
+  for item in "$cx_root"/*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    name=$(basename "$item")
+    case "$name" in
+      bin|lib) continue ;;
+    esac
+    ln -s "$item" "$overlay_dir/$name"
+  done
+
+  # Anchor bin/wineloader as a real file so realpath() resolves inside the overlay.
+  for item in "$cx_root/bin"/*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    name=$(basename "$item")
+    if [ "$name" = "wineloader" ]; then
+      cp -p -- "$item" "$overlay_dir/bin/$name"
+    else
+      ln -s "$item" "$overlay_dir/bin/$name"
+    fi
+  done
+
+  for item in "$cx_root/lib"/*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    name=$(basename "$item")
+    case "$name" in
+      wine|dxvk) continue ;;
+    esac
+    ln -s "$item" "$overlay_dir/lib/$name"
+  done
+
+  # Anchor ntdll.so and wine as real files so Wine init_paths() sets dll_paths[0] to this overlay.
+  for item in "$cx_root/lib/wine/$cx_host_unix"/*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    name=$(basename "$item")
+    case "$name" in
+      ntdll.so|wine) cp -p -- "$item" "$overlay_dir/lib/wine/$cx_host_unix/$name" ;;
+      *) ln -s "$item" "$overlay_dir/lib/wine/$cx_host_unix/$name" ;;
+    esac
+  done
+  so_dst="$overlay_dir/lib/wine/$cx_host_unix/winemetal_dxmt9.so"
+  so_tmp="$so_dst.tmp.$$"
+  cp -f -- "$unix_so" "$so_tmp"
+  codesign_if_macho "$so_tmp"
+  mv -f -- "$so_tmp" "$so_dst"
+
+  for arch_pair in "x86_64-windows:$x64_builtin" "i386-windows:$x86_builtin"; do
+    pe_arch="${arch_pair%%:*}"
+    src_dir="${arch_pair#*:}"
+    if [ -d "$cx_root/lib/wine/$pe_arch" ]; then
+      for item in "$cx_root/lib/wine/$pe_arch"/*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        name=$(basename "$item")
+        [ "$name" = "d3d9.dll" ] && continue
+        ln -s "$item" "$overlay_dir/lib/wine/$pe_arch/$name"
+      done
+    fi
+    cp -f -- "$src_dir/d3d9.dll" "$overlay_dir/lib/wine/$pe_arch/d3d9.dll"
+    cp -f -- "$src_dir/winemetal_dxmt9.dll" "$overlay_dir/lib/wine/$pe_arch/winemetal_dxmt9.dll"
+  done
+
+  if [ -d "$cx_root/lib/dxvk" ]; then
+    for pe_arch in x86_64-windows i386-windows; do
+      [ -d "$cx_root/lib/dxvk/$pe_arch" ] || continue
+      mkdir -p "$overlay_dir/lib/dxvk/$pe_arch"
+      for item in "$cx_root/lib/dxvk/$pe_arch"/*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        name=$(basename "$item")
+        [ "$name" = "d3d9.dll" ] && continue
+        ln -s "$item" "$overlay_dir/lib/dxvk/$pe_arch/$name"
+      done
+      ln -s "$overlay_dir/lib/wine/$pe_arch/d3d9.dll" "$overlay_dir/lib/dxvk/$pe_arch/d3d9.dll"
+    done
+  fi
+
+  # Stage non-builtin MinGW runtime DLLs and winemetal_dxmt9.dll into Windows system dirs.
+  # Wine's load_dll() searches Windows paths before find_builtin_dll(), so builtin d3d9.dll's
+  # static import of winemetal_dxmt9.dll fails with STATUS_DLL_NOT_FOUND unless present here.
+  {
+    printf 'bottle=%s\n' "$bottle_dir"
+    printf 'cx_root=%s\n' "$cx_root"
+    printf 'prev_cx_root=%s\n' "$prev_cx_root"
+  } > "$marker"
+
+  for rt_pair in "x64:system32:$x64_builtin" "x86:syswow64:$x86_builtin"; do
+    rt_arch="${rt_pair%%:*}"
+    rest="${rt_pair#*:}"
+    win_subdir="${rest%%:*}"
+    builtin_dir="${rest#*:}"
+    dst_dir="$bottle_dir/drive_c/windows/$win_subdir"
+    [ -d "$dst_dir" ] || continue
+    for dep_src in \
+      "$SCRIPT_DIR/pe/$rt_arch/libc++.dll" \
+      "$SCRIPT_DIR/pe/$rt_arch/libunwind.dll" \
+      "$builtin_dir/winemetal_dxmt9.dll"
+    do
+      [ -f "$dep_src" ] || continue
+      dep=$(basename "$dep_src")
+      dst="$dst_dir/$dep"
+      already_managed=0
+      if [ -n "$prev_runtime_dlls" ]; then
+        if printf '%s\n' "$prev_runtime_dlls" | grep -Fxq "$dst"; then
+          already_managed=1
+        fi
+      fi
+      if [ "$already_managed" -eq 0 ] && [ -e "$dst" ] && [ ! -e "$dst.dxmt9-bak" ]; then
+        mv -- "$dst" "$dst.dxmt9-bak"
+      fi
+      cp -f -- "$dep_src" "$dst"
+      printf 'runtime_dll=%s\n' "$dst" >> "$marker"
+    done
+  done
+
+  conf="$bottle_dir/cxbottle.conf"
+  if [ "$BACKUP" -eq 1 ] || [ ! -e "$conf.dxmt9-bak" ]; then
+    [ -e "$conf.dxmt9-bak" ] || cp -p -- "$conf" "$conf.dxmt9-bak"
+  fi
+  update_cxbottle_cx_root "$conf" "$overlay_dir"
+
+  if [ -n "$RETINA_MODE" ]; then
+    retina_val=$(resolve_retina_mode_for_install "$RETINA_MODE" "$bottle_dir")
+    WINEPREFIX="$bottle_dir" WINEDEBUG=-all "$overlay_dir/bin/wineloader" reg add \
+      'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d "$retina_val" /f >/dev/null
+    printf 'Set Wine Mac Driver RetinaMode=%s in %s\n' "$retina_val" "$bottle_dir"
+  fi
+
+  printf 'Installed dxmt9 CrossOver overlay into %s for bottle %s\n' "$overlay_dir" "$bottle_dir"
+}
+
+uninstall_crossover_overlay() {
+  bottle_dir=$(resolve_crossover_bottle "$CROSSOVER_BOTTLE")
+  overlay_dir=$(crossover_overlay_dir "$bottle_dir" "$OVERLAY_ROOT")
+  marker="$overlay_dir/.dxmt9-overlay"
+  if [ ! -f "$marker" ]; then
+    printf 'error: refusing to uninstall; missing overlay marker %s\n' "$marker" >&2
+    exit 1
+  fi
+  prev_cx_root=$(marker_value "$marker" "prev_cx_root")
+  restore_cxbottle_cx_root "$bottle_dir/cxbottle.conf" "$prev_cx_root"
+
+  awk 'index($0, "runtime_dll=") == 1 { print substr($0, 13) }' "$marker" | while IFS= read -r dll_path; do
+    [ -n "$dll_path" ] || continue
+    if [ -e "$dll_path" ]; then
+      rm -f -- "$dll_path"
+    fi
+    if [ -e "$dll_path.dxmt9-bak" ]; then
+      mv -- "$dll_path.dxmt9-bak" "$dll_path"
+    fi
+  done
+
+  rm -rf -- "$overlay_dir"
+  printf 'Uninstalled dxmt9 CrossOver overlay for bottle %s\n' "$bottle_dir"
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -411,6 +807,21 @@ while [ $# -gt 0 ]; do
     --wine-bin)
       [ $# -ge 2 ] || { printf 'error: --wine-bin requires an argument\n' >&2; exit 2; }
       WINE_BIN="$2"
+      shift 2
+      ;;
+    --crossover)
+      [ $# -ge 2 ] || { printf 'error: --crossover requires an argument\n' >&2; exit 2; }
+      CROSSOVER_BOTTLE="$2"
+      shift 2
+      ;;
+    --crossover-app)
+      [ $# -ge 2 ] || { printf 'error: --crossover-app requires an argument\n' >&2; exit 2; }
+      CROSSOVER_APP="$2"
+      shift 2
+      ;;
+    --overlay-root)
+      [ $# -ge 2 ] || { printf 'error: --overlay-root requires an argument\n' >&2; exit 2; }
+      OVERLAY_ROOT="$2"
       shift 2
       ;;
     --backup)
@@ -456,6 +867,19 @@ done
 
 if [ "$CLEAR_CACHE" -eq 1 ]; then
   clear_cache "$CACHE_DIR"
+  exit 0
+fi
+
+if [ -n "$CROSSOVER_BOTTLE" ]; then
+  if [ -n "$GAME_DIR" ]; then
+    printf 'error: do not combine <game-dir> with --crossover\n' >&2
+    exit 2
+  fi
+  if [ "$UNINSTALL" -eq 1 ]; then
+    uninstall_crossover_overlay
+  else
+    install_crossover_overlay
+  fi
   exit 0
 fi
 

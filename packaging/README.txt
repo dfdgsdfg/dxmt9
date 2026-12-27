@@ -25,6 +25,14 @@ Quick Install (app-local):
 Quick Uninstall:
   ./install.sh "/path/to/game" --uninstall
 
+CrossOver Bottle Overlay (non-destructive, keeps CrossOver.app unmodified):
+  ./install.sh --crossover "<BottleName>" [--crossover-app "/path/to/CrossOver.app"]
+  ./install.sh --crossover "<BottleName>" --uninstall
+  (Sets bottle cxbottle.conf `CX_ROOT` to a symlink overlay under
+   `~/Library/Application Support/dxmt9/CrossOverBottles/`, anchors `wineloader`,
+   `wine`, and `ntdll.so`, overlays builtin `d3d9.dll` + `winemetal_dxmt9.{dll,so}`,
+   and stages `winemetal_dxmt9.dll`, `libc++.dll`, and `libunwind.dll` into `system32`/`syswow64`.)
+
 Clear Compiled Shader Cache:
   ./install.sh --clear-cache
 
