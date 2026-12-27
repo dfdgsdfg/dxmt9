@@ -71,6 +71,15 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
             "legacy-macdrv-symbols",
         )
 
+    def test_owned_layer_is_recognised(self):
+        log = self._log_with(
+            "[dxmt9-wsi] info: layer_acquisition=winehq-owned-layer hwnd=0x10\n"
+        )
+        self.assertEqual(
+            run_experiment.extract_wsi_layer_acquisition(log),
+            "winehq-owned-layer",
+        )
+
     def test_first_emission_wins_when_log_repeats(self):
         # Reset/rebind can emit more than once; preserve the first successful
         # creation path so later lifecycle failures do not rewrite the result.
@@ -96,12 +105,13 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         )
 
     def test_valid_path_set_matches_presenter_branches(self):
-        # Mirror of the two supported paths plus the "unavailable" sentinel.
+        # Mirror of the three supported paths plus the "unavailable" sentinel.
         self.assertEqual(
             run_experiment.VALID_WSI_LAYER_ACQUISITION_PATHS,
             (
                 "extescape-v1",
                 "legacy-macdrv-symbols",
+                "winehq-owned-layer",
                 "unavailable",
             ),
         )

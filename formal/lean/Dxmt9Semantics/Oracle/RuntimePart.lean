@@ -93,7 +93,7 @@ def handleRuntimePart? (toks : Array String) : Option String :=
         | some ux, some ow, some es, some lg, some ul, some hl,
           some pr, some hw, some st, some lt, some dc, some q, some ra, some cl =>
           let ad := selectWsiAdapter ⟨ux != 0, ow != 0, es != 0, lg != 0, ul != 0⟩ (hl != 0)
-          let cp := selectCurrentSurfaceProtocol (es != 0) (lg != 0)
+          let cp := selectCurrentSurfaceProtocol (es != 0) (lg != 0) (ow != 0)
           let adOk := validWsiAdoptionCandidate pr hw st lt (ra != 0)
           let rsOk := validWsiPresenterRestore pr hw lt
           let relOk := canAttemptWsiWineRelease pr st (dc != 0) (q != 0) (ra != 0)

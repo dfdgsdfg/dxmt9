@@ -129,6 +129,7 @@ WSI_LAYER_ACQUISITION_PATTERN = re.compile(
 VALID_WSI_LAYER_ACQUISITION_PATHS = (
     "extescape-v1",
     "legacy-macdrv-symbols",
+    "winehq-owned-layer",
     "unavailable",
 )
 # The launcher records the experiment profile it resolved

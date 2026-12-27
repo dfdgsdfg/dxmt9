@@ -241,6 +241,62 @@ void testHeadlessProtocolPredicates() {
         "Headless binding with stray surface token is rejected");
 }
 
+void testOwnedLayerProtocolPredicates() {
+  static_assert(D9C_WSI_SURFACE_PROTOCOL_OWNED_LAYER == 4u);
+  check(dxmt9::wsi::selectSurfaceProtocol(true, true, true) == SurfaceProtocol::ExtEscapeV1,
+        "ExtEscape takes precedence over legacy and owned-layer");
+  check(dxmt9::wsi::selectSurfaceProtocol(false, true, true) ==
+            SurfaceProtocol::LegacyMacdrvSymbols,
+        "legacy qualification takes precedence over owned-layer");
+  check(dxmt9::wsi::selectSurfaceProtocol(false, false, true) == SurfaceProtocol::OwnedLayer,
+        "owned-layer is selected when neither ExtEscape nor legacy is qualified");
+  check(dxmt9::wsi::selectSurfaceProtocol(false, false, false) == SurfaceProtocol::Unsupported,
+        "no qualification still fails closed to Unsupported");
+
+  check(dxmt9::wsi::isOwnedLayerProtocolDeclaration("winehq-owned-layer:fixture-a", "fixture-a"),
+        "identity-qualified owned-layer manifest value is accepted");
+  check(!dxmt9::wsi::isOwnedLayerProtocolDeclaration("winehq-owned-layer", "fixture-a"),
+        "unqualified owned-layer declaration is rejected");
+  check(!dxmt9::wsi::isOwnedLayerProtocolDeclaration("winehq-owned-layer:fixture-b", "fixture-a"),
+        "owned-layer declaration for a different runtime is rejected");
+  check(
+      !dxmt9::wsi::isOwnedLayerProtocolDeclaration("winehq-owned-layer-v2:fixture-a", "fixture-a"),
+      "near-match owned-layer declaration is rejected");
+
+  SurfaceBindingState owned{
+      .protocol = SurfaceProtocol::OwnedLayer,
+      .hwnd = 0x100u,
+  };
+  check(dxmt9::wsi::validAdoptionCandidate(owned),
+        "OwnedLayer binding with nonzero hwnd and zero tokens is valid");
+  check(dxmt9::wsi::validPresenterRestoreBinding(owned.protocol, owned.hwnd, owned.layerToken),
+        "OwnedLayer binding is restorable with zero layer token");
+  check(!dxmt9::wsi::hasWineReleaseObligation(owned),
+        "OwnedLayer binding has no Wine ExtEscape release obligation");
+  check(!dxmt9::wsi::canAttemptWineRelease(owned, true, true),
+        "OwnedLayer binding never attempts Wine ExtEscape release");
+
+  SurfaceBindingState bad = owned;
+  bad.hwnd = 0u;
+  check(!dxmt9::wsi::validAdoptionCandidate(bad), "OwnedLayer rejects zero hwnd");
+  check(!dxmt9::wsi::validPresenterRestoreBinding(bad.protocol, bad.hwnd, bad.layerToken),
+        "OwnedLayer restore rejects zero hwnd");
+
+  bad = owned;
+  bad.surfaceToken = 0x200u;
+  check(!dxmt9::wsi::validAdoptionCandidate(bad), "OwnedLayer rejects stray surface token");
+
+  bad = owned;
+  bad.layerToken = 0x300u;
+  check(!dxmt9::wsi::validAdoptionCandidate(bad), "OwnedLayer rejects stray layer token");
+  check(!dxmt9::wsi::validPresenterRestoreBinding(bad.protocol, bad.hwnd, bad.layerToken),
+        "OwnedLayer restore rejects stray layer token");
+
+  bad = owned;
+  bad.releaseAttempted = true;
+  check(!dxmt9::wsi::validAdoptionCandidate(bad), "OwnedLayer rejects releaseAttempted binding");
+}
+
 void testFullscreenWindowRectResolution() {
   const auto lowRes = dxmt9::wsi::resolveFullscreenWindowRect(true, 0, 0, 1440, 900, 1280u, 800u);
   check(lowRes.x == 0 && lowRes.y == 0 && lowRes.width == 1440 && lowRes.height == 900,
@@ -278,6 +334,7 @@ int main() {
     testReleaseIsExactlyOnceAfterQuiescence();
     testProductionReleaseSeamBalancesCounts();
     testHeadlessProtocolPredicates();
+    testOwnedLayerProtocolPredicates();
     testFullscreenWindowRectResolution();
   } catch (const std::exception& error) {
     std::cerr << "wsi_surface_protocol_spec failed: " << error.what() << '\n';

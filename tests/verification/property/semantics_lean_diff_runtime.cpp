@@ -270,7 +270,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     const unsigned lg = (mask >> 3) & 1u;
     const unsigned ul = (mask >> 4) & 1u;
     const unsigned hl = (mask >> 5) & 1u;
-    const unsigned prot = mask % 4u;
+    const unsigned prot = mask % 5u;
     const std::uint64_t hwnd = (mask % 5u == 0u) ? 0u : 0x100u;
     const std::uint64_t sTok = ((mask / 2u) % 3u == 0u) ? 0u : 0x200u;
     const std::uint64_t lTok = ((mask / 4u) % 3u == 0u) ? 0u : 0x300u;
@@ -720,8 +720,12 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::selectWsiAdapter(
                  c.ux != 0u, c.ow != 0u, c.es != 0u, c.lg != 0u, c.hl != 0u)),
              eAd);
-    CHECK_EQ(dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(c.es != 0u, c.lg != 0u), eCp);
-    CHECK_EQ(static_cast<unsigned>(dxmt9::wsi::selectSurfaceProtocol(c.es != 0u, c.lg != 0u)), eCp);
+    CHECK_EQ(dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(c.es != 0u, c.lg != 0u,
+                                                                     c.ow != 0u),
+             eCp);
+    CHECK_EQ(static_cast<unsigned>(
+                 dxmt9::wsi::selectSurfaceProtocol(c.es != 0u, c.lg != 0u, c.ow != 0u)),
+             eCp);
     dxmt9::wsi::SurfaceBindingState bs{};
     bs.protocol = static_cast<dxmt9::wsi::SurfaceProtocol>(c.prot);
     bs.hwnd = c.hwnd;

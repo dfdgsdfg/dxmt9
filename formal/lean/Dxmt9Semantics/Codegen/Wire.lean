@@ -1284,7 +1284,7 @@ def emitPresentParamsTablesHeader : String :=
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.selectCurrentSurfaceProtocol
         as "selectCurrentSurfaceProtocolOrd"
-        (escapeQuerySupported : "bool", legacyQualified : "bool") -> "std::uint32_t"
+        (escapeQuerySupported : "bool", legacyQualified : "bool", ownedLayerQualified : "bool") -> "std::uint32_t"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.WsiLifecycle.validWsiAdoptionCandidate
         as "validWsiAdoptionCandidate"

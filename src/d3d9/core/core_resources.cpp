@@ -545,7 +545,8 @@ std::shared_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
       return {};
     }
   }
-  if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) {
+  if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols ||
+      surfaceProtocol == dxmt9::wsi::SurfaceProtocol::OwnedLayer) {
     try {
       return std::make_shared<dxmt9::Presenter>(metalDevice, hwnd, protocol, 0ull,
                                                 upper->shaderArchive());

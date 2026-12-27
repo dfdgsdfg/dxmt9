@@ -25,19 +25,29 @@ struct OwnedLegacyLayer {
   obj_handle_t macdrvDeviceHandle = 0;  // macdrv MetalDevice
 };
 
+struct OwnedCocoaLayer {
+  obj_handle_t layerHandle = 0;        // retained +1 CAMetalLayer
+  obj_handle_t metalViewHandle = 0;    // retained +1 WineMetalView
+  obj_handle_t metalDeviceHandle = 0;  // retained +1 id<MTLDevice>
+};
+
 // Per-hwnd resources acquired from macdrv (or the direct-layer fallback).
 // Owned by exactly one Presenter; released via releaseLayerAcquisition().
 struct LayerAcquisition {
-  std::variant<EmptyLayer, BorrowedLayer, OwnedLegacyLayer> state{};
+  std::variant<EmptyLayer, BorrowedLayer, OwnedLegacyLayer, OwnedCocoaLayer> state{};
 
   bool valid() const noexcept { return layerHandle() != 0; }
-  bool ownsLayer() const noexcept { return std::holds_alternative<OwnedLegacyLayer>(state); }
+  bool ownsLayer() const noexcept {
+    return std::holds_alternative<OwnedLegacyLayer>(state) ||
+           std::holds_alternative<OwnedCocoaLayer>(state);
+  }
   obj_handle_t layerHandle() const noexcept {
     return std::visit(
         util::Overloaded{
             [](EmptyLayer) -> obj_handle_t { return 0; },
             [](const BorrowedLayer& layer) -> obj_handle_t { return layer.layerHandle; },
             [](const OwnedLegacyLayer& layer) -> obj_handle_t { return layer.layerHandle; },
+            [](const OwnedCocoaLayer& layer) -> obj_handle_t { return layer.layerHandle; },
         },
         state);
   }
@@ -52,6 +62,11 @@ LayerAcquisition borrowLayerForHwnd(u64 hwnd, u64 layerToken, u64 seqId);
 // Exact-qualified legacy aggregate-table path. The PE protocol selector must
 // qualify the runtime before calling this function.
 LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId);
+
+// Stock WineHQ/Gcenx/Heroic fallback: tries legacy macdrv exports first when
+// present, otherwise resolves WineWindow via the AppKit/ObjC runtime and owns
+// the WineMetalView / CAMetalLayer directly.
+LayerAcquisition acquireOwnedLayerForHwnd(u64 hwnd, u64 seqId);
 
 // Release all handles owned by the given LayerAcquisition.
 void releaseLayerAcquisition(LayerAcquisition& acquisition);

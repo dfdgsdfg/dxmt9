@@ -144,6 +144,35 @@ class ResolveWineIdTests(unittest.TestCase):
         entry = next(e for e in self.entries if e.id == "fake-dxmt")
         resolve.validate_wsi_spawn(entry)
 
+    def test_owned_layer_manifest_and_spawn_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "manifest.toml"
+            manifest.write_text(
+                '[[wine]]\n'
+                'id = "stock-winehq"\n'
+                'source = "winehq"\n'
+                'variant = "staging"\n'
+                'path = "/tmp/nonexistent-winehq"\n'
+                'metal_surface_protocol = "winehq-owned-layer:stock-winehq"\n',
+                encoding="utf-8",
+            )
+            entries = resolve.load_manifest(manifest)
+            self.assertEqual(len(entries), 1)
+            resolve.validate_wsi_spawn(entries[0])
+
+            for bad in ("winehq-owned-layer", "winehq-owned-layer:other"):
+                manifest.write_text(
+                    '[[wine]]\n'
+                    'id = "stock-winehq"\n'
+                    'source = "winehq"\n'
+                    'variant = "staging"\n'
+                    'path = "/tmp/nonexistent-winehq"\n'
+                    f'metal_surface_protocol = "{bad}"\n',
+                    encoding="utf-8",
+                )
+                with self.assertRaises(resolve.ManifestError):
+                    resolve.load_manifest(manifest)
+
     def test_spawn_gate_rejects_unsupported_without_opt_in(self):
         entry = next(e for e in self.entries if e.id == "fake-vanilla")
         with self.assertRaises(resolve.ManifestError) as cm:

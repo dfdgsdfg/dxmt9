@@ -275,14 +275,18 @@ enum class WsiAdapterKind : std::uint8_t {
 }
 
 // @lean-extracted: Dxmt9Semantics.WsiLifecycle.selectCurrentSurfaceProtocol
-[[nodiscard]] inline constexpr std::uint32_t selectCurrentSurfaceProtocolOrd(bool escapeQuerySupported, bool legacyQualified) noexcept {
+[[nodiscard]] inline constexpr std::uint32_t selectCurrentSurfaceProtocolOrd(bool escapeQuerySupported, bool legacyQualified, bool ownedLayerQualified) noexcept {
   if (escapeQuerySupported) {
     return static_cast<std::uint32_t>(1u);
   } else {
     if (legacyQualified) {
       return static_cast<std::uint32_t>(2u);
     } else {
-      return static_cast<std::uint32_t>(0u);
+      if (ownedLayerQualified) {
+        return static_cast<std::uint32_t>(4u);
+      } else {
+        return static_cast<std::uint32_t>(0u);
+      }
     }
   }
 }
@@ -301,7 +305,11 @@ enum class WsiAdapterKind : std::uint8_t {
         if ((protocolOrd) == (3ull)) {
           return ((((surfaceToken) == (0ull))) && (((layerToken) == (0ull))));
         } else {
-          return false;
+          if ((protocolOrd) == (4ull)) {
+            return ((((((hwnd) != (0ull))) && (((surfaceToken) == (0ull))))) && (((layerToken) == (0ull))));
+          } else {
+            return false;
+          }
         }
       }
     }
@@ -319,7 +327,7 @@ enum class WsiAdapterKind : std::uint8_t {
       if ((protocolOrd) == (1ull)) {
         return ((layerToken) != (0ull));
       } else {
-        return ((((protocolOrd) == (2ull))) && (((layerToken) == (0ull))));
+        return ((((((protocolOrd) == (2ull))) || (((protocolOrd) == (4ull))))) && (((layerToken) == (0ull))));
       }
     }
   }

@@ -74,10 +74,12 @@ def buggySelectWsiAdapterFallbackHeadless (caps : WsiRuntimeCaps) (_headlessTarg
   else .headless
 
 /-- Matches `dxmt9::wsi::SurfaceProtocol` ordinals:
-    `0=Unsupported, 1=ExtEscapeV1, 2=LegacyMacdrvSymbols, 3=Headless`. -/
-def selectCurrentSurfaceProtocol (escapeQuerySupported legacyQualified : Bool) : Nat :=
+    `0=Unsupported, 1=ExtEscapeV1, 2=LegacyMacdrvSymbols, 3=Headless, 4=OwnedLayer`. -/
+def selectCurrentSurfaceProtocol (escapeQuerySupported legacyQualified ownedLayerQualified : Bool) :
+    Nat :=
   if escapeQuerySupported then 1
   else if legacyQualified then 2
+  else if ownedLayerQualified then 4
   else 0
 
 -- ============================================================================
@@ -175,13 +177,14 @@ def buggyStepReleaseErr (st : WsiLifecycleState) : WsiLifecycleState :=
     { st with releaseCount := st.releaseCount + 1 }
   else st
 
-/-- Mirrors `dxmt9::wsi::validAdoptionCandidate` (`0=Unsupported, 1=ExtEscapeV1, 2=Legacy, 3=Headless`). -/
+/-- Mirrors `dxmt9::wsi::validAdoptionCandidate` (`0=Unsupported, 1=ExtEscapeV1, 2=Legacy, 3=Headless, 4=OwnedLayer`). -/
 def validWsiAdoptionCandidate (protocol hwnd surfaceToken layerToken : Nat)
     (releaseAttempted : Bool) : Bool :=
   if releaseAttempted then false
   else if protocol == 1 then hwnd != 0 && surfaceToken != 0 && layerToken != 0
   else if protocol == 2 then hwnd != 0 && surfaceToken == 0 && layerToken == 0
   else if protocol == 3 then surfaceToken == 0 && layerToken == 0
+  else if protocol == 4 then hwnd != 0 && surfaceToken == 0 && layerToken == 0
   else false
 
 /-- Mirrors `dxmt9::wsi::validPresenterRestoreBinding`. -/
@@ -189,7 +192,7 @@ def validWsiPresenterRestore (protocol hwnd layerToken : Nat) : Bool :=
   if protocol == 3 then layerToken == 0
   else if hwnd == 0 then false
   else if protocol == 1 then layerToken != 0
-  else protocol == 2 && layerToken == 0
+  else (protocol == 2 || protocol == 4) && layerToken == 0
 
 /-- Mirrors `dxmt9::wsi::canAttemptWineRelease`. -/
 def canAttemptWsiWineRelease (protocol surfaceToken : Nat)
@@ -453,5 +456,23 @@ theorem restore_old_preserves_active_binding :
     let restored := stepWsiLifecycle rebinding .restoreOld
     restored.phase = .active ∧ restored.hasToken = true ∧ restored.releaseCount = 0 := by
   decide
+
+/-- Theorem 12 (`OwnedLayer`): Protocol ordinal `4` sits strictly below `ExtEscapeV1`
+    and `LegacyMacdrvSymbols`, requires nonzero `hwnd` with zero tokens, and never
+    carries a Wine `ExtEscape` release obligation. -/
+theorem wsi_owned_layer_protocol_and_no_wine_release
+    (hwnd surfTok layerTok : Nat) (dc q ra : Bool) :
+    selectCurrentSurfaceProtocol true true true = 1 ∧
+    selectCurrentSurfaceProtocol false true true = 2 ∧
+    selectCurrentSurfaceProtocol false false true = 4 ∧
+    selectCurrentSurfaceProtocol false false false = 0 ∧
+    (validWsiAdoptionCandidate 4 hwnd surfTok layerTok ra = true ↔
+      (ra = false ∧ hwnd ≠ 0 ∧ surfTok = 0 ∧ layerTok = 0)) ∧
+    (validWsiPresenterRestore 4 hwnd layerTok = true ↔ (hwnd ≠ 0 ∧ layerTok = 0)) ∧
+    canAttemptWsiWineRelease 4 surfTok dc q ra = false := by
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_⟩
+  · cases ra <;> simp [validWsiAdoptionCandidate, and_assoc]
+  · by_cases hh : hwnd = 0 <;> simp [validWsiPresenterRestore, hh]
+  · simp [canAttemptWsiWineRelease]
 
 end Dxmt9Semantics.WsiLifecycle

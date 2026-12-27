@@ -1,6 +1,9 @@
 // @formal-binding: domain=present lean=Dxmt9Semantics.WsiLifecycleSemantics
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <objc/message.h>
 
 #include "dxmt9_presenter_macdrv.hpp"
 #include "generated/d3d9_present_params_tables.generated.hpp"
@@ -11,11 +14,14 @@
 #include "config/config.hpp"
 #include "log/log.hpp"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
@@ -93,7 +99,9 @@ extern "C" obj_handle_t dxmt9CopyDefaultMetalDevice(void) {
 extern "C" obj_handle_t MacdrvMetalDevice_create(void) {
   auto* macdrv_functions = resolveMacdrvSymbol<macdrv_functions_t*>("macdrv_functions");
   auto pfn_create_metal_device =
-      macdrv_functions ? macdrv_functions->macdrv_create_metal_device : nullptr;
+      (macdrv_functions && macdrv_functions->macdrv_create_metal_device)
+          ? macdrv_functions->macdrv_create_metal_device
+          : resolveMacdrvSymbol<macdrv_metal_device (*)(void)>("macdrv_create_metal_device");
   if (!pfn_create_metal_device) {
     return kNullObjHandle;
   }
@@ -103,7 +111,9 @@ extern "C" obj_handle_t MacdrvMetalDevice_create(void) {
 extern "C" void MacdrvMetalDevice_release(obj_handle_t device) {
   auto* macdrv_functions = resolveMacdrvSymbol<macdrv_functions_t*>("macdrv_functions");
   auto pfn_release_metal_device =
-      macdrv_functions ? macdrv_functions->macdrv_release_metal_device : nullptr;
+      (macdrv_functions && macdrv_functions->macdrv_release_metal_device)
+          ? macdrv_functions->macdrv_release_metal_device
+          : resolveMacdrvSymbol<void (*)(macdrv_metal_device)>("macdrv_release_metal_device");
   if (pfn_release_metal_device && device) {
     pfn_release_metal_device(reinterpret_cast<macdrv_metal_device>(device));
   }
@@ -112,12 +122,23 @@ extern "C" void MacdrvMetalDevice_release(obj_handle_t device) {
 extern "C" obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t device,
                                                 obj_handle_t* layer) {
   auto* macdrv_functions = resolveMacdrvSymbol<macdrv_functions_t*>("macdrv_functions");
-  auto pfn_get_win_data = macdrv_functions ? macdrv_functions->get_win_data : nullptr;
-  auto pfn_release_win_data = macdrv_functions ? macdrv_functions->release_win_data : nullptr;
+  auto pfn_get_win_data = (macdrv_functions && macdrv_functions->get_win_data)
+                              ? macdrv_functions->get_win_data
+                              : resolveMacdrvSymbol<macdrv_win_data* (*)(HWND)>("get_win_data");
+  auto pfn_release_win_data =
+      (macdrv_functions && macdrv_functions->release_win_data)
+          ? macdrv_functions->release_win_data
+          : resolveMacdrvSymbol<void (*)(macdrv_win_data*)>("release_win_data");
   auto pfn_create_metal_view =
-      macdrv_functions ? macdrv_functions->macdrv_view_create_metal_view : nullptr;
+      (macdrv_functions && macdrv_functions->macdrv_view_create_metal_view)
+          ? macdrv_functions->macdrv_view_create_metal_view
+          : resolveMacdrvSymbol<macdrv_metal_view (*)(macdrv_view, macdrv_metal_device)>(
+                "macdrv_view_create_metal_view");
   auto pfn_get_metal_layer =
-      macdrv_functions ? macdrv_functions->macdrv_view_get_metal_layer : nullptr;
+      (macdrv_functions && macdrv_functions->macdrv_view_get_metal_layer)
+          ? macdrv_functions->macdrv_view_get_metal_layer
+          : resolveMacdrvSymbol<macdrv_metal_layer (*)(macdrv_metal_view)>(
+                "macdrv_view_get_metal_layer");
 
   if (!pfn_get_win_data || !pfn_release_win_data || !pfn_create_metal_view ||
       !pfn_get_metal_layer) {
@@ -185,7 +206,9 @@ extern "C" obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t devi
 extern "C" void ReleaseMetalView(obj_handle_t view) {
   auto* macdrv_functions = resolveMacdrvSymbol<macdrv_functions_t*>("macdrv_functions");
   auto pfn_release_metal_view =
-      macdrv_functions ? macdrv_functions->macdrv_view_release_metal_view : nullptr;
+      (macdrv_functions && macdrv_functions->macdrv_view_release_metal_view)
+          ? macdrv_functions->macdrv_view_release_metal_view
+          : resolveMacdrvSymbol<void (*)(macdrv_metal_view)>("macdrv_view_release_metal_view");
   if (pfn_release_metal_view && view) {
     pfn_release_metal_view(reinterpret_cast<macdrv_metal_view>(view));
   }
@@ -197,20 +220,23 @@ namespace {
 
 class LegacyHostViewClaimRegistry {
 public:
-  bool retain(obj_handle_t view) noexcept {
+  bool retain(obj_handle_t view, bool createdByDxmt9 = true) noexcept {
     if (!view) {
       return false;
     }
     try {
       std::lock_guard lock(mutex_);
-      ++claims_[view];
+      auto [it, inserted] = claims_.emplace(view, ClaimEntry{1u, createdByDxmt9});
+      if (!inserted) {
+        ++it->second.claims;
+      }
       return true;
     } catch (...) {
       return false;
     }
   }
 
-  bool release(obj_handle_t view) noexcept {
+  bool release(obj_handle_t view, bool* outCreatedByDxmt9 = nullptr) noexcept {
     if (!view) {
       return false;
     }
@@ -221,14 +247,17 @@ public:
         // Unknown ownership is never permission to destroy a Wine host view.
         return false;
       }
-      const auto transition = wsi::releaseLegacyHostViewClaim(it->second);
+      const auto transition = wsi::releaseLegacyHostViewClaim(it->second.claims);
       if (!transition.valid) {
         return false;
+      }
+      if (outCreatedByDxmt9) {
+        *outCreatedByDxmt9 = it->second.createdByDxmt9;
       }
       if (transition.remainingClaims == 0u) {
         claims_.erase(it);
       } else {
-        it->second = transition.remainingClaims;
+        it->second.claims = transition.remainingClaims;
       }
       return transition.releaseHostView;
     } catch (...) {
@@ -239,14 +268,173 @@ public:
   }
 
 private:
+  struct ClaimEntry {
+    std::size_t claims = 0u;
+    bool createdByDxmt9 = false;
+  };
+
   std::mutex mutex_;
-  std::unordered_map<obj_handle_t, std::size_t> claims_;
+  std::unordered_map<obj_handle_t, ClaimEntry> claims_;
 };
 
 LegacyHostViewClaimRegistry& legacyHostViewClaims() {
   static LegacyHostViewClaimRegistry registry;
   return registry;
 }
+
+bool hasLegacyMacdrvExports() noexcept {
+  auto* macdrv_functions = resolveMacdrvSymbol<macdrv_functions_t*>("macdrv_functions");
+  const auto pfnCreateDev =
+      (macdrv_functions && macdrv_functions->macdrv_create_metal_device)
+          ? macdrv_functions->macdrv_create_metal_device
+          : resolveMacdrvSymbol<macdrv_metal_device (*)(void)>("macdrv_create_metal_device");
+  const auto pfnGetWinData = (macdrv_functions && macdrv_functions->get_win_data)
+                                 ? macdrv_functions->get_win_data
+                                 : resolveMacdrvSymbol<macdrv_win_data* (*)(HWND)>("get_win_data");
+  const auto pfnCreateView =
+      (macdrv_functions && macdrv_functions->macdrv_view_create_metal_view)
+          ? macdrv_functions->macdrv_view_create_metal_view
+          : resolveMacdrvSymbol<macdrv_metal_view (*)(macdrv_view, macdrv_metal_device)>(
+                "macdrv_view_create_metal_view");
+  const auto pfnGetLayer =
+      (macdrv_functions && macdrv_functions->macdrv_view_get_metal_layer)
+          ? macdrv_functions->macdrv_view_get_metal_layer
+          : resolveMacdrvSymbol<macdrv_metal_layer (*)(macdrv_metal_view)>(
+                "macdrv_view_get_metal_layer");
+  return pfnCreateDev && pfnGetWinData && pfnCreateView && pfnGetLayer;
+}
+
+struct OwnedAcquireResult {
+  obj_handle_t layerHandle = kNullObjHandle;
+  obj_handle_t metalViewHandle = kNullObjHandle;
+  obj_handle_t metalDeviceHandle = kNullObjHandle;
+  bool createdView = false;
+};
+
+void releaseOwnedCocoaHandles(obj_handle_t layerHandle, obj_handle_t metalViewHandle,
+                              obj_handle_t metalDeviceHandle, bool detachView) noexcept {
+  auto teardown = ^{
+    @autoreleasepool {
+      if (metalViewHandle) {
+        if (detachView) {
+          [(NSView*)metalViewHandle removeFromSuperview];
+        }
+        NSObject_release(metalViewHandle);
+      }
+      if (layerHandle) {
+        NSObject_release(layerHandle);
+      }
+      if (metalDeviceHandle) {
+        NSObject_release(metalDeviceHandle);
+      }
+    }
+  };
+  if ([NSThread isMainThread]) {
+    teardown();
+  } else {
+    CFRunLoopRef mainLoop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(mainLoop, kCFRunLoopCommonModes, teardown);
+    CFRunLoopWakeUp(mainLoop);
+  }
+}
+
+OwnedAcquireResult acquireOwnedLayerOnMainThread(u64 hwnd) noexcept {
+  @autoreleasepool {
+    if (!NSApp) {
+      return {};
+    }
+    Class wineWindowClass = NSClassFromString(@"WineWindow");
+    if (!wineWindowClass) {
+      return {};
+    }
+    SEL selHwnd = @selector(hwnd);
+    SEL selClosing = @selector(closing);
+    SEL selNewMetalView = @selector(newMetalViewWithDevice:);
+    using GetHwndFn = void* (*)(id, SEL);
+    using GetClosingFn = BOOL (*)(id, SEL);
+    using NewMetalViewFn = id (*)(id, SEL, id);
+
+    NSArray<NSWindow*>* windows = [NSApp windows];
+    NSWindow* matchedWindow = nil;
+    std::size_t matchCount = 0u;
+    for (NSWindow* win in windows) {
+      if (![win isKindOfClass:wineWindowClass] || ![win respondsToSelector:selHwnd]) {
+        continue;
+      }
+      if ([win respondsToSelector:selClosing] &&
+          reinterpret_cast<GetClosingFn>(objc_msgSend)(win, selClosing) != NO) {
+        continue;
+      }
+      void* winHwnd = reinterpret_cast<GetHwndFn>(objc_msgSend)(win, selHwnd);
+      if (reinterpret_cast<std::uintptr_t>(winHwnd) == static_cast<std::uintptr_t>(hwnd)) {
+        matchedWindow = win;
+        ++matchCount;
+      }
+    }
+    if (matchCount != 1u || !matchedWindow) {
+      return {};
+    }
+
+    NSView* contentView = [matchedWindow contentView];
+    if (!contentView || ![contentView respondsToSelector:selNewMetalView]) {
+      return {};
+    }
+
+    // A60: Snapshot existing WineMetalView subviews so we know whether
+    // newMetalViewWithDevice: returned a freshly allocated +1 view or an
+    // existing unretained view.
+    std::vector<const void*> existingViews;
+    for (NSView* sub in [contentView subviews]) {
+      if ([NSStringFromClass([sub class]) isEqualToString:@"WineMetalView"]) {
+        existingViews.push_back(reinterpret_cast<const void*>(sub));
+      }
+    }
+
+    const obj_handle_t devHandle = ::dxmt9CopyDefaultMetalDevice();
+    if (!devHandle) {
+      return {};
+    }
+    id metalView = reinterpret_cast<NewMetalViewFn>(objc_msgSend)(
+        contentView, selNewMetalView, reinterpret_cast<id>(devHandle));
+    if (!metalView) {
+      NSObject_release(devHandle);
+      return {};
+    }
+    bool wasPreExisting = false;
+    const void* returnedPtr = reinterpret_cast<const void*>(metalView);
+    for (const void* existing : existingViews) {
+      if (existing == returnedPtr) {
+        wasPreExisting = true;
+        break;
+      }
+    }
+    const obj_handle_t metalViewHandle = reinterpret_cast<obj_handle_t>(metalView);
+    if (wasPreExisting) {
+      NSObject_retain(metalViewHandle);
+    }
+
+    CALayer* rawLayer = [(NSView*)metalView layer];
+    if (!rawLayer || ![rawLayer isKindOfClass:[CAMetalLayer class]]) {
+      if (!wasPreExisting) {
+        [(NSView*)metalView removeFromSuperview];
+      }
+      NSObject_release(metalViewHandle);
+      NSObject_release(devHandle);
+      return {};
+    }
+    const obj_handle_t layerHandle = reinterpret_cast<obj_handle_t>(rawLayer);
+    NSObject_retain(layerHandle);
+    return {layerHandle, metalViewHandle, devHandle, !wasPreExisting};
+  }
+}
+
+struct OwnedAcquireWaitState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool done = false;
+  bool timedOut = false;
+  OwnedAcquireResult result{};
+};
 
 }  // namespace
 
@@ -322,6 +510,74 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
   return {};
 }
 
+LayerAcquisition acquireOwnedLayerForHwnd(u64 hwnd, u64 seqId) {
+  if (!hwnd) {
+    return {};
+  }
+  if (hasLegacyMacdrvExports()) {
+    LayerAcquisition legacy = acquireLegacyLayerForHwnd(hwnd, seqId);
+    if (legacy.valid()) {
+      return legacy;
+    }
+  }
+  traceEvent("owned-layer.ensure.begin", seqId, hwnd);
+  OwnedAcquireResult acquired{};
+  if ([NSThread isMainThread]) {
+    acquired = acquireOwnedLayerOnMainThread(hwnd);
+  } else {
+    auto state = std::make_shared<OwnedAcquireWaitState>();
+    CFRunLoopRef mainLoop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(mainLoop, kCFRunLoopCommonModes, ^{
+      OwnedAcquireResult r = acquireOwnedLayerOnMainThread(hwnd);
+      bool shouldDiscard = false;
+      {
+        std::lock_guard lock(state->mutex);
+        if (state->timedOut) {
+          shouldDiscard = true;
+        } else {
+          state->result = r;
+          state->done = true;
+        }
+      }
+      if (shouldDiscard) {
+        releaseOwnedCocoaHandles(r.layerHandle, r.metalViewHandle, r.metalDeviceHandle,
+                                 r.createdView);
+      } else {
+        state->cv.notify_one();
+      }
+    });
+    CFRunLoopWakeUp(mainLoop);
+    std::unique_lock lock(state->mutex);
+    if (!state->cv.wait_for(lock, std::chrono::seconds(5), [&] { return state->done; })) {
+      state->timedOut = true;
+      dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-wsi",
+                        "owned-layer main-thread lookup timed out hwnd=0x%llx",
+                        static_cast<unsigned long long>(hwnd));
+      traceEvent("owned-layer.timeout", seqId, hwnd);
+      return {};
+    }
+    acquired = state->result;
+  }
+
+  if (!acquired.layerHandle || !acquired.metalViewHandle) {
+    releaseOwnedCocoaHandles(acquired.layerHandle, acquired.metalViewHandle,
+                             acquired.metalDeviceHandle, acquired.createdView);
+    traceEvent("owned-layer.nil", seqId, hwnd);
+    return {};
+  }
+  if (!legacyHostViewClaims().retain(acquired.metalViewHandle, acquired.createdView)) {
+    releaseOwnedCocoaHandles(acquired.layerHandle, acquired.metalViewHandle,
+                             acquired.metalDeviceHandle, acquired.createdView);
+    traceEvent("owned-layer.claim-failed", seqId, hwnd);
+    return {};
+  }
+  traceEvent("owned-layer.ok", seqId, hwnd);
+  LayerAcquisition result{};
+  result.state = OwnedCocoaLayer{acquired.layerHandle, acquired.metalViewHandle,
+                                 acquired.metalDeviceHandle};
+  return result;
+}
+
 void releaseLayerAcquisition(LayerAcquisition& acquisition) {
   std::visit(
       util::Overloaded{
@@ -337,6 +593,14 @@ void releaseLayerAcquisition(LayerAcquisition& acquisition) {
             if (layer.macdrvDeviceHandle) {
               ::MacdrvMetalDevice_release(layer.macdrvDeviceHandle);
             }
+          },
+          [](const OwnedCocoaLayer& layer) {
+            bool createdByDxmt9 = false;
+            const bool isFinal =
+                layer.metalViewHandle &&
+                legacyHostViewClaims().release(layer.metalViewHandle, &createdByDxmt9);
+            releaseOwnedCocoaHandles(layer.layerHandle, layer.metalViewHandle,
+                                     layer.metalDeviceHandle, isFinal && createdByDxmt9);
           },
       },
       acquisition.state);

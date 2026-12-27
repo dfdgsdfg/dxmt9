@@ -15,11 +15,13 @@ enum class SurfaceProtocol : std::uint32_t {
   ExtEscapeV1 = 1u,
   LegacyMacdrvSymbols = 2u,
   Headless = 3u,
+  OwnedLayer = 4u,
 };
 static_assert(static_cast<std::uint32_t>(SurfaceProtocol::Unsupported) == 0u &&
                   static_cast<std::uint32_t>(SurfaceProtocol::ExtEscapeV1) == 1u &&
                   static_cast<std::uint32_t>(SurfaceProtocol::LegacyMacdrvSymbols) == 2u &&
-                  static_cast<std::uint32_t>(SurfaceProtocol::Headless) == 3u,
+                  static_cast<std::uint32_t>(SurfaceProtocol::Headless) == 3u &&
+                  static_cast<std::uint32_t>(SurfaceProtocol::OwnedLayer) == 4u,
               "SurfaceProtocol ordinals must match WsiLifecycleSemantics.lean");
 
 // Pure classifier for explicit headless targets (NULL HWND, the Win32
@@ -41,6 +43,7 @@ struct SurfaceBindingState {
 };
 
 inline constexpr std::string_view kLegacyProtocolPrefix = "legacy-macdrv-symbols:";
+inline constexpr std::string_view kOwnedLayerProtocolPrefix = "winehq-owned-layer:";
 
 constexpr bool isLegacyProtocolDeclaration(std::string_view value,
                                            std::string_view runtimeId) noexcept {
@@ -49,12 +52,18 @@ constexpr bool isLegacyProtocolDeclaration(std::string_view value,
          value.substr(kLegacyProtocolPrefix.size()) == runtimeId;
 }
 
-constexpr SurfaceProtocol selectSurfaceProtocol(bool escapeQuerySupported,
-                                                bool legacyQualified) noexcept {
-  if (escapeQuerySupported) {
-    return SurfaceProtocol::ExtEscapeV1;
-  }
-  return legacyQualified ? SurfaceProtocol::LegacyMacdrvSymbols : SurfaceProtocol::Unsupported;
+constexpr bool isOwnedLayerProtocolDeclaration(std::string_view value,
+                                               std::string_view runtimeId) noexcept {
+  return !runtimeId.empty() &&
+         value.size() == kOwnedLayerProtocolPrefix.size() + runtimeId.size() &&
+         value.starts_with(kOwnedLayerProtocolPrefix) &&
+         value.substr(kOwnedLayerProtocolPrefix.size()) == runtimeId;
+}
+
+constexpr SurfaceProtocol selectSurfaceProtocol(bool escapeQuerySupported, bool legacyQualified,
+                                                bool ownedLayerQualified = false) noexcept {
+  return static_cast<SurfaceProtocol>(d3d9::generated::selectCurrentSurfaceProtocolOrd(
+      escapeQuerySupported, legacyQualified, ownedLayerQualified));
 }
 
 // `cbOutput` is the size passed into ExtEscape, not a returned byte count.

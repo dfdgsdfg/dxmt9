@@ -19,8 +19,8 @@ std::atomic<bool> unsupportedLogged{false};
 void logWsiFailure(const char* stage, HWND hwnd, int status) noexcept {
   dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-wsi",
                     "layer_acquisition=unavailable hwnd=0x%llx stage=%s status=%d; "
-                    "requires Wine ExtEscape surface protocol or an exact "
-                    "legacy-macdrv-symbols runtime",
+                    "requires Wine ExtEscape surface protocol, legacy-macdrv-symbols, "
+                    "or winehq-owned-layer fallback",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)), stage,
                     status);
 }
@@ -37,17 +37,38 @@ void logLayerAcquisition(const char* path, HWND hwnd) noexcept {
                     path, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)));
 }
 
-bool legacyRuntimeQualified() noexcept {
+bool envFlagEnabled(const char* name) noexcept {
+  char value[32]{};
+  const DWORD count = GetEnvironmentVariableA(name, value, sizeof(value));
+  return count != 0u && count < sizeof(value) && std::string_view(value, count) != "0";
+}
+
+struct WsiEnvDeclaration {
+  bool legacyQualified = false;
+  bool ownedLayerQualified = false;
+};
+
+WsiEnvDeclaration readWsiEnvDeclaration() noexcept {
   char protocol[256]{};
   char runtimeId[256]{};
   const DWORD protocolCount =
       GetEnvironmentVariableA("DXMT9_WINE_METAL_SURFACE_PROTOCOL", protocol, sizeof(protocol));
   const DWORD runtimeIdCount =
       GetEnvironmentVariableA("DXMT9_WINE_MANIFEST_ID", runtimeId, sizeof(runtimeId));
-  return protocolCount != 0u && protocolCount < sizeof(protocol) && runtimeIdCount != 0u &&
-         runtimeIdCount < sizeof(runtimeId) &&
-         dxmt9::wsi::isLegacyProtocolDeclaration(std::string_view(protocol, protocolCount),
-                                                 std::string_view(runtimeId, runtimeIdCount));
+  const bool hasExplicitEnv = (protocolCount != 0u || runtimeIdCount != 0u);
+  const bool validStrings = protocolCount != 0u && protocolCount < sizeof(protocol) &&
+                            runtimeIdCount != 0u && runtimeIdCount < sizeof(runtimeId);
+  const std::string_view protocolView(protocol, validStrings ? protocolCount : 0u);
+  const std::string_view runtimeIdView(runtimeId, validStrings ? runtimeIdCount : 0u);
+  const bool legacyQualified =
+      validStrings && dxmt9::wsi::isLegacyProtocolDeclaration(protocolView, runtimeIdView);
+  const bool ownedLayerExplicit =
+      validStrings && dxmt9::wsi::isOwnedLayerProtocolDeclaration(protocolView, runtimeIdView);
+  const bool autoOwnedLayer = !hasExplicitEnv && !envFlagEnabled("DXMT9_DISABLE_OWNED_LAYER_FALLBACK");
+  return {
+      .legacyQualified = legacyQualified,
+      .ownedLayerQualified = ownedLayerExplicit || autoOwnedLayer,
+  };
 }
 
 bool releaseSurfaceOnHdc(HDC hdc, std::uint64_t surfaceToken) noexcept {
@@ -153,8 +174,10 @@ D3D9PeWsiBinding dxmt9PeAcquireWsiBinding(HWND hwnd) noexcept {
   const int escape = MACDRV_ESCAPE_GET_SURFACE;
   const int query = ExtEscape(hdc, QUERYESCSUPPORT, sizeof(escape),
                               reinterpret_cast<LPCSTR>(&escape), 0, nullptr);
+  const auto envDecl = readWsiEnvDeclaration();
   binding.protocol = static_cast<SurfaceProtocol>(
-      dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(query > 0, legacyRuntimeQualified()));
+      dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(query > 0, envDecl.legacyQualified,
+                                                              envDecl.ownedLayerQualified));
 
   if (binding.protocol == SurfaceProtocol::ExtEscapeV1) {
     macdrv_escape_surface response{};
@@ -203,7 +226,9 @@ HRESULT dxmt9PeAdoptWsiBinding(D9CSwapChain* swapChain, D3D9PeWsiBinding& bindin
       .layerToken = binding.layerToken,
   };
   HRESULT hr = hr32(dxmt9c_swapchain_adopt_wsi_surface(swapChain, &wire));
-  if (FAILED(hr) && binding.protocol == SurfaceProtocol::LegacyMacdrvSymbols &&
+  if (FAILED(hr) &&
+      (binding.protocol == SurfaceProtocol::LegacyMacdrvSymbols ||
+       binding.protocol == SurfaceProtocol::OwnedLayer) &&
       isHeadlessHwnd(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)))) {
     const D9CWsiSurfaceBinding headlessWire{
         .structSize = sizeof(D9CWsiSurfaceBinding),
@@ -222,9 +247,9 @@ HRESULT dxmt9PeAdoptWsiBinding(D9CSwapChain* swapChain, D3D9PeWsiBinding& bindin
   if (SUCCEEDED(hr)) {
     binding.unixAdopted = true;
     const char* pathName = binding.protocol == SurfaceProtocol::ExtEscapeV1 ? "extescape-v1"
-                           : binding.protocol == SurfaceProtocol::Headless
-                               ? "headless-owned-target"
-                               : "legacy-macdrv-symbols";
+                           : binding.protocol == SurfaceProtocol::Headless  ? "headless-owned-target"
+                           : binding.protocol == SurfaceProtocol::OwnedLayer ? "winehq-owned-layer"
+                                                                             : "legacy-macdrv-symbols";
     logLayerAcquisition(pathName,
                         reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)));
   } else {

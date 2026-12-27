@@ -443,10 +443,14 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
       hwnd_(hwnd),
       acquisition_([&] {
         const auto adapter = d3d9::generated::selectWsiAdapter(
-            /*hasUnixCallSurface=*/false, /*hasOwnedLayer=*/false,
+            /*hasUnixCallSurface=*/false,
+            /*hasOwnedLayer=*/protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::OwnedLayer),
             protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1),
             protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::LegacyMacdrvSymbols),
             protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::Headless));
+        if (adapter == d3d9::generated::WsiAdapterKind::OwnedLayer) {
+          return presentimpl::acquireOwnedLayerForHwnd(hwnd, 0ull);
+        }
         if (adapter == d3d9::generated::WsiAdapterKind::ExtEscape) {
           return presentimpl::borrowLayerForHwnd(hwnd, layerToken, 0ull);
         }

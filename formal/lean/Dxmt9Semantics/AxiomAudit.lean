@@ -679,6 +679,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.DeviceLifecycle.derive_device_phase_core_lost_dominates
 #print axioms Dxmt9Semantics.DeviceLifecycle.recover_loss_transitions_base_lost_to_not_reset
 #print axioms Dxmt9Semantics.WsiLifecycle.restore_old_preserves_active_binding
+#print axioms Dxmt9Semantics.WsiLifecycle.wsi_owned_layer_protocol_and_no_wine_release
 #print axioms Dxmt9Semantics.PeRecorder.poisoned_only_cleared_by_discard
 #print axioms Dxmt9Semantics.PeRecorder.bridge_effect_unknown_always_poisons
 #print axioms Dxmt9Semantics.PeRecorder.bridge_pre_failed_is_retryable_not_poisoned
