@@ -415,6 +415,10 @@ struct StageShaderCacheStats {
   u64 airEvictions = 0;
   std::size_t irSize = 0;
   std::size_t airSize = 0;
+  u64 airPsoMslFallbackAttempts = 0;
+  u64 airPsoMslFallbackSuccesses = 0;
+  u64 mslFallbackLibraryHits = 0;
+  u64 mslFallbackLibraryMisses = 0;
 };
 
 struct StageShaderCacheImpl;
@@ -433,6 +437,9 @@ public:
   void shutdown() noexcept;
   StageShaderCacheStats stageCacheStatsForTest() const noexcept;
   void setStageCacheCapacityForTest(std::size_t maxIrEntries, std::size_t maxAirEntries) noexcept;
+  void setAirPsoStageLibraryOverrideForTest(
+      metal_base::MtlLibraryHandle vertexLibraryOverride,
+      metal_base::MtlLibraryHandle fragmentLibraryOverride) noexcept;
 
   // Look up or construct the depth/stencil state for a given D3D9 key.
   // Thread-safe; builds the Metal state object under `mutex`.

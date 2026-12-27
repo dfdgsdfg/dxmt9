@@ -277,6 +277,28 @@ void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key,
              static_cast<unsigned>(key.stencilFormat));
 }
 
+void logAirPsoFallbackOnce(const ShaderVariantKey& airKey, const ShaderVariantKey& mslKey) {
+  static std::mutex mutex;
+  static std::unordered_set<u64> logged;
+  const u64 logKey = airKey.hash ^ (mslKey.hash << 1u);
+  bool shouldLog = false;
+  {
+    std::lock_guard lock(mutex);
+    shouldLog = logged.size() < 64u && logged.insert(logKey).second;
+  }
+  if (!shouldLog) {
+    return;
+  }
+  util::logf(util::LogLevel::Warn, "dxmt9-pipeline-cache",
+             "air render PSO failed; recovered via MSL fallback: "
+             "air_variant=0x%llx msl_variant=0x%llx color0fmt=%u depthfmt=%u stencilfmt=%u",
+             static_cast<unsigned long long>(airKey.hash),
+             static_cast<unsigned long long>(mslKey.hash),
+             static_cast<unsigned>(mslKey.colorFormats[0]),
+             static_cast<unsigned>(mslKey.depthFormat),
+             static_cast<unsigned>(mslKey.stencilFormat));
+}
+
 }  // namespace
 
 namespace detail {
@@ -444,10 +466,20 @@ struct StageShaderCacheImpl {
   // LRU budget so AIR handles are never double-retained in unbounded
   // Cache::sourceLibraries.
   LruMap<u64, metal_base::MtlLibraryHandle> airLibrariesByHash{kMaxAirEntries, kMaxAirBytes};
+  // Deduplicates MSL fallback MTLLibrary compiles across PSO variants sharing a
+  // failing AIR shader pair without taking Cache::mutex inside buildDrawPso.
+  LruMap<u64, metal_base::MtlLibraryHandle> mslFallbackLibrariesByHash{kMaxAirEntries};
   std::atomic<u64> irHits{0};
   std::atomic<u64> irMisses{0};
   std::atomic<u64> airHits{0};
   std::atomic<u64> airMisses{0};
+  std::atomic<u64> airPsoMslFallbackAttempts{0};
+  std::atomic<u64> airPsoMslFallbackSuccesses{0};
+  std::atomic<u64> mslFallbackLibraryHits{0};
+  std::atomic<u64> mslFallbackLibraryMisses{0};
+  std::atomic<bool> hasTestAirLibraryOverride{false};
+  metal_base::MtlLibraryHandle testAirVertexLibraryOverride{};
+  metal_base::MtlLibraryHandle testAirFragmentLibraryOverride{};
 };
 
 namespace {
@@ -478,6 +510,39 @@ metal_base::MtlLibraryHandle getOrLoadAirLibrary(StageShaderCacheImpl* stageCach
     stageCache->airLibrariesByHash.insertOrAssign(airHash, lib, metallibBytes.size(), &evicted);
     perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false, /*insertion=*/true);
     perf::recordSourceLibraryEntryCount(stageCache->airLibrariesByHash.size());
+  }
+  // `evicted` drops outside stageCache->mutex.
+  return lib;
+}
+
+metal_base::MtlLibraryHandle getOrCompileMslFallbackLibrary(StageShaderCacheImpl* stageCache,
+                                                            const std::atomic<bool>* alive,
+                                                            metal_base::MtlDeviceHandle& device,
+                                                            u64 sourceHash,
+                                                            const std::string& source) {
+  if (stageCache) {
+    std::lock_guard lock(stageCache->mutex);
+    if (auto* hit = stageCache->mslFallbackLibrariesByHash.find(sourceHash);
+        hit != nullptr && *hit) {
+      stageCache->mslFallbackLibraryHits.fetch_add(1u, std::memory_order_relaxed);
+      return *hit;
+    }
+  }
+  auto lib = shaders::makeLibrary(device, source);
+  if (!lib) {
+    return {};
+  }
+  std::vector<metal_base::MtlLibraryHandle> evicted;
+  if (stageCache) {
+    stageCache->mslFallbackLibraryMisses.fetch_add(1u, std::memory_order_relaxed);
+    if (!alive || alive->load(std::memory_order_acquire)) {
+      std::lock_guard lock(stageCache->mutex);
+      if (auto* hit = stageCache->mslFallbackLibrariesByHash.find(sourceHash);
+          hit != nullptr && *hit) {
+        return *hit;
+      }
+      stageCache->mslFallbackLibrariesByHash.insertOrAssign(sourceHash, lib, 0u, &evicted);
+    }
   }
   // `evicted` drops outside stageCache->mutex.
   return lib;
@@ -686,6 +751,161 @@ StageAirCacheKey makeStageAirCacheKey(
   return k;
 }
 
+std::shared_ptr<const CachedStageIrEntry> getOrBuildStageIr(
+    StageShaderCacheImpl* stageCache, bool isVertex, const core::ShaderRef& shader,
+    const drawshader::ShaderSourceContext& shaderSource, bool countCacheHit = true,
+    bool* outWasCached = nullptr) {
+  if (!shader.isBytecode()) return {};
+  if (isVertex) {
+    for (const auto& el : shaderSource.vertexDecl.elements) {
+      if (el.method != 0u || el.usage > 13u) {
+        return {};
+      }
+    }
+  }
+  const StageIrCacheKey irKey = makeStageIrCacheKey(isVertex, shader, shaderSource);
+  if (stageCache) {
+    std::lock_guard stageLock(stageCache->mutex);
+    if (auto* hit = stageCache->irCache.find(irKey); hit != nullptr) {
+      if (countCacheHit) stageCache->irHits.fetch_add(1u, std::memory_order_relaxed);
+      if (outWasCached) *outWasCached = true;
+      return *hit;
+    }
+  }
+  if (outWasCached) *outWasCached = false;
+  if (stageCache) {
+    stageCache->irMisses.fetch_add(1u, std::memory_order_relaxed);
+  }
+  auto dec = translator::detail_::translateD3DBytecodeToShaderIR(shader, isVertex, shaderSource);
+  const bool strictFloat = util::generated::usesStrictFloatEmulation(
+      static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
+  const auto d3dbcCertifyMode = d3dbc::runtimeD3dbcCertifyMode();
+  ir::IrModule irMod;
+  if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Off) {
+    irMod = ir::lowerD3dbcToSsaIr(dec, strictFloat);
+  } else {
+    std::vector<u32> rawWords;
+    if (const auto* bc = shader.bytecode()) {
+      const size_t nWords = bc->bytes.size() / sizeof(u32);
+      rawWords.resize(nWords);
+      if (nWords > 0u) {
+        std::memcpy(rawWords.data(), bc->bytes.data(), nWords * sizeof(u32));
+      }
+    }
+    ir::LowerTranslationTrace lowerTrace;
+    irMod = ir::lowerD3dbcToSsaIrWithTrace(rawWords, dec, lowerTrace, strictFloat);
+    const auto verdict = d3dbc::certifyRuntimeLowerTrace(lowerTrace.lowerTraceV1Text);
+    if (!verdict.valid) {
+      util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+                 "d3dbc-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
+                 static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
+      if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Strict) {
+        std::abort();
+      }
+    }
+  }
+  if (!ir::verifyIr(irMod)) {
+    return {};
+  }
+  const auto mslCertifyMode = msl::runtimeMslCertifyMode();
+  const ir::IrOptOptions optOpts{.fastMath = !strictFloat};
+  if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
+    ir::optimizeSsaIr(irMod, optOpts);
+  } else {
+    ir::OptTranslationTrace optTrace;
+    ir::optimizeSsaIrWithTrace(irMod, optTrace, optOpts, !strictFloat);
+    const auto verdict = msl::certifyRuntimeOptTrace(optTrace.optTraceV1Text);
+    if (!verdict.valid) {
+      util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+                 "opt-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
+                 static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
+      if (mslCertifyMode == msl::RuntimeMslCertifyMode::Strict) {
+        std::abort();
+      }
+    }
+  }
+  auto entry = std::make_shared<CachedStageIrEntry>();
+  entry->decoded = std::move(dec);
+  entry->optimizedIr = std::move(irMod);
+  entry->samplerUsage = ir::collectSamplerUsageMasks(entry->optimizedIr);
+  if (stageCache) {
+    std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
+    {
+      std::lock_guard stageLock(stageCache->mutex);
+      stageCache->irCache.insertOrAssign(irKey, entry, 0u, &evictedIr);
+    }
+  }
+  return entry;
+}
+
+std::optional<MslShaderPair> buildMslShaderPair(
+    StageShaderCacheImpl* stageCache, const drawshader::ShaderSourceContext& shaderSource,
+    u64 variantHash, std::shared_ptr<const CachedStageIrEntry>& cachedVsIrEntry,
+    std::shared_ptr<const CachedStageIrEntry>& cachedFsIrEntry) {
+  // MSL backend (primary or fallback reusing cached optimized SSA IR).
+  const bool dumpDirSet = util::getenvOptionalString("DXMT9_DUMP_SHADER_DIR").has_value();
+  if (!dumpDirSet && shaderSource.vertexShader.isBytecode() &&
+      (shaderSource.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
+    if (!cachedVsIrEntry) {
+      cachedVsIrEntry = getOrBuildStageIr(stageCache, true, shaderSource.vertexShader,
+                                          shaderSource);
+    }
+    if (!shaderSource.fragmentlessDepthOnly && !cachedFsIrEntry) {
+      cachedFsIrEntry = getOrBuildStageIr(stageCache, false, shaderSource.pixelShader,
+                                          shaderSource);
+    }
+    if (cachedVsIrEntry && !cachedVsIrEntry->decoded.instructions.empty() &&
+        (shaderSource.fragmentlessDepthOnly ||
+         (cachedFsIrEntry && !cachedFsIrEntry->decoded.instructions.empty()))) {
+      if (auto vertex = translator::emitTranslatedMslFromOptimizedIr(
+              ir::IrModule{cachedVsIrEntry->optimizedIr}, cachedVsIrEntry->decoded,
+              /*vertex=*/true, shaderSource)) {
+        const u64 vertexHash = shaders::makeHash(*vertex);
+        if (shaderSource.fragmentlessDepthOnly) {
+          return MslShaderPair{
+              .vertexSource = std::move(*vertex),
+              .fragmentSource = {},
+              .vertexHash = vertexHash,
+              .fragmentHash = 0u,
+              .fragmentlessDepthOnly = true,
+          };
+        }
+        if (auto fragment = translator::emitTranslatedMslFromOptimizedIr(
+                ir::IrModule{cachedFsIrEntry->optimizedIr}, cachedFsIrEntry->decoded,
+                /*vertex=*/false, shaderSource)) {
+          const u64 fragmentHash = shaders::makeHash(*fragment);
+          return MslShaderPair{
+              .vertexSource = std::move(*vertex),
+              .fragmentSource = std::move(*fragment),
+              .vertexHash = vertexHash,
+              .fragmentHash = fragmentHash,
+              .fragmentlessDepthOnly = false,
+          };
+        }
+      }
+    }
+  }
+  auto fallbackSources = detail::makeContainedDrawShaderSources(shaderSource, variantHash);
+  if (!fallbackSources) {
+    return std::nullopt;
+  }
+  return MslShaderPair{
+      .vertexSource = std::move(fallbackSources->vertex),
+      .fragmentSource = std::move(fallbackSources->fragment),
+      .vertexHash = fallbackSources->vertexHash,
+      .fragmentHash = fallbackSources->fragmentHash,
+      .fragmentlessDepthOnly = shaderSource.fragmentlessDepthOnly,
+  };
+}
+
+struct AirPsoMslFallbackContext {
+  drawshader::ShaderSourceContext shaderSource;
+  std::shared_ptr<const CachedStageIrEntry> cachedVsIrEntry;
+  std::shared_ptr<const CachedStageIrEntry> cachedFsIrEntry;
+  std::shared_ptr<StageShaderCacheImpl> stageCache;
+  std::shared_ptr<std::atomic<bool>> alive;
+};
+
 }  // namespace
 
 Cache::Cache() : stageCache_(std::make_shared<StageShaderCacheImpl>()) {}
@@ -700,6 +920,13 @@ StageShaderCacheStats Cache::stageCacheStatsForTest() const noexcept {
     s.irMisses = stageCache_->irMisses.load(std::memory_order_relaxed);
     s.airHits = stageCache_->airHits.load(std::memory_order_relaxed);
     s.airMisses = stageCache_->airMisses.load(std::memory_order_relaxed);
+    s.airPsoMslFallbackAttempts =
+        stageCache_->airPsoMslFallbackAttempts.load(std::memory_order_relaxed);
+    s.airPsoMslFallbackSuccesses =
+        stageCache_->airPsoMslFallbackSuccesses.load(std::memory_order_relaxed);
+    s.mslFallbackLibraryHits = stageCache_->mslFallbackLibraryHits.load(std::memory_order_relaxed);
+    s.mslFallbackLibraryMisses =
+        stageCache_->mslFallbackLibraryMisses.load(std::memory_order_relaxed);
     std::lock_guard stageLock(stageCache_->mutex);
     s.irEvictions = stageCache_->irCache.evictions();
     s.airEvictions = stageCache_->airCache.evictions();
@@ -715,6 +942,7 @@ void Cache::setStageCacheCapacityForTest(std::size_t maxIrEntries,
   std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
   std::vector<CachedStageAirEntry> evictedAir;
   std::vector<metal_base::MtlLibraryHandle> evictedLibs;
+  std::vector<metal_base::MtlLibraryHandle> evictedMslLibs;
   {
     std::lock_guard stageLock(stageCache_->mutex);
     stageCache_->irCache.setCapacity(maxIrEntries, 0u, &evictedIr);
@@ -722,6 +950,25 @@ void Cache::setStageCacheCapacityForTest(std::size_t maxIrEntries,
                                       &evictedAir);
     stageCache_->airLibrariesByHash.setCapacity(maxAirEntries, StageShaderCacheImpl::kMaxAirBytes,
                                                 &evictedLibs);
+    stageCache_->mslFallbackLibrariesByHash.setCapacity(maxAirEntries, 0u, &evictedMslLibs);
+  }
+}
+
+void Cache::setAirPsoStageLibraryOverrideForTest(
+    metal_base::MtlLibraryHandle vertexLibraryOverride,
+    metal_base::MtlLibraryHandle fragmentLibraryOverride) noexcept {
+  if (!stageCache_) return;
+  metal_base::MtlLibraryHandle oldVertex{};
+  metal_base::MtlLibraryHandle oldFragment{};
+  {
+    std::lock_guard stageLock(stageCache_->mutex);
+    oldVertex = std::move(stageCache_->testAirVertexLibraryOverride);
+    oldFragment = std::move(stageCache_->testAirFragmentLibraryOverride);
+    const bool hasOverride =
+        static_cast<bool>(vertexLibraryOverride) || static_cast<bool>(fragmentLibraryOverride);
+    stageCache_->testAirVertexLibraryOverride = std::move(vertexLibraryOverride);
+    stageCache_->testAirFragmentLibraryOverride = std::move(fragmentLibraryOverride);
+    stageCache_->hasTestAirLibraryOverride.store(hasOverride, std::memory_order_release);
   }
 }
 
@@ -738,11 +985,18 @@ void Cache::shutdown() noexcept {
     std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
     std::vector<CachedStageAirEntry> evictedAir;
     std::vector<metal_base::MtlLibraryHandle> evictedLibs;
+    std::vector<metal_base::MtlLibraryHandle> evictedMslLibs;
+    metal_base::MtlLibraryHandle oldTestVertex{};
+    metal_base::MtlLibraryHandle oldTestFragment{};
     {
       std::lock_guard stageLock(stageCache_->mutex);
       stageCache_->airCache.clear(&evictedAir);
       stageCache_->airLibrariesByHash.clear(&evictedLibs);
+      stageCache_->mslFallbackLibrariesByHash.clear(&evictedMslLibs);
       stageCache_->irCache.clear(&evictedIr);
+      oldTestVertex = std::move(stageCache_->testAirVertexLibraryOverride);
+      oldTestFragment = std::move(stageCache_->testAirFragmentLibraryOverride);
+      stageCache_->hasTestAirLibraryOverride.store(false, std::memory_order_release);
     }
   }
 }
@@ -868,92 +1122,6 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     shaderSource.halfColorOutputMask = halfMask;
   }
 
-  auto getOrBuildStageIr =
-      [&](bool isVertex, const core::ShaderRef& shader, bool countCacheHit = true,
-          bool* outWasCached = nullptr) -> std::shared_ptr<const CachedStageIrEntry> {
-    if (!shader.isBytecode()) return {};
-    if (isVertex) {
-      for (const auto& el : shaderSource.vertexDecl.elements) {
-        if (el.method != 0u || el.usage > 13u) {
-          return {};
-        }
-      }
-    }
-    const StageIrCacheKey irKey = makeStageIrCacheKey(isVertex, shader, shaderSource);
-    if (stageCache_) {
-      std::lock_guard stageLock(stageCache_->mutex);
-      if (auto* hit = stageCache_->irCache.find(irKey); hit != nullptr) {
-        if (countCacheHit) stageCache_->irHits.fetch_add(1u, std::memory_order_relaxed);
-        if (outWasCached) *outWasCached = true;
-        return *hit;
-      }
-    }
-    if (outWasCached) *outWasCached = false;
-    if (stageCache_) {
-      stageCache_->irMisses.fetch_add(1u, std::memory_order_relaxed);
-    }
-    auto dec = translator::detail_::translateD3DBytecodeToShaderIR(shader, isVertex, shaderSource);
-    const bool strictFloat = util::generated::usesStrictFloatEmulation(
-        static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
-    const auto d3dbcCertifyMode = d3dbc::runtimeD3dbcCertifyMode();
-    ir::IrModule irMod;
-    if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Off) {
-      irMod = ir::lowerD3dbcToSsaIr(dec, strictFloat);
-    } else {
-      std::vector<u32> rawWords;
-      if (const auto* bc = shader.bytecode()) {
-        const size_t nWords = bc->bytes.size() / sizeof(u32);
-        rawWords.resize(nWords);
-        if (nWords > 0u) {
-          std::memcpy(rawWords.data(), bc->bytes.data(), nWords * sizeof(u32));
-        }
-      }
-      ir::LowerTranslationTrace lowerTrace;
-      irMod = ir::lowerD3dbcToSsaIrWithTrace(rawWords, dec, lowerTrace, strictFloat);
-      const auto verdict = d3dbc::certifyRuntimeLowerTrace(lowerTrace.lowerTraceV1Text);
-      if (!verdict.valid) {
-        util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-                   "d3dbc-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
-                   static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
-        if (d3dbcCertifyMode == d3dbc::RuntimeD3dbcCertifyMode::Strict) {
-          std::abort();
-        }
-      }
-    }
-    if (!ir::verifyIr(irMod)) {
-      return {};
-    }
-    const auto mslCertifyMode = msl::runtimeMslCertifyMode();
-    const ir::IrOptOptions optOpts{.fastMath = !strictFloat};
-    if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
-      ir::optimizeSsaIr(irMod, optOpts);
-    } else {
-      ir::OptTranslationTrace optTrace;
-      ir::optimizeSsaIrWithTrace(irMod, optTrace, optOpts, !strictFloat);
-      const auto verdict = msl::certifyRuntimeOptTrace(optTrace.optTraceV1Text);
-      if (!verdict.valid) {
-        util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-                   "opt-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
-                   static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
-        if (mslCertifyMode == msl::RuntimeMslCertifyMode::Strict) {
-          std::abort();
-        }
-      }
-    }
-    auto entry = std::make_shared<CachedStageIrEntry>();
-    entry->decoded = std::move(dec);
-    entry->optimizedIr = std::move(irMod);
-    entry->samplerUsage = ir::collectSamplerUsageMasks(entry->optimizedIr);
-    if (stageCache_) {
-      std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
-      {
-        std::lock_guard stageLock(stageCache_->mutex);
-        stageCache_->irCache.insertOrAssign(irKey, entry, 0u, &evictedIr);
-      }
-    }
-    return entry;
-  };
-
   std::shared_ptr<const CachedStageIrEntry> cachedVsIrEntry;
   std::shared_ptr<const CachedStageIrEntry> cachedFsIrEntry;
 
@@ -971,7 +1139,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       // Fetch the immutable IR entry once to derive the cache projection. This
       // preparatory hit counts as an IR hit only if the AIR cache then misses
       // and the IR is needed for emission, preserving cache-stat semantics.
-      outIrEntry = getOrBuildStageIr(false, shader, /*countCacheHit=*/false, &pixelIrWasCached);
+      outIrEntry = getOrBuildStageIr(stageCache_.get(), false, shader, shaderSource,
+                                     /*countCacheHit=*/false, &pixelIrWasCached);
       if (!outIrEntry) return std::nullopt;
       samplerUsage = outIrEntry->samplerUsage;
       pixelShaderModel1 = outIrEntry->decoded.major == 1u;
@@ -1001,7 +1170,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         static_cast<util::generated::FloatEmulationMode>(util::runtimeConfig().floatEmulation));
     ir::IrModule irMod{};
     if (isBytecode) {
-      if (!outIrEntry) outIrEntry = getOrBuildStageIr(isVertex, shader);
+      if (!outIrEntry) {
+        outIrEntry = getOrBuildStageIr(stageCache_.get(), isVertex, shader, shaderSource);
+      }
       if (!outIrEntry) return std::nullopt;
       irMod = outIrEntry->optimizedIr;
       const auto mslCertifyMode = msl::runtimeMslCertifyMode();
@@ -1117,58 +1288,12 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
   };
 
   auto buildMslArtifact = [&]() -> std::optional<CompiledDrawShaderArtifact> {
-    // MSL backend (primary or fallback reusing cached optimized SSA IR).
-    const bool dumpDirSet = util::getenvOptionalString("DXMT9_DUMP_SHADER_DIR").has_value();
-    if (!dumpDirSet && shaderSource.vertexShader.isBytecode() &&
-        (shaderSource.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
-      if (!cachedVsIrEntry) {
-        cachedVsIrEntry = getOrBuildStageIr(true, shaderSource.vertexShader);
-      }
-      if (!shaderSource.fragmentlessDepthOnly && !cachedFsIrEntry) {
-        cachedFsIrEntry = getOrBuildStageIr(false, shaderSource.pixelShader);
-      }
-      if (cachedVsIrEntry && !cachedVsIrEntry->decoded.instructions.empty() &&
-          (shaderSource.fragmentlessDepthOnly ||
-           (cachedFsIrEntry && !cachedFsIrEntry->decoded.instructions.empty()))) {
-        if (auto vertex = translator::emitTranslatedMslFromOptimizedIr(
-                ir::IrModule{cachedVsIrEntry->optimizedIr}, cachedVsIrEntry->decoded,
-                /*vertex=*/true, shaderSource)) {
-          const u64 vertexHash = shaders::makeHash(*vertex);
-          if (shaderSource.fragmentlessDepthOnly) {
-            return CompiledDrawShaderArtifact{MslShaderPair{
-                .vertexSource = std::move(*vertex),
-                .fragmentSource = {},
-                .vertexHash = vertexHash,
-                .fragmentHash = 0u,
-                .fragmentlessDepthOnly = true,
-            }};
-          }
-          if (auto fragment = translator::emitTranslatedMslFromOptimizedIr(
-                  ir::IrModule{cachedFsIrEntry->optimizedIr}, cachedFsIrEntry->decoded,
-                  /*vertex=*/false, shaderSource)) {
-            const u64 fragmentHash = shaders::makeHash(*fragment);
-            return CompiledDrawShaderArtifact{MslShaderPair{
-                .vertexSource = std::move(*vertex),
-                .fragmentSource = std::move(*fragment),
-                .vertexHash = vertexHash,
-                .fragmentHash = fragmentHash,
-                .fragmentlessDepthOnly = false,
-            }};
-          }
-        }
-      }
-    }
-    auto fallbackSources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
-    if (!fallbackSources) {
+    auto pair =
+        buildMslShaderPair(stageCache_.get(), shaderSource, key.hash, cachedVsIrEntry, cachedFsIrEntry);
+    if (!pair) {
       return std::nullopt;
     }
-    return CompiledDrawShaderArtifact{MslShaderPair{
-        .vertexSource = std::move(fallbackSources->vertex),
-        .fragmentSource = std::move(fallbackSources->fragment),
-        .vertexHash = fallbackSources->vertexHash,
-        .fragmentHash = fallbackSources->fragmentHash,
-        .fragmentlessDepthOnly = shaderSource.fragmentlessDepthOnly,
-    }};
+    return CompiledDrawShaderArtifact{std::move(*pair)};
   };
 
   auto buildAirArtifact = [&]() -> std::optional<CompiledDrawShaderArtifact> {
@@ -1254,6 +1379,15 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       airPair->fragment.preloadedLibrary = getOrLoadAirLibrary(
           stageCache_.get(), device, airPair->fragment.hash, airPair->fragment.metallibBytes);
     }
+    if (stageCache_ && stageCache_->hasTestAirLibraryOverride.load(std::memory_order_acquire)) {
+      std::lock_guard stageLock(stageCache_->mutex);
+      if (stageCache_->testAirVertexLibraryOverride) {
+        airPair->vertex.preloadedLibrary = stageCache_->testAirVertexLibraryOverride;
+      }
+      if (!airPair->fragmentlessDepthOnly && stageCache_->testAirFragmentLibraryOverride) {
+        airPair->fragment.preloadedLibrary = stageCache_->testAirFragmentLibraryOverride;
+      }
+    }
   }
   {
     std::lock_guard lock(mutex);
@@ -1302,6 +1436,18 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         (shaderSource.useStageInVertexFetch && shaderSource.vertexDescriptor.attributeCount > 0u)
             ? std::optional<shaders::VertexDescriptorSpec>{shaderSource.vertexDescriptor}
             : std::nullopt;
+    // Own fallback inputs on the AIR path without capturing Cache* or taking
+    // Cache::mutex inside buildDrawPso (deadlocks under synchronousPsoCompileEnabled).
+    std::shared_ptr<AirPsoMslFallbackContext> airFallbackCtx;
+    if (sourceKey.airBackend) {
+      airFallbackCtx = std::make_shared<AirPsoMslFallbackContext>(AirPsoMslFallbackContext{
+          .shaderSource = std::move(shaderSource),
+          .cachedVsIrEntry = std::move(cachedVsIrEntry),
+          .cachedFsIrEntry = std::move(cachedFsIrEntry),
+          .stageCache = stageCache_,
+          .alive = alive_,
+      });
+    }
     auto makeDrawStages = [](const ShaderVariantKey& sk, metal_base::MtlLibraryHandle vsLib,
                              metal_base::MtlLibraryHandle fsLib) {
       metal_async::Metal4RenderStageFunctions stages{};
@@ -1324,8 +1470,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       return stages;
     };
     auto buildDrawPso = [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot,
-                         allowPrewarmArchive, vdOpt,
-                         makeDrawStages]() mutable -> metal_base::MtlRenderPipelineHandle {
+                         allowPrewarmArchive, vdOpt, makeDrawStages,
+                         airFallback =
+                             std::move(airFallbackCtx)]() mutable -> metal_base::MtlRenderPipelineHandle {
       auto vsLib = vertexLibrary.get();
       metal_base::MtlLibraryHandle fsLib{};
       if (!sourceKey.fragmentlessDepthOnly) {
@@ -1354,6 +1501,72 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       bool archiveHit = false;
       auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef,
                                                         archiveHit, vdOpt ? &*vdOpt : nullptr);
+      ShaderVariantKey effectiveKey = sourceKey;
+      bool usedMslPsoFallback = false;
+      PipelineBuildFailureStage failureStage = PipelineBuildFailureStage::Pso;
+      const char* failureStageName = "render-pso";
+      u64 failureSourceHash = sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u);
+      if (!pso && sourceKey.airBackend && airFallback) {
+        perf::countPipelineAirPsoMslFallback();
+        if (airFallback->stageCache) {
+          airFallback->stageCache->airPsoMslFallbackAttempts.fetch_add(1u,
+                                                                       std::memory_order_relaxed);
+        }
+        traceDrawPipelineBuild("after-air-pso-fail-retry-msl", sourceKey, failureSourceHash);
+        auto mslPair = buildMslShaderPair(airFallback->stageCache.get(), airFallback->shaderSource,
+                                          sourceKey.hash, airFallback->cachedVsIrEntry,
+                                          airFallback->cachedFsIrEntry);
+        if (mslPair) {
+          ShaderVariantKey mslKey = sourceKey;
+          mslKey.airBackend = false;
+          mslKey.vertexSourceHash = mslPair->vertexHash;
+          mslKey.fragmentSourceHash = mslPair->fragmentHash;
+          finalizeShaderVariantKeyHash(mslKey);
+          auto mslVsLib = getOrCompileMslFallbackLibrary(
+              airFallback->stageCache.get(), airFallback->alive.get(), device, mslPair->vertexHash,
+              mslPair->vertexSource);
+          metal_base::MtlLibraryHandle mslFsLib{};
+          if (!mslKey.fragmentlessDepthOnly) {
+            mslFsLib = getOrCompileMslFallbackLibrary(
+                airFallback->stageCache.get(), airFallback->alive.get(), device,
+                mslPair->fragmentHash, mslPair->fragmentSource);
+          }
+          if (!mslVsLib || (!mslKey.fragmentlessDepthOnly && !mslFsLib)) {
+            failureStage = PipelineBuildFailureStage::Library;
+            failureStageName =
+                !mslVsLib ? "air-fallback-vertex-library" : "air-fallback-fragment-library";
+            effectiveKey = mslKey;
+            failureSourceHash = !mslVsLib ? mslKey.vertexSourceHash : mslKey.fragmentSourceHash;
+          } else {
+            metal_base::RenderPipelineDesc mslInfo{};
+            fillDrawRenderPipelineInfo(mslInfo, mslKey, kNullObjHandle, kNullObjHandle);
+            auto mslStages = makeDrawStages(mslKey, std::move(mslVsLib), std::move(mslFsLib));
+            perf::countPipelineBuild(perf::PipelineKind::Draw);
+            const u64 mslSourceHash = mslKey.vertexSourceHash ^ (mslKey.fragmentSourceHash << 1u);
+            traceDrawPipelineBuild("before-air-fallback-msl-pso", mslKey, mslSourceHash);
+            archiveHit = false;
+            pso = compileRenderPipelineWithArchiveLookup(device, mslStages, mslInfo, archiveRef,
+                                                       archiveHit, vdOpt ? &*vdOpt : nullptr);
+            traceDrawPipelineBuild(
+                pso ? "after-air-fallback-msl-pso-ok" : "after-air-fallback-msl-pso-fail", mslKey,
+                mslSourceHash);
+            effectiveKey = mslKey;
+            if (pso) {
+              perf::countPipelineAirPsoMslFallbackRecovered();
+              if (airFallback->stageCache) {
+                airFallback->stageCache->airPsoMslFallbackSuccesses.fetch_add(
+                    1u, std::memory_order_relaxed);
+              }
+              logAirPsoFallbackOnce(sourceKey, mslKey);
+              usedMslPsoFallback = true;
+            } else {
+              failureStage = PipelineBuildFailureStage::Pso;
+              failureStageName = "air-fallback-render-pso";
+              failureSourceHash = mslSourceHash;
+            }
+          }
+        }
+      }
       if (!archiveHit) {
         // Compaction sessions deliberately route lookups through MTL4Compiler +
         // lookupArchives so the serializer re-captures the live set; do not
@@ -1365,22 +1578,21 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
           archive_prewarm::noteArchiveEntryCompiled();
         }
       }
-      traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail", sourceKey,
-                             sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+      traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail", effectiveKey,
+                             effectiveKey.vertexSourceHash ^ (effectiveKey.fragmentSourceHash << 1u));
       if (!pso) {
-        countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-        logPipelineBuildFailureOnce(
-            "render-pso", sourceKey,
-            sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+        countPipelineBuildFailure(failureStage);
+        logPipelineBuildFailureOnce(failureStageName, effectiveKey, failureSourceHash);
       } else {
         @autoreleasepool {
           metal_direct::setPipelineLabelDirect(
               pso,
-              [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03llx_msaa%u_color0fmt%u",
-                                         static_cast<unsigned long long>(sourceKey.hash),
-                                         static_cast<unsigned long long>(sourceKey.vsOutLayoutKey),
-                                         static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
-                                         static_cast<unsigned>(sourceKey.colorFormats[0])]);
+              [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03llx_msaa%u_color0fmt%u%s",
+                                         static_cast<unsigned long long>(effectiveKey.hash),
+                                         static_cast<unsigned long long>(effectiveKey.vsOutLayoutKey),
+                                         static_cast<unsigned>(std::max(1u, effectiveKey.sampleCount)),
+                                         static_cast<unsigned>(effectiveKey.colorFormats[0]),
+                                         usedMslPsoFallback ? "_mslfb" : ""]);
         }
       }
       return pso;

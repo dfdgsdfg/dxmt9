@@ -565,6 +565,14 @@ void countPipelineBuildFailFunction() {
 void countPipelineBuildFailPso() {
   add(counters().pipelineBuildFailPso);
 }
+
+void countPipelineAirPsoMslFallback() {
+  add(counters().pipelineAirPsoMslFallback);
+}
+
+void countPipelineAirPsoMslFallbackRecovered() {
+  add(counters().pipelineAirPsoMslFallbackRecovered);
+}
 void countShaderVariantKeyHashCpuTime(std::uint64_t nanoseconds) {
   add(counters().shaderVariantKeyHashCpuNs, nanoseconds);
   updateMax(counters().shaderVariantKeyHashCpuMaxNs, nanoseconds);
@@ -945,6 +953,16 @@ test::DepthStoreSnapshot test::snapshotDepthStores() {
   return {c.renderPassStoreActionDepthStore.load(std::memory_order_relaxed),
           c.renderPassStoreActionDepthDontCare.load(std::memory_order_relaxed),
           c.renderSplitQuery.load(std::memory_order_relaxed)};
+}
+
+test::PipelineBuildFailSnapshot test::snapshotPipelineBuildFailures() {
+  const auto& c = counters();
+  return {c.pipelineBuildFailDraw.load(std::memory_order_relaxed),
+          c.pipelineBuildFailLibrary.load(std::memory_order_relaxed),
+          c.pipelineBuildFailFunction.load(std::memory_order_relaxed),
+          c.pipelineBuildFailPso.load(std::memory_order_relaxed),
+          c.pipelineAirPsoMslFallback.load(std::memory_order_relaxed),
+          c.pipelineAirPsoMslFallbackRecovered.load(std::memory_order_relaxed)};
 }
 
 void countRenderPassStoreActionDepth(std::uint32_t action) {

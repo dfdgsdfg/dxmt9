@@ -174,6 +174,8 @@ struct Counters {
   std::atomic<std::uint64_t> pipelineBuildFailLibrary{0};
   std::atomic<std::uint64_t> pipelineBuildFailFunction{0};
   std::atomic<std::uint64_t> pipelineBuildFailPso{0};
+  std::atomic<std::uint64_t> pipelineAirPsoMslFallback{0};
+  std::atomic<std::uint64_t> pipelineAirPsoMslFallbackRecovered{0};
   std::atomic<std::uint64_t> shaderVariantKeyHashCpuNs{0};
   std::atomic<std::uint64_t> shaderVariantKeyHashCpuMaxNs{0};
   std::atomic<std::uint64_t> renderPassBegin{0};

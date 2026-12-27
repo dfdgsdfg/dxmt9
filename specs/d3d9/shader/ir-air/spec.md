@@ -220,7 +220,8 @@ or `makeTranslated*Source`).
   primary backend inside `dxmt9::pipeline::Cache` `getOrBuildDrawPipeline` /
   `getOrLoadAirLibraryLocked`). Setting `DXMT9_SHADER_AIR_BACKEND=0` forces the
   MSL backend as an opt-out oracle. FFP shaders, debug overrides, or any `!ok`
-  emission / `newLibraryWithData:` load error fall back fail-closed to MSL
+  emission / `newLibraryWithData:` load error / `MTL4Compiler` PSO creation
+  failure after `newLibraryWithData:` succeeds fall back fail-closed to MSL
   without poisoning cached AIR entries.
 - **Cache key isolation**: AIR-emitted libraries carry explicit backend
   discriminants (`ShaderVariantKey::airBackend`,

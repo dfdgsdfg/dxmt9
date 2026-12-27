@@ -105,6 +105,8 @@ void countPipelineBuildFailDraw();
 void countPipelineBuildFailLibrary();
 void countPipelineBuildFailFunction();
 void countPipelineBuildFailPso();
+void countPipelineAirPsoMslFallback();
+void countPipelineAirPsoMslFallbackRecovered();
 void countShaderVariantKeyHashCpuTime(std::uint64_t nanoseconds);
 void countRenderPassBegin();
 void countRenderPassEnd(EncoderSplitReason reason);
@@ -316,6 +318,16 @@ struct DepthStoreSnapshot {
   std::uint64_t querySplits = 0;
 };
 DepthStoreSnapshot snapshotDepthStores();
+
+struct PipelineBuildFailSnapshot {
+  std::uint64_t draw = 0;
+  std::uint64_t library = 0;
+  std::uint64_t function = 0;
+  std::uint64_t pso = 0;
+  std::uint64_t airPsoMslFallback = 0;
+  std::uint64_t airPsoMslFallbackRecovered = 0;
+};
+PipelineBuildFailSnapshot snapshotPipelineBuildFailures();
 }  // namespace test
 
 // R-BACK-3.7 / 3.8 / 4.8 — MTL4Archive prewarming counters.

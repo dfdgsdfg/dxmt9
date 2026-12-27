@@ -15,6 +15,21 @@ test('dxmt9-metal-shader-compile-profile-spec', metal_shader_compile_profile_spe
   timeout: 30,
   suite: ['pipeline', 'gpu'],)
 
+air_pso_msl_fallback_gpu_spec = executable(
+  'dxmt9-air-pso-msl-fallback-gpu-spec',
+  'air_pso_msl_fallback_gpu_spec.mm',
+  objcpp_args: ['-fobjc-arc'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-air-pso-msl-fallback-gpu-spec', air_pso_msl_fallback_gpu_spec,
+  env: dxmt9_native_test_env_vars + ['DXMT9_PERF_COUNTERS=1'],
+  is_parallel: false,
+  timeout: 30,
+  suite: ['pipeline', 'gpu'],)
+
 ffp_key_determinism_spec = executable(
   'dxmt9-ffp-key-determinism-spec',
   'ffp_key_determinism_spec.cpp',
