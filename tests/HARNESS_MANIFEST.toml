@@ -271,5 +271,10 @@ evidence = [
   "tests/verification/genmc/dense_table_seqlock_lookup.c",
   "tests/verification/genmc/shared_command_ring_spsc.c",
   "tests/verification/genmc/uma_const_ring_waterline.c",
+  "tests/verification/genmc/replay_waterline_retire.c",
+  "tests/verification/genmc/shared_upload_ring_tracker.c",
+  "tests/verification/genmc/segmented_slot_table_publish.c",
+  "tests/verification/genmc/flight_recorder_seqlock.c",
+  "tests/verification/genmc/tracing_batch_transport.c",
 ]
 next = ["Run run_genmc.sh --strict on hosts with GenMC installed for exhaustive RC11 verification."]

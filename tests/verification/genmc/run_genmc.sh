@@ -26,6 +26,11 @@ HARNESSES=(
   "dense_table_seqlock_lookup.c"
   "shared_command_ring_spsc.c"
   "uma_const_ring_waterline.c"
+  "replay_waterline_retire.c"
+  "shared_upload_ring_tracker.c"
+  "segmented_slot_table_publish.c"
+  "flight_recorder_seqlock.c"
+  "tracing_batch_transport.c"
 )
 
 if [[ "$COMPILE_ONLY" -eq 0 ]] && command -v genmc >/dev/null 2>&1; then

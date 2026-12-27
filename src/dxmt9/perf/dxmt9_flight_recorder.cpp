@@ -468,7 +468,8 @@ void record(EventKind kind, std::uint64_t arg0, std::uint64_t arg1, std::uint64_
   Slot& slot = gSlots[(s - 1u) & (kRingCapacity - 1u)];
   const std::uint64_t meta = static_cast<std::uint64_t>(static_cast<std::uint16_t>(kind)) |
                              (static_cast<std::uint64_t>(static_cast<std::uint32_t>(code)) << 32u);
-  slot.seq.store((s << 1u) | 1u, std::memory_order_release);
+  slot.seq.store((s << 1u) | 1u, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_release);
   slot.timestampNs.store(monotonicNs(), std::memory_order_relaxed);
   slot.tid.store(currentTid(), std::memory_order_relaxed);
   slot.meta.store(meta, std::memory_order_relaxed);
@@ -549,7 +550,8 @@ bool dump(DumpReason reason, const char* detail) noexcept {
     ev.arg0 = slot.arg0.load(std::memory_order_relaxed);
     ev.arg1 = slot.arg1.load(std::memory_order_relaxed);
     ev.arg2 = slot.arg2.load(std::memory_order_relaxed);
-    const std::uint64_t s2 = slot.seq.load(std::memory_order_acquire);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const std::uint64_t s2 = slot.seq.load(std::memory_order_relaxed);
     if (s2 != s1) {
       continue;
     }
