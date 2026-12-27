@@ -63,6 +63,17 @@ test('dxmt9-archive-clear-cache-spec', archive_clear_cache_spec,
      env: dxmt9_native_test_env,
   suite: ['pipeline', 'cpu'],)
 
+archive_lru_prune_spec = executable(
+  'dxmt9-archive-lru-prune-spec',
+  'archive_lru_prune_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-archive-lru-prune-spec', archive_lru_prune_spec,
+     env: dxmt9_native_test_env,
+  suite: ['pipeline', 'cpu'],)
+
 blend_op_family_spec = executable(
   'dxmt9-blend-op-family-spec',
   'blend_op_family_spec.cpp',

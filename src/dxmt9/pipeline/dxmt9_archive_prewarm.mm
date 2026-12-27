@@ -33,7 +33,10 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
+#include <limits>
+#include <map>
 
 namespace dxmt9::archive_prewarm {
 
@@ -558,6 +561,9 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
     const auto setBytes = totalArchiveSetBytes(archivePath);
     perf::countPrewarmEntriesLoaded(sizeBytes > 0 ? 1u : 0u);
     perf::countArchiveBytes(setBytes > 0u ? setBytes : sizeBytes);
+    // Refresh base archive mtime so warm sessions that compile zero new PSOs
+    // remain marked as recently used for LRU cache pruning.
+    (void)::utimes(archivePath.c_str(), nullptr);
   }
 
   const auto loadEnd = std::chrono::steady_clock::now();
@@ -775,6 +781,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
         perf::countPrewarmAsyncCompletionCpuTime(static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
         pipeline::ArchiveCoordinator::instance().finishAsyncLoad(device, std::move(coordCopy));
+        pruneCacheOnceForArchive(archivePath);
       });
 }
 
@@ -902,6 +909,229 @@ ClearCacheResult clearShaderArchiveCache(const std::string& archivePath) {
              static_cast<unsigned>(result.filesRemoved),
              static_cast<unsigned long long>(result.bytesFreed));
   return result;
+}
+
+namespace {
+
+constexpr std::string_view kArchivePrefix = "dxmt9-shaders-v";
+constexpr std::string_view kArchiveMarker = ".metallib-archive";
+
+std::string canonicalArchiveBaseName(std::string_view filename) {
+  if (!filename.starts_with(kArchivePrefix)) {
+    return {};
+  }
+  const auto markerPos = filename.find(kArchiveMarker);
+  if (markerPos == std::string_view::npos) {
+    return {};
+  }
+  return std::string(filename.substr(0u, markerPos + kArchiveMarker.size()));
+}
+
+bool isQuarantinedArchiveFile(std::string_view filename) noexcept {
+  return filename.ends_with(".corrupt") || filename.ends_with(".outdated");
+}
+
+}  // namespace
+
+std::optional<std::uint64_t> parseMaxCacheTotalMb(const char* env) noexcept {
+  if (!env || env[0] == '\0') {
+    return std::nullopt;
+  }
+  if (!std::isdigit(static_cast<unsigned char>(env[0]))) {
+    return std::nullopt;
+  }
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long parsed = std::strtoull(env, &end, 10);
+  if (end == env || errno == ERANGE || (end && *end != '\0')) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint64_t>(parsed);
+}
+
+std::uint64_t resolveMaxCacheTotalBytes() {
+  const auto env = util::getenvOptionalString("DXMT9_CACHE_MAX_TOTAL_MB");
+  const auto mb = parseMaxCacheTotalMb(env ? env->c_str() : nullptr).value_or(kDefaultMaxCacheTotalMb);
+  if (mb == 0u) {
+    return 0u;
+  }
+  constexpr std::uint64_t kBytesPerMb = 1ull << 20;
+  if (mb > std::numeric_limits<std::uint64_t>::max() / kBytesPerMb) {
+    return std::numeric_limits<std::uint64_t>::max();
+  }
+  return mb * kBytesPerMb;
+}
+
+PruneCacheResult pruneShaderArchiveCacheLru(const std::string& cacheDir,
+                                            std::uint64_t maxTotalBytes,
+                                            const std::string& protectedArchivePath) {
+  PruneCacheResult result{};
+  if (cacheDir.empty()) {
+    return result;
+  }
+  std::error_code ec;
+  const std::filesystem::path dir(cacheDir);
+  if (!std::filesystem::is_directory(dir, ec) || ec) {
+    return result;
+  }
+  result.attempted = true;
+
+  std::string protectedBase;
+  if (!protectedArchivePath.empty()) {
+    protectedBase =
+        canonicalArchiveBaseName(std::filesystem::path(protectedArchivePath).filename().string());
+  }
+
+  struct ArchiveGroup {
+    std::string baseName;
+    std::vector<std::pair<std::filesystem::path, std::uint64_t>> files;
+    std::uint64_t totalBytes = 0u;
+    std::int64_t maxMtimeSec = 0;
+    std::int64_t maxMtimeNsec = 0;
+    bool hasMtime = false;
+    bool hasLiveArchiveFile = false;
+    bool isProtected = false;
+  };
+
+  std::map<std::string, ArchiveGroup> groups;
+  std::uint64_t totalBytesBefore = 0u;
+
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (ec) {
+      break;
+    }
+    if (!entry.is_regular_file(ec) || ec) {
+      ec.clear();
+      continue;
+    }
+    const std::string name = entry.path().filename().string();
+    if (name.ends_with(".metallib-archive.lock")) {
+      continue;
+    }
+    const std::string baseName = canonicalArchiveBaseName(name);
+    if (baseName.empty()) {
+      continue;
+    }
+    struct stat st{};
+    if (::stat(entry.path().c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+      continue;
+    }
+    const auto bytes = static_cast<std::uint64_t>(st.st_size > 0 ? st.st_size : 0);
+    const auto mSec = static_cast<std::int64_t>(st.st_mtimespec.tv_sec);
+    const auto mNsec = static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+
+    auto& group = groups[baseName];
+    if (group.baseName.empty()) {
+      group.baseName = baseName;
+      group.isProtected = (!protectedBase.empty() && baseName == protectedBase);
+    }
+    group.files.emplace_back(entry.path(), bytes);
+    group.totalBytes += bytes;
+    totalBytesBefore += bytes;
+    if (!group.hasMtime || mSec > group.maxMtimeSec ||
+        (mSec == group.maxMtimeSec && mNsec > group.maxMtimeNsec)) {
+      group.hasMtime = true;
+      group.maxMtimeSec = mSec;
+      group.maxMtimeNsec = mNsec;
+    }
+    if (!isQuarantinedArchiveFile(name)) {
+      group.hasLiveArchiveFile = true;
+    }
+  }
+
+  result.totalBytesBefore = totalBytesBefore;
+  result.totalBytesAfter = totalBytesBefore;
+  if (maxTotalBytes == 0u || totalBytesBefore <= maxTotalBytes) {
+    return result;
+  }
+
+  std::vector<ArchiveGroup*> candidates;
+  candidates.reserve(groups.size());
+  for (auto& [_, group] : groups) {
+    if (!group.isProtected) {
+      candidates.push_back(&group);
+    }
+  }
+  std::sort(candidates.begin(), candidates.end(), [](const ArchiveGroup* a, const ArchiveGroup* b) {
+    if (a->hasLiveArchiveFile != b->hasLiveArchiveFile) {
+      return !a->hasLiveArchiveFile;
+    }
+    if (a->maxMtimeSec != b->maxMtimeSec) {
+      return a->maxMtimeSec < b->maxMtimeSec;
+    }
+    if (a->maxMtimeNsec != b->maxMtimeNsec) {
+      return a->maxMtimeNsec < b->maxMtimeNsec;
+    }
+    return a->baseName < b->baseName;
+  });
+
+  std::uint64_t remainingBytes = totalBytesBefore;
+  for (const ArchiveGroup* group : candidates) {
+    if (remainingBytes <= maxTotalBytes) {
+      break;
+    }
+    const std::string basePath = (dir / group->baseName).string();
+    const std::string lockPath = archiveLockFilePath(basePath);
+    const int lockFd = ::open(lockPath.c_str(), O_RDONLY | O_CLOEXEC | O_CREAT, 0600);
+    if (lockFd < 0) {
+      ++result.setsSkippedLocked;
+      continue;
+    }
+    if (::flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
+      ::close(lockFd);
+      ++result.setsSkippedLocked;
+      continue;
+    }
+    std::uint32_t removedInSet = 0u;
+    for (const auto& [filePath, bytes] : group->files) {
+      if (::unlink(filePath.c_str()) == 0) {
+        ++removedInSet;
+        ++result.filesRemoved;
+        result.bytesFreed += bytes;
+        remainingBytes = (remainingBytes >= bytes) ? (remainingBytes - bytes) : 0u;
+      }
+    }
+    if (removedInSet > 0u) {
+      ++result.setsRemoved;
+    }
+    ::flock(lockFd, LOCK_UN);
+    ::close(lockFd);
+  }
+
+  result.totalBytesAfter = remainingBytes;
+  if (result.filesRemoved > 0u) {
+    util::logf(util::LogLevel::Info, "dxmt9-archive",
+               "shader cache LRU prune: dir=\"%s\" sets=%u files=%u skipped_locked=%u "
+               "freed_bytes=%llu remaining_bytes=%llu limit_bytes=%llu",
+               cacheDir.c_str(), static_cast<unsigned>(result.setsRemoved),
+               static_cast<unsigned>(result.filesRemoved),
+               static_cast<unsigned>(result.setsSkippedLocked),
+               static_cast<unsigned long long>(result.bytesFreed),
+               static_cast<unsigned long long>(result.totalBytesAfter),
+               static_cast<unsigned long long>(maxTotalBytes));
+  }
+  return result;
+}
+
+void pruneCacheOnceForArchive(const std::string& archivePath) noexcept {
+  if (archivePath.empty()) {
+    return;
+  }
+  static std::atomic<bool> prunedOnce{false};
+  if (prunedOnce.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  try {
+    const std::uint64_t limitBytes = resolveMaxCacheTotalBytes();
+    if (limitBytes == 0u) {
+      return;
+    }
+    const std::string dir = std::filesystem::path(archivePath).parent_path().string();
+    if (!dir.empty()) {
+      (void)pruneShaderArchiveCacheLru(dir, limitBytes, archivePath);
+    }
+  } catch (...) {
+  }
 }
 
 }  // namespace dxmt9::archive_prewarm

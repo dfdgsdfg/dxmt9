@@ -383,4 +383,38 @@ struct ClearCacheResult {
 
 ClearCacheResult clearShaderArchiveCache(const std::string& archivePath);
 
+// Total shader-archive cache budget in MiB for background LRU pruning across
+// per-app archive sets under DXMT9_CACHE_DIR (`0` disables pruning).
+inline constexpr std::uint64_t kDefaultMaxCacheTotalMb = 2048;
+
+// Pure parse of DXMT9_CACHE_MAX_TOTAL_MB: null/empty/unparseable returns
+// nullopt (caller substitutes kDefaultMaxCacheTotalMb); "0" returns 0
+// (explicit unlimited / pruning disabled).
+std::optional<std::uint64_t> parseMaxCacheTotalMb(const char* env) noexcept;
+
+// Resolves DXMT9_CACHE_MAX_TOTAL_MB into bytes (0 = unlimited).
+std::uint64_t resolveMaxCacheTotalBytes();
+
+struct PruneCacheResult {
+  bool attempted = false;
+  std::uint32_t setsRemoved = 0;
+  std::uint32_t filesRemoved = 0;
+  std::uint32_t setsSkippedLocked = 0;
+  std::uint64_t bytesFreed = 0;
+  std::uint64_t totalBytesBefore = 0;
+  std::uint64_t totalBytesAfter = 0;
+};
+
+// Stateless LRU pruner for dxmt9-owned shader archive sets under `cacheDir`.
+// Groups files by canonical `dxmt9-shaders-v*.metallib-archive` base name,
+// never unlinks `.lock` sidecars, skips `protectedArchivePath` and any set
+// whose flock is busy, and evicts quarantined-only sets before live sets.
+PruneCacheResult pruneShaderArchiveCacheLru(const std::string& cacheDir,
+                                            std::uint64_t maxTotalBytes,
+                                            const std::string& protectedArchivePath = {});
+
+// Runs pruneShaderArchiveCacheLru() at most once per process for the parent
+// directory of `archivePath` (no-op if already pruned or budget is unlimited).
+void pruneCacheOnceForArchive(const std::string& archivePath) noexcept;
+
 }  // namespace dxmt9::archive_prewarm

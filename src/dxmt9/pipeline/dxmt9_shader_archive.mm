@@ -172,7 +172,9 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  (void)persistArchiveSerialized(devRef, path_, computeWriteDelta(commitCompactedBase));
+  if (persistArchiveSerialized(devRef, path_, computeWriteDelta(commitCompactedBase))) {
+    archive_prewarm::pruneCacheOnceForArchive(path_);
+  }
 }
 
 void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string path) {
@@ -283,6 +285,9 @@ void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
         } clearGuard{saveInFlight_};
         const bool ok =
             persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
+        if (ok) {
+          archive_prewarm::pruneCacheOnceForArchive(path_);
+        }
         if (ok && !writeDelta) {
           baseExistedOnLoad_.store(true, std::memory_order_release);
           demotedBySize_.store(false, std::memory_order_release);
