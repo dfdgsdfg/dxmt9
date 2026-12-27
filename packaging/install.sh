@@ -6,7 +6,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
   cat <<'EOF'
 Usage:
-  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
+  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -16,6 +16,7 @@ Options:
                         Target Wine host architecture (default: auto)
   --wine-prefix <dir>   Configure Wine Mac Driver RetinaMode in <dir> (default: off -> N, or reads dxmt9.retinaMode from <game-dir>/dxmt9.conf)
   --retina-mode off|on  Override RetinaMode when used with --wine-prefix (default: off)
+  --fex-x87 auto|on|off Control FEX_X87REDUCEDPRECISION=1 setup with --wine-prefix (default: auto; sets only for libwow64fex.dll prefixes if unset)
   --wine-bin <path>     Explicit wine executable for --wine-prefix registry setup
   --backup              Back up existing files as <name>.dxmt9-bak before overwriting
   --cleanup-legacy-dxmt9
@@ -274,6 +275,63 @@ apply_wine_retina_mode() {
   printf 'Set Wine Mac Driver RetinaMode=%s in %s\n' "$retina_val" "$wine_prefix"
 }
 
+detect_wow64_x86_emulator() {
+  wine_prefix="$1"
+  [ -f "$wine_prefix/system.reg" ] || return 1
+  awk '
+    /^\[/ {
+      sec = tolower($0)
+      sub(/^[[:space:]]*\[/, "", sec)
+      sub(/\].*$/, "", sec)
+      gsub(/\r/, "", sec)
+      in_sec = (sec == "software\\\\microsoft\\\\wow64\\\\x86")
+      next
+    }
+    in_sec && /^@="/ {
+      val = $0
+      sub(/^@="/, "", val)
+      sub(/"[[:space:]\r]*$/, "", val)
+      print val
+      found = 1
+      exit
+    }
+    END { exit (found ? 0 : 1) }
+  ' "$wine_prefix/system.reg"
+}
+
+apply_wine_fex_x87_precision() {
+  wine_prefix="$1"
+  mode="$2"
+  wine_bin="$3"
+  [ "$mode" = "off" ] && return 0
+  if [ ! -d "$wine_prefix" ]; then
+    printf 'error: Wine prefix does not exist: %s\n' "$wine_prefix" >&2
+    return 1
+  fi
+  if [ -z "$wine_bin" ]; then
+    wine_bin="${WINE:-$(command -v wine 2>/dev/null || true)}"
+  fi
+  if [ -z "$wine_bin" ] || [ ! -x "$wine_bin" ]; then
+    printf 'error: wine executable not found; pass --wine-bin <path> or set WINE\n' >&2
+    return 1
+  fi
+  if [ "$mode" = "auto" ]; then
+    emu=$(detect_wow64_x86_emulator "$wine_prefix" 2>/dev/null || true)
+    emu_lower=$(normalize_bool_token "$emu")
+    [ "$emu_lower" = "libwow64fex.dll" ] || return 0
+    if WINEPREFIX="$wine_prefix" WINEDEBUG=-all "$wine_bin" reg query \
+      'HKLM\System\CurrentControlSet\Control\Session Manager\Environment' \
+      /v FEX_X87REDUCEDPRECISION >/dev/null 2>&1; then
+      printf 'Preserving existing FEX_X87REDUCEDPRECISION in %s\n' "$wine_prefix"
+      return 0
+    fi
+  fi
+  WINEPREFIX="$wine_prefix" WINEDEBUG=-all "$wine_bin" reg add \
+    'HKLM\System\CurrentControlSet\Control\Session Manager\Environment' \
+    /v FEX_X87REDUCEDPRECISION /t REG_SZ /d 1 /f >/dev/null
+  printf 'Set FEX_X87REDUCEDPRECISION=1 in %s\n' "$wine_prefix"
+}
+
 classify_legacy_winemetal() {
   artifact="$1"
   [ -f "$artifact" ] || { printf 'absent\n'; return 0; }
@@ -315,6 +373,7 @@ ARCH="auto"
 WINE_ARCH="auto"
 WINE_PREFIX=""
 RETINA_MODE=""
+FEX_X87=""
 WINE_BIN=""
 BACKUP=0
 CLEANUP_LEGACY=0
@@ -342,6 +401,11 @@ while [ $# -gt 0 ]; do
     --retina-mode)
       [ $# -ge 2 ] || { printf 'error: --retina-mode requires an argument\n' >&2; exit 2; }
       RETINA_MODE="$2"
+      shift 2
+      ;;
+    --fex-x87)
+      [ $# -ge 2 ] || { printf 'error: --fex-x87 requires an argument\n' >&2; exit 2; }
+      FEX_X87="$2"
       shift 2
       ;;
     --wine-bin)
@@ -489,9 +553,26 @@ if [ -n "$RETINA_MODE" ] && [ -z "$WINE_PREFIX" ]; then
   exit 2
 fi
 
+if [ -n "$FEX_X87" ]; then
+  if [ -z "$WINE_PREFIX" ]; then
+    printf 'error: --fex-x87 requires --wine-prefix <dir>\n' >&2
+    exit 2
+  fi
+  FEX_X87=$(normalize_bool_token "$FEX_X87")
+  case "$FEX_X87" in
+    auto|on|off)
+      ;;
+    *)
+      printf 'error: invalid --fex-x87 %s (expected auto, on, or off)\n' "$FEX_X87" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 if [ -n "$WINE_PREFIX" ]; then
   RETINA_VAL=$(resolve_retina_mode_for_install "$RETINA_MODE" "$GAME_DIR")
   apply_wine_retina_mode "$WINE_PREFIX" "$RETINA_VAL" "$WINE_BIN"
+  apply_wine_fex_x87_precision "$WINE_PREFIX" "${FEX_X87:-auto}" "$WINE_BIN"
 fi
 
 printf 'Installed dxmt9 (%s) into %s\n' "$ARCH" "$GAME_DIR"

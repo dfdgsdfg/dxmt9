@@ -11,6 +11,10 @@ Requirements:
 Quick Install (app-local):
   ./install.sh "/path/to/game" --arch auto --backup
 
+  Pass `--wine-prefix <prefix>` to set `RetinaMode=N` and (for FEX WoW64
+  prefixes) `FEX_X87REDUCEDPRECISION=1` unless already configured (`--fex-x87 off`
+  to skip).
+
   For native ARM64 Wine hosts (such as Wine 11.23+ ARM64 / ARM64EC builds):
     - 32-bit games (x86): `./install.sh "/path/to/game" --arch auto --backup`
       installs `pe/x86` plus the universal Mach-O `winemetal_dxmt9.so`.

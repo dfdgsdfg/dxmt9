@@ -239,6 +239,180 @@ class InstallShTests(unittest.TestCase):
             self.assertTrue((game / "winemetal_dxmt9.dll").exists())
             self.assertTrue((game / "winemetal_dxmt9.so").exists())
 
+    def _make_stub_wine(self, root: Path, log_path: Path, query_exists: bool) -> Path:
+        wine_bin = root / "stub_wine"
+        exit_code = "0" if query_exists else "1"
+        wine_bin.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log_path}"\n'
+            'if [ "$1" = "reg" ] && [ "$2" = "query" ]; then\n'
+            f"  exit {exit_code}\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        wine_bin.chmod(0o755)
+        return wine_bin
+
+    def _make_prefix(self, path: Path, emu_dll: str | None) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        content = "WINE REGISTRY Version 2\n"
+        if emu_dll is not None:
+            content += f'\n[Software\\\\Microsoft\\\\Wow64\\\\x86] 1700000000\n@="{emu_dll}"\n'
+        (path / "system.reg").write_text(content, encoding="utf-8")
+        return path
+
+    def test_wine_prefix_fex_auto_sets_x87_reduced_precision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root)
+            game = root / "GameFexAuto"
+            game.mkdir()
+            make_synthetic_pe(game / "Game32.exe", is_64bit=False)
+            prefix = self._make_prefix(root / "prefix", "libwow64fex.dll")
+            log_path = root / "wine.log"
+            wine_bin = self._make_stub_wine(root, log_path, query_exists=False)
+
+            res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game),
+                    "--wine-prefix",
+                    str(prefix),
+                    "--wine-bin",
+                    str(wine_bin),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            calls = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("RetinaMode" in c and "/d N" in c for c in calls), msg=calls)
+            self.assertTrue(any("reg query" in c and "FEX_X87REDUCEDPRECISION" in c for c in calls), msg=calls)
+            self.assertTrue(
+                any("reg add" in c and "FEX_X87REDUCEDPRECISION" in c and "/d 1" in c for c in calls),
+                msg=calls,
+            )
+
+    def test_wine_prefix_fex_auto_preserves_existing_value(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root)
+            game = root / "GameFexPreserve"
+            game.mkdir()
+            make_synthetic_pe(game / "Game32.exe", is_64bit=False)
+            prefix = self._make_prefix(root / "prefix", "libwow64fex.dll")
+            log_path = root / "wine.log"
+            wine_bin = self._make_stub_wine(root, log_path, query_exists=True)
+
+            res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game),
+                    "--wine-prefix",
+                    str(prefix),
+                    "--wine-bin",
+                    str(wine_bin),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            calls = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("reg query" in c and "FEX_X87REDUCEDPRECISION" in c for c in calls), msg=calls)
+            self.assertFalse(any("reg add" in c and "FEX_X87REDUCEDPRECISION" in c for c in calls), msg=calls)
+
+    def test_wine_prefix_non_fex_skips_x87_and_explicit_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root)
+            game = root / "GameNonFex"
+            game.mkdir()
+            make_synthetic_pe(game / "Game32.exe", is_64bit=False)
+            prefix = self._make_prefix(root / "prefix_xtajit", "xtajit.dll")
+            fex_prefix = self._make_prefix(root / "prefix_fex", "libwow64fex.dll")
+
+            # 1) --fex-x87 without --wine-prefix must fail with exit 2.
+            no_prefix_res = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--fex-x87", "on", "--backup"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(no_prefix_res.returncode, 2, msg=no_prefix_res.stderr)
+
+            # 2) Non-FEX prefix with auto skips FEX_X87REDUCEDPRECISION.
+            log1 = root / "wine1.log"
+            wine1 = self._make_stub_wine(root, log1, query_exists=False)
+            res1 = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game),
+                    "--backup",
+                    "--wine-prefix",
+                    str(prefix),
+                    "--wine-bin",
+                    str(wine1),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res1.returncode, 0, msg=res1.stderr)
+            calls1 = log1.read_text(encoding="utf-8").splitlines()
+            self.assertFalse(any("FEX_X87REDUCEDPRECISION" in c for c in calls1), msg=calls1)
+
+            # 3) --fex-x87 on forces FEX_X87REDUCEDPRECISION=1 even on non-FEX prefix.
+            log2 = root / "wine2.log"
+            wine2 = self._make_stub_wine(root, log2, query_exists=True)
+            res2 = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game),
+                    "--backup",
+                    "--wine-prefix",
+                    str(prefix),
+                    "--fex-x87",
+                    "on",
+                    "--wine-bin",
+                    str(wine2),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, msg=res2.stderr)
+            calls2 = log2.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(
+                any("reg add" in c and "FEX_X87REDUCEDPRECISION" in c and "/d 1" in c for c in calls2),
+                msg=calls2,
+            )
+
+            # 4) --fex-x87 off skips even on libwow64fex.dll prefix.
+            log3 = root / "wine3.log"
+            wine3 = self._make_stub_wine(root, log3, query_exists=False)
+            res3 = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game),
+                    "--backup",
+                    "--wine-prefix",
+                    str(fex_prefix),
+                    "--fex-x87",
+                    "off",
+                    "--wine-bin",
+                    str(wine3),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res3.returncode, 0, msg=res3.stderr)
+            calls3 = log3.read_text(encoding="utf-8").splitlines()
+            self.assertFalse(any("FEX_X87REDUCEDPRECISION" in c for c in calls3), msg=calls3)
+
 
 if __name__ == "__main__":
     unittest.main()
