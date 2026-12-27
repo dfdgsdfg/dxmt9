@@ -250,7 +250,7 @@ test('dxmt9-ephyra-resource-lifetime-reclaim-smoke', rl_smoke, suite: ['ephyra',
 present_wsi_tokens = shared_library(
   'dxmt9_ephyra_present_wsi_tokens',
   ['present_wsi_tokens_abi.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc, dxmt9_util_internal_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -485,8 +485,32 @@ test('dxmt9-ephyra-tbdr-chunk-certified-smoke', tbdr_chunk_certified_smoke,
                                                    'formal/lean/.lake/build/bin/dxmt9-tbdr-validator')],
      suite: ['ephyra', 'cpu'])
 
+d3d8_shim = shared_library(
+  'dxmt9_ephyra_d3d8_shim',
+  ['d3d8_shim_abi.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_d3d8_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-d3d8-shim', d3d8_shim)
+d3d8_shim_smoke_source = configure_file(
+  input: 'd3d8_shim_abi.h',
+  output: 'd3d8_shim_smoke.c',
+  copy: true,
+)
+d3d8_shim_smoke = executable(
+  'dxmt9-ephyra-d3d8-shim-smoke',
+  d3d8_shim_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: d3d8_shim,
+  install: false,
+)
+test('dxmt9-ephyra-d3d8-shim-smoke', d3d8_shim_smoke, suite: ['ephyra', 'cpu'])
+
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,
-            present_wsi_tokens, buffer_rename_ring, pass_store_elision, direct_binding_shadow],
+            present_wsi_tokens, buffer_rename_ring, pass_store_elision, direct_binding_shadow,
+            d3d8_shim],
      suite: ['ephyra', 'cpu'])

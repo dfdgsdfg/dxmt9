@@ -18,6 +18,7 @@ ADAPTERS = {
     "sfiv": "direct_binding_shadow",
     "3dmark05": "direct_binding_shadow",
     "3dmark06": "pass_store_elision",
+    "d3d8": "d3d8_shim",
 }
 LAYOUT = {
     "queue": (4, "steps chunks mutations encoded retired rejected mipmap tracing leaked"),
@@ -25,6 +26,9 @@ LAYOUT = {
     "buffer": (6, "steps nooverwrite discards coalesced seals active reused fresh draws allocations"),
     "pass": (8, "steps chunks passes draws depth stencil partial_kept boundary_kept allocations"),
     "shadow": (8, "steps passes draws set_buffer_ops set_offset_ops skip_ops allocations"),
+    "d3d8": (6, "steps decl_valid decl_rejected shader_valid shader_rejected dcl_synthesized "
+                "format_checked wrap_hits wrap_misses wrap_evictions sb_transitions const_replays "
+                "allocations"),
 }
 OBJECTIVES = {
     "query": METRICS, "queue": ("enqueue_distance",), "resource": ("reclaim_distance",),
@@ -33,6 +37,7 @@ OBJECTIVES = {
     "sfiv": ("full_binds", "binding_writes", "up_full_binds"),
     "3dmark05": ("full_binds", "binding_writes"),
     "3dmark06": ("passes", "kept_depth_stencil", "lost_depth_discards"),
+    "d3d8": ("wrapper_churn",),
 }
 
 
@@ -141,6 +146,25 @@ def buffer(run, holds):
     return dict(commands=commands, counters=row, fresh_backings=row["fresh"])
 
 
+def d3d8(run, holds):
+    commands = [[6, 0, 0, 2, 0, 0], [7, 1, 0, 2, 0, 0], [3, 0, 0, 0, 0, 0]]
+    for hold in holds:
+        if not hold:
+            # Steady wrapper cache hit + release keeping base ref alive.
+            commands.extend([[3, 0, 0, 0, 0, 0], [5, 0, 0, 0, 0, 0]])
+        else:
+            # Premature wrapper drop + re-acquire + FVF/VS churn replaying const patches.
+            commands.extend([[5, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0],
+                             [7, 0, 0, 0, 0, 0], [7, 1, 0, 2, 0, 0]])
+    commands.extend([[5, 0, 0, 0, 0, 0], [6, 0, 1, 0, 0, 0]])
+    row = run(commands)
+    misses = 1 + sum(holds)
+    require(row, dict(wrap_misses=misses, wrap_evictions=misses, const_replays=2 * misses),
+            len(commands), "D3d8WrapperChurn")
+    return dict(commands=commands, counters=row,
+                wrapper_churn=row["wrap_misses"] + row["const_replays"])
+
+
 def measure(target, run, trace):
     if target in benchmarks.ALPHABETS:
         return benchmarks.measure(target, run, trace, OBJECTIVES[target])
@@ -151,7 +175,8 @@ def measure(target, run, trace):
         return pair, {m: Fraction(pair["grouped"][m]) for m in METRICS}
     if not 4 <= len(trace) <= 8 or any(op not in ("Hold", "Release") for op in trace):
         raise ValueError("invalid service schedule")
-    workload = {"queue": queue, "resource": resource, "buffer": buffer, "present": present}[target]
+    workload = {"queue": queue, "resource": resource, "buffer": buffer,
+                "present": present, "d3d8": d3d8}[target]
     pair = {"eager": workload(run, [False] * len(trace)),
             "scheduled": workload(run, [op == "Hold" for op in trace])}
     metric, = OBJECTIVES[target]

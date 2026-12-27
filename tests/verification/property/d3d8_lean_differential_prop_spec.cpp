@@ -195,6 +195,8 @@ std::string declErrStr(DeclError e) {
       return "trunc_const";
     case DeclError::TruncatedExt:
       return "trunc_ext";
+    case DeclError::OffsetOverflow:
+      return "offset_overflow";
   }
   return "invalid";
 }
@@ -301,6 +303,19 @@ void testHandleAndDeclDifferential(LeanOracleClient& oracle) {
                : ("err " + declErrStr(parsed.error()));
     CHECK_EQ(oracle.query(cmd), local);
   }
+
+  // OffsetOverflow parity: 1093 * D3DVSD_SKIP(15) = 65580 > 65535.
+  constexpr std::uint32_t kSkip15 = (2u << 29u) | (1u << 28u) | (15u << 16u);
+  std::vector<std::uint32_t> overflowDecl(1093u, kSkip15);
+  overflowDecl.push_back(kD3dvsdEndToken);
+  const auto ovParsed = parseD3dvsd(overflowDecl);
+  CHECK(!ovParsed.has_value());
+  CHECK_EQ(declErrStr(ovParsed.error()), "offset_overflow");
+  std::string ovCmd = "VSD_PARSE";
+  for (const std::uint32_t w : overflowDecl) {
+    ovCmd += " " + std::to_string(w);
+  }
+  CHECK_EQ(oracle.query(ovCmd), "err offset_overflow");
 }
 
 void testWrapperCacheDifferential(LeanOracleClient& oracle) {

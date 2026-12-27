@@ -53,14 +53,40 @@ if [[ "$d3d8_mode" == dxmt9 ]]; then
   exp_stage_dxmt9
   if [[ -n "${DXMT9_EXPERIMENT_PREFIX:-}" ]]; then
     mkdir -p "$DXMT9_EXPERIMENT_PREFIX/drive_c/windows/syswow64"
-    cp -f "$d3d8_dll" "$DXMT9_EXPERIMENT_PREFIX/drive_c/windows/syswow64/d3d8.dll"
+    staged_d3d8="$DXMT9_EXPERIMENT_PREFIX/drive_c/windows/syswow64/d3d8.dll"
+    cp -f "$d3d8_dll" "$staged_d3d8"
+    # Clear the 32-byte Wine builtin marker at DOS stub offset 0x40..0x60 so
+    # d3d8=n loads dxmt9's PE shim cleanly without touching build outputs.
+    bash "$exp_repo_root/scripts/run_python.sh" -c '
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+data = bytearray(p.read_bytes())
+if len(data) >= 0x60 and data[0x40:0x50] == b"Wine builtin DLL":
+    data[0x40:0x60] = b"\x00" * 32
+    p.write_bytes(data)
+' "$staged_d3d8"
   fi
-  export WINEDLLOVERRIDES="d3d8,d3d9,winemetal_dxmt9=n,b;quartz=d;mscoree,mshtml,winemenubuilder.exe="
+  export DXMT9_EXPERIMENT_WINE_DLLOVERRIDES="d3d8=n;d3d9,winemetal_dxmt9=n,b;quartz=d;mscoree,mshtml,winemenubuilder.exe="
 elif [[ "$d3d8_mode" == wined3d ]]; then
-  export WINEDLLOVERRIDES="d3d8=b;d3d9=b;quartz=d;mscoree,mshtml,winemenubuilder.exe="
+  export DXMT9_EXPERIMENT_WINE_DLLOVERRIDES="d3d8=b;d3d9=b;quartz=d;mscoree,mshtml,winemenubuilder.exe="
 else
   exp_stage_dxmt9
-  export WINEDLLOVERRIDES="d3d9,winemetal_dxmt9=n,b;d3d8=n,b;quartz=d;mscoree,mshtml,winemenubuilder.exe="
+  export DXMT9_EXPERIMENT_WINE_DLLOVERRIDES="d3d9,winemetal_dxmt9=n,b;d3d8=n,b;quartz=d;mscoree,mshtml,winemenubuilder.exe="
+fi
+
+if [[ -n "${DXMT9_EXPERIMENT_PREFIX:-}" ]]; then
+  syswow64_dsound="$DXMT9_EXPERIMENT_PREFIX/drive_c/windows/syswow64/dsound.dll"
+  if [[ ! -f "$syswow64_dsound" ]]; then
+    for cand in \
+      "$exp_repo_root/experiments/wine/hadron-0.4.1/dist/lib/wine/i386-windows/dsound.dll" \
+      "$exp_repo_root/experiments/wine/hadron-0.4.1-mtld3d-v0.19.1/dist/lib/wine/i386-windows/dsound.dll"; do
+      if [[ -f "$cand" ]]; then
+        mkdir -p "$(dirname -- "$syswow64_dsound")"
+        cp "$cand" "$syswow64_dsound"
+        break
+      fi
+    done
+  fi
 fi
 
 # Seed UL Solutions' official free legacy 3DMark2001 SE Pro key.

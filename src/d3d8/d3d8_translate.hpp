@@ -230,26 +230,27 @@ enum class CopyRectsPath : std::uint8_t {
   }
 }
 
-[[nodiscard]] inline constexpr std::uint32_t computeFormatRowBytes(
+[[nodiscard]] inline constexpr std::uint64_t computeFormatRowBytes64(
     std::uint32_t d3dFormat, std::uint32_t widthPixels) noexcept {
-  if (widthPixels == 0u) return 0u;
+  if (widthPixels == 0u) return 0ull;
+  const std::uint64_t w = widthPixels;
   switch (d3dFormat) {
     case makeFourCc('D', 'X', 'T', '1'):
-      return ((widthPixels + 3u) / 4u) * 8u;
+      return ((w + 3ull) / 4ull) * 8ull;
     case makeFourCc('D', 'X', 'T', '2'):
     case makeFourCc('D', 'X', 'T', '3'):
     case makeFourCc('D', 'X', 'T', '4'):
     case makeFourCc('D', 'X', 'T', '5'):
-      return ((widthPixels + 3u) / 4u) * 16u;
+      return ((w + 3ull) / 4ull) * 16ull;
     case makeFourCc('U', 'Y', 'V', 'Y'):
     case makeFourCc('Y', 'U', 'Y', '2'):
-      return ((widthPixels + 1u) / 2u) * 4u;
+      return ((w + 1ull) / 2ull) * 4ull;
     case 27u:  // R3G3B2
     case 28u:  // A8
     case 41u:  // P8
     case 50u:  // L8
     case 52u:  // A4L4
-      return widthPixels;
+      return w;
     case 23u:  // R5G6B5
     case 24u:  // X1R5G5B5
     case 25u:  // A1R5G5B5
@@ -263,9 +264,9 @@ enum class CopyRectsPath : std::uint8_t {
     case 70u:  // D16_LOCKABLE
     case 73u:  // D15S1
     case 80u:  // D16
-      return widthPixels * 2u;
+      return w * 2ull;
     case 20u:  // R8G8B8
-      return widthPixels * 3u;
+      return w * 3ull;
     case 21u:  // A8R8G8B8
     case 22u:  // X8R8G8B8
     case 31u:  // A2B10G10R10
@@ -279,23 +280,33 @@ enum class CopyRectsPath : std::uint8_t {
     case 75u:  // D24S8
     case 77u:  // D24X8
     case 79u:  // D24X4S4
-      return widthPixels * 4u;
+      return w * 4ull;
     default:
-      return 0u;
+      return 0ull;
   }
+}
+
+[[nodiscard]] inline constexpr std::uint32_t computeFormatRowBytes(
+    std::uint32_t d3dFormat, std::uint32_t widthPixels) noexcept {
+  const std::uint64_t rowBytes = computeFormatRowBytes64(d3dFormat, widthPixels);
+  return (rowBytes > 0xFFFFFFFFull) ? 0xFFFFFFFFu : static_cast<std::uint32_t>(rowBytes);
 }
 
 [[nodiscard]] inline constexpr std::uint32_t computeSurfaceByteSize(std::uint32_t d3dFormat,
                                                                     std::uint32_t width,
                                                                     std::uint32_t height,
                                                                     std::uint32_t depth = 1u) noexcept {
-  const std::uint32_t rowBytes = computeFormatRowBytes(d3dFormat, width);
-  const std::uint32_t blockH = computeFormatBlockHeight(d3dFormat);
-  const std::uint32_t blockRows = (blockH == 1u) ? height : ((height + blockH - 1u) / blockH);
-  const std::uint64_t total =
-      static_cast<std::uint64_t>(rowBytes) * static_cast<std::uint64_t>(blockRows) *
-      static_cast<std::uint64_t>(std::max(depth, 1u));
-  return (total > 0xFFFFFFFFull) ? 0xFFFFFFFFu : static_cast<std::uint32_t>(total);
+  const std::uint64_t rowBytes = computeFormatRowBytes64(d3dFormat, width);
+  if (rowBytes == 0ull || height == 0u) return 0u;
+  const std::uint64_t blockH = computeFormatBlockHeight(d3dFormat);
+  const std::uint64_t blockRows =
+      (blockH == 1ull) ? static_cast<std::uint64_t>(height)
+                       : ((static_cast<std::uint64_t>(height) + blockH - 1ull) / blockH);
+  const std::uint64_t depth64 = std::max<std::uint64_t>(depth, 1ull);
+  if (rowBytes > 0xFFFFFFFFull / blockRows) return 0xFFFFFFFFu;
+  const std::uint64_t sliceBytes = rowBytes * blockRows;
+  if (sliceBytes > 0xFFFFFFFFull / depth64) return 0xFFFFFFFFu;
+  return static_cast<std::uint32_t>(sliceBytes * depth64);
 }
 
 // ============================================================================
@@ -395,6 +406,7 @@ enum class DeclError : std::uint8_t {
   BadDataType,
   TruncatedConst,
   TruncatedExt,
+  OffsetOverflow,
 };
 
 struct ParsedDecl {
@@ -407,7 +419,7 @@ struct ParsedDecl {
     std::span<const std::uint32_t> tokens) {
   ParsedDecl out{};
   std::uint16_t stream = 0u;
-  std::uint16_t offset = 0u;
+  std::uint32_t offset = 0u;
   std::size_t cursor = 0u;
 
   while (cursor < tokens.size()) {
@@ -425,7 +437,11 @@ struct ParsedDecl {
       case 2u:  // D3DVSD_TOKEN_STREAMDATA
         if (tokenFlag28(tok)) {
           const std::uint32_t skipCount = (tok >> 16u) & 0xFu;
-          offset = static_cast<std::uint16_t>(offset + skipCount * 4u);
+          const std::uint32_t delta = skipCount * 4u;
+          if (offset + delta > 0xFFFFu) {
+            return std::unexpected(DeclError::OffsetOverflow);
+          }
+          offset += delta;
         } else {
           const std::uint32_t vsReg = tok & 0x1Fu;
           const std::uint32_t dataType = (tok >> 16u) & 0xFu;
@@ -437,15 +453,18 @@ struct ParsedDecl {
           if (!byteSize) {
             return std::unexpected(DeclError::BadDataType);
           }
+          if (offset + *byteSize > 0xFFFFu) {
+            return std::unexpected(DeclError::OffsetOverflow);
+          }
           out.elements.push_back(ParsedVertexElement{
               .stream = stream,
-              .offset = offset,
+              .offset = static_cast<std::uint16_t>(offset),
               .dataType = static_cast<std::uint8_t>(dataType),
               .vsReg = static_cast<std::uint8_t>(vsReg),
               .usage = usageIdx->first,
               .usageIndex = usageIdx->second,
           });
-          offset = static_cast<std::uint16_t>(offset + *byteSize);
+          offset += *byteSize;
         }
         break;
       case 3u:  // D3DVSD_TOKEN_TESSELLATOR
@@ -527,14 +546,18 @@ struct ParsedDecl {
   const std::uint32_t ver = bytecode[0];
   const std::uint32_t expectedPrefix = isVertex ? 0xFFFEu : 0xFFFFu;
   if ((ver >> 16u) != expectedPrefix) return std::nullopt;
+  const std::uint32_t major = (ver >> 8u) & 0xFFu;
+  const std::uint32_t minor = ver & 0xFFu;
+  if (major != 1u || minor > (isVertex ? 1u : 4u)) return std::nullopt;
 
   std::uint32_t cursor = 1u;
   while (cursor < maxWords) {
     const std::uint32_t tok = bytecode[cursor++];
-    const std::uint32_t op = tok & 0xFFFFu;
-    if (op == kD3dsioEnd) {
+    if (tok == kD3dsioEnd) {
       return cursor;
     }
+    if ((tok & 0x80000000u) != 0u) return std::nullopt;
+    const std::uint32_t op = tok & 0xFFFFu;
     if (op == kD3dsioComment) {
       const std::uint32_t commentWords = (tok >> 16u) & 0x7FFFu;
       if (maxWords - cursor < commentWords) return std::nullopt;
@@ -552,6 +575,382 @@ struct ParsedDecl {
   }
   return std::nullopt;
 }
+
+// ============================================================================
+// Pure-Value Shadow State & StateBlock Protocol Model (`F-D3D8-1.2`)
+// ============================================================================
+
+struct D3d8ShadowState {
+  std::uint32_t activeVs = 0u;
+  std::uint32_t activePs = 0u;
+  std::uint32_t baseVertexIndex = 0u;
+  std::uint32_t zbias = 0u;
+  bool swvp = false;
+  std::uint32_t patchSegments = 0u;
+  std::uint32_t linePattern = 0u;
+  std::uint32_t zVisible = 0u;
+  std::uint32_t edgeAntialias = 0u;
+};
+
+struct D3d8StateBlockMask {
+  bool vs = false;
+  bool ps = false;
+  bool baseVtx = false;
+  bool zbias = false;
+  bool swvp = false;
+  bool patchSegs = false;
+  bool linePattern = false;
+  bool zVisible = false;
+  bool edgeAntialias = false;
+
+  [[nodiscard]] constexpr bool any() const noexcept {
+    return vs || ps || baseVtx || zbias || swvp || patchSegs || linePattern || zVisible ||
+           edgeAntialias;
+  }
+};
+
+inline constexpr void resetD3d8ShadowState(D3d8ShadowState& st, bool initSwvp) noexcept {
+  st = D3d8ShadowState{.swvp = initSwvp};
+}
+
+inline constexpr void captureD3d8ShadowDelta(const D3d8ShadowState& src,
+                                             const D3d8StateBlockMask& mask,
+                                             D3d8ShadowState& outSnap) noexcept {
+  if (mask.vs) outSnap.activeVs = src.activeVs;
+  if (mask.ps) outSnap.activePs = src.activePs;
+  if (mask.baseVtx) outSnap.baseVertexIndex = src.baseVertexIndex;
+  if (mask.zbias) outSnap.zbias = src.zbias;
+  if (mask.swvp) outSnap.swvp = src.swvp;
+  if (mask.patchSegs) outSnap.patchSegments = src.patchSegments;
+  if (mask.linePattern) outSnap.linePattern = src.linePattern;
+  if (mask.zVisible) outSnap.zVisible = src.zVisible;
+  if (mask.edgeAntialias) outSnap.edgeAntialias = src.edgeAntialias;
+}
+
+inline constexpr void applyD3d8ShadowDelta(const D3d8StateBlockMask& mask,
+                                           const D3d8ShadowState& snap,
+                                           D3d8ShadowState& dst) noexcept {
+  if (mask.vs) dst.activeVs = snap.activeVs;
+  if (mask.ps) dst.activePs = snap.activePs;
+  if (mask.baseVtx) dst.baseVertexIndex = snap.baseVertexIndex;
+  if (mask.zbias) dst.zbias = snap.zbias;
+  if (mask.swvp) dst.swvp = snap.swvp;
+  if (mask.patchSegs) dst.patchSegments = snap.patchSegments;
+  if (mask.linePattern) dst.linePattern = snap.linePattern;
+  if (mask.zVisible) dst.zVisible = snap.zVisible;
+  if (mask.edgeAntialias) dst.edgeAntialias = snap.edgeAntialias;
+}
+
+[[nodiscard]] inline constexpr D3d8StateBlockMask d3d8MaskForStateBlockType(
+    std::uint32_t sbtType) noexcept {
+  D3d8StateBlockMask m{};
+  if (sbtType == 1u) {  // D3DSBT_ALL
+    m.vs = m.ps = m.baseVtx = m.zbias = m.swvp = m.patchSegs = m.linePattern = m.zVisible =
+        m.edgeAntialias = true;
+  } else if (sbtType == 2u) {  // D3DSBT_PIXELSTATE
+    m.ps = m.zbias = m.edgeAntialias = true;
+  } else if (sbtType == 3u) {  // D3DSBT_VERTEXSTATE
+    m.vs = m.baseVtx = m.swvp = m.patchSegs = m.linePattern = m.zVisible = true;
+  }
+  return m;
+}
+
+struct D3d8ProtocolModel {
+  static constexpr std::size_t kMaxVsSlots = 16u;
+  static constexpr std::size_t kMaxPsSlots = 16u;
+  static constexpr std::size_t kMaxSbSlots = 16u;
+
+  struct SbSlot {
+    bool live = false;
+    D3d8StateBlockMask mask{};
+    D3d8ShadowState snap{};
+  };
+
+  std::array<bool, kMaxVsSlots> vsLive{};
+  std::array<std::uint32_t, kMaxVsSlots> vsConstCount{};
+  std::array<bool, kMaxPsSlots> psLive{};
+  std::array<SbSlot, kMaxSbSlots> sb{};
+
+  D3d8ShadowState shadow{};
+  D3d8ShadowState inner{};
+  std::uint32_t d8Rt = 1u;
+  std::uint32_t d9Rt = 1u;
+  std::uint32_t d8Ds = 0u;
+  std::uint32_t d9Ds = 0u;
+  bool initSwvp = false;
+
+  bool recording = false;
+  D3d8StateBlockMask recMask{};
+  D3d8ShadowState recValues{};
+
+  [[nodiscard]] constexpr bool isVsHandleLive(std::uint32_t handle) const noexcept {
+    if (!isVertexShaderHandle(handle)) return false;
+    const std::uint32_t slot = (handle - 1u) / 2u;
+    return slot < kMaxVsSlots && vsLive[slot];
+  }
+
+  [[nodiscard]] constexpr bool isPsHandleLive(std::uint32_t handle) const noexcept {
+    return handle >= 1u && handle <= kMaxPsSlots && psLive[handle - 1u];
+  }
+
+  constexpr bool createVs(std::size_t slot, std::uint32_t constCount = 0u) noexcept {
+    if (slot >= kMaxVsSlots || vsLive[slot]) return false;
+    vsLive[slot] = true;
+    vsConstCount[slot] = constCount;
+    return true;
+  }
+
+  constexpr bool deleteVs(std::size_t slot) noexcept {
+    if (slot >= kMaxVsSlots || !vsLive[slot]) return false;
+    const std::uint32_t handle = allocVsHandle(static_cast<std::uint32_t>(slot));
+    vsLive[slot] = false;
+    vsConstCount[slot] = 0u;
+    if (shadow.activeVs == handle) {
+      shadow.activeVs = 0u;
+      inner.activeVs = 0u;
+    }
+    if (recording && recMask.vs && recValues.activeVs == handle) {
+      recMask.vs = false;
+      recValues.activeVs = 0u;
+    }
+    for (SbSlot& s : sb) {
+      if (s.live && s.mask.vs && s.snap.activeVs == handle) {
+        s.mask.vs = false;
+        s.snap.activeVs = 0u;
+      }
+    }
+    return true;
+  }
+
+  constexpr bool setVsHandle(std::size_t slot, std::uint32_t* outConstReplays = nullptr) noexcept {
+    if (slot >= kMaxVsSlots || !vsLive[slot]) return false;
+    const std::uint32_t handle = allocVsHandle(static_cast<std::uint32_t>(slot));
+    if (recording) {
+      recMask.vs = true;
+      recValues.activeVs = handle;
+    } else {
+      shadow.activeVs = handle;
+      inner.activeVs = handle;
+      if (outConstReplays) *outConstReplays = vsConstCount[slot];
+    }
+    return true;
+  }
+
+  constexpr bool setFvf(std::uint32_t fvf) noexcept {
+    if (isVertexShaderHandle(fvf)) return false;
+    if (recording) {
+      recMask.vs = true;
+      recValues.activeVs = fvf;
+    } else {
+      shadow.activeVs = fvf;
+      inner.activeVs = fvf;
+    }
+    return true;
+  }
+
+  constexpr bool createPs(std::size_t slot) noexcept {
+    if (slot >= kMaxPsSlots || psLive[slot]) return false;
+    psLive[slot] = true;
+    return true;
+  }
+
+  constexpr bool deletePs(std::size_t slot) noexcept {
+    if (slot >= kMaxPsSlots || !psLive[slot]) return false;
+    const std::uint32_t handle = static_cast<std::uint32_t>(slot + 1u);
+    psLive[slot] = false;
+    if (shadow.activePs == handle) {
+      shadow.activePs = 0u;
+      inner.activePs = 0u;
+    }
+    if (recording && recMask.ps && recValues.activePs == handle) {
+      recMask.ps = false;
+      recValues.activePs = 0u;
+    }
+    for (SbSlot& s : sb) {
+      if (s.live && s.mask.ps && s.snap.activePs == handle) {
+        s.mask.ps = false;
+        s.snap.activePs = 0u;
+      }
+    }
+    return true;
+  }
+
+  constexpr bool setPs(std::uint32_t handle) noexcept {
+    if (handle != 0u && !isPsHandleLive(handle)) return false;
+    if (recording) {
+      recMask.ps = true;
+      recValues.activePs = handle;
+    } else {
+      shadow.activePs = handle;
+      inner.activePs = handle;
+    }
+    return true;
+  }
+
+  constexpr void setIndices(std::uint32_t baseVtx) noexcept {
+    if (recording) {
+      recMask.baseVtx = true;
+      recValues.baseVertexIndex = baseVtx;
+    } else {
+      shadow.baseVertexIndex = baseVtx;
+      inner.baseVertexIndex = baseVtx;
+    }
+  }
+
+  constexpr void setRenderTarget(bool hasNewRt, std::uint32_t newRt, std::uint32_t newDs) noexcept {
+    const std::uint32_t nextRt = planSetRenderTarget(d8Rt, hasNewRt, newRt);
+    d8Rt = nextRt;
+    d9Rt = nextRt;
+    d8Ds = newDs;
+    d9Ds = newDs;
+  }
+
+  constexpr void setRenderState(std::uint32_t rs, std::uint32_t value) noexcept {
+    switch (classifyD3d8RenderState(rs)) {
+      case D3d8RsAction::MapZBiasToDepthBias:
+        if (recording) {
+          recMask.zbias = true;
+          recValues.zbias = value;
+        } else {
+          shadow.zbias = value;
+          inner.zbias = value;
+        }
+        break;
+      case D3d8RsAction::RouteSwvpMethod: {
+        const bool en = (value != 0u);
+        if (recording) {
+          recMask.swvp = true;
+          recValues.swvp = en;
+        } else {
+          shadow.swvp = en;
+          inner.swvp = en;
+        }
+        break;
+      }
+      case D3d8RsAction::RouteNPatchMode:
+        if (recording) {
+          recMask.patchSegs = true;
+          recValues.patchSegments = value;
+        } else {
+          shadow.patchSegments = value;
+          inner.patchSegments = value;
+        }
+        break;
+      case D3d8RsAction::ShadowNoOp:
+        if (rs == 10u) {
+          if (recording) {
+            recMask.linePattern = true;
+            recValues.linePattern = value;
+          } else {
+            shadow.linePattern = value;
+            inner.linePattern = value;
+          }
+        } else if (rs == 30u) {
+          if (recording) {
+            recMask.zVisible = true;
+            recValues.zVisible = value;
+          } else {
+            shadow.zVisible = value;
+            inner.zVisible = value;
+          }
+        } else if (rs == 40u) {
+          if (recording) {
+            recMask.edgeAntialias = true;
+            recValues.edgeAntialias = value;
+          } else {
+            shadow.edgeAntialias = value;
+            inner.edgeAntialias = value;
+          }
+        }
+        break;
+      case D3d8RsAction::ForwardToD3d9:
+        break;
+    }
+  }
+
+  constexpr bool beginStateBlock() noexcept {
+    if (recording) return false;
+    recording = true;
+    recMask = {};
+    recValues = {};
+    return true;
+  }
+
+  constexpr bool endStateBlock(std::size_t slot) noexcept {
+    if (!recording || slot >= kMaxSbSlots) return false;
+    recording = false;
+    sb[slot] = SbSlot{.live = true, .mask = recMask, .snap = recValues};
+    recMask = {};
+    recValues = {};
+    return true;
+  }
+
+  constexpr bool createStateBlock(std::uint32_t sbtType, std::size_t slot) noexcept {
+    if (recording || slot >= kMaxSbSlots) return false;
+    const D3d8StateBlockMask mask = d3d8MaskForStateBlockType(sbtType);
+    D3d8ShadowState snap{};
+    captureD3d8ShadowDelta(shadow, mask, snap);
+    sb[slot] = SbSlot{.live = true, .mask = mask, .snap = snap};
+    return true;
+  }
+
+  constexpr bool applyStateBlock(std::size_t slot) noexcept {
+    if (recording || slot >= kMaxSbSlots || !sb[slot].live) return false;
+    D3d8StateBlockMask safeMask = sb[slot].mask;
+    if (safeMask.vs && isVertexShaderHandle(sb[slot].snap.activeVs) &&
+        !isVsHandleLive(sb[slot].snap.activeVs)) {
+      safeMask.vs = false;
+    }
+    if (safeMask.ps && sb[slot].snap.activePs != 0u && !isPsHandleLive(sb[slot].snap.activePs)) {
+      safeMask.ps = false;
+    }
+    applyD3d8ShadowDelta(safeMask, sb[slot].snap, shadow);
+    applyD3d8ShadowDelta(safeMask, sb[slot].snap, inner);
+    return true;
+  }
+
+  constexpr bool captureStateBlock(std::size_t slot) noexcept {
+    if (recording || slot >= kMaxSbSlots || !sb[slot].live) return false;
+    captureD3d8ShadowDelta(shadow, sb[slot].mask, sb[slot].snap);
+    return true;
+  }
+
+  constexpr bool deleteStateBlock(std::size_t slot) noexcept {
+    if (recording || slot >= kMaxSbSlots || !sb[slot].live) return false;
+    sb[slot] = SbSlot{};
+    return true;
+  }
+
+  constexpr void reset() noexcept {
+    resetD3d8ShadowState(shadow, initSwvp);
+    resetD3d8ShadowState(inner, initSwvp);
+    recording = false;
+    recMask = {};
+    recValues = {};
+  }
+
+  [[nodiscard]] constexpr bool noDanglingBoundShader() const noexcept {
+    const bool vsOk = !isVertexShaderHandle(shadow.activeVs) || isVsHandleLive(shadow.activeVs);
+    const bool psOk = (shadow.activePs == 0u) || isPsHandleLive(shadow.activePs);
+    return vsOk && psOk;
+  }
+
+  [[nodiscard]] constexpr bool shadowMatchesInnerD3d9() const noexcept {
+    return shadow.activeVs == inner.activeVs && shadow.activePs == inner.activePs &&
+           shadow.baseVertexIndex == inner.baseVertexIndex && shadow.zbias == inner.zbias &&
+           shadow.swvp == inner.swvp && shadow.patchSegments == inner.patchSegments &&
+           shadow.linePattern == inner.linePattern && shadow.zVisible == inner.zVisible &&
+           shadow.edgeAntialias == inner.edgeAntialias && d8Rt == d9Rt && d8Ds == d9Ds;
+  }
+
+  [[nodiscard]] constexpr bool recordingWellFormed() const noexcept {
+    if (!recording && recMask.any()) return false;
+    for (const SbSlot& s : sb) {
+      if (!s.live && s.mask.any()) return false;
+    }
+    return true;
+  }
+};
 
 // ============================================================================
 // Wrapper Identity Cache Pure Model (`F-D3D8-1.4`)

@@ -769,6 +769,28 @@ class FamilyTlcProjectionTests(unittest.TestCase):
                 "overwriteFault = TRUE, drawMismatch = FALSE\n",
                 ["LockOverwrite"],
             ),
+            (
+                "D3d8WrapperCacheLifetime",
+                "NoUseAfterFreeOnCacheHit",
+                "Error: Invariant NoUseAfterFreeOnCacheHit is violated.\n"
+                "State 1: <Initial predicate>\nwrapperAlive = FALSE, wrapperId = 0, extRefs = 0, "
+                "cacheSlot = 1, evicting = TRUE, innerRefs = 2, uafHit = FALSE, dupWrapper = FALSE\n"
+                "State 2: <WrapGetHit>\nwrapperAlive = FALSE, wrapperId = 0, extRefs = 0, "
+                "cacheSlot = 1, evicting = TRUE, innerRefs = 2, uafHit = TRUE, dupWrapper = FALSE\n",
+                ["WrapGetHit"],
+            ),
+            (
+                "D3d8HandleStateBlockProtocol",
+                "NoDanglingBoundShader",
+                "Error: Invariant NoDanglingBoundShader is violated.\n"
+                "State 1: <Initial predicate>\nd8Vs = 3, d9Vs = 3, d8BaseVtx = 0, d9BaseVtx = 0, "
+                "d8Rt = 1, d9Rt = 1, d8Ds = 0, d9Ds = 0, recording = FALSE, sbLive = FALSE, "
+                "fvfDisjointOk = TRUE\n"
+                "State 2: <DeleteVs>\nd8Vs = 3, d9Vs = 3, d8BaseVtx = 0, d9BaseVtx = 0, "
+                "d8Rt = 1, d9Rt = 1, d8Ds = 0, d9Ds = 0, recording = FALSE, sbLive = FALSE, "
+                "fvfDisjointOk = TRUE\n",
+                ["DeleteVs"],
+            ),
         ]
         for model, prop, text, expected_actions in cases:
             with self.subTest(model=model):

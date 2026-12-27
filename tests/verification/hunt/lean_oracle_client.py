@@ -14,6 +14,7 @@ ORACLE_BINARIES = {
     "state": "dxmt9-state-lean-oracle",
     "formal": "dxmt9-formal-lean-oracle",
     "semantics": "dxmt9-semantics-lean-oracle",
+    "d3d8": "dxmt9-d3d8-lean-oracle",
 }
 
 TARGET_ORACLE = {
@@ -27,6 +28,7 @@ TARGET_ORACLE = {
     "sfiv": "state",
     "3dmark05": "state",
     "3dmark06": "formal",
+    "d3d8": "d3d8",
 }
 
 
@@ -291,6 +293,29 @@ def verify_target_schedule(
                 if len(toks) < 6:
                     raise LeanOracleError(f"TEX_HEAP_PRES unexpected reply: {reply!r}")
                 steps_checked += 1
+        elif target == "d3d8":
+            # Verify wrapper cache conservation and VS handle disjointness against Lean D3D8 oracle.
+            alloc = client.query("VSH_ALLOC 0")
+            if alloc != "1" or client.query("VSH_IS 1") != "1" or client.query("VSH_IS 258") != "0":
+                raise LeanOracleError(f"D3D8 handle check failed: alloc={alloc!r}")
+            steps_checked += 3
+            decl = client.query(f"VSD_PARSE {1 << 29} {(2 << 29) | (2 << 16)} {0xFFFFFFFF}")
+            if decl != "ok 1 0":
+                raise LeanOracleError(f"VSD_PARSE mismatch: {decl!r}")
+            steps_checked += 1
+            holds = list(trace) if trace else ["Hold", "Release"]
+            inner, ext, alive, cached = 1, 0, 0, 0
+            for op in ["get"] + [a for h in holds for a in (("rel", "get") if h == "Hold" else ("get", "rel"))] + ["rel"]:
+                reply = client.query(f"WRAP_STEP 1 {inner} {ext} {alive} {cached} {op}")
+                toks = reply.split()
+                if len(toks) != 4:
+                    raise LeanOracleError(f"WRAP_STEP({op}) unexpected reply: {reply!r}")
+                inner, ext, alive, cached = (int(t) for t in toks)
+                steps_checked += 1
+            if (inner, ext, alive, cached) != (1, 0, 0, 0):
+                raise LeanOracleError(
+                    f"D3D8 wrapper cache did not drain cleanly: {(inner, ext, alive, cached)}"
+                )
 
     return {
         "leanVerified": True,

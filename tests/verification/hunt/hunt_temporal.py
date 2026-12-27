@@ -39,7 +39,7 @@ MODELS = {
     "present": "PresentFrameLatency", "buffer": "DynamicBufferStagedRingRefinement",
     "stream": "DynamicBufferStagedRingRefinement", "pass": "PassStoreElisionRefinement",
     "sfiv": "DirectBindingShadowRefinement", "3dmark05": "DirectBindingShadowRefinement",
-    "3dmark06": "PassStoreElisionRefinement",
+    "3dmark06": "PassStoreElisionRefinement", "d3d8": "D3d8WrapperCacheLifetime",
 }
 # Prefix is the training issue and target END. The drain is always executed.
 QUERY_SEEDS = [

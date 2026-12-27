@@ -54,6 +54,7 @@ private def declErrStr : Decl.DeclError → String
   | .badDataType => "bad_type"
   | .truncatedConst => "trunc_const"
   | .truncatedExt => "trunc_ext"
+  | .offsetOverflow => "offset_overflow"
 
 private def parseNatList (xs : List String) : Option (List Nat) :=
   xs.mapM parseNat?

@@ -77,6 +77,8 @@ structure ConstPatch where
   words : List Nat
   deriving DecidableEq, Repr
 
+def kMaxVertexOffset : Nat := 65535
+
 inductive DeclError where
   | missingEnd
   | streamTessUnsupported
@@ -86,6 +88,7 @@ inductive DeclError where
   | badDataType
   | truncatedConst
   | truncatedExt
+  | offsetOverflow
   deriving DecidableEq, Repr
 
 structure ParseState where
@@ -109,7 +112,11 @@ def parseTokensFuel : Nat → List Nat → ParseState → Except DeclError Parse
     | 2 =>
       if tokenFlag28 tok then
         let cnt := skipCount tok
-        parseTokensFuel fuel rest { st with offset := st.offset + skipBytes cnt }
+        let nextOff := st.offset + skipBytes cnt
+        if nextOff > kMaxVertexOffset then
+          .error .offsetOverflow
+        else
+          parseTokensFuel fuel rest { st with offset := nextOff }
       else
         let r := regIndex tok
         let dt := regDataType tok
@@ -117,15 +124,19 @@ def parseTokensFuel : Nat → List Nat → ParseState → Except DeclError Parse
         | none, _ => .error .badRegister
         | _, none => .error .badDataType
         | some (u, ui), some sz =>
-          let el : VertexElement := {
-            stream := st.stream
-            offset := st.offset
-            dataType := dt
-            vsReg := r
-            usage := u
-            usageIndex := ui
-          }
-          parseTokensFuel fuel rest { st with offset := st.offset + sz, elements := st.elements ++ [el] }
+          let nextOff := st.offset + sz
+          if nextOff > kMaxVertexOffset then
+            .error .offsetOverflow
+          else
+            let el : VertexElement := {
+              stream := st.stream
+              offset := st.offset
+              dataType := dt
+              vsReg := r
+              usage := u
+              usageIndex := ui
+            }
+            parseTokensFuel fuel rest { st with offset := nextOff, elements := st.elements ++ [el] }
     | 3 => .error .tessellatorUnsupported
     | 4 =>
       let addr := constAddress tok
@@ -247,6 +258,45 @@ theorem synthesize_dcl_header_length (elements : List VertexElement) :
     unfold synthesizeDclHeader at ih ⊢
     simp only [List.flatMap_cons, List.length_append, dclRecordWords, List.length_cons, List.length_nil]
     omega
+
+private theorem parse_skip15_overflow :
+    ∀ n fuel st rest,
+      fuel ≥ n + 1 →
+      st.offset ≤ kMaxVertexOffset →
+      st.offset + 60 * n > kMaxVertexOffset →
+      parseTokensFuel fuel (List.replicate n ((2 <<< 29) ||| (1 <<< 28) ||| (15 <<< 16)) ++ rest) st =
+        .error .offsetOverflow := by
+  intro n
+  induction n with
+  | zero =>
+    intro _ st _ _ hLe hOv
+    omega
+  | succ k ih =>
+    intro fuel st rest hFuel _ hOv
+    cases fuel with
+    | zero => omega
+    | succ f =>
+      simp only [List.replicate_succ, List.cons_append, parseTokensFuel]
+      have hTok : tokenType ((2 <<< 29) ||| (1 <<< 28) ||| (15 <<< 16)) = 2 := by decide
+      have hFlag : tokenFlag28 ((2 <<< 29) ||| (1 <<< 28) ||| (15 <<< 16)) = true := by decide
+      have hSkip : skipBytes (skipCount ((2 <<< 29) ||| (1 <<< 28) ||| (15 <<< 16))) = 60 := by decide
+      rw [hTok, hFlag, hSkip]
+      by_cases hNow : st.offset + 60 > kMaxVertexOffset
+      · simp [hNow]
+      · simp only [hNow, ↓reduceIte]
+        apply ih f { st with offset := st.offset + 60 } rest (by omega)
+        · dsimp only; omega
+        · dsimp only; omega
+
+theorem offset_overflow_rejected :
+    let skip15 := (2 <<< 29) ||| (1 <<< 28) ||| (15 <<< 16)
+    parseD3dvsd (List.replicate 1093 skip15 ++ [0xFFFFFFFF]) = .error .offsetOverflow := by
+  unfold parseD3dvsd
+  apply parse_skip15_overflow 1093
+  · rw [List.length_append, List.length_replicate, List.length_cons, List.length_nil]
+    omega
+  · dsimp only; unfold kMaxVertexOffset; omega
+  · dsimp only; unfold kMaxVertexOffset; omega
 
 theorem synthesize_vs11_preserves_body (elements : List VertexElement) (ver : Nat) (body : List Nat) :
     synthesizeVs11Dcl elements (ver :: body) =

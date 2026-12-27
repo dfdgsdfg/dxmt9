@@ -343,3 +343,11 @@ pe_display_modes_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-pe-display-modes-spec', pe_display_modes_spec, suite: ['pe', 'cpu'])
+
+d3d8_translate_prop_spec = executable(
+  'dxmt9-d3d8-translate-prop-spec',
+  'd3d8_translate_prop_spec.cpp',
+  include_directories: [dxmt9_d3d8_inc],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-d3d8-translate-prop-spec', d3d8_translate_prop_spec, suite: ['pe', 'cpu', 'd3d8'])

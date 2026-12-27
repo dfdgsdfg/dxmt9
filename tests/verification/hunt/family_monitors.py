@@ -172,6 +172,38 @@ FAMILY_CONTROLS: dict[str, tuple[dict, ...]] = {
             ),
         },
     ),
+    "d3d8": (
+        {
+            "model": "D3d8WrapperCacheLifetime",
+            "domain": "d3d8",
+            "positive_cfg": "D3d8WrapperCacheLifetime.cfg",
+            "progress_cfg": "D3d8WrapperCacheLifetime.progress.cfg",
+            "controls": (
+                (".evict-after-destroy.counterexample.cfg", "INVARIANT",
+                 "NoUseAfterFreeOnCacheHit"),
+                (".duplicate-wrapper.counterexample.cfg", "INVARIANT",
+                 "WrapperIdentityUnique"),
+                (".double-inner-release.counterexample.cfg", "INVARIANT",
+                 "ExactInnerD3d9RefConservation"),
+            ),
+        },
+        {
+            "model": "D3d8HandleStateBlockProtocol",
+            "domain": "d3d8",
+            "positive_cfg": "D3d8HandleStateBlockProtocol.cfg",
+            "progress_cfg": "D3d8HandleStateBlockProtocol.progress.cfg",
+            "controls": (
+                (".delete-leaves-bound-vs.counterexample.cfg", "INVARIANT",
+                 "NoDanglingBoundShader"),
+                (".apply-skips-base-vertex.counterexample.cfg", "INVARIANT",
+                 "ShadowMatchesInnerD3d9"),
+                (".set-rt-null-clobbers-rt.counterexample.cfg", "INVARIANT",
+                 "ShadowMatchesInnerD3d9"),
+                (".fvf-handle-threshold-bug.counterexample.cfg", "INVARIANT",
+                 "HandleFvfDisjoint"),
+            ),
+        },
+    ),
 }
 
 # Required state variables and expected verdict kind per supported model.
@@ -269,6 +301,28 @@ _MODEL_SPECS: dict[str, dict] = {
         "liveness_props": frozenset(),
         "valid_props": frozenset({"DrawsObserveCommittedBytes",
                                   "NoOverwriteInFlightBacking", "Safety"}),
+    },
+    "D3d8WrapperCacheLifetime": {
+        "fields": ("wrapperAlive", "wrapperId", "extRefs", "cacheSlot",
+                   "evicting", "innerRefs", "uafHit", "dupWrapper"),
+        "bool_fields": ("wrapperAlive", "evicting", "uafHit", "dupWrapper"),
+        "int_fields": ("wrapperId", "extRefs", "cacheSlot", "innerRefs"),
+        "str_fields": (),
+        "liveness_props": frozenset({"EventuallyReclaimed"}),
+        "valid_props": frozenset({"WrapperIdentityUnique", "NoUseAfterFreeOnCacheHit",
+                                  "ExactInnerD3d9RefConservation", "EventuallyReclaimed"}),
+    },
+    "D3d8HandleStateBlockProtocol": {
+        "fields": ("d8Vs", "d9Vs", "d8BaseVtx", "d9BaseVtx", "d8Rt", "d9Rt",
+                   "d8Ds", "d9Ds", "recording", "sbLive", "fvfDisjointOk"),
+        "bool_fields": ("recording", "sbLive", "fvfDisjointOk"),
+        "int_fields": ("d8Vs", "d9Vs", "d8BaseVtx", "d9BaseVtx", "d8Rt", "d9Rt",
+                       "d8Ds", "d9Ds"),
+        "str_fields": (),
+        "liveness_props": frozenset({"EventuallyCleanTeardown"}),
+        "valid_props": frozenset({"HandleFvfDisjoint", "NoDanglingBoundShader",
+                                  "ShadowMatchesInnerD3d9", "StateBlockRecordingWellFormed",
+                                  "EventuallyCleanTeardown"}),
     },
 }
 

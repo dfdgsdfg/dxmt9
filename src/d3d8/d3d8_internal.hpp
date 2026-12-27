@@ -90,34 +90,10 @@ struct PsEntry {
   std::vector<DWORD> rawFunc;
 };
 
-struct DeviceShadowState {
-  DWORD activeVs = 0u;
-  DWORD activePs = 0u;
-  UINT baseVertexIndex = 0u;
-  DWORD zbias = 0u;
-  BOOL swvp = FALSE;
-  DWORD patchSegments = 0u;
-  DWORD linePattern = 0u;
-  DWORD zVisible = 0u;
-  DWORD edgeAntialias = 0u;
-};
-
-struct StateBlockMask {
-  bool vs = false;
-  bool ps = false;
-  bool baseVtx = false;
-  bool zbias = false;
-  bool swvp = false;
-  bool patchSegs = false;
-  bool linePattern = false;
-  bool zVisible = false;
-  bool edgeAntialias = false;
-};
-
 struct StateBlockEntry {
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
-  StateBlockMask mask{};
-  DeviceShadowState snapshot{};
+  D3d8StateBlockMask mask{};
+  D3d8ShadowState snapshot{};
 };
 
 class D3D8Device final : public IDirect3DDevice8 {
@@ -275,8 +251,8 @@ public:
   HRESULT STDMETHODCALLTYPE DeletePatch(UINT handle) noexcept override;
 
 private:
-  void applyShadowDelta(const StateBlockMask& mask, const DeviceShadowState& snap);
-  void captureShadowDelta(const StateBlockMask& mask, DeviceShadowState& outSnap) const;
+  void applyShadowDelta(const D3d8StateBlockMask& mask, const D3d8ShadowState& snap);
+  void captureShadowDelta(const D3d8StateBlockMask& mask, D3d8ShadowState& outSnap) const;
   void replayConstPatches(const std::vector<ParsedConstPatch>& consts);
 
   std::atomic<ULONG> refCount_{1u};
@@ -286,10 +262,10 @@ private:
 
   std::mutex wrapperCacheMutex_{};
   std::mutex stateMutex_{};
-  DeviceShadowState shadow_{};
+  D3d8ShadowState shadow_{};
   bool recordingStateBlock_ = false;
-  StateBlockMask recordingMask_{};
-  DeviceShadowState recordingValues_{};
+  D3d8StateBlockMask recordingMask_{};
+  D3d8ShadowState recordingValues_{};
 
   std::uint32_t nextVsSlot_ = 0u;
   std::uint32_t nextPsToken_ = 1u;

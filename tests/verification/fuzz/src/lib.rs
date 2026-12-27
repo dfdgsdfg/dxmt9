@@ -835,6 +835,49 @@ pub fn tbdr_chunk_certified_sequence(commands: &[TbdrChunkCommand]) -> TbdrChunk
     unsafe { dxmt9_ephyra_tbdr_chunk_certified(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct D3d8ShimCommand {
+    pub op: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub seed: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct D3d8ShimResult {
+    pub steps: u64,
+    pub decl_valid: u64,
+    pub decl_rejected: u64,
+    pub shader_valid: u64,
+    pub shader_rejected: u64,
+    pub dcl_synthesized: u64,
+    pub format_checked: u64,
+    pub wrap_hits: u64,
+    pub wrap_misses: u64,
+    pub wrap_evictions: u64,
+    pub sb_transitions: u64,
+    pub const_replays: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_d3d8_shim")]
+extern "C" {
+    fn dxmt9_ephyra_d3d8_shim(
+        commands: *const D3d8ShimCommand,
+        count: usize,
+    ) -> D3d8ShimResult;
+}
+
+pub fn d3d8_shim_sequence(commands: &[D3d8ShimCommand]) -> D3d8ShimResult {
+    unsafe { dxmt9_ephyra_d3d8_shim(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
