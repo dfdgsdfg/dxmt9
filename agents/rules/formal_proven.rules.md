@@ -22,6 +22,14 @@ their owning `specs/<domain>/requirements.md`).
   `sorry`, `admit`, or custom `axiom` declarations.
 - Build with `-DwarningAsError=true` and pass core-only `#print axioms`
   auditing (`propext`, `Classical.choice`, `Quot.sound` only; zero `sorryAx`).
+- Separate executable `*Defs`/`*Core` modules from proof-only modules
+  (`*Proofs`, `*Lemmas`, `*Sound`, `NegativeControls`, `AxiomAudit`,
+  `StatementsAudit`) so `lean_exe` validators/oracles do not transitively link
+  proof `.c.o` objects, and confine `import Lean` metaprogramming to
+  codegen-only targets (`R-VERIF-17.3`).
+- Pair `AxiomAudit.lean` with a proof-only `StatementsAudit.lean` pinning exact
+  headline theorem types so refactors cannot silently weaken or vacate proved
+  statements (`R-VERIF-17.4`).
 - Keep Lean artifacts strictly dev/test-only: never link Lean libraries or
   runtime symbols into `d3d9.dll`, `winemetal_dxmt9.dll`, or
   `winemetal_dxmt9.so`.

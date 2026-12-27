@@ -558,6 +558,32 @@ generated C++23 reflection headers across every owning domain:
   Lean 4 proofs and bounded TLA+ models DO NOT prove ARM64/x86 weak-memory
   reordering, OS thread scheduling fairness, Metal driver internals, IEEE-754
   ULP rounding, concrete GPU pixels, or wall-clock performance.
+- **R-VERIF-17.3 (Runtime-executable vs. proof-module separation)**:
+  Executable `lean_exe` targets (`*ValidatorMain`, `*OracleMain`,
+  `*CodegenMain`) MUST import only executable definition, language, parser, and
+  checker modules (`*Defs`, `*Core`, `*Lang`, `Parser`, `BitcodeDecode`,
+  `BitcodeVerify`, and equivalent runtime helpers) and MUST NOT transitively
+  import proof-only modules (`*Proofs`, `*Lemmas`, `*Sound`,
+  `NegativeControls`, `AxiomAudit`, `StatementsAudit`), ensuring proof-only
+  edits do not trigger C codegen or binary re-linking and proof `.c.o` object
+  files are excluded from runtime executables. Metaprogramming `import Lean`
+  dependencies (such as `Dxmt9Semantics/Codegen/CppExtract.lean`) MUST remain
+  isolated to codegen-only executables and MUST NOT be transitively imported
+  by runtime validators or differential oracles. Verification tooling
+  (`formal/prove.py` and Lake link-graph auditing) MUST verify that every
+  runtime `lean_exe` target's transitive import and `.rsp` link closure
+  excludes proof-only modules.
+- **R-VERIF-17.4 (Headline theorem signature pin — `StatementsAudit`)**:
+  Alongside core-only `#print axioms` checks (`AxiomAudit.lean`), every Lean 4
+  verification package MUST maintain a proof-only `StatementsAudit.lean` module
+  that type-checks exact pinned signatures (explicit typed assertions matching
+  the full statement) for all headline soundness, preservation, and
+  non-interference theorems so refactors cannot silently strengthen hypotheses,
+  drop conclusions, or make a headline theorem vacuous while `AxiomAudit.lean`
+  still passes. `StatementsAudit.lean` MUST NOT be imported by `lean_exe`
+  runtime targets and MUST be elaborated unconditionally by
+  `formal/prove.py --lean` and `dxmt9-verify-lean-*` gates (failing hard under
+  `--strict` / CI).
 - **R-VERIF-21.1–21.3 (Three-layer semantic verification triad)**:
   API-semantic translation proofs MUST combine (1) independent `Sem_D3D9` →
   `Translate` → `Sem_Metal` Lean 4 commutative theorems, (2) executable Lean

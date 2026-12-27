@@ -597,3 +597,15 @@ domain-owned formal contracts listed in the ownership table above.
   [wsi](../d3d9/wsi/spec.md), [specs/backend/](../backend/spec.md),
   [direct-wire-encode](../backend/direct-wire-encode/spec.md), and
   [surface-ops](../backend/surface-ops/spec.md).
+- **Runtime/proof module boundary (`R-VERIF-17.3`):** Separate executable
+  `*Defs`/`*Core` modules consumed by `ValidatorMain`/`OracleMain`/`CodegenMain`
+  from proof-only `*Proofs`/`*Lemmas`/`*Sound`/`NegativeControls`/`AxiomAudit`/
+  `StatementsAudit` modules compiled only under library/proof targets; isolate
+  `import Lean` metaprogramming to `Dxmt9Semantics/Codegen/CppExtract.lean`
+  (codegen-only); enforce via automated Lake import-graph / `.rsp` link-input
+  auditing so proof-only changes do not bloat or relink runtime binaries.
+- **Headline theorem signature pin (`R-VERIF-17.4`):** Pair each package's
+  `AxiomAudit.lean` and `NegativeControls.lean` with a proof-only
+  `StatementsAudit.lean` that pins exact types of headline soundness/refinement
+  theorems and runs unconditionally inside `formal/prove.py --lean` and
+  `dxmt9-verify-lean-*` gates.
