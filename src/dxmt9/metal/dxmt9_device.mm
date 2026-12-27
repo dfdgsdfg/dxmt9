@@ -5,6 +5,7 @@
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
+#include "perf/dxmt9_flight_recorder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
 #include "perf/dxmt9_upload_arena_lock_diag.hpp"
@@ -563,6 +564,9 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
   // without requiring the reporter to enable trace logging.
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9", "dxmt9 version=%s", DXMT9_VERSION_STR);
   logCapabilities(device->capabilities());
+  flight::init(util::runtimeConfig().exeBasename, DXMT9_VERSION_STR);
+  flight::record(flight::EventKind::DeviceInit, static_cast<std::uint64_t>(device->maxFrameLatency()),
+                 static_cast<std::uint64_t>(archive_prewarm::resolveMode()), 0u);
 
   // R-BACK-3.8 — surface the resolved archive path and prewarm mode in
   // present diagnostics so support reports can confirm prewarm hit the

@@ -5,11 +5,13 @@
 
 #include "dxmt9_metal4_backend.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
+#include "perf/dxmt9_flight_recorder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_present_work.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -478,9 +480,18 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
                          static_cast<unsigned>(fixedSlot->count),
                          fbErr.domain ? fbErr.domain.UTF8String : "nil",
                          static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
+              flight::record(flight::EventKind::CommitError, fixedSlot->firstSeq,
+                             fixedSlot->count, static_cast<std::uint64_t>(fbErr.code), 1);
+              (void)flight::dump(flight::DumpReason::GpuError, "mtl4-commit-feedback-error");
             }
             const double gpuStart = feedback.GPUStartTime;
             const double gpuEnd = feedback.GPUEndTime;
+            if (ok) {
+              const std::uint64_t gpuDurUs =
+                  (gpuEnd > gpuStart) ? static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1e6) : 0u;
+              flight::record(flight::EventKind::CommitComplete, fixedSlot->firstSeq,
+                             fixedSlot->count, gpuDurUs);
+            }
             Metal4Context* ctx = fixedSlot->ctx;
             const std::uint64_t fbFirstSeq = fixedSlot->firstSeq;
             const std::uint32_t fbCount = fixedSlot->count;
@@ -517,9 +528,18 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
                          static_cast<unsigned>(state->count),
                          fbErr.domain ? fbErr.domain.UTF8String : "nil",
                          static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
+              flight::record(flight::EventKind::CommitError, state->firstSeq, state->count,
+                             static_cast<std::uint64_t>(fbErr.code), 1);
+              (void)flight::dump(flight::DumpReason::GpuError, "mtl4-commit-feedback-error");
             }
             const double gpuStart = feedback.GPUStartTime;
             const double gpuEnd = feedback.GPUEndTime;
+            if (ok) {
+              const std::uint64_t gpuDurUs =
+                  (gpuEnd > gpuStart) ? static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1e6) : 0u;
+              flight::record(flight::EventKind::CommitComplete, state->firstSeq, state->count,
+                             gpuDurUs);
+            }
             Metal4Context* ctx = state->ctx;
             const std::uint64_t fbFirstSeq = state->firstSeq;
             const std::uint32_t fbCount = state->count;
@@ -532,6 +552,7 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
       }
 
       [q commit:rawCbs.data() count:count options:rawOpts];
+      flight::record(flight::EventKind::CommitSubmit, firstSeq, count, mtlDrawable ? 1u : 0u);
 
       if (mtlDrawable) {
         [q signalDrawable:mtlDrawable];
@@ -658,6 +679,9 @@ bool Metal4Context::waitForGpuSeq(std::uint64_t targetSeq) noexcept {
   if (targetSeq == 0 || queryCompletedSeq() >= targetSeq) {
     return true;
   }
+  const auto waitStart = std::chrono::steady_clock::now();
+  const std::uint64_t timeoutMs = flight::hangTimeoutMs();
+  bool dumpedTimeout = false;
   if (@available(macOS 26.0, *)) {
     while (queryCompletedSeq() < targetSeq) {
       metal_base::RetainedObjC<metal_base::MtlSharedEventTag> waitEv;
@@ -678,6 +702,23 @@ bool Metal4Context::waitForGpuSeq(std::uint64_t targetSeq) noexcept {
       if (waitEv) {
         [metal_direct::objcGet<id<MTLSharedEvent>>(waitEv) waitUntilSignaledValue:waitVal
                                                                         timeoutMS:50];
+        if (timeoutMs > 0u && !dumpedTimeout) {
+          const auto elapsedMs = static_cast<std::uint64_t>(
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - waitStart)
+                  .count());
+          if (elapsedMs >= timeoutMs) {
+            dumpedTimeout = true;
+            const std::uint64_t completedNow = queryCompletedSeq();
+            flight::record(flight::EventKind::WaitTimeout, targetSeq, completedNow, elapsedMs);
+            util::logf(util::LogLevel::Warn, "dxmt9-metal4",
+                       "waitForGpuSeq timeout after %llums: targetSeq=%llu completedSeq=%llu",
+                       static_cast<unsigned long long>(elapsedMs),
+                       static_cast<unsigned long long>(targetSeq),
+                       static_cast<unsigned long long>(completedNow));
+            (void)flight::dump(flight::DumpReason::GpuTimeout, "metal4-wait-gpu-seq-timeout");
+          }
+        }
       } else {
         break;
       }
@@ -691,11 +732,37 @@ bool Metal4Context::waitForSeq(std::uint64_t targetSeq) noexcept {
   if (targetSeq == 0 || completedSeq_.load(std::memory_order_acquire) >= targetSeq) {
     return true;
   }
+  const auto waitStart = std::chrono::steady_clock::now();
+  const std::uint64_t timeoutMs = flight::hangTimeoutMs();
+  bool dumpedTimeout = false;
   std::unique_lock lock(completionMutex_);
   completionWaitersAtomic_.fetch_add(1u, std::memory_order_seq_cst);
-  completionCv_.wait(lock, [this, targetSeq] {
-    return completedSeq_.load(std::memory_order_seq_cst) >= targetSeq;
-  });
+  while (completedSeq_.load(std::memory_order_seq_cst) < targetSeq) {
+    if (completionCv_.wait_for(lock, std::chrono::milliseconds(500), [this, targetSeq] {
+          return completedSeq_.load(std::memory_order_seq_cst) >= targetSeq;
+        })) {
+      break;
+    }
+    if (timeoutMs > 0u && !dumpedTimeout) {
+      const auto elapsedMs = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - waitStart)
+              .count());
+      if (elapsedMs >= timeoutMs) {
+        dumpedTimeout = true;
+        const std::uint64_t completedNow = completedSeq_.load(std::memory_order_acquire);
+        lock.unlock();
+        flight::record(flight::EventKind::WaitTimeout, targetSeq, completedNow, elapsedMs);
+        util::logf(util::LogLevel::Warn, "dxmt9-metal4",
+                   "waitForSeq timeout after %llums: targetSeq=%llu completedSeq=%llu",
+                   static_cast<unsigned long long>(elapsedMs),
+                   static_cast<unsigned long long>(targetSeq),
+                   static_cast<unsigned long long>(completedNow));
+        (void)flight::dump(flight::DumpReason::GpuTimeout, "metal4-wait-seq-timeout");
+        lock.lock();
+      }
+    }
+  }
   completionWaitersAtomic_.fetch_sub(1u, std::memory_order_release);
   return true;
 }

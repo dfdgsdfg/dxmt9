@@ -169,7 +169,12 @@ DirectEncodeQueue::FailStopNotification DirectEncodeQueue::enterFailStopLocked(
   }
   publishHealthWordLocked();
   broadcast();
-  return FailStopNotification{failStopNotifierFn_, failStopNotifierCtx_};
+  return FailStopNotification{
+      failStopNotifierFn_,
+      failStopNotifierCtx_,
+      shutdown ? nullptr : flightFailStopFn_,
+      shutdown ? nullptr : flightFailStopCtx_,
+  };
 }
 
 void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,

@@ -8,6 +8,7 @@
 #include "dxmt9_shader_archive.hpp"
 #include "dxmt9_shader_backend_adt.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
+#include "perf/dxmt9_flight_recorder.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_shader_air_cache_axes.hpp"
@@ -1558,6 +1559,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
                     1u, std::memory_order_relaxed);
               }
               logAirPsoFallbackOnce(sourceKey, mslKey);
+              flight::record(flight::EventKind::AirPsoFallback, sourceKey.hash, mslKey.hash, 1u);
               usedMslPsoFallback = true;
             } else {
               failureStage = PipelineBuildFailureStage::Pso;
@@ -1583,6 +1585,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       if (!pso) {
         countPipelineBuildFailure(failureStage);
         logPipelineBuildFailureOnce(failureStageName, effectiveKey, failureSourceHash);
+        flight::record(flight::EventKind::PsoBuildFail, effectiveKey.hash,
+                       static_cast<std::uint64_t>(failureStage), effectiveKey.airBackend ? 1u : 0u,
+                       1);
       } else {
         @autoreleasepool {
           metal_direct::setPipelineLabelDirect(

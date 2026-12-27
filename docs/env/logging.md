@@ -18,6 +18,10 @@ for global notes.
 | `DXMT9_TRACE_FILE` | Trace output file | unset |
 | `DXMT9_TRACE_RENDER` | Trace render encoder | unset |
 | `DXMT9_TRACE_QUEUE` / `DXMT9_TRACE_QUEUE_FROM` | Trace queue events | unset |
+| `DXMT9_FLIGHT` | Lock-free always-on flight recorder (`1`/`on`, `exit` to also dump on normal exit, `0`/`off` to disable) | `1` |
+| `DXMT9_FLIGHT_PATH` | Directory for automatic `<exe>.flight` dumps on GPU error, wait timeout, fail-stop, or `SIGABRT` | `~/Library/Logs/dxmt9` |
+| `DXMT9_FLIGHT_TIMEOUT_MS` | GPU wait timeout threshold (ms) before emitting a `gpu_timeout` `.flight` dump (`0` disables timeout dump) | `10000` |
+| `DXMT9_FLIGHT_NO_SIGNAL` | Skip installing the `SIGABRT` crash-dump handler (`1`/`0`; `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGTRAP` are never hooked) | `0` |
 
 ## Native Perfetto Capture
 

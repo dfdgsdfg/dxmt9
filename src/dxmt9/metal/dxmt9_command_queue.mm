@@ -16,6 +16,7 @@
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_resource_initializer.hpp"
+#include "perf/dxmt9_flight_recorder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
@@ -87,11 +88,20 @@ CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits 
     tracing::register_owner(this);
     tracing::register_owner(&directEncodeQueue_);
   }
+  directEncodeQueue_.setFlightFailStopObserver(
+      [](void* ctx) noexcept {
+        auto* q = static_cast<CommandQueue*>(ctx);
+        const auto p = q->directEncodeQueue().queryProgressFast();
+        flight::record(flight::EventKind::FailStop, p.lastAdmittedSeqId, p.completedSeqId, 0u);
+        (void)flight::dump(flight::DumpReason::FailStop, "direct-encode-queue-failstop");
+      },
+      this);
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
 CommandQueue::~CommandQueue() {
   abortPresentOrdinalWaits();
   if (metal4_) (void)drainDirectEncodeQueue();
+  directEncodeQueue_.clearFlightFailStopObserver();
   directEncodeQueue_.requestShutdown();
   if (directEncodeThread_.joinable()) directEncodeThread_.join();
   initializer_.reset();
@@ -199,7 +209,8 @@ void CommandQueue::syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept 
   // C20: wake any waiters blocked across fail-stop recovery/floor advancement.
   presentCompletedCv_.notify_all();
 }
-void CommandQueue::notePresentDequeued(std::uint64_t) {
+void CommandQueue::notePresentDequeued(std::uint64_t ordinal) {
+  flight::record(flight::EventKind::PresentComplete, ordinal, completedSeqIdAcquire(), 0u);
   shaderArchive_.notePresent();
 }
 void CommandQueue::requestSchedulingStopLocked() noexcept {

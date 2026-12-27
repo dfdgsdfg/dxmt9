@@ -199,3 +199,11 @@ tracing_batch_transport_spec = executable('dxmt9-tracing-batch-transport-spec',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc],
   dependencies: dependency('threads'))
 test('dxmt9-tracing-batch-transport-spec', tracing_batch_transport_spec, suite: ['observability', 'cpu'])
+
+flight_recorder_spec = executable(
+  'dxmt9-flight-recorder-spec',
+  'flight_recorder_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_perf_cpu_test_dep, dxmt9_util_dep, dependency('threads')],
+)
+test('dxmt9-flight-recorder-spec', flight_recorder_spec, suite: ['observability', 'cpu'])

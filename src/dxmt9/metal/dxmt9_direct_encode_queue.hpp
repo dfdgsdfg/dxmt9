@@ -156,6 +156,16 @@ public:
     failStopNotifierFn_ = nullptr;
     failStopNotifierCtx_ = nullptr;
   }
+  void setFlightFailStopObserver(FailStopNotifierFn fn, void* ctx) noexcept {
+    std::lock_guard lock(mutex_);
+    flightFailStopFn_ = fn;
+    flightFailStopCtx_ = ctx;
+  }
+  void clearFlightFailStopObserver() noexcept {
+    std::lock_guard lock(mutex_);
+    flightFailStopFn_ = nullptr;
+    flightFailStopCtx_ = nullptr;
+  }
   bool pollSharedCommandIngest(DirectQueueItem* directOut = nullptr,
                                bool* tookDirect = nullptr) noexcept;
   void syncSharedFlushRequestNow() noexcept {
@@ -227,7 +237,10 @@ private:
   struct FailStopNotification {
     FailStopNotifierFn fn = nullptr;
     void* ctx = nullptr;
+    FailStopNotifierFn flightFn = nullptr;
+    void* flightCtx = nullptr;
     void dispatch() const noexcept {
+      if (flightFn) flightFn(flightCtx);
       if (fn) fn(ctx);
     }
   };
@@ -333,6 +346,8 @@ private:
   void* ingestCtx_ = nullptr;
   FailStopNotifierFn failStopNotifierFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   void* failStopNotifierCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
+  FailStopNotifierFn flightFailStopFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
+  void* flightFailStopCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};
   std::shared_ptr<void> sharedProgressOwner_;
   std::atomic<D9CSharedQueueProgress*> sharedProgressAtomic_{nullptr};

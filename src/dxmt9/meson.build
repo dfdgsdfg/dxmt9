@@ -116,6 +116,7 @@ dxmt9_runtime_srcs = files(
   'present/dxmt9_presenter.mm',
   'present/dxmt9_presenter_macdrv.mm',
   'perf/dxmt9_debug_trace.cpp',
+  'perf/dxmt9_flight_recorder.cpp',
   'perf/dxmt9_perf_counters.cpp',
   'perf/dxmt9_perf_counters_output.cpp',
   'perf/dxmt9_perf_counters_report.cpp',
@@ -134,6 +135,7 @@ dxmt9_tbdr_validator_client_src = files(
 )
 dxmt9_direct_wire_cpu_srcs = dxmt9_direct_metal_encoder_core_src + dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src + dxmt9_direct_encode_queue_src
 dxmt9_perf_cpu_srcs = files(
+  'perf/dxmt9_flight_recorder.cpp',
   'perf/dxmt9_upload_arena_lock_diag.cpp',
   'perf/dxmt9_perf_counters.cpp',
   'perf/dxmt9_perf_counters_output.cpp',
