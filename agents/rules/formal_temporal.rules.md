@@ -68,6 +68,9 @@ while TLC retains bounded liveness properties and named
 - Register every `*_Proofs.tla` module in `[[tlaps]]` inside
   `formal/tla/MANIFEST.toml` (unlisted on-disk `*_Proofs.tla` files fail
   inventory checks).
+- Reserve TLAPS proof modules for multi-agent concurrency state machines not
+  already proved as full protocols in Lean 4, avoiding duplicate protocol
+  maintenance alongside `Dxmt9Rings` and differential-oracle suites.
 - Keep proof modules free of `OMITTED`, `AXIOM`, and `ASSUMPTION`
   declarations (`formal/prove.py --tlaps` strips comments and audits source
   before invoking `tlapm`).

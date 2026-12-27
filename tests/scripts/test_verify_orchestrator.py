@@ -424,7 +424,7 @@ class VerifyOrchestratorTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(inv.returncode, 0, inv.stdout + inv.stderr)
-        self.assertIn("4 proof modules", inv.stdout)
+        self.assertIn("3 proof modules", inv.stdout)
 
         typo = subprocess.run(
             [

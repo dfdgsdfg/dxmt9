@@ -2806,13 +2806,6 @@ min_obligations = 1
 required_theorems = ["RetainedSafety"]
 
 [[tlaps]]
-model = "SharedCommandRing"
-domain = "rings"
-proof = "SharedCommandRing_Proofs"
-min_obligations = 1
-required_theorems = ["NormalSafety"]
-
-[[tlaps]]
 model = "QueryReplayReceipt"
 domain = "queries"
 proof = "QueryReplayReceipt_Proofs"
