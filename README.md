@@ -53,7 +53,7 @@ points, stated plainly:
 
 ## Performance
 
-Measured on **2026-12-25–27** on Apple M1 using native **ARM64 Wine (FEX)**.
+Measured on **2026-12-24–25** on Apple M1 using native **ARM64 Wine (FEX)**.
 Each value comes from one run, so treat small differences as inconclusive. For
 **x86_64 Wine (Rosetta 2)** benchmarks (CrossOver 26.3, CrossOver Preview
 x86_64, Gcenx Wine 11.16, and Sikarugir 11.0), see
@@ -64,21 +64,21 @@ x86_64, Gcenx Wine 11.16, and Sikarugir 11.0), see
 Average FPS from the 3DMark `.3dr` file, the Street Fighter IV result screen,
 or the Unigine Heaven `log.html` Phoronix summary.
 
-| Workload | Resolution | dxmt9 (CrossOver Preview ARM64 + FEX 2611.1) | DXVK / KosmicKrisp (CrossOver Preview ARM64 + FEX 2611.1) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
+| Workload | Resolution | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 3DMark05 GT1 | 1024×768 | `97.92` | `95.07` | `98.82` | `86.77` |
-| 3DMark05 GT2 | 1024×768 | `74.65` | `74.79` | `76.69` | `69.37` |
-| 3DMark05 GT3 | 1024×768 | `193.23` | `125.04` | `194.40` | `114.73` |
-| 3DMark06 GT1 | 1280×800 | `66.42` | `62.18` | `67.11` | `56.75` |
-| 3DMark06 GT2 | 1280×800 | `73.10` | `66.98` | `73.42` | `62.60` |
-| 3DMark06 HDR1 | 1280×800 | `145.13` | `42.05` | `146.12` | `40.88` |
-| 3DMark06 HDR2 | 1280×800 | `80.60` | `48.12` | `80.76` | `46.08` |
-| Street Fighter IV | 1280×800 | `280.25` | `13.57` | `256.75` | `13.31` |
-| Unigine Heaven 4.0 (High) | 1280×720 | `78.30` | `43.35` | `75.40` | `45.87` |
+| 3DMark05 GT1 | 1024×768 | `145.73` | — | `98.82` | `86.77` |
+| 3DMark05 GT2 | 1024×768 | `129.93` | — | `76.69` | `69.37` |
+| 3DMark05 GT3 | 1024×768 | `251.29` | — | `194.40` | `114.73` |
+| 3DMark06 GT1 | 1280×800 | `102.01` | — | `67.11` | `56.75` |
+| 3DMark06 GT2 | 1280×800 | `112.51` | — | `73.42` | `62.60` |
+| 3DMark06 HDR1 | 1280×800 | `173.42` | — | `146.12` | `40.88` |
+| 3DMark06 HDR2 | 1280×800 | `131.52` | — | `80.76` | `46.08` |
+| Street Fighter IV | 1280×800 | — | — | `256.75` | `13.31` |
+| Unigine Heaven 4.0 (High) | 1280×720 | — | — | `75.40` | `45.87` |
 
-The low DXVK / KosmicKrisp result in Street Fighter IV reproduces on CrossOver
-Preview ARM64 + FEX (`13.57 FPS`), Hadron 0.4.1 (`13.31 FPS`, `App: 7.38GB`,
-consistent with the 2026-12-16 run), and Sikarugir 11.0 under Rosetta 2 (see
+The low DXVK / KosmicKrisp result in Street Fighter IV on Hadron 0.4.1
+(`13.31 FPS`, `App: 7.38GB`, consistent with the 2026-12-16 run) also
+reproduces on Sikarugir 11.0 under Rosetta 2 (see
 [docs/performance_x86_64.md](docs/performance_x86_64.md)); the root cause is
 unknown.
 
@@ -87,36 +87,35 @@ unknown.
 Minimum / average / maximum FPS from the benchmark's `.result` file at
 1280×720.
 
-| Scene | dxmt9 (CrossOver Preview ARM64 + FEX 2611.1) | DXVK / KosmicKrisp (CrossOver Preview ARM64 + FEX 2611.1) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
+| Scene | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
 | --- | ---: | ---: | ---: | ---: |
-| Day | `60.43` / `134.03` / `228.08` | `64.39` / `87.68` / `99.67` | `59.64` / `121.20` / `180.84` | `65.52` / `88.06` / `99.45` |
-| Night | `48.69` / `142.55` / `302.82` | `49.67` / `100.24` / `134.86` | `56.93` / `130.93` / `230.96` | `54.85` / `98.23` / `120.86` |
-| Rain | `65.54` / `160.88` / `309.89` | `44.80` / `105.87` / `134.72` | `60.07` / `148.18` / `256.20` | `74.54` / `103.96` / `123.28` |
-| Sunshafts | `50.54` / `126.10` / `198.95` | `44.67` / `81.74` / `96.16` | `51.83` / `114.47` / `160.27` | `57.39` / `79.34` / `90.33` |
+| Day | — | — | `59.64` / `121.20` / `180.84` | `65.52` / `88.06` / `99.45` |
+| Night | — | — | `56.93` / `130.93` / `230.96` | `54.85` / `98.23` / `120.86` |
+| Rain | — | — | `60.07` / `148.18` / `256.20` | `74.54` / `103.96` / `123.28` |
+| Sunshafts | — | — | `51.83` / `114.47` / `160.27` | `57.39` / `79.34` / `90.33` |
 
-Unmodified CrossOver Preview `20261223` (`27.0.0.41531`,
-`wine-12.0-rc2-8967-ga92c2647f93`) bundles `FEX-2604` (which hits a `wow64.dll`
-stack overflow on Street Fighter IV and Call of Pripyat) and `DXVK / MoltenVK`
-(`cxaddon-1.10.3` / MoltenVK `0.2.2018`, which fails Metal shader compilation on
-macOS 27.0.1). Both CrossOver Preview ARM64 columns were measured through a
-non-destructive `CX_ROOT` overlay that leaves `CrossOver Preview.app`
-untouched, overlaying `FEX-2611.1-15-gb7e58c1` (from Hadron 0.4.2) and, for
-the DXVK comparison lane, the arm64 Vulkan loader (`libvulkan.1.dylib` from
-Hadron 0.4.1 staged as `libMoltenVK.dylib`) routing to LunarG `1.4.370.0`
-`KosmicKrisp 26.99.99`.
+Cells marked — on CrossOver Preview 20261223 (ARM64) reflect bundled
+`DXVK / MoltenVK` (`cxaddon-1.10.3` / MoltenVK `0.2.2018`) failing Metal
+shader compilation on macOS 27.0.1 on both ARM64 and x86_64, `Street Fighter
+IV` stalling on the CAPCOM logo on both `dxmt9` and builtin `WineD3D` due to a
+CrossOver Preview 20261223 WoW64/FEX `wow64.dll` stack overflow, and
+`S.T.A.L.K.E.R.: Call of Pripyat` hitting the same `wow64.dll+0x1c2d4` stack
+overflow pre-D3D9 (or livelocking on the loading screen in FEX
+`_sigtramp`/`NtProtectVirtualMemory` under `FEX_SMCCHECKS=full`); `Unigine
+Heaven` was not run on CrossOver Preview ARM64.
 
 ### Provenance
 
 | Item | Version or setting |
 | --- | --- |
 | Machine | MacBook Air, Apple M1 (8-core GPU), 16 GB, macOS 27.0.1 |
-| Wine (CrossOver Preview ARM64 + FEX) | CrossOver Preview 20261223 (27.0.0.41531; `wine-12.0-rc2-8967-ga92c2647f93`) + non-destructive `CX_ROOT` overlay (`Hadron 0.4.2` `FEX-2611.1-15-gb7e58c1`, `FEX_DISKCACHE=1`, `FEX_X87REDUCEDPRECISION=1`, `legacy-macdrv-symbols`; DXVK lane additionally overlays Hadron 0.4.1 `libvulkan.1.dylib` → `libMoltenVK.dylib`) |
+| Wine (CrossOver Preview ARM64) | CrossOver Preview 20261223 (27.0.0.41531; `wine-12.0-rc2-8967-ga92c2647f93`, ARM64 host, x86 games through FEX, `legacy-macdrv-symbols`) |
 | Wine (Hadron) | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, FEX 2611.1, `FEX_DYNAMICL1CACHE=0`, `FEX_X87REDUCEDPRECISION=1`) |
-| dxmt9 | `v0.2.2-6-g88f7a38c+` (PE) / `v0.2.2-9-g2cdcfb06+` (unixlib) on CrossOver Preview ARM64 + FEX; `v0.1.1-56-g13eb36db+` (release ThinLTO; Heaven includes `d3d9_vidmem_accounting.hpp` fix) on Hadron 0.4.1 |
-| DXVK | `v3.2.1` (`v3.2.1-gplasync`, Sikarugir macOS build, `DXVK_ASYNC` unset) |
-| KosmicKrisp | LunarG Vulkan SDK `1.4.370.0` (`KosmicKrisp 26.99.99`, `arm64`) on both CrossOver Preview ARM64 + FEX and Hadron 0.4.1 |
+| dxmt9 | `v0.1.1-56-g13eb36db+` (release ThinLTO; Hadron Wine-builtin & CrossOver Preview ARM64 app-local; Heaven includes `d3d9_vidmem_accounting.hpp` fix) |
+| DXVK | `v3.2.1`, Sikarugir macOS `gplasync` build (`DXVK_ASYNC` unset) |
+| KosmicKrisp | LunarG Vulkan SDK `1.4.370.0` (`KosmicKrisp 26.99.99`, `arm64`) on Hadron |
 | Presentation | VSync off |
-| Wine sync | `WINEESYNC=0`; `WINEMSYNC=1` for Street Fighter IV on `dxmt9` (CrossOver Preview ARM64 + FEX) and on Hadron 0.4.1 (`0` elsewhere, including Street Fighter IV on DXVK / KosmicKrisp CrossOver Preview ARM64 + FEX where `WINEMSYNC=1` deadlocked on `wine-12.0-rc2` before menu input) |
+| Wine sync | `WINEESYNC=0`; `WINEMSYNC=1` for Street Fighter IV on Hadron (`0` elsewhere) |
 | 3DMark06 resolution | 16:10 mode filter (`d3d9.forceAspectRatio=16:10`) |
 | Call of Pripyat | D3D9 High, `renderer_r2.5`, `-max-threads 2`, `snd_targets 32`, `snd_efx off` |
 | Unigine Heaven 4.0 | D3D9, High, `sound_app=null`, Phoronix 26-scene sweep |
