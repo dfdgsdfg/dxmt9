@@ -1,11 +1,11 @@
 ---
 type: "Spec Requirements"
-title: "Zero-Copy UMA, Dynamic Rename, and Lock-Free Lifetime Requirements"
-description: "Normative contracts for Apple Silicon zero-copy UMA upload rings, sub-allocation dynamic rename, dense device-local resource IDs, and lock-free sequence-ID lifetime reclamation (R-BACK-48.x)."
+title: "Shared UMA Rings, Dynamic Rename, and Lock-Free Lifetime Requirements"
+description: "Normative contracts for Apple Silicon shared UMA upload rings, sub-allocation dynamic rename, dense device-local resource IDs, and lock-free sequence-ID lifetime reclamation (R-BACK-48.x)."
 tags: [specs, backend, uma, rename, lock-free, lifetime, requirements]
 ---
 
-# Zero-Copy UMA, Dynamic Rename & Lock-Free Lifetime Requirements (`R-BACK-48.x`)
+# Shared UMA Rings, Dynamic Rename & Lock-Free Lifetime Requirements (`R-BACK-48.x`)
 
 `dxmt9` targets Apple Silicon Unified Memory Architecture (UMA) exclusively on
 Metal 4 (`R-BACK-47.1`). Legacy discrete-GPU staging (`MTLStorageModeManaged`),
@@ -19,7 +19,7 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
 
 ---
 
-## 1. Apple Silicon UMA Storage & Zero-Copy Upload Ring
+## 1. Apple Silicon UMA Storage & Shared Upload Ring
 
 - **R-BACK-48.1 (UMA-only storage mode mapping)**
   D3D9 pool/usage combinations must map deterministically to Apple Silicon UMA
@@ -32,7 +32,7 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   | `D3DPOOL_DEFAULT` | none / `RENDERTARGET` / `DEPTHSTENCIL` | `MTLStorageModePrivate` (or `MTLStorageModeMemoryless` strictly under `TBDR` `R-BACK-46.6`) |
   | `D3DPOOL_DEFAULT` | `D3DUSAGE_DYNAMIC` | `MTLStorageModeShared` (UMA rename slab ring) |
   | `D3DPOOL_MANAGED` | any | `MTLStorageModeShared` (direct UMA backing; no discrete staging copy) |
-  | `D3DPOOL_SYSTEMMEM` | any | Host allocation + `SharedUploadRing` zero-copy GPU transfer on `UpdateTexture`/`UpdateSurface` |
+  | `D3DPOOL_SYSTEMMEM` | any | Host allocation + `SharedUploadRing` UMA upload on `UpdateTexture`/`UpdateSurface` |
   | `D3DPOOL_SCRATCH` | any | Host allocation only (never reaches GPU) |
 
 - **R-BACK-48.2 (GPU-visible data rings)**
@@ -76,7 +76,7 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   range (`NoOverwriteByteRange.tla`). Out-of-bounds or overflowing ranges must
   be rejected before any memory write.
 
-- **R-BACK-48.6 (Zero-copy texture upload and `D3DPOOL_MANAGED` versioning)**
+- **R-BACK-48.6 (Direct UMA texture upload and `D3DPOOL_MANAGED` versioning)**
   1. **Texture uploads:** `LockRect`/`UnlockRect` and `UpdateTexture` payloads
      must write into `SharedUploadRing` and encode asynchronous GPU
      `copyFromBuffer:toTexture:` (`UmaTextureUploadAndDynamicStream.tla`,
@@ -131,7 +131,7 @@ and bounded formal refinement (`R-VERIF-1.5`–`1.8`).
   `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla`,
   `ResourceLifetime.tla`, `WireObjectRegistry.tla`, `ProducerMarkReclaim.tla`,
   `SurfaceUploadRing.tla`, `InlineTextureStaging.tla`), native property tests,
-  and observable zero-copy hit-rate counters (`uma_ring_tex_zero_copy_hits`).
+  and observable direct-ring hit-rate counters (`uma_ring_tex_zero_copy_hits`).
 
 ---
 

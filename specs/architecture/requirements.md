@@ -25,7 +25,7 @@ PE/unix boundary:
   getters, state blocks, and HRESULT policy.
 - PE shared-ring writer owns `D3DCREATE_MULTITHREADED` entry serialization,
   dirty-delta filtering, flat 8-byte aligned POD command emission into
-  `SharedCommandRing`, zero-copy UMA writes into `SharedUploadRing`, lock-free
+  `SharedCommandRing`, direct UMA writes into `SharedUploadRing`, lock-free
   `SharedQueryTable` polling, cursor publication, and conditional doorbell
   wakes (`R-BACK-45.15`–`45.17`, `R-BACK-48.2`).
 - `winemetal` bridge owns ABI marshalling only (negotiation, conditional
@@ -61,7 +61,7 @@ must not create a second backend execution architecture.
 ## 2. Data-Oriented Design
 
 **R-ARCH-2.1** Hot-path communication must be expressed as flat, pointer-free
-POD command records in `SharedCommandRing`, paired with zero-copy UMA payloads
+POD command records in `SharedCommandRing`, paired with shared UMA payloads
 in `SharedUploadRing` and `SharedConstRing`, query slots in `SharedQueryTable`, and
 fixed-capacity worker-owned flat state (`DirectEncodeState`) on the Encode
 thread (`R-BACK-45.15`, `R-BACK-48.2`).
@@ -92,7 +92,7 @@ per-draw system-heap allocation is forbidden.
 
 **R-ARCH-2.6** Architecture-sensitive performance regressions must be measured by
 logical D3D9 operation count, doorbell wake vs. elided-wake counts, ring-full
-stalls, `SharedUploadRing` zero-copy hits vs. spill fallbacks, warm-path heap
+stalls, `SharedUploadRing` direct-ring hits vs. spill fallbacks, warm-path heap
 allocation count, payload bytes, and frame or boundary-isolated CPU timing.
 
 **R-ARCH-2.7** The architecture design must keep an end-to-end render flow from
@@ -243,14 +243,14 @@ invariant `presentCompletedSeqId <= completedSeqId`.
 
 **R-ARCH-6.9** Pacing independence must be observable via counters for ring
 occupancy, `completedSeqId - presentCompletedSeqId` spread, `SharedUploadRing`
-occupancy and zero-copy hits, doorbell wakes vs. elided wakes, and wait time
+occupancy and direct-ring hits, doorbell wakes vs. elided wakes, and wait time
 attributed to each signal separately.
 
 *Retired:* `R-ARCH-6.10` through `R-ARCH-6.21` (retired pre-DirectWire replay
 and parallel partition contracts).
 
 **R-ARCH-6.22** Application-thread submission work must stay minimal: state-shadow
-delta compression, flat POD packet emission into `SharedCommandRing`, zero-copy
+delta compression, flat POD packet emission into `SharedCommandRing`, direct UMA
 payload write into `SharedUploadRing`, monotonic cursor publication, and
 conditional doorbell wake only when `consumerSleeping != 0` or a hard sync
 fence requires it.
@@ -307,7 +307,7 @@ GPU-read ranges remain reserved through their last GPU use. An ordered
 CPU-only transfer may retire its source after consumption.
 
 **R-ARCH-7.6** Conformance to this section must be evidenced by per-class copy
-and byte counters, `SharedUploadRing` zero-copy hit counters, doorbell wake vs.
+and byte counters, `SharedUploadRing` direct-ring hit counters, doorbell wake vs.
 elided-wake counts, and warm-path heap-allocation counters (`R-ARCH-2.6`).
 
 **R-ARCH-7.7** Copy/materialization ledger classes must distinguish PE command
@@ -406,7 +406,7 @@ cache-line-partitioned Control Page must reserve at least
 `max(4 KiB, hostPageSize)`.
 
 **R-ARCH-8.7** *(Host-neutral optimization portability.)* Core architectural
-optimizations (Shared-Ring flat opcode transport, zero-copy UMA upload rings,
+optimizations (Shared-Ring flat opcode transport, shared UMA upload rings,
 TBDR pass/barrier scheduling, shader IR/PSO compilation, and the Metal 4 native
 backend) must remain host-architecture-neutral so they deliver gains on current
 Rosetta 2 `x86_64` Wine and carry over without redesign to native ARM64EC Wine.

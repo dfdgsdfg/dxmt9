@@ -1413,7 +1413,7 @@ owner-internal final wire until settlement/reset. Re-emission counts repeated
 physical work without double-retaining the fixed buffer. The admission timer
 deliberately spans the complete atomic owner transaction, including retain and
 PendingDelta settlement, and therefore is an inclusive, non-additive transaction
-cost rather than a memcpy-only sample. Segmented emission remains zero-copy and
+cost rather than a memcpy-only sample. Segmented emission avoids an extra copy and
 must be classified as `view.pe.wire-final`, rather than charged as an
 ExactFixed copy, when its lifetime observation is connected separately.
 

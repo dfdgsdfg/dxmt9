@@ -19,7 +19,7 @@ Prior art and design mapping are documented in
 
 ```mermaid
 flowchart LR
-  PE["PE state shadow + SPSC ring writer"] -->|"0-copy UMA write + release seq"| RING["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing + SharedQueryTable"]
+  PE["PE state shadow + SPSC ring writer"] -->|"direct UMA write + release seq"| RING["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing + SharedQueryTable"]
   PE -.->|"conditional wine_unix_call doorbell"| ENC["Encode thread: copy-once validate + DirectEncodeState + Conservative/TBDR + Metal 4"]
   RING -->|"single-pass decode (reclaims consumerSeq)"| ENC
   ENC -->|"MTL4CommandBuffers + GPU waterline"| GPU["Metal 4 / Finish: reclaim UMA upload ring, allocators, residency & handles"]
@@ -29,9 +29,9 @@ flowchart LR
 
 | Owner | Responsibility |
 |---|---|
-| PE D3D9 | COM validation, `D3DCREATE_MULTITHREADED` entry serialization, getters, state blocks, dirty-delta filtering, `SharedCommandRing` writes, zero-copy `SharedUploadRing` writes, and lock-free `SharedQueryTable` reads |
+| PE D3D9 | COM validation, `D3DCREATE_MULTITHREADED` entry serialization, getters, state blocks, dirty-delta filtering, `SharedCommandRing` writes, direct `SharedUploadRing` UMA writes, and lock-free `SharedQueryTable` reads |
 | PE bridge | ABI marshalling only: negotiation, conditional doorbell wake, oversized fallback, hard sync drains, and WSI bootstrap |
-| Three Lock-Free Shared Rings | 128B cache-line split `D9CSharedQueueProgress`, low-4GB `SharedCommandRing`, zero-copy GPU-visible UMA `SharedUploadRing`, and lock-free `SharedQueryTable` (`R-BACK-45.15`, `R-BACK-48.2`) |
+| Three Lock-Free Shared Rings | 128B cache-line split `D9CSharedQueueProgress`, low-4GB `SharedCommandRing`, GPU-visible UMA `SharedUploadRing`, and lock-free `SharedQueryTable` (`R-BACK-45.15`, `R-BACK-48.2`) |
 | Encode thread | Copy-once TOCTOU validation, lock-free dense ID lookup (`DenseDeviceSlotTable`), persistent flat `DirectEncodeState`, dirty domains, `Conservative`/`TBDR` pass lowering (`R-BACK-46.*`), `CbHazardTracker`, and Metal 4 encoding (`R-BACK-47.*`) |
 | Presenter | Drawable acquisition, `CAMetalLayer` residency, and tail Present |
 | GPU/Finish | Ordered completion (`completedSeqId` / `presentCompletedSeqId`) via `MTL4CommitFeedback` and lock-free waterline reclamation of UMA slices, rename slabs, allocators, residency removals, and handles (`R-BACK-48.8`) |
@@ -145,7 +145,7 @@ sequenceDiagram
   `MTL4ArgumentTable`, split `MTLResidencySet`, global `Untracked` + explicit
   barriers, and `SerializerGate` compiler/archive concurrency (`R-BACK-47.1`–`47.9`).
 - [Memory & lifetime spec](memory-lifetime/spec.md): Apple Silicon UMA storage
-  matrix, zero-copy `SharedUploadRing`, sub-allocation dynamic rename, dense
+  matrix, shared UMA `SharedUploadRing`, sub-allocation dynamic rename, dense
   generation-tagged slot tables, and sequence-ID dual reclamation (`R-BACK-48.1`–`48.9`).
 - [Surface operations](surface-ops/spec.md): copy/fill/scale/readback semantics.
 - [Lock-scope refinement](lock-scope/spec.md): bounded synchronization

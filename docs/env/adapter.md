@@ -30,7 +30,7 @@ unless documented otherwise. See the index for global notes.
 | `DXMT9_COUNT_LOSABLE_RESOURCES` | Enforce base-D3D9 `Reset()` check on live `POOL_DEFAULT` refs (`1`/`0`; aliases `d3d9.countLosableResources`) | unset (`True`) |
 | `DXMT9_DEVICE_LOSS_ON_FOCUS_LOSS` | Mark base D3D9 device lost on fullscreen focus loss (`1`/`0`; aliases `d3d9.deviceLossOnFocusLoss`) | unset (`False`) |
 | `DXMT9_ALLOW_DISCARD` | Allow `D3DLOCK_DISCARD` on vertex/index buffers (`1`/`0`; aliases `d3d9.allowDiscard`) | unset (`True`) |
-| `DXMT9_ALLOW_DIRECT_BUFFER_MAPPING` | Allow zero-copy `MANAGED` UMA direct map (`1`/`0`; aliases `d3d9.allowDirectBufferMapping`) | unset (`True`) |
+| `DXMT9_ALLOW_DIRECT_BUFFER_MAPPING` | Allow direct `MANAGED` UMA buffer mapping (`1`/`0`; aliases `d3d9.allowDirectBufferMapping`) | unset (`True`) |
 | `DXMT9_MODE_COUNT_COMPATIBILITY` | Cap enumerated modes to 32 when `maxDisplayResolutions=0` (`1`/`0`; aliases `d3d9.modeCountCompatibility`) | unset (`False`) |
 | `DXMT9_TEXTURE_MEMORY` | Override reported texture memory ceiling (`-1` unset, `0..4095` MiB; aliases `d3d9.textureMemory`) | unset (`-1`) |
 | `DXMT9_MEMORY_TRACK_TEST` | Shadowed DXVK compatibility knob (`1`/`0`; aliases `d3d9.memoryTrackTest`) | unset (`False`) |

@@ -44,7 +44,7 @@ and deterministic bounded formal verification (`R-VERIF-1.5`–`1.8`).
 - **R-BACK-47.3 (`MTL4ArgumentTable` direct binding contract)**
   Render and compute stage resources must bind exclusively through
   `MTL4ArgumentTable` (`Metal4Context::createArgumentTable`) using direct
-  buffer `gpuAddress` (including zero-copy UMA ring slices and constant banks),
+  buffer `gpuAddress` (including shared UMA ring slices and constant banks),
   texture `gpuResourceID`, and sampler states. Legacy `MTLArgumentEncoder`
   encoding is forbidden. Opening any new `MTL4RenderCommandEncoder` must reset
   encoder-bound dirty bits so required tables and offsets are re-bound cleanly

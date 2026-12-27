@@ -66,7 +66,7 @@ flowchart TD
     DELTA -.->|"conditional wine_unix_call wake"| ABI --> ENCODE
     CTRL --> ENCODE
     RING -->|"copy-once read + consumerSeq reclaim"| ENCODE
-    POOL -->|"zero-copy gpuAddress + offset / blit"| ENCODE
+    POOL -->|"direct gpuAddress + offset / blit"| ENCODE
     ENCODE --> PSO --> CB --> GPU --> FINISH
     ENCODE --> PRESENT --> CB
     FINISH -->|"completedSeqId + UMA/allocator/residency/handle reclaim"| CTRL
@@ -175,7 +175,7 @@ flowchart LR
     subgraph CPU["CPU / Boundary Signals"]
         C1["doorbell wakes vs elided wakes"]
         C2["ring occupancy (tail - head) & ring-full waits"]
-        C3["SharedUploadRing occupancy, zero-copy hits & spill fallbacks"]
+        C3["SharedUploadRing occupancy, direct-ring hits & spill fallbacks"]
         C4["copy-once decode / encode CPU time"]
     end
 

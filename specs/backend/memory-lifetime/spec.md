@@ -1,11 +1,11 @@
 ---
 type: "Spec"
-title: "Zero-Copy UMA, Dynamic Rename, and Lock-Free Lifetime Specification"
-description: "Memory layout, UMA zero-copy upload ring, sub-allocation rename, dense generation-tagged slot tables, and sequence-ID dual reclamation for R-BACK-48.x."
+title: "Shared UMA Rings, Dynamic Rename, and Lock-Free Lifetime Specification"
+description: "Memory layout, shared UMA upload ring, sub-allocation rename, dense generation-tagged slot tables, and sequence-ID dual reclamation for R-BACK-48.x."
 tags: [specs, backend, uma, rename, lock-free, lifetime, spec]
 ---
 
-# Zero-Copy UMA, Dynamic Rename & Lock-Free Lifetime Specification
+# Shared UMA Rings, Dynamic Rename & Lock-Free Lifetime Specification
 
 Companions: [requirements.md](requirements.md), [gap.md](gap.md),
 [Backend spec](../spec.md), [Metal 4 runtime spec](../metal4/spec.md),
@@ -13,11 +13,11 @@ Companions: [requirements.md](requirements.md), [gap.md](gap.md),
 
 ---
 
-## 1. End-to-End Zero-Copy Data & Lifetime Flow
+## 1. End-to-End Shared UMA Data & Lifetime Flow
 
 ```mermaid
 flowchart LR
-  PE["PE Game Thread (Lock / Draw*UP / UnlockRect)"] -->|"0-copy write (16 KiB aligned UMA)"| UMA["SharedUploadRing + SharedConstRing + Dynamic Rename Slabs (MTLStorageModeShared, Low-4GB)"]
+  PE["PE Game Thread (Lock / Draw*UP / UnlockRect)"] -->|"direct UMA write (16 KiB aligned)"| UMA["SharedUploadRing + SharedConstRing + Dynamic Rename Slabs (MTLStorageModeShared, Low-4GB)"]
   PE -->|"atomic offset / seqToken"| CMD["SharedCommandRing (Control-Only Slot)"]
   CMD -->|"copy-once decode (reclaims consumerSeq)"| ENC["Unix Encode Thread"]
   ENC -->|"O(1) lock-free findLockFree(denseId)"| DENSE["DenseDeviceSlotTable (Paged Generation-Tagged Slots)"]
@@ -121,9 +121,9 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
 
 | Layer | Artifacts | Coverage |
 |---|---|---|
-| Formal TLA+ (UMA & Rename) | `ZeroCopyUmaRingAndRename.tla`, `UmaTextureUploadAndDynamicStream.tla`, `UmaSliceOverrideAndRingFlush.tla`, `DirectDynamicSlabRingAndConstBuckets.tla`, `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla`, `SurfaceUploadRing.tla`, `InlineTextureStaging.tla` | Zero-copy UMA slice safety, dynamic rename non-overlap, NOOVERWRITE bounds, texture upload liveness |
+| Formal TLA+ (UMA & Rename) | `ZeroCopyUmaRingAndRename.tla`, `UmaTextureUploadAndDynamicStream.tla`, `UmaSliceOverrideAndRingFlush.tla`, `DirectDynamicSlabRingAndConstBuckets.tla`, `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla`, `SurfaceUploadRing.tla`, `InlineTextureStaging.tla` | Shared UMA slice safety, dynamic rename non-overlap, NOOVERWRITE bounds, texture upload liveness |
 | Formal TLA+ (Dense IDs & Lifetime) | `DenseResourceIdAndSpscQueue.tla`, `LockFreeHandleCache.tla`, `ResourceLifetime.tla`, `WireObjectRegistry.tla`, `ProducerMarkReclaim.tla`, `DirectWireWarmPinCache.tla` | ABA-free dense ID generation retirement, waterline reclamation, no use-after-free |
 | Unbounded Lean 4 (`R-VERIF-10`, `R-VERIF-13`) | `Dxmt9Rings` (all 5 ring families), `Dxmt9Lifetime` (`no_use_after_free_unbounded`, `generation_lookup_aba_safe`) + `dxmt9-ring-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`, Ephyra `ring-proof` | Parametric capacities/seq-IDs, no-straddle physical disjointness, dual-waterline retirement; hardware C++ weak-memory ordering & OS scheduling remain outside Lean scope |
 | Formal TLA+ (Queues & Shared Rings, `R-VERIF-2`) | `CommandQueue.tla`, `ConcurrentProgressSignals.tla`, `QueueLifecycleRefinement.tla`, `SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedUploadRingConsumerTracker.tla`, `UmaConstRingDirectBind.tla`, `PackedSuballocTrimAndUploadCursor.tla`, `DirectRingPayloadAndUploadCommit.tla`, `ChunkSharedHandlesAndRingCacheLine.tla`, `SpscQueuePagedArenaAndCommitOptsPool.tla`, `ConstRingCrossCbRetentionAndPresentPacing.tla`, `ConstBankSliceCacheRetention.tla`, `SharedRingPresentPacingAndLazyArena.tla`, `HeapUntrackedAndMirrorDedup.tla`, `AutogenMipGeneration.tla`, `TrackCMemoryAndPassClosure.tla` | Bounded ring/doorbell lost-wakeup freedom, multi-axis pacing independence, heap/mirror dedup, and named negative controls |
 | Native + Metal Oracle | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-metal-oracle-spec`, `dxmt9-core-device-coverage-spec` | Concrete UMA alignment, rename/NOOVERWRITE byte parity, dense slot concurrency |
-| Wild Telemetry | CoP Cold/Warm (`uma_ring_tex_zero_copy_hits` 100% hit rate, `sync_waits = 0`, `gpu_command_buffer_errors = 0`) | End-to-end zero-copy UMA efficiency without stalls |
+| Wild Telemetry | CoP Cold/Warm (`uma_ring_tex_zero_copy_hits` 100% hit rate, `sync_waits = 0`, `gpu_command_buffer_errors = 0`) | End-to-end shared UMA ring efficiency without stalls |

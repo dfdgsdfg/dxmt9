@@ -371,7 +371,7 @@ never routed through this path.
 - `d3d9.allowDiscard` (`DXMT9_ALLOW_DISCARD`, default `True`): when `False`,
   strips `D3DLOCK_DISCARD` (`0x2000`) from incoming vertex/index buffer locks.
 - `d3d9.allowDirectBufferMapping` (`DXMT9_ALLOW_DIRECT_BUFFER_MAPPING`, default
-  `True`): when `False`, disables the zero-copy `D3DPOOL_MANAGED` UMA direct-map
+  `True`): when `False`, disables the direct `D3DPOOL_MANAGED` UMA map
   path and routes locks through staged `core::Buffer::storage_`.
 - `d3d9.cachedWriteOnlyBuffers` (default `False`): accepted and shadowed (no-op
   on Apple Silicon UMA because `StorageModeShared` is already cache-coherent).

@@ -1,13 +1,13 @@
 ---
 type: "Spec Gap"
-title: "Zero-Copy UMA, Dynamic Rename, and Lock-Free Lifetime Gaps"
-description: "Implementation and qualification gaps for zero-copy UMA rings, dynamic rename, dense device-local IDs, and lock-free hot-path lifetime (R-BACK-48.x)."
+title: "Shared UMA Rings, Dynamic Rename, and Lock-Free Lifetime Gaps"
+description: "Implementation and qualification gaps for shared UMA rings, dynamic rename, dense device-local IDs, and lock-free hot-path lifetime (R-BACK-48.x)."
 tags: [specs, backend, uma, rename, lock-free, lifetime, gap]
 ---
 
-# Zero-Copy UMA, Dynamic Rename & Lock-Free Lifetime Gaps (`R-BACK-48.x`)
+# Shared UMA Rings, Dynamic Rename & Lock-Free Lifetime Gaps (`R-BACK-48.x`)
 
-Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gaps](../gap.md). `SharedUploadRing`, `SharedConstRing`, zero-copy UMA `D3DPOOL_MANAGED` buffers, dynamic rename, `NOOVERWRITE`, `DenseDeviceSlotTable`, lock-free `HandleArena`, and TLA+ models are implemented.
+Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gaps](../gap.md). `SharedUploadRing`, `SharedConstRing`, direct-mapped UMA `D3DPOOL_MANAGED` buffers, dynamic rename, `NOOVERWRITE`, `DenseDeviceSlotTable`, lock-free `HandleArena`, and TLA+ models are implemented.
 
 ## Active Gaps
 

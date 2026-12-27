@@ -13,7 +13,7 @@ Retired requirement numbers are never reassigned. The detailed backend contracts
 - [DirectWireEncode & Three-Ring Shared Transport](direct-wire-encode/requirements.md) (`R-BACK-45.1`–`R-BACK-45.18`)
 - [Pass Lowering (`Conservative` / `TBDR`)](pass-lowering/requirements.md) (`R-BACK-46.1`–`R-BACK-46.9`)
 - [Metal 4 Runtime](metal4/requirements.md) (`R-BACK-47.1`–`R-BACK-47.9`)
-- [Zero-Copy UMA, Dynamic Rename & Lock-Free Lifetime](memory-lifetime/requirements.md) (`R-BACK-48.1`–`R-BACK-48.9`)
+- [Shared UMA Rings, Dynamic Rename & Lock-Free Lifetime](memory-lifetime/requirements.md) (`R-BACK-48.1`–`R-BACK-48.9`)
 
 Shared contracts below remain applicable.
 
@@ -36,7 +36,7 @@ flat opcode stream and translate commands to Metal; the application thread write
 flat POD opcodes and issues conditional wakes, never Metal encoding.
 
 **R-BACK-2.2** Producer and Encode must communicate through bounded lock-free
-SPSC shared rings (`SharedCommandRing`, zero-copy UMA `SharedUploadRing`, and
+SPSC shared rings (`SharedCommandRing`, GPU-visible UMA `SharedUploadRing`, and
 `SharedQueryTable`, `R-BACK-45.15`) with explicit back-pressure, stop/failure
 wakeups, decode-time command-ring reclamation, and GPU completion-based UMA
 upload and resource reclamation.
@@ -838,7 +838,7 @@ per command batch when the Encode consumer is active (`R-BACK-45.17`).
 
 **R-BACK-8.5** The Wine bridge must expose diagnostic counters for bridge calls and
 time spent in each bridge class. At minimum this includes ring doorbell wakes,
-elided wakes, ring-full waits, `SharedUploadRing` allocations / zero-copy hits
+elided wakes, ring-full waits, `SharedUploadRing` allocations / direct-ring hits
 and oversized fallbacks, resource create/destroy/map/unmap calls, frame-token
 waits, shader compiler calls, and any compatibility fallback.
 

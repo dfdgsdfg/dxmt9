@@ -141,7 +141,7 @@ No mainstream Wine D3D translator (`D3DMetal`, `CrossOver`, `DXMT`, or `MoltenVK
 
 **Mandatory measurement gate before prototyping Path B:**
 - Capture `xctrace` Time Profiler traces per [trace_xctrace.rules.md](../../agents/rules/trace_xctrace.rules.md) and [trace_instruments.rules.md](../../agents/rules/trace_instruments.rules.md) on representative wild workloads (3DMark05 GT1, S.T.A.L.K.E.R.: Call of Pripyat, Street Fighter IV).
-- Measure the actual fraction of frame time where the `directEncodeThread_` and Rosetta-translated `Metal.framework` / `AGXMetal` userspace code sit on the critical path compared to game CPU execution and GPU execution. Only build a cross-process sidecar if encoding/driver Rosetta overhead is a verified critical-path bottleneck (or once shared-ring zero-copy transport from [Shared-Ring Flat Opcode Stream Prior Art](shared-ring-flat-opcode-stream.md) is already in place).
+- Measure the actual fraction of frame time where the `directEncodeThread_` and Rosetta-translated `Metal.framework` / `AGXMetal` userspace code sit on the critical path compared to game CPU execution and GPU execution. Only build a cross-process sidecar if encoding/driver Rosetta overhead is a verified critical-path bottleneck (or once shared-ring transport from [Shared-Ring Flat Opcode Stream Prior Art](shared-ring-flat-opcode-stream.md) is already in place).
 
 ---
 

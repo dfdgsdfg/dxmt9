@@ -36,7 +36,7 @@ flowchart LR
     end
 
     subgraph Target["Target: Shared-Memory Ring + Flat Opcode Stream"]
-        T1["PE Direct Ring Writer\n([opcode + size + payload] flat stream)"] -->|"zero-copy write + atomic tail"| T2["Shared Ring + Bulk Pool\n(contiguous wrap via NOP/WRAP)"]
+        T1["PE Direct Ring Writer\n([opcode + size + payload] flat stream)"] -->|"direct ring write + atomic tail"| T2["Shared Ring + Bulk Pool\n(contiguous wrap via NOP/WRAP)"]
         T1 -.->|"conditional wine_unix_call doorbell\n(only if consumer SLEEPING or sync fence)"| T3["Unix Single-Pass Reader\n(copy-once validate -> Metal encode)"]
         T2 --> T3
         T3 -->|"atomic head + D9CSharedQueueProgress"| T1
