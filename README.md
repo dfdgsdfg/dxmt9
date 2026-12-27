@@ -142,33 +142,11 @@ equalized between `dxmt9` and `DXVK / KosmicKrisp`.
 | [Sikarugir](https://github.com/Sikarugir-App) engines | Yes | x86_64 Wine under Rosetta 2 (older Wine 9 engines need the Wine builtin lane) |
 | Heroic / Gcenx / stock WineHQ builds | Yes | Stripped `winemac.so` works via the zero-config `winehq-owned-layer` fallback (app-local x64 & x86 verified on unmodified Gcenx `Wine-Staging-macOS-latest-DXMT` `wine-11.16`) |
 | Self-built Wine with the macdrv symbol-export patch | Yes | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4 |
-| CrossOver (stable / 26.0) | No | `ntdll.so` rejects `MemoryWineLoadUnixLibByName` (class `1002` → `STATUS_INVALID_INFO_CLASS`) on both x64 and WoW64, and the signed app bundle prevents builtin unixlib staging |
+| CrossOver (stable / 26.x) | Yes (`--crossover` overlay) | Verified on `26.3` (`26.3.0.39832`); app-local drop-in is blocked (`ntdll.so` rejects `MemoryWineLoadUnixLibByName`), so use `./install.sh --crossover "<BottleName>"` for a non-destructive `CX_ROOT` bottle overlay that leaves `CrossOver.app` unmodified |
 
 The **app-local** lane also requires a Wine build that supports
 `MemoryWineLoadUnixLibByName`. Otherwise use the
 [builtin lane](docs/build.md#install-lane-1-wine-runtime-builtin).
-
-### Conformance suite (`2026-12-27`, commit `88f7a38c`)
-
-App-local zero-config D3D9 conformance suite (`236` main cases + `27`
-non-on-demand auxiliary cases for that PE arch; `DXMT9_BORDERLESS=0`,
-`DXMT9_PREWARM=disabled`, WSI env vars unset) on Apple M1:
-
-| Runtime | Host / PE | Main (`pass/skip/fail/timeout`) | Aux (`pass/skip/fail/timeout`) | Total (`pass/skip/fail/timeout`) |
-| --- | --- | ---: | ---: | ---: |
-| Gcenx `Wine-Staging-macOS-latest-DXMT` (`wine-11.16`) | Rosetta x86_64 / x64 | `233 / 2 / 1 / 0` | `26 / 1 / 0 / 0` | `259 / 3 / 1 / 0` |
-| CrossOver Preview `20261223` (`27.0.0.41531`) | ARM64 + FEX / ARM64EC | `233 / 2 / 1 / 0` | `26 / 1 / 0 / 0` | `259 / 3 / 1 / 0` |
-| CrossOver Preview `20261223` (`27.0.0.41531`) | ARM64 + FEX / x86 WoW64 | `230 / 2 / 4 / 0` | `26 / 1 / 0 / 0` | `256 / 3 / 4 / 0` |
-
-All three lanes reported `layer_paths=['headless-owned-target', 'winehq-owned-layer']`
-with zero timeouts and zero WSI failures. The shared failure across all three
-lanes is `visual_process_vertices_xyzhw_policy`; CrossOver Preview x86 WoW64
-also failed three `pBits - base` lock-offset checks
-(`surface_lockrect_subrect_offset_policy`,
-`compressed_surface_lockrect_block_offset`, and
-`volume_lockbox_bounds_offset_policy`). The three skips on every lane are
-`multi_adapter`, `visual_yuv_layout_lock_policy`, and `run_fault` (on-demand
-fault fixture).
 
 ## Installation
 
@@ -176,7 +154,7 @@ Download the archive matching your Wine host architecture from
 [Releases](https://github.com/dfdgsdfg/dxmt9/releases):
 
 - `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (CrossOver Preview ARM64, Hadron, ARM64 / ARM64EC Wine)
-- `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Heroic / Gcenx / stock WineHQ, Sikarugir, self-built x86_64 Wine)
+- `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Heroic / Gcenx / stock WineHQ, Sikarugir, CrossOver 26.x via `--crossover`, self-built x86_64 Wine)
 - `dxmt9-app-local-<version>.tar.gz` — All-in-one universal bundle (both unix providers + universal Mach-O + all PE architectures)
 
 Extract the archive and run the bundled installer:
@@ -209,6 +187,23 @@ WINEDLLOVERRIDES="d3d9=n,b"
 
 Do not use `d3d9=b` — it bypasses the app-local DLLs entirely.
 
+### CrossOver (stable / 26.x) bottle overlay
+
+Unmodified CrossOver 26.x rejects app-local `MemoryWineLoadUnixLibByName`,
+so `install.sh` provides a non-destructive bottle overlay (inspired by
+[Mullion](https://github.com/dttdrv/mullion)) that leaves `CrossOver.app`
+untouched and sets `"CX_ROOT"` in the bottle's `cxbottle.conf`:
+
+```sh
+./install.sh --crossover "<BottleName>"
+```
+
+To remove the overlay and restore `cxbottle.conf` and system DLL backups:
+
+```sh
+./install.sh --crossover "<BottleName>" --uninstall
+```
+
 ### Verifying installation
 
 Launch the game with Metal HUD or `Info`-level logging to confirm Wine loaded
@@ -223,17 +218,6 @@ MTL_HUD_ENABLED=1 DXMT9_LOG_LEVEL=Info
 Remove `d3d9.dll`, `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`, `libc++.dll`,
 and `libunwind.dll` from `$GAME_DIR` (and remove any `WINEDLLOVERRIDES` you
 added) to restore the Wine prefix's previous D3D9 behavior.
-
-### Online / multiplayer games
-
-Replacing `d3d9.dll` in online or multiplayer games may be flagged as tampering
-by anti-cheat systems and can result in an account ban. **Use at your own
-risk.**
-
-See [Configuration](docs/configuration.md) for user runtime knobs,
-[Troubleshooting](docs/troubleshooting.md) for common fixes and log collection,
-and [docs/build.md](docs/build.md) for the Wine builtin lane and building from
-source.
 
 ## Building from source
 
@@ -276,7 +260,6 @@ the Wine and Apple Silicon communities:
 
 Thanks also to the broader Apple Silicon Wine, emulation, compiler, and
 verification ecosystems that make running and verifying dxmt9 possible:
-**[Hadron](https://github.com/Broyojo/hadron)** (Broyojo),
 **[Sikarugir](https://github.com/Sikarugir-App)**,
 **[Gcenx](https://github.com/Gcenx)**,
 **[CrossOver](https://www.codeweavers.com/crossover)** (CodeWeavers),
@@ -288,6 +271,14 @@ verification ecosystems that make running and verifying dxmt9 possible:
 **[TLA+ / TLC / TLAPS](https://github.com/tlaplus/tlaplus)**,
 **[GenMC](https://github.com/MPI-SWS/genmc)** (MPI-SWS), Microsoft's
 Direct3D 9 documentation, and Apple's Metal documentation.
+
+### Agentic coding
+
+dxmt9 was developed heavily with agentic coding workflows. Early prototypes
+and partial implementations used OpenAI and Anthropic models, though most of
+that early work remained experimental. The large-scale codebase development
+was carried out primarily with Neon, while Opus, Neon, and Astra (among
+others) were used for adversarial review and debugging.
 
 ## License
 
