@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.check import audit_winemetal_install_names
-from scripts.tools import link_arm64x, package_app_local
+from scripts.tools import link_arm64x, package_app_local, stamp_wine_builtin
 
 
 def _darwin_env_without_mingw() -> dict[str, str]:
@@ -193,6 +195,76 @@ class Arm64PackagingTests(unittest.TestCase):
             failures = audit_winemetal_install_names.audit_one(fat_bad)
             self.assertTrue(any("winemac.so" in msg for msg in failures), msg=failures)
 
+    def test_stamp_wine_builtin_and_validation(self) -> None:
+        def make_pe(path: Path, e_lfanew: int = 0x78, pe_sig: bytes = b"PE\x00\x00") -> None:
+            buf = bytearray(max(e_lfanew + 0x20, 0x80))
+            buf[0:2] = b"MZ"
+            struct.pack_into("<I", buf, 0x3C, e_lfanew)
+            buf[e_lfanew : e_lfanew + len(pe_sig)] = pe_sig
+            path.write_bytes(bytes(buf))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pe = root / "d3d9.dll"
+            make_pe(pe)
+            self.assertFalse(stamp_wine_builtin.has_wine_builtin_signature(pe))
+
+            # CLI --check fails before stamping.
+            check_fail = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts/tools/stamp_wine_builtin.py"), "--check", str(pe)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(check_fail.returncode, 0)
+
+            # Stamping writes exact 32-byte Wine signature, touches stamp, and is idempotent.
+            stamp_file = root / "sub" / "d3d9.dll.postproc"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "scripts/tools/stamp_wine_builtin.py"),
+                    str(pe),
+                    "--stamp",
+                    str(stamp_file),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertTrue(stamp_file.is_file())
+            self.assertTrue(stamp_wine_builtin.has_wine_builtin_signature(pe))
+            after_first = pe.read_bytes()
+            self.assertEqual(after_first[0x40:0x60], b"Wine builtin DLL" + b"\x00" * 16)
+
+            stamp_wine_builtin.stamp_wine_builtin(pe)
+            self.assertEqual(pe.read_bytes(), after_first)
+
+            check_ok = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts/tools/stamp_wine_builtin.py"), "--check", str(pe)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(check_ok.returncode, 0, msg=check_ok.stderr)
+
+            # Cramped DOS stub (e_lfanew < 0x60) and non-PE inputs must fail closed.
+            cramped = root / "cramped.dll"
+            make_pe(cramped, e_lfanew=0x50)
+            with self.assertRaises(ValueError):
+                stamp_wine_builtin.stamp_wine_builtin(cramped)
+
+            not_mz = root / "not_mz.dll"
+            not_mz.write_bytes(b"XX" + b"\x00" * 0x100)
+            with self.assertRaises(ValueError):
+                stamp_wine_builtin.stamp_wine_builtin(not_mz)
+
+            bad_pe = root / "bad_pe.dll"
+            make_pe(bad_pe, pe_sig=b"NE\x00\x00")
+            with self.assertRaises(ValueError):
+                stamp_wine_builtin.stamp_wine_builtin(bad_pe)
+
     def test_crossover_builtin_packaging_and_abi_lockstep(self) -> None:
         if sys.platform != "darwin":
             self.skipTest("CrossOver builtin packaging test requires macOS")
@@ -208,6 +280,12 @@ class Arm64PackagingTests(unittest.TestCase):
             (unix_dir.parent / "dxmt9_bridge_ops.generated.h").write_text("abi-v1\n", encoding="utf-8")
             _build_dummy_so(src, so_dir / "winemetal_dxmt9.so", "x86_64", deps=[], env=env)
 
+            arm64_unix_dir = root / "unix-aarch64" / "src"
+            arm64_so_dir = arm64_unix_dir / "winemetal" / "unix"
+            arm64_so_dir.mkdir(parents=True)
+            (arm64_unix_dir.parent / "dxmt9_bridge_ops.generated.h").write_text("abi-v1\n", encoding="utf-8")
+            _build_dummy_so(src, arm64_so_dir / "winemetal_dxmt9.so", "arm64", deps=[], env=env)
+
             def make_pe_dir(name: str, abi_text: str) -> Path:
                 bdir = root / name / "src"
                 (bdir / "win32").mkdir(parents=True)
@@ -219,8 +297,11 @@ class Arm64PackagingTests(unittest.TestCase):
 
             x64_app = make_pe_dir("pe-x64", "abi-v1\n")
             x86_app = make_pe_dir("pe-x86", "abi-v1\n")
+            ec_app = make_pe_dir("pe-arm64ec", "abi-v1\n")
+            a64x_app = make_pe_dir("pe-arm64x", "abi-v1\n")
             x64_builtin = make_pe_dir("builtin-x64", "abi-v1\n")
             x86_builtin = make_pe_dir("builtin-x86", "abi-v1\n")
+            a64_builtin = make_pe_dir("builtin-arm64x", "abi-v1\n")
             lanes = [
                 package_app_local.PeLane("x64", "x86_64-windows", "x64", x64_app, root / "missing-x64", True),
                 package_app_local.PeLane("x86", "i386-windows", "x86", x86_app, root / "missing-x86", True),
@@ -231,11 +312,20 @@ class Arm64PackagingTests(unittest.TestCase):
                 lanes=lanes,
                 unix_build_dir=unix_dir,
                 unix_arch="x86_64-unix",
-                builtin_lanes=[("x86_64-windows", x64_builtin), ("i386-windows", x86_builtin)],
+                extra_unix_providers=[("aarch64-unix", arm64_unix_dir)],
+                builtin_lanes=[
+                    ("x86_64-windows", x64_builtin),
+                    ("i386-windows", x86_builtin),
+                    ("aarch64-windows", a64_builtin),
+                ],
             )
 
             self.assertIn("crossover_builtin", manifest)
-            for pe_arch, src_name in (("x86_64-windows", "builtin-x64"), ("i386-windows", "builtin-x86")):
+            for pe_arch, src_name in (
+                ("x86_64-windows", "builtin-x64"),
+                ("i386-windows", "builtin-x86"),
+                ("aarch64-windows", "builtin-arm64x"),
+            ):
                 entries = manifest["crossover_builtin"][pe_arch]
                 self.assertEqual(len(entries), 2)
                 for entry in entries:
@@ -257,6 +347,56 @@ class Arm64PackagingTests(unittest.TestCase):
                     unix_arch="x86_64-unix",
                     builtin_lanes=[("x86_64-windows", x64_builtin), ("i386-windows", bad_builtin)],
                 )
+            with self.assertRaises(RuntimeError):
+                package_app_local.build_manifest(
+                    output_dir=root / "dist-bad-arm64",
+                    lanes=lanes,
+                    unix_build_dir=unix_dir,
+                    unix_arch="x86_64-unix",
+                    builtin_lanes=[
+                        ("x86_64-windows", x64_builtin),
+                        ("aarch64-windows", bad_builtin),
+                    ],
+                )
+
+            # Verify CLI auto-selection matches packaged unix provider(s).
+            pkg_script = str(REPO_ROOT / "scripts/tools/package_app_local.py")
+            out_arm64 = root / "cli-arm64"
+            res_arm64 = subprocess.run(
+                [
+                    sys.executable,
+                    pkg_script,
+                    "--clean",
+                    "--arch",
+                    "all",
+                    "--x64-pe-build-dir",
+                    str(x64_app),
+                    "--x86-pe-build-dir",
+                    str(x86_app),
+                    "--arm64ec-pe-build-dir",
+                    str(ec_app),
+                    "--arm64x-pe-build-dir",
+                    str(a64x_app),
+                    "--unix-build-dir",
+                    str(arm64_unix_dir),
+                    "--unix-arch",
+                    "aarch64-unix",
+                    "--x86-builtin-pe-build-dir",
+                    str(x86_builtin),
+                    "--aarch64-builtin-pe-build-dir",
+                    str(a64_builtin),
+                    "--include-crossover-builtin",
+                    "--output-dir",
+                    str(out_arm64),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_arm64.returncode, 0, msg=res_arm64.stderr)
+            m_arm64 = json.loads((out_arm64 / "dxmt9-deploy.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(m_arm64["crossover_builtin"].keys()), {"i386-windows", "aarch64-windows"})
 
     def test_link_arm64x_abi_lockstep_and_real_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -276,6 +416,23 @@ class Arm64PackagingTests(unittest.TestCase):
         if readobj.is_file() and arm64x_d3d9.is_file() and arm64x_wm.is_file():
             link_arm64x.verify_arm64x_dll(readobj, arm64x_d3d9, link_arm64x.D3D9_REQUIRED_EXPORTS)
             link_arm64x.verify_arm64x_dll(readobj, arm64x_wm, link_arm64x.WINEMETAL_REQUIRED_EXPORTS)
+
+        builtin_d3d9 = REPO_ROOT / "build-win32-arm64x-builtin" / "src" / "win32" / "d3d9.dll"
+        builtin_wm = REPO_ROOT / "build-win32-arm64x-builtin" / "src" / "winemetal" / "winemetal_dxmt9.dll"
+        if readobj.is_file() and builtin_d3d9.is_file() and builtin_wm.is_file():
+            link_arm64x.verify_arm64x_dll(
+                readobj,
+                builtin_d3d9,
+                link_arm64x.D3D9_REQUIRED_EXPORTS,
+                require_builtin=True,
+                required_imports=("winemetal_dxmt9.dll",),
+            )
+            link_arm64x.verify_arm64x_dll(
+                readobj,
+                builtin_wm,
+                link_arm64x.WINEMETAL_REQUIRED_EXPORTS,
+                require_builtin=True,
+            )
 
 
 if __name__ == "__main__":

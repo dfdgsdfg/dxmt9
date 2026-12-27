@@ -30,19 +30,31 @@ d3d9_dll = shared_library(
 )
 
 if get_option('wine_builtin_dll')
-  if not is_variable('dxmt9_winebuild')
-    error('wine_builtin_dll=true requires src/winemetal to resolve winebuild first')
+  if not is_variable('dxmt9_builtin_has_wine_tree')
+    error('wine_builtin_dll=true requires src/winemetal to initialize builtin postprocess settings first')
   endif
 
-  custom_target(
-    'd3d9_builtin_postprocess',
-    input: d3d9_dll,
-    output: 'd3d9.dll.postproc',
-    command: [
-      'sh', '-c', '"$1" --builtin "$2" && touch "$3"',
-      'sh', dxmt9_winebuild, '@INPUT@', '@OUTPUT@',
-    ],
-    depends: d3d9_dll,
-    build_by_default: true,
-  )
+  if dxmt9_builtin_has_wine_tree
+    custom_target(
+      'd3d9_builtin_postprocess',
+      input: d3d9_dll,
+      output: 'd3d9.dll.postproc',
+      command: [
+        'sh', '-c', '"$1" --builtin "$2" && touch "$3"',
+        'sh', dxmt9_winebuild, '@INPUT@', '@OUTPUT@',
+      ],
+      depends: d3d9_dll,
+      build_by_default: true,
+    )
+  else
+    custom_target(
+      'd3d9_builtin_postprocess',
+      input: d3d9_dll,
+      output: 'd3d9.dll.postproc',
+      command: [python3, dxmt9_builtin_stamper, '@INPUT@', '--stamp', '@OUTPUT@'],
+      depend_files: files('../../scripts/tools/stamp_wine_builtin.py'),
+      depends: d3d9_dll,
+      build_by_default: true,
+    )
+  endif
 endif

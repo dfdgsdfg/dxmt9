@@ -140,6 +140,43 @@ jobs:
             --output-dir build-win32-arm64x \
             --mingw-root "$HOME/llvm-mingw"
 
+      - name: Build ARM64EC PE DLLs (Wine builtin for CrossOver ARM64 overlay)
+        run: |
+          meson setup build-win32-arm64ec-builtin \
+            --cross-file cross/arm64ec-windows.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_builtin_dll=true
+          meson compile -C build-win32-arm64ec-builtin
+
+      - name: Build ARM64 PE DLLs (Wine builtin for CrossOver ARM64 overlay)
+        run: |
+          meson setup build-win32-arm64-builtin \
+            --cross-file cross/aarch64-windows.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_builtin_dll=true
+          meson compile -C build-win32-arm64-builtin
+
+      - name: Link ARM64X hybrid PE DLLs (Wine builtin for CrossOver ARM64 overlay)
+        run: |
+          scripts/run_python.sh scripts/tools/link_arm64x.py \
+            --builtin \
+            --arm64ec-build-dir build-win32-arm64ec-builtin \
+            --arm64-build-dir build-win32-arm64-builtin \
+            --output-dir build-win32-arm64x-builtin \
+            --mingw-root "$HOME/llvm-mingw"
+
+      - name: Verify Wine builtin signatures
+        run: |
+          scripts/run_python.sh scripts/tools/stamp_wine_builtin.py --check \
+            build-win32-x64-builtin/src/win32/d3d9.dll \
+            build-win32-x64-builtin/src/winemetal/winemetal_dxmt9.dll \
+            build-win32-x86-builtin/src/win32/d3d9.dll \
+            build-win32-x86-builtin/src/winemetal/winemetal_dxmt9.dll \
+            build-win32-arm64x-builtin/src/win32/d3d9.dll \
+            build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll
+
       - name: Build x86_64 unix provider
         run: |
           export PATH="${PATH//$HOME\/llvm-mingw\/bin:/}"
@@ -184,6 +221,8 @@ jobs:
 
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch all \
+            --include-crossover-builtin \
+            --aarch64-builtin-pe-build-dir build-win32-arm64x-builtin/src \
             --arm64ec-pe-build-dir build-win32-arm64ec/src \
             --arm64x-pe-build-dir build-win32-arm64x/src \
             --unix-build-dir build-arm64-builtin/src \
@@ -205,6 +244,7 @@ jobs:
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch all \
             --include-crossover-builtin \
+            --aarch64-builtin-pe-build-dir build-win32-arm64x-builtin/src \
             --arm64-unix-build-dir build-arm64-builtin/src \
             --arm64ec-pe-build-dir build-win32-arm64ec/src \
             --arm64x-pe-build-dir build-win32-arm64x/src \

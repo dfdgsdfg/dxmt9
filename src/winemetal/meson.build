@@ -33,82 +33,84 @@ if host_machine.system() == 'windows'
     winemetal_bridge_cpp_args += ['-DDXMT9_BRIDGE_PERF_COUNTERS=0']
   endif
 
+  dxmt9_builtin_has_wine_tree = (wine_build_path != '' or wine_install_path != '')
+  dxmt9_builtin_stamper = join_paths(meson.project_source_root(), 'scripts/tools/stamp_wine_builtin.py')
+
   if wine_builtin_dll
-    if wine_build_path == '' and wine_install_path == ''
-      error('wine_builtin_dll=true requires -Dwine_build_path or -Dwine_install_path')
-    endif
-
-    if wine_build_path != '' and not wine_build_path.startswith('/')
-      wine_build_path = join_paths(meson.project_source_root(), wine_build_path)
-    endif
-    if wine_install_path != '' and not wine_install_path.startswith('/')
-      wine_install_path = join_paths(meson.project_source_root(), wine_install_path)
-    endif
-
-    if wine_build_path != ''
-      winecrt0_dirs = [
-        join_paths(wine_build_path, 'libs/winecrt0', winemetal_runtime_subdir),
-        join_paths(wine_build_path, 'dlls/winecrt0', winemetal_runtime_subdir),
-      ]
-      lib_winecrt0 = cc.find_library('winecrt0', dirs: winecrt0_dirs, required: true)
-      lib_ntdll = cc.find_library('ntdll', dirs: [
-        join_paths(wine_build_path, 'dlls/ntdll', winemetal_runtime_subdir),
-      ], static: true, required: true)
-      lib_dbghelp = cc.find_library('dbghelp', dirs: [
-        join_paths(wine_build_path, 'dlls/dbghelp', winemetal_runtime_subdir),
-      ], required: true)
-      winebuild = join_paths(wine_build_path, 'tools/winebuild/winebuild')
-    else
-      winecrt0_dirs = [
-        join_paths(wine_install_path, 'lib/wine', winemetal_runtime_subdir),
-      ]
-      lib_winecrt0 = cc.find_library('winecrt0', dirs: winecrt0_dirs, required: true)
-      lib_ntdll = cc.find_library('ntdll', dirs: [
-        join_paths(wine_install_path, 'lib/wine', winemetal_runtime_subdir),
-      ], static: true, required: true)
-      lib_dbghelp = cc.find_library('dbghelp', dirs: [
-        join_paths(wine_install_path, 'lib/wine', winemetal_runtime_subdir),
-      ], required: true)
-      winebuild = join_paths(wine_install_path, 'bin/winebuild')
-    endif
-
-    dxmt9_winebuild = winebuild
-    winemetal_bridge_deps += [lib_ntdll, lib_dbghelp]
     winemetal_bridge_c_args += ['-DDXMT9_WINE_BUILTIN_DLL=1']
     winemetal_bridge_cpp_args += ['-DDXMT9_WINE_BUILTIN_DLL=1']
 
-    winecrt0_path = ''
-    foreach dir : winecrt0_dirs
-      candidate = join_paths(dir, 'libwinecrt0.a')
-      if winecrt0_path == '' and fs.exists(candidate)
-        winecrt0_path = candidate
+    if dxmt9_builtin_has_wine_tree
+      if wine_build_path != '' and not wine_build_path.startswith('/')
+        wine_build_path = join_paths(meson.project_source_root(), wine_build_path)
       endif
-    endforeach
-    if winecrt0_path == ''
-      error('could not locate libwinecrt0.a in winecrt0 search dirs')
-    endif
+      if wine_install_path != '' and not wine_install_path.startswith('/')
+        wine_install_path = join_paths(meson.project_source_root(), wine_install_path)
+      endif
 
-    llvm_ar = find_program('ar', 'llvm-ar', required: true, native: false)
-    winecrt0_no_tls = custom_target(
-      'winecrt0_no_tls',
-      input: winecrt0_path,
-      output: 'libwinecrt0_no_tls.a',
-      command: [
-        'sh', '-c',
-        'cp "$1" "$2" && tls_members=$("$3" t "$2" | grep -F "tls.o" || true) && if [ -n "$tls_members" ]; then printf "%s\\n" "$tls_members" | xargs "$3" d "$2"; fi',
-        'sh', '@INPUT@', '@OUTPUT@', llvm_ar,
-      ],
-    )
-    # Wine's winecrt0 and llvm-mingw's C++ runtime both provide PE TLS
-    # anchors. Keep winecrt0's builtin entry points, but let MinGW own the
-    # TLS directory so libmingw32/tlssup.o is not a duplicate definition.
-    winemetal_bridge_link_args += [
-      join_paths(meson.current_build_dir(), 'libwinecrt0_no_tls.a'),
-    ]
-    winemetal_bridge_link_depends += [winecrt0_no_tls]
-    winemetal_bridge_link_args += cpp.get_supported_link_arguments([
-      '-Wl,--allow-multiple-definition',
-    ])
+      if wine_build_path != ''
+        winecrt0_dirs = [
+          join_paths(wine_build_path, 'libs/winecrt0', winemetal_runtime_subdir),
+          join_paths(wine_build_path, 'dlls/winecrt0', winemetal_runtime_subdir),
+        ]
+        lib_winecrt0 = cc.find_library('winecrt0', dirs: winecrt0_dirs, required: true)
+        lib_ntdll = cc.find_library('ntdll', dirs: [
+          join_paths(wine_build_path, 'dlls/ntdll', winemetal_runtime_subdir),
+        ], static: true, required: true)
+        lib_dbghelp = cc.find_library('dbghelp', dirs: [
+          join_paths(wine_build_path, 'dlls/dbghelp', winemetal_runtime_subdir),
+        ], required: true)
+        winebuild = join_paths(wine_build_path, 'tools/winebuild/winebuild')
+      else
+        winecrt0_dirs = [
+          join_paths(wine_install_path, 'lib/wine', winemetal_runtime_subdir),
+        ]
+        lib_winecrt0 = cc.find_library('winecrt0', dirs: winecrt0_dirs, required: true)
+        lib_ntdll = cc.find_library('ntdll', dirs: [
+          join_paths(wine_install_path, 'lib/wine', winemetal_runtime_subdir),
+        ], static: true, required: true)
+        lib_dbghelp = cc.find_library('dbghelp', dirs: [
+          join_paths(wine_install_path, 'lib/wine', winemetal_runtime_subdir),
+        ], required: true)
+        winebuild = join_paths(wine_install_path, 'bin/winebuild')
+      endif
+
+      dxmt9_winebuild = winebuild
+      winemetal_bridge_deps += [lib_ntdll, lib_dbghelp]
+
+      winecrt0_path = ''
+      foreach dir : winecrt0_dirs
+        candidate = join_paths(dir, 'libwinecrt0.a')
+        if winecrt0_path == '' and fs.exists(candidate)
+          winecrt0_path = candidate
+        endif
+      endforeach
+      if winecrt0_path == ''
+        error('could not locate libwinecrt0.a in winecrt0 search dirs')
+      endif
+
+      llvm_ar = find_program('ar', 'llvm-ar', required: true, native: false)
+      winecrt0_no_tls = custom_target(
+        'winecrt0_no_tls',
+        input: winecrt0_path,
+        output: 'libwinecrt0_no_tls.a',
+        command: [
+          'sh', '-c',
+          'cp "$1" "$2" && tls_members=$("$3" t "$2" | grep -F "tls.o" || true) && if [ -n "$tls_members" ]; then printf "%s\\n" "$tls_members" | xargs "$3" d "$2"; fi',
+          'sh', '@INPUT@', '@OUTPUT@', llvm_ar,
+        ],
+      )
+      # Wine's winecrt0 and llvm-mingw's C++ runtime both provide PE TLS
+      # anchors. Keep winecrt0's builtin entry points, but let MinGW own the
+      # TLS directory so libmingw32/tlssup.o is not a duplicate definition.
+      winemetal_bridge_link_args += [
+        join_paths(meson.current_build_dir(), 'libwinecrt0_no_tls.a'),
+      ]
+      winemetal_bridge_link_depends += [winecrt0_no_tls]
+      winemetal_bridge_link_args += cpp.get_supported_link_arguments([
+        '-Wl,--allow-multiple-definition',
+      ])
+    endif
   endif
 
   winemetal_dll = shared_library(
@@ -147,17 +149,29 @@ if host_machine.system() == 'windows'
   )
 
   if wine_builtin_dll
-    custom_target(
-      'winemetal_builtin_postprocess',
-      input: winemetal_dll,
-      output: 'winemetal_dxmt9.dll.postproc',
-      command: [
-        'sh', '-c', '"$1" --builtin "$2" && touch "$3"',
-        'sh', winebuild, '@INPUT@', '@OUTPUT@',
-      ],
-      depends: winemetal_dll,
-      build_by_default: true,
-    )
+    if dxmt9_builtin_has_wine_tree
+      custom_target(
+        'winemetal_builtin_postprocess',
+        input: winemetal_dll,
+        output: 'winemetal_dxmt9.dll.postproc',
+        command: [
+          'sh', '-c', '"$1" --builtin "$2" && touch "$3"',
+          'sh', winebuild, '@INPUT@', '@OUTPUT@',
+        ],
+        depends: winemetal_dll,
+        build_by_default: true,
+      )
+    else
+      custom_target(
+        'winemetal_builtin_postprocess',
+        input: winemetal_dll,
+        output: 'winemetal_dxmt9.dll.postproc',
+        command: [python3, dxmt9_builtin_stamper, '@INPUT@', '--stamp', '@OUTPUT@'],
+        depend_files: files('../../scripts/tools/stamp_wine_builtin.py'),
+        depends: winemetal_dll,
+        build_by_default: true,
+      )
+    endif
   endif
 
   subdir_done()

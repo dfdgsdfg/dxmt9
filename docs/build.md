@@ -192,9 +192,13 @@ install-name fixup post-link; a direct
 
 ### Lane 1: Wine Runtime Builtin
 
-The builtin lane requires a Wine toolchain/runtime root that provides
-`winebuild`, `libwinecrt0.a`, `libntdll.a`, `libdbghelp.a`, `winemac.so`, and
-`ntdll.so`.
+With a local Wine toolchain/runtime root (providing `winebuild`,
+`libwinecrt0.a`, `libntdll.a`, `libdbghelp.a`, `winemac.so`, and `ntdll.so`),
+pass `-Dwine_install_path="$WINE_ROOT"` (or `-Dwine_build_path=...`). For
+standalone builtin PE DLLs without a local Wine tree (used by CI and
+`./install.sh --crossover` overlays), omit both options — Meson defines
+`-DDXMT9_WINE_BUILTIN_DLL=1` and stamps the 32-byte `"Wine builtin DLL"`
+header via `scripts/tools/stamp_wine_builtin.py`.
 
 Build the 64-bit PE DLLs:
 
@@ -216,12 +220,34 @@ meson setup build-win32-x86-builtin \
 meson compile -C build-win32-x86-builtin
 ```
 
+Build the standalone ARM64X hybrid builtin PE DLLs (omit `-Db_lto=true` for
+`arm64ec`/`arm64`):
+
+```sh
+meson setup build-win32-arm64ec-builtin \
+  --cross-file cross/arm64ec-windows.ini \
+  -Dwine_builtin_dll=true
+meson compile -C build-win32-arm64ec-builtin
+
+meson setup build-win32-arm64-builtin \
+  --cross-file cross/aarch64-windows.ini \
+  -Dwine_builtin_dll=true
+meson compile -C build-win32-arm64-builtin
+
+scripts/run_python.sh scripts/tools/link_arm64x.py \
+  --builtin \
+  --arm64ec-build-dir build-win32-arm64ec-builtin \
+  --arm64-build-dir build-win32-arm64-builtin \
+  --output-dir build-win32-arm64x-builtin
+```
+
 Outputs:
 
 | Arch | D3D9 DLL | Bridge DLL |
 |---|---|---|
 | x64 | `build-win32-x64-builtin/src/win32/d3d9.dll` | `build-win32-x64-builtin/src/winemetal/winemetal_dxmt9.dll` |
 | x86 | `build-win32-x86-builtin/src/win32/d3d9.dll` | `build-win32-x86-builtin/src/winemetal/winemetal_dxmt9.dll` |
+| arm64x | `build-win32-arm64x-builtin/src/win32/d3d9.dll` | `build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll` |
 
 ### Lane 2: Native App-Local
 

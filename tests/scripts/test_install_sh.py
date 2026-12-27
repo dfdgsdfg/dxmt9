@@ -44,7 +44,8 @@ def build_bundle(
             (pe_dir / "libc++.dll").write_text(f"dxmt9-libcxx-{arch}", encoding="utf-8")
             (pe_dir / "libunwind.dll").write_text(f"dxmt9-unwind-{arch}", encoding="utf-8")
     if include_crossover_builtin:
-        for wine_arch in ("x86_64-windows", "i386-windows"):
+        builtin_arches = ("x86_64-windows", "i386-windows", "aarch64-windows") if include_arm64 else ("x86_64-windows", "i386-windows")
+        for wine_arch in builtin_arches:
             bdir = bundle / "builtin" / wine_arch
             bdir.mkdir(parents=True, exist_ok=True)
             (bdir / "d3d9.dll").write_text(f"dxmt9-builtin-d3d9-{wine_arch}", encoding="utf-8")
@@ -518,7 +519,7 @@ class InstallShTests(unittest.TestCase):
 
             # cxbottle.conf updated while preserving existing env vars.
             conf_text = conf.read_text(encoding="utf-8")
-            self.assertIn(f'"CX_ROOT" = "{ov}"', conf_text)
+            self.assertIn(f'"CX_ROOT" = "{ov.resolve()}"', conf_text)
             self.assertIn('"WINEMSYNC" = "1"', conf_text)
             self.assertIn('"CX_GRAPHICS_BACKEND" = "dxmt"', conf_text)
 
@@ -543,6 +544,189 @@ class InstallShTests(unittest.TestCase):
             self.assertFalse((sysw / "libunwind.dll").exists())
             self.assertFalse((sys32 / "winemetal_dxmt9.dll").exists())
             self.assertFalse((sysw / "winemetal_dxmt9.dll").exists())
+
+    def test_crossover_preview_arm64_and_win64_dual_host_overlays(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_arm64=True, include_crossover_builtin=True)
+            overlay_root = root / "preview_overlays"
+
+            # Mock dual-host CrossOver Preview.app layout.
+            cx_root = root / "CrossOver Preview.app" / "Contents" / "SharedSupport" / "CrossOver"
+            (cx_root / "bin").mkdir(parents=True)
+            (cx_root / "bin" / "wine").write_text("cx-preview-wine-perl", encoding="utf-8")
+            (cx_root / "lib" / "x86_64").mkdir(parents=True)
+            (cx_root / "lib" / "aarch64").mkdir(parents=True)
+
+            a64_unix = cx_root / "lib" / "wine" / "aarch64-unix"
+            (a64_unix / "wine.app" / "Contents" / "MacOS").mkdir(parents=True)
+            (a64_unix / "wine.app" / "Contents" / "MacOS" / "wine").write_text("cx-arm64-wine-bin", encoding="utf-8")
+            (a64_unix / "ntdll.so").write_text("cx-arm64-ntdll", encoding="utf-8")
+            (a64_unix / "winemac.so").write_text("cx-arm64-winemac", encoding="utf-8")
+            (a64_unix / "winemetal_dxmt9.so").write_text("preexisting-cx-so-arm64", encoding="utf-8")
+
+            x64_unix = cx_root / "lib" / "wine" / "x86_64-unix"
+            x64_unix.mkdir(parents=True)
+            (x64_unix / "ntdll.so").write_text("cx-x64-ntdll", encoding="utf-8")
+            (x64_unix / "wine").write_text("cx-x64-wine", encoding="utf-8")
+            (x64_unix / "winemetal_dxmt9.so").write_text("preexisting-cx-so-x64", encoding="utf-8")
+
+            for pe_arch in ("aarch64-windows", "x86_64-windows", "i386-windows"):
+                wdir = cx_root / "lib" / "wine" / pe_arch
+                wdir.mkdir(parents=True)
+                (wdir / "d3d9.dll").write_text(f"cx-wined3d-{pe_arch}", encoding="utf-8")
+                (wdir / "winemetal_dxmt9.dll").write_text(f"preexisting-cx-wm-{pe_arch}", encoding="utf-8")
+                (wdir / "kernel32.dll").write_text(f"cx-k32-{pe_arch}", encoding="utf-8")
+            (cx_root / "lib" / "wine" / "extra-dir").mkdir(parents=True)
+            (cx_root / "lib" / "wine" / "extra-dir" / "marker.txt").write_text("keep", encoding="utf-8")
+            for pe_arch in ("x86_64-windows", "i386-windows"):
+                ddir = cx_root / "lib" / "dxvk" / pe_arch
+                ddir.mkdir(parents=True)
+                (ddir / "d3d9.dll").write_text(f"cx-dxvk-d3d9-{pe_arch}", encoding="utf-8")
+            (cx_root / "lib" / "dxvk" / "extra.txt").write_text("dxvk-extra", encoding="utf-8")
+
+            # 1) ARM64 bottle ("WineArch" = "arm64").
+            arm64_bottle = root / "Arm64Bottle"
+            a_sys32 = arm64_bottle / "drive_c" / "windows" / "system32"
+            a_sysw = arm64_bottle / "drive_c" / "windows" / "syswow64"
+            a_sys32.mkdir(parents=True)
+            a_sysw.mkdir(parents=True)
+            (arm64_bottle / "cxbottle.conf").write_text('[Bottle]\n"WineArch" = "arm64"\n', encoding="utf-8")
+
+            rel_overlay_root = os.path.relpath(overlay_root, root)
+            arm64_cmd = [
+                str(bundle / "install.sh"),
+                "--crossover",
+                str(arm64_bottle),
+                "--crossover-app",
+                str(root / "CrossOver Preview.app"),
+                "--overlay-root",
+                rel_overlay_root,
+            ]
+            res = subprocess.run(arm64_cmd, cwd=root, capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertIn("aarch64-unix", res.stdout)
+
+            ov = next(p for p in overlay_root.iterdir() if p.is_dir())
+            # Relative --overlay-root must be canonicalized to an absolute path in cxbottle.conf.
+            self.assertIn(f'"CX_ROOT" = "{ov.resolve()}"', (arm64_bottle / "cxbottle.conf").read_text(encoding="utf-8"))
+            # wine.app and ntdll.so must be real copies (not symlinks).
+            self.assertTrue((ov / "lib/wine/aarch64-unix/wine.app").is_dir())
+            self.assertFalse((ov / "lib/wine/aarch64-unix/wine.app").is_symlink())
+            self.assertFalse((ov / "lib/wine/aarch64-unix/ntdll.so").is_symlink())
+            # All lib/wine and lib/dxvk entries preserved; aarch64-windows overlaid.
+            self.assertTrue((ov / "lib/wine/extra-dir").is_symlink())
+            self.assertTrue((ov / "lib/dxvk/extra.txt").is_symlink())
+            for pe_arch in ("aarch64-windows", "x86_64-windows", "i386-windows"):
+                self.assertEqual(
+                    (ov / "lib/wine" / pe_arch / "d3d9.dll").read_text(encoding="utf-8"),
+                    f"dxmt9-builtin-d3d9-{pe_arch}",
+                )
+                self.assertEqual(
+                    (ov / "lib/wine" / pe_arch / "winemetal_dxmt9.dll").read_text(encoding="utf-8"),
+                    f"dxmt9-builtin-wm-{pe_arch}",
+                )
+                # No symlink write-through into CrossOver Preview.app.
+                self.assertEqual(
+                    (cx_root / "lib/wine" / pe_arch / "winemetal_dxmt9.dll").read_text(encoding="utf-8"),
+                    f"preexisting-cx-wm-{pe_arch}",
+                )
+            self.assertEqual((a64_unix / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "preexisting-cx-so-arm64")
+            self.assertEqual((x64_unix / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "preexisting-cx-so-x64")
+            # ARM64X static builtin needs no libc++.dll/libunwind.dll in system32.
+            self.assertEqual((a_sys32 / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-builtin-wm-aarch64-windows")
+            self.assertFalse((a_sys32 / "libc++.dll").exists())
+            self.assertFalse((a_sys32 / "libunwind.dll").exists())
+            self.assertEqual((a_sysw / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-builtin-wm-i386-windows")
+            self.assertEqual((a_sysw / "libc++.dll").read_text(encoding="utf-8"), "dxmt9-libcxx-x86")
+
+            # Uninstall with relative --overlay-root also resolves identically.
+            un_res = subprocess.run(arm64_cmd + ["--uninstall"], cwd=root, capture_output=True, text=True, check=False)
+            self.assertEqual(un_res.returncode, 0, msg=un_res.stderr)
+            self.assertFalse(ov.exists())
+            self.assertFalse((a_sys32 / "winemetal_dxmt9.dll").exists())
+
+            # 2) win64 bottle on dual-host CrossOver Preview selects x86_64-unix.
+            win64_bottle = root / "Win64Bottle"
+            w_sys32 = win64_bottle / "drive_c" / "windows" / "system32"
+            w_sysw = win64_bottle / "drive_c" / "windows" / "syswow64"
+            w_sys32.mkdir(parents=True)
+            w_sysw.mkdir(parents=True)
+            (win64_bottle / "cxbottle.conf").write_text('[Bottle]\n"WineArch" = "win64"\n', encoding="utf-8")
+            win64_res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    "--crossover",
+                    str(win64_bottle),
+                    "--crossover-app",
+                    str(root / "CrossOver Preview.app"),
+                    "--overlay-root",
+                    str(overlay_root),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(win64_res.returncode, 0, msg=win64_res.stderr)
+            self.assertIn("x86_64-unix", win64_res.stdout)
+            self.assertEqual((w_sys32 / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-builtin-wm-x86_64-windows")
+            self.assertEqual((w_sys32 / "libc++.dll").read_text(encoding="utf-8"), "dxmt9-libcxx-x64")
+            self.assertEqual((w_sysw / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-builtin-wm-i386-windows")
+
+    def test_crossover_symlinked_bin_hosted_application(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_crossover_builtin=True)
+            overlay_root = root / "ov_sym"
+
+            cx_root = root / "CrossOver.app" / "Contents" / "SharedSupport" / "CrossOver"
+            hosted = cx_root / "CrossOver-Hosted Application"
+            hosted.mkdir(parents=True)
+            (hosted / "wineloader").write_text("cx-hosted-wineloader", encoding="utf-8")
+            (hosted / "wineserver").write_text("cx-hosted-wineserver", encoding="utf-8")
+            os.symlink("CrossOver-Hosted Application", cx_root / "bin")
+            unix_dir = cx_root / "lib" / "wine" / "x86_64-unix"
+            unix_dir.mkdir(parents=True)
+            (unix_dir / "ntdll.so").write_text("cx-ntdll", encoding="utf-8")
+            (unix_dir / "wine").write_text("cx-wine", encoding="utf-8")
+            for pe_arch in ("x86_64-windows", "i386-windows"):
+                wdir = cx_root / "lib" / "wine" / pe_arch
+                wdir.mkdir(parents=True)
+                (wdir / "d3d9.dll").write_text(f"cx-d3d9-{pe_arch}", encoding="utf-8")
+                (wdir / "winemetal_dxmt9.dll").write_text(f"orig-cx-wm-{pe_arch}", encoding="utf-8")
+
+            bottle = root / "Bottle26"
+            (bottle / "drive_c" / "windows" / "system32").mkdir(parents=True)
+            (bottle / "drive_c" / "windows" / "syswow64").mkdir(parents=True)
+            (bottle / "cxbottle.conf").write_text('[Bottle]\n"WineArch" = "win64"\n', encoding="utf-8")
+
+            res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    "--crossover",
+                    str(bottle),
+                    "--crossover-app",
+                    str(root / "CrossOver.app"),
+                    "--overlay-root",
+                    str(overlay_root),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            ov = next(p for p in overlay_root.iterdir() if p.is_dir())
+            self.assertTrue((ov / "bin").is_symlink())
+            self.assertEqual(os.readlink(ov / "bin"), "CrossOver-Hosted Application")
+            self.assertTrue((ov / "CrossOver-Hosted Application").is_dir())
+            self.assertFalse((ov / "CrossOver-Hosted Application").is_symlink())
+            self.assertFalse((ov / "CrossOver-Hosted Application" / "wineloader").is_symlink())
+            self.assertTrue((ov / "CrossOver-Hosted Application" / "wineserver").is_symlink())
+            # Ensure pre-existing winemetal_dxmt9.dll in CrossOver.app was not overwritten.
+            self.assertEqual(
+                (cx_root / "lib/wine/x86_64-windows/winemetal_dxmt9.dll").read_text(encoding="utf-8"),
+                "orig-cx-wm-x86_64-windows",
+            )
 
 
 if __name__ == "__main__":

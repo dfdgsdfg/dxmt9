@@ -55,16 +55,22 @@ loading returns `STATUS_INVALID_INFO_CLASS`.
 Use the **Wine runtime builtin lane** described in
 [docs/build.md](build.md#install-lane-1-wine-runtime-builtin) instead.
 
-## 5. Black Window or `CreateDevice` Fails (`winemac.so` Stripped)
+## 5. Black Window or `CreateDevice` Fails (Surface Attachment / Stripped `winemac.so`)
 
-`dxmt9` attaches its `CAMetalLayer` through `_macdrv_functions` exported by
-`winemac.so`. Runtimes where `winemac.so` is stripped (Heroic / Gcenx `Wine-11.x`
-builds) or incompatible wrappers (CrossOver stable / 26, GPTK 1.1) cannot
-attach a Metal layer.
+`dxmt9` prefers `ExtEscape`, `_macdrv_functions`, or flat `macdrv` exports when
+a Wine build provides them, and automatically falls back to its zero-config
+`winehq-owned-layer` AppKit/Objective-C `WineWindow` path on stripped upstream
+WineHQ / Heroic / Gcenx builds (disable only for diagnostics with
+`DXMT9_DISABLE_OWNED_LAYER_FALLBACK=1`).
 
-Use a supported runtime listed in [README.md](../README.md#requirements):
-CrossOver Preview (ARM64), Hadron, Sikarugir, `3Shain/wine v9.9-mingw`, or
-self-built Wine with the macdrv symbol-export patch.
+- On **CrossOver (stable / 26.x)**, `ntdll.so` rejects app-local
+  `MemoryWineLoadUnixLibByName`; use `./install.sh --crossover "<BottleName>"`
+  instead of dropping DLLs into the game folder.
+- If a window stays black or `CreateDevice` fails, collect a log with
+  `DXMT9_LOG_LEVEL=Info` and verify the reported `layer_acquisition` path and
+  that you are on a supported runtime listed in
+  [README.md](../README.md#requirements) (note: GPTK 1.1 / Wine 7.7 is
+  unsupported).
 
 ## 6. Unsupported macOS Version or Hardware (Metal 4 Required)
 

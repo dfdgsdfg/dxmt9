@@ -28,10 +28,13 @@ Quick Uninstall:
 CrossOver Bottle Overlay (non-destructive, keeps CrossOver.app unmodified):
   ./install.sh --crossover "<BottleName>" [--crossover-app "/path/to/CrossOver.app"]
   ./install.sh --crossover "<BottleName>" --uninstall
-  (Sets bottle cxbottle.conf `CX_ROOT` to a symlink overlay under
+  (Supports x86_64 CrossOver and ARM64 CrossOver Preview bottles, including
+   `aarch64-windows` ARM64X and `i386-windows` builtin lanes. Sets bottle
+   cxbottle.conf `CX_ROOT` to a symlink overlay under
    `~/Library/Application Support/dxmt9/CrossOverBottles/`, anchors `wineloader`,
-   `wine`, and `ntdll.so`, overlays builtin `d3d9.dll` + `winemetal_dxmt9.{dll,so}`,
-   and stages `winemetal_dxmt9.dll`, `libc++.dll`, and `libunwind.dll` into `system32`/`syswow64`.)
+   `wine` / `wine.app`, and `ntdll.so`, overlays builtin `d3d9.dll` +
+   `winemetal_dxmt9.{dll,so}`, and stages `winemetal_dxmt9.dll` plus required
+   MinGW runtime DLLs into `system32`/`syswow64`.)
 
 Clear Compiled Shader Cache:
   ./install.sh --clear-cache

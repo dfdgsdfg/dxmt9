@@ -18,6 +18,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+try:
+    from scripts.tools.stamp_wine_builtin import has_wine_builtin_signature, stamp_wine_builtin
+except ImportError:
+    from stamp_wine_builtin import has_wine_builtin_signature, stamp_wine_builtin
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ARM64EC_BUILD_DIR = REPO_ROOT / "build-win32-arm64ec"
@@ -227,11 +232,13 @@ def link_one_arm64x_dll(
     subprocess.run(cmd, check=True)
 
 
-def parse_readobj_views(readobj_text: str) -> tuple[dict[str, set[str]], set[str], list[str]]:
-    """Return (exports_by_view, imported_dlls_lower, format_headers)."""
+def parse_readobj_views_detailed(
+    readobj_text: str,
+) -> tuple[dict[str, set[str]], dict[str, set[str]], list[str]]:
+    """Return (exports_by_view, imports_by_view_lower, format_headers)."""
     current_view = "native"
     exports_by_view: dict[str, set[str]] = {"native": set(), "hybrid": set()}
-    imported_dlls: set[str] = set()
+    imports_by_view: dict[str, set[str]] = {"native": set(), "hybrid": set()}
     formats: list[str] = []
     section = ""
     for raw in readobj_text.splitlines():
@@ -259,7 +266,14 @@ def parse_readobj_views(readobj_text: str) -> tuple[dict[str, set[str]], set[str
         elif section == "import" and line.startswith("Name: "):
             dll_name = line.split("Name: ", 1)[1].strip().lower()
             if dll_name:
-                imported_dlls.add(dll_name)
+                imports_by_view[current_view].add(dll_name)
+    return exports_by_view, imports_by_view, formats
+
+
+def parse_readobj_views(readobj_text: str) -> tuple[dict[str, set[str]], set[str], list[str]]:
+    """Return (exports_by_view, imported_dlls_lower, format_headers)."""
+    exports_by_view, imports_by_view, formats = parse_readobj_views_detailed(readobj_text)
+    imported_dlls = imports_by_view["native"] | imports_by_view["hybrid"]
     return exports_by_view, imported_dlls, formats
 
 
@@ -267,6 +281,9 @@ def verify_arm64x_dll(
     llvm_readobj: Path,
     dll_path: Path,
     required_exports: tuple[str, ...],
+    *,
+    require_builtin: bool = False,
+    required_imports: tuple[str, ...] = (),
 ) -> None:
     if not dll_path.is_file():
         raise FileNotFoundError(f"linked ARM64X DLL missing: {dll_path}")
@@ -280,7 +297,8 @@ def verify_arm64x_dll(
         ],
         text=True,
     )
-    exports_by_view, imported_dlls, formats = parse_readobj_views(text)
+    exports_by_view, imports_by_view, formats = parse_readobj_views_detailed(text)
+    imported_dlls = imports_by_view["native"] | imports_by_view["hybrid"]
     if "COFF-ARM64X" not in formats or "COFF-ARM64EC" not in formats:
         raise RuntimeError(
             f"{dll_path}: expected COFF-ARM64X + hybrid COFF-ARM64EC formats, got {formats}"
@@ -291,11 +309,20 @@ def verify_arm64x_dll(
             raise RuntimeError(
                 f"{dll_path}: missing export(s) in {view} view: {', '.join(missing)}"
             )
+        missing_imports = [
+            dll for dll in required_imports if dll.lower() not in imports_by_view[view]
+        ]
+        if missing_imports:
+            raise RuntimeError(
+                f"{dll_path}: missing import(s) in {view} view: {', '.join(missing_imports)}"
+            )
     bad_imports = [dll for dll in FORBIDDEN_DLL_IMPORTS if dll in imported_dlls]
     if bad_imports:
         raise RuntimeError(
             f"{dll_path}: unexpected dynamic C++ runtime import(s): {', '.join(bad_imports)}"
         )
+    if require_builtin and not has_wine_builtin_signature(dll_path):
+        raise RuntimeError(f"{dll_path}: missing Wine builtin DLL signature")
 
 
 def parse_args() -> argparse.Namespace:
@@ -306,6 +333,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--arm64-build-dir", type=Path, default=DEFAULT_ARM64_BUILD_DIR)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--mingw-root", type=Path, default=None)
+    parser.add_argument(
+        "--builtin",
+        action="store_true",
+        help="Link and stamp standalone Wine builtin ARM64X DLLs (d3d9.dll imports winemetal_dxmt9.dll).",
+    )
     parser.add_argument("--winebuild", type=Path, default=None)
     parser.add_argument("--wine-install-path", type=Path, default=None)
     parser.add_argument("--wine-build-path", type=Path, default=None)
@@ -354,7 +386,8 @@ def main() -> int:
         scratch = Path(td)
         wine_root = args.wine_build_path or args.wine_install_path
         is_build_tree = args.wine_build_path is not None
-        builtin_mode = wine_root is not None
+        has_wine_tree = wine_root is not None
+        builtin_mode = args.builtin or has_wine_tree or (args.winebuild is not None)
         wine_inputs = collect_wine_builtin_inputs(
             wine_root.resolve() if wine_root else None,
             is_build_tree,
@@ -380,15 +413,19 @@ def main() -> int:
             arm64_extra_inputs=[],
             arm64_runtime_inputs=arm64_runtime,
             output_dll=winemetal_out,
-            allow_multiple_def=builtin_mode,
+            allow_multiple_def=has_wine_tree,
         )
 
         d3d9_extra_ec: list[str] = []
+        d3d9_extra_arm64: list[str] = []
         if builtin_mode:
-            imp_lib = arm64ec_dir / "src" / "winemetal" / "winemetal_dxmt9.dll.a"
-            if not imp_lib.is_file():
-                raise FileNotFoundError(f"missing builtin import library: {imp_lib}")
-            d3d9_extra_ec.append(str(imp_lib))
+            ec_imp_lib = arm64ec_dir / "src" / "winemetal" / "winemetal_dxmt9.dll.a"
+            a64_imp_lib = arm64_dir / "src" / "winemetal" / "winemetal_dxmt9.dll.a"
+            for imp_lib in (ec_imp_lib, a64_imp_lib):
+                if not imp_lib.is_file():
+                    raise FileNotFoundError(f"missing builtin import library: {imp_lib}")
+            d3d9_extra_ec.append(str(ec_imp_lib))
+            d3d9_extra_arm64.append(str(a64_imp_lib))
 
         link_one_arm64x_dll(
             compiler=compiler,
@@ -398,19 +435,34 @@ def main() -> int:
             arm64_objs=d3d9_a64_objs,
             arm64_archives=d3d9_a64_archives,
             ec_extra_inputs=d3d9_extra_ec,
-            arm64_extra_inputs=[],
+            arm64_extra_inputs=d3d9_extra_arm64,
             arm64_runtime_inputs=arm64_runtime,
             output_dll=d3d9_out,
-            allow_multiple_def=builtin_mode,
+            allow_multiple_def=has_wine_tree,
         )
 
-        if args.winebuild is not None:
-            winebuild = args.winebuild.resolve()
-            subprocess.run([str(winebuild), "--builtin", str(winemetal_out)], check=True)
-            subprocess.run([str(winebuild), "--builtin", str(d3d9_out)], check=True)
+        if builtin_mode:
+            if args.winebuild is not None:
+                winebuild = args.winebuild.resolve()
+                subprocess.run([str(winebuild), "--builtin", str(winemetal_out)], check=True)
+                subprocess.run([str(winebuild), "--builtin", str(d3d9_out)], check=True)
+            else:
+                stamp_wine_builtin(winemetal_out)
+                stamp_wine_builtin(d3d9_out)
 
-    verify_arm64x_dll(llvm_readobj, winemetal_out, WINEMETAL_REQUIRED_EXPORTS)
-    verify_arm64x_dll(llvm_readobj, d3d9_out, D3D9_REQUIRED_EXPORTS)
+    verify_arm64x_dll(
+        llvm_readobj,
+        winemetal_out,
+        WINEMETAL_REQUIRED_EXPORTS,
+        require_builtin=builtin_mode,
+    )
+    verify_arm64x_dll(
+        llvm_readobj,
+        d3d9_out,
+        D3D9_REQUIRED_EXPORTS,
+        require_builtin=builtin_mode,
+        required_imports=("winemetal_dxmt9.dll",) if builtin_mode else (),
+    )
 
     print(f"linked and verified ARM64X hybrid DLLs:\n  {winemetal_out}\n  {d3d9_out}")
     return 0

@@ -16,6 +16,7 @@ DEFAULT_X64_PE_BUILD_DIR = REPO_ROOT / "build-win32-x64" / "src"
 DEFAULT_X86_PE_BUILD_DIR = REPO_ROOT / "build-win32-x86" / "src"
 DEFAULT_X64_BUILTIN_PE_BUILD_DIR = REPO_ROOT / "build-win32-x64-builtin" / "src"
 DEFAULT_X86_BUILTIN_PE_BUILD_DIR = REPO_ROOT / "build-win32-x86-builtin" / "src"
+DEFAULT_ARM64X_BUILTIN_PE_BUILD_DIR = REPO_ROOT / "build-win32-arm64x-builtin" / "src"
 DEFAULT_ARM64EC_PE_BUILD_DIR = REPO_ROOT / "build-win32-arm64ec" / "src"
 DEFAULT_ARM64X_PE_BUILD_DIR = REPO_ROOT / "build-win32-arm64x" / "src"
 DEFAULT_UNIX_BUILD_DIR = REPO_ROOT / "build-x86_64-builtin" / "src"
@@ -294,10 +295,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--x86-pe-build-dir", type=Path, default=DEFAULT_X86_PE_BUILD_DIR)
     parser.add_argument("--x64-builtin-pe-build-dir", type=Path, default=None)
     parser.add_argument("--x86-builtin-pe-build-dir", type=Path, default=None)
+    parser.add_argument("--aarch64-builtin-pe-build-dir", type=Path, default=None)
     parser.add_argument(
         "--include-crossover-builtin",
         action="store_true",
-        help="Include builtin/{x86_64-windows,i386-windows} DLLs for install.sh --crossover.",
+        help=(
+            "Include builtin/{x86_64-windows,i386-windows,aarch64-windows} DLLs "
+            "matching the packaged unix providers for install.sh --crossover."
+        ),
     )
     parser.add_argument("--arm64ec-pe-build-dir", type=Path, default=DEFAULT_ARM64EC_PE_BUILD_DIR)
     parser.add_argument("--arm64x-pe-build-dir", type=Path, default=DEFAULT_ARM64X_PE_BUILD_DIR)
@@ -382,18 +387,25 @@ def main() -> int:
     if args.arm64_unix_build_dir is not None:
         extra_unix_providers.append(("aarch64-unix", args.arm64_unix_build_dir.resolve()))
 
+    has_x64_unix = args.unix_arch == "x86_64-unix"
+    has_arm64_unix = (args.unix_arch == "aarch64-unix") or (args.arm64_unix_build_dir is not None)
     builtin_lanes: list[tuple[str, Path]] = []
     x64_builtin_dir = args.x64_builtin_pe_build_dir
     x86_builtin_dir = args.x86_builtin_pe_build_dir
+    aarch64_builtin_dir = args.aarch64_builtin_pe_build_dir
     if args.include_crossover_builtin:
-        if x64_builtin_dir is None:
+        if x64_builtin_dir is None and has_x64_unix:
             x64_builtin_dir = DEFAULT_X64_BUILTIN_PE_BUILD_DIR
         if x86_builtin_dir is None:
             x86_builtin_dir = DEFAULT_X86_BUILTIN_PE_BUILD_DIR
+        if aarch64_builtin_dir is None and has_arm64_unix:
+            aarch64_builtin_dir = DEFAULT_ARM64X_BUILTIN_PE_BUILD_DIR
     if x64_builtin_dir is not None:
         builtin_lanes.append(("x86_64-windows", x64_builtin_dir.resolve()))
     if x86_builtin_dir is not None:
         builtin_lanes.append(("i386-windows", x86_builtin_dir.resolve()))
+    if aarch64_builtin_dir is not None:
+        builtin_lanes.append(("aarch64-windows", aarch64_builtin_dir.resolve()))
 
     manifest = build_manifest(
         output_dir=output_dir,

@@ -8,11 +8,15 @@ by Meson tests under `tests/meson.build` and `tests/scripts/meson.build`.
   by experiment runs.
 - `gen_wine_d3d9_test_inventory.py` — regenerate `specs/tests/gap_d3d9_wine_test.md`
   from the local Wine D3D9 test suite checkout.
+- `link_arm64x.py` — link ARM64X hybrid `d3d9.dll` and `winemetal_dxmt9.dll`
+  (app-local or `--builtin`) from ARM64EC and native ARM64 builds.
 - `package_app_local.py` — assemble a self-contained `dxmt9-app-local`
   distribution from PE and unix builds.
 - `run_with_timeout.py` — cross-platform subprocess timeout supervisor used by
   long-running wrappers.
 - `shader_corpus_tool.py` — manage the shader corpus: list passing files,
   drift against upstream, and report model/opcode coverage gaps.
+- `stamp_wine_builtin.py` — stamp or verify the 32-byte `"Wine builtin DLL"`
+  signature in PE modules for standalone `-Dwine_builtin_dll=true` builds.
 - `sync_corpus.sh` — sync a vkd3d upstream corpus into this tree via
   `shader_corpus_tool.py sync`.
