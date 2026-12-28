@@ -50,6 +50,11 @@ points, stated plainly:
   TBDR hazards are model-checked in **TLA+ / TLC** ([`formal/tla/`](formal/tla/)).
   Proofs cover the modeled semantics and validator soundness rather than a
   verified C++ compiler extraction or Apple's GPU driver backend.
+- **Native 32-bit Direct3D 8.1 shim (`d3d8.dll`).** Ships an optional
+  in-process `d3d8.dll` → `d3d9.dll` compatibility shim backed by Lean 4
+  wrapper-cache and translation models in
+  [`formal/lean/Dxmt9D3d8/`](formal/lean/Dxmt9D3d8/) and verified by a
+  20-case x86 PE conformance suite.
 
 ## Performance
 
@@ -104,6 +109,73 @@ overflow pre-D3D9 (or livelocking on the loading screen in FEX
 `_sigtramp`/`NtProtectVirtualMemory` under `FEX_SMCCHECKS=full`); `Unigine
 Heaven` was not run on CrossOver Preview ARM64.
 
+### Direct3D 8.1 Benchmarks (Native d3d8.dll → d3d9.dll)
+
+Measured on **2026-12-28** on **CrossOver Preview 20261223 (ARM64 + FEX)**
+and **Hadron 0.4.1 (ARM64 + FEX)** using `dxmt9` `v0.2.2-58-g4c89349e4`
+(native 32-bit `d3d8.dll` → `d3d9.dll` shim, `DXMT9_D3D8_MODE=dxmt9`, zero GPU
+or pipeline errors across all passing runs). On Hadron 0.4.1, the Vulkan
+baseline uses **DXVK v3.2.1** (`x32/d3d8.dll` + `x32/d3d9.dll`) with **LunarG
+KosmicKrisp 1.4.370.0** (`d3d9.presentInterval = 0`); on stock CrossOver
+Preview ARM64, the Vulkan baseline uses bundled **DXVK cxaddon-1.10.3** +
+**MoltenVK 0.2.2018** (`CX_GRAPHICS_BACKEND=dxvk`, `d3d9.presentInterval = 0`)
+bridged via `dxwrapper D3d8to9` (since stock CrossOver Preview ships no
+`d3d8.dll` in `lib/dxvk/`). For **x86_64 Wine (Rosetta 2)** comparisons
+(CrossOver 26.3, Gcenx Wine 11.16, and Sikarugir 11.0), see
+[docs/performance_x86_64.md](docs/performance_x86_64.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll).
+
+| Workload | Resolution | Metric | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| UT2003 Demo (Antalus Flyby) | 800×600 | `benchmark.log` avg FPS (`Score`) | — | — | `281.50` (`281.83`) | `194.17` (`201.20`)\* |
+| Codecreatures Benchmark Pro | 1440×900 / 1024×768† | `usb.ccb` avg / max FPS | — | — | `171.3` / `247` (`2.28 ms` avg GPU) | `122.3` / `186` (`5.17 ms` HUD GPU) |
+| X2: The Threat Rolling Demo | 1024×768 | Metal HUD FPS (`GPU` / `Metal 4`) | `219.20` (`1.20 ms` / `128.55 MB`)‡ | — | `225.51` (`1.24 ms` / `170.59 MB`)§ | `182.52` (`1.53 ms` / `286.65 MB`) |
+| Final Fantasy XI Benchmark 3 | 1024×768 | Metal HUD FPS (`GPU` / `App`) | — | — | `57.42` (`2.24 ms` / `578.42 MB`)§ | `58.16` (`4.37 ms` / `830.94 MB`) |
+
+\* DXVK exited `0` (`33.43 s`, `2,311` frames, full CSV written); `actual.png`
+landed during cold shader compilation (`capture_delay_sec=5.0`).
+
+† `dxmt9` rendered Codecreatures at `1440×900` (`73.9M` avg / `176.6M` max
+polys/s, `17,529` frames, `111.74 s`, exit `0`), while DXVK ran at `1024×768`
+(`45.5M` avg / `82.1M` max polys/s, `16,002` frames, `157.30 s`, exit `0`,
+HUD `110.28 FPS`).
+
+‡ On CrossOver Preview ARM64, `dxmt9` rendered `X2` cleanly (`App: 382.19 MB`,
+`present_encoded=3,600`, `0.75 ms` avg GPU across `7,197` samples, zero GPU or
+pipeline errors); logging stopped at `present_encoded=3,600` (`~25 s` elapsed)
+before the bounded `150 s` timeout.
+
+§ Run throughput (`present_encoded / process_elapsed_sec`, bounded timeout) on
+`dxmt9` was `362.08` pres/s (`52,860` / `145.99 s`, `0.88 ms` avg GPU) for X2
+and `51.92` pres/s (`4,200` / `80.90 s`, `0.91 ms` avg GPU) for FFXI.
+
+Cells marked — on CrossOver Preview 20261223 (ARM64) reflect runtime or driver
+failures on macOS 27.0.1:
+
+- `dxmt9`: **UT2003** hits the same `wow64.dll+0x1c2d4` stack overflow
+  (`0x6f793c4fc2d4`) right after loading `winemac.drv`/`uxtheme.dll` (pre-D3D9);
+  **Codecreatures** exits `53` because CrossOver Preview cannot map the
+  unaligned `.sdata` shared section in `SHW32.DLL` (`c000007b`); **FFXI** hits
+  `wow64.dll+0x1c2d4` (`0x6f2b7fe4c2d4`) after the first `Clear` (zero frames
+  presented).
+- `DXVK / MoltenVK` (bundled `cxaddon-1.10.3-1-25-g737aacd` + `MoltenVK
+  0.2.2018` via `dxwrapper D3d8to9`): **UT2003** renders a black screen with 126
+  failed pipelines / 312 MoltenVK shader-compile errors (`cannot reserve
+  'buffer'/'texture' resource location at index 0`, no `benchmark.log`);
+  **Codecreatures** hits the same `SHW32.DLL` `.sdata` mapping failure
+  (`c000007b`, `rc=53`); **X2** renders a solid yellow frame (6 failed pipelines
+  / 6 MoltenVK shader-compile errors: `cannot reserve 'buffer' resource location
+  at index 0`); **FFXI** renders a solid white frame (`mean_luma=255.0`, 1
+  MoltenVK shader-compile error plus `wow64.dll+0x1c2d4` at `0x6f24e1e5c2d4`).
+  A separate probe with `DXVK v3.2.1` (`x32/d3d8.dll` + `x32/d3d9.dll`) also
+  failed on stock `MoltenVK 0.2.2018` (`Vulkan 1.2.290` skipped: `Device does
+  not support Vulkan 1.3`, `No adapters found` on `X2`; pre-D3D9
+  `wow64.dll+0x1c2d4` on `UT2003`).
+
+`FFXiWinBench.exe` enforces an internal 60 FPS `Sleep` / `NtDelayExecution`
+frame pacer; in a 10 s Instruments Time Profiler trace on Hadron 0.4.1, the
+main thread was active for only `35.8%` of the window and the Metal encode
+worker for `15.6%`.
+
 ### Provenance
 
 | Item | Version or setting |
@@ -112,6 +184,7 @@ Heaven` was not run on CrossOver Preview ARM64.
 | Wine (CrossOver Preview ARM64) | CrossOver Preview 20261223 (27.0.0.41531; `wine-12.0-rc2-8967-ga92c2647f93`, ARM64 host, x86 games through FEX, `legacy-macdrv-symbols`) |
 | Wine (Hadron) | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, FEX 2611.1, `FEX_DYNAMICL1CACHE=0`, `FEX_X87REDUCEDPRECISION=1`) |
 | dxmt9 | `v0.1.1-56-g13eb36db+` (release ThinLTO; Hadron Wine-builtin & CrossOver Preview ARM64 app-local; Heaven includes `d3d9_vidmem_accounting.hpp` fix) |
+| dxmt9 (D3D8.1) | `v0.2.2-58-g4c89349e4` (measured `2026-12-28`, `DXMT9_D3D8_MODE=dxmt9`, `DXMT9_ASYNC_PRESENT=0`, `MTL_HUD_ENABLED=1`, `perf` profile, `RetinaMode=N`, single run each; CrossOver Preview ARM64 uses app-local `build-win32-x86` + `build-arm64-builtin`, `CX_COMPATDB_DISABLED=1`, `WINEESYNC=0`, `WINEMSYNC=0`; Hadron DXVK baseline uses `DXVK v3.2.1` `x32/d3d8.dll` + `x32/d3d9.dll` with `LunarG KosmicKrisp 1.4.370.0` `arm64`, `d3d9.presentInterval = 0`; CrossOver Preview VK baseline uses bundled `DXVK cxaddon-1.10.3-1-25-g737aacd` + `MoltenVK 0.2.2018` via `dxwrapper D3d8to9`, `CX_GRAPHICS_BACKEND=dxvk`, `d3d9.presentInterval = 0`) |
 | DXVK | `v3.2.1`, Sikarugir macOS `gplasync` build (`DXVK_ASYNC` unset) |
 | KosmicKrisp | LunarG Vulkan SDK `1.4.370.0` (`KosmicKrisp 26.99.99`, `arm64`) on Hadron |
 | Presentation | VSync off |

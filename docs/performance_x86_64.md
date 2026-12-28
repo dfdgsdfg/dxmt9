@@ -1,6 +1,6 @@
 # x86_64 Wine (Rosetta 2) Performance
 
-Measured on **2026-12-25–27** on Apple M1 under Rosetta 2 (`x86_64` Wine). Each
+Measured on **2026-12-25–28** on Apple M1 under Rosetta 2 (`x86_64` Wine). Each
 value comes from one run, so treat small differences as inconclusive. For
 native **ARM64 Wine (FEX)** benchmarks, see
 [README.md](../README.md#performance).
@@ -54,25 +54,59 @@ symbols missing in that build); even with `d3d11,dxgi=` disabled,
 `xrEngine.exe` exits with code `255` (`stack trace:`) right after
 `* DIB created: 512K`.
 
-## Conformance (Rosetta 2 x86_64)
+## Direct3D 8.1 Benchmarks (Native d3d8.dll → d3d9.dll)
 
-D3D9 conformance suite measured on `2026-12-27` (`236` main cases + `27`
-non-on-demand auxiliary cases for that PE arch; `DXMT9_BORDERLESS=0`,
-`DXMT9_PREWARM=disabled`, WSI env vars unset) on Apple M1:
+Measured on **2026-12-28** using `dxmt9` `v0.2.2-58-g4c89349e4`
+(`DXMT9_D3D8_MODE=dxmt9`, `DXMT9_ASYNC_PRESENT=0`, `MTL_HUD_ENABLED=1`, `perf`
+profile, single run each; zero GPU or pipeline errors across all reported runs)
+and **DXVK v3.2.1** (`x32/d3d8.dll` + `x32/d3d9.dll`) with **Sikarugir
+KosmicKrisp** (`Template-1.0.31`, `x86_64`, `d3d9.presentInterval = 0`). For
+native **ARM64 Wine (Hadron 0.4.1 + FEX)** results, see
+[README.md](../README.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll).
 
-| Runtime | Host / PE | Main (`pass/skip/fail/timeout`) | Aux (`pass/skip/fail/timeout`) | Total (`pass/skip/fail/timeout`) |
-| --- | --- | ---: | ---: | ---: |
-| Gcenx `Wine-Staging-macOS-latest-DXMT` (`wine-11.16`, app-local) | Rosetta x86_64 / x64 | `233 / 2 / 1 / 0` | `26 / 1 / 0 / 0` | `259 / 3 / 1 / 0` |
-| CrossOver `26.3` (`26.3.0.39832`, hybrid `d3d9=n;winemetal_dxmt9=b`) | Rosetta x86_64 / x64 | `233 / 2 / 1 / 0` | `26 / 1 / 0 / 0` | `259 / 3 / 1 / 0` |
-| CrossOver `26.3` (`26.3.0.39832`, hybrid `d3d9=n;winemetal_dxmt9=b`) | Rosetta x86_64 / x86 WoW64 | `230 / 2 / 4 / 0` | `26 / 1 / 0 / 0` | `256 / 3 / 4 / 0` |
+| Workload | Resolution | Metric | dxmt9 (CrossOver 26.3 CX_ROOT) | dxmt9 (Gcenx Wine 11.16) | dxmt9 (Sikarugir 11.0) | DXVK / KosmicKrisp (Sikarugir 11.0) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| UT2003 Demo (Antalus Flyby) | 800×600 | `benchmark.log` avg FPS (`Score`) | `66.49` (`66.52`) | `67.02` (`67.05`) | `68.32` (`68.35`) | `51.89` (`52.40`)\* |
+| Codecreatures Benchmark Pro | 1440×900 / 1024×768† | `pres/s` (`HUD FPS` / `GPU`) | `11.57` (`11.25` / `5.10 ms`) | `11.53` (`11.37` / `5.07 ms`) | `11.95` (`11.77` / `4.82 ms`) | — (`11.02` / `9.02 ms`)† |
+| X2: The Threat Rolling Demo | 1024×768 | `pres/s` (`HUD FPS` / `GPU`) | `95.60` (`206.56` / `0.98 ms`)‡ | `65.14` (`202.68` / `0.99 ms`)‡ | — (`201.98` / `0.95 ms`)‡§ | — (`202.53` / `1.81 ms`)‡ |
+| Final Fantasy XI Benchmark 3 | 1024×768 | `pres/s` (`HUD FPS` / `GPU`) | `7.70` (`3.20` / `2.56 ms`)‖ | `7.70` (`14.17` / `2.09 ms`) | `7.70` (`14.21` / `1.70 ms`) | — (`5.84` / `0.64 ms`)‖ |
 
-All three lanes reported `layer_paths=['headless-owned-target', 'winehq-owned-layer']`
-with zero timeouts and zero WSI failures. The shared failure across all three
-lanes is `visual_process_vertices_xyzhw_policy`; CrossOver `26.3` x86 WoW64
-also failed the three `pBits - base` lock-offset checks
-(`surface_lockrect_subrect_offset_policy`,
-`compressed_surface_lockrect_block_offset`, and
-`volume_lockbox_bounds_offset_policy`).
+\* DXVK does not emit `present_encoded` counters, so `pres/s` is `—` for DXVK
+rows. On UT2003, DXVK exited `0` (`75.12 s`, `2,311` frames, full CSV written);
+`actual.png` landed during cold shader compilation (`capture_delay_sec=20.0`).
+
+† All `dxmt9` runs rendered Codecreatures at `1440×900` (`2.70–2.72 ms` avg
+GPU), while Sikarugir DXVK ran at `1024×768` (`Metal 4: 328.84 MB`,
+`App: 702.87 MB`, `>>starting<<` scene). All Rosetta 2 runs hit the bounded
+`120 s` run timeout before `usb.ccb` completed.
+
+‡ X2 captures on all three Rosetta 2 runtimes landed on black scene-transition
+frames showing only the Metal HUD (`~202–207 FPS`).
+
+§ On Sikarugir 11.0, `X2-Demo.exe` reproducibly exited with `rc=148` from a
+game-side integer divide-by-zero at `X2-Demo.exe+0xa398b`
+(`delta * 1000 / dt_ms` when `dt_ms == 0`) after `9,206` presents (`68.07 s`,
+`v2`) and `9,615` presents (`67.61 s`, `v3`), with zero GPU or pipeline errors.
+
+‖ `FFXiWinBench.exe` has an internal 60 FPS `Sleep` / `NtDelayExecution` pacer;
+on Hadron 0.4.1 (see [README.md](../README.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll))
+it hits `57.42` HUD FPS, whereas Rosetta 2 CPU overhead keeps all three
+`dxmt9` x86_64 runtimes at `660` presents in `~85.7 s` (`7.70` pres/s
+including startup/loading; `14.17` HUD FPS on Gcenx 11.16 and `14.21` HUD FPS
+on Sikarugir 11.0). The CrossOver 26.3 and Sikarugir DXVK captures landed on
+an intro logo transition.
+
+While Metal GPU command-buffer times stay low across all three x86_64 `dxmt9`
+runtimes (`0.37–2.72 ms`, comparable to Hadron 0.4.1 in
+[README.md](../README.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll)),
+Rosetta 2 x86/x87 CPU overhead leaves these 32-bit D3D8.1 titles roughly
+**3.5×–13.8×** behind Hadron 0.4.1 (ARM64 + FEX, `FEX_X87REDUCEDPRECISION=1`). On Sikarugir 11.0, `dxmt9` outperformed
+`DXVK / KosmicKrisp` on UT2003 (`68.32` vs `51.89` FPS, `1.32×`) and cut HUD
+GPU frame times roughly in half on Codecreatures (`4.82` vs `9.02 ms` even at
+`1440×900` vs `1024×768`) and X2 (`0.95` vs `1.81 ms`). On `X2: The Threat
+Rolling Demo`, `WINEMSYNC=1` on CrossOver 26.3 (`95.60` pres/s, `14,400`
+presents) progressed ~47% further than Gcenx Wine 11.16 (`WINEMSYNC=0`,
+`65.14` pres/s, `9,480` presents).
 
 ## Provenance
 
@@ -84,6 +118,7 @@ also failed the three `pBits - base` lock-offset checks
 | Wine (Gcenx Wine 11.16) | Heroic `Wine-Staging-macOS-latest-DXMT` (`wine-11.16 (Staging)`, stripped `winemac.so`, x86_64 under Rosetta 2, `winehq-owned-layer`) |
 | Wine (Sikarugir) | Sikarugir 11.0 r2 (`WS12WineSikarugir11.0_2` + `Template-1.0.31`; Wine 11.0, x86_64 under Rosetta 2, `SikarugirAppWine11=1`, `extescape-v1`) |
 | dxmt9 | `v0.1.1-58-gfb619538+` (Sikarugir 11.0 Wine-builtin), `v0.2.2-6-g88f7a38c+` (CrossOver Preview x86_64 & Gcenx Wine 11.16 app-local x86/x86_64 release ThinLTO), and `v0.2.2-5-gf4be0d2d+` PE / `v0.2.2-9-g2cdcfb06+` unixlib (CrossOver 26.3 `CX_ROOT` overlay) |
+| dxmt9 (D3D8.1) | `v0.2.2-58-g4c89349e4` (measured `2026-12-28`, `DXMT9_D3D8_MODE=dxmt9`, `DXMT9_ASYNC_PRESENT=0`, `MTL_HUD_ENABLED=1`, `perf` profile, `RetinaMode=N`; `WINEMSYNC=1` on CrossOver 26.3 & Sikarugir 11.0 vs `0` on Gcenx 11.16; `extescape-v1` on Sikarugir 11.0 vs `winehq-owned-layer` on CrossOver 26.3 & Gcenx 11.16; `winedxca.dll` staged into Sikarugir 11.0 `DSOUND.dll` prefixes; DXVK baseline uses `DXVK v3.2.1` `x32/d3d8.dll` + `x32/d3d9.dll` with `Sikarugir KosmicKrisp` `Template-1.0.31` `x86_64`, `d3d9.presentInterval = 0`, `WINEMSYNC=1`) |
 | DXVK | `v3.2.1`, Sikarugir macOS `gplasync` build (`DXVK_ASYNC` unset) |
 | KosmicKrisp | Sikarugir `Template-1.0.31` (`Mesa 27.0.0-devel (git-738cc953de)`, reports `KosmicKrisp 26.99.99`, `x86_64`) |
 | Presentation | VSync off |
