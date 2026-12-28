@@ -1996,16 +1996,22 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
   const HRESULT membershipHr =
       D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
   if (FAILED(membershipHr)) return membershipHr;
-  D3DSURFACE_DESC primaryDesc{};
+  D9CSurfaceDesc primaryDesc{};
   if (pSurf) {
-    const HRESULT descHr = pSurf->GetDesc(&primaryDesc);
-    if (FAILED(descHr)) return descHr;
+    if (!D3D9PeGetCachedSurfaceDesc(pSurf, &primaryDesc)) {
+      D3DSURFACE_DESC comDesc{};
+      const HRESULT descHr = pSurf->GetDesc(&comDesc);
+      if (FAILED(descHr)) return descHr;
+      primaryDesc.pool = static_cast<std::uint32_t>(comDesc.Pool);
+      primaryDesc.usage = static_cast<std::uint32_t>(comDesc.Usage);
+      primaryDesc.width = comDesc.Width;
+      primaryDesc.height = comDesc.Height;
+    }
     // Backed by Lean 4 SSOT `validateRenderTargetBind` (F-CORE-1.5): intentionally
     // independent of the currently-bound DS MultiSampleType so MSAA <-> non-MSAA
     // RT+DS switching never deadlocks.
-    if (!dxmt9::d3d9::generated::validateRenderTargetBind(
-            idx, true, static_cast<std::uint32_t>(primaryDesc.Pool),
-            static_cast<std::uint32_t>(primaryDesc.Usage))) {
+    if (!dxmt9::d3d9::generated::validateRenderTargetBind(idx, true, primaryDesc.pool,
+                                                          primaryDesc.usage)) {
       return D3DERR_INVALIDCALL;
     }
   }
@@ -2033,26 +2039,40 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
       recorderState_.peBindingView.rtExplicitMask = currentRtExplicitMask();
     });
     if (pSurf) {
-      IUnknown* container = nullptr;
-      if (SUCCEEDED(pSurf->GetContainer(IID_IDirect3DBaseTexture9,
-                                        reinterpret_cast<void**>(&container))) &&
-          container) {
-        D3D9PeValidatedTexture validatedTex{};
-        if (SUCCEEDED(D3D9PeValidateTexture(static_cast<IDirect3DBaseTexture9*>(container),
-                                            static_cast<IDirect3DDevice9*>(this), &validatedTex))) {
-          if (auto* owner = semanticBatchOwner()) {
-            owner->noteSurfaceOwnerTexture(validatedTex.wire());
+      IDirect3DBaseTexture9* borrowedTex = nullptr;
+      if (D3D9PeTryGetSurfaceTextureContainerBorrowed(pSurf, &borrowedTex)) {
+        if (borrowedTex) {
+          D3D9PeValidatedTexture validatedTex{};
+          if (SUCCEEDED(D3D9PeValidateTexture(borrowedTex, static_cast<IDirect3DDevice9*>(this),
+                                              &validatedTex))) {
+            if (auto* owner = semanticBatchOwner()) {
+              owner->noteSurfaceOwnerTexture(validatedTex.wire());
+            }
           }
         }
-        container->Release();
+      } else {
+        IUnknown* container = nullptr;
+        if (SUCCEEDED(pSurf->GetContainer(IID_IDirect3DBaseTexture9,
+                                          reinterpret_cast<void**>(&container))) &&
+            container) {
+          D3D9PeValidatedTexture validatedTex{};
+          if (SUCCEEDED(D3D9PeValidateTexture(static_cast<IDirect3DBaseTexture9*>(container),
+                                              static_cast<IDirect3DDevice9*>(this),
+                                              &validatedTex))) {
+            if (auto* owner = semanticBatchOwner()) {
+              owner->noteSurfaceOwnerTexture(validatedTex.wire());
+            }
+          }
+          container->Release();
+        }
       }
     }
   } else {
     rtSlotExplicit_[idx] = true;
   }
   if (idx == 0 && pSurf) {
-    const uint32_t w = std::max<uint32_t>(1u, primaryDesc.Width);
-    const uint32_t h = std::max<uint32_t>(1u, primaryDesc.Height);
+    const uint32_t w = std::max<uint32_t>(1u, primaryDesc.width);
+    const uint32_t h = std::max<uint32_t>(1u, primaryDesc.height);
     recorderState_.peState.transition().setViewport(D9CViewport{0, 0, w, h, 0.0f, 1.0f});
     recorderState_.peState.transition().setScissor(
         D9CRect{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)});
@@ -2106,18 +2126,32 @@ D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
       recorderState_.peBindingView.depthStencil = validatedSurface.wire();
     });
     if (pSurf) {
-      IUnknown* container = nullptr;
-      if (SUCCEEDED(pSurf->GetContainer(IID_IDirect3DBaseTexture9,
-                                        reinterpret_cast<void**>(&container))) &&
-          container) {
-        D3D9PeValidatedTexture validatedTex{};
-        if (SUCCEEDED(D3D9PeValidateTexture(static_cast<IDirect3DBaseTexture9*>(container),
-                                            static_cast<IDirect3DDevice9*>(this), &validatedTex))) {
-          if (auto* owner = semanticBatchOwner()) {
-            owner->noteSurfaceOwnerTexture(validatedTex.wire());
+      IDirect3DBaseTexture9* borrowedTex = nullptr;
+      if (D3D9PeTryGetSurfaceTextureContainerBorrowed(pSurf, &borrowedTex)) {
+        if (borrowedTex) {
+          D3D9PeValidatedTexture validatedTex{};
+          if (SUCCEEDED(D3D9PeValidateTexture(borrowedTex, static_cast<IDirect3DDevice9*>(this),
+                                              &validatedTex))) {
+            if (auto* owner = semanticBatchOwner()) {
+              owner->noteSurfaceOwnerTexture(validatedTex.wire());
+            }
           }
         }
-        container->Release();
+      } else {
+        IUnknown* container = nullptr;
+        if (SUCCEEDED(pSurf->GetContainer(IID_IDirect3DBaseTexture9,
+                                          reinterpret_cast<void**>(&container))) &&
+            container) {
+          D3D9PeValidatedTexture validatedTex{};
+          if (SUCCEEDED(D3D9PeValidateTexture(static_cast<IDirect3DBaseTexture9*>(container),
+                                              static_cast<IDirect3DDevice9*>(this),
+                                              &validatedTex))) {
+            if (auto* owner = semanticBatchOwner()) {
+              owner->noteSurfaceOwnerTexture(validatedTex.wire());
+            }
+          }
+          container->Release();
+        }
       }
     }
   } else {

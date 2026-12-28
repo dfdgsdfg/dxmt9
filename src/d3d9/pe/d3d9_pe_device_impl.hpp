@@ -658,6 +658,7 @@ private:
 
   template <typename T>
   static void setRef(T*& slot, T* newVal) noexcept {
+    if (slot == newVal) return;
     if (newVal) d3d9PeAcquirePrivateRef(newVal);
     T* const prev = slot;
     slot = newVal;

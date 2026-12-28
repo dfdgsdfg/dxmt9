@@ -952,3 +952,12 @@ bool D3D9PeGetCachedSurfaceDesc(IDirect3DSurface9* object, D9CSurfaceDesc* out) 
   }
   return impl->cachedDesc(out);
 }
+
+bool D3D9PeTryGetSurfaceTextureContainerBorrowed(IDirect3DSurface9* object,
+                                                 IDirect3DBaseTexture9** outTexture) noexcept {
+  if (outTexture) *outTexture = nullptr;
+  auto* impl = validatedPeSurfaceImpl(object);
+  if (!impl) return false;
+  if (outTexture) *outTexture = impl->textureContainer();
+  return true;
+}
