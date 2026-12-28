@@ -1621,9 +1621,11 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawPrimitiveUP(D3DPRIMITIVETYPE type, UIN
   IDirect3DVertexBuffer9* savedStream0 = streamSrc_[0];
   if (savedStream0) savedStream0->AddRef();
   const auto savedBindingStream0 = recorderState_.peBindingView.streams[0];
+  clearFastStreamTrust(0u);
   setRef(streamSrc_[0], srcBuffer);
   recorderState_.peBindingView.streams[0] = {validatedSource.wire(), 0u, stride};
   auto restoreStream = SwvpScopeGuard([&]() noexcept {
+    clearFastStreamTrust(0u);
     setRef(streamSrc_[0], savedStream0);
     recorderState_.peBindingView.streams[0] = savedBindingStream0;
     if (savedStream0) savedStream0->Release();
@@ -1697,9 +1699,11 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawPrimitiveUP(D3DPRIMITIVETYPE 
   IDirect3DVertexBuffer9* savedStream0 = streamSrc_[0];
   if (savedStream0) savedStream0->AddRef();
   const auto savedBindingStream0 = recorderState_.peBindingView.streams[0];
+  clearFastStreamTrust(0u);
   setRef(streamSrc_[0], srcBuffer);
   recorderState_.peBindingView.streams[0] = {validatedSource.wire(), 0u, stride};
   auto restoreStream = SwvpScopeGuard([&]() noexcept {
+    clearFastStreamTrust(0u);
     setRef(streamSrc_[0], savedStream0);
     recorderState_.peBindingView.streams[0] = savedBindingStream0;
     if (savedStream0) savedStream0->Release();
@@ -1777,9 +1781,11 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawIndexedPrimitiveUP(D3DPRIMITIVETYPE ty
   IDirect3DVertexBuffer9* savedStream0 = streamSrc_[0];
   if (savedStream0) savedStream0->AddRef();
   const auto savedBindingStream0 = recorderState_.peBindingView.streams[0];
+  clearFastStreamTrust(0u);
   setRef(streamSrc_[0], srcBuffer);
   recorderState_.peBindingView.streams[0] = {validatedSource.wire(), 0u, stride};
   auto restoreStream = SwvpScopeGuard([&]() noexcept {
+    clearFastStreamTrust(0u);
     setRef(streamSrc_[0], savedStream0);
     recorderState_.peBindingView.streams[0] = savedBindingStream0;
     if (savedStream0) savedStream0->Release();
@@ -1857,9 +1863,11 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawIndexedPrimitiveUP(
   IDirect3DVertexBuffer9* savedStream0 = streamSrc_[0];
   if (savedStream0) savedStream0->AddRef();
   const auto savedBindingStream0 = recorderState_.peBindingView.streams[0];
+  clearFastStreamTrust(0u);
   setRef(streamSrc_[0], srcBuffer);
   recorderState_.peBindingView.streams[0] = {validatedSource.wire(), 0u, stride};
   auto restoreStream = SwvpScopeGuard([&]() noexcept {
+    clearFastStreamTrust(0u);
     setRef(streamSrc_[0], savedStream0);
     recorderState_.peBindingView.streams[0] = savedBindingStream0;
     if (savedStream0) savedStream0->Release();

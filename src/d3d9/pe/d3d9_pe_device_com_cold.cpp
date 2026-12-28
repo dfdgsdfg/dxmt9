@@ -1164,6 +1164,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           return;
         }
         boundAutogenTextureSlots_.publish(slot, false);
+        clearFastTextureTrust(slot);
         setRef(textures_[slot], taken);
         if (taken) taken->Release();
         D3D9PeValidatedTexture validated{};
@@ -1203,6 +1204,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
+        clearFastStreamTrust(slot);
         setRef(streamSrc_[slot], taken);
         if (taken) taken->Release();
         D3D9PeValidatedVertexBuffer validated{};
@@ -1251,6 +1253,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
+        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVs);
         setRef(vs_, taken);
         if (taken) taken->Release();
         D3D9PeValidatedVertexShader validated{};
@@ -1275,6 +1278,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
+        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotPs);
         setRef(ps_, taken);
         if (taken) taken->Release();
         D3D9PeValidatedPixelShader validated{};
@@ -1301,6 +1305,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         fvf_ = value;
         recorderState_.peState.maintenance().pendingFvf() = replayThroughPe;
         recorderState_.peState.maintenance().pendingVdecl() = replayThroughPe;
+        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
         if (value == 0u) {
           setRef(vdecl_, static_cast<IDirect3DVertexDeclaration9*>(nullptr));
         } else {
@@ -1333,6 +1338,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
+        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
         setRef(vdecl_, value.raw());
         fvf_ = 0u;
         recorderState_.peBindingView.fvf = 0u;
@@ -1356,6 +1362,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
+        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotIb);
         setRef(indexBuf_, taken);
         if (taken) taken->Release();
         D3D9PeValidatedIndexBuffer validated{};
@@ -1504,6 +1511,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       snapshot.categories().fvf().get(0u, capturedFvfForVdecl) && capturedFvfForVdecl != 0u;
   if (!fvfSupersedesVdecl && snapshot.hasVdecl() &&
       !snapshot.categories().vertexDeclaration().contains(0u)) {
+    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
     setRef(vdecl_, snapshot.vdecl());
     fvf_ = 0u;
     recorderState_.peBindingView.fvf = 0u;

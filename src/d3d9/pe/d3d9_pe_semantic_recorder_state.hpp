@@ -202,6 +202,19 @@ struct PeProductionSemanticRecorderState {
   bool inputValid = false;
   std::uint16_t nonNullStreamMask = 0u;
   std::uint16_t chunkRetainedStreamMask = 0u;
+  // Single-boundary trust masks: bit is 1 iff the live device slot holds a
+  // pointer previously validated against its hot child vtable
+  // (peTexture2DVtable / peVertexBufferVtable / pe{VertexShader,PixelShader,
+  // IndexBuffer,VertexDecl}Vtable). Every non-fast write clears the bit so
+  // `swapHotChildRefTrusted` may skip vtable re-checks on unbind.
+  static constexpr std::uint8_t kFastSingleSlotVs = 1u << 0u;
+  static constexpr std::uint8_t kFastSingleSlotPs = 1u << 1u;
+  static constexpr std::uint8_t kFastSingleSlotIb = 1u << 2u;
+  static constexpr std::uint8_t kFastSingleSlotVdecl = 1u << 3u;
+  static_assert(D9C_DRAW_PACKET_MAX_TEXTURES <= 32u);
+  std::uint32_t fastTextureSlotMask = 0u;
+  std::uint16_t fastStreamSlotMask = 0u;
+  std::uint8_t fastSingleSlotMask = 0u;
   bool chunkRetainedIndexBuffer = false;
   // Stable size-hint cadence is deliberately separate from exact semantic
   // payload bytes. Changing cadence is a locality policy, not a promotion

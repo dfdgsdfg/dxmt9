@@ -12,6 +12,7 @@ D3D9DeviceImpl::prepareSoftwareDrawCandidate(Prepare&& prepare) noexcept {
   const auto allocation =
       dxmt9::d3d9::pe::runPublicAllocationPhase([&] { hr = std::forward<Prepare>(prepare)(); });
 
+  clearFastStreamTrust(0u);
   setRef(streamSrc_[0], savedStream0);
   streamRestore.restore();
   if (savedStream0) savedStream0->Release();

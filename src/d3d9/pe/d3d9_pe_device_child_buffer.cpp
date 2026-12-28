@@ -1486,14 +1486,9 @@ HRESULT D3D9PeValidateIndexBuffer(IDirect3DIndexBuffer9* object, const void* exp
 }
 
 void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer& buffer) noexcept {
-  D3D9PeValidatedVertexBuffer revalidated{};
-  if (FAILED(D3D9PeValidateVertexBuffer(buffer.publicIdentity(), buffer.ownerDevice(),
-                                        &revalidated)) ||
-      revalidated.raw() != buffer.raw()) {
-    return;
-  }
   auto* pub = buffer.publicIdentity();
-  const void* vptr = pub ? *reinterpret_cast<const void* const*>(pub) : nullptr;
+  if (!pub) return;
+  const void* vptr = *reinterpret_cast<const void* const*>(pub);
   const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexBufferVtable);
   D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
                                    ? static_cast<D3D9VertexBufferImpl*>(pub)

@@ -154,4 +154,39 @@ inline __attribute__((always_inline)) void swapHotChildRef(
   }
 }
 
+// Same contract as `swapHotChildRef`, except the caller tracks in a slot trust
+// bitmask whether `slot` already holds a pointer proven to match
+// `expectedVtable` (and thus `kPeHotChildHeaderOffset` layout). Trusted
+// unbinds skip the vtable load and pointer dereference on `prev`.
+template <typename Interface, typename AcquireFallback, typename ReleaseFallback>
+inline __attribute__((always_inline)) void swapHotChildRefTrusted(
+    Interface*& slot, Interface* next, PeHotChildHeader* nextHdr, bool prevTrusted,
+    const std::atomic<const void*>& expectedVtable, AcquireFallback&& acquireFallback,
+    ReleaseFallback&& releaseFallback) noexcept {
+  if (nextHdr != nullptr) {
+    nextHdr->acquirePrivate();
+  } else if (next != nullptr) {
+    acquireFallback(next);
+  }
+  Interface* const prev = slot;
+  slot = next;
+  if (prev != nullptr) {
+    PeHotChildHeader* prevHdr = nullptr;
+    if (__builtin_expect(prevTrusted, 1)) {
+      DXMT9_ASSERT(tryHotChildHeader(prev, expectedVtable) != nullptr);
+      prevHdr = reinterpret_cast<PeHotChildHeader*>(reinterpret_cast<char*>(prev) +
+                                                    kPeHotChildHeaderOffset);
+    } else {
+      prevHdr = tryHotChildHeader(prev, expectedVtable);
+    }
+    if (__builtin_expect(prevHdr != nullptr, 1)) {
+      if (__builtin_expect(!prevHdr->tryReleasePrivateNonTerminal(), 0)) {
+        releaseFallback(prev);
+      }
+    } else {
+      releaseFallback(prev);
+    }
+  }
+}
+
 }  // namespace dxmt9::d3d9::pe

@@ -665,6 +665,45 @@ private:
     if (prev) d3d9PeReleasePrivateRef(prev);
   }
 
+  void clearFastTextureTrust(std::size_t slot) noexcept {
+    if (semanticRecorderState_) {
+      semanticRecorderState_->fastTextureSlotMask &= ~(std::uint32_t{1u} << slot);
+    }
+  }
+  void clearFastStreamTrust(std::size_t slot) noexcept {
+    if (semanticRecorderState_) {
+      semanticRecorderState_->fastStreamSlotMask &=
+          static_cast<std::uint16_t>(~(std::uint32_t{1u} << slot));
+    }
+  }
+  void clearFastSingleTrust(std::uint8_t bit) noexcept {
+    if (semanticRecorderState_) {
+      semanticRecorderState_->fastSingleSlotMask &= static_cast<std::uint8_t>(~bit);
+    }
+  }
+  void clearAllFastSlotTrust() noexcept {
+    if (semanticRecorderState_) {
+      semanticRecorderState_->fastTextureSlotMask = 0u;
+      semanticRecorderState_->fastStreamSlotMask = 0u;
+      semanticRecorderState_->fastSingleSlotMask = 0u;
+    }
+  }
+
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setTextureSlowLocked(
+      std::uint32_t textureSlot, IDirect3DBaseTexture9* pTex) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setVertexDeclarationSlowLocked(
+      IDirect3DVertexDeclaration9* pVD) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setVertexShaderSlowLocked(
+      IDirect3DVertexShader9* pVS) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setStreamSourceSlowLocked(UINT stream,
+                                                                    IDirect3DVertexBuffer9* pBuf,
+                                                                    UINT offset,
+                                                                    UINT stride) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setIndicesSlowLocked(
+      IDirect3DIndexBuffer9* pIBuf) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setPixelShaderSlowLocked(
+      IDirect3DPixelShader9* pPS) noexcept;
+
   StateBlockTextureRef stateBlockTextureRef(IDirect3DBaseTexture9* value) const noexcept;
   StateBlockStreamSourceValue::BufferRef stateBlockBufferRef(
       IDirect3DVertexBuffer9* value) const noexcept;
@@ -1827,98 +1866,25 @@ public:
                      pBuf, dxmt9::d3d9::pe::peVertexBufferVtable,
                      static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
         recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-          dxmt9::d3d9::pe::swapHotChildRef(
-              streamSrc_[stream], pBuf, hdr, dxmt9::d3d9::pe::peVertexBufferVtable,
+          bool prevTrusted = false;
+          if (semanticRecorderState_) {
+            const auto bit = static_cast<std::uint16_t>(1u << stream);
+            prevTrusted = (semanticRecorderState_->fastStreamSlotMask & bit) != 0u;
+            semanticRecorderState_->fastStreamSlotMask |= bit;
+            semanticRecorderState_->nonNullStreamMask |= bit;
+            semanticRecorderState_->chunkRetainedStreamMask &= static_cast<std::uint16_t>(~bit);
+          }
+          dxmt9::d3d9::pe::swapHotChildRefTrusted(
+              streamSrc_[stream], pBuf, hdr, prevTrusted, dxmt9::d3d9::pe::peVertexBufferVtable,
               D3D9PeAcquirePrivateVertexBuffer, D3D9PeReleasePrivateVertexBuffer);
           binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
           binding.offset = offset;
           binding.stride = stride;
-          if (semanticRecorderState_) {
-            semanticRecorderState_->nonNullStreamMask |= (1u << stream);
-            semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
-          }
         });
         return S_OK;
       }
     }
-    D3D9PeValidatedVertexBuffer validatedBuffer{};
-    const HRESULT membershipHr =
-        D3D9PeValidateVertexBuffer(pBuf, static_cast<IDirect3DDevice9*>(this), &validatedBuffer);
-    if (FAILED(membershipHr)) return membershipHr;
-    // Wine d3d9 deactivate-stream idiom: SetStreamSource(NULL, 0, 0)
-    // detaches the buffer while preserving the previously cached
-    // offset/stride for the stream slot — verified in
-    // test_stream_source_null_layout_policy at line ~2375 where
-    // (vb, 4, 32) followed by (NULL, 0, 0) yields a Get of
-    // (NULL, 4, 32). Other null calls (NULL with non-zero offset
-    // or non-zero stride) flow through the regular store-as-given
-    // path.
-    if (pBuf == nullptr && offset == 0 && stride == 0) {
-      if (recorderState_.stateBlockTransaction.isRecording()) {
-        StateBlockStreamSourceValue value{};
-        value.buffer = {};
-        value.offset = recorderState_.peBindingView.streams[stream].offset;
-        value.stride = recorderState_.peBindingView.streams[stream].stride;
-        const auto recordedStream =
-            stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamSources>(stream);
-        recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-          setRecordedStreamRef(writer.streamSources(), recordedStream, validatedBuffer);
-          writer.streamSources().set(recordedStream, value);
-        });
-        return S_OK;
-      }
-      if (streamSrc_[stream] == nullptr) {
-        return S_OK;
-      }
-      recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-        setRef(streamSrc_[stream], static_cast<IDirect3DVertexBuffer9*>(nullptr));
-        recorderState_.peBindingView.streams[stream].buffer = {};
-        if (semanticRecorderState_) {
-          semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
-          semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
-        }
-      });
-      return S_OK;
-    }
-    if (recorderState_.stateBlockTransaction.isRecording()) {
-      StateBlockStreamSourceValue value{
-          .buffer = StateBlockBufferRefFactory::fromValidated(
-              validatedBuffer.stateBlockBufferCapability()),
-          .offset = offset,
-          .stride = stride,
-      };
-      const auto recordedStream =
-          stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamSources>(stream);
-      StateBlockStreamSourceValue prior{};
-      recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-        setRecordedStreamRef(writer.streamSources(), recordedStream, validatedBuffer);
-        (void)writer.streamSources().get(recordedStream, prior);
-        value.buffer = prior.buffer;
-        writer.streamSources().set(recordedStream, value);
-      });
-      return S_OK;
-    }
-    if (shadowedStreamSourceEquals(stream, pBuf, offset, stride)) {
-      return S_OK;
-    }
-    recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-      setRef(streamSrc_[stream], pBuf);
-      const auto wire = validatedBuffer.wire();
-      recorderState_.peBindingView.streams[stream] = {
-          .buffer = wire,
-          .offset = offset,
-          .stride = stride,
-      };
-      if (semanticRecorderState_) {
-        if (wire.object != nullptr) {
-          semanticRecorderState_->nonNullStreamMask |= 1u << stream;
-        } else {
-          semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
-        }
-        semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
-      }
-    });
-    return S_OK;
+    return setStreamSourceSlowLocked(stream, pBuf, offset, stride);
   }
   HRESULT STDMETHODCALLTYPE GetStreamSource(UINT stream, IDirect3DVertexBuffer9** ppBuf,
                                             UINT* pOffset, UINT* pStride) noexcept override;
