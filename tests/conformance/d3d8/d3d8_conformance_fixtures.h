@@ -227,4 +227,14 @@ void test_d3d8_rt_ds_null_preservation_and_wrapper_identity(const struct d3d8_ap
 void test_d3d8_image_surface_desc_and_copyrects(const struct d3d8_api* api);
 void test_d3d8_indexed_base_vertex_and_visual_clear_draw(const struct d3d8_api* api);
 
+void test_d3d8_volume_and_cube_textures(const struct d3d8_api* api);
+void test_d3d8_copyrects_subrects_and_offsets(const struct d3d8_api* api);
+void test_d3d8_additional_swapchain_visual_and_reset_recovery(const struct d3d8_api* api);
+void test_d3d8_mixed_vp_swvp_toggle_and_reset(const struct d3d8_api* api);
+void test_d3d8_draw_up_and_multistream_d3dvsd_visual(const struct d3d8_api* api);
+void test_d3d8_clip_planes_and_stencil_visual(const struct d3d8_api* api);
+void test_d3d8_ps1x_legacy_tex_ops_visual(const struct d3d8_api* api);
+void test_d3d8_vs11_d3dvsd_const_and_skip_visual(const struct d3d8_api* api);
+void test_d3d8_r8g8b8_format_contract(const struct d3d8_api* api);
+
 #endif

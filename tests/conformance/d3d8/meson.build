@@ -11,6 +11,7 @@ d3d8_conformance = executable(
     'd3d8_conformance_factory.c',
     'd3d8_conformance_shader_state.c',
     'd3d8_conformance_resource_visual.c',
+    'd3d8_conformance_extended.c',
   ],
   dependencies: [
     c8.find_library('gdi32', required: true),

@@ -176,3 +176,147 @@ owner = "d3d8"
 requirements = ["R-D3D8-3.11", "R-D3D8-4.5", "R-D3D8-11.2"]
 acceptance = ["DrawIndexedPrimitive uses BaseVertexIndex=3 and vs_1_1 D3DVSD_CONST green triangle readback passes."]
 status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_volume_and_cube_textures"
+source = "wine/dlls/d3d8/tests/device.c:test_volume_texture,test_cube_texture"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "textures"
+owner = "d3d8"
+requirements = ["R-D3D8-7.1", "R-D3D8-11.1"]
+acceptance = ["Volume and cube texture level counts, descriptors, wrapper/container identity, LockBox/LockRect readback, and SetTexture/GetTexture identity pass."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_copyrects_subrects_and_offsets"
+source = "wine/dlls/d3d8/tests/device.c:test_copy_rects"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "copyrects"
+owner = "d3d8"
+requirements = ["R-D3D8-7.3", "R-D3D8-7.4", "R-D3D8-7.5"]
+acceptance = ["CopyRects sub-rects with destination offsets succeed across all 4 pool routes with exact readback; format mismatch and OOB rect fail with D3DERR_INVALIDCALL."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_additional_swapchain_visual_and_reset_recovery"
+source = "wine/dlls/d3d8/tests/device.c:test_swapchain,test_reset"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "swapchain"
+owner = "d3d8"
+requirements = ["R-D3D8-9.1", "R-D3D8-9.2", "R-D3D8-9.3"]
+acceptance = ["Additional swapchain RT clear/Present readback passes; Reset resizes backbuffer to 80x60, clears shadow states to defaults, and renders cleanly."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_mixed_vp_swvp_toggle_and_reset"
+source = "wine/dlls/d3d8/tests/device.c:test_swvp"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "swvp"
+owner = "d3d8"
+requirements = ["R-D3D8-5.3", "R-D3D8-8.2", "R-D3D8-9.3"]
+acceptance = ["MIXED_VERTEXPROCESSING toggles SWVP directly, via StateBlock, resets to FALSE on Reset, and transforms vertices via ProcessVertices."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_draw_up_and_multistream_d3dvsd_visual"
+source = "wine/dlls/d3d8/tests/visual.c"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "visual"
+owner = "d3d8"
+requirements = ["R-D3D8-3.11", "R-D3D8-4.1", "R-D3D8-4.2", "R-D3D8-4.5"]
+acceptance = ["DrawPrimitiveUP, DrawIndexedPrimitiveUP, multi-stream D3DVSD+vs_1_1+ps_1_1, and FFP pFunc==NULL D3DVSD decl render exact expected colors; invalid FFP normal type rejected."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_clip_planes_and_stencil_visual"
+source = "wine/dlls/d3d8/tests/visual.c"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "visual"
+owner = "d3d8"
+requirements = ["R-D3D8-8.1", "R-D3D8-8.2"]
+acceptance = ["SetClipPlane/GetClipPlane round-trips and clips x<0 while keeping x>=0; 2-pass stencil mask draws only the left half."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_ps1x_legacy_tex_ops_visual"
+source = "wine/dlls/d3d8/tests/visual.c"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "pixel-shader"
+owner = "d3d8"
+requirements = ["R-D3D8-3.7", "R-D3D8-3.10"]
+acceptance = ["ps_1_2 texreg2ar/texreg2gb, ps_1_1 texbem with V8U8 bumpenv matrix, and ps_1_4 texcrd/phase/texld/mul produce expected quadrant pixel colors."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_vs11_d3dvsd_const_and_skip_visual"
+source = "wine/dlls/d3d8/tests/visual.c"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "vertex-shader"
+owner = "d3d8"
+requirements = ["R-D3D8-3.6", "R-D3D8-4.4", "R-D3D8-4.5"]
+acceptance = ["D3DVSD_CONST patches c4 on initial bind and re-bind of the same active handle after SetVertexShaderConstant overwrite; D3DVSD_SKIP skips padding DWORD cleanly."]
+status = "scaffolded"
+
+[[case]]
+executable = "dxmt9-d3d8-conformance.exe"
+source_file = "d3d8_conformance_extended.c"
+function = "test_d3d8_r8g8b8_format_contract"
+source = "wine/dlls/d3d8/tests/device.c:test_check_device_format"
+source_kind = "behavioral-oracle"
+license = "LGPL-2.1-or-later"
+license_scope = "external-not-vendored"
+lanes = ["app-local", "builtin"]
+arches = ["x86"]
+area = "formats"
+owner = "d3d8"
+requirements = ["R-D3D8-7.4", "R-D3D8-7.5", "R-D3D8-7.6"]
+acceptance = ["R8G8B8 render target rejected with D3DERR_NOTAVAILABLE; texture query/create contract consistent; 24-bpp image surface Size=192 and CopyRects sub-rect preserves exact BGR bytes."]
+status = "scaffolded"

@@ -26,6 +26,16 @@ static const struct test_case8 tests8[] = {
     {"image_surface_desc_and_copyrects", test_d3d8_image_surface_desc_and_copyrects},
     {"indexed_base_vertex_and_visual_clear_draw",
      test_d3d8_indexed_base_vertex_and_visual_clear_draw},
+    {"volume_and_cube_textures", test_d3d8_volume_and_cube_textures},
+    {"copyrects_subrects_and_offsets", test_d3d8_copyrects_subrects_and_offsets},
+    {"additional_swapchain_visual_and_reset_recovery",
+     test_d3d8_additional_swapchain_visual_and_reset_recovery},
+    {"mixed_vp_swvp_toggle_and_reset", test_d3d8_mixed_vp_swvp_toggle_and_reset},
+    {"draw_up_and_multistream_d3dvsd_visual", test_d3d8_draw_up_and_multistream_d3dvsd_visual},
+    {"clip_planes_and_stencil_visual", test_d3d8_clip_planes_and_stencil_visual},
+    {"ps1x_legacy_tex_ops_visual", test_d3d8_ps1x_legacy_tex_ops_visual},
+    {"vs11_d3dvsd_const_and_skip_visual", test_d3d8_vs11_d3dvsd_const_and_skip_visual},
+    {"r8g8b8_format_contract", test_d3d8_r8g8b8_format_contract},
 };
 
 static bool load_d3d8_api(struct d3d8_api* api) {
