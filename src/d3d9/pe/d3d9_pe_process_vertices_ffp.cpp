@@ -1,6 +1,9 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 
 #include <cmath>
+
+DXMT9_PE_NON_VOLATILE_SECTION_BEGIN
 
 namespace dxmt9::d3d9::pe::process_vertices {
 
@@ -173,3 +176,5 @@ D9CMatrix worldViewProjectionTransform(const PeHotStateShadow& state) {
 }
 
 }  // namespace dxmt9::d3d9::pe::process_vertices
+
+DXMT9_PE_NON_VOLATILE_SECTION_END

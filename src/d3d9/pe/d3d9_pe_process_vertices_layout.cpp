@@ -1,4 +1,5 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 #include "wire/d3d9_vertex_decl_codec.hpp"
 #include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 
@@ -6,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+
+DXMT9_PE_NON_VOLATILE_SECTION_BEGIN
 
 namespace dxmt9::d3d9::pe::process_vertices {
 
@@ -280,3 +283,5 @@ bool decodeProcessDeclVector(const uint8_t* source, UINT type, UINT bytes,
 }
 
 }  // namespace dxmt9::d3d9::pe::process_vertices
+
+DXMT9_PE_NON_VOLATILE_SECTION_END

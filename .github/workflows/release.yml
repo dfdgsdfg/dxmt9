@@ -177,6 +177,14 @@ jobs:
             build-win32-arm64x-builtin/src/win32/d3d9.dll \
             build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll
 
+      - name: Verify PE VolatileMetadata
+        run: |
+          scripts/run_python.sh scripts/tools/stamp_volatile_metadata.py --check \
+            build-win32-x64/src/win32/d3d9.dll \
+            build-win32-x86/src/win32/d3d9.dll \
+            build-win32-x64-builtin/src/win32/d3d9.dll \
+            build-win32-x86-builtin/src/win32/d3d9.dll
+
       - name: Build x86_64 unix provider
         run: |
           export PATH="${PATH//$HOME\/llvm-mingw\/bin:/}"

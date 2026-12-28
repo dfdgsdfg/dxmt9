@@ -308,6 +308,94 @@ class InstallShTests(unittest.TestCase):
                 msg=calls,
             )
 
+    def test_wine_prefix_xtajit_fex_auto_sets_and_preserves(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root)
+
+            # Case 1: FEX-backed system32/xtajit.dll marker.
+            game1 = root / "GameXtaFex1"
+            game1.mkdir()
+            make_synthetic_pe(game1 / "Game32.exe", is_64bit=False)
+            prefix1 = self._make_prefix(root / "prefix_xta_fex", "xtajit.dll")
+            sys32 = prefix1 / "drive_c" / "windows" / "system32"
+            sys32.mkdir(parents=True)
+            (sys32 / "xtajit.dll").write_bytes(b"MZ...\x00FEX_X87REDUCEDPRECISION\x00")
+            log1 = root / "wine1.log"
+            wine1 = self._make_stub_wine(root, log1, query_exists=False)
+            res1 = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game1),
+                    "--wine-prefix",
+                    str(prefix1),
+                    "--wine-bin",
+                    str(wine1),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res1.returncode, 0, msg=res1.stderr)
+            calls1 = log1.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(
+                any("reg add" in c and "FEX_X87REDUCEDPRECISION" in c and "/d 1" in c for c in calls1),
+                msg=calls1,
+            )
+
+            # Existing registry value must be preserved in auto mode.
+            log1p = root / "wine1p.log"
+            wine1p = self._make_stub_wine(root, log1p, query_exists=True)
+            res1p = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game1),
+                    "--backup",
+                    "--wine-prefix",
+                    str(prefix1),
+                    "--wine-bin",
+                    str(wine1p),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res1p.returncode, 0, msg=res1p.stderr)
+            calls1p = log1p.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("reg query" in c and "FEX_X87REDUCEDPRECISION" in c for c in calls1p), msg=calls1p)
+            self.assertFalse(any("reg add" in c and "FEX_X87REDUCEDPRECISION" in c for c in calls1p), msg=calls1p)
+
+            # Case 2: CrossOver-style libwow64fex.so relative to --wine-bin.
+            game2 = root / "GameXtaFex2"
+            game2.mkdir()
+            make_synthetic_pe(game2 / "Game32.exe", is_64bit=False)
+            prefix2 = self._make_prefix(root / "prefix_xta_so", "xtajit.dll")
+            cx_like = root / "cx_wine"
+            (cx_like / "bin").mkdir(parents=True)
+            (cx_like / "lib" / "wine" / "aarch64-unix").mkdir(parents=True)
+            (cx_like / "lib" / "wine" / "aarch64-unix" / "libwow64fex.so").write_bytes(b"fex-so")
+            log2 = root / "wine2.log"
+            wine2 = self._make_stub_wine(cx_like / "bin", log2, query_exists=False)
+            res2 = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    str(game2),
+                    "--wine-prefix",
+                    str(prefix2),
+                    "--wine-bin",
+                    str(wine2),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, msg=res2.stderr)
+            calls2 = log2.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(
+                any("reg add" in c and "FEX_X87REDUCEDPRECISION" in c and "/d 1" in c for c in calls2),
+                msg=calls2,
+            )
+
     def test_wine_prefix_fex_auto_preserves_existing_value(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -672,6 +760,76 @@ class InstallShTests(unittest.TestCase):
             self.assertEqual((w_sys32 / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-builtin-wm-x86_64-windows")
             self.assertEqual((w_sys32 / "libc++.dll").read_text(encoding="utf-8"), "dxmt9-libcxx-x64")
             self.assertEqual((w_sysw / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-builtin-wm-i386-windows")
+
+    def test_crossover_preview_arm64_fex_x87_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_arm64=True, include_crossover_builtin=True)
+            overlay_root = root / "preview_fex_overlays"
+
+            cx_root = root / "CrossOver Preview.app" / "Contents" / "SharedSupport" / "CrossOver"
+            (cx_root / "bin").mkdir(parents=True)
+            (cx_root / "bin" / "wine").write_text("cx-preview-wine", encoding="utf-8")
+            a64_unix = cx_root / "lib" / "wine" / "aarch64-unix"
+            (a64_unix / "wine.app" / "Contents" / "MacOS").mkdir(parents=True)
+            (a64_unix / "wine.app" / "Contents" / "MacOS" / "wine").write_text("cx-arm64-wine", encoding="utf-8")
+            (a64_unix / "ntdll.so").write_text("cx-arm64-ntdll", encoding="utf-8")
+            (a64_unix / "libwow64fex.so").write_bytes(b"fex-unix")
+            for pe_arch in ("aarch64-windows", "i386-windows"):
+                wdir = cx_root / "lib" / "wine" / pe_arch
+                wdir.mkdir(parents=True)
+                (wdir / "d3d9.dll").write_text(f"cx-{pe_arch}", encoding="utf-8")
+
+            # 1) Fresh ARM64 bottle auto-sets FEX_X87REDUCEDPRECISION=1, idempotent on reinstall, removed on uninstall.
+            bottle = root / "FexBottle"
+            (bottle / "drive_c" / "windows" / "system32").mkdir(parents=True)
+            (bottle / "drive_c" / "windows" / "syswow64").mkdir(parents=True)
+            conf = bottle / "cxbottle.conf"
+            conf.write_text('[Bottle]\n"WineArch" = "arm64"\n', encoding="utf-8")
+
+            cmd = [
+                str(bundle / "install.sh"),
+                "--crossover",
+                str(bottle),
+                "--crossover-app",
+                str(root / "CrossOver Preview.app"),
+                "--overlay-root",
+                str(overlay_root),
+            ]
+            r1 = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(r1.returncode, 0, msg=r1.stderr)
+            self.assertIn('"FEX_X87REDUCEDPRECISION" = "1"', conf.read_text(encoding="utf-8"))
+
+            r2 = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+            self.assertEqual(conf.read_text(encoding="utf-8").count('"FEX_X87REDUCEDPRECISION"'), 1)
+
+            r_un = subprocess.run(cmd + ["--uninstall"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_un.returncode, 0, msg=r_un.stderr)
+            self.assertNotIn("FEX_X87REDUCEDPRECISION", conf.read_text(encoding="utf-8"))
+
+            # 2) Pre-existing value "0" is preserved in auto mode, overridden by --fex-x87 on, restored on uninstall.
+            conf.write_text(
+                '[Bottle]\n"WineArch" = "arm64"\n\n[EnvironmentVariables]\n"FEX_X87REDUCEDPRECISION" = "0"\n',
+                encoding="utf-8",
+            )
+            r_auto = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(r_auto.returncode, 0, msg=r_auto.stderr)
+            self.assertIn('"FEX_X87REDUCEDPRECISION" = "0"', conf.read_text(encoding="utf-8"))
+
+            r_on = subprocess.run(cmd + ["--fex-x87", "on"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_on.returncode, 0, msg=r_on.stderr)
+            self.assertIn('"FEX_X87REDUCEDPRECISION" = "1"', conf.read_text(encoding="utf-8"))
+
+            r_un2 = subprocess.run(cmd + ["--uninstall"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_un2.returncode, 0, msg=r_un2.stderr)
+            self.assertIn('"FEX_X87REDUCEDPRECISION" = "0"', conf.read_text(encoding="utf-8"))
+
+            # 3) --fex-x87 off skips setting on fresh bottle.
+            conf.write_text('[Bottle]\n"WineArch" = "arm64"\n', encoding="utf-8")
+            r_off = subprocess.run(cmd + ["--fex-x87", "off"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_off.returncode, 0, msg=r_off.stderr)
+            self.assertNotIn("FEX_X87REDUCEDPRECISION", conf.read_text(encoding="utf-8"))
 
     def test_crossover_symlinked_bin_hosted_application(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,9 +1,12 @@
 #include "d3d9_pe_process_vertices_internal.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 #include "wire/generated/d3d9_shader_validate_tables.generated.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+
+DXMT9_PE_NON_VOLATILE_SECTION_BEGIN
 
 namespace dxmt9::d3d9::pe::process_vertices {
 
@@ -795,3 +798,5 @@ bool simpleVsFindLabelRange(const std::vector<DWORD>& words, UINT targetLabel, s
 }
 
 }  // namespace dxmt9::d3d9::pe::process_vertices
+
+DXMT9_PE_NON_VOLATILE_SECTION_END

@@ -108,6 +108,10 @@ test('dxmt9-arm64-packaging-script-spec', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_arm64_packaging.py')],
      env: dxmt9_native_test_env,
      suite: ['scripts', 'cpu'])
+test('dxmt9-stamp-volatile-metadata-spec', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_stamp_volatile_metadata.py')],
+     env: dxmt9_native_test_env,
+     suite: ['scripts', 'cpu'])
 test('dxmt9-pe-device-abi-source-spec', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_d3d9_pe_abi_codegen.py'),
             '--source-only'],

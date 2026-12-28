@@ -16,6 +16,9 @@ by Meson tests under `tests/meson.build` and `tests/scripts/meson.build`.
   long-running wrappers.
 - `shader_corpus_tool.py` — manage the shader corpus: list passing files,
   drift against upstream, and report model/opcode coverage gaps.
+- `stamp_volatile_metadata.py` — audit `.textnv` for disallowed atomics/locks
+  and stamp or verify sound PE `IMAGE_VOLATILE_METADATA` (`.voltbl` + base
+  relocation) on x86/x64 `d3d9.dll` outputs.
 - `stamp_wine_builtin.py` — stamp or verify the 32-byte `"Wine builtin DLL"`
   signature in PE modules for standalone `-Dwine_builtin_dll=true` builds.
 - `sync_corpus.sh` — sync a vkd3d upstream corpus into this tree via

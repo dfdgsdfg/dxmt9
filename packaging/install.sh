@@ -7,7 +7,7 @@ usage() {
   cat <<'EOF'
 Usage:
   ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
-  ./install.sh --crossover <bottle> [--crossover-app <path>] [--overlay-root <dir>] [--retina-mode off|on] [--backup] [--uninstall]
+  ./install.sh --crossover <bottle> [--crossover-app <path>] [--overlay-root <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--backup] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -17,7 +17,7 @@ Options:
                         Target Wine host architecture (default: auto)
   --wine-prefix <dir>   Configure Wine Mac Driver RetinaMode in <dir> (default: off -> N, or reads dxmt9.retinaMode from <game-dir>/dxmt9.conf)
   --retina-mode off|on  Override RetinaMode when used with --wine-prefix or --crossover (default: off)
-  --fex-x87 auto|on|off Control FEX_X87REDUCEDPRECISION=1 setup with --wine-prefix (default: auto; sets only for libwow64fex.dll prefixes if unset)
+  --fex-x87 auto|on|off Control FEX_X87REDUCEDPRECISION=1 setup with --wine-prefix or --crossover (default: auto; sets only for libwow64fex.dll or FEX-backed xtajit.dll prefixes/overlays if unset)
   --wine-bin <path>     Explicit wine executable for --wine-prefix registry setup
   --crossover <bottle>  Install/uninstall a non-destructive CX_ROOT overlay for a CrossOver bottle name or path
   --crossover-app <path>
@@ -304,6 +304,57 @@ detect_wow64_x86_emulator() {
   ' "$wine_prefix/system.reg"
 }
 
+file_has_fex_marker() {
+  dll_path="$1"
+  [ -f "$dll_path" ] && LC_ALL=C grep -a -q "FEX_X87REDUCEDPRECISION" "$dll_path" 2>/dev/null
+}
+
+is_fex_wow64_prefix() {
+  wine_prefix="$1"
+  wine_bin="${2:-}"
+  emu=$(detect_wow64_x86_emulator "$wine_prefix" 2>/dev/null || true)
+  emu_lower=$(normalize_bool_token "$emu")
+  case "$emu_lower" in
+    libwow64fex.dll)
+      return 0
+      ;;
+    xtajit.dll)
+      if file_has_fex_marker "$wine_prefix/drive_c/windows/system32/xtajit.dll"; then
+        return 0
+      fi
+      if [ -n "$wine_bin" ]; then
+        wdir=$(CDPATH= cd -- "$(dirname -- "$wine_bin")" 2>/dev/null && pwd) || wdir=""
+        if [ -n "$wdir" ]; then
+          for cand in \
+            "$wdir/libwow64fex.so" \
+            "$wdir/../lib/wine/aarch64-unix/libwow64fex.so" \
+            "$wdir/../../../libwow64fex.so" \
+            "$wdir/../../../../aarch64-unix/libwow64fex.so"
+          do
+            [ -f "$cand" ] && return 0
+          done
+          for cand in \
+            "$wdir/../lib/wine/aarch64-windows/xtajit.dll" \
+            "$wdir/../../../../aarch64-windows/xtajit.dll"
+          do
+            file_has_fex_marker "$cand" && return 0
+          done
+        fi
+      fi
+      return 1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+is_crossover_fex_root() {
+  cx_root="$1"
+  [ -f "$cx_root/lib/wine/aarch64-unix/libwow64fex.so" ] && return 0
+  file_has_fex_marker "$cx_root/lib/wine/aarch64-windows/xtajit.dll"
+}
+
 apply_wine_fex_x87_precision() {
   wine_prefix="$1"
   mode="$2"
@@ -321,9 +372,7 @@ apply_wine_fex_x87_precision() {
     return 1
   fi
   if [ "$mode" = "auto" ]; then
-    emu=$(detect_wow64_x86_emulator "$wine_prefix" 2>/dev/null || true)
-    emu_lower=$(normalize_bool_token "$emu")
-    [ "$emu_lower" = "libwow64fex.dll" ] || return 0
+    is_fex_wow64_prefix "$wine_prefix" "$wine_bin" || return 0
     if WINEPREFIX="$wine_prefix" WINEDEBUG=-all "$wine_bin" reg query \
       'HKLM\System\CurrentControlSet\Control\Session Manager\Environment' \
       /v FEX_X87REDUCEDPRECISION >/dev/null 2>&1; then
@@ -533,11 +582,47 @@ marker_value() {
   ' "$marker"
 }
 
-update_cxbottle_cx_root() {
+get_cxbottle_env_var() {
   conf="$1"
-  new_root="$2"
+  key="$2"
+  [ -f "$conf" ] || return 0
+  awk -v k="$key" '
+    /^[[:space:]]*\[/ {
+      sec = tolower($0)
+      sub(/^[[:space:]]*\[/, "", sec)
+      sub(/\].*$/, "", sec)
+      gsub(/^[[:space:]]+|[[:space:]]+|\r$/, "", sec)
+      in_env = (sec == "environmentvariables")
+      next
+    }
+    in_env {
+      prefix = "\"" k "\""
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      if (index(line, prefix) == 1) {
+        rest = substr(line, length(prefix) + 1)
+        if (rest ~ /^[[:space:]]*=/) {
+          print
+          exit
+        }
+      }
+    }
+  ' "$conf"
+}
+
+update_cxbottle_env_var() {
+  conf="$1"
+  key="$2"
+  val="$3"
   tmp="$conf.dxmt9-tmp.$$"
-  awk -v val="$new_root" '
+  awk -v k="$key" -v v="$val" '
+    function is_key(line,    prefix, rest) {
+      prefix = "\"" k "\""
+      sub(/^[[:space:]]+/, "", line)
+      if (index(line, prefix) != 1) return 0
+      rest = substr(line, length(prefix) + 1)
+      return (rest ~ /^[[:space:]]*=/)
+    }
     BEGIN {
       in_env = 0
       saw_env = 0
@@ -545,7 +630,7 @@ update_cxbottle_cx_root() {
     }
     /^[[:space:]]*\[/ {
       if (in_env && !replaced) {
-        print "\"CX_ROOT\" = \"" val "\""
+        print "\"" k "\" = \"" v "\""
         replaced = 1
       }
       sec = tolower($0)
@@ -557,9 +642,9 @@ update_cxbottle_cx_root() {
       print
       next
     }
-    in_env && $0 ~ /^[[:space:]]*"CX_ROOT"[[:space:]]*=/ {
+    in_env && is_key($0) {
       if (!replaced) {
-        print "\"CX_ROOT\" = \"" val "\""
+        print "\"" k "\" = \"" v "\""
         replaced = 1
       }
       next
@@ -567,22 +652,30 @@ update_cxbottle_cx_root() {
     { print }
     END {
       if (in_env && !replaced) {
-        print "\"CX_ROOT\" = \"" val "\""
+        print "\"" k "\" = \"" v "\""
       } else if (!saw_env) {
         print ""
         print "[EnvironmentVariables]"
-        print "\"CX_ROOT\" = \"" val "\""
+        print "\"" k "\" = \"" v "\""
       }
     }
   ' "$conf" > "$tmp"
   mv -f -- "$tmp" "$conf"
 }
 
-restore_cxbottle_cx_root() {
+restore_cxbottle_env_var() {
   conf="$1"
-  prev_line="$2"
+  key="$2"
+  prev_line="$3"
   tmp="$conf.dxmt9-tmp.$$"
-  awk -v prev="$prev_line" '
+  awk -v k="$key" -v prev="$prev_line" '
+    function is_key(line,    prefix, rest) {
+      prefix = "\"" k "\""
+      sub(/^[[:space:]]+/, "", line)
+      if (index(line, prefix) != 1) return 0
+      rest = substr(line, length(prefix) + 1)
+      return (rest ~ /^[[:space:]]*=/)
+    }
     BEGIN { in_env = 0; restored = 0 }
     /^[[:space:]]*\[/ {
       if (in_env && !restored && prev != "") {
@@ -597,7 +690,7 @@ restore_cxbottle_cx_root() {
       print
       next
     }
-    in_env && $0 ~ /^[[:space:]]*"CX_ROOT"[[:space:]]*=/ {
+    in_env && is_key($0) {
       if (prev != "" && !restored) {
         print prev
         restored = 1
@@ -612,6 +705,14 @@ restore_cxbottle_cx_root() {
     }
   ' "$conf" > "$tmp"
   mv -f -- "$tmp" "$conf"
+}
+
+update_cxbottle_cx_root() {
+  update_cxbottle_env_var "$1" "CX_ROOT" "$2"
+}
+
+restore_cxbottle_cx_root() {
+  restore_cxbottle_env_var "$1" "CX_ROOT" "$2"
 }
 
 pe_references_dll() {
@@ -687,24 +788,17 @@ install_crossover_overlay() {
   marker="$overlay_dir/.dxmt9-overlay"
   prev_cx_root=""
   prev_runtime_dlls=""
+  prev_fex_x87=""
+  prev_fex_x87_managed="0"
   if [ -f "$marker" ]; then
     prev_cx_root=$(marker_value "$marker" "prev_cx_root")
     prev_runtime_dlls=$(awk 'index($0, "runtime_dll=") == 1 { print substr($0, 13) }' "$marker")
+    prev_fex_x87=$(marker_value "$marker" "prev_fex_x87")
+    prev_fex_x87_managed=$(marker_value "$marker" "fex_x87_managed")
+    [ -n "$prev_fex_x87_managed" ] || prev_fex_x87_managed="0"
   else
-    prev_cx_root=$(awk '
-      /^[[:space:]]*\[/ {
-        sec = tolower($0)
-        sub(/^[[:space:]]*\[/, "", sec)
-        sub(/\].*$/, "", sec)
-        gsub(/^[[:space:]]+|[[:space:]]+|\r$/, "", sec)
-        in_env = (sec == "environmentvariables")
-        next
-      }
-      in_env && $0 ~ /^[[:space:]]*"CX_ROOT"[[:space:]]*=/ {
-        print
-        exit
-      }
-    ' "$bottle_dir/cxbottle.conf")
+    prev_cx_root=$(get_cxbottle_env_var "$bottle_dir/cxbottle.conf" "CX_ROOT")
+    prev_fex_x87=$(get_cxbottle_env_var "$bottle_dir/cxbottle.conf" "FEX_X87REDUCEDPRECISION")
   fi
 
   # Refresh overlay cleanly (never write into $cx_root).
@@ -892,6 +986,38 @@ install_crossover_overlay() {
   fi
   update_cxbottle_cx_root "$conf" "$overlay_dir"
 
+  fex_mode="${FEX_X87:-auto}"
+  fex_x87_managed="$prev_fex_x87_managed"
+  case "$fex_mode" in
+    off)
+      if [ "$prev_fex_x87_managed" = "1" ]; then
+        restore_cxbottle_env_var "$conf" "FEX_X87REDUCEDPRECISION" "$prev_fex_x87"
+        fex_x87_managed="0"
+      fi
+      ;;
+    on)
+      update_cxbottle_env_var "$conf" "FEX_X87REDUCEDPRECISION" "1"
+      fex_x87_managed="1"
+      printf 'Set FEX_X87REDUCEDPRECISION=1 in %s\n' "$conf"
+      ;;
+    auto)
+      if [ "$cx_host_unix" = "aarch64-unix" ] && { is_crossover_fex_root "$cx_root" || is_fex_wow64_prefix "$bottle_dir" ""; }; then
+        if [ "$prev_fex_x87_managed" = "1" ] || [ -z "$prev_fex_x87" ]; then
+          update_cxbottle_env_var "$conf" "FEX_X87REDUCEDPRECISION" "1"
+          fex_x87_managed="1"
+          printf 'Set FEX_X87REDUCEDPRECISION=1 in %s\n' "$conf"
+        else
+          printf 'Preserving existing FEX_X87REDUCEDPRECISION in %s\n' "$conf"
+          fex_x87_managed="0"
+        fi
+      fi
+      ;;
+  esac
+  {
+    printf 'fex_x87_managed=%s\n' "$fex_x87_managed"
+    printf 'prev_fex_x87=%s\n' "$prev_fex_x87"
+  } >> "$marker"
+
   if [ -n "$RETINA_MODE" ]; then
     retina_val=$(resolve_retina_mode_for_install "$RETINA_MODE" "$bottle_dir")
     loader_bin=""
@@ -925,6 +1051,10 @@ uninstall_crossover_overlay() {
   fi
   prev_cx_root=$(marker_value "$marker" "prev_cx_root")
   restore_cxbottle_cx_root "$bottle_dir/cxbottle.conf" "$prev_cx_root"
+  if [ "$(marker_value "$marker" "fex_x87_managed")" = "1" ]; then
+    prev_fex_x87=$(marker_value "$marker" "prev_fex_x87")
+    restore_cxbottle_env_var "$bottle_dir/cxbottle.conf" "FEX_X87REDUCEDPRECISION" "$prev_fex_x87"
+  fi
 
   awk 'index($0, "runtime_dll=") == 1 { print substr($0, 13) }' "$marker" | while IFS= read -r dll_path; do
     [ -n "$dll_path" ] || continue
@@ -1033,6 +1163,22 @@ if [ "$CLEAR_CACHE" -eq 1 ]; then
   exit 0
 fi
 
+if [ -n "$FEX_X87" ]; then
+  if [ -z "$WINE_PREFIX" ] && [ -z "$CROSSOVER_BOTTLE" ]; then
+    printf 'error: --fex-x87 requires --wine-prefix <dir> or --crossover <bottle>\n' >&2
+    exit 2
+  fi
+  FEX_X87=$(normalize_bool_token "$FEX_X87")
+  case "$FEX_X87" in
+    auto|on|off)
+      ;;
+    *)
+      printf 'error: invalid --fex-x87 %s (expected auto, on, or off)\n' "$FEX_X87" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 if [ -n "$CROSSOVER_BOTTLE" ]; then
   if [ -n "$GAME_DIR" ]; then
     printf 'error: do not combine <game-dir> with --crossover\n' >&2
@@ -1138,22 +1284,6 @@ handle_legacy_unqualified_artifacts "$GAME_DIR" "$CLEANUP_LEGACY"
 if [ -n "$RETINA_MODE" ] && [ -z "$WINE_PREFIX" ]; then
   printf 'error: --retina-mode requires --wine-prefix <dir>\n' >&2
   exit 2
-fi
-
-if [ -n "$FEX_X87" ]; then
-  if [ -z "$WINE_PREFIX" ]; then
-    printf 'error: --fex-x87 requires --wine-prefix <dir>\n' >&2
-    exit 2
-  fi
-  FEX_X87=$(normalize_bool_token "$FEX_X87")
-  case "$FEX_X87" in
-    auto|on|off)
-      ;;
-    *)
-      printf 'error: invalid --fex-x87 %s (expected auto, on, or off)\n' "$FEX_X87" >&2
-      exit 2
-      ;;
-  esac
 fi
 
 if [ -n "$WINE_PREFIX" ]; then
