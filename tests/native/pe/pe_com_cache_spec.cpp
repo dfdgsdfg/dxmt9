@@ -1,7 +1,7 @@
-#include "pe/d3d9_pe_com_cache.hpp"
-#include "pe/d3d9_pe_cached_com_lifetime.hpp"
-#include "pe/d3d9_pe_dual_com_lifetime.hpp"
-#include "pe/d3d9_pe_volatile_section.hpp"
+#include "pe/lifetime/d3d9_pe_com_cache.hpp"
+#include "pe/lifetime/d3d9_pe_cached_com_lifetime.hpp"
+#include "pe/lifetime/d3d9_pe_dual_com_lifetime.hpp"
+#include "pe/abi/d3d9_pe_volatile_section.hpp"
 #include "wire/d3d9_vertex_decl_codec.hpp"
 
 #include <atomic>

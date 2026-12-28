@@ -553,7 +553,7 @@ _EXCLUDED_CONST_CALL_FNS = frozenset({"canonicalBufferSlot"})
 # Explicit tiny allowlist for pre-existing constant-literal decision calls pending
 # Wave 2 DeviceHealth unification or living inside preserved files.
 _CONST_LITERAL_CALL_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({
-    ("src/d3d9/pe/d3d9_pe_device_com_cold.cpp", "queryCooperativeLevel"),
+    ("src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp", "queryCooperativeLevel"),
 })
 
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 #include "dxmt9/query_occlusion.hpp"
-#include "pe/d3d9_pe_query_stall.hpp"
+#include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "query_group_helper.hpp"
 
 #include <cstdint>

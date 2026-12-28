@@ -7,8 +7,8 @@
 // The header declares everything at global scope -- there is no namespace to
 // alias here.
 
-#include "pe/d3d9_pe_light_bank.hpp"
-#include "pe/d3d9_pe_state_shadow.hpp"
+#include "pe/state/d3d9_pe_light_bank.hpp"
+#include "pe/state/d3d9_pe_state_shadow.hpp"
 
 #include <cstdint>
 #include <array>

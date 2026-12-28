@@ -2,9 +2,9 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/device_c.h"
-#include "pe/d3d9_pe_const_shadow.hpp"
-#include "pe/d3d9_pe_query_stall.hpp"
-#include "pe/d3d9_pe_shader_const_meta.hpp"
+#include "pe/state/d3d9_pe_const_shadow.hpp"
+#include "pe/recorder/d3d9_pe_query_stall.hpp"
+#include "pe/abi/d3d9_pe_shader_const_meta.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "provider/device_c_common.hpp"

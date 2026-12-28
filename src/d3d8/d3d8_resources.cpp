@@ -3,8 +3,8 @@
 // @formal-binding: domain=d3d8 lean=Dxmt9D3d8.WrapperCacheSemantics tla=formal/tla/d3d8/D3d8WrapperCacheLifetime.tla
 
 #include "d3d8_internal.hpp"
-#include "pe/d3d9_pe_vtable_registry.hpp"
-#include "pe/d3d9_pe_volatile_section.hpp"
+#include "pe/abi/d3d9_pe_vtable_registry.hpp"
+#include "pe/abi/d3d9_pe_volatile_section.hpp"
 
 #include <new>
 

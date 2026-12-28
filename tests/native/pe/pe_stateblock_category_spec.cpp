@@ -2,12 +2,12 @@
 // native-buildable: candidate pointer slots are represented as opaque values,
 // while the PE wrapper owns the corresponding COM refs at its boundaries.
 
-#include "pe/d3d9_pe_default_state.hpp"
-#include "pe/d3d9_pe_light_bank.hpp"
-#include "pe/d3d9_pe_state_shadow.hpp"
-#include "pe/d3d9_pe_recorder_state.hpp"
-#include "pe/d3d9_pe_stateblock_transaction.hpp"
-#include "pe/d3d9_pe_stateblock_value.hpp"
+#include "pe/state/d3d9_pe_default_state.hpp"
+#include "pe/state/d3d9_pe_light_bank.hpp"
+#include "pe/state/d3d9_pe_state_shadow.hpp"
+#include "pe/recorder/d3d9_pe_recorder_state.hpp"
+#include "pe/state/d3d9_pe_stateblock_transaction.hpp"
+#include "pe/state/d3d9_pe_stateblock_value.hpp"
 
 #include <array>
 #include <atomic>

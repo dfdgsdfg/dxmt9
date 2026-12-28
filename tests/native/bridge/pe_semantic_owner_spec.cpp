@@ -1,8 +1,8 @@
-#include "pe/d3d9_pe_producer.hpp"
-#include "pe/d3d9_pe_recorder.hpp"
-#include "pe/d3d9_pe_recorder_transaction.hpp"
-#include "pe/d3d9_pe_semantic_owner.hpp"
-#include "pe/d3d9_pe_semantic_recorder_state.hpp"
+#include "pe/recorder/d3d9_pe_producer.hpp"
+#include "pe/recorder/d3d9_pe_recorder.hpp"
+#include "pe/recorder/d3d9_pe_recorder_transaction.hpp"
+#include "pe/recorder/d3d9_pe_semantic_owner.hpp"
+#include "pe/recorder/d3d9_pe_semantic_recorder_state.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 
 #include <array>

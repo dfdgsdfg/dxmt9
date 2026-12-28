@@ -4,8 +4,8 @@
 // IDirect3D*9), so only this policy core is host-testable; the wrapper wiring
 // is compile-checked by the two PE cross lanes.
 
-#include "pe/d3d9_pe_level_surface_cache.hpp"
-#include "pe/d3d9_pe_subresource_lock.hpp"
+#include "pe/resources/d3d9_pe_level_surface_cache.hpp"
+#include "pe/resources/d3d9_pe_subresource_lock.hpp"
 
 #include <cstdint>
 #include <iostream>

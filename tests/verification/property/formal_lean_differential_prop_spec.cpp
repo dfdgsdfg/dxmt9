@@ -11,7 +11,7 @@
 #include "metal/dxmt9_query_replay_receipt.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal/dxmt9_tbdr_subpass_fusion.hpp"
-#include "pe/d3d9_pe_query_stall.hpp"
+#include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "resources/dxmt9_mark_reclaim_predicates.hpp"
 #include "resources/dxmt9_replay_waterline.hpp"

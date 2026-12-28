@@ -1,6 +1,6 @@
 // R-CORE-11.5(g), PeQuerySubmissionHints. Production mask vs. an ordered
 // list of distinct issue observations. No Wine, GPU, or timing dependency.
-#include "pe/d3d9_pe_query_stall.hpp"
+#include "pe/recorder/d3d9_pe_query_stall.hpp"
 
 #include <algorithm>
 #include <array>

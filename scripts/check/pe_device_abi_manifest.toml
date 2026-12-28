@@ -58,18 +58,18 @@ names = [
 ]
 
 [owners]
-query_interface = "src/d3d9/pe/d3d9_pe_device.cpp"
-hot_state_draw = "src/d3d9/pe/d3d9_pe_device.cpp"
-vtable = "src/d3d9/pe/d3d9_pe_device.cpp"
-rtti = "src/d3d9/pe/d3d9_pe_device.cpp"
-vtable_refptr = ["src/d3d9/pe/d3d9_pe_device_com_cold.cpp"]
-recorder = "src/d3d9/pe/d3d9_pe_device_recorder.cpp"
-com_cold = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-state_block_prepare = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-state_block_commit = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-fvf_resolver = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-constant_validation = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-swvp = "src/d3d9/pe/d3d9_pe_device_swvp.cpp"
+query_interface = "src/d3d9/pe/device/d3d9_pe_device.cpp"
+hot_state_draw = "src/d3d9/pe/device/d3d9_pe_device.cpp"
+vtable = "src/d3d9/pe/device/d3d9_pe_device.cpp"
+rtti = "src/d3d9/pe/device/d3d9_pe_device.cpp"
+vtable_refptr = ["src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp"]
+recorder = "src/d3d9/pe/device/d3d9_pe_device_recorder.cpp"
+com_cold = "src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp"
+state_block_prepare = "src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp"
+state_block_commit = "src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp"
+fvf_resolver = "src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp"
+constant_validation = "src/d3d9/pe/device/d3d9_pe_device_com_cold.cpp"
+swvp = "src/d3d9/pe/device/d3d9_pe_device_swvp.cpp"
 
 [hot]
 symbols = [

@@ -13,7 +13,7 @@ dxmt9_frontend_core_srcs = files(
 
 dxmt9_chunk_validate_src = files('provider/device_c_chunk_validate.cpp')
 dxmt9_device_c_trace_src = files('provider/device_c_trace.cpp')
-dxmt9_pe_producer_src = files('pe/d3d9_pe_producer.cpp')
+dxmt9_pe_producer_src = files('pe/recorder/d3d9_pe_producer.cpp')
 
 dxmt9_frontend_provider_srcs = files(
   'provider/device_c_direct_queue.cpp',
@@ -38,34 +38,34 @@ if host_machine.system() == 'darwin'
 endif
 
 dxmt9_pe_core_srcs = files(
-  'pe/d3d9_pe_trace.cpp',
-  'pe/d3d9_pe_factory.cpp',
-  'pe/d3d9_pe_sdk_constants_assert.cpp',
-  'pe/d3d9_pe_wsi.cpp',
-  'pe/d3d9_pe_device.cpp',
-  'pe/d3d9_pe_device_swvp.cpp',
-  'pe/d3d9_pe_device_com_cold.cpp',
-  'pe/d3d9_pe_device_com_queries.cpp',
-  'pe/d3d9_pe_device_com_resources.cpp',
-  'pe/d3d9_pe_device_recorder.cpp',
-  'pe/d3d9_pe_device_recorder_draw.cpp',
-  'pe/d3d9_pe_device_recorder_upload.cpp',
-  'pe/d3d9_pe_process_vertices.cpp',
-  'pe/d3d9_pe_process_vertices_ffp.cpp',
-  'pe/d3d9_pe_process_vertices_layout.cpp',
-  'pe/d3d9_pe_process_vertices_vs.cpp',
-  'pe/d3d9_pe_producer.cpp',
-  'pe/d3d9_pe_device_child_buffer.cpp',
-  'pe/d3d9_pe_child_context.cpp',
-  'pe/d3d9_pe_device_child_misc.cpp',
-  'pe/d3d9_pe_device_child_shader.cpp',
-  'pe/d3d9_pe_device_child_surface.cpp',
-  'pe/d3d9_pe_device_child_texture.cpp',
+  'pe/device/d3d9_pe_trace.cpp',
+  'pe/device/d3d9_pe_factory.cpp',
+  'pe/abi/d3d9_pe_sdk_constants_assert.cpp',
+  'pe/resources/d3d9_pe_wsi.cpp',
+  'pe/device/d3d9_pe_device.cpp',
+  'pe/device/d3d9_pe_device_swvp.cpp',
+  'pe/device/d3d9_pe_device_com_cold.cpp',
+  'pe/device/d3d9_pe_device_com_queries.cpp',
+  'pe/device/d3d9_pe_device_com_resources.cpp',
+  'pe/device/d3d9_pe_device_recorder.cpp',
+  'pe/device/d3d9_pe_device_recorder_draw.cpp',
+  'pe/device/d3d9_pe_device_recorder_upload.cpp',
+  'pe/swvp/d3d9_pe_process_vertices.cpp',
+  'pe/swvp/d3d9_pe_process_vertices_ffp.cpp',
+  'pe/swvp/d3d9_pe_process_vertices_layout.cpp',
+  'pe/swvp/d3d9_pe_process_vertices_vs.cpp',
+  'pe/recorder/d3d9_pe_producer.cpp',
+  'pe/resources/d3d9_pe_device_child_buffer.cpp',
+  'pe/device/d3d9_pe_child_context.cpp',
+  'pe/resources/d3d9_pe_device_child_misc.cpp',
+  'pe/resources/d3d9_pe_device_child_shader.cpp',
+  'pe/resources/d3d9_pe_device_child_surface.cpp',
+  'pe/resources/d3d9_pe_device_child_texture.cpp',
 )
 
 dxmt9_frontend_export_srcs = files(
-  'pe/d3d9_pe_exports.cpp',
-  'pe/d3d9_pe_validator.cpp',
+  'pe/device/d3d9_pe_exports.cpp',
+  'pe/state/d3d9_pe_validator.cpp',
 )
 
 dxmt9_d3d9_wire_inc = include_directories('wire')

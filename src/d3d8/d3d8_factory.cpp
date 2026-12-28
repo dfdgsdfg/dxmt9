@@ -1,7 +1,7 @@
 // src/d3d8/d3d8_factory.cpp — IDirect3D8 wrapper backed by IDirect3D9.
 
 #include "d3d8_internal.hpp"
-#include "pe/d3d9_pe_volatile_section.hpp"
+#include "pe/abi/d3d9_pe_volatile_section.hpp"
 
 #include <array>
 #include <cstring>

@@ -1,4 +1,4 @@
-#include "pe/d3d9_pe_transition_algebra.hpp"
+#include "pe/abi/d3d9_pe_transition_algebra.hpp"
 
 #include <algorithm>
 #include <cstdint>

@@ -1,4 +1,4 @@
-#include "pe/d3d9_pe_subresource_lock.hpp"
+#include "pe/resources/d3d9_pe_subresource_lock.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -220,7 +220,7 @@ void testCubeReadonlyAutogenAndRedundantUnlock() {
       [](PeSubresourceFlushKind) { return kD3dOk; }, [] { return kD3dOk; }, [&] { dirty = true; });
   check(hr == kD3dOk && dirty, "cube writable level-0 unlock marks autogen dirty");
 
-  // 2D-surface accepts redundant bridge INVALIDCALL as S_OK; cube/standalone reject.
+  // 2D textures/surfaces accept redundant bridge INVALIDCALL as S_OK; cube/standalone reject.
   hr = executePeSubresourceUnlock(
       slot, sync,
       {.kind = PeSubresourceKind::Texture2DSurface,
@@ -230,6 +230,26 @@ void testCubeReadonlyAutogenAndRedundantUnlock() {
       [](const PeUmaTexLockSlot&) { return kD3dOk; }, [] { return std::uint64_t{1u}; },
       [](PeSubresourceFlushKind) { return kD3dOk; }, [] { return kD3dErrInvalidCall; }, [] {});
   check(hr == kD3dOk, "2D surface redundant unlock returns S_OK");
+
+  hr = executePeSubresourceUnlock(
+      slot, sync, {.kind = PeSubresourceKind::Texture2D, .isLevel0 = true, .pool = kPoolManaged},
+      [](const PeUmaTexLockSlot&) { return kD3dOk; }, [] { return std::uint64_t{1u}; },
+      [](PeSubresourceFlushKind) { return kD3dOk; }, [] { return kD3dErrInvalidCall; }, [] {});
+  check(hr == kD3dOk, "2D texture idle redundant unlock returns S_OK");
+
+  slot.transitionTo(SubresourceLockTag::BridgeLocked, 0u, &dummy);
+  hr = executePeSubresourceUnlock(
+      slot, sync, {.kind = PeSubresourceKind::Texture2D, .isLevel0 = true, .pool = kPoolManaged},
+      [](const PeUmaTexLockSlot&) { return kD3dOk; }, [] { return std::uint64_t{1u}; },
+      [](PeSubresourceFlushKind) { return kD3dOk; }, [] { return kD3dErrInvalidCall; }, [] {});
+  check(hr == kD3dOk, "2D texture bridge-locked redundant unlock returns S_OK");
+  slot.transitionToIdle();
+
+  hr = executePeSubresourceUnlock(
+      slot, sync, {.kind = PeSubresourceKind::CubeFace, .isLevel0 = true, .pool = kPoolManaged},
+      [](const PeUmaTexLockSlot&) { return kD3dOk; }, [] { return std::uint64_t{1u}; },
+      [](PeSubresourceFlushKind) { return kD3dOk; }, [] { return kD3dErrInvalidCall; }, [] {});
+  check(hr == kD3dErrInvalidCall, "cube face redundant unlock returns INVALIDCALL");
 
   hr = executePeSubresourceUnlock(
       slot, sync,

@@ -24,7 +24,7 @@
 //   flag clear + env clear-> unlocked (the common, default case)
 
 #include "core_spec_fixtures.hpp"
-#include "pe/d3d9_pe_recorder_lock.hpp"
+#include "pe/recorder/d3d9_pe_recorder_lock.hpp"
 
 #include <cstdint>
 #include <thread>

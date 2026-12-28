@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // R-VERIF-8.11. Compare the grouped PE decision with the same history
 // without optional hints. Covering publication is an explicit input event.
-#include "pe/d3d9_pe_query_stall.hpp"
+#include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "pe_occlusion_history_helper.hpp"
 #include "query_group_helper.hpp"
 

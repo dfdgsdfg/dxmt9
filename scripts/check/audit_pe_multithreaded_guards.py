@@ -21,25 +21,25 @@ CORE_OBJECTS = REPO_ROOT / "include" / "dxmt9" / "core_objects.hpp"
 # Methods that are verified thin wrappers delegating to a guarded internal helper
 # or guarded sibling COM entry point.
 VERIFIED_DELEGATES: dict[str, tuple[str, str]] = {
-    "D3D9DeviceImpl::DrawPrimitive": ("drawPrimitiveCore(", "src/d3d9/pe/d3d9_pe_device.cpp"),
+    "D3D9DeviceImpl::DrawPrimitive": ("drawPrimitiveCore(", "src/d3d9/pe/device/d3d9_pe_device.cpp"),
     "D3D9DeviceImpl::CreateRenderTargetEx": (
         "CreateRenderTarget(",
-        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+        "src/d3d9/pe/device/d3d9_pe_device_com_resources.cpp",
     ),
     "D3D9DeviceImpl::CreateOffscreenPlainSurfaceEx": (
         "CreateOffscreenPlainSurface(",
-        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+        "src/d3d9/pe/device/d3d9_pe_device_com_resources.cpp",
     ),
     "D3D9DeviceImpl::CreateDepthStencilSurfaceEx": (
         "CreateDepthStencilSurface(",
-        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+        "src/d3d9/pe/device/d3d9_pe_device_com_resources.cpp",
     ),
     "D3D9DeviceImpl::GetDisplayModeEx": (
         "GetDisplayMode(",
-        "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
+        "src/d3d9/pe/device/d3d9_pe_device_com_resources.cpp",
     ),
-    "Lock": ("lockPeBuffer(", "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp"),
-    "Unlock": ("unlockPeBuffer(", "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp"),
+    "Lock": ("lockPeBuffer(", "src/d3d9/pe/resources/d3d9_pe_device_child_buffer.cpp"),
+    "Unlock": ("unlockPeBuffer(", "src/d3d9/pe/resources/d3d9_pe_device_child_buffer.cpp"),
 }
 
 # Strictly justified stateless / COM-identity / atomic-only / immutable-metadata
@@ -121,9 +121,9 @@ def extract_body(text: str, brace_end: int) -> str:
 
 def verify_buffer_helpers(errors: list[str]) -> None:
     checks = [
-        (PE_DIR / "d3d9_pe_device_child_buffer.cpp", "lockPeBuffer("),
-        (PE_DIR / "d3d9_pe_device_child_buffer.cpp", "unlockPeBuffer("),
-        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT drawPrimitiveCore("),
+        (PE_DIR / "resources" / "d3d9_pe_device_child_buffer.cpp", "lockPeBuffer("),
+        (PE_DIR / "resources" / "d3d9_pe_device_child_buffer.cpp", "unlockPeBuffer("),
+        (PE_DIR / "device" / "d3d9_pe_device_impl.hpp", "HRESULT drawPrimitiveCore("),
     ]
     for path, signature in checks:
         text = path.read_text(encoding="utf-8")
@@ -141,26 +141,26 @@ def verify_buffer_helpers(errors: list[str]) -> None:
 
 def verify_f_rec_1_4_no_nested_core_guards(errors: list[str]) -> None:
     checks = [
-        (PE_DIR / "d3d9_pe_device_recorder_draw.cpp", "D3D9DeviceImpl::appendDrawRecordFast("),
-        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT appendRecord("),
-        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT presentRecordedChunkLocked("),
-        (PE_DIR / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::flushPendingCommandChunk("),
-        (PE_DIR / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::chunkBarrierFlush("),
-        (PE_DIR / "d3d9_pe_device_com_cold.cpp", "D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild("),
-        (PE_DIR / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForBufferHazardForChild("),
-        (PE_DIR / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForTextureHazardForChild("),
-        (PE_DIR / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForSurfaceHazardForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::RequestSharedRingFlushForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CanUseStagedDynamicUploadForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryUploadStagedDynamicForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryAcquireStagedDynamicForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitStagedDynamicForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitDirectSlabSwitchForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitPeTextureUmaUploadForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::AbortPeTextureUmaUploadForChild("),
-        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_draw.cpp", "D3D9DeviceImpl::appendDrawRecordFast("),
+        (PE_DIR / "device" / "d3d9_pe_device_impl.hpp", "HRESULT appendRecord("),
+        (PE_DIR / "device" / "d3d9_pe_device_impl.hpp", "HRESULT presentRecordedChunkLocked("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::flushPendingCommandChunk("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::chunkBarrierFlush("),
+        (PE_DIR / "device" / "d3d9_pe_device_com_cold.cpp", "D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForBufferHazardForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForTextureHazardForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForSurfaceHazardForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::RequestSharedRingFlushForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CanUseStagedDynamicUploadForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryUploadStagedDynamicForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryAcquireStagedDynamicForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitStagedDynamicForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitDirectSlabSwitchForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitPeTextureUmaUploadForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::AbortPeTextureUmaUploadForChild("),
+        (PE_DIR / "device" / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild("),
     ]
     for path, signature in checks:
         text = path.read_text(encoding="utf-8")
@@ -181,7 +181,7 @@ def _strip_line_comments(text: str) -> str:
 
 
 def verify_f_rec_1_6_dual_vtable_selection(errors: list[str]) -> None:
-    device_path = PE_DIR / "d3d9_pe_device.cpp"
+    device_path = PE_DIR / "device" / "d3d9_pe_device.cpp"
     text = device_path.read_text(encoding="utf-8")
     for required in (
         "class D3D9DeviceStImpl final : public D3D9DeviceImpl",
@@ -192,7 +192,7 @@ def verify_f_rec_1_6_dual_vtable_selection(errors: list[str]) -> None:
     ):
         if required not in text:
             errors.append(
-                f"src/d3d9/pe/d3d9_pe_device.cpp missing F-REC-1.6 dual-vtable anchor: {required!r}"
+                f"src/d3d9/pe/device/d3d9_pe_device.cpp missing F-REC-1.6 dual-vtable anchor: {required!r}"
             )
     st_idx = text.find("class D3D9DeviceStImpl final : public D3D9DeviceImpl")
     qi_idx = text.find("HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::QueryInterface(")
@@ -200,14 +200,14 @@ def verify_f_rec_1_6_dual_vtable_selection(errors: list[str]) -> None:
         st_body = _strip_line_comments(text[st_idx:qi_idx])
         if "PeRecorderGuard" in st_body:
             errors.append(
-                "src/d3d9/pe/d3d9_pe_device.cpp: D3D9DeviceStImpl must not acquire PeRecorderGuard (F-REC-1.6)"
+                "src/d3d9/pe/device/d3d9_pe_device.cpp: D3D9DeviceStImpl must not acquire PeRecorderGuard (F-REC-1.6)"
             )
     st_to_idx = text.find("class Dxmt9InternalD3D9DeviceStTearOff final")
     mt_to_idx = text.find("class Dxmt9InternalD3D9DeviceMtTearOff final")
     if st_to_idx != -1 and mt_to_idx != -1 and mt_to_idx > st_to_idx:
         if "PeRecorderGuard" in _strip_line_comments(text[st_to_idx:mt_to_idx]):
             errors.append(
-                "src/d3d9/pe/d3d9_pe_device.cpp: Dxmt9InternalD3D9DeviceStTearOff must not acquire PeRecorderGuard (F-REC-1.6)"
+                "src/d3d9/pe/device/d3d9_pe_device.cpp: Dxmt9InternalD3D9DeviceStTearOff must not acquire PeRecorderGuard (F-REC-1.6)"
             )
     d3d8_device = (REPO_ROOT / "src" / "d3d8" / "d3d8_device.cpp").read_text(encoding="utf-8")
     for required in (
@@ -267,8 +267,8 @@ def main() -> int:
     verify_f_rec_1_6_dual_vtable_selection(errors)
     verify_core_device_registry(errors)
 
-    target_files = sorted(PE_DIR.glob("d3d9_pe_device*.cpp")) + [
-        PE_DIR / "d3d9_pe_device_impl.hpp",
+    target_files = sorted(PE_DIR.rglob("d3d9_pe_device*.cpp")) + [
+        PE_DIR / "device" / "d3d9_pe_device_impl.hpp",
     ]
     for path in target_files:
         text = path.read_text(encoding="utf-8")

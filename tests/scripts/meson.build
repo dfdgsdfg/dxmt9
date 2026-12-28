@@ -24,6 +24,10 @@ test('dxmt9-pe-multithreaded-guard-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_pe_multithreaded_guards.py')],
      suite: ['pe', 'audits', 'scripts'])
 
+test('dxmt9-pe-layer-boundaries-audit', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/check/audit_pe_layer_boundaries.py')],
+     suite: ['pe', 'audits', 'scripts'])
+
 test('dxmt9-code-style-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_code_style.py')],
      suite: ['audits', 'scripts'])
@@ -322,6 +326,10 @@ test('dxmt9-sfiv-config', python3,
      is_parallel: false)
 test('dxmt9-supcom-fa-launcher', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_supcom_fa_launcher.py')],
+     suite: ['scripts', 'cpu'])
+test('dxmt9-d3d8-launchers', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_d3d8_launchers.py')],
+     workdir: meson.project_source_root(),
      suite: ['scripts', 'cpu'])
 test('dxmt9-stkcop-lane', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_stkcop_lane.py')],

@@ -3,7 +3,7 @@
 // F-REC-1.8 unit + wraparound + concurrency stress specification for
 // `PeStBindingPinCache` and `DualComLifetime` borrowed-slot ownership.
 
-#include "pe/d3d9_pe_st_binding_pin.hpp"
+#include "pe/lifetime/d3d9_pe_st_binding_pin.hpp"
 
 #include <atomic>
 #include <cstdint>

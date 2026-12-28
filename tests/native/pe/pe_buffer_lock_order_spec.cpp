@@ -1,4 +1,4 @@
-#include "pe/d3d9_pe_buffer_hazard.hpp"
+#include "pe/resources/d3d9_pe_buffer_hazard.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <cstdint>

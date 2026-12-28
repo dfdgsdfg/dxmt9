@@ -1,4 +1,4 @@
-#include "pe/d3d9_pe_autogen_mipmap.hpp"
+#include "pe/resources/d3d9_pe_autogen_mipmap.hpp"
 
 #include <array>
 #include <cstddef>

@@ -52,7 +52,7 @@
 // this value-level test only asserts PE validator HRESULT parity.
 
 #include "core_spec_fixtures.hpp"
-#include "pe/d3d9_pe_d3dkmt_shared.hpp"
+#include "pe/device/d3d9_pe_d3dkmt_shared.hpp"
 #include "dxmt9/device_c.h"
 
 #include <cstdint>

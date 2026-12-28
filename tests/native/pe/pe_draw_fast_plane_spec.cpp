@@ -4,7 +4,7 @@
 // `UmaConstRingAllocator::tryAllocateFastCachedNv`, monotonic
 // `refreshCachedCompleted`, rollback, and `PeNvDrawFastOutcome`.
 
-#include "pe/d3d9_pe_nv_plane.hpp"
+#include "pe/abi/d3d9_pe_nv_plane.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 
 #include <cstdint>

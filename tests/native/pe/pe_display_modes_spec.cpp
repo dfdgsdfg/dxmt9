@@ -1,5 +1,5 @@
 // R-CORE-1.8.2–1.8.5. These are the value transforms used by the PE factory.
-#include "pe/d3d9_pe_display_modes.hpp"
+#include "pe/device/d3d9_pe_display_modes.hpp"
 
 #include <array>
 #include <cstdio>

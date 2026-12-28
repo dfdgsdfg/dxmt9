@@ -4,7 +4,7 @@
 // @formal-binding: domain=d3d8 lean=Dxmt9D3d8.HandleStateBlockSemantics tla=formal/tla/d3d8/D3d8StateBlockBorrowProtocol.tla
 
 #include "d3d8_internal.hpp"
-#include "pe/d3d9_pe_volatile_section.hpp"
+#include "pe/abi/d3d9_pe_volatile_section.hpp"
 
 #include <algorithm>
 #include <bit>

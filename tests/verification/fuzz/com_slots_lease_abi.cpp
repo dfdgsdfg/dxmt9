@@ -9,8 +9,8 @@
 
 #include "config/app_profiles.hpp"
 #include "config/runtime_config.hpp"
-#include "pe/d3d9_pe_dual_com_lifetime.hpp"
-#include "pe/d3d9_pe_level_surface_cache.hpp"
+#include "pe/lifetime/d3d9_pe_dual_com_lifetime.hpp"
+#include "pe/resources/d3d9_pe_level_surface_cache.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "resources/dxmt9_segmented_slot_table.hpp"
 

@@ -2,9 +2,9 @@
 // These cases do not claim PE COM or x64/x86 Wine behaviour; those claims
 // require the canonical cross-built conformance runner and fresh processes.
 
-#include "pe/d3d9_pe_recorder_fault.hpp"
-#include "pe/d3d9_pe_retainer.hpp"
-#include "pe/d3d9_pe_recorder_transaction.hpp"
+#include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
+#include "pe/lifetime/d3d9_pe_retainer.hpp"
+#include "pe/recorder/d3d9_pe_recorder_transaction.hpp"
 
 #include <array>
 #include <cstdio>

@@ -1,7 +1,7 @@
-#include "pe/d3d9_pe_hot_child_header.hpp"
-#include "pe/d3d9_pe_producer.hpp"
-#include "pe/d3d9_pe_semantic_owner.hpp"
-#include "pe/d3d9_pe_stateblock_transaction.hpp"
+#include "pe/lifetime/d3d9_pe_hot_child_header.hpp"
+#include "pe/recorder/d3d9_pe_producer.hpp"
+#include "pe/recorder/d3d9_pe_semantic_owner.hpp"
+#include "pe/state/d3d9_pe_stateblock_transaction.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "provider/device_c_warm_pin_cache.hpp"
 

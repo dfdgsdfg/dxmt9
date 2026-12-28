@@ -9,7 +9,7 @@
 #include "shader_air_ffp_abi.h"
 
 #include "dxmt9/core.hpp"
-#include "pe/d3d9_pe_shader_bytecode_scan.hpp"
+#include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_ffp_ir_lower.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"

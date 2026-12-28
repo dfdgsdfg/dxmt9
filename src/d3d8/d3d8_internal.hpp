@@ -3,7 +3,7 @@
 #include "d3d8_com_include.hpp"
 #include "d3d8_wrapper_cache.hpp"
 #include "dxmt9/thread_ownership.hpp"
-#include "pe/d3d9_pe_internal_fast_iface.hpp"
+#include "pe/abi/d3d9_pe_internal_fast_iface.hpp"
 
 #include <array>
 #include <atomic>

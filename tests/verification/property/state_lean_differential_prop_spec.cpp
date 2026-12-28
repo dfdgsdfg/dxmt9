@@ -5,7 +5,7 @@
 
 #include "metal/dxmt9_direct_binding_shadow.hpp"
 #include "metal/dxmt9_direct_pso_memo.hpp"
-#include "pe/d3d9_pe_const_shadow.hpp"
+#include "pe/state/d3d9_pe_const_shadow.hpp"
 
 #include <sys/wait.h>
 #include <unistd.h>

@@ -1,4 +1,4 @@
-#include "pe/d3d9_pe_swvp_stream_override.hpp"
+#include "pe/swvp/d3d9_pe_swvp_stream_override.hpp"
 
 #include <array>
 #include <cstdint>

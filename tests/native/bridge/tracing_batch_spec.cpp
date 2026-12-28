@@ -1,5 +1,5 @@
 #include "dxmt9/trace_batch.h"
-#include "pe/d3d9_pe_trace.hpp"
+#include "pe/device/d3d9_pe_trace.hpp"
 
 #include <cstddef>
 #include <cstdint>

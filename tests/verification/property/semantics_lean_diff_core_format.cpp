@@ -1,6 +1,6 @@
 #include "semantics_lean_diff_common.hpp"
-#include "pe/d3d9_pe_state_shadow.hpp"
-#include "pe/d3d9_pe_stateblock_value.hpp"
+#include "pe/state/d3d9_pe_state_shadow.hpp"
+#include "pe/state/d3d9_pe_stateblock_value.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 namespace dxmt9::semantics_diff {

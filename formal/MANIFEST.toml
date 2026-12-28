@@ -1045,7 +1045,7 @@ generated_headers = [
 ]
 bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
-  "src/d3d9/pe/d3d9_pe_subresource_lock.hpp",
+  "src/d3d9/pe/resources/d3d9_pe_subresource_lock.hpp",
   "src/d3d9/provider/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
   "src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp",
@@ -1095,25 +1095,25 @@ lean_modules = [
 tla_domain = "pe"
 generated_headers = ["src/d3d9/wire/generated/d3d9_stateblock_tables.generated.hpp"]
 bound_sources = [
-  "src/d3d9/pe/d3d9_pe_default_state.hpp",
-  "src/d3d9/pe/d3d9_pe_sdk_constants_assert.cpp",
-  "src/d3d9/pe/d3d9_pe_state_views.hpp",
-  "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
-  "src/d3d9/pe/d3d9_pe_device_impl.hpp",
-  "src/d3d9/pe/d3d9_pe_dual_com_lifetime.hpp",
-  "src/d3d9/pe/d3d9_pe_light_bank.hpp",
-  "src/d3d9/pe/d3d9_pe_recorder_transaction.hpp",
-  "src/d3d9/pe/d3d9_pe_commit_transition.hpp",
-  "src/d3d9/pe/d3d9_pe_volatile_section.hpp",
-  "src/d3d9/pe/d3d9_pe_producer.cpp",
-  "src/d3d9/pe/d3d9_pe_recorder_lock.hpp",
-  "src/d3d9/pe/d3d9_pe_vtable_registry.hpp",
-  "src/d3d9/pe/d3d9_pe_nv_plane.hpp",
-  "src/d3d9/pe/d3d9_pe_st_binding_pin.hpp",
-  "src/d3d9/pe/d3d9_pe_device_recorder_draw.cpp",
-  "src/d3d9/pe/d3d9_pe_semantic_direct_draw.inc.hpp",
-  "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp",
-  "src/d3d9/pe/d3d9_pe_device_recorder_upload.cpp",
+  "src/d3d9/pe/state/d3d9_pe_default_state.hpp",
+  "src/d3d9/pe/abi/d3d9_pe_sdk_constants_assert.cpp",
+  "src/d3d9/pe/state/d3d9_pe_state_views.hpp",
+  "src/d3d9/pe/resources/d3d9_pe_device_child_surface.cpp",
+  "src/d3d9/pe/device/d3d9_pe_device_impl.hpp",
+  "src/d3d9/pe/lifetime/d3d9_pe_dual_com_lifetime.hpp",
+  "src/d3d9/pe/state/d3d9_pe_light_bank.hpp",
+  "src/d3d9/pe/recorder/d3d9_pe_recorder_transaction.hpp",
+  "src/d3d9/pe/recorder/d3d9_pe_commit_transition.hpp",
+  "src/d3d9/pe/abi/d3d9_pe_volatile_section.hpp",
+  "src/d3d9/pe/recorder/d3d9_pe_producer.cpp",
+  "src/d3d9/pe/recorder/d3d9_pe_recorder_lock.hpp",
+  "src/d3d9/pe/abi/d3d9_pe_vtable_registry.hpp",
+  "src/d3d9/pe/abi/d3d9_pe_nv_plane.hpp",
+  "src/d3d9/pe/lifetime/d3d9_pe_st_binding_pin.hpp",
+  "src/d3d9/pe/device/d3d9_pe_device_recorder_draw.cpp",
+  "src/d3d9/pe/recorder/d3d9_pe_semantic_direct_draw.inc.hpp",
+  "src/d3d9/pe/resources/d3d9_pe_device_child_buffer.cpp",
+  "src/d3d9/pe/device/d3d9_pe_device_recorder_upload.cpp",
   "src/d3d9/core/core_texture.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
@@ -1140,7 +1140,7 @@ bound_sources = [
   "src/dxmt9/present/dxmt9_presenter_macdrv.mm",
   "src/dxmt9/present/dxmt9_hud.mm",
   "src/d3d9/core/core_resources.cpp",
-  "src/d3d9/pe/d3d9_pe_device_child_misc.cpp",
+  "src/d3d9/pe/resources/d3d9_pe_device_child_misc.cpp",
 ]
 verification_tests = ["dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []
@@ -1154,8 +1154,8 @@ lean_modules = ["Dxmt9Query.ReplayReceipt", "Dxmt9Semantics.QueryApiSemantics"]
 tla_domain = "queries"
 generated_headers = ["src/d3d9/wire/generated/d3d9_query_api_tables.generated.hpp"]
 bound_sources = [
-  "src/d3d9/pe/d3d9_pe_query_stall.hpp",
-  "src/d3d9/pe/d3d9_pe_device_child_misc.cpp",
+  "src/d3d9/pe/recorder/d3d9_pe_query_stall.hpp",
+  "src/d3d9/pe/resources/d3d9_pe_device_child_misc.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-pe-query-stall-prop-spec"]
 gpu_oracles = ["dxmt9-direct-wire-metal-oracle-spec"]
@@ -1310,7 +1310,7 @@ bound_sources = [
   "src/d3d8/d3d8_wrapper_cache.hpp",
   "src/d3d8/d3d8_resources.cpp",
   "src/d3d8/d3d8_device.cpp",
-  "src/d3d9/pe/d3d9_pe_internal_fast_iface.hpp",
+  "src/d3d9/pe/abi/d3d9_pe_internal_fast_iface.hpp",
 ]
 verification_tests = ["dxmt9-d3d8-lean-differential-spec"]
 gpu_oracles = []
