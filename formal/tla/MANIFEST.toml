@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 115
-progress = 21
-counterexample = 379
-total = 515
+safety = 116
+progress = 22
+counterexample = 382
+total = 520
 
 [generated]
 dir = "generated"
@@ -552,6 +552,11 @@ name = "PeMultithreadedSerialization"
 domain = "pe"
 
 [[model]]
+name = "PeTopLevelSyncBoundary"
+domain = "pe"
+unbound_reason = "Spec-first F-REC-1.4 ST/MT single top-level synchronization boundary refinement over F-REC-1.3; C++ top-level boundary refactor pending."
+
+[[model]]
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
 unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
@@ -655,6 +660,11 @@ config = "ArchiveCompactionSafety.progress.cfg"
 model = "PeMultithreadedSerialization"
 domain = "pe"
 config = "PeMultithreadedSerialization.progress.cfg"
+
+[[progress]]
+model = "PeTopLevelSyncBoundary"
+domain = "pe"
+config = "PeTopLevelSyncBoundary.progress.cfg"
 
 [[progress]]
 model = "PeDynamicMirrorAndCoalesce"
@@ -828,6 +838,24 @@ model = "PeMultithreadedSerialization"
 domain = "pe"
 suffix = ".omit-registry-lock.counterexample"
 expected = "Invariant NoConcurrentRegistryMutation is violated"
+
+[[counterexample]]
+model = "PeTopLevelSyncBoundary"
+domain = "pe"
+suffix = ".bypass-top-level-child.counterexample"
+expected = "Invariant NoConcurrentCoreAccess is violated"
+
+[[counterexample]]
+model = "PeTopLevelSyncBoundary"
+domain = "pe"
+suffix = ".nested-internal-relock.counterexample"
+expected = "Invariant NoInternalReacquire is violated"
+
+[[counterexample]]
+model = "PeTopLevelSyncBoundary"
+domain = "pe"
+suffix = ".inverted-lock-order.counterexample"
+expected = "Invariant LockHierarchyPreserved is violated"
 
 [[counterexample]]
 model = "MidChunkMultiCbSplit"

@@ -267,4 +267,110 @@ theorem buggy_textnv_admits_concurrent_rmw_refuted :
     effectAllowsTextNv (effectJoin .ringPayload .releasePublish) = false := by
   decide
 
+/-! ## F-REC-1.4: Single Top-Level ST/MT Synchronization Boundary (spec-proved)
+
+Refines `F-REC-1.3` by proving that routing every public PE entry point
+(`deviceOp`, `createOp`, `childOp`) through a single top-level boundary keeps
+ST mode lock-free (`lockDepth = 0`), keeps MT mode strictly single-depth
+(`lockDepth = 1`) on a non-recursive mutex, preserves `legacyGuardSatisfied`
+without touching the leaf `resourceRegistryMutex_` depth, and refutes nested
+internal re-acquisition. -/
+
+inductive SyncBoundaryMode where
+  | st
+  | mt
+  deriving DecidableEq, Repr
+
+inductive CoreCallKind where
+  | deviceOp
+  | createOp
+  | childOp
+  deriving DecidableEq, Repr
+
+structure SyncBoundaryState where
+  mode : SyncBoundaryMode
+  lockDepth : Nat
+  reentryCount : Nat
+  registryDepth : Nat
+  topLevelActive : Bool
+  deriving DecidableEq, Repr
+
+def initSyncBoundary (mode : SyncBoundaryMode) : SyncBoundaryState :=
+  { mode := mode
+    lockDepth := 0
+    reentryCount := 0
+    registryDepth := 0
+    topLevelActive := false }
+
+def stepSyncEnter (s : SyncBoundaryState) (_k : CoreCallKind) : SyncBoundaryState :=
+  if s.topLevelActive then
+    { s with reentryCount := s.reentryCount + 1 }
+  else
+    match s.mode with
+    | .st => { s with topLevelActive := true }
+    | .mt => { s with topLevelActive := true, lockDepth := s.lockDepth + 1 }
+
+def stepSyncLeave (s : SyncBoundaryState) : SyncBoundaryState :=
+  if s.topLevelActive then
+    match s.mode with
+    | .st => { s with topLevelActive := false }
+    | .mt => { s with topLevelActive := false, lockDepth := s.lockDepth - 1 }
+  else
+    s
+
+def buggyInternalReacquire (s : SyncBoundaryState) : SyncBoundaryState :=
+  match s.mode with
+  | .st => { s with reentryCount := s.reentryCount + 1 }
+  | .mt => { s with lockDepth := s.lockDepth + 1, reentryCount := s.reentryCount + 1 }
+
+def legacyGuardSatisfied (s : SyncBoundaryState) : Bool :=
+  match s.mode with
+  | .st => s.lockDepth == 0 && s.reentryCount == 0
+  | .mt =>
+      if s.topLevelActive then
+        s.lockDepth == 1 && s.reentryCount == 0
+      else
+        s.lockDepth == 0 && s.reentryCount == 0
+
+theorem top_level_st_zero_lock_and_zero_reentry (k : CoreCallKind) :
+    let s0 := initSyncBoundary .st
+    let s1 := stepSyncEnter s0 k
+    let s2 := stepSyncLeave s1
+    s1.topLevelActive = true ∧
+    s1.lockDepth = 0 ∧
+    s1.reentryCount = 0 ∧
+    s2 = s0 := by
+  cases k <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem top_level_mt_exact_single_depth_no_reentry (k : CoreCallKind) :
+    let s0 := initSyncBoundary .mt
+    let s1 := stepSyncEnter s0 k
+    let s2 := stepSyncLeave s1
+    s1.topLevelActive = true ∧
+    s1.lockDepth = 1 ∧
+    s1.reentryCount = 0 ∧
+    s2 = s0 := by
+  cases k <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem top_level_boundary_refines_legacy_guard
+    (mode : SyncBoundaryMode) (k : CoreCallKind) (reg : Nat) :
+    let s0 := { initSyncBoundary mode with registryDepth := reg }
+    let s1 := stepSyncEnter s0 k
+    let s2 := stepSyncLeave s1
+    legacyGuardSatisfied s0 = true ∧
+    legacyGuardSatisfied s1 = true ∧
+    legacyGuardSatisfied s2 = true ∧
+    s1.registryDepth = reg ∧
+    s2.registryDepth = reg := by
+  cases mode <;> cases k <;> simp [initSyncBoundary, stepSyncEnter, stepSyncLeave,
+    legacyGuardSatisfied]
+
+theorem buggy_internal_core_reacquire_deadlocks_nonrecursive_refuted :
+    let s1 := stepSyncEnter (initSyncBoundary .mt) .childOp
+    let sBad := buggyInternalReacquire s1
+    sBad.lockDepth = 2 ∧
+    sBad.reentryCount = 1 ∧
+    legacyGuardSatisfied sBad = false := by
+  decide
+
 end Dxmt9Semantics.PeRecorder
