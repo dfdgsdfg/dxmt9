@@ -9,6 +9,9 @@ Per-app or synthetic-probe shell launchers invoked by
 
 - `common.sh` — sourced by every launcher; provides `exp_stage_dxmt9`,
   `exp_run_wine_binary`, prefix discovery, capture/log hooks.
+- `d3d8_common.sh` — sourced after `common.sh` by native D3D8.1 launchers;
+  provides `exp_validate_d3d8_mode`, `exp_stage_d3d8_runtime`,
+  `exp_stage_d3d8_dsound_if_missing`, and `exp_copy_d3d8_result_artifact`.
 - `3dmark_lane_presets.sh` — named preset resolver shared by the 3DMark
   launchers (`gt1`, `gt2`, `hdr1`, `cpu`, etc.).
 
@@ -26,6 +29,10 @@ Per-app or synthetic-probe shell launchers invoked by
   batch lanes).
 - `app-d3d9-3dmark2001se.sh` — 3DMark2001 SE (D3D8 wrapped via D3d8to9).
 - `app-d3d8-3dmark2001se.sh` — 3DMark2001 SE (native D3D8.1 `d3d8.dll` → `d3d9.dll` shim, WineD3D baseline via `DXMT9_D3D8_MODE=wined3d`).
+- `app-d3d8-codecreatures.sh` — Codecreatures Benchmark Pro (native D3D8.1 `content/_x.xyz` engine; `DXMT9_CODECREATURES_{RES,AA,LDSCREEN,DISABLE_MUSIC,NO_CREDITS}` write `StartConfig.txt` and collect `usb.ccb`).
+- `app-d3d8-ffxi-bench3.sh` — Final Fantasy XI Official Benchmark 3 (native D3D8.1; `DXMT9_FFXI_BENCH_MODE=high|low`).
+- `app-d3d8-ut2003-demo.sh` — Unreal Tournament 2003 Demo v2206 (native D3D8.1; `DXMT9_UT2003_LANE=flyby-*|botmatch-*`, `DXMT9_UT2003_SECONDS`, `DXMT9_UT2003_DETAIL=default|max|min`; collects `benchmark.log`, CSVs, and `UT2003.log`).
+- `app-d3d8-x2-rolling-demo.sh` — X2: The Threat Rolling Demo (native D3D8.1; `DXMT9_X2_MODE=benchmark|demo|gui`, `DXMT9_X2_RES`, `DXMT9_X2_DISPLAY=fullscreen|window`; collects `xperf.txt`).
 - `app-d3d9-aquamark3.sh` — AquaMark 3.
 - `app-d3d9-dark-messiah-demo.sh` — Dark Messiah of Might and Magic demo.
 - `app-d3d9-dmc4-benchmark.sh` — Devil May Cry 4 Benchmark.

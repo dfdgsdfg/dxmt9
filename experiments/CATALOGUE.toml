@@ -535,6 +535,102 @@ install_drive_letter = "d"
 launcher_env = { WINEESYNC = "0", DXMT9_D3D8_MODE = "dxmt9" }
 
 [[app]]
+name = "app-d3d8-ffxi-bench3"
+source = "http://dl.square-enix.co.jp/taru/FFXiB3Setup.exe (FINAL FANTASY XI Official Benchmark 3, native D3D8.1 shim via d3d8.dll -> d3d9.dll)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d9-ffxi-bench3/FFXiWinBench.exe"
+wine_dll_overrides = "d3d8,d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d8-ffxi-bench3.sh"
+reference = "experiments/references/app-d3d8-ffxi-bench3.png"
+features = ["freeware", "benchmark", "d3d8-native", "scene", "ffp", "square-enix", "ffxi"]
+status = "exploratory"
+requires_wine = true
+window_title = "FFXiBench"
+capture_delay_sec = 20.0
+run_timeout_sec = 60
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", DXMT9_D3D8_MODE = "dxmt9" }
+
+[[app]]
+name = "app-d3d8-ut2003-demo"
+source = "https://archive.org/download/UT2K3Demo/UT2003Demo2206.exe (Unreal Tournament 2003 Demo v2206, native D3D8.1 shim via d3d8.dll -> d3d9.dll)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d8-ut2003-demo/System/UT2003.exe"
+wine_dll_overrides = "d3d8,d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d8-ut2003-demo.sh"
+reference = "experiments/references/app-d3d8-ut2003-demo.png"
+features = ["freeware", "benchmark", "d3d8-native", "unreal-engine-2", "ffp", "vs_1_1", "ps_1_1", "ut2003"]
+status = "exploratory"
+requires_wine = true
+window_title = "Unreal Tournament 2003"
+capture_delay_sec = 5.0
+run_timeout_sec = 120
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", DXMT9_D3D8_MODE = "dxmt9" }
+
+[[app]]
+name = "app-d3d8-x2-rolling-demo"
+source = "https://dl3.egosoft.com/download/x2/files/x2_rollingdemo.zip (X2: The Threat Rolling Demo, native D3D8.1 shim via d3d8.dll -> d3d9.dll)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d8-x2-rolling-demo/X2-Demo.exe"
+wine_dll_overrides = "d3d8,d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d8-x2-rolling-demo.sh"
+reference = "experiments/references/app-d3d8-x2-rolling-demo.png"
+features = ["freeware", "benchmark", "d3d8-native", "stencil-shadows", "bumpmap", "vs_1_1", "ps_1_1", "egosoft", "x2"]
+status = "exploratory"
+requires_wine = true
+window_title = "X2"
+capture_delay_sec = 25.0
+run_timeout_sec = 120
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", DXMT9_D3D8_MODE = "dxmt9" }
+
+[[app]]
+name = "app-d3d8-codecreatures"
+source = "https://archive.org/download/CodecreaturesBenchmarkProSetup/Codecreatures_Benchmark_Pro_Setup.exe (Codecreatures Benchmark Pro, native D3D8.1 shim via d3d8.dll -> d3d9.dll)"
+license = "freeware"
+source_kind = "external-application"
+license_scope = "external-not-vendored"
+binary = "experiments/apps_3rd/app-d3d8-codecreatures/content/_x.xyz"
+wine_dll_overrides = "d3d8,d3d9,winemetal_dxmt9=n,b"
+launcher = "experiments/launchers/app-d3d8-codecreatures.sh"
+reference = "experiments/references/app-d3d8-codecreatures.png"
+features = ["freeware", "benchmark", "d3d8-native", "vs_1_1", "ps_1_1", "ps_1_3", "clip-plane", "water-reflection", "codecreatures"]
+status = "exploratory"
+requires_wine = true
+window_title = "Codecreatures"
+capture_delay_sec = 25.0
+run_timeout_sec = 120
+capture_frame = 0
+reference_optional = true
+allow_timeout = true
+wine_id = "hadron-0.4.1"
+wine_alternatives = ["sikarugir-cx-24.0.7"]
+install_drive_letter = "d"
+launcher_env = { WINEESYNC = "0", DXMT9_D3D8_MODE = "dxmt9" }
+
+[[app]]
 name = "app-d3d9-ffxi-bench3"
 source = "Square Enix FINAL FANTASY XI Official Benchmark 3 (D3D8 wrapped to D3D9 via dxwrapper D3d8to9)"
 license = "freeware"
