@@ -176,12 +176,84 @@ def verify_f_rec_1_4_no_nested_core_guards(errors: list[str]) -> None:
             )
 
 
+def _strip_line_comments(text: str) -> str:
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def verify_f_rec_1_6_dual_vtable_selection(errors: list[str]) -> None:
+    device_path = PE_DIR / "d3d9_pe_device.cpp"
+    text = device_path.read_text(encoding="utf-8")
+    for required in (
+        "class D3D9DeviceStImpl final : public D3D9DeviceImpl",
+        "static_assert(sizeof(D3D9DeviceStImpl) == sizeof(D3D9DeviceImpl));",
+        "class Dxmt9InternalD3D9DeviceStTearOff final",
+        "class Dxmt9InternalD3D9DeviceMtTearOff final",
+        "if (lockRequired)",
+    ):
+        if required not in text:
+            errors.append(
+                f"src/d3d9/pe/d3d9_pe_device.cpp missing F-REC-1.6 dual-vtable anchor: {required!r}"
+            )
+    st_idx = text.find("class D3D9DeviceStImpl final : public D3D9DeviceImpl")
+    qi_idx = text.find("HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::QueryInterface(")
+    if st_idx != -1 and qi_idx != -1 and qi_idx > st_idx:
+        st_body = _strip_line_comments(text[st_idx:qi_idx])
+        if "PeRecorderGuard" in st_body:
+            errors.append(
+                "src/d3d9/pe/d3d9_pe_device.cpp: D3D9DeviceStImpl must not acquire PeRecorderGuard (F-REC-1.6)"
+            )
+    st_to_idx = text.find("class Dxmt9InternalD3D9DeviceStTearOff final")
+    mt_to_idx = text.find("class Dxmt9InternalD3D9DeviceMtTearOff final")
+    if st_to_idx != -1 and mt_to_idx != -1 and mt_to_idx > st_to_idx:
+        if "PeRecorderGuard" in _strip_line_comments(text[st_to_idx:mt_to_idx]):
+            errors.append(
+                "src/d3d9/pe/d3d9_pe_device.cpp: Dxmt9InternalD3D9DeviceStTearOff must not acquire PeRecorderGuard (F-REC-1.6)"
+            )
+    d3d8_device = (REPO_ROOT / "src" / "d3d8" / "d3d8_device.cpp").read_text(encoding="utf-8")
+    for required in (
+        "class D3D8DeviceStImpl final : public D3D8Device",
+        "static_assert(sizeof(D3D8DeviceStImpl) == sizeof(D3D8Device));",
+        "D3D8Device* createD3D8Device(",
+    ):
+        if required not in d3d8_device:
+            errors.append(
+                f"src/d3d8/d3d8_device.cpp missing F-REC-1.6 dual-vtable anchor: {required!r}"
+            )
+
+
 def verify_core_device_registry(errors: list[str]) -> None:
     text = CORE_OBJECTS.read_text(encoding="utf-8")
     if "resourceRegistryMutex_" not in text:
         errors.append("include/dxmt9/core_objects.hpp missing resourceRegistryMutex_")
     if "std::atomic<u64> nextHandle_" not in text:
         errors.append("include/dxmt9/core_objects.hpp missing std::atomic<u64> nextHandle_")
+
+
+def _is_st_dual_vtable_method(text: str, pos: int) -> bool:
+    """True when `pos` lies inside an ST-only dual-vtable class body (F-REC-1.6)."""
+    for marker in (
+        "class D3D9DeviceStImpl final : public D3D9DeviceImpl",
+        "class Dxmt9InternalD3D9DeviceStTearOff final",
+    ):
+        start = text.find(marker)
+        if start == -1 or pos < start:
+            continue
+        brace = text.find("{", start)
+        if brace == -1 or pos < brace:
+            continue
+        end = brace + 1
+        depth = 1
+        n = len(text)
+        while end < n and depth > 0:
+            c = text[end]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+            end += 1
+        if pos < end:
+            return True
+    return False
 
 
 def main() -> int:
@@ -192,6 +264,7 @@ def main() -> int:
 
     verify_buffer_helpers(errors)
     verify_f_rec_1_4_no_nested_core_guards(errors)
+    verify_f_rec_1_6_dual_vtable_selection(errors)
     verify_core_device_registry(errors)
 
     target_files = sorted(PE_DIR.glob("d3d9_pe_device*.cpp")) + [
@@ -204,6 +277,14 @@ def main() -> int:
             name = match.group(1)
             body = extract_body(text, match.end())
             line = text[: match.start()].count("\n") + 1
+            if _is_st_dual_vtable_method(text, match.start()):
+                if "PeRecorderGuard" in _strip_line_comments(body):
+                    errors.append(
+                        f"{rel}:{line}: ST dual-vtable {name} must not contain PeRecorderGuard (F-REC-1.6)"
+                    )
+                else:
+                    exempt_count += 1
+                continue
             if any(tok in body for tok in GUARD_TOKENS):
                 guarded_count += 1
                 continue

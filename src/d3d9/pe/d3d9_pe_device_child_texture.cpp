@@ -5,12 +5,6 @@
 #include "d3d9_pe_device_child_surface_internal.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 
-namespace {
-std::atomic<const void*> texture2dVtable{nullptr};
-std::atomic<const void*> cubeTextureVtable{nullptr};
-std::atomic<const void*> volumeTextureVtable{nullptr};
-}  // namespace
-
 static std::atomic<bool> anyPeAutogenTextureCreated{false};
 
 struct PeAutogenMipmapState {
@@ -216,7 +210,6 @@ public:
     hot_.flags = (level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u)
                      ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagAutogenMip
                      : 0u;
-    publishTextureVtable(texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peTexture2DVtable,
                                            static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
@@ -703,7 +696,7 @@ public:
  */
 
 class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
-  dxmt9::d3d9::pe::DualComLifetime lifetime_{};
+  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
@@ -741,13 +734,21 @@ public:
         levelCount_(seededLevelCount != 0u ? seededLevelCount
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
-    publishTextureVtable(cubeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
+    dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DBaseTexture9*>(this), &hot_);
+    hot_.ownerDevice = device;
+    hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    hot_.flags = (level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u)
+                     ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagAutogenMip
+                     : 0u;
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peCubeTextureVtable,
+                                           static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
                                         seededIdentity);
+    hot_.wire = wireObject_;
     tracksDefaultPool_ = level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT;
     if (tracksDefaultPool_ && context_) {
       context_->AddDefaultPoolResourceRefForChild();
@@ -784,16 +785,16 @@ public:
     return true;
   }
 
-  void acquirePrivateRef() noexcept { lifetime_.acquirePrivate(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
   void releasePrivateRef() noexcept {
-    if (lifetime_.releasePrivate()) delete this;
+    if (hot_.releasePrivate().destroy) delete this;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    return lifetime_.acquirePublicWithParents([&]() noexcept {
+    return hot_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
     });
@@ -802,7 +803,7 @@ public:
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    return lifetime_.releasePublicWithParents(
+    return hot_.releasePublicWithParents(
         [&]() noexcept {
           if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
           if (device) device->Release();
@@ -1303,7 +1304,7 @@ public:
  */
 
 class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
-  dxmt9::d3d9::pe::DualComLifetime lifetime_{};
+  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
@@ -1336,13 +1337,21 @@ public:
         levelCount_(seededLevelCount != 0u ? seededLevelCount
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
-    publishTextureVtable(volumeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
+    dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DBaseTexture9*>(this), &hot_);
+    hot_.ownerDevice = device;
+    hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    hot_.flags = (level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u)
+                     ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagAutogenMip
+                     : 0u;
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVolumeTextureVtable,
+                                           static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
                                         seededIdentity);
+    hot_.wire = wireObject_;
     tracksDefaultPool_ = level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT;
     if (tracksDefaultPool_ && context_) {
       context_->AddDefaultPoolResourceRefForChild();
@@ -1362,16 +1371,16 @@ public:
   const dxmt9::d3d9::pe::TextureRef& wireObject() const { return wireObject_; }
   PeAutogenMipmapState& autogenState() noexcept { return autogenState_; }
 
-  void acquirePrivateRef() noexcept { lifetime_.acquirePrivate(); }
+  void acquirePrivateRef() noexcept { hot_.acquirePrivate(); }
   void releasePrivateRef() noexcept {
-    if (lifetime_.releasePrivate()) delete this;
+    if (hot_.releasePrivate().destroy) delete this;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    return lifetime_.acquirePublicWithParents([&]() noexcept {
+    return hot_.acquirePublicWithParents([&]() noexcept {
       if (device) device->AddRef();
       if (tracksDefaultPool && context) context->AddDefaultPoolResourceRefForChild();
     });
@@ -1380,7 +1389,7 @@ public:
     auto* const device = device_;
     auto* const context = context_;
     const bool tracksDefaultPool = tracksDefaultPool_;
-    return lifetime_.releasePublicWithParents(
+    return hot_.releasePublicWithParents(
         [&]() noexcept {
           if (tracksDefaultPool && context) context->ReleaseDefaultPoolResourceRefForChild();
           if (device) device->Release();
@@ -1596,27 +1605,31 @@ template <typename Fn>
 bool withPeAutogenTexture(IDirect3DBaseTexture9* texture, Fn&& fn) noexcept {
   if (!texture) return false;
   const void* vptr = *reinterpret_cast<const void* const*>(texture);
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peTexture2DVtable)) {
     fn(*static_cast<D3D9TextureImpl*>(texture));
     return true;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peCubeTextureVtable)) {
     fn(*static_cast<D3D9CubeTextureImpl*>(texture));
     return true;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
+  if (vptr &&
+      vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVolumeTextureVtable)) {
     fn(*static_cast<D3D9VolumeTextureImpl*>(texture));
     return true;
   }
-  if (auto* impl = validatedPeTextureImpl<D3D9TextureImpl>(texture, texture2dVtable)) {
+  if (auto* impl =
+          validatedPeTextureImpl<D3D9TextureImpl>(texture, dxmt9::d3d9::pe::peTexture2DVtable)) {
     fn(*impl);
     return true;
   }
-  if (auto* impl = validatedPeTextureImpl<D3D9CubeTextureImpl>(texture, cubeTextureVtable)) {
+  if (auto* impl = validatedPeTextureImpl<D3D9CubeTextureImpl>(
+          texture, dxmt9::d3d9::pe::peCubeTextureVtable)) {
     fn(*impl);
     return true;
   }
-  if (auto* impl = validatedPeTextureImpl<D3D9VolumeTextureImpl>(texture, volumeTextureVtable)) {
+  if (auto* impl = validatedPeTextureImpl<D3D9VolumeTextureImpl>(
+          texture, dxmt9::d3d9::pe::peVolumeTextureVtable)) {
     fn(*impl);
     return true;
   }
@@ -1669,17 +1682,19 @@ bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9* surface) noexcept {
 void D3D9PeMarkTextureExternallyWritten(IDirect3DBaseTexture9* texture) noexcept {
   if (!texture) return;
   const void* vptr = *reinterpret_cast<const void* const*>(texture);
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peTexture2DVtable)) {
     static_cast<D3D9TextureImpl*>(texture)->markExternallyWritten();
     return;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peCubeTextureVtable)) {
     static_cast<D3D9CubeTextureImpl*>(texture)->markExternallyWritten();
     return;
   }
-  if (auto* tex2d = validatedPeTextureImpl<D3D9TextureImpl>(texture, texture2dVtable)) {
+  if (auto* tex2d =
+          validatedPeTextureImpl<D3D9TextureImpl>(texture, dxmt9::d3d9::pe::peTexture2DVtable)) {
     tex2d->markExternallyWritten();
-  } else if (auto* cube = validatedPeTextureImpl<D3D9CubeTextureImpl>(texture, cubeTextureVtable)) {
+  } else if (auto* cube = validatedPeTextureImpl<D3D9CubeTextureImpl>(
+                 texture, dxmt9::d3d9::pe::peCubeTextureVtable)) {
     cube->markExternallyWritten();
   }
 }
@@ -1744,16 +1759,17 @@ HRESULT D3D9PeValidateTexture(IDirect3DBaseTexture9* object, const void* expecte
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peTexture2DVtable)) {
     return validateTextureImpl(static_cast<D3D9TextureImpl*>(object), object, expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::Texture2D, out);
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peCubeTextureVtable)) {
     return validateTextureImpl(static_cast<D3D9CubeTextureImpl*>(object), object,
                                expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::CubeTexture, out);
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
+  if (vptr &&
+      vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVolumeTextureVtable)) {
     return validateTextureImpl(static_cast<D3D9VolumeTextureImpl*>(object), object,
                                expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::VolumeTexture, out);
@@ -1776,15 +1792,16 @@ HRESULT D3D9PeValidateTexture(IDirect3DBaseTexture9* object, const void* expecte
 void D3D9PeAcquirePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peTexture2DVtable)) {
     static_cast<D3D9TextureImpl*>(object)->acquirePrivateRef();
     return;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peCubeTextureVtable)) {
     static_cast<D3D9CubeTextureImpl*>(object)->acquirePrivateRef();
     return;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
+  if (vptr &&
+      vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVolumeTextureVtable)) {
     static_cast<D3D9VolumeTextureImpl*>(object)->acquirePrivateRef();
     return;
   }
@@ -1802,15 +1819,16 @@ void D3D9PeAcquirePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
 void D3D9PeReleasePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peTexture2DVtable)) {
     static_cast<D3D9TextureImpl*>(object)->releasePrivateRef();
     return;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peCubeTextureVtable)) {
     static_cast<D3D9CubeTextureImpl*>(object)->releasePrivateRef();
     return;
   }
-  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
+  if (vptr &&
+      vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVolumeTextureVtable)) {
     static_cast<D3D9VolumeTextureImpl*>(object)->releasePrivateRef();
     return;
   }

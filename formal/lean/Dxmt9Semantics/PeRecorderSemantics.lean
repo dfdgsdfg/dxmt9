@@ -537,4 +537,81 @@ theorem vertex_half_to_float_ieee_bits_sound
     omega
   · rintro rfl; rfl
 
+/-! ## F-REC-1.6: Unified `PeVtableRegistry` & Immutable ST/MT Dual-Vtable Dispatch
+
+Proves that construction-time immutable ST/MT vtable selection is a bijection
+matching `SyncBoundaryMode`, keeps ST pure/payload hot entries within
+`.textnv` (`effectAllowsTextNv = true`), preserves `F-REC-1.4`'s
+`legacyGuardSatisfied` across device/create/child calls, guarantees monotonic
+once-only publication in `PeVtableRegistry`, and refutes dispatching `stVtable`
+under MT mode. -/
+
+inductive VtableDispatchKind where
+  | stVtable
+  | mtVtable
+  deriving DecidableEq, Repr
+
+def selectDeviceVtable (mode : SyncBoundaryMode) : VtableDispatchKind :=
+  match mode with
+  | .st => .stVtable
+  | .mt => .mtVtable
+
+def vtableDispatchEffect (v : VtableDispatchKind) : PeMemoryEffect :=
+  match v with
+  | .stVtable => .ringPayload
+  | .mtVtable => .concurrentRmw
+
+def publishVtableSlot (cur next : Nat) : Nat :=
+  if cur == 0 then next else cur
+
+def vtableMatchesMode (mode : SyncBoundaryMode) (v : VtableDispatchKind) : Bool :=
+  selectDeviceVtable mode == v
+
+theorem dual_vtable_selection_bijection (m1 m2 : SyncBoundaryMode) :
+    (selectDeviceVtable m1 = selectDeviceVtable m2 ↔ m1 = m2) ∧
+    (∀ v : VtableDispatchKind, ∃ m : SyncBoundaryMode, selectDeviceVtable m = v) := by
+  refine ⟨by cases m1 <;> cases m2 <;> decide, ?_⟩
+  intro v
+  cases v
+  · exact ⟨.st, rfl⟩
+  · exact ⟨.mt, rfl⟩
+
+theorem dual_vtable_st_is_non_volatile :
+    effectAllowsTextNv (vtableDispatchEffect (selectDeviceVtable .st)) = true ∧
+    effectAllowsTextNv (vtableDispatchEffect (selectDeviceVtable .mt)) = false := by
+  decide
+
+theorem dual_vtable_dispatch_preserves_sync_boundary
+    (mode : SyncBoundaryMode) (k : CoreCallKind) :
+    let v := selectDeviceVtable mode
+    let s0 := initSyncBoundary mode
+    let s1 := stepSyncEnter s0 k
+    let s2 := stepSyncLeave s1
+    vtableMatchesMode mode v = true ∧
+    legacyGuardSatisfied s0 = true ∧
+    legacyGuardSatisfied s1 = true ∧
+    legacyGuardSatisfied s2 = true ∧
+    (v = .stVtable → s1.lockDepth = 0 ∧ s1.reentryCount = 0) ∧
+    (v = .mtVtable → s1.lockDepth = 1 ∧ s1.reentryCount = 0) := by
+  cases mode <;> cases k <;> simp [selectDeviceVtable, vtableMatchesMode, initSyncBoundary,
+    stepSyncEnter, stepSyncLeave, legacyGuardSatisfied]
+
+theorem vtable_registry_slot_monotonic (cur a b : Nat) (ha : a ≠ 0) :
+    let s1 := publishVtableSlot 0 a
+    let s2 := publishVtableSlot s1 b
+    publishVtableSlot cur 0 = cur ∧
+    s1 = a ∧
+    s2 = s1 := by
+  have hNe : (a == 0) = false := beq_false_of_ne ha
+  refine ⟨?_, ?_, ?_⟩
+  · by_cases h : cur = 0 <;> simp [publishVtableSlot, h]
+  · simp [publishVtableSlot]
+  · simp [publishVtableSlot, hNe]
+
+theorem buggy_st_vtable_under_mt_mode_refuted :
+    vtableMatchesMode .mt .stVtable = false ∧
+    vtableMatchesMode .st .mtVtable = false ∧
+    vtableDispatchEffect .stVtable ≠ vtableDispatchEffect .mtVtable := by
+  decide
+
 end Dxmt9Semantics.PeRecorder

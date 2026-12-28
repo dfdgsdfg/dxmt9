@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 118
-progress = 24
-counterexample = 388
-total = 530
+safety = 119
+progress = 25
+counterexample = 390
+total = 534
 
 [generated]
 dir = "generated"
@@ -564,6 +564,10 @@ name = "PeDrawRingPayloadCommit"
 domain = "pe"
 
 [[model]]
+name = "PeDualVtableDispatch"
+domain = "pe"
+
+[[model]]
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
 unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
@@ -682,6 +686,11 @@ config = "PeTopLevelSyncBoundary.progress.cfg"
 model = "PeDrawRingPayloadCommit"
 domain = "pe"
 config = "PeDrawRingPayloadCommit.progress.cfg"
+
+[[progress]]
+model = "PeDualVtableDispatch"
+domain = "pe"
+config = "PeDualVtableDispatch.progress.cfg"
 
 [[progress]]
 model = "PeDynamicMirrorAndCoalesce"
@@ -3015,6 +3024,18 @@ model = "PeDynamicMirrorAndCoalesce"
 domain = "pe"
 suffix = ".drop-oom-needs-advance.counterexample"
 expected = "Temporal propert(ies were|y EventuallyRingSpaceReclaimed was) violated"
+
+[[counterexample]]
+model = "PeDualVtableDispatch"
+domain = "pe"
+suffix = ".st-vtable-on-mt.counterexample"
+expected = "Invariant MutualExclusionInCore is violated"
+
+[[counterexample]]
+model = "PeDualVtableDispatch"
+domain = "pe"
+suffix = ".runtime-vtable-swap.counterexample"
+expected = "Invariant VtableImmutableAndMatchesMode is violated"
 
 # --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
 

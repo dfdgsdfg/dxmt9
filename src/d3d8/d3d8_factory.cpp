@@ -205,7 +205,7 @@ HRESULT STDMETHODCALLTYPE D3D8Factory::CreateDevice(UINT adapter, D3DDEVTYPE dev
 
   writeBackPresentParams8(pp9, *pPP);
 
-  auto* dev8 = new (std::nothrow) D3D8Device(this, dev9, behaviorFlags);
+  auto* dev8 = createD3D8Device(this, dev9, behaviorFlags);
   if (!dev8) {
     dev9->Release();
     return E_OUTOFMEMORY;

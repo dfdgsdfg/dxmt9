@@ -1511,3 +1511,44 @@ Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`,
      `buggy_draw_publish_before_admit_refuted` MUST refute pre-admission
      publication; and `stamp_volatile_metadata.py --check` MUST verify zero
      forbidden synchronization instructions in `.textnv`.
+
+### Unified `PeVtableRegistry` and Construction-Time ST/MT Dual-Vtable (`F-REC-1.6`, implemented)
+
+Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `R-BACK-45.16`, `F-REC-1.4`, `F-REC-1.5`,
+`formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
+`formal/tla/pe/PeDualVtableDispatch.tla`,
+`src/d3d9/pe/d3d9_pe_vtable_registry.hpp`,
+`src/d3d9/pe/d3d9_pe_hot_child_header.hpp`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`,
+`src/d3d8/d3d8_device.cpp`,
+`scripts/check/audit_pe_multithreaded_guards.py`,
+`scripts/tools/stamp_volatile_metadata.py`.
+
+- **F-REC-1.6 (Unified `PeVtableRegistry` & Immutable ST/MT Dual-Vtable Dispatch)**:
+  Both `d3d9.dll` and `d3d8.dll` MUST unify child COM vtable pointer
+  publication inside a single cache-line-aligned `PeVtableRegistry` and
+  eliminate per-call `recorderLockRequired_` / `stateLockRequired_` runtime
+  branches on hot device COM entries via construction-time immutable ST/MT
+  dual-vtable classes (`D3D9DeviceStImpl` / `D3D9DeviceImpl`,
+  `D3D8DeviceStImpl` / `D3D8Device`, and split ST/MT internal tear-offs):
+  1. **Monotonic single-line vtable registry**: `PeVtableRegistry` stores
+     immutable-once vtable pointers in a single `alignas(64)` cache line
+     using relaxed loads / release stores; once a slot is published nonzero,
+     later publishes preserve the first address (`vtable_registry_slot_monotonic`).
+  2. **Bijective construction-time selection**: `selectDeviceVtable(mode)`
+     maps `st -> stVtable` and `mt -> mtVtable` once at device creation
+     (`dual_vtable_selection_bijection`), keeping `sizeof` identical
+     (`static_assert(sizeof(StImpl) == sizeof(Impl))`) with zero runtime
+     `vptr` swapping.
+  3. **ST zero-lock `.textnv` placement**: Pure/shadow/ring-payload hot COM
+     entries on `D3D9DeviceStImpl` and `D3D8DeviceStImpl` execute with effect
+     `⊑ RingPayload` directly inside `.textnv` (`dual_vtable_st_is_non_volatile`),
+     performing zero lock checks, atomics, or `*MtSlow` calls.
+  4. **Sync-boundary preservation & negative controls**: Both dispatch tables
+     preserve `F-REC-1.4` (`dual_vtable_dispatch_preserves_sync_boundary`).
+     Dispatching `stVtable` in MT mode (`.st-vtable-on-mt.counterexample`) and
+     swapping `vptr` at runtime (`.runtime-vtable-swap.counterexample`) MUST
+     violate `MutualExclusionInCore` and `VtableImmutableAndMatchesMode`
+     respectively, and Lean 4 `buggy_st_vtable_under_mt_mode_refuted` MUST
+     refute ST-vtable dispatch under MT mode.

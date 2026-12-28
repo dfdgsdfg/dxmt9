@@ -107,8 +107,12 @@ def require_fast_constant_route(device: str, symbol: str) -> None:
 def source_audit(manifest: dict) -> dict:
     impl = (ROOT / "src/d3d9/pe/d3d9_pe_device_impl.hpp").read_text()
     device = (ROOT / "src/d3d9/pe/d3d9_pe_device.cpp").read_text()
-    if "class D3D9DeviceImpl final : public IDirect3DDevice9Ex" not in impl:
+    if "class D3D9DeviceImpl : public IDirect3DDevice9Ex" not in impl:
         fail("D3D9DeviceImpl inheritance declaration changed")
+    if "class D3D9DeviceStImpl final : public D3D9DeviceImpl" not in device:
+        fail("D3D9DeviceStImpl dual-vtable declaration missing")
+    if "static_assert(sizeof(D3D9DeviceStImpl) == sizeof(D3D9DeviceImpl));" not in device:
+        fail("D3D9DeviceStImpl sizeof pin missing")
     q = "HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override;"
     if q not in impl or "HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::QueryInterface(" not in device:
         fail("QueryInterface declaration/owner contract changed")

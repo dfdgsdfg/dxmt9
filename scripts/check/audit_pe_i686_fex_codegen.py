@@ -35,6 +35,8 @@ _JMPTBL_REF_RE = re.compile(r"\bjmpl?\s+\*0x([0-9a-fA-F]+)\(")
 _HOT_SYMBOL_PATTERNS = (
     re.compile(r"D3D9DeviceImpl::"),
     re.compile(r"ZN14D3D9DeviceImpl"),
+    re.compile(r"D3D9DeviceStImpl::"),
+    re.compile(r"ZN16D3D9DeviceStImpl"),
     re.compile(r"D3D9Pe"),
     re.compile(r"DualComLifetime::"),
     re.compile(r"pePerfElapsedNs"),
@@ -43,6 +45,8 @@ _HOT_SYMBOL_PATTERNS = (
     re.compile(r"std::__\d+::__hash_table"),
     re.compile(r"D3D8Device::"),
     re.compile(r"ZN5dxmt94d3d810D3D8Device"),
+    re.compile(r"D3D8DeviceStImpl::"),
+    re.compile(r"ZN5dxmt94d3d816D3D8DeviceStImpl"),
     re.compile(r"D3D8\w+::(?:AddRef|Release)\("),
     re.compile(r"ZN5dxmt94d3d8\d+D3D8\w+(?:6AddRef|7Release)Ev"),
     re.compile(r"dxmt9::d3d8::"),
@@ -56,18 +60,18 @@ _HOT_CMPXCHG8B_PATTERNS = (
     re.compile(r"D3D9\w*Impl::(?:AddRef|Release)\("),
     re.compile(r"ZN\d+D3D9\w*Impl(?:6AddRef|7Release)Ev"),
     re.compile(
-        r"D3D9DeviceImpl::(?:SetTexture|SetStreamSource|SetIndices|SetVertexShader|"
+        r"D3D9Device(?:St)?Impl::(?:SetTexture|SetStreamSource|SetIndices|SetVertexShader|"
         r"SetPixelShader|SetRenderState|SetSamplerState|SetTextureStageState|"
         r"DrawPrimitive|DrawIndexedPrimitive|Present|BeginScene|EndScene|Clear)\b"
     ),
     re.compile(
-        r"ZN14D3D9DeviceImpl\d+(?:SetTexture|SetStreamSource|SetIndices|SetVertexShader|"
+        r"ZN(?:14D3D9DeviceImpl|16D3D9DeviceStImpl)\d+(?:SetTexture|SetStreamSource|SetIndices|SetVertexShader|"
         r"SetPixelShader|SetRenderState|SetSamplerState|SetTextureStageState|"
         r"DrawPrimitive|DrawIndexedPrimitive|Present|BeginScene|EndScene|Clear)"
     ),
     re.compile(r"pePerfElapsedNs"),
-    re.compile(r"D3D8Device::"),
-    re.compile(r"ZN5dxmt94d3d810D3D8Device"),
+    re.compile(r"D3D8Device(?:StImpl)?::"),
+    re.compile(r"ZN5dxmt94d3d8(?:10D3D8Device|16D3D8DeviceStImpl)"),
     re.compile(r"D3D8\w+::(?:AddRef|Release)\("),
     re.compile(r"ZN5dxmt94d3d8\d+D3D8\w+(?:6AddRef|7Release)Ev"),
 )

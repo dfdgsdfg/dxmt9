@@ -5,10 +5,6 @@
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
-namespace {
-std::atomic<const void*> surfaceVtable{nullptr};
-}  // namespace
-
 // Wine's d3dkmthk.h is not in the llvm-mingw SDK; inline the minimum
 // surface needed for the D3DKMTCreateDCFromMemory call path used by
 // `ex_user_memory_getdc_dib_identity`. Layout matches Wine's
@@ -202,7 +198,7 @@ public:
     const bool tracksImplicitDefaultPool =
         dxmt9::d3d9::generated::implicitSurfaceTracksResetPoolDefault(ownershipKind);
     materialized_.store(s_ != nullptr, std::memory_order_relaxed);
-    publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
+    publishVtable(dxmt9::d3d9::pe::peSurfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
       if (dxmt9::d3d9::generated::comSubresourceHoldsDeviceRef(ownershipKind)) device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
@@ -834,7 +830,7 @@ namespace {
 D3D9SurfaceImpl* validatedPeSurfaceImpl(IDirect3DSurface9* surface) noexcept {
   if (!surface) return nullptr;
   const void* vptr = *reinterpret_cast<const void* const*>(surface);
-  const void* expected = dxmt9::d3d9::pe::loadImmutableOncePtr(surfaceVtable);
+  const void* expected = dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peSurfaceVtable);
   auto* impl = (vptr && vptr == expected) ? static_cast<D3D9SurfaceImpl*>(surface)
                                           : dynamic_cast<D3D9SurfaceImpl*>(surface);
   return impl && static_cast<IDirect3DSurface9*>(impl) == surface ? impl : nullptr;

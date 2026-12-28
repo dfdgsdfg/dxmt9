@@ -16,6 +16,7 @@
 //     the vtable equality check and fall back to out-of-line `D3D9PeValidate*`.
 
 #include "d3d9_pe_dual_com_lifetime.hpp"
+#include "d3d9_pe_vtable_registry.hpp"
 #include "d3d9_pe_volatile_section.hpp"
 #include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_shader_const_meta.hpp"
@@ -84,13 +85,28 @@ static_assert(alignof(PeHotShaderHeader) == alignof(PeHotChildHeader));
 inline constexpr std::ptrdiff_t kPeHotChildHeaderOffset = static_cast<std::ptrdiff_t>(
     (sizeof(void*) < alignof(PeHotChildHeader)) ? alignof(PeHotChildHeader) : sizeof(void*));
 
-// Process-wide published COM vtable pointers for hot inline validation.
-inline std::atomic<const void*> peTexture2DVtable{nullptr};
-inline std::atomic<const void*> peVertexBufferVtable{nullptr};
-inline std::atomic<const void*> peIndexBufferVtable{nullptr};
-inline std::atomic<const void*> peVertexShaderVtable{nullptr};
-inline std::atomic<const void*> pePixelShaderVtable{nullptr};
-inline std::atomic<const void*> peVertexDeclVtable{nullptr};
+// Process-wide published COM vtable pointers backed by the single cache-line
+// `gPeD3d9VtableRegistry` (F-REC-1.6).
+inline std::atomic<const void*>& peTexture2DVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::Texture2D);
+inline std::atomic<const void*>& peCubeTextureVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::CubeTexture);
+inline std::atomic<const void*>& peVolumeTextureVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::VolumeTexture);
+inline std::atomic<const void*>& peVertexBufferVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::VertexBuffer);
+inline std::atomic<const void*>& peIndexBufferVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::IndexBuffer);
+inline std::atomic<const void*>& peVertexShaderVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::VertexShader);
+inline std::atomic<const void*>& pePixelShaderVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::PixelShader);
+inline std::atomic<const void*>& peVertexDeclVtable =
+    gPeD3d9VtableRegistry.slot(PeD3d9VtableKind::VertexDecl);
+inline std::atomic<const void*>& peSurfaceVtable =
+    gPeD3d9ColdVtableRegistry.slot(PeD3d9ColdVtableKind::Surface);
+inline std::atomic<const void*>& peQueryVtable =
+    gPeD3d9ColdVtableRegistry.slot(PeD3d9ColdVtableKind::Query);
 
 inline void publishHotChildVtable(std::atomic<const void*>& slot, const void* comObj) noexcept {
   if (!comObj) return;
@@ -112,6 +128,32 @@ inline __attribute__((always_inline)) PeHotChildHeader* tryHotChildHeader(
   }
   return reinterpret_cast<PeHotChildHeader*>(reinterpret_cast<char*>(comObj) +
                                              kPeHotChildHeaderOffset);
+}
+
+inline __attribute__((always_inline)) PeHotChildHeader* tryHotTextureHeader(void* comObj) noexcept {
+  if (!comObj) return nullptr;
+  const void* const actual = *reinterpret_cast<const void* const*>(comObj);
+  if (__builtin_expect(actual == nullptr, 0)) return nullptr;
+  const void* const vt2d = loadImmutableOncePtr(peTexture2DVtable);
+  if (__builtin_expect(actual == vt2d, 1) ||
+      actual == loadImmutableOncePtr(peCubeTextureVtable) ||
+      actual == loadImmutableOncePtr(peVolumeTextureVtable)) {
+    return reinterpret_cast<PeHotChildHeader*>(reinterpret_cast<char*>(comObj) +
+                                               kPeHotChildHeaderOffset);
+  }
+  return nullptr;
+}
+
+inline __attribute__((always_inline)) PeHotChildHeader* tryFastValidateHotTexture(
+    void* comObj, const IDirect3DDevice9* expectedOwner) noexcept {
+  auto* const hdr = tryHotTextureHeader(comObj);
+  if (__builtin_expect(hdr == nullptr, 0)) return nullptr;
+  if (__builtin_expect(hdr->ownerDevice != expectedOwner ||
+                           !hdr->wire.valid(D9C_CHUNK_HANDLE_KIND_TEXTURE),
+                       0)) {
+    return nullptr;
+  }
+  return hdr;
 }
 
 inline __attribute__((always_inline)) PeHotChildHeader* tryFastValidateHotChild(
@@ -178,6 +220,36 @@ inline __attribute__((always_inline)) void swapHotChildRefTrusted(
                                                     kPeHotChildHeaderOffset);
     } else {
       prevHdr = tryHotChildHeader(prev, expectedVtable);
+    }
+    if (__builtin_expect(prevHdr != nullptr, 1)) {
+      if (__builtin_expect(!prevHdr->tryReleasePrivateNonTerminal(), 0)) {
+        releaseFallback(prev);
+      }
+    } else {
+      releaseFallback(prev);
+    }
+  }
+}
+
+template <typename Interface, typename AcquireFallback, typename ReleaseFallback>
+inline __attribute__((always_inline)) void swapHotTextureRefTrusted(
+    Interface*& slot, Interface* next, PeHotChildHeader* nextHdr, bool prevTrusted,
+    AcquireFallback&& acquireFallback, ReleaseFallback&& releaseFallback) noexcept {
+  if (nextHdr != nullptr) {
+    nextHdr->acquirePrivate();
+  } else if (next != nullptr) {
+    acquireFallback(next);
+  }
+  Interface* const prev = slot;
+  slot = next;
+  if (prev != nullptr) {
+    PeHotChildHeader* prevHdr = nullptr;
+    if (__builtin_expect(prevTrusted, 1)) {
+      DXMT9_ASSERT(tryHotTextureHeader(prev) != nullptr);
+      prevHdr = reinterpret_cast<PeHotChildHeader*>(reinterpret_cast<char*>(prev) +
+                                                    kPeHotChildHeaderOffset);
+    } else {
+      prevHdr = tryHotTextureHeader(prev);
     }
     if (__builtin_expect(prevHdr != nullptr, 1)) {
       if (__builtin_expect(!prevHdr->tryReleasePrivateNonTerminal(), 0)) {

@@ -1292,21 +1292,10 @@ public:
  * Public factory + trusted reference helpers for misc family.
  * ========================================================================= */
 
-namespace {
-std::atomic<const void*> vertexDeclVtable{nullptr};
-std::atomic<const void*> queryVtable{nullptr};
-}  // namespace
-
 IDirect3DVertexDeclaration9* CreatePeVertexDecl(
     D9CVertexDecl* decl, IDirect3DDevice9* device, D3D9PeShaderDeclarationContext* recorder,
     const D9CWireObjectIdentity* seededIdentity) noexcept {
-  auto* impl = peNewNoexcept<D3D9VertexDeclImpl>(decl, device, recorder, seededIdentity);
-  if (impl) {
-    dxmt9::d3d9::pe::publishImmutableOncePtr(
-        vertexDeclVtable,
-        *reinterpret_cast<const void* const*>(static_cast<IDirect3DVertexDeclaration9*>(impl)));
-  }
-  return impl;
+  return peNewNoexcept<D3D9VertexDeclImpl>(decl, device, recorder, seededIdentity);
 }
 
 IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
@@ -1317,8 +1306,8 @@ IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
   auto* impl = peNewNoexcept<D3D9QueryImpl>(query, device, recorder, knownType, knownDataSize,
                                             seededIdentity, seededSharedSlot);
   if (impl) {
-    dxmt9::d3d9::pe::publishImmutableOncePtr(
-        queryVtable, *reinterpret_cast<const void* const*>(static_cast<IDirect3DQuery9*>(impl)));
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peQueryVtable,
+                                           static_cast<IDirect3DQuery9*>(impl));
   }
   return impl;
 }
@@ -1373,7 +1362,8 @@ void D3D9PeResetSwapChainWrapper(IDirect3DSwapChain9* object, DWORD newFlags) no
 void D3D9PeAcquirePrivateVertexDecl(IDirect3DVertexDeclaration9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexDeclVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexDeclVtable);
   auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexDeclImpl*>(object)
                                               : dynamic_cast<D3D9VertexDeclImpl*>(object);
   if (impl) {
@@ -1386,7 +1376,8 @@ void D3D9PeAcquirePrivateVertexDecl(IDirect3DVertexDeclaration9* object) noexcep
 void D3D9PeReleasePrivateVertexDecl(IDirect3DVertexDeclaration9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexDeclVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexDeclVtable);
   auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexDeclImpl*>(object)
                                               : dynamic_cast<D3D9VertexDeclImpl*>(object);
   if (impl) {
@@ -1402,7 +1393,8 @@ HRESULT D3D9PeValidateVertexDecl(IDirect3DVertexDeclaration9* object,
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexDeclVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexDeclVtable);
   D3D9VertexDeclImpl* impl = (vptr && vptr == expectedVptr)
                                  ? static_cast<D3D9VertexDeclImpl*>(object)
                                  : dynamic_cast<D3D9VertexDeclImpl*>(object);
@@ -1431,7 +1423,7 @@ HRESULT D3D9PeValidateQuery(IDirect3DQuery9* object, const void* expectedOwnerDe
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(queryVtable);
+  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peQueryVtable);
   D3D9QueryImpl* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9QueryImpl*>(object)
                                                        : dynamic_cast<D3D9QueryImpl*>(object);
   if (!impl || static_cast<IDirect3DQuery9*>(impl) != object) {

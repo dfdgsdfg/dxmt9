@@ -28,15 +28,6 @@
 #include <new>
 
 namespace {
-std::atomic<const void*> vertexBufferVtable{nullptr};
-std::atomic<const void*> indexBufferVtable{nullptr};
-
-template <typename Interface>
-void publishBufferVtable(std::atomic<const void*>& slot, Interface* iface) noexcept {
-  if (!iface) return;
-  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, *reinterpret_cast<const void* const*>(iface));
-}
-
 DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
 
 [[gnu::noinline]] void copyBufferBytesNv(void* dst, const void* src, std::size_t bytes) noexcept {
@@ -1011,7 +1002,6 @@ public:
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
-    publishBufferVtable(vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexBufferVtable,
                                            static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_) device_->AddRef();
@@ -1325,7 +1315,6 @@ public:
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DIndexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
-    publishBufferVtable(indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peIndexBufferVtable,
                                            static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_) device_->AddRef();
@@ -1511,21 +1500,22 @@ HRESULT D3D9PeValidateVertexBuffer(IDirect3DVertexBuffer9* object, const void* e
                                    D3D9PeValidatedVertexBuffer* out) noexcept {
   return validateBuffer<D3D9VertexBufferImpl>(object, expectedOwnerDevice,
                                               dxmt9::d3d9::pe::PeConcreteObjectKind::VertexBuffer,
-                                              vertexBufferVtable, out);
+                                              dxmt9::d3d9::pe::peVertexBufferVtable, out);
 }
 
 HRESULT D3D9PeValidateIndexBuffer(IDirect3DIndexBuffer9* object, const void* expectedOwnerDevice,
                                   D3D9PeValidatedIndexBuffer* out) noexcept {
   return validateBuffer<D3D9IndexBufferImpl>(object, expectedOwnerDevice,
                                              dxmt9::d3d9::pe::PeConcreteObjectKind::IndexBuffer,
-                                             indexBufferVtable, out);
+                                             dxmt9::d3d9::pe::peIndexBufferVtable, out);
 }
 
 void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer& buffer) noexcept {
   auto* pub = buffer.publicIdentity();
   if (!pub) return;
   const void* vptr = *reinterpret_cast<const void* const*>(pub);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexBufferVtable);
   D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
                                    ? static_cast<D3D9VertexBufferImpl*>(pub)
                                    : dynamic_cast<D3D9VertexBufferImpl*>(pub);
@@ -1536,7 +1526,8 @@ HRESULT D3D9PeReadVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UIN
                                     void* dst) noexcept {
   if (!vb) return D3DERR_INVALIDCALL;
   const void* vptr = *reinterpret_cast<const void* const*>(vb);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexBufferVtable);
   D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
                                    ? static_cast<D3D9VertexBufferImpl*>(vb)
                                    : dynamic_cast<D3D9VertexBufferImpl*>(vb);
@@ -1548,7 +1539,8 @@ HRESULT D3D9PeWriteVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UI
                                      const void* src) noexcept {
   if (!vb) return D3DERR_INVALIDCALL;
   const void* vptr = *reinterpret_cast<const void* const*>(vb);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexBufferVtable);
   D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
                                    ? static_cast<D3D9VertexBufferImpl*>(vb)
                                    : dynamic_cast<D3D9VertexBufferImpl*>(vb);
@@ -1559,7 +1551,8 @@ HRESULT D3D9PeWriteVertexBufferRange(IDirect3DVertexBuffer9* vb, UINT offset, UI
 void D3D9PeAcquirePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexBufferVtable);
   auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexBufferImpl*>(object)
                                               : dynamic_cast<D3D9VertexBufferImpl*>(object);
   if (impl) {
@@ -1572,7 +1565,8 @@ void D3D9PeAcquirePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {
 void D3D9PeReleasePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(vertexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peVertexBufferVtable);
   auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9VertexBufferImpl*>(object)
                                               : dynamic_cast<D3D9VertexBufferImpl*>(object);
   if (impl) {
@@ -1585,7 +1579,8 @@ void D3D9PeReleasePrivateVertexBuffer(IDirect3DVertexBuffer9* object) noexcept {
 void D3D9PeAcquirePrivateIndexBuffer(IDirect3DIndexBuffer9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(indexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peIndexBufferVtable);
   auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9IndexBufferImpl*>(object)
                                               : dynamic_cast<D3D9IndexBufferImpl*>(object);
   if (impl) {
@@ -1598,7 +1593,8 @@ void D3D9PeAcquirePrivateIndexBuffer(IDirect3DIndexBuffer9* object) noexcept {
 void D3D9PeReleasePrivateIndexBuffer(IDirect3DIndexBuffer9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::loadImmutableOncePtr(indexBufferVtable);
+  const void* expectedVptr =
+      dxmt9::d3d9::pe::loadImmutableOncePtr(dxmt9::d3d9::pe::peIndexBufferVtable);
   auto* impl = (vptr && vptr == expectedVptr) ? static_cast<D3D9IndexBufferImpl*>(object)
                                               : dynamic_cast<D3D9IndexBufferImpl*>(object);
   if (impl) {

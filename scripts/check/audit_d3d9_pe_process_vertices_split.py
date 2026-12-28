@@ -156,7 +156,7 @@ def main() -> int:
     require_re(wrapper, r"\.streamSources\s*=\s*std::span<", "borrowed stream context")
     require_re(wrapper, r"\.textures\s*=\s*std::span<", "borrowed texture context")
 
-    require(device_impl, "class D3D9DeviceImpl final : public IDirect3DDevice9Ex",
+    require(device_impl, "class D3D9DeviceImpl : public IDirect3DDevice9Ex",
             "device COM inheritance layout")
     forbid(device_all + child_contexts, "D3D9PeRecorderFlush",
            "removed broad recorder facade")

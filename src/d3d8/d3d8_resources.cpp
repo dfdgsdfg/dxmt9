@@ -3,6 +3,7 @@
 // @formal-binding: domain=d3d8 lean=Dxmt9D3d8.WrapperCacheSemantics tla=formal/tla/d3d8/D3d8WrapperCacheLifetime.tla
 
 #include "d3d8_internal.hpp"
+#include "pe/d3d9_pe_vtable_registry.hpp"
 #include "pe/d3d9_pe_volatile_section.hpp"
 
 #include <new>
@@ -14,15 +15,15 @@ namespace {
 struct AdoptInnerRef {};
 inline constexpr AdoptInnerRef adoptInnerRef{};
 
-std::atomic<const void*> texture8Vtable{nullptr};
-std::atomic<const void*> cubeTexture8Vtable{nullptr};
-std::atomic<const void*> volumeTexture8Vtable{nullptr};
+enum class PeD3d8VtableKind : std::uint8_t {
+  Texture2D = 0,
+  CubeTexture = 1,
+  VolumeTexture = 2,
+  Count = 3,
+};
 
-template <typename Interface>
-void publishD3d8Vtable(std::atomic<const void*>& slot, Interface* iface) noexcept {
-  if (!iface) return;
-  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, *reinterpret_cast<const void* const*>(iface));
-}
+dxmt9::d3d9::pe::PeVtableRegistry<PeD3d8VtableKind, static_cast<std::size_t>(PeD3d8VtableKind::Count)>
+    gPeD3d8VtableRegistry{};
 
 template <typename WrapperT, typename InnerT>
 WrapperT* getOrCreateWrapper(D3D8Device* device, InnerT* inner9) {
@@ -449,11 +450,13 @@ class D3D8Texture final
 
 public:
   D3D8Texture(D3D8Device* device, d3d9::IDirect3DTexture9* inner) : Base(device, inner) {
-    publishD3d8Vtable(texture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
+    gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::Texture2D,
+                                  static_cast<IDirect3DBaseTexture8*>(this));
   }
   D3D8Texture(D3D8Device* device, d3d9::IDirect3DTexture9* inner, AdoptInnerRef tag)
       : Base(device, inner, tag) {
-    publishD3d8Vtable(texture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
+    gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::Texture2D,
+                                  static_cast<IDirect3DBaseTexture8*>(this));
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
@@ -532,11 +535,13 @@ class D3D8CubeTexture final
 
 public:
   D3D8CubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner) : Base(device, inner) {
-    publishD3d8Vtable(cubeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
+    gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::CubeTexture,
+                                  static_cast<IDirect3DBaseTexture8*>(this));
   }
   D3D8CubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner, AdoptInnerRef tag)
       : Base(device, inner, tag) {
-    publishD3d8Vtable(cubeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
+    gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::CubeTexture,
+                                  static_cast<IDirect3DBaseTexture8*>(this));
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
@@ -619,11 +624,13 @@ class D3D8VolumeTexture final
 public:
   D3D8VolumeTexture(D3D8Device* device, d3d9::IDirect3DVolumeTexture9* inner)
       : Base(device, inner) {
-    publishD3d8Vtable(volumeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
+    gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::VolumeTexture,
+                                  static_cast<IDirect3DBaseTexture8*>(this));
   }
   D3D8VolumeTexture(D3D8Device* device, d3d9::IDirect3DVolumeTexture9* inner, AdoptInnerRef tag)
       : Base(device, inner, tag) {
-    publishD3d8Vtable(volumeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
+    gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::VolumeTexture,
+                                  static_cast<IDirect3DBaseTexture8*>(this));
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
@@ -784,13 +791,13 @@ d3d9::IDirect3DBaseTexture9* unwrapBaseTexture(IDirect3DBaseTexture8* tex8) {
   if (!tex8) return nullptr;
   const void* const vptr = *reinterpret_cast<const void* const*>(tex8);
   if (vptr) {
-    if (vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture8Vtable)) {
+    if (vptr == gPeD3d8VtableRegistry.load(PeD3d8VtableKind::Texture2D)) {
       return static_cast<D3D8Texture*>(tex8)->inner9();
     }
-    if (vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTexture8Vtable)) {
+    if (vptr == gPeD3d8VtableRegistry.load(PeD3d8VtableKind::CubeTexture)) {
       return static_cast<D3D8CubeTexture*>(tex8)->inner9();
     }
-    if (vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTexture8Vtable)) {
+    if (vptr == gPeD3d8VtableRegistry.load(PeD3d8VtableKind::VolumeTexture)) {
       return static_cast<D3D8VolumeTexture*>(tex8)->inner9();
     }
   }

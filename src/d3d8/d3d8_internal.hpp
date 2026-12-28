@@ -127,7 +127,7 @@ struct StateBlockEntry {
   D3d8ShadowState snapshot{};
 };
 
-class D3D8Device final : public IDirect3DDevice8 {
+class D3D8Device : public IDirect3DDevice8 {
 public:
   D3D8Device(D3D8Factory* factory, d3d9::IDirect3DDevice9* inner, DWORD behaviorFlags);
   ~D3D8Device();
@@ -281,7 +281,7 @@ public:
                                          const D3DTRIPATCH_INFO* pInfo) noexcept override;
   HRESULT STDMETHODCALLTYPE DeletePatch(UINT handle) noexcept override;
 
-private:
+protected:
   VsEntry* findVsEntry(DWORD handle) noexcept;
   const VsEntry* findVsEntry(DWORD handle) const noexcept;
   PsEntry* findPsEntry(DWORD handle) noexcept;
@@ -296,6 +296,10 @@ private:
                                                                     DWORD value) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT getRenderStateSpecialSlow(D3DRENDERSTATETYPE state,
                                                                     DWORD* pValue) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setRenderStateSpecialStSlow(D3DRENDERSTATETYPE state,
+                                                                      DWORD value) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT getRenderStateSpecialStSlow(D3DRENDERSTATETYPE state,
+                                                                      DWORD* pValue) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT drawIndexedPrimitiveMtSlow(D3DPRIMITIVETYPE primType,
                                                                      UINT minIndex, UINT numVerts,
                                                                      UINT startIndex,
@@ -341,6 +345,9 @@ private:
   std::vector<std::optional<PsEntry>> psTable_{};
   std::vector<std::optional<StateBlockEntry>> sbTable_{};
 };
+
+D3D8Device* createD3D8Device(D3D8Factory* factory, d3d9::IDirect3DDevice9* inner,
+                             DWORD behaviorFlags) noexcept;
 
 // ============================================================================
 // Canonical Wrapper Cache Helpers (`d3d8_resources.cpp`)

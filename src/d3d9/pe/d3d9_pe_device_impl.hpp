@@ -432,10 +432,14 @@ static constexpr DWORD kReszDepthResolveSentinel = 0x7FA05000u;
  * D3D9DeviceImpl — IDirect3DDevice9Ex
  * ========================================================================= */
 
-class Dxmt9InternalD3D9DeviceTearOff;
+class D3D9DeviceStImpl;
+class Dxmt9InternalD3D9DeviceStTearOff;
+class Dxmt9InternalD3D9DeviceMtTearOff;
 
-class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
-  friend class Dxmt9InternalD3D9DeviceTearOff;
+class D3D9DeviceImpl : public IDirect3DDevice9Ex {
+  friend class D3D9DeviceStImpl;
+  friend class Dxmt9InternalD3D9DeviceStTearOff;
+  friend class Dxmt9InternalD3D9DeviceMtTearOff;
   friend struct D3D9PeStateBlockContext;
   friend struct D3D9PeBufferContext;
   friend struct D3D9PeSurfaceTextureContext;
@@ -1459,7 +1463,12 @@ public:
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     const ULONG r = refs_.fetch_sub(1, std::memory_order_acq_rel) - 1;
-    if (!r) delete this;
+    if (!r) {
+      // D3D9DeviceStImpl overrides Release() with its own `delete this;` and adds
+      // no data members; reaching this body implies dynamic type D3D9DeviceImpl.
+      this->D3D9DeviceImpl::~D3D9DeviceImpl();
+      ::operator delete(this);
+    }
     return r;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override;
