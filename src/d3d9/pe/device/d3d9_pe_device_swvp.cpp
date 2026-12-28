@@ -12,6 +12,15 @@
  * header. */
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/swvp/d3d9_pe_process_vertices.hpp"
+#include "pe/swvp/d3d9_pe_swvp_stream_override.hpp"
+
+using dxmt9::d3d9::pe::process_vertices::analyzeSimpleProcessVertexShader;
+using dxmt9::d3d9::pe::process_vertices::describeProcessDeclaration;
+using dxmt9::d3d9::pe::process_vertices::describeProcessFvf;
+using dxmt9::d3d9::pe::process_vertices::FvfProcessLayout;
+using dxmt9::d3d9::pe::process_vertices::processFvfXyzbPosition;
+using dxmt9::d3d9::pe::process_vertices::ProcessShaderIo;
 
 namespace {
 

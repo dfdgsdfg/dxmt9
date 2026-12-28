@@ -1,3 +1,14 @@
+#pragma once
+
+#include <cstdint>
+
+#include "pe/abi/d3d9_pe.hpp"
+#include "wire/generated/d3d9_present_params_tables.generated.hpp"
+#include "wire/generated/d3d9_query_api_tables.generated.hpp"
+#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
+
+namespace dxmt9::d3d9::pe::device_cold {
+
 inline bool isValidD3DStateBlockType(D3DSTATEBLOCKTYPE type) {
   return type == D3DSBT_ALL || type == D3DSBT_PIXELSTATE || type == D3DSBT_VERTEXSTATE;
 }
@@ -175,3 +186,5 @@ inline bool isValidPresentationIntervalRaw(UINT interval) {
       dxmt9::d3d9::generated::ResourceKind::RenderTargetSurface, extended, sharedHandle != nullptr,
       0u, 1u));
 }
+
+}  // namespace dxmt9::d3d9::pe::device_cold

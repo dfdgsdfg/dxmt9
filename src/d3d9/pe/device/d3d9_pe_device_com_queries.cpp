@@ -1,19 +1,15 @@
 /* src/d3d9/pe/d3d9_pe_device_com_queries.cpp — D3D9DeviceImpl getters/stateblock/shader cold COM methods. */
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
-#include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"
+#include "pe/device/d3d9_pe_device_com_cold_helpers.hpp"
+#include "pe/device/d3d9_pe_device_com_shader_validators.hpp"
+#include "pe/state/d3d9_pe_default_state.hpp"
 #include "pe/state/d3d9_pe_stateblock_fault.hpp"
 
 #include <cstdlib>
 #include <new>
 
-namespace {
-
-#include "pe/device/d3d9_pe_device_com_cold_helpers.inc.hpp"
-
-#include "pe/device/d3d9_pe_device_com_shader_validators.inc.hpp"
-
-}  // namespace
+using namespace dxmt9::d3d9::pe::device_cold;
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTarget(DWORD idx,
                                                           IDirect3DSurface9** ppS) noexcept {

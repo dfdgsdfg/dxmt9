@@ -1,6 +1,13 @@
-// Template definitions split from the D3D9DeviceImpl declaration shell. This
-// file is included only after the complete class declaration.
+#pragma once
 
+#include <utility>
+
+#include "pe/abi/d3d9_pe_public_allocation.hpp"
+#include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/swvp/d3d9_pe_swvp_stream_override.hpp"
+
+// Template definitions split from the D3D9DeviceImpl declaration shell.
+// Self-contained header included by TUs that instantiate SWVP draw prep.
 template <typename Prepare>
 __attribute__((noinline)) HRESULT
 D3D9DeviceImpl::prepareSoftwareDrawCandidate(Prepare&& prepare) noexcept {

@@ -23,20 +23,101 @@
 // @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/device/d3d9_pe_device_com_cold_helpers.hpp"
+#include "pe/device/d3d9_pe_device_com_shader_validators.hpp"
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
-#include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"
+#include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
+#include "pe/state/d3d9_pe_default_state.hpp"
+#include "pe/state/d3d9_pe_fvf_transaction.hpp"
 #include "pe/state/d3d9_pe_stateblock_fault.hpp"
+#include "pe/swvp/d3d9_pe_process_vertices.hpp"
 #include "pe/abi/d3d9_pe_volatile_section.hpp"
 
 #include <cstdlib>
 #include <new>
 #include <string_view>
+#if defined(_WIN32)
+#include <tlhelp32.h>
+#endif
+
+using namespace dxmt9::d3d9::pe::device_cold;
+using dxmt9::d3d9::pe::process_vertices::Context;
+using dxmt9::d3d9::pe::process_vertices::processVertices;
 
 namespace {
 
-#include "pe/device/d3d9_pe_device_com_cold_helpers.inc.hpp"
+bool dxmt9PeModuleMapEnabled() {
+  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_MODULE_MAP");
+  return enabled;
+}
 
-#include "pe/device/d3d9_pe_device_com_shader_validators.inc.hpp"
+void dxmt9PeModuleMapInfoLog(const char* fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  dxmt9::util::vlogf(dxmt9::util::LogLevel::Info, "dxmt9-pe-module-map", fmt, args);
+  va_end(args);
+}
+
+#ifdef _WIN32
+void dxmt9PeModuleMapProbeMarker() {}
+
+void dxmt9PeDumpModuleMap() {
+  if (!dxmt9PeModuleMapEnabled()) {
+    return;
+  }
+
+  const DWORD pid = GetCurrentProcessId();
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    dxmt9PeModuleMapInfoLog("snapshot_failed error=0x%08lx",
+                            static_cast<unsigned long>(GetLastError()));
+    return;
+  }
+
+  MODULEENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+
+  const auto probeAddr = reinterpret_cast<std::uintptr_t>(&dxmt9PeModuleMapProbeMarker);
+  bool probeContained = false;
+
+  if (Module32FirstW(snapshot, &entry)) {
+    do {
+      char baseName[MAX_PATH]{};
+      const int written = WideCharToMultiByte(CP_UTF8, 0, entry.szModule, -1, baseName,
+                                              sizeof(baseName), nullptr, nullptr);
+      if (written <= 0) {
+        std::snprintf(baseName, sizeof(baseName), "<unnamed>");
+      }
+
+      const auto base = reinterpret_cast<std::uintptr_t>(entry.modBaseAddr);
+      const auto size = static_cast<std::uintptr_t>(entry.modBaseSize);
+
+      dxmt9PeModuleMapInfoLog("module=%s base=0x%llx size=0x%llx", baseName,
+                              static_cast<unsigned long long>(base),
+                              static_cast<unsigned long long>(size));
+
+      if (probeAddr >= base && probeAddr < base + size) {
+        probeContained = true;
+      }
+    } while (Module32NextW(snapshot, &entry));
+  } else {
+    dxmt9PeModuleMapInfoLog("module_enum_failed error=0x%08lx",
+                            static_cast<unsigned long>(GetLastError()));
+  }
+
+  CloseHandle(snapshot);
+
+  dxmt9PeModuleMapInfoLog("probe=dxmt9PeModuleMapProbeMarker addr=0x%llx contained=%u",
+                          static_cast<unsigned long long>(probeAddr), probeContained ? 1u : 0u);
+  DXMT9_ASSERT(probeContained);
+}
+#else
+void dxmt9PeDumpModuleMap() {
+  if (dxmt9PeModuleMapEnabled()) {
+    dxmt9PeModuleMapInfoLog("unsupported_platform");
+  }
+}
+#endif
 
 DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
 
@@ -464,6 +545,31 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
   // fail. A throwing constructor does not run ~D3D9DeviceImpl(), so taking
   // this reference at entry would leak it on an allocation failure.
   if (factory_) factory_->AddRef();
+}
+
+HRESULT D3D9DeviceImpl::recordConstStateWrite(
+    ConstShadow& live, StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
+    std::uint32_t start, std::uint32_t count, const void* data, std::size_t elemSize) noexcept {
+  HRESULT recordingHr = D3DERR_INVALIDCALL;
+  const bool entered =
+      recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+        StateBlockConstShadow& recorded = writer.constants().*recordedMember;
+        try {
+          const auto transition = reduceConstShadowTransition(
+              live, dxmt9::d3d9::pe::RecorderPhase::Recording, ConstShadowTransitionMode::Observe,
+              start, count, data, elemSize);
+          if (!transition.valid || !transition.writesRecorded() || transition.writesLive() ||
+              transition.writesPending()) {
+            recordingHr = D3DERR_INVALIDCALL;
+            return;
+          }
+          recorded.record(start, count, data, elemSize);
+          recordingHr = S_OK;
+        } catch (const std::bad_alloc&) {
+          recordingHr = E_OUTOFMEMORY;
+        }
+      });
+  return entered ? recordingHr : D3DERR_INVALIDCALL;
 }
 
 void D3D9DeviceImpl::logCommandStats() const noexcept {

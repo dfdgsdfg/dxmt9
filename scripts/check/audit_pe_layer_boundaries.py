@@ -12,6 +12,7 @@ Enforces the 7-layer strictly unidirectional PE hierarchy:
 
 Also enforces:
   - Zero stray source/header files directly inside flat src/d3d9/pe/.
+  - Zero textual `.inc.hpp` fragments inside src/d3d9/pe/.
   - Zero upward #include edges (dst_layer > src_layer) and zero #include cycles.
   - src/d3d8/ may only include src/d3d9/pe/abi/ (never higher PE layers).
   - src/d3d9/pe/resources/ never includes src/d3d9/pe/device/.
@@ -72,6 +73,10 @@ def main() -> int:
             continue
         for p in sorted(layer_dir.iterdir()):
             if p.is_file() and p.suffix in SOURCE_SUFFIXES:
+                if p.name.endswith(".inc.hpp"):
+                    errors.append(
+                        f"textual .inc.hpp fragment forbidden in src/d3d9/pe/: {layer}/{p.name}"
+                    )
                 if p.name in file_layer:
                     errors.append(
                         f"duplicate PE filename across layers: {p.name} "

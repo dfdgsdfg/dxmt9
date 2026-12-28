@@ -34,9 +34,6 @@
 #include "config/runtime_config.hpp"
 #include "pe/abi/d3d9_pe.hpp"
 #include "pe/resources/d3d9_pe_wsi.hpp"
-#include "wire/generated/d3d9_present_params_tables.generated.hpp"
-#include "wire/generated/d3d9_query_api_tables.generated.hpp"
-#include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 
 #ifndef S_PRESENT_OCCLUDED
@@ -51,54 +48,33 @@
 #endif
 #include "pe/lifetime/d3d9_pe_hot_child_header.hpp"
 #include "pe/abi/d3d9_pe_hot_knobs.hpp"
-#if defined(_WIN32)
-// tlhelp32.h requires windows.h (pulled in by d3d9_pe.hpp above) to already
-// be visible for HANDLE / DWORD / SIZE_T / ULONG_PTR / WINBOOL.
-#include <tlhelp32.h>
-#endif
 #include "pe/resources/d3d9_pe_child_context.hpp"
 #include "pe/resources/d3d9_pe_child_factories.hpp"
-#include "pe/resources/d3d9_pe_child_scopes.hpp"
 #include "pe/resources/d3d9_pe_child_validation.hpp"
 #include "pe/resources/d3d9_pe_autogen_mipmap.hpp"
 #include "pe/state/d3d9_pe_stateblock_shadow.hpp"
-#include "pe/lifetime/d3d9_pe_com_cache.hpp"
 #include "pe/recorder/d3d9_pe_commit_transition.hpp"
 #include "pe/lifetime/d3d9_pe_wire_types.hpp"
-#include "pe/recorder/d3d9_pe_retained_binding.hpp"
-#include "pe/state/d3d9_pe_fvf_transaction.hpp"
 #include "pe/recorder/d3d9_pe_producer.hpp"
-#include "pe/swvp/d3d9_pe_process_vertices.hpp"
 #include "pe/abi/d3d9_pe_public_allocation.hpp"
 #include "pe/recorder/d3d9_pe_recorder.hpp"
-#include "pe/recorder/d3d9_pe_recorder_transaction.hpp"
-#include "pe/recorder/d3d9_pe_recorder_settlement.hpp"
 #include "pe/recorder/d3d9_pe_recorder_state.hpp"
-#include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
 #include "pe/recorder/d3d9_pe_semantic_recorder_state.hpp"
 #include "pe/state/d3d9_pe_state_shadow.hpp"
-#include "pe/state/d3d9_pe_default_state.hpp"
 #include "pe/state/d3d9_pe_stateblock_transaction.hpp"
-#include "pe/swvp/d3d9_pe_swvp_stream_override.hpp"
 #include "pe/abi/d3d9_pe_wire_handle.hpp"
 #include "dxmt9/assert.hpp"
 #include "pe/recorder/d3d9_pe_recorder_lock.hpp"
 #include "dxmt9/thread_ownership.hpp"
 #include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
-#include "wire/d3d9_raster_status.hpp"
 #include "pe/abi/d3d9_pe_hresult.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 
-using dxmt9::d3d9::pe::process_vertices::analyzeSimpleProcessVertexShader;
-using dxmt9::d3d9::pe::process_vertices::Context;
-using dxmt9::d3d9::pe::process_vertices::describeProcessDeclaration;
-using dxmt9::d3d9::pe::process_vertices::describeProcessFvf;
-using dxmt9::d3d9::pe::process_vertices::FvfProcessLayout;
-using dxmt9::d3d9::pe::process_vertices::processFvfXyzbPosition;
-using dxmt9::d3d9::pe::process_vertices::ProcessShaderIo;
-using dxmt9::d3d9::pe::process_vertices::processVertices;
-using dxmt9::d3d9::pe::process_vertices::vertexElementTypeSize;
+namespace dxmt9::d3d9::pe::process_vertices {
+struct FvfProcessLayout;
+struct ProcessShaderIo;
+}  // namespace dxmt9::d3d9::pe::process_vertices
 
 inline D3DFORMAT exposeAdapterDisplayFormat(D3DFORMAT fmt) {
   if (fmt == D3DFMT_A8R8G8B8) return D3DFMT_X8R8G8B8;
@@ -144,101 +120,6 @@ inline void dxmt9DeviceInfoLog(const char* fmt, ...) noexcept {
 inline bool dxmt9PeRecorderChunkLogEnabled() noexcept {
   return dxmt9::d3d9::pe::peHotKnobs.recorderChunkLog;
 }
-
-// DXMT9_PE_MODULE_MAP (diagnostic, Tier 1 of PE 32-bit symbolication): dump
-// the process's loaded-module base/size map and one validation probe address
-// so xctrace `time-profile` samples of the opaque 32-bit game thread can be
-// joined against real module ranges by
-// scripts/tracing/symbolicate_xctrace_pe.py. Read once at first use; zero cost
-// when unset. Windows-only (Toolhelp32) — this translation unit is compiled
-// only in the win32 PE lanes (src/d3d9/meson.build), but the implementation
-// is still guarded with #ifdef _WIN32 in case this ever gets pulled into a
-// shared header compiled on the host/unix lane.
-inline bool dxmt9PeModuleMapEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_MODULE_MAP");
-  return enabled;
-}
-
-inline void dxmt9PeModuleMapInfoLog(const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  dxmt9::util::vlogf(dxmt9::util::LogLevel::Info, "dxmt9-pe-module-map", fmt, args);
-  va_end(args);
-}
-
-#ifdef _WIN32
-// Marker function used purely as the module-map validation probe: its own
-// runtime address, logged alongside the module map, must fall inside our own
-// d3d9.dll's [base, base+size) range. The join script asserts this to verify
-// its address space matches the Win32 VA space it is joining against.
-inline void dxmt9PeModuleMapProbeMarker() {}
-
-inline void dxmt9PeDumpModuleMap() {
-  if (!dxmt9PeModuleMapEnabled()) {
-    return;
-  }
-
-  const DWORD pid = GetCurrentProcessId();
-  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-  if (snapshot == INVALID_HANDLE_VALUE) {
-    dxmt9PeModuleMapInfoLog("snapshot_failed error=0x%08lx",
-                            static_cast<unsigned long>(GetLastError()));
-    return;
-  }
-
-  MODULEENTRY32W entry{};
-  entry.dwSize = sizeof(entry);
-
-  const auto probeAddr = reinterpret_cast<std::uintptr_t>(&dxmt9PeModuleMapProbeMarker);
-  bool probeContained = false;
-
-  if (Module32FirstW(snapshot, &entry)) {
-    do {
-      char baseName[MAX_PATH]{};
-      const int written = WideCharToMultiByte(CP_UTF8, 0, entry.szModule, -1, baseName,
-                                              sizeof(baseName), nullptr, nullptr);
-      if (written <= 0) {
-        std::snprintf(baseName, sizeof(baseName), "<unnamed>");
-      }
-
-      const auto base = reinterpret_cast<std::uintptr_t>(entry.modBaseAddr);
-      const auto size = static_cast<std::uintptr_t>(entry.modBaseSize);
-
-      dxmt9PeModuleMapInfoLog("module=%s base=0x%llx size=0x%llx", baseName,
-                              static_cast<unsigned long long>(base),
-                              static_cast<unsigned long long>(size));
-
-      if (probeAddr >= base && probeAddr < base + size) {
-        probeContained = true;
-      }
-    } while (Module32NextW(snapshot, &entry));
-  } else {
-    dxmt9PeModuleMapInfoLog("module_enum_failed error=0x%08lx",
-                            static_cast<unsigned long>(GetLastError()));
-  }
-
-  CloseHandle(snapshot);
-
-  dxmt9PeModuleMapInfoLog("probe=dxmt9PeModuleMapProbeMarker addr=0x%llx contained=%u",
-                          static_cast<unsigned long long>(probeAddr), probeContained ? 1u : 0u);
-
-  // The probe address must land inside our own d3d9.dll's logged module
-  // range: if it does not, the enumerated module list does not describe
-  // this process's own address space and the join in
-  // symbolicate_xctrace_pe.py cannot be trusted.
-  DXMT9_ASSERT(probeContained);
-}
-#else
-inline void dxmt9PeDumpModuleMap() {
-  // Non-Windows build of this translation unit: no Toolhelp32 API
-  // available. Should not be reachable — src/d3d9/meson.build only
-  // compiles d3d9_pe_device.cpp on the windows host_machine lane — but
-  // kept as a safe no-op guard in case that build wiring ever changes.
-  if (dxmt9PeModuleMapEnabled()) {
-    dxmt9PeModuleMapInfoLog("unsupported_platform");
-  }
-}
-#endif
 
 // DXMT9_PE_FORCE_RECORDER_LOCK: rollback/insurance lane for wild apps that
 // release resources from loader threads despite not passing
@@ -312,110 +193,6 @@ inline D9CRect toR(const RECT& r) {
   c.bottom = r.bottom;
   return c;
 }
-
-// T4 (D3D9Ex shared-handle, SYSTEMMEM partial): format byte size for the
-// formats the SYSTEMMEM user-memory paths actually exercise. The PE side
-// is intentionally walled off from dxmt9::core helpers — keeping a tiny
-// table here avoids dragging core_format into the PE TU. Returns 0 for
-// unknown/unsupported formats; the caller must fall through to the
-// normal create path on 0.
-
-/* =========================================================================
- * Shader bytecode + vertex declaration validators.
- *
- * Wine semantics (dlls/d3d9/tests/device.c::test_unsupported_shaders,
- * test_unused_declaration_type, test_vertex_declaration):
- *
- *   - CreateVertexShader / CreatePixelShader reject NULL bytecode and any
- *     header whose top 16 bits do not match the expected stage (0xFFFE for
- *     VS, 0xFFFF for PS), or whose major version exceeds 3 (the highest
- *     real D3D9 shader model). Both Device9 and Device9Ex apply identical
- *     validation.
- *   - CreateVertexDeclaration rejects misaligned offsets (must be a
- *     multiple of 4 for FLOAT/COLOR/UBYTE4 etc.) and any in-band element
- *     with D3DDECLTYPE_UNUSED — only the explicit D3DDECL_END() sentinel
- *     ({stream=0xFF, type=UNUSED}) is allowed to carry UNUSED. Wine
- *     returns E_FAIL for in-band UNUSED (not D3DERR_INVALIDCALL).
- * ========================================================================= */
-
-/// D3D9 shader-version token form: ((stageHi << 16) | (major << 8) | minor).
-/// stageHi == 0xFFFE for vertex shaders, 0xFFFF for pixel shaders.
-constexpr uint32_t kShaderHeaderVS = 0xFFFEu;
-constexpr uint32_t kShaderHeaderPS = 0xFFFFu;
-constexpr uint32_t kShaderMaxMajor = 3u; /* vs_3_0 / ps_3_0 are the cap */
-constexpr uint32_t kShaderEndToken = 0x0000FFFFu;
-constexpr size_t kShaderBoundedScan = 1u << 16;
-
-/// Convert a small set of FVF combinations to a Wine-compatible
-/// D3DVERTEXELEMENT9 array. Only the subset exercised by Wine's
-/// test_fvf_decl_management is required to be lossless; unsupported
-/// combinations fall through with an "XYZ FLOAT3 + END" minimum so the
-/// resulting decl is still a valid object (which is what Wine produces
-/// for arbitrary user FVFs).
-inline void fvfToVertexElements(DWORD fvf, std::vector<D3DVERTEXELEMENT9>& out) {
-  out.clear();
-  uint16_t offset = 0;
-  // Proved FVF position & texcoord decoders (FvfTopologySemantics.lean, R-VERIF-30.1).
-  if (const auto posInfo = dxmt9::d3d9::generated::lookupFvfPosition(fvf)) {
-    out.push_back({0, offset, posInfo->declType, D3DDECLMETHOD_DEFAULT, posInfo->usage, 0});
-    offset += posInfo->byteSize;
-    if (posInfo->betaCount > 0u) {
-      const uint32_t blend = posInfo->betaCount;
-      const bool lastBetaUbyte4 = (fvf & D3DFVF_LASTBETA_UBYTE4) != 0;
-      const bool lastBetaD3dcolor = (fvf & D3DFVF_LASTBETA_D3DCOLOR) != 0;
-      const bool hasBlendIdx = (blend == 5u) || lastBetaUbyte4 || lastBetaD3dcolor;
-      const uint32_t weightCount = hasBlendIdx ? blend - 1u : blend;
-      if (weightCount >= 1u) {
-        const uint8_t blendType =
-            weightCount == 1u
-                ? D3DDECLTYPE_FLOAT1
-                : (weightCount == 2u
-                       ? D3DDECLTYPE_FLOAT2
-                       : (weightCount == 3u ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_FLOAT4));
-        out.push_back({0, offset, blendType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDWEIGHT, 0});
-        offset += vertexElementTypeSize(blendType);
-      }
-      if (hasBlendIdx) {
-        const uint8_t idxType =
-            lastBetaUbyte4 ? D3DDECLTYPE_UBYTE4
-                           : (lastBetaD3dcolor ? D3DDECLTYPE_D3DCOLOR : D3DDECLTYPE_FLOAT1);
-        out.push_back({0, offset, idxType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_BLENDINDICES, 0});
-        offset += 4;
-      }
-    }
-  }
-  if (fvf & D3DFVF_NORMAL) {
-    out.push_back({0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0});
-    offset += 12;
-  }
-  if (fvf & D3DFVF_PSIZE) {
-    out.push_back({0, offset, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_PSIZE, 0});
-    offset += 4;
-  }
-  if (fvf & D3DFVF_DIFFUSE) {
-    out.push_back({0, offset, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0});
-    offset += 4;
-  }
-  if (fvf & D3DFVF_SPECULAR) {
-    out.push_back({0, offset, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 1});
-    offset += 4;
-  }
-  const uint32_t texCount = (fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
-  for (uint32_t i = 0; i < texCount && i < 8; ++i) {
-    const auto tcFmt = dxmt9::d3d9::generated::lookupFvfTexcoordFormat(fvf, i);
-    out.push_back({0, offset, tcFmt.declType, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD,
-                   static_cast<uint8_t>(i)});
-    offset += tcFmt.byteSize;
-  }
-  /* If no recognized position bit was set, emit a minimum (no-op) decl
-     * so the resulting object is still well-formed. */
-  if (out.empty()) {
-    out.push_back({0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0});
-  }
-  out.push_back({0xFF, 0, D3DDECLTYPE_UNUSED, 0, 0, 0});
-}
-
-// (end of the formerly-anonymous namespace; see the note above it)
 
 /* R-FORMAT-11 — RESZ MSAA depth-resolve trigger. RESZ is a *command*, not
  * storage: an app requests a multisample depth resolve into the bound INTZ
@@ -754,103 +531,14 @@ private:
   }
 
   static void releaseStBindingPinEntry(dxmt9::d3d9::pe::PeStBindingPinKind kind, void* comPtr,
-                                       dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
-    if (!comPtr) return;
-    if (hdr && hdr->tryReleasePrivateNonTerminal()) {
-      return;
-    }
-    switch (kind) {
-      case dxmt9::d3d9::pe::PeStBindingPinKind::Texture:
-        D3D9PeReleasePrivateTexture(static_cast<IDirect3DBaseTexture9*>(comPtr));
-        break;
-      case dxmt9::d3d9::pe::PeStBindingPinKind::VertexBuffer:
-        D3D9PeReleasePrivateVertexBuffer(static_cast<IDirect3DVertexBuffer9*>(comPtr));
-        break;
-      case dxmt9::d3d9::pe::PeStBindingPinKind::IndexBuffer:
-        D3D9PeReleasePrivateIndexBuffer(static_cast<IDirect3DIndexBuffer9*>(comPtr));
-        break;
-      case dxmt9::d3d9::pe::PeStBindingPinKind::VertexShader:
-        D3D9PeReleasePrivateVertexShader(static_cast<IDirect3DVertexShader9*>(comPtr));
-        break;
-      case dxmt9::d3d9::pe::PeStBindingPinKind::PixelShader:
-        D3D9PeReleasePrivatePixelShader(static_cast<IDirect3DPixelShader9*>(comPtr));
-        break;
-      case dxmt9::d3d9::pe::PeStBindingPinKind::VertexDecl:
-        D3D9PeReleasePrivateVertexDecl(static_cast<IDirect3DVertexDeclaration9*>(comPtr));
-        break;
-    }
-  }
-
-  void endStBindingPinEpoch() noexcept {
-    if (!semanticRecorderState_ || recorderState_.recorderLockRequired) return;
-    semanticRecorderState_->stBindingPins.endEpoch(
-        [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
-        releaseStBindingPinEntry);
-  }
-
-  void evictUnboundStBindingPins() noexcept {
-    if (!semanticRecorderState_ || recorderState_.recorderLockRequired) return;
-    semanticRecorderState_->stBindingPins.evictUnbound(
-        [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
-        releaseStBindingPinEntry);
-  }
-
-  void drainStBindingPins() noexcept {
-    if (!semanticRecorderState_) return;
-    semanticRecorderState_->stBindingPins.drainAll(releaseStBindingPinEntry);
-  }
-
-  void assignTextureSlotOwned(std::size_t slot, IDirect3DBaseTexture9* newVal) noexcept {
-    IDirect3DBaseTexture9*& slotRef = textures_[slot];
-    if (slotRef == newVal) return;
-    if (newVal) d3d9PeAcquirePrivateRef(newVal);
-    const bool wasBorrowed =
-        semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeTextureBorrowed(slot);
-    clearFastTextureTrust(slot);
-    IDirect3DBaseTexture9* const prev = slotRef;
-    slotRef = newVal;
-    if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
-  }
-
-  void adoptTextureSlotOwned(std::size_t slot, IDirect3DBaseTexture9* ownedRef) noexcept {
-    IDirect3DBaseTexture9*& slotRef = textures_[slot];
-    if (slotRef == ownedRef) {
-      if (ownedRef) d3d9PeReleasePrivateRef(ownedRef);
-      return;
-    }
-    const bool wasBorrowed =
-        semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeTextureBorrowed(slot);
-    clearFastTextureTrust(slot);
-    IDirect3DBaseTexture9* const prev = slotRef;
-    slotRef = ownedRef;
-    if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
-  }
-
-  void assignStreamSlotOwned(std::size_t slot, IDirect3DVertexBuffer9* newVal) noexcept {
-    IDirect3DVertexBuffer9*& slotRef = streamSrc_[slot];
-    if (slotRef == newVal) return;
-    if (newVal) d3d9PeAcquirePrivateRef(newVal);
-    const bool wasBorrowed =
-        semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeStreamBorrowed(slot);
-    clearFastStreamTrust(slot);
-    IDirect3DVertexBuffer9* const prev = slotRef;
-    slotRef = newVal;
-    if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
-  }
-
-  void adoptStreamSlotOwned(std::size_t slot, IDirect3DVertexBuffer9* ownedRef) noexcept {
-    IDirect3DVertexBuffer9*& slotRef = streamSrc_[slot];
-    if (slotRef == ownedRef) {
-      if (ownedRef) d3d9PeReleasePrivateRef(ownedRef);
-      return;
-    }
-    const bool wasBorrowed =
-        semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeStreamBorrowed(slot);
-    clearFastStreamTrust(slot);
-    IDirect3DVertexBuffer9* const prev = slotRef;
-    slotRef = ownedRef;
-    if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
-  }
+                                       dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept;
+  void endStBindingPinEpoch() noexcept;
+  void evictUnboundStBindingPins() noexcept;
+  void drainStBindingPins() noexcept;
+  void assignTextureSlotOwned(std::size_t slot, IDirect3DBaseTexture9* newVal) noexcept;
+  void adoptTextureSlotOwned(std::size_t slot, IDirect3DBaseTexture9* ownedRef) noexcept;
+  void assignStreamSlotOwned(std::size_t slot, IDirect3DVertexBuffer9* newVal) noexcept;
+  void adoptStreamSlotOwned(std::size_t slot, IDirect3DVertexBuffer9* ownedRef) noexcept;
 
   template <typename T>
   void assignSingleSlotOwned(std::uint8_t singleBit, T*& slotRef, T* newVal) noexcept {
@@ -1143,15 +831,19 @@ private:
                                   const SwvpClippedVertex& b, std::vector<std::uint8_t>& out,
                                   UINT& primitiveCount) const;
 
-  static DWORD processFfpDeclarationOutputFvf(const FvfProcessLayout& srcLayout, bool lighting,
-                                              bool specularLighting, bool allowBlendAttributes);
+  static DWORD processFfpDeclarationOutputFvf(
+      const dxmt9::d3d9::pe::process_vertices::FvfProcessLayout& srcLayout, bool lighting,
+      bool specularLighting, bool allowBlendAttributes);
 
-  HRESULT describeSoftwareFfpDrawTarget(DWORD& outputFvf, FvfProcessLayout& srcLayout,
-                                        FvfProcessLayout& dstLayout);
+  HRESULT describeSoftwareFfpDrawTarget(
+      DWORD& outputFvf, dxmt9::d3d9::pe::process_vertices::FvfProcessLayout& srcLayout,
+      dxmt9::d3d9::pe::process_vertices::FvfProcessLayout& dstLayout);
 
-  static DWORD processProgrammableOutputFvf(const ProcessShaderIo& shaderIo);
+  static DWORD processProgrammableOutputFvf(
+      const dxmt9::d3d9::pe::process_vertices::ProcessShaderIo& shaderIo);
 
-  static bool processLayoutUsesOnlyStream0(const FvfProcessLayout& layout);
+  static bool processLayoutUsesOnlyStream0(
+      const dxmt9::d3d9::pe::process_vertices::FvfProcessLayout& layout);
 
   static bool softwareDrawCanConcatenateInstances(D3DPRIMITIVETYPE type);
 
@@ -1185,8 +877,9 @@ private:
   template <typename Prepare>
   __attribute__((noinline)) HRESULT prepareSoftwareDrawCandidate(Prepare&& prepare) noexcept;
 
-  HRESULT describeSoftwareProgrammableDrawTarget(DWORD& outputFvf, FvfProcessLayout& srcLayout,
-                                                 FvfProcessLayout& dstLayout);
+  HRESULT describeSoftwareProgrammableDrawTarget(
+      DWORD& outputFvf, dxmt9::d3d9::pe::process_vertices::FvfProcessLayout& srcLayout,
+      dxmt9::d3d9::pe::process_vertices::FvfProcessLayout& dstLayout);
 
   HRESULT readTransformedVertexBuffer(IDirect3DVertexBuffer9* dstBuffer, UINT bytes,
                                       SoftwareFfpDrawData& out, DWORD outputFvf, UINT outputStride);
@@ -1408,28 +1101,7 @@ private:
   HRESULT recordConstStateWrite(ConstShadow& live,
                                 StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
                                 std::uint32_t start, std::uint32_t count, const void* data,
-                                std::size_t elemSize) noexcept {
-    HRESULT recordingHr = D3DERR_INVALIDCALL;
-    const bool entered =
-        recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-          StateBlockConstShadow& recorded = writer.constants().*recordedMember;
-          try {
-            const auto transition = reduceConstShadowTransition(
-                live, dxmt9::d3d9::pe::RecorderPhase::Recording, ConstShadowTransitionMode::Observe,
-                start, count, data, elemSize);
-            if (!transition.valid || !transition.writesRecorded() || transition.writesLive() ||
-                transition.writesPending()) {
-              recordingHr = D3DERR_INVALIDCALL;
-              return;
-            }
-            recorded.record(start, count, data, elemSize);
-            recordingHr = S_OK;
-          } catch (const std::bad_alloc&) {
-            recordingHr = E_OUTOFMEMORY;
-          }
-        });
-    return entered ? recordingHr : D3DERR_INVALIDCALL;
-  }
+                                std::size_t elemSize) noexcept;
 
   template <typename LiveApply>
   HRESULT __attribute__((always_inline)) applyConstStateWriteImpl(
@@ -1693,108 +1365,7 @@ public:
 
   HRESULT presentRecordedChunkLocked(const RECT* src, const RECT* dst, HWND wnd,
                                      const RGNDATA* dirty, DWORD flags,
-                                     IDirect3DSurface9* explicitSource = nullptr) noexcept {
-    if (deviceNotReset_) {
-      return D3DERR_DEVICELOST;
-    }
-    const HWND activeFocusHwnd =
-        implicitWsiBinding_.hwnd
-            ? reinterpret_cast<HWND>(static_cast<std::uintptr_t>(implicitWsiBinding_.hwnd))
-            : creationWindow_;
-    if (deferredWsiPending_) {
-      const HWND targetHwnd = activeFocusHwnd ? activeFocusHwnd : wnd;
-      D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(targetHwnd);
-      if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
-          FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
-        dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
-        return D3DERR_NOTAVAILABLE;
-      }
-      implicitWsiBinding_ = std::move(candidate);
-      deferredWsiPending_ = false;
-    }
-    const auto& rtCfg = dxmt9::util::runtimeConfig();
-    if ((rtCfg.handleAltTab || rtCfg.deviceLossOnFocusLoss) && !windowedShadow_ &&
-        activeFocusHwnd) {
-      HWND fg = GetForegroundWindow();
-      if (IsIconic(activeFocusHwnd) ||
-          (fg != nullptr && fg != activeFocusHwnd && !IsChild(activeFocusHwnd, fg))) {
-        if (!extended_ && rtCfg.deviceLossOnFocusLoss) {
-          deviceNotReset_ = true;
-          return D3DERR_DEVICELOST;
-        }
-        return extended_ ? S_PRESENT_OCCLUDED : S_OK;
-      }
-    }
-    dxmt9DeviceDebugLog("device_present device=%p wnd=%p src=%s dst=%s dirty=%p flags=0x%x", this,
-                        wnd, src ? "<custom>" : "<full>", dst ? "<custom>" : "<full>", dirty,
-                        static_cast<unsigned>(flags));
-    D9CRect cs{}, cd{};
-    if (src) cs = toR(*src);
-    if (dst) cd = toR(*dst);
-    if (!dev_) {
-      const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
-      if (FAILED(flushHr)) return flushHr;
-      return hr32(dxmt9c_device_present(dev_, src ? &cs : nullptr, dst ? &cd : nullptr,
-                                        (uint64_t)(uintptr_t)wnd, dirty, flags));
-    }
-    const HRESULT barrierHr = chunkBarrierFlush();
-    if (FAILED(barrierHr)) {
-      return barrierHr;
-    }
-    IDirect3DSurface9* presentSource = nullptr;
-    D3D9PeValidatedSurface validatedPresentSource{};
-    if (explicitSource) {
-      presentSource = explicitSource;
-      presentSource->AddRef();
-      const HRESULT presentValidationHr = D3D9PeValidateSurface(
-          presentSource, static_cast<IDirect3DDevice9*>(this), &validatedPresentSource);
-      if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
-        presentSource->Release();
-        return D3DERR_INVALIDCALL;
-      }
-    } else if (cachedPresentSource0_.publicIdentity() && cachedPresentSource0_.wire().valid()) {
-      presentSource = cachedPresentSource0_.publicIdentity();
-      presentSource->AddRef();
-      validatedPresentSource = cachedPresentSource0_;
-    } else {
-      const HRESULT presentSourceHr =
-          GetBackBuffer(0u, 0u, D3DBACKBUFFER_TYPE_MONO, &presentSource);
-      if (FAILED(presentSourceHr) || !presentSource) {
-        return FAILED(presentSourceHr) ? presentSourceHr : D3DERR_INVALIDCALL;
-      }
-      const HRESULT presentValidationHr = D3D9PeValidateSurface(
-          presentSource, static_cast<IDirect3DDevice9*>(this), &validatedPresentSource);
-      if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
-        presentSource->Release();
-        return D3DERR_INVALIDCALL;
-      }
-      cachedPresentSource0_ = validatedPresentSource;
-    }
-    const auto presentSourceWire = validatedPresentSource.wire();
-    const dxmt9::d3d9::pe::PePresentBatch presentBatch{
-        .command = D9CCommandChunkWirePresent{.hwnd = (uint64_t)(uintptr_t)wnd,
-                                              .flags = flags,
-                                              .hasSrc = src ? 1u : 0u,
-                                              .hasDst = dst ? 1u : 0u,
-                                              .sourceHandleIndex = 0u,
-                                              .src = src ? cs : D9CRect{},
-                                              .dst = dst ? cd : D9CRect{}},
-        .source = presentSourceWire,
-    };
-    armSemanticRecord(dxmt9::d3d9::pe::PeSemanticProducerKind::Present, D9C_COMMAND_RECORD_PRESENT,
-                      dxmt9::d3d9::pe::PeSemanticRecordInput{.present = presentBatch.command,
-                                                             .surface0 = presentBatch.source});
-    const HRESULT appendHr = appendRecord(D9C_COMMAND_RECORD_PRESENT, kStablePresentCadenceBytes);
-    presentSource->Release();
-    if (FAILED(appendHr)) {
-      return appendHr;
-    }
-    const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Present);
-    if (SUCCEEDED(flushHr) && !explicitSource) {
-      recordPrimaryPresentStats();
-    }
-    return flushHr;
-  }
+                                     IDirect3DSurface9* explicitSource = nullptr) noexcept;
 
   HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst, HWND wnd,
                                     const RGNDATA* dirty) noexcept override {
@@ -2276,5 +1847,3 @@ public:
   HRESULT STDMETHODCALLTYPE GetDisplayModeEx(UINT sc, D3DDISPLAYMODEEX* pMode,
                                              D3DDISPLAYROTATION* pRot) noexcept override;
 };
-
-#include "pe/device/d3d9_pe_device_swvp_templates.inc.hpp"

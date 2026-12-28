@@ -876,7 +876,179 @@ public:
     return tryAppendConstantRecordFastNv(input, settlement).isCommittedLocal();
   }
 
-#include "pe/recorder/d3d9_pe_semantic_direct_draw.inc.hpp"
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendZeroDeltaDrawRecord(
+      PeSemanticProducerKind producer, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader, std::uint64_t sourceOrdinal,
+      std::uint64_t recordOrdinal) noexcept;
+
+struct PeDirectSparseDrawReceipt {
+  std::uint32_t emittedStreamMask = 0u;
+  bool hasIndexedReceipt = false;
+  std::uint64_t indexedReceiptWire = 0u;
+  bool indexedReceiptBound = false;
+};
+
+// Unified single-pass draw serializer for DrawPrimitive / DrawIndexedPrimitive /
+// DrawPrimitiveUP / DrawIndexedPrimitiveUP (all 25 canonical sections).
+// Deduplicates handles within the record, resolves warm pins in pinIndex_,
+// retains new pins atomically, and writes canonicalPayload + wireHandles +
+struct DirectDrawConstRangeDesc {
+  std::uint16_t sectionKind;
+  std::uint16_t elemSize;
+  ConstShadow* shadow;
+  std::uint32_t startRegister;
+  std::uint32_t registerCount;
+  std::size_t regBytes;
+  bool active;
+};
+
+struct DirectDrawSlowParams {
+  PeSemanticProducerKind producer;
+  std::uint32_t recordType;
+  const D9CCommandChunkWireDrawHeader* drawHeader;
+  PeHotStateShadow* shadow;
+  PeConstShadowBlock* constants;
+  const PeBindingView* bindings;
+  const PeDrawPayloads* upPayloads;
+  const D9CCommandChunkWireUmaUp* sharedUp;
+  std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks;
+  const DirectDrawConstRangeDesc* constDescs;
+  std::uint64_t sourceOrdinal;
+  std::uint64_t recordOrdinal;
+  std::uint64_t ibWire;
+  std::size_t aligned;
+  std::size_t sectionTableOffset;
+  std::size_t sectionPayloadOffset;
+  std::size_t recordPayloadBytes;
+  std::size_t nextPayload;
+  std::size_t constSemanticBytes;
+  std::size_t upSemanticBytes;
+  std::size_t upIdxBytes;
+  std::size_t upVtxBytes;
+  std::size_t upPadBetween;
+  std::size_t umaPadBefore;
+  std::size_t umaBankBytes;
+  std::size_t rsCount;
+  std::size_t texCount;
+  std::size_t streamCount;
+  std::size_t shaderCount;
+  std::size_t viCount;
+  std::size_t ibCount;
+  std::size_t rtCount;
+  std::size_t dsCount;
+  std::size_t vpCount;
+  std::size_t scCount;
+  std::size_t matCount;
+  std::size_t cpCount;
+  std::size_t tssCount;
+  std::size_t smpCount;
+  std::size_t tfCount;
+  std::size_t ltCount;
+  std::size_t leCount;
+  std::uint32_t sectionCount;
+  std::uint32_t texMask;
+  std::uint32_t streamMask;
+  std::uint32_t shaderMask;
+  std::uint32_t vertexInputKind;
+  std::uint32_t rtMask;
+  std::uint32_t cpMask;
+  std::uint32_t ltMask;
+  std::uint32_t leMask;
+  bool vertexInput;
+  bool emitIndex;
+  bool ibBound;
+  bool hasHandles;
+  bool anyCold;
+};
+
+struct DirectWireHandleScratch {
+  std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles;
+  std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects;
+  std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices;
+  std::uint32_t localHandleCount = 0u;
+  std::uint32_t assignedPinWireCount = 0u;
+  bool capacityRejected = false;
+};
+
+  static void writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte* base,
+                                   std::uint32_t& cursor,
+                                   const D9CCommandChunkWireUmaUp& up) noexcept;
+  static void clearUmaConstDirtyBatch(
+      PeConstShadowBlock& constants,
+      std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks) noexcept;
+  [[gnu::noinline]] bool acquireWireHandleUnified(const PeWireObjectRef& ref,
+                                                  DirectWireHandleScratch& scratch,
+                                                  bool dedupChunkHandles,
+                                                  std::uint32_t& outWireIndex) noexcept;
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecord(
+      PeSemanticProducerKind producer, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader, PeHotStateShadow& shadow,
+      PeConstShadowBlock& constants, const PeBindingView& bindings, bool inlineConstDelta,
+      std::uint32_t unretainedNonNullStreamMask, bool indexBufferKnown,
+      std::uint64_t submittedIndexBufferWire, bool chunkRetainedIndexBuffer,
+      std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
+      PeDirectSparseDrawReceipt& outReceipt, const PeDrawPayloads& upPayloads = {},
+      std::uint32_t vsFloatConstLimit = 256u, std::uint32_t psFloatConstLimit = 224u,
+      std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks = {},
+      const PeConstDirtySummary* precomputedConsts = nullptr,
+      const D9CCommandChunkWireUmaUp* sharedUp = nullptr) noexcept;
+  [[gnu::noinline]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecordSlow(
+      const DirectDrawSlowParams& p, PeDirectSparseDrawReceipt& outReceipt) noexcept;
+
+static constexpr std::size_t kPayloadFirstArenaOffset =
+    static_cast<std::size_t>(dxmt9::d3d9::generated::kPayloadFirstArenaOffset);
+
+bool attachDirectRingSlot(std::byte* slotBase, std::size_t slotCapacity,
+                          std::uint32_t slotIndex) noexcept {
+  if (!ready_ || recordCount_ != 0u || emissionPayloadBytes_ != 0u || slotBase == nullptr ||
+      slotCapacity <= kPayloadFirstArenaOffset ||
+      reinterpret_cast<std::uintptr_t>(slotBase) % 16u != 0u) {
+    return false;
+  }
+  directSlotBase_ = slotBase;
+  directSlotCapacity_ = slotCapacity;
+  directSlotIndex_ = slotIndex;
+  return true;
+}
+
+void clearDirectRingSlot() noexcept {
+  directSlotBase_ = nullptr;
+  directSlotCapacity_ = 0u;
+  directSlotIndex_ = D9C_SHARED_QUERY_INVALID_SLOT;
+}
+
+bool hasDirectRingSlot() const noexcept {
+  return directSlotBase_ != nullptr;
+}
+std::uint32_t directRingSlotIndex() const noexcept {
+  return directSlotIndex_;
+}
+
+bool detachDirectRingSlotToLocal() noexcept {
+  if (directSlotBase_ == nullptr) return true;
+  if (emissionPayloadBytes_ > Storage::maxWirePayloadBytes ||
+      kPayloadFirstArenaOffset + emissionPayloadBytes_ > directSlotCapacity_) {
+    return false;
+  }
+  if (emissionPayloadBytes_ != 0u) {
+    std::byte* const fallbackPayload = storage_->ensureCanonicalPayload();
+    if (!fallbackPayload) return false;
+    std::memcpy(fallbackPayload, directSlotBase_ + kPayloadFirstArenaOffset, emissionPayloadBytes_);
+  }
+  clearDirectRingSlot();
+  return true;
+}
+
+  bool tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ranges,
+                                         std::uint64_t newProducerCursor,
+                                         std::uint64_t sourceOrdinal,
+                                         std::uint64_t recordOrdinal) noexcept;
+  bool tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
+                                         std::uint32_t ringOffset, std::uint32_t byteSize,
+                                         std::uint32_t rowPitch, std::uint32_t width,
+                                         std::uint32_t height, std::uint64_t newProducerCursor,
+                                         std::uint64_t sourceOrdinal,
+                                         std::uint64_t recordOrdinal) noexcept;
 
   template <typename Commit>
     requires std::is_nothrow_invocable_r_v<bool, Commit&>
@@ -1219,7 +1391,456 @@ public:
     return true;
   }
 
-#include "pe/recorder/d3d9_pe_semantic_emit.inc.hpp"
+  bool emitDirectRingSlot(PeSemanticExactFixedEmission& out) const noexcept;
+  bool emitExactFixed(std::span<std::byte> destination,
+                      PeSemanticExactFixedEmission& out) const noexcept;
+  bool emitExactFixed(PeSemanticExactFixedEmission& out) const noexcept;
+
+const PeSemanticRecordReceipt& record(std::size_t index) const noexcept {
+  return storage_->records[index];
+}
+const PeSemanticPhysicalPin<D9CSurface, PeSemanticSurfaceIdentity>& surfacePin(
+    std::size_t index) const noexcept {
+  return storage_->surfaces[index];
+}
+const PeSemanticPhysicalPin<D9CTexture, PeSemanticTextureIdentity>& texturePin(
+    std::size_t index) const noexcept {
+  return storage_->textures[index];
+}
+const PeSemanticPhysicalPin<D9CBuffer, PeSemanticBufferIdentity>& bufferPin(
+    std::size_t index) const noexcept {
+  return storage_->buffers[index];
+}
+const PeSemanticPhysicalPin<D9CShader, PeSemanticShaderIdentity>& shaderPin(
+    std::size_t index) const noexcept {
+  return storage_->shaders[index];
+}
+const PeSemanticPhysicalPin<D9CVertexDecl, PeSemanticDeclarationIdentity>& declarationPin(
+    std::size_t index) const noexcept {
+  return storage_->declarations[index];
+}
+const PeSemanticPhysicalPin<D9CQuery, PeSemanticQueryIdentity>& queryPin(
+    std::size_t index) const noexcept {
+  return storage_->queries[index];
+}
+
+std::span<const D9CCommandChunkWireTextureBinding> textureBindings(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireTextureBinding>(slot,
+                                                                 D9C_COMMAND_CHUNK_SECTION_TEXTURE);
+}
+std::span<const D9CCommandChunkWireStreamBinding> streamBindings(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireStreamBinding>(slot,
+                                                                D9C_COMMAND_CHUNK_SECTION_STREAM);
+}
+std::span<const D9CCommandChunkWireShaderBinding> shaderBindings(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireShaderBinding>(slot,
+                                                                D9C_COMMAND_CHUNK_SECTION_SHADER);
+}
+std::span<const D9CCommandChunkWireVertexInput> vertexInputs(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireVertexInput>(
+      slot, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT);
+}
+std::span<const D9CCommandChunkWireIndexBinding> indexBuffers(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireIndexBinding>(
+      slot, D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER);
+}
+std::span<const D9CCommandChunkWireRenderTargetBinding> renderTargets(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireRenderTargetBinding>(
+      slot, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET);
+}
+std::span<const D9CCommandChunkWireDepthStencilBinding> depthStencils(
+    const PeSemanticRecordReceipt& slot) const noexcept {
+  return canonicalBindingRows<D9CCommandChunkWireDepthStencilBinding>(
+      slot, D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL);
+}
+
+private:
+struct ConstantStateCheckpoint {
+  std::size_t records = 0u;
+  std::size_t semanticBytes = 0u;
+  std::size_t emissionHandles = 0u;
+  std::size_t emissionPayloadBytes = 0u;
+};
+
+struct StateCheckpoint {
+  std::size_t records = 0u;
+  std::size_t semanticBytes = 0u;
+  std::size_t emissionHandles = 0u;
+  std::size_t emissionPayloadBytes = 0u;
+  std::size_t rects = 0u;
+  std::array<std::size_t, 17u> sparse{};
+  std::array<std::size_t, 6u> pins{};
+  D3D9PePendingCommandRetainer::Acquired retained{};
+};
+
+struct SparseCounts {
+  std::array<std::size_t, 17u> values{};
+};
+
+static constexpr std::size_t kMaxRecordHandles = kPeSemanticMaxRecordHandles;
+// Pin admission is on the producer hot path. Keep one kind-local object-ID
+// table per typed pin arena so a repeated warm pin does not scan every
+// prior pin. The table is deliberately over-provisioned; probing is bounded
+// by this compile-time constant and never allocates. A nonzero generation
+// qualifies a live bucket, allowing reset/rollback to revoke an inactive
+// table without clearing its tail.
+static constexpr std::size_t kPinIndexCapacity = Storage::pinIndexCapacity;
+static_assert((kPinIndexCapacity & (kPinIndexCapacity - 1u)) == 0u && kPinIndexCapacity > MaxPins);
+
+static constexpr std::size_t payloadFirstTotalBytes(std::size_t records, std::size_t handles,
+                                                    std::size_t payloadBytes) noexcept {
+  const std::size_t recordTableOffset =
+      (kPayloadFirstArenaOffset + payloadBytes + 7u) & ~std::size_t(7u);
+  return recordTableOffset + records * sizeof(D9CCommandChunkWireRecordHeader) +
+         handles * sizeof(D9CCommandChunkWireHandleEntry);
+}
+
+bool ensureDirectSlotFitsBeforeWrite(std::size_t nextRecords, std::size_t nextHandles,
+                                     std::size_t nextPayloadBytes) noexcept {
+  if (directSlotBase_ == nullptr) return true;
+  if (payloadFirstTotalBytes(nextRecords, nextHandles, nextPayloadBytes) <= directSlotCapacity_) {
+    return true;
+  }
+  if (recordCount_ > 0u) return false;
+  clearDirectRingSlot();
+  return true;
+}
+
+std::byte* payloadArenaPtr() noexcept {
+  return directSlotBase_ != nullptr ? directSlotBase_ + kPayloadFirstArenaOffset
+                                    : storage_->ensureCanonicalPayload();
+}
+
+const std::byte* payloadArenaPtr() const noexcept {
+  return directSlotBase_ != nullptr ? directSlotBase_ + kPayloadFirstArenaOffset
+                                    : storage_->ensureCanonicalPayload();
+}
+
+static bool fitsStagedWire(std::size_t handleCount, std::size_t payloadBytes) noexcept {
+  return handleCount <= Storage::maxWireHandles && payloadBytes <= Storage::maxWirePayloadBytes;
+}
+
+template <std::size_t N>
+using PinIndex = PeSemanticPinIndex<N>;
+
+struct EmissionPlan {
+  D9CCommandChunkWireHeader header{};
+  std::size_t recordCount = 0u;
+  std::size_t handleCount = 0u;
+  std::size_t payloadBytes = 0u;
+  std::size_t wireBytes = 0u;
+
+  std::size_t recordBytes() const noexcept {
+    return recordCount * sizeof(D9CCommandChunkWireRecordHeader);
+  }
+  std::size_t handleBytes() const noexcept {
+    return handleCount * sizeof(D9CCommandChunkWireHandleEntry);
+  }
+};
+
+  bool emitExactFixedCore(const EmissionPlan& plan, std::span<std::byte> destination,
+                          PeSemanticExactFixedEmission& out) const noexcept;
+
+static std::size_t pinHash(const D9CWireObjectIdentity& identity) noexcept {
+  if constexpr (sizeof(std::size_t) <= 4u) {
+    const auto lo = static_cast<std::uint32_t>(identity.objectId);
+    const auto hi = static_cast<std::uint32_t>(identity.objectId >> 32u);
+    return static_cast<std::size_t>((lo ^ hi) * 0x9e3779b1u);
+  } else {
+    return static_cast<std::size_t>(identity.objectId * 0x9e3779b185ebca87ull);
+  }
+}
+
+template <std::size_t N>
+static bool findPinIndex(const PinIndex<N>& index, const D9CWireObjectIdentity& identity,
+                         std::uint32_t generation, std::size_t& out,
+                         const PeSemanticPinIndexEntry*& outEntry) noexcept {
+  constexpr bool kPow2 = (N & (N - 1u)) == 0u;
+  std::size_t cursor = kPow2 ? (pinHash(identity) & (N - 1u)) : (pinHash(identity) % N);
+  for (std::size_t probe = 0u; probe < N; ++probe) {
+    const auto& entry = index[cursor];
+    if (entry.generation != generation) return false;
+    // A matching objectId is a hit even when its payload is malformed. The
+    // caller validates kind, generation and pointer against the live
+    // typed prefix before using the pin.
+    if (entry.identity.objectId == identity.objectId) {
+      out = entry.pin;
+      outEntry = &entry;
+      return true;
+    }
+    if constexpr (kPow2) {
+      cursor = (cursor + 1u) & (N - 1u);
+    } else {
+      cursor = cursor + 1u == N ? 0u : cursor + 1u;
+    }
+  }
+  return false;
+}
+
+template <std::size_t N>
+static bool insertPinIndex(PinIndex<N>& index, const D9CWireObjectIdentity& identity,
+                           std::uint32_t pin, std::uint32_t generation) noexcept {
+  constexpr bool kPow2 = (N & (N - 1u)) == 0u;
+  std::size_t cursor = kPow2 ? (pinHash(identity) & (N - 1u)) : (pinHash(identity) % N);
+  for (std::size_t probe = 0u; probe < N; ++probe) {
+    auto& entry = index[cursor];
+    if (entry.generation == 0u || entry.generation != generation ||
+        entry.identity.objectId == identity.objectId) {
+      entry.identity = identity;
+      entry.pin = pin;
+      entry.generation = generation;
+      return true;
+    }
+    if constexpr (kPow2) {
+      cursor = (cursor + 1u) & (N - 1u);
+    } else {
+      cursor = cursor + 1u == N ? 0u : cursor + 1u;
+    }
+  }
+  return false;
+}
+
+template <std::size_t N>
+static std::size_t clearPinIndex(PinIndex<N>& index) noexcept {
+  for (auto& entry : index)
+    entry = {};
+  return N * sizeof(typename PinIndex<N>::value_type);
+}
+
+template <typename PinArray, std::size_t N>
+static void rebuildPinIndex(const PinArray& pins, std::size_t count, PinIndex<N>& index,
+                            std::uint32_t generation) noexcept {
+  for (std::size_t i = 0u; i < count; ++i) {
+    if (!pins[i].valid()) continue;
+    (void)insertPinIndex(index, pins[i].identity.value, static_cast<std::uint32_t>(i), generation);
+  }
+}
+
+std::size_t clearPinIndexes() noexcept {
+  return clearPinIndex(storage_->surfacePinIndex) + clearPinIndex(storage_->texturePinIndex) +
+         clearPinIndex(storage_->bufferPinIndex) + clearPinIndex(storage_->shaderPinIndex) +
+         clearPinIndex(storage_->declarationPinIndex) + clearPinIndex(storage_->queryPinIndex);
+}
+
+std::size_t invalidatePinIndexes() noexcept {
+  if (pinIndexGeneration_ != std::numeric_limits<std::uint32_t>::max()) {
+    ++pinIndexGeneration_;
+    return 0u;
+  }
+  // Generation zero is reserved for never-published slots. A physical
+  // clear is only needed on the bounded generation-wrap path; ordinary
+  // reset/rollback invalidates all old entries with one generation bump.
+  const auto clearedBytes = clearPinIndexes();
+  pinIndexGeneration_ = 1u;
+  return clearedBytes;
+}
+
+void rebuildPinIndexes() noexcept {
+  (void)invalidatePinIndexes();
+  rebuildPinIndex(storage_->surfaces, surfaceCount_, storage_->surfacePinIndex,
+                  pinIndexGeneration_);
+  rebuildPinIndex(storage_->textures, textureCount_, storage_->texturePinIndex,
+                  pinIndexGeneration_);
+  rebuildPinIndex(storage_->buffers, bufferCount_, storage_->bufferPinIndex, pinIndexGeneration_);
+  rebuildPinIndex(storage_->shaders, shaderCount_, storage_->shaderPinIndex, pinIndexGeneration_);
+  rebuildPinIndex(storage_->declarations, declarationCount_, storage_->declarationPinIndex,
+                  pinIndexGeneration_);
+  rebuildPinIndex(storage_->queries, queryCount_, storage_->queryPinIndex, pinIndexGeneration_);
+}
+
+template <typename PinArray, typename Visit>
+static bool visitPin(const PinArray& pins, std::size_t count, std::uint32_t index,
+                     Visit&& visit) noexcept {
+  if (index == kPeSemanticNoSlot) return true;
+  if (index >= count || !pins[index].valid()) return false;
+  return visit(pins[index].identity.value);
+}
+
+template <typename Wire>
+std::span<const Wire> canonicalBindingRows(const PeSemanticRecordReceipt& slot,
+                                           std::uint16_t kind) const noexcept {
+  if (!storage_ || recordCount_ == 0u) return {};
+  const auto* begin = storage_->records.data();
+  const auto* end = begin + recordCount_;
+  if (&slot < begin || &slot >= end) return {};
+  const auto ordinal = static_cast<std::size_t>(&slot - begin);
+  const auto& record = storage_->wireRecords[ordinal];
+  if (record.payloadOffset > emissionPayloadBytes_ ||
+      record.payloadSize > emissionPayloadBytes_ - record.payloadOffset ||
+      record.payloadSize < sizeof(D9CCommandChunkWireDrawHeader))
+    return {};
+  const auto payload = std::span<const std::byte>(payloadArenaPtr(), emissionPayloadBytes_)
+                           .subspan(record.payloadOffset, record.payloadSize);
+  D9CCommandChunkWireDrawHeader draw{};
+  std::memcpy(&draw, payload.data(), sizeof(draw));
+  if (draw.sectionTableOffset > payload.size() ||
+      draw.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
+      draw.sectionCount * sizeof(D9CCommandChunkWireSectionDesc) >
+          payload.size() - draw.sectionTableOffset)
+    return {};
+  const auto* descs = reinterpret_cast<const D9CCommandChunkWireSectionDesc*>(
+      payload.data() + draw.sectionTableOffset);
+  for (std::size_t i = 0u; i < draw.sectionCount; ++i) {
+    const auto& desc = descs[i];
+    if (desc.kind != kind || desc.elementSize != sizeof(Wire) ||
+        desc.byteSize != desc.count * sizeof(Wire) || desc.payloadOffset > payload.size() ||
+        desc.byteSize > payload.size() - desc.payloadOffset)
+      continue;
+    return {reinterpret_cast<const Wire*>(payload.data() + desc.payloadOffset), desc.count};
+  }
+  return {};
+}
+
+template <typename Visit>
+bool visitRecordHandles(const PeSemanticRecordReceipt& slot, Visit&& visit) const noexcept {
+  if (!storage_ || recordCount_ == 0u) return false;
+  const auto* begin = storage_->records.data();
+  const auto* end = begin + recordCount_;
+  if (&slot < begin || &slot >= end) return false;
+  const auto ordinal = static_cast<std::size_t>(&slot - begin);
+  const auto& wire = storage_->wireRecords[ordinal];
+  if (wire.firstHandle > emissionHandleCount_ ||
+      wire.handleCount > emissionHandleCount_ - wire.firstHandle)
+    return false;
+  for (std::size_t i = 0u; i < wire.handleCount; ++i) {
+    const auto& entry = storage_->wireHandles[wire.firstHandle + i];
+    if (!visit({.kind = entry.kind, .generation = entry.generation, .objectId = entry.objectId}))
+      return false;
+  }
+  return true;
+}
+
+static bool alignEmission(std::size_t value, std::size_t alignment, std::size_t& out) noexcept {
+  if (alignment == 0u || (alignment & (alignment - 1u)) != 0u ||
+      value > std::numeric_limits<std::size_t>::max() - (alignment - 1u)) {
+    return false;
+  }
+  out = (value + alignment - 1u) & ~(alignment - 1u);
+  return true;
+}
+
+  bool buildEmissionPlan(EmissionPlan& out) const noexcept;
+
+template <typename T>
+static bool writeValue(std::span<std::byte> destination, std::size_t& cursor,
+                       const T& value) noexcept {
+  if (cursor > destination.size() || sizeof(T) > destination.size() - cursor) return false;
+  std::memcpy(destination.data() + cursor, &value, sizeof(T));
+  cursor += sizeof(T);
+  return true;
+}
+
+static bool zeroPaddingTo(std::span<std::byte> destination, std::size_t& cursor,
+                          std::size_t aligned) noexcept {
+  if (cursor > aligned || aligned > destination.size()) return false;
+  if (cursor != aligned) {
+    std::fill(destination.begin() + cursor, destination.begin() + aligned, std::byte{0});
+    cursor = aligned;
+  }
+  return true;
+}
+
+  template <typename Prepared>
+  bool directHandle(std::uint32_t kind, std::uint32_t pin, const Prepared& prepared,
+                    std::size_t globalFirst, std::uint32_t& out) const noexcept;
+  template <PeSemanticRecordInputLike Input, typename Prepared>
+  bool writeSparsePayload(const Input& input, const PeSemanticRecordSlot& slot,
+                          std::span<std::byte> payload, std::size_t globalFirst,
+                          const Prepared& prepared) const noexcept;
+  template <typename Prepared>
+  bool writeSparsePlanPayloadQualified(const PeSemanticSparsePlanRecordStaging& slot,
+                                       std::span<std::byte> payload, std::size_t globalFirst,
+                                       const Prepared& prepared,
+                                       const SparseStatePlan::QualifiedSources& sources) noexcept;
+  template <typename Prepared>
+  bool writeSparsePlanPayload(const PeSemanticSparsePlanRecordInput& input,
+                              const PeSemanticSparsePlanRecordStaging& slot,
+                              std::span<std::byte> payload, std::size_t globalFirst,
+                              const Prepared& prepared) noexcept;
+  template <typename Slot>
+  bool writeConstantPayload(std::span<const std::byte> source, const Slot& slot,
+                            std::span<std::byte> payload) const noexcept;
+  template <PeSemanticRecordInputLike Input, typename Prepared>
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool writeRecordPayload(
+      const Input& input, const PeSemanticRecordSlot& slot, std::span<std::byte> payload,
+      std::size_t globalFirst, const Prepared& prepared) const noexcept;
+  template <typename Prepared>
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool writeRecordPayload(
+      const PeSemanticSparsePlanRecordInput& input, const PeSemanticSparsePlanRecordStaging& slot,
+      std::span<std::byte> payload, std::size_t globalFirst, const Prepared& prepared) noexcept;
+  template <typename Input, typename Slot, typename Prepared>
+    requires(PeSemanticRecordInputLike<Input> || PeSemanticSparsePlanInputLike<Input>)
+  bool materializeCanonicalRecord(const Input& input, const Slot& slot, const Prepared& prepared,
+                                  const PreparedAppendAuthority& authority) noexcept;
+  template <typename Input, typename Slot, typename Prepared>
+    requires(PeSemanticRecordInputLike<Input> || PeSemanticSparsePlanInputLike<Input>)
+  bool materializePreparedCanonicalRecord(const Input& input, const Slot& slot,
+                                          const Prepared& prepared,
+                                          const PreparedAppendAuthority& authority) noexcept;
+  bool materializePreparedCanonicalRecord(const PeSemanticConstantRecordInput& input,
+                                          const PeSemanticConstantRecordStaging& slot,
+                                          const PeSemanticPreparedConstantRecord& prepared,
+                                          const PreparedAppendAuthority& authority) noexcept;
+  bool copyCanonicalRoles(const EmissionPlan& plan, std::span<std::byte> recordRegion,
+                          std::span<std::byte> handleRegion,
+                          std::span<std::byte> payloadRegion) const noexcept;
+
+static constexpr std::size_t kRenderStates = 0u;
+static constexpr std::size_t kTextures = 1u;
+static constexpr std::size_t kStreams = 2u;
+static constexpr std::size_t kShaders = 3u;
+static constexpr std::size_t kVertexInputs = 4u;
+static constexpr std::size_t kIndexBuffers = 5u;
+static constexpr std::size_t kRenderTargets = 6u;
+static constexpr std::size_t kDepthStencils = 7u;
+static constexpr std::size_t kViewports = 8u;
+static constexpr std::size_t kScissors = 9u;
+static constexpr std::size_t kMaterials = 10u;
+static constexpr std::size_t kClipPlanes = 11u;
+static constexpr std::size_t kTextureStageStates = 12u;
+static constexpr std::size_t kSamplerStates = 13u;
+static constexpr std::size_t kTransforms = 14u;
+static constexpr std::size_t kLights = 15u;
+static constexpr std::size_t kLightEnables = 16u;
+
+// The prepared section inventory is the sole active quota set. Keep its
+// canonical kind-to-category mapping compile-time coupled to the existing
+// owner counters so a schema reorder cannot silently publish the wrong
+// sparse dimension.
+static_assert(
+    D9C_COMMAND_CHUNK_SECTION_RENDER_STATE - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kRenderStates &&
+    D9C_COMMAND_CHUNK_SECTION_TEXTURE - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kTextures &&
+    D9C_COMMAND_CHUNK_SECTION_STREAM - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kStreams &&
+    D9C_COMMAND_CHUNK_SECTION_SHADER - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kShaders &&
+    D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kVertexInputs &&
+    D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kIndexBuffers &&
+    D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kRenderTargets &&
+    D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kDepthStencils &&
+    D9C_COMMAND_CHUNK_SECTION_VIEWPORT - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kViewports &&
+    D9C_COMMAND_CHUNK_SECTION_SCISSOR - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kScissors &&
+    D9C_COMMAND_CHUNK_SECTION_MATERIAL - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kMaterials &&
+    D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kClipPlanes &&
+    D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kTextureStageStates &&
+    D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kSamplerStates &&
+    D9C_COMMAND_CHUNK_SECTION_TRANSFORM - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kTransforms &&
+    D9C_COMMAND_CHUNK_SECTION_LIGHT - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE == kLights &&
+    D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE - D9C_COMMAND_CHUNK_SECTION_RENDER_STATE ==
+        kLightEnables);
+
+  std::size_t ownedMaterializedBytes() const noexcept;
 
   StateCheckpoint checkpointState() const noexcept {
     return {.records = recordCount_,
@@ -2396,3 +3017,6 @@ bool appendOwnedRecord(
 static_assert(static_cast<std::size_t>(PeSemanticProducerKind::Count) == 23u);
 
 }  // namespace dxmt9::d3d9::pe
+
+#include "pe/recorder/d3d9_pe_semantic_direct_draw.hpp"
+#include "pe/recorder/d3d9_pe_semantic_emit.hpp"

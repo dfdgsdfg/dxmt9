@@ -143,7 +143,7 @@ def verify_f_rec_1_4_no_nested_core_guards(errors: list[str]) -> None:
     checks = [
         (PE_DIR / "device" / "d3d9_pe_device_recorder_draw.cpp", "D3D9DeviceImpl::appendDrawRecordFast("),
         (PE_DIR / "device" / "d3d9_pe_device_impl.hpp", "HRESULT appendRecord("),
-        (PE_DIR / "device" / "d3d9_pe_device_impl.hpp", "HRESULT presentRecordedChunkLocked("),
+        (PE_DIR / "device" / "d3d9_pe_device.cpp", "D3D9DeviceImpl::presentRecordedChunkLocked("),
         (PE_DIR / "device" / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::flushPendingCommandChunk("),
         (PE_DIR / "device" / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::chunkBarrierFlush("),
         (PE_DIR / "device" / "d3d9_pe_device_com_cold.cpp", "D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild("),

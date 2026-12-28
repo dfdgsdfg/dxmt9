@@ -1,12 +1,17 @@
-// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics
-// Included inside class PeSemanticBatchOwner in d3d9_pe_semantic_owner.hpp.
-// Zero-delta fast path for DrawPrimitive / DrawIndexedPrimitive when no hot
-// states, constants, streams, or (for indexed draws) index buffer need
-// emitting in the destination chunk. Emits an exact zero-section
-// D9CCommandChunkWireDrawHeader record without materializing
-// PeSemanticProductionCompactPreparedRecord or identity witnesses.
+#pragma once
+
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics
+// Out-of-class member definitions for PeSemanticBatchOwner direct-draw
+// serialization and direct-ring upload paths (included at file scope by
+// d3d9_pe_semantic_owner.hpp after class PeSemanticBatchOwner).
+
+namespace dxmt9::d3d9::pe {
+
 DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
-DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind producer, std::uint32_t recordType,
+
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
+inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind producer, std::uint32_t recordType,
                                   const D9CCommandChunkWireDrawHeader& drawHeader,
                                   std::uint64_t sourceOrdinal,
                                   std::uint64_t recordOrdinal) noexcept {
@@ -101,96 +106,9 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendZeroDeltaDrawRecord(PeSemanticPr
   return true;
 }
 
-struct PeDirectSparseDrawReceipt {
-  std::uint32_t emittedStreamMask = 0u;
-  bool hasIndexedReceipt = false;
-  std::uint64_t indexedReceiptWire = 0u;
-  bool indexedReceiptBound = false;
-};
-
-// Unified single-pass draw serializer for DrawPrimitive / DrawIndexedPrimitive /
-// DrawPrimitiveUP / DrawIndexedPrimitiveUP (all 25 canonical sections).
-// Deduplicates handles within the record, resolves warm pins in pinIndex_,
-// retains new pins atomically, and writes canonicalPayload + wireHandles +
-struct DirectDrawConstRangeDesc {
-  std::uint16_t sectionKind;
-  std::uint16_t elemSize;
-  ConstShadow* shadow;
-  std::uint32_t startRegister;
-  std::uint32_t registerCount;
-  std::size_t regBytes;
-  bool active;
-};
-
-struct DirectDrawSlowParams {
-  PeSemanticProducerKind producer;
-  std::uint32_t recordType;
-  const D9CCommandChunkWireDrawHeader* drawHeader;
-  PeHotStateShadow* shadow;
-  PeConstShadowBlock* constants;
-  const PeBindingView* bindings;
-  const PeDrawPayloads* upPayloads;
-  const D9CCommandChunkWireUmaUp* sharedUp;
-  std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks;
-  const DirectDrawConstRangeDesc* constDescs;
-  std::uint64_t sourceOrdinal;
-  std::uint64_t recordOrdinal;
-  std::uint64_t ibWire;
-  std::size_t aligned;
-  std::size_t sectionTableOffset;
-  std::size_t sectionPayloadOffset;
-  std::size_t recordPayloadBytes;
-  std::size_t nextPayload;
-  std::size_t constSemanticBytes;
-  std::size_t upSemanticBytes;
-  std::size_t upIdxBytes;
-  std::size_t upVtxBytes;
-  std::size_t upPadBetween;
-  std::size_t umaPadBefore;
-  std::size_t umaBankBytes;
-  std::size_t rsCount;
-  std::size_t texCount;
-  std::size_t streamCount;
-  std::size_t shaderCount;
-  std::size_t viCount;
-  std::size_t ibCount;
-  std::size_t rtCount;
-  std::size_t dsCount;
-  std::size_t vpCount;
-  std::size_t scCount;
-  std::size_t matCount;
-  std::size_t cpCount;
-  std::size_t tssCount;
-  std::size_t smpCount;
-  std::size_t tfCount;
-  std::size_t ltCount;
-  std::size_t leCount;
-  std::uint32_t sectionCount;
-  std::uint32_t texMask;
-  std::uint32_t streamMask;
-  std::uint32_t shaderMask;
-  std::uint32_t vertexInputKind;
-  std::uint32_t rtMask;
-  std::uint32_t cpMask;
-  std::uint32_t ltMask;
-  std::uint32_t leMask;
-  bool vertexInput;
-  bool emitIndex;
-  bool ibBound;
-  bool hasHandles;
-  bool anyCold;
-};
-
-struct DirectWireHandleScratch {
-  std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles;
-  std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects;
-  std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices;
-  std::uint32_t localHandleCount = 0u;
-  std::uint32_t assignedPinWireCount = 0u;
-  bool capacityRejected = false;
-};
-
-static void writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte* base,
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
+inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte* base,
                                  std::uint32_t& cursor,
                                  const D9CCommandChunkWireUmaUp& up) noexcept {
   desc = {.kind = D9C_COMMAND_CHUNK_SECTION_UMA_UP,
@@ -202,7 +120,9 @@ static void writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte
   cursor += sizeof(up);
 }
 
-static void clearUmaConstDirtyBatch(
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
+inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::clearUmaConstDirtyBatch(
     PeConstShadowBlock& constants,
     std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks) noexcept {
   if (umaConstBanks.empty()) return;
@@ -222,9 +142,11 @@ static void clearUmaConstDirtyBatch(
   if (psNeedsRecompute) constants.psConstF.recomputeDirtyBounds();
 }
 
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
 // Single non-templated wire-handle acquisition helper shared across all 5
 // resource kinds, replacing 5 duplicated ~700-instruction template lambdas.
-[[gnu::noinline]] bool acquireWireHandleUnified(const PeWireObjectRef& ref,
+[[gnu::noinline]] inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::acquireWireHandleUnified(const PeWireObjectRef& ref,
                                                 DirectWireHandleScratch& scratch,
                                                 bool dedupChunkHandles,
                                                 std::uint32_t& outWireIndex) noexcept {
@@ -329,19 +251,21 @@ static void clearUmaConstDirtyBatch(
   return true;
 }
 
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
 // wireRecords in one pass.
-DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecord(
+inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendDirectSparseDrawRecord(
     PeSemanticProducerKind producer, std::uint32_t recordType,
     const D9CCommandChunkWireDrawHeader& drawHeader, PeHotStateShadow& shadow,
     PeConstShadowBlock& constants, const PeBindingView& bindings, bool inlineConstDelta,
     std::uint32_t unretainedNonNullStreamMask, bool indexBufferKnown,
     std::uint64_t submittedIndexBufferWire, bool chunkRetainedIndexBuffer,
     std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal, PeDirectSparseDrawReceipt& outReceipt,
-    const PeDrawPayloads& upPayloads = {}, std::uint32_t vsFloatConstLimit = 256u,
-    std::uint32_t psFloatConstLimit = 224u,
-    std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks = {},
-    const PeConstDirtySummary* precomputedConsts = nullptr,
-    const D9CCommandChunkWireUmaUp* sharedUp = nullptr) noexcept {
+    const PeDrawPayloads& upPayloads, std::uint32_t vsFloatConstLimit,
+    std::uint32_t psFloatConstLimit,
+    std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks,
+    const PeConstDirtySummary* precomputedConsts,
+    const D9CCommandChunkWireUmaUp* sharedUp) noexcept {
   outReceipt = {};
   lastAdmissionFailure_ = AdmissionFailure::None;
   if (!ready_) {
@@ -904,10 +828,12 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecord(
   return tryAppendDirectSparseDrawRecordSlow(slowParams, outReceipt);
 }
 
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
 // Outlined slow path for handle-bearing or cold-state draws so the hot
 // no-handle path avoids allocating the 1,840 B `localHandles`/`StateCheckpoint`
 // stack frame on every draw.
-[[gnu::noinline]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecordSlow(
+[[gnu::noinline]] inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendDirectSparseDrawRecordSlow(
     const DirectDrawSlowParams& p, PeDirectSparseDrawReceipt& outReceipt) noexcept {
   PeHotStateShadow& shadow = *p.shadow;
   PeConstShadowBlock& constants = *p.constants;
@@ -1530,51 +1456,9 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecord(
   return true;
 }
 
-static constexpr std::size_t kPayloadFirstArenaOffset =
-    static_cast<std::size_t>(dxmt9::d3d9::generated::kPayloadFirstArenaOffset);
-
-bool attachDirectRingSlot(std::byte* slotBase, std::size_t slotCapacity,
-                          std::uint32_t slotIndex) noexcept {
-  if (!ready_ || recordCount_ != 0u || emissionPayloadBytes_ != 0u || slotBase == nullptr ||
-      slotCapacity <= kPayloadFirstArenaOffset ||
-      reinterpret_cast<std::uintptr_t>(slotBase) % 16u != 0u) {
-    return false;
-  }
-  directSlotBase_ = slotBase;
-  directSlotCapacity_ = slotCapacity;
-  directSlotIndex_ = slotIndex;
-  return true;
-}
-
-void clearDirectRingSlot() noexcept {
-  directSlotBase_ = nullptr;
-  directSlotCapacity_ = 0u;
-  directSlotIndex_ = D9C_SHARED_QUERY_INVALID_SLOT;
-}
-
-bool hasDirectRingSlot() const noexcept {
-  return directSlotBase_ != nullptr;
-}
-std::uint32_t directRingSlotIndex() const noexcept {
-  return directSlotIndex_;
-}
-
-bool detachDirectRingSlotToLocal() noexcept {
-  if (directSlotBase_ == nullptr) return true;
-  if (emissionPayloadBytes_ > Storage::maxWirePayloadBytes ||
-      kPayloadFirstArenaOffset + emissionPayloadBytes_ > directSlotCapacity_) {
-    return false;
-  }
-  if (emissionPayloadBytes_ != 0u) {
-    std::byte* const fallbackPayload = storage_->ensureCanonicalPayload();
-    if (!fallbackPayload) return false;
-    std::memcpy(fallbackPayload, directSlotBase_ + kPayloadFirstArenaOffset, emissionPayloadBytes_);
-  }
-  clearDirectRingSlot();
-  return true;
-}
-
-bool tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ranges,
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ranges,
                                        std::uint64_t newProducerCursor, std::uint64_t sourceOrdinal,
                                        std::uint64_t recordOrdinal) noexcept {
   lastAdmissionFailure_ = AdmissionFailure::None;
@@ -1669,7 +1553,9 @@ bool tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ran
   return true;
 }
 
-bool tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues>
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
                                        std::uint32_t ringOffset, std::uint32_t byteSize,
                                        std::uint32_t rowPitch, std::uint32_t width,
                                        std::uint32_t height, std::uint64_t newProducerCursor,
@@ -1778,4 +1664,7 @@ bool tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subr
   lastRecordOrdinal_ = recordOrdinal;
   return true;
 }
+
 DXMT9_PE_EFFECT_RING_PAYLOAD_END
+
+}  // namespace dxmt9::d3d9::pe

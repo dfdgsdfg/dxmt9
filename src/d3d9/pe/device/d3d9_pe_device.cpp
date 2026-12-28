@@ -5,10 +5,12 @@
 // @formal-binding: domain=pe lean=Dxmt9Semantics.PeSyncDispatchSemantics tla=formal/tla/pe/PeDualVtableDispatch.tla
 // @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
 #include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/device/d3d9_pe_device_swvp_templates.hpp"
 #include "pe/recorder/d3d9_pe_append_preparation.hpp"
 #include "pe/abi/d3d9_pe_internal_fast_iface.hpp"
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
 #include "pe/recorder/d3d9_pe_sparse_iteration.hpp"
+#include "pe/state/d3d9_pe_default_state.hpp"
 #include "pe/abi/d3d9_pe_volatile_section.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
@@ -1452,6 +1454,213 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
   }
   if (SUCCEEDED(hr)) resetUpBindingsLocked(true);
   return hr;
+}
+
+HRESULT D3D9DeviceImpl::presentRecordedChunkLocked(const RECT* src, const RECT* dst, HWND wnd,
+                                                   const RGNDATA* dirty, DWORD flags,
+                                                   IDirect3DSurface9* explicitSource) noexcept {
+  if (deviceNotReset_) {
+    return D3DERR_DEVICELOST;
+  }
+  const HWND activeFocusHwnd =
+      implicitWsiBinding_.hwnd
+          ? reinterpret_cast<HWND>(static_cast<std::uintptr_t>(implicitWsiBinding_.hwnd))
+          : creationWindow_;
+  if (deferredWsiPending_) {
+    const HWND targetHwnd = activeFocusHwnd ? activeFocusHwnd : wnd;
+    D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(targetHwnd);
+    if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
+        FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
+      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+      return D3DERR_NOTAVAILABLE;
+    }
+    implicitWsiBinding_ = std::move(candidate);
+    deferredWsiPending_ = false;
+  }
+  const auto& rtCfg = dxmt9::util::runtimeConfig();
+  if ((rtCfg.handleAltTab || rtCfg.deviceLossOnFocusLoss) && !windowedShadow_ &&
+      activeFocusHwnd) {
+    HWND fg = GetForegroundWindow();
+    if (IsIconic(activeFocusHwnd) ||
+        (fg != nullptr && fg != activeFocusHwnd && !IsChild(activeFocusHwnd, fg))) {
+      if (!extended_ && rtCfg.deviceLossOnFocusLoss) {
+        deviceNotReset_ = true;
+        return D3DERR_DEVICELOST;
+      }
+      return extended_ ? S_PRESENT_OCCLUDED : S_OK;
+    }
+  }
+  dxmt9DeviceDebugLog("device_present device=%p wnd=%p src=%s dst=%s dirty=%p flags=0x%x", this,
+                      wnd, src ? "<custom>" : "<full>", dst ? "<custom>" : "<full>", dirty,
+                      static_cast<unsigned>(flags));
+  D9CRect cs{}, cd{};
+  if (src) cs = toR(*src);
+  if (dst) cd = toR(*dst);
+  if (!dev_) {
+    const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
+    if (FAILED(flushHr)) return flushHr;
+    return hr32(dxmt9c_device_present(dev_, src ? &cs : nullptr, dst ? &cd : nullptr,
+                                      (uint64_t)(uintptr_t)wnd, dirty, flags));
+  }
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) {
+    return barrierHr;
+  }
+  IDirect3DSurface9* presentSource = nullptr;
+  D3D9PeValidatedSurface validatedPresentSource{};
+  if (explicitSource) {
+    presentSource = explicitSource;
+    presentSource->AddRef();
+    const HRESULT presentValidationHr = D3D9PeValidateSurface(
+        presentSource, static_cast<IDirect3DDevice9*>(this), &validatedPresentSource);
+    if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
+      presentSource->Release();
+      return D3DERR_INVALIDCALL;
+    }
+  } else if (cachedPresentSource0_.publicIdentity() && cachedPresentSource0_.wire().valid()) {
+    presentSource = cachedPresentSource0_.publicIdentity();
+    presentSource->AddRef();
+    validatedPresentSource = cachedPresentSource0_;
+  } else {
+    const HRESULT presentSourceHr =
+        GetBackBuffer(0u, 0u, D3DBACKBUFFER_TYPE_MONO, &presentSource);
+    if (FAILED(presentSourceHr) || !presentSource) {
+      return FAILED(presentSourceHr) ? presentSourceHr : D3DERR_INVALIDCALL;
+    }
+    const HRESULT presentValidationHr = D3D9PeValidateSurface(
+        presentSource, static_cast<IDirect3DDevice9*>(this), &validatedPresentSource);
+    if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
+      presentSource->Release();
+      return D3DERR_INVALIDCALL;
+    }
+    cachedPresentSource0_ = validatedPresentSource;
+  }
+  const auto presentSourceWire = validatedPresentSource.wire();
+  const dxmt9::d3d9::pe::PePresentBatch presentBatch{
+      .command = D9CCommandChunkWirePresent{.hwnd = (uint64_t)(uintptr_t)wnd,
+                                            .flags = flags,
+                                            .hasSrc = src ? 1u : 0u,
+                                            .hasDst = dst ? 1u : 0u,
+                                            .sourceHandleIndex = 0u,
+                                            .src = src ? cs : D9CRect{},
+                                            .dst = dst ? cd : D9CRect{}},
+      .source = presentSourceWire,
+  };
+  armSemanticRecord(dxmt9::d3d9::pe::PeSemanticProducerKind::Present, D9C_COMMAND_RECORD_PRESENT,
+                    dxmt9::d3d9::pe::PeSemanticRecordInput{.present = presentBatch.command,
+                                                           .surface0 = presentBatch.source});
+  const HRESULT appendHr = appendRecord(D9C_COMMAND_RECORD_PRESENT, kStablePresentCadenceBytes);
+  presentSource->Release();
+  if (FAILED(appendHr)) {
+    return appendHr;
+  }
+  const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Present);
+  if (SUCCEEDED(flushHr) && !explicitSource) {
+    recordPrimaryPresentStats();
+  }
+  return flushHr;
+}
+
+void D3D9DeviceImpl::releaseStBindingPinEntry(dxmt9::d3d9::pe::PeStBindingPinKind kind,
+                                              void* comPtr,
+                                              dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  if (!comPtr) return;
+  if (hdr && hdr->tryReleasePrivateNonTerminal()) {
+    return;
+  }
+  switch (kind) {
+    case dxmt9::d3d9::pe::PeStBindingPinKind::Texture:
+      D3D9PeReleasePrivateTexture(static_cast<IDirect3DBaseTexture9*>(comPtr));
+      break;
+    case dxmt9::d3d9::pe::PeStBindingPinKind::VertexBuffer:
+      D3D9PeReleasePrivateVertexBuffer(static_cast<IDirect3DVertexBuffer9*>(comPtr));
+      break;
+    case dxmt9::d3d9::pe::PeStBindingPinKind::IndexBuffer:
+      D3D9PeReleasePrivateIndexBuffer(static_cast<IDirect3DIndexBuffer9*>(comPtr));
+      break;
+    case dxmt9::d3d9::pe::PeStBindingPinKind::VertexShader:
+      D3D9PeReleasePrivateVertexShader(static_cast<IDirect3DVertexShader9*>(comPtr));
+      break;
+    case dxmt9::d3d9::pe::PeStBindingPinKind::PixelShader:
+      D3D9PeReleasePrivatePixelShader(static_cast<IDirect3DPixelShader9*>(comPtr));
+      break;
+    case dxmt9::d3d9::pe::PeStBindingPinKind::VertexDecl:
+      D3D9PeReleasePrivateVertexDecl(static_cast<IDirect3DVertexDeclaration9*>(comPtr));
+      break;
+  }
+}
+
+void D3D9DeviceImpl::endStBindingPinEpoch() noexcept {
+  if (!semanticRecorderState_ || recorderState_.recorderLockRequired) return;
+  semanticRecorderState_->stBindingPins.endEpoch(
+      [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); }, releaseStBindingPinEntry);
+}
+
+void D3D9DeviceImpl::evictUnboundStBindingPins() noexcept {
+  if (!semanticRecorderState_ || recorderState_.recorderLockRequired) return;
+  semanticRecorderState_->stBindingPins.evictUnbound(
+      [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); }, releaseStBindingPinEntry);
+}
+
+void D3D9DeviceImpl::drainStBindingPins() noexcept {
+  if (!semanticRecorderState_) return;
+  semanticRecorderState_->stBindingPins.drainAll(releaseStBindingPinEntry);
+}
+
+void D3D9DeviceImpl::assignTextureSlotOwned(std::size_t slot,
+                                            IDirect3DBaseTexture9* newVal) noexcept {
+  IDirect3DBaseTexture9*& slotRef = textures_[slot];
+  if (slotRef == newVal) return;
+  if (newVal) d3d9PeAcquirePrivateRef(newVal);
+  const bool wasBorrowed =
+      semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeTextureBorrowed(slot);
+  clearFastTextureTrust(slot);
+  IDirect3DBaseTexture9* const prev = slotRef;
+  slotRef = newVal;
+  if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
+}
+
+void D3D9DeviceImpl::adoptTextureSlotOwned(std::size_t slot,
+                                           IDirect3DBaseTexture9* ownedRef) noexcept {
+  IDirect3DBaseTexture9*& slotRef = textures_[slot];
+  if (slotRef == ownedRef) {
+    if (ownedRef) d3d9PeReleasePrivateRef(ownedRef);
+    return;
+  }
+  const bool wasBorrowed =
+      semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeTextureBorrowed(slot);
+  clearFastTextureTrust(slot);
+  IDirect3DBaseTexture9* const prev = slotRef;
+  slotRef = ownedRef;
+  if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
+}
+
+void D3D9DeviceImpl::assignStreamSlotOwned(std::size_t slot,
+                                           IDirect3DVertexBuffer9* newVal) noexcept {
+  IDirect3DVertexBuffer9*& slotRef = streamSrc_[slot];
+  if (slotRef == newVal) return;
+  if (newVal) d3d9PeAcquirePrivateRef(newVal);
+  const bool wasBorrowed =
+      semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeStreamBorrowed(slot);
+  clearFastStreamTrust(slot);
+  IDirect3DVertexBuffer9* const prev = slotRef;
+  slotRef = newVal;
+  if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
+}
+
+void D3D9DeviceImpl::adoptStreamSlotOwned(std::size_t slot,
+                                          IDirect3DVertexBuffer9* ownedRef) noexcept {
+  IDirect3DVertexBuffer9*& slotRef = streamSrc_[slot];
+  if (slotRef == ownedRef) {
+    if (ownedRef) d3d9PeReleasePrivateRef(ownedRef);
+    return;
+  }
+  const bool wasBorrowed =
+      semanticRecorderState_ && semanticRecorderState_->stBindingPins.takeStreamBorrowed(slot);
+  clearFastStreamTrust(slot);
+  IDirect3DVertexBuffer9* const prev = slotRef;
+  slotRef = ownedRef;
+  if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::PresentEx(const RECT* src, const RECT* dst, HWND wnd,

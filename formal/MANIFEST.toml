@@ -1125,7 +1125,7 @@ bound_sources = [
   "src/d3d9/pe/abi/d3d9_pe_nv_plane.hpp",
   "src/d3d9/pe/lifetime/d3d9_pe_st_binding_pin.hpp",
   "src/d3d9/pe/device/d3d9_pe_device_recorder_draw.cpp",
-  "src/d3d9/pe/recorder/d3d9_pe_semantic_direct_draw.inc.hpp",
+  "src/d3d9/pe/recorder/d3d9_pe_semantic_direct_draw.hpp",
   "src/d3d9/pe/resources/d3d9_pe_device_child_buffer.cpp",
   "src/d3d9/pe/device/d3d9_pe_device_recorder_upload.cpp",
   "src/d3d9/core/core_texture.cpp",

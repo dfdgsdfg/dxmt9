@@ -1,12 +1,15 @@
 /* src/d3d9/pe/d3d9_pe_device_com_resources.cpp — D3D9DeviceImpl resource/swapchain cold COM methods. */
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/device/d3d9_pe_device_com_cold_helpers.hpp"
 #include "pe/device/d3d9_pe_d3dkmt_shared.hpp"
-#include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"
+#include "pe/lifetime/d3d9_pe_com_cache.hpp"
+#include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
 #include "pe/state/d3d9_pe_stateblock_fault.hpp"
 #include "config/generated/dxmt9_config_policy_tables.generated.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
+#include "wire/d3d9_raster_status.hpp"
 #include "wire/d3d9_vidmem_accounting.hpp"
 
 #include <algorithm>
@@ -15,13 +18,7 @@
 #include <new>
 #include <vector>
 
-namespace {
-
-#include "pe/device/d3d9_pe_device_com_cold_helpers.inc.hpp"
-
-#include "pe/device/d3d9_pe_device_com_shader_validators.inc.hpp"
-
-}  // namespace
+using namespace dxmt9::d3d9::pe::device_cold;
 
 namespace {
 constexpr UINT kPeMaxTextureExtent = 16384u;

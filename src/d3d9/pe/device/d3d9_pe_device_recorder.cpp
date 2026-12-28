@@ -8,7 +8,10 @@
 // @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
 #include "pe/recorder/d3d9_pe_append_preparation.hpp"
+#include "pe/recorder/d3d9_pe_recorder_settlement.hpp"
+#include "pe/recorder/d3d9_pe_recorder_transaction.hpp"
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
 #include "pe/device/d3d9_pe_trace.hpp"
 #include "wire/d3d9_present_pacing_policy.hpp"

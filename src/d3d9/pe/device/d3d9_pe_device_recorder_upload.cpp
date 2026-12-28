@@ -2,6 +2,7 @@
 // @formal-binding: domain=pe tla=formal/tla/pe/PeDynamicMirrorAndCoalesce.tla
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
+#include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
 #include "pe/recorder/d3d9_pe_append_preparation.hpp"
 #include "pe/device/d3d9_pe_trace.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
