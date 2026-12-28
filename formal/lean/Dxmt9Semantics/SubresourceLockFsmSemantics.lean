@@ -233,7 +233,13 @@ def planPeSubresourceUnlock (kind : PeSubresourceKind) (curState : SubresourceLo
         , markAutogenDirty := false
         , acceptRedundantBridgeInvalidCallAsOk := true
         , nextStateOnFailure := .idle }
-      | .texture2D | .cubeFace =>
+      | .texture2D =>
+        { route := .bridge
+        , bridgeFlush := .textureHazardFlush
+        , markAutogenDirty := false
+        , acceptRedundantBridgeInvalidCallAsOk := true
+        , nextStateOnFailure := .idle }
+      | .cubeFace =>
         { route := .bridge
         , bridgeFlush := .textureHazardFlush
         , markAutogenDirty := false
@@ -259,8 +265,8 @@ def planPeSubresourceUnlock (kind : PeSubresourceKind) (curState : SubresourceLo
         .textureHazardFlush
     let acceptRedundant :=
       match kind with
-      | .texture2DSurface => true
-      | .texture2D | .cubeFace | .cubeSurface | .standaloneSurface => false
+      | .texture2DSurface | .texture2D => true
+      | .cubeFace | .cubeSurface | .standaloneSurface => false
     { route := .bridge
     , bridgeFlush := flushKind
     , markAutogenDirty := texOwned && isLevel0 && writable
@@ -509,6 +515,16 @@ theorem peSubresourceUnlock_umaCommit_only_from_umaLocked
   · simp [planPeSubresourceUnlock]
   · simp [planPeSubresourceUnlock]
   · simp [planPeSubresourceUnlock]
+
+theorem peSubresourceUnlock_texture2D_accepts_redundant
+    (isLevel0 : Bool) (lockFlags pool : Nat) (useSurfaceHazardFlush : Bool) :
+    (planPeSubresourceUnlock .texture2D .idle false isLevel0 lockFlags pool
+      useSurfaceHazardFlush).acceptRedundantBridgeInvalidCallAsOk = true ∧
+    (planPeSubresourceUnlock .texture2D .bridgeLocked false isLevel0 lockFlags pool
+      useSurfaceHazardFlush).acceptRedundantBridgeInvalidCallAsOk = true ∧
+    (planPeSubresourceUnlock .cubeFace .idle false isLevel0 lockFlags pool
+      useSurfaceHazardFlush).acceptRedundantBridgeInvalidCallAsOk = false :=
+  ⟨rfl, rfl, rfl⟩
 
 theorem providerBufferUnlockDrain_uma_and_dtu_never_drain
     (lastLockSucceeded lastLockReadOnly : Bool) (pool usage lockFlags : Nat)

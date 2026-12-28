@@ -64,3 +64,11 @@ import Dxmt9D3d8
 #print axioms Dxmt9D3d8.WrapperCache.inv_preserved_adoptNew
 #print axioms Dxmt9D3d8.WrapperCache.adoptNew_oom_releases_inner
 #print axioms Dxmt9D3d8.WrapperCache.buggy_adopt_extra_addref_violates_inv
+#print axioms Dxmt9D3d8.WrapperCache.pinnedInv_init
+#print axioms Dxmt9D3d8.WrapperCache.pinnedInv_preserved_wrapGet
+#print axioms Dxmt9D3d8.WrapperCache.pinnedInv_preserved_addRef
+#print axioms Dxmt9D3d8.WrapperCache.pinnedInv_preserved_release
+#print axioms Dxmt9D3d8.WrapperCache.pinnedInv_preserved_unpin
+#print axioms Dxmt9D3d8.WrapperCache.pinned_release_zero_keeps_alive_and_frees_inner
+#print axioms Dxmt9D3d8.WrapperCache.pinned_unpin_after_zero_reclaims_all
+#print axioms Dxmt9D3d8.WrapperCache.buggy_pinned_controls_violate_inv

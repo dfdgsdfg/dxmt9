@@ -206,12 +206,121 @@ HRESULT getContainerImpl(D3D8Device* device, InnerSurfOrVolT* inner9, REFIID rii
 // IDirect3DSurface8 (inherits directly from IUnknown)
 // ============================================================================
 
-class D3D8Surface final
-    : public D3D8CachedWrapperBase<D3D8Surface, IDirect3DSurface8, d3d9::IDirect3DSurface9> {
-  using Base = D3D8CachedWrapperBase<D3D8Surface, IDirect3DSurface8, d3d9::IDirect3DSurface9>;
+enum class SurfaceOwnerKind : std::uint8_t {
+  Standalone = 0u,
+  ContainerPinned = 1u,
+  TextureSubLevel = 2u,
+};
 
+class D3D8Surface final : public IDirect3DSurface8 {
 public:
-  using Base::Base;
+  // Standalone (wrapSurface): acquires inner_ + device_ refs.
+  D3D8Surface(D3D8Device* device, d3d9::IDirect3DSurface9* inner)
+      : device_(device), inner_(inner), ownerKind_(SurfaceOwnerKind::Standalone) {
+    device_->AddRef();
+    inner_->AddRef();
+  }
+  // Standalone (adoptSurface): adopts caller's inner_ ref, acquires device_ ref.
+  D3D8Surface(D3D8Device* device, d3d9::IDirect3DSurface9* inner, AdoptInnerRef)
+      : device_(device), inner_(inner), ownerKind_(SurfaceOwnerKind::Standalone) {
+    device_->AddRef();
+  }
+  // ContainerPinned (wrapPinnedSurface): acquires inner_ + device_ refs, pinned until Reset/destroy.
+  struct ContainerPinnedTag {};
+  D3D8Surface(D3D8Device* device, d3d9::IDirect3DSurface9* inner, ContainerPinnedTag)
+      : device_(device),
+        inner_(inner),
+        ownerKind_(SurfaceOwnerKind::ContainerPinned),
+        pinned_(true) {
+    device_->AddRef();
+    inner_->AddRef();
+  }
+  // TextureSubLevel (wrapTextureSubSurface): delegates AddRef/Release to parentTex_; holds no
+  // inner_ or device_ refs of its own.
+  D3D8Surface(D3D8Device* device, d3d9::IDirect3DSurface9* inner,
+              IDirect3DBaseTexture8* parentTex)
+      : refCount_(0u),
+        device_(device),
+        inner_(inner),
+        parentTex_(parentTex),
+        ownerKind_(SurfaceOwnerKind::TextureSubLevel) {
+    parentTex_->AddRef();
+  }
+  // Parent refs are released exclusively on extRefs 1 -> 0 outside wrapperCache_.mutex(),
+  // or via releaseParentRefsOnAbort() on construction/registration failure.
+  ~D3D8Surface() = default;
+
+  void releaseParentRefsOnAbort() noexcept {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      if (parentTex_) parentTex_->Release();
+      return;
+    }
+    if (inner_) inner_->Release();
+    if (device_) device_->Release();
+  }
+
+  d3d9::IDirect3DSurface9* inner9() const noexcept { return inner_; }
+  SurfaceOwnerKind ownerKind() const noexcept { return ownerKind_; }
+  bool isPinned() const noexcept { return pinned_; }
+
+  bool tryPinLocked() noexcept {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel || pinned_) return false;
+    ownerKind_ = SurfaceOwnerKind::ContainerPinned;
+    pinned_ = true;
+    return true;
+  }
+  void undoPinLocked() noexcept {
+    pinned_ = false;
+    ownerKind_ = SurfaceOwnerKind::Standalone;
+  }
+  // Returns true if wrapper should be erased from cache and deleted after unlocking.
+  bool unpinLocked() noexcept {
+    pinned_ = false;
+    return refCount_.load(std::memory_order_relaxed) == 0u;
+  }
+
+  ULONG addRefLocked() noexcept {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      return parentTex_->AddRef();
+    }
+    const ULONG prev = refCount_.load(std::memory_order_relaxed);
+    if (prev == 0u) {
+      inner_->AddRef();
+      device_->AddRef();
+      refCount_.store(1u, std::memory_order_release);
+      return 1u;
+    }
+    return refCount_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      return parentTex_->AddRef();
+    }
+    ULONG cur = refCount_.load(std::memory_order_relaxed);
+    while (cur >= 1u) {
+      if (refCount_.compare_exchange_weak(cur, cur + 1u, std::memory_order_relaxed,
+                                          std::memory_order_relaxed)) {
+        return cur + 1u;
+      }
+    }
+    std::lock_guard<std::mutex> lock(device_->wrapperCache().mutex());
+    return addRefLocked();
+  }
+
+  ULONG STDMETHODCALLTYPE Release() noexcept override {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      return parentTex_->Release();
+    }
+    ULONG cur = refCount_.load(std::memory_order_relaxed);
+    while (cur > 1u) {
+      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
+                                          std::memory_order_relaxed)) {
+        return cur - 1u;
+      }
+    }
+    return releaseSlow();
+  }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -222,6 +331,24 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
+  }
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
+    if (!ppDev) return D3DERR_INVALIDCALL;
+    device_->AddRef();
+    *ppDev = device_;
+    return S_OK;
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
+    return inner_->SetPrivateData(guid, data, size, flags);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
+    return inner_->GetPrivateData(guid, data, size);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
+    return inner_->FreePrivateData(guid);
   }
   HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) noexcept override {
     return getContainerImpl(device_, inner_, riid, ppContainer);
@@ -242,18 +369,109 @@ public:
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
     return inner_->UnlockRect();
   }
+
+private:
+  [[gnu::cold]] [[gnu::noinline]] ULONG releaseSlow() noexcept {
+    ULONG remaining = 0u;
+    bool destroySelf = false;
+    bool releaseParents = false;
+    D3D8Device* dev = nullptr;
+    d3d9::IDirect3DSurface9* inner9 = nullptr;
+    {
+      D3D8WrapperCache& cache = device_->wrapperCache();
+      std::lock_guard<std::mutex> lock(cache.mutex());
+      const ULONG cur = refCount_.load(std::memory_order_relaxed);
+      if (cur == 0u) {
+        return 0u;
+      }
+      remaining = refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+      if (remaining == 0u) {
+        releaseParents = true;
+        dev = device_;
+        inner9 = inner_;
+        if (!pinned_) {
+          cache.eraseLocked(static_cast<const void*>(inner9));
+          destroySelf = true;
+        }
+      }
+    }
+    if (destroySelf) {
+      delete this;
+    }
+    if (releaseParents) {
+      inner9->Release();
+      dev->Release();
+    }
+    return remaining;
+  }
+
+  std::atomic<ULONG> refCount_{1u};
+  D3D8Device* device_ = nullptr;
+  d3d9::IDirect3DSurface9* inner_ = nullptr;
+  IDirect3DBaseTexture8* parentTex_ = nullptr;
+  SurfaceOwnerKind ownerKind_ = SurfaceOwnerKind::Standalone;
+  bool pinned_ = false;
 };
 
 // ============================================================================
 // IDirect3DVolume8 (inherits directly from IUnknown)
 // ============================================================================
 
-class D3D8Volume final
-    : public D3D8CachedWrapperBase<D3D8Volume, IDirect3DVolume8, d3d9::IDirect3DVolume9> {
-  using Base = D3D8CachedWrapperBase<D3D8Volume, IDirect3DVolume8, d3d9::IDirect3DVolume9>;
-
+class D3D8Volume final : public IDirect3DVolume8 {
 public:
-  using Base::Base;
+  D3D8Volume(D3D8Device* device, d3d9::IDirect3DVolume9* inner)
+      : device_(device), inner_(inner), ownerKind_(SurfaceOwnerKind::Standalone) {
+    device_->AddRef();
+    inner_->AddRef();
+  }
+  D3D8Volume(D3D8Device* device, d3d9::IDirect3DVolume9* inner,
+             IDirect3DBaseTexture8* parentTex)
+      : refCount_(0u),
+        device_(device),
+        inner_(inner),
+        parentTex_(parentTex),
+        ownerKind_(SurfaceOwnerKind::TextureSubLevel) {
+    parentTex_->AddRef();
+  }
+  ~D3D8Volume() = default;
+
+  void releaseParentRefsOnAbort() noexcept {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      if (parentTex_) parentTex_->Release();
+      return;
+    }
+    if (inner_) inner_->Release();
+    if (device_) device_->Release();
+  }
+
+  d3d9::IDirect3DVolume9* inner9() const noexcept { return inner_; }
+
+  ULONG addRefLocked() noexcept {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      return parentTex_->AddRef();
+    }
+    return refCount_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      return parentTex_->AddRef();
+    }
+    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  }
+  ULONG STDMETHODCALLTYPE Release() noexcept override {
+    if (ownerKind_ == SurfaceOwnerKind::TextureSubLevel) {
+      return parentTex_->Release();
+    }
+    ULONG cur = refCount_.load(std::memory_order_relaxed);
+    while (cur > 1u) {
+      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
+                                          std::memory_order_relaxed)) {
+        return cur - 1u;
+      }
+    }
+    return releaseSlow();
+  }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -264,6 +482,24 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
+  }
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
+    if (!ppDev) return D3DERR_INVALIDCALL;
+    device_->AddRef();
+    *ppDev = device_;
+    return S_OK;
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
+    return inner_->SetPrivateData(guid, data, size, flags);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
+    return inner_->GetPrivateData(guid, data, size);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
+    return inner_->FreePrivateData(guid);
   }
   HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) noexcept override {
     return getContainerImpl(device_, inner_, riid, ppContainer);
@@ -285,6 +521,37 @@ public:
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
     return inner_->UnlockBox();
   }
+
+private:
+  [[gnu::cold]] [[gnu::noinline]] ULONG releaseSlow() noexcept {
+    ULONG remaining = 0u;
+    bool destroySelf = false;
+    D3D8Device* dev = nullptr;
+    d3d9::IDirect3DVolume9* inner9 = nullptr;
+    {
+      D3D8WrapperCache& cache = device_->wrapperCache();
+      std::lock_guard<std::mutex> lock(cache.mutex());
+      remaining = refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+      if (remaining == 0u) {
+        dev = device_;
+        inner9 = inner_;
+        cache.eraseLocked(static_cast<const void*>(inner9));
+        destroySelf = true;
+      }
+    }
+    if (destroySelf) {
+      delete this;
+      inner9->Release();
+      dev->Release();
+    }
+    return remaining;
+  }
+
+  std::atomic<ULONG> refCount_{1u};
+  D3D8Device* device_ = nullptr;
+  d3d9::IDirect3DVolume9* inner_ = nullptr;
+  IDirect3DBaseTexture8* parentTex_ = nullptr;
+  SurfaceOwnerKind ownerKind_ = SurfaceOwnerKind::Standalone;
 };
 
 // ============================================================================
@@ -298,6 +565,7 @@ public:
     device_->AddRef();
   }
   ~D3D8SwapChain() {
+    releasePinnedSurfaceList(device_, pinnedSurfaces_);
     inner_->Release();
     device_->Release();
   }
@@ -333,7 +601,7 @@ public:
     const HRESULT hr =
         inner_->GetBackBuffer(backBuffer, static_cast<d3d9::D3DBACKBUFFER_TYPE>(type), &surf9);
     if (FAILED(hr) || !surf9) return hr;
-    *ppBB = wrapSurface(device_, surf9);
+    *ppBB = wrapPinnedSurface(device_, pinnedSurfaces_, surf9);
     surf9->Release();
     return *ppBB ? S_OK : E_OUTOFMEMORY;
   }
@@ -342,6 +610,7 @@ private:
   std::atomic<ULONG> refCount_{1u};
   D3D8Device* device_ = nullptr;
   d3d9::IDirect3DSwapChain9* inner_ = nullptr;
+  std::vector<D3D8Surface*> pinnedSurfaces_{};
 };
 
 // ============================================================================
@@ -458,6 +727,7 @@ public:
     gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::Texture2D,
                                   static_cast<IDirect3DBaseTexture8*>(this));
   }
+  ~D3D8Texture() { releaseTextureSubSurfaces(device_, ownedLevels_); }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -509,7 +779,7 @@ public:
     d3d9::IDirect3DSurface9* surf9 = nullptr;
     const HRESULT hr = inner_->GetSurfaceLevel(level, &surf9);
     if (FAILED(hr) || !surf9) return hr;
-    *ppSurf = wrapSurface(device_, surf9);
+    *ppSurf = wrapTextureSubSurface(device_, this, ownedLevels_, surf9);
     surf9->Release();
     return *ppSurf ? S_OK : E_OUTOFMEMORY;
   }
@@ -525,6 +795,9 @@ public:
       const RECT* pRect) noexcept override {
     return inner_->AddDirtyRect(pRect);
   }
+
+private:
+  std::vector<D3D8Surface*> ownedLevels_{};
 };
 
 class D3D8CubeTexture final
@@ -543,6 +816,7 @@ public:
     gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::CubeTexture,
                                   static_cast<IDirect3DBaseTexture8*>(this));
   }
+  ~D3D8CubeTexture() { releaseTextureSubSurfaces(device_, ownedLevels_); }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -595,7 +869,7 @@ public:
     const HRESULT hr = inner_->GetCubeMapSurface(static_cast<d3d9::D3DCUBEMAP_FACES>(face), level,
                                                  &surf9);
     if (FAILED(hr) || !surf9) return hr;
-    *ppSurf = wrapSurface(device_, surf9);
+    *ppSurf = wrapTextureSubSurface(device_, this, ownedLevels_, surf9);
     surf9->Release();
     return *ppSurf ? S_OK : E_OUTOFMEMORY;
   }
@@ -613,6 +887,9 @@ public:
       D3DCUBEMAP_FACES face, const RECT* pRect) noexcept override {
     return inner_->AddDirtyRect(static_cast<d3d9::D3DCUBEMAP_FACES>(face), pRect);
   }
+
+private:
+  std::vector<D3D8Surface*> ownedLevels_{};
 };
 
 class D3D8VolumeTexture final
@@ -632,6 +909,7 @@ public:
     gPeD3d8VtableRegistry.publish(PeD3d8VtableKind::VolumeTexture,
                                   static_cast<IDirect3DBaseTexture8*>(this));
   }
+  ~D3D8VolumeTexture() { releaseTextureSubVolumes(device_, ownedLevels_); }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -683,7 +961,7 @@ public:
     d3d9::IDirect3DVolume9* vol9 = nullptr;
     const HRESULT hr = inner_->GetVolumeLevel(level, &vol9);
     if (FAILED(hr) || !vol9) return hr;
-    *ppVol = wrapVolume(device_, vol9);
+    *ppVol = wrapTextureSubVolume(device_, this, ownedLevels_, vol9);
     vol9->Release();
     return *ppVol ? S_OK : E_OUTOFMEMORY;
   }
@@ -700,6 +978,9 @@ public:
       const D3DBOX* pBox) noexcept override {
     return inner_->AddDirtyBox(reinterpret_cast<const d3d9::D3DBOX*>(pBox));
   }
+
+private:
+  std::vector<D3D8Volume*> ownedLevels_{};
 };
 
 // ============================================================================
@@ -707,11 +988,234 @@ public:
 // ============================================================================
 
 IDirect3DSurface8* wrapSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9) {
-  return getOrCreateWrapper<D3D8Surface>(device, inner9);
+  if (!device || !inner9) return nullptr;
+  D3D8Surface* toAbort = nullptr;
+  D3D8Surface* out = nullptr;
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    if (void* cachedPtr = cache.findLocked(static_cast<const void*>(inner9))) {
+      auto* existing = static_cast<D3D8Surface*>(cachedPtr);
+      existing->addRefLocked();
+      return existing;
+    }
+    auto* created = new (std::nothrow) D3D8Surface(device, inner9);
+    if (!created) return nullptr;
+    if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+      toAbort = created;
+    } else {
+      out = created;
+    }
+  }
+  if (toAbort) {
+    toAbort->releaseParentRefsOnAbort();
+    delete toAbort;
+    return nullptr;
+  }
+  return out;
+}
+
+IDirect3DSurface8* wrapPinnedSurface(D3D8Device* device, std::vector<D3D8Surface*>& pinList,
+                                     d3d9::IDirect3DSurface9* inner9) {
+  if (!device || !inner9) return nullptr;
+  D3D8Surface* toAbort = nullptr;
+  D3D8Surface* out = nullptr;
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    if (void* cachedPtr = cache.findLocked(static_cast<const void*>(inner9))) {
+      auto* existing = static_cast<D3D8Surface*>(cachedPtr);
+      if (existing->tryPinLocked()) {
+        try {
+          pinList.push_back(existing);
+        } catch (...) {
+          existing->undoPinLocked();
+          return nullptr;
+        }
+      }
+      existing->addRefLocked();
+      return existing;
+    }
+    auto* created = new (std::nothrow) D3D8Surface(device, inner9, D3D8Surface::ContainerPinnedTag{});
+    if (!created) return nullptr;
+    if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+      toAbort = created;
+    } else {
+      try {
+        pinList.push_back(created);
+        out = created;
+      } catch (...) {
+        cache.eraseLocked(static_cast<const void*>(inner9));
+        toAbort = created;
+      }
+    }
+  }
+  if (toAbort) {
+    toAbort->releaseParentRefsOnAbort();
+    delete toAbort;
+    return nullptr;
+  }
+  return out;
+}
+
+void releasePinnedSurfaceList(D3D8Device* device, std::vector<D3D8Surface*>& pinList) noexcept {
+  if (!device || pinList.empty()) return;
+  std::vector<D3D8Surface*> localPins;
+  std::vector<D3D8Surface*> toDelete;
+  localPins.swap(pinList);
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    for (D3D8Surface* surf : localPins) {
+      if (!surf) continue;
+      if (surf->unpinLocked()) {
+        cache.eraseLocked(static_cast<const void*>(surf->inner9()));
+        try {
+          toDelete.push_back(surf);
+        } catch (...) {
+          // Best effort on OOM during teardown; avoid throwing across noexcept boundary.
+        }
+      }
+    }
+  }
+  for (D3D8Surface* surf : toDelete) {
+    delete surf;
+  }
+}
+
+IDirect3DSurface8* wrapTextureSubSurface(D3D8Device* device, IDirect3DBaseTexture8* parentTex8,
+                                         std::vector<D3D8Surface*>& ownedLevels,
+                                         d3d9::IDirect3DSurface9* inner9) {
+  if (!device || !parentTex8 || !inner9) return nullptr;
+  D3D8Surface* toAbort = nullptr;
+  D3D8Surface* out = nullptr;
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    if (void* cachedPtr = cache.findLocked(static_cast<const void*>(inner9))) {
+      auto* existing = static_cast<D3D8Surface*>(cachedPtr);
+      existing->addRefLocked();
+      return existing;
+    }
+    auto* created = new (std::nothrow) D3D8Surface(device, inner9, parentTex8);
+    if (!created) return nullptr;
+    if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+      toAbort = created;
+    } else {
+      try {
+        ownedLevels.push_back(created);
+        out = created;
+      } catch (...) {
+        cache.eraseLocked(static_cast<const void*>(inner9));
+        toAbort = created;
+      }
+    }
+  }
+  if (toAbort) {
+    toAbort->releaseParentRefsOnAbort();
+    delete toAbort;
+    return nullptr;
+  }
+  return out;
+}
+
+void releaseTextureSubSurfaces(D3D8Device* device,
+                               std::vector<D3D8Surface*>& ownedLevels) noexcept {
+  if (!device || ownedLevels.empty()) return;
+  std::vector<D3D8Surface*> localLevels;
+  localLevels.swap(ownedLevels);
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    for (D3D8Surface* surf : localLevels) {
+      if (!surf) continue;
+      cache.eraseLocked(static_cast<const void*>(surf->inner9()));
+    }
+  }
+  for (D3D8Surface* surf : localLevels) {
+    delete surf;
+  }
 }
 
 IDirect3DVolume8* wrapVolume(D3D8Device* device, d3d9::IDirect3DVolume9* inner9) {
-  return getOrCreateWrapper<D3D8Volume>(device, inner9);
+  if (!device || !inner9) return nullptr;
+  D3D8Volume* toAbort = nullptr;
+  D3D8Volume* out = nullptr;
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    if (void* cachedPtr = cache.findLocked(static_cast<const void*>(inner9))) {
+      auto* existing = static_cast<D3D8Volume*>(cachedPtr);
+      existing->addRefLocked();
+      return existing;
+    }
+    auto* created = new (std::nothrow) D3D8Volume(device, inner9);
+    if (!created) return nullptr;
+    if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+      toAbort = created;
+    } else {
+      out = created;
+    }
+  }
+  if (toAbort) {
+    toAbort->releaseParentRefsOnAbort();
+    delete toAbort;
+    return nullptr;
+  }
+  return out;
+}
+
+IDirect3DVolume8* wrapTextureSubVolume(D3D8Device* device, IDirect3DBaseTexture8* parentTex8,
+                                       std::vector<D3D8Volume*>& ownedLevels,
+                                       d3d9::IDirect3DVolume9* inner9) {
+  if (!device || !parentTex8 || !inner9) return nullptr;
+  D3D8Volume* toAbort = nullptr;
+  D3D8Volume* out = nullptr;
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    if (void* cachedPtr = cache.findLocked(static_cast<const void*>(inner9))) {
+      auto* existing = static_cast<D3D8Volume*>(cachedPtr);
+      existing->addRefLocked();
+      return existing;
+    }
+    auto* created = new (std::nothrow) D3D8Volume(device, inner9, parentTex8);
+    if (!created) return nullptr;
+    if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+      toAbort = created;
+    } else {
+      try {
+        ownedLevels.push_back(created);
+        out = created;
+      } catch (...) {
+        cache.eraseLocked(static_cast<const void*>(inner9));
+        toAbort = created;
+      }
+    }
+  }
+  if (toAbort) {
+    toAbort->releaseParentRefsOnAbort();
+    delete toAbort;
+    return nullptr;
+  }
+  return out;
+}
+
+void releaseTextureSubVolumes(D3D8Device* device, std::vector<D3D8Volume*>& ownedLevels) noexcept {
+  if (!device || ownedLevels.empty()) return;
+  std::vector<D3D8Volume*> localLevels;
+  localLevels.swap(ownedLevels);
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    for (D3D8Volume* vol : localLevels) {
+      if (!vol) continue;
+      cache.eraseLocked(static_cast<const void*>(vol->inner9()));
+    }
+  }
+  for (D3D8Volume* vol : localLevels) {
+    delete vol;
+  }
 }
 
 IDirect3DTexture8* wrapTexture(D3D8Device* device, d3d9::IDirect3DTexture9* inner9) {
@@ -751,7 +1255,24 @@ IDirect3DIndexBuffer8* wrapIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexB
 }
 
 IDirect3DSurface8* adoptSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9) {
-  return adoptNewWrapper<D3D8Surface>(device, inner9);
+  if (!device || !inner9) return nullptr;
+  auto* created = new (std::nothrow) D3D8Surface(device, inner9, adoptInnerRef);
+  if (!created) {
+    inner9->Release();
+    return nullptr;
+  }
+  bool inserted = false;
+  {
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
+    inserted = cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created));
+  }
+  if (!inserted) {
+    created->releaseParentRefsOnAbort();
+    delete created;
+    return nullptr;
+  }
+  return created;
 }
 
 IDirect3DTexture8* adoptTexture(D3D8Device* device, d3d9::IDirect3DTexture9* inner9) {

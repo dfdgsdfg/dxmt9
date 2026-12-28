@@ -320,6 +320,7 @@ protected:
   void assertStateThreadConfined() const noexcept {
     DXMT9_ASSERT_OWNED_BY_OR_LOCKED(stateOwnership_, stateLockRequired_);
   }
+  void releasePinnedSurfaces() noexcept;
 
   std::atomic<ULONG> refCount_{1u};
   D3D8Factory* factory_ = nullptr;
@@ -329,9 +330,12 @@ protected:
   bool stateLockRequired_ = false;
   bool vsShadowSynced_ = false;
   bool psShadowSynced_ = false;
+  bool rtChangedSinceReset_ = false;
+  bool dsChangedSinceReset_ = false;
   [[no_unique_address]] dxmt9::core::ThreadOwnershipToken stateOwnership_{};
 
   D3D8WrapperCache wrapperCache_{};
+  std::vector<D3D8Surface*> pinnedSurfaces_{};
   std::mutex stateMutex_{};
   D3d8ShadowState shadow_{};
   bool recordingStateBlock_ = false;
@@ -354,7 +358,18 @@ D3D8Device* createD3D8Device(D3D8Factory* factory, d3d9::IDirect3DDevice9* inner
 // ============================================================================
 
 IDirect3DSurface8* wrapSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9);
+IDirect3DSurface8* wrapPinnedSurface(D3D8Device* device, std::vector<D3D8Surface*>& pinList,
+                                     d3d9::IDirect3DSurface9* inner9);
+void releasePinnedSurfaceList(D3D8Device* device, std::vector<D3D8Surface*>& pinList) noexcept;
+IDirect3DSurface8* wrapTextureSubSurface(D3D8Device* device, IDirect3DBaseTexture8* parentTex8,
+                                         std::vector<D3D8Surface*>& ownedLevels,
+                                         d3d9::IDirect3DSurface9* inner9);
+void releaseTextureSubSurfaces(D3D8Device* device, std::vector<D3D8Surface*>& ownedLevels) noexcept;
 IDirect3DVolume8* wrapVolume(D3D8Device* device, d3d9::IDirect3DVolume9* inner9);
+IDirect3DVolume8* wrapTextureSubVolume(D3D8Device* device, IDirect3DBaseTexture8* parentTex8,
+                                       std::vector<D3D8Volume*>& ownedLevels,
+                                       d3d9::IDirect3DVolume9* inner9);
+void releaseTextureSubVolumes(D3D8Device* device, std::vector<D3D8Volume*>& ownedLevels) noexcept;
 IDirect3DTexture8* wrapTexture(D3D8Device* device, d3d9::IDirect3DTexture9* inner9);
 IDirect3DCubeTexture8* wrapCubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner9);
 IDirect3DVolumeTexture8* wrapVolumeTexture(D3D8Device* device,

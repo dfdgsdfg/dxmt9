@@ -493,7 +493,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
       } else {
         switch (kind) {
           case PeSubresourceKind::Texture2D:
-            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::TextureHazardFlush), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
+            return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::TextureHazardFlush), static_cast<bool>(false), static_cast<bool>(true), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
           case PeSubresourceKind::CubeFace:
             return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(PeSubresourceFlushKind::TextureHazardFlush), static_cast<bool>(false), static_cast<bool>(false), static_cast<SubresourceLockTag>(SubresourceLockTag::Idle)};
           case PeSubresourceKind::Texture2DSurface:
@@ -513,7 +513,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
       const auto cpuPoolMayWrite_2 = ((((pool) == (2u))) || (((pool) == (3u))));
       const auto skipFlush_3 = (((!(writable_1))) && ((!(cpuPoolMayWrite_2))));
       const auto flushKind_4 = ((skipFlush_3) ? (PeSubresourceFlushKind::None) : (((useSurfaceHazardFlush) ? (PeSubresourceFlushKind::SurfaceHazardFlush) : (PeSubresourceFlushKind::TextureHazardFlush))));
-      const auto acceptRedundant_5 = (((kind) == PeSubresourceKind::Texture2D) ? (false) : ((((kind) == PeSubresourceKind::CubeFace) ? (false) : ((((kind) == PeSubresourceKind::Texture2DSurface) ? (true) : ((((kind) == PeSubresourceKind::CubeSurface) ? (false) : ((((kind) == PeSubresourceKind::StandaloneSurface) ? (false) : (false))))))))));
+      const auto acceptRedundant_5 = (((kind) == PeSubresourceKind::Texture2D) ? (true) : ((((kind) == PeSubresourceKind::CubeFace) ? (false) : ((((kind) == PeSubresourceKind::Texture2DSurface) ? (true) : ((((kind) == PeSubresourceKind::CubeSurface) ? (false) : ((((kind) == PeSubresourceKind::StandaloneSurface) ? (false) : (false))))))))));
       return PeSubresourceUnlockPlan{static_cast<PeSubresourceUnlockRoute>(PeSubresourceUnlockRoute::Bridge), static_cast<PeSubresourceFlushKind>(flushKind_4), static_cast<bool>(((((texOwned_0) && (isLevel0))) && (writable_1))), static_cast<bool>(acceptRedundant_5), static_cast<SubresourceLockTag>(SubresourceLockTag::BridgeLocked)};
     }
     case SubresourceLockTag::UmaLocked: {

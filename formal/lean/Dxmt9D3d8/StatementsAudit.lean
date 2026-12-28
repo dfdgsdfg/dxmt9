@@ -45,3 +45,14 @@ example : ∀ st : Dxmt9D3d8.WrapperCache.State,
     st.cached = false →
     Dxmt9D3d8.WrapperCache.Inv (Dxmt9D3d8.WrapperCache.adoptNew st) :=
   Dxmt9D3d8.WrapperCache.inv_preserved_adoptNew
+
+example : ∀ st st' : Dxmt9D3d8.WrapperCache.PinnedState,
+    Dxmt9D3d8.WrapperCache.PinnedInv st →
+    Dxmt9D3d8.WrapperCache.pinnedRelease st = some st' →
+    Dxmt9D3d8.WrapperCache.PinnedInv st' :=
+  Dxmt9D3d8.WrapperCache.pinnedInv_preserved_release
+
+example : ∀ st : Dxmt9D3d8.WrapperCache.PinnedState,
+    Dxmt9D3d8.WrapperCache.PinnedInv st →
+    Dxmt9D3d8.WrapperCache.PinnedInv (Dxmt9D3d8.WrapperCache.pinnedUnpin st) :=
+  Dxmt9D3d8.WrapperCache.pinnedInv_preserved_unpin

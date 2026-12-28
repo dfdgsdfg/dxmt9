@@ -152,6 +152,7 @@ D3D8Device::~D3D8Device() {
     if (slot->ps9) slot->ps9->Release();
   }
   psTable_.clear();
+  releasePinnedSurfaces();
   if (dev9_) {
     dev9_->Release();
     dev9_ = nullptr;
@@ -160,6 +161,10 @@ D3D8Device::~D3D8Device() {
     factory_->Release();
     factory_ = nullptr;
   }
+}
+
+void D3D8Device::releasePinnedSurfaces() noexcept {
+  releasePinnedSurfaceList(this, pinnedSurfaces_);
 }
 
 DXMT9_PE_EFFECT_PURE_BEGIN
@@ -341,6 +346,9 @@ HRESULT STDMETHODCALLTYPE D3D8Device::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept
   const HRESULT hr = dev9_->Reset(&pp9);
   if (SUCCEEDED(hr)) {
     writeBackPresentParams8(pp9, *pPP);
+    releasePinnedSurfaces();
+    rtChangedSinceReset_ = false;
+    dsChangedSinceReset_ = false;
     D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
     resetD3d8ShadowState(shadow_, (behaviorFlags_ & D3DCREATE_SOFTWARE_VERTEXPROCESSING) != 0u);
     vsShadowSynced_ = false;
@@ -369,7 +377,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetBackBuffer(UINT backBuffer, D3DBACKBUFF
   const HRESULT hr =
       dev9_->GetBackBuffer(0u, backBuffer, static_cast<d3d9::D3DBACKBUFFER_TYPE>(type), &surf9);
   if (FAILED(hr) || !surf9) return hr;
-  *ppBackBuffer = wrapSurface(this, surf9);
+  *ppBackBuffer = wrapPinnedSurface(this, pinnedSurfaces_, surf9);
   surf9->Release();
   return *ppBackBuffer ? S_OK : E_OUTOFMEMORY;
 }
@@ -587,15 +595,22 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderTarget(IDirect3DSurface8* pRT,
                                                       IDirect3DSurface8* pDS) noexcept {
   d3d9::IDirect3DSurface9* rt9 = unwrapSurface(pRT);
   d3d9::IDirect3DSurface9* ds9 = unwrapSurface(pDS);
-  if (__builtin_expect(fast9_ != nullptr, 1)) {
-    return fast9_->SetRenderTarget0AndDepthStencil(rt9, pRT != nullptr ? TRUE : FALSE, ds9);
-  }
   HRESULT hr = D3D_OK;
-  if (pRT != nullptr) {
-    hr = dev9_->SetRenderTarget(0u, rt9);
-    if (FAILED(hr)) return hr;
+  if (__builtin_expect(fast9_ != nullptr, 1)) {
+    hr = fast9_->SetRenderTarget0AndDepthStencil(rt9, pRT != nullptr ? TRUE : FALSE, ds9);
+  } else {
+    if (pRT != nullptr) {
+      hr = dev9_->SetRenderTarget(0u, rt9);
+    }
+    if (SUCCEEDED(hr)) {
+      hr = dev9_->SetDepthStencilSurface(ds9);
+    }
   }
-  return dev9_->SetDepthStencilSurface(ds9);
+  if (SUCCEEDED(hr)) {
+    if (pRT != nullptr) rtChangedSinceReset_ = true;
+    dsChangedSinceReset_ = true;
+  }
+  return hr;
 }
 
 DXMT9_PE_EFFECT_PURE_END
@@ -606,7 +621,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetRenderTarget(IDirect3DSurface8** ppRT) 
   d3d9::IDirect3DSurface9* surf9 = nullptr;
   const HRESULT hr = dev9_->GetRenderTarget(0u, &surf9);
   if (FAILED(hr) || !surf9) return hr;
-  *ppRT = wrapSurface(this, surf9);
+  *ppRT = !rtChangedSinceReset_ ? wrapPinnedSurface(this, pinnedSurfaces_, surf9)
+                                : wrapSurface(this, surf9);
   surf9->Release();
   return *ppRT ? S_OK : E_OUTOFMEMORY;
 }
@@ -617,7 +633,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetDepthStencilSurface(IDirect3DSurface8**
   d3d9::IDirect3DSurface9* surf9 = nullptr;
   const HRESULT hr = dev9_->GetDepthStencilSurface(&surf9);
   if (FAILED(hr) || !surf9) return hr;
-  *ppDS = wrapSurface(this, surf9);
+  *ppDS = !dsChangedSinceReset_ ? wrapPinnedSurface(this, pinnedSurfaces_, surf9)
+                                : wrapSurface(this, surf9);
   surf9->Release();
   return *ppDS ? S_OK : E_OUTOFMEMORY;
 }
