@@ -175,6 +175,12 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
   return ((((((((b) & (2147483648u))) == (0u))) && (((((b) & (2139095040u))) != (2139095040u))))) && (((b) >= (897988541u))));
 }
 
+// @lean-extracted: Dxmt9Semantics.Opt.f32BitsAbsGe1e3
+[[nodiscard]] inline constexpr bool f32BitsAbsGe1e3(std::uint32_t b) noexcept {
+  const auto mag_0 = ((b) & (2147483647u));
+  return ((((((mag_0) & (2139095040u))) != (2139095040u))) && (((mag_0) >= (981668463u))));
+}
+
 // @lean-extracted: Dxmt9Semantics.Opt.f32BitsGe0
 [[nodiscard]] inline constexpr bool f32BitsGe0(std::uint32_t b) noexcept {
   return ((((((b) & (2147483648u))) == (0u))) && (((((b) & (2139095040u))) != (2139095040u))));

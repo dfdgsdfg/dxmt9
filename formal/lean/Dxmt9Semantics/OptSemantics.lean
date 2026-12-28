@@ -924,6 +924,10 @@ theorem buggy_pre_abi_splat_dropping_shadow_z_refuted :
 def f32BitsGe1e6 (b : Nat) : Bool :=
   ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000) && (b >= 0x358637bd)
 
+def f32BitsAbsGe1e3 (b : Nat) : Bool :=
+  let mag := b &&& 0x7fffffff
+  ((mag &&& 0x7f800000) != 0x7f800000) && (mag >= 0x3a83126f)
+
 def f32BitsGe0 (b : Nat) : Bool :=
   ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)
 
@@ -1022,6 +1026,19 @@ def classifyPowStrengthReduceOrd (expNat : Nat) : Nat :=
   else if expNat == 8 then 5
   else if expNat == 16 then 6
   else 0
+
+theorem f32BitsAbsGe1e3_boundary_cases :
+    f32BitsAbsGe1e3 0xbf800000 = true ∧
+    f32BitsAbsGe1e3 0x3f800000 = true ∧
+    f32BitsAbsGe1e3 0x3a83126f = true ∧
+    f32BitsAbsGe1e3 0xba83126f = true ∧
+    f32BitsAbsGe1e3 0x00000000 = false ∧
+    f32BitsAbsGe1e3 0x80000000 = false ∧
+    f32BitsAbsGe1e3 0x3a03126f = false ∧
+    f32BitsAbsGe1e3 0x7f800000 = false ∧
+    f32BitsAbsGe1e3 0xff800000 = false ∧
+    f32BitsAbsGe1e3 0x7fc00000 = false := by
+  decide
 
 theorem vlkFromConstF32Bits_neg_zero_not_ge0 :
     f32BitsGe0 0x80000000 = false ∧

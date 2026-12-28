@@ -901,38 +901,56 @@ theorem evalSymS_mkSelect (O : ExtOracle) (mm : MathMode)
 -- Certified Packed Interval Transfer (`[lb, ubLe1]`, `R-VERIF-28.2`, `28.4`)
 -- ============================================================================
 
-/-- Packed 3-bit interval code:
+/-- Packed 4-bit interval code:
     - bits 0..1 (`c &&& 3`, clamped to `0..2`): `0 = unknown`, `1 = >= 0.0f`, `2 = >= 1.0e-6f`
-    - bit 2 (`(c &&& 4) != 0`): `true = <= 1.0f` -/
+    - bit 2 (`(c &&& 4) != 0`): `true = <= 1.0f`
+    - bit 3 (`(c &&& 8) != 0`): `true = finite and |x| >= 1.0e-3f` -/
 def vlkLb (c : Nat) : Nat := min 2 (c &&& 3)
 
 def vlkUbLe1 (c : Nat) : Bool := (c &&& 4) != 0
 
-def mkVlk (lb : Nat) (ubLe1 : Bool) : Nat :=
-  min 2 lb ||| (if ubLe1 then 4 else 0)
+def vlkAbsGe1e3 (c : Nat) : Bool := (c &&& 8) != 0
+
+def mkVlk (lb : Nat) (ubLe1 : Bool) (absGe1e3 : Bool := false) : Nat :=
+  min 2 lb ||| (if ubLe1 then 4 else 0) ||| (if absGe1e3 then 8 else 0)
 
 def vlkJoin (a b : Nat) : Nat :=
-  mkVlk (min (vlkLb a) (vlkLb b)) (vlkUbLe1 a && vlkUbLe1 b)
+  mkVlk (min (vlkLb a) (vlkLb b)) (vlkUbLe1 a && vlkUbLe1 b) (vlkAbsGe1e3 a && vlkAbsGe1e3 b)
 
 def vlkCovers (have_ req : Nat) : Bool :=
-  decide (vlkLb have_ ≥ vlkLb req) && (!vlkUbLe1 req || vlkUbLe1 have_)
+  decide (vlkLb have_ ≥ vlkLb req) &&
+  (!vlkUbLe1 req || vlkUbLe1 have_) &&
+  (!vlkAbsGe1e3 req || vlkAbsGe1e3 have_)
 
 theorem vlkLb_le_two (c : Nat) : vlkLb c ≤ 2 := by
   unfold vlkLb; exact Nat.min_le_left _ _
 
-theorem vlkLb_mkVlk (lb : Nat) (ub : Bool) : vlkLb (mkVlk lb ub) = min 2 lb := by
+theorem vlkLb_mkVlk (lb : Nat) (ub ag : Bool) :
+    vlkLb (mkVlk lb ub ag) = min 2 lb := by
   unfold vlkLb mkVlk
-  have h : ∀ l : Fin 3, ∀ u : Bool,
-      min 2 ((l.val ||| (if u then 4 else 0)) &&& 3) = l.val := by decide
+  have h : ∀ l : Fin 3, ∀ u a : Bool,
+      min 2 (((l.val ||| (if u then 4 else 0)) ||| (if a then 8 else 0)) &&& 3) = l.val := by
+    decide
   have hl : min 2 lb < 3 := by omega
-  simpa using h ⟨min 2 lb, hl⟩ ub
+  simpa using h ⟨min 2 lb, hl⟩ ub ag
 
-theorem vlkUbLe1_mkVlk (lb : Nat) (ub : Bool) : vlkUbLe1 (mkVlk lb ub) = ub := by
+theorem vlkUbLe1_mkVlk (lb : Nat) (ub ag : Bool) :
+    vlkUbLe1 (mkVlk lb ub ag) = ub := by
   unfold vlkUbLe1 mkVlk
-  have h : ∀ l : Fin 3, ∀ u : Bool,
-      (((l.val ||| (if u then 4 else 0)) &&& 4) != 0) = u := by decide
+  have h : ∀ l : Fin 3, ∀ u a : Bool,
+      ((((l.val ||| (if u then 4 else 0)) ||| (if a then 8 else 0)) &&& 4) != 0) = u := by
+    decide
   have hl : min 2 lb < 3 := by omega
-  simpa using h ⟨min 2 lb, hl⟩ ub
+  simpa using h ⟨min 2 lb, hl⟩ ub ag
+
+theorem vlkAbsGe1e3_mkVlk (lb : Nat) (ub ag : Bool) :
+    vlkAbsGe1e3 (mkVlk lb ub ag) = ag := by
+  unfold vlkAbsGe1e3 mkVlk
+  have h : ∀ l : Fin 3, ∀ u a : Bool,
+      ((((l.val ||| (if u then 4 else 0)) ||| (if a then 8 else 0)) &&& 8) != 0) = a := by
+    decide
+  have hl : min 2 lb < 3 := by omega
+  simpa using h ⟨min 2 lb, hl⟩ ub ag
 
 theorem vlkLb_vlkJoin (a b : Nat) : vlkLb (vlkJoin a b) = min (vlkLb a) (vlkLb b) := by
   unfold vlkJoin
@@ -944,24 +962,33 @@ theorem vlkUbLe1_vlkJoin (a b : Nat) : vlkUbLe1 (vlkJoin a b) = (vlkUbLe1 a && v
   unfold vlkJoin
   rw [vlkUbLe1_mkVlk]
 
+theorem vlkAbsGe1e3_vlkJoin (a b : Nat) :
+    vlkAbsGe1e3 (vlkJoin a b) = (vlkAbsGe1e3 a && vlkAbsGe1e3 b) := by
+  unfold vlkJoin
+  rw [vlkAbsGe1e3_mkVlk]
+
 theorem vlkCovers_iff (have_ req : Nat) :
     vlkCovers have_ req = true ↔
-      vlkLb have_ ≥ vlkLb req ∧ (vlkUbLe1 req = true → vlkUbLe1 have_ = true) := by
+      vlkLb have_ ≥ vlkLb req ∧
+      (vlkUbLe1 req = true → vlkUbLe1 have_ = true) ∧
+      (vlkAbsGe1e3 req = true → vlkAbsGe1e3 have_ = true) := by
   unfold vlkCovers
-  cases h1 : vlkUbLe1 req <;> cases h2 : vlkUbLe1 have_ <;> simp
+  cases h1 : vlkUbLe1 req <;> cases h2 : vlkUbLe1 have_ <;>
+    cases h3 : vlkAbsGe1e3 req <;> cases h4 : vlkAbsGe1e3 have_ <;> simp
 
 theorem vlkCovers_zero (have_ : Nat) : vlkCovers have_ 0 = true := by
   rw [vlkCovers_iff]
-  simp [vlkLb, vlkUbLe1]
+  simp [vlkLb, vlkUbLe1, vlkAbsGe1e3]
 
 theorem vlkCovers_refl (c : Nat) : vlkCovers c c = true := by
   rw [vlkCovers_iff]
-  exact ⟨Nat.le_refl _, fun h => h⟩
+  exact ⟨Nat.le_refl _, fun h => h, fun h => h⟩
 
 theorem vlkCovers_trans {a b c : Nat} (hab : vlkCovers a b = true) (hbc : vlkCovers b c = true) :
     vlkCovers a c = true := by
   rw [vlkCovers_iff] at hab hbc ⊢
-  exact ⟨Nat.le_trans hbc.1 hab.1, fun hc => hab.2 (hbc.2 hc)⟩
+  exact ⟨Nat.le_trans hbc.1 hab.1, fun hu => hab.2.1 (hbc.2.1 hu),
+         fun ha => hab.2.2 (hbc.2.2 ha)⟩
 
 /-- Cross-block packed interval hypothesis on IR variable lanes. -/
 def vlkSound (O : ExtOracle) (irE : Nat → VecVal) (vlk : Nat → Nat → Nat) : Prop :=
@@ -971,15 +998,21 @@ def vlkSound (O : ExtOracle) (irE : Nat → VecVal) (vlk : Nat → Nat → Nat) 
     (vlkLb (vlk id lane) ≥ 2 →
       match (irE id).getD lane .vUndef with | .vF32 x => O.isGe1e6 x = true | _ => True) ∧
     (vlkUbLe1 (vlk id lane) = true →
-      match (irE id).getD lane .vUndef with | .vF32 x => O.isLeOne x = true | _ => True)
+      match (irE id).getD lane .vUndef with | .vF32 x => O.isLeOne x = true | _ => True) ∧
+    (vlkAbsGe1e3 (vlk id lane) = true →
+      match (irE id).getD lane .vUndef with | .vF32 x => f32BitsAbsGe1e3 x = true | _ => True)
 
-/-- Returns a packed 3-bit interval code (`mkVlk lb ubLe1`) for `s`. -/
+/-- Returns a packed 4-bit interval code (`mkVlk lb ubLe1 absGe1e3`) for `s`. -/
 def certInterval (vlk : Nat → Nat → Nat) : SymS → Nat
   | .leaf (.f32 b) =>
     mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
-  | .leaf (.var id lane) => mkVlk (vlkLb (vlk id lane)) (vlkUbLe1 (vlk id lane))
+      (f32BitsAbsGe1e3 b)
+  | .leaf (.var id lane) =>
+    mkVlk (vlkLb (vlk id lane)) (vlkUbLe1 (vlk id lane)) (vlkAbsGe1e3 (vlk id lane))
+  | .un .fneg x => mkVlk 0 false (vlkAbsGe1e3 (certInterval vlk x))
   | .un .fsat _ | .un .ffrc _ => mkVlk 1 true
-  | .un .fabs _ | .un .fexp2 _ | .un .fexp _ => mkVlk 1 false
+  | .un .fabs x => mkVlk 1 false (vlkAbsGe1e3 (certInterval vlk x))
+  | .un .fexp2 _ | .un .fexp _ => mkVlk 1 false
   | .un .fsqrt x => mkVlk (if vlkLb (certInterval vlk x) ≥ 1 then 1 else 0) false
   | .un .frsq x | .un .rsqStrict x | .un .rcpStrict x => mkVlk (if vlkLb (certInterval vlk x) == 2 then 1 else 0) false
   | .bin .slt _ _ | .bin .sge _ _ => mkVlk 1 true
@@ -1018,14 +1051,28 @@ def certInterval (vlk : Nat → Nat → Nat) : SymS → Nat
   | .tri .lrp t b c =>
     let it := certInterval vlk t
     if vlkLb it ≥ 1 && vlkUbLe1 it then
-      vlkJoin (certInterval vlk b) (certInterval vlk c)
+      let j := vlkJoin (certInterval vlk b) (certInterval vlk c)
+      mkVlk (vlkLb j) (vlkUbLe1 j)
     else 0
   | .tri .select _ t f | .tri .cmp _ t f | .tri .cnd _ t f =>
     vlkJoin (certInterval vlk t) (certInterval vlk f)
-  | .dot2 a0 a1 b0 b1 => if a0 = b0 && a1 = b1 then mkVlk 1 false else 0
-  | .dot3 a0 a1 a2 b0 b1 b2 => if a0 = b0 && a1 = b1 && a2 = b2 then mkVlk 1 false else 0
+  | .dot2 a0 a1 b0 b1 =>
+    if a0 = b0 && a1 = b1 then
+      let hasGe := vlkAbsGe1e3 (certInterval vlk a0) || vlkAbsGe1e3 (certInterval vlk a1)
+      mkVlk (if hasGe then 2 else 1) false
+    else 0
+  | .dot3 a0 a1 a2 b0 b1 b2 =>
+    if a0 = b0 && a1 = b1 && a2 = b2 then
+      let hasGe := vlkAbsGe1e3 (certInterval vlk a0) || vlkAbsGe1e3 (certInterval vlk a1) ||
+                   vlkAbsGe1e3 (certInterval vlk a2)
+      mkVlk (if hasGe then 2 else 1) false
+    else 0
   | .dot4 a0 a1 a2 a3 b0 b1 b2 b3 =>
-    if a0 = b0 && a1 = b1 && a2 = b2 && a3 = b3 then mkVlk 1 false else 0
+    if a0 = b0 && a1 = b1 && a2 = b2 && a3 = b3 then
+      let hasGe := vlkAbsGe1e3 (certInterval vlk a0) || vlkAbsGe1e3 (certInterval vlk a1) ||
+                   vlkAbsGe1e3 (certInterval vlk a2) || vlkAbsGe1e3 (certInterval vlk a3)
+      mkVlk (if hasGe then 2 else 1) false
+    else 0
   | _ => 0
 
 def certLowerKind (vlk : Nat → Nat → Nat) (s : SymS) : Nat := vlkLb (certInterval vlk s)
@@ -1043,15 +1090,16 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       evalSymS O mm env irE scAt s = .vF32 x →
       (vlkLb (certInterval vlk s) ≥ 1 → O.isNonNeg x = true) ∧
       (vlkLb (certInterval vlk s) = 2 → O.isGe1e6 x = true) ∧
-      (vlkUbLe1 (certInterval vlk s) = true → O.isLeOne x = true)
+      (vlkUbLe1 (certInterval vlk s) = true → O.isLeOne x = true) ∧
+      (vlkAbsGe1e3 (certInterval vlk s) = true → f32BitsAbsGe1e3 x = true)
   | .leaf l, x, he => by
     cases l with
     | f32 b =>
       simp only [evalSymS, evalSymLeaf, SVal.vF32.injEq] at he
       subst he
       unfold certInterval
-      rw [vlkLb_mkVlk, vlkUbLe1_mkVlk]
-      refine ⟨?_, ?_, fun h => hL.isLeOne_const b h⟩
+      rw [vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
+      refine ⟨?_, ?_, fun h => hL.isLeOne_const b h, fun h => h⟩
       · intro h
         by_cases h2 : f32BitsGe1e6 b = true
         · exact hL.isGe1e6_imp_nonNeg b (hL.isGe1e6_const b h2)
@@ -1066,79 +1114,89 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       simp only [evalSymS, evalSymLeaf] at he
       have hv := hVlk id lane
       unfold certInterval
-      rw [vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      rw [vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       have hmin : min 2 (vlkLb (vlk id lane)) = vlkLb (vlk id lane) :=
         Nat.min_eq_right (vlkLb_le_two _)
       rw [hmin]
       refine ⟨fun h => by have := hv.1 h; rwa [he] at this,
               fun h => by have := hv.2.1 (by omega); rwa [he] at this,
-              fun h => by have := hv.2.2 h; rwa [he] at this⟩
+              fun h => by have := hv.2.2.1 h; rwa [he] at this,
+              fun h => by have := hv.2.2.2 h; rwa [he] at this⟩
     | _ =>
-      simp [certInterval, vlkLb, vlkUbLe1]
+      simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
   | .un op a, x, he => by
     cases op with
-    | fabs =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+    | fneg =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_abs _, fun h => by omega, fun h => by cases h⟩
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.2.2
+      exact ⟨fun h => by omega, fun h => by omega, fun h => False.elim (Bool.false_ne_true h),
+             fun h => hL.fneg_absGe1e3 _ (iha h)⟩
+    | fabs =>
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
+      simp only [evalSymS, evalSymUnary] at he
+      cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
+      have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.2.2
+      exact ⟨fun _ => hL.isNonNeg_abs _, fun h => by omega, fun h => False.elim (Bool.false_ne_true h),
+             fun h => hL.fabs_absGe1e3 _ (iha h)⟩
     | fsqrt =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
       have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).1
-      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      refine ⟨fun h => ?_, fun h => ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
       · split at h
         · rename_i hge; exact hL.isNonNeg_sqrt _ (iha hge)
         · omega
       · split at h <;> omega
     | frsq =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
       have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.1
-      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      refine ⟨fun h => ?_, fun h => ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
       · split at h
         · rename_i hge; exact hL.isNonNeg_rsq _ (iha (beq_iff_eq.mp hge))
         · omega
       · split at h <;> omega
     | fexp2 =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega, fun h => by cases h⟩
+      exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
     | fexp =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_exp _, fun h => by omega, fun h => by cases h⟩
+      exact ⟨fun _ => hL.isNonNeg_exp _, fun h => by omega, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
     | ffrc =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_frc _, fun h => by omega, fun _ => hL.isLeOne_frc _⟩
+      exact ⟨fun _ => hL.isNonNeg_frc _, fun h => by omega, fun _ => hL.isLeOne_frc _, fun h => False.elim (Bool.false_ne_true h)⟩
     | fsat =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_sat _, fun h => by omega, fun _ => hL.isLeOne_sat _⟩
+      exact ⟨fun _ => hL.isNonNeg_sat _, fun h => by omega, fun _ => hL.isLeOne_sat _, fun h => False.elim (Bool.false_ne_true h)⟩
     | rcpStrict =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
       have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.1
-      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      refine ⟨fun h => ?_, fun h => ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
       · split at h
         · rename_i hge; exact hL.isNonNeg_rcpStrict _ (iha (beq_iff_eq.mp hge))
         · omega
       · split at h <;> omega
     | rsqStrict =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymUnary] at he
       cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
       rename_i va
       have iha := (certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha).2.1
-      refine ⟨fun h => ?_, fun h => ?_, fun h => by cases h⟩
+      refine ⟨fun h => ?_, fun h => ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
       · split at h
         · rename_i hge
           have hge' : O.isGe1e6 va = true := iha (beq_iff_eq.mp hge)
@@ -1146,7 +1204,7 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
           exact hL.isNonNeg_rsq _ hge'
         · omega
       · split at h <;> omega
-    | _ => simp [certInterval, vlkLb, vlkUbLe1]
+    | _ => simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
   | .bin op a b, x, he => by
     cases op with
     | fbin fop fm =>
@@ -1162,48 +1220,48 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
         have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
         by_cases h2 : ((vlkLb (certInterval vlk a) == 2 && decide (vlkLb (certInterval vlk b) ≥ 1)) ||
                        (decide (vlkLb (certInterval vlk a) ≥ 1) && vlkLb (certInterval vlk b) == 2)) = true
-        · simp only [h2, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+        · simp only [h2, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
           have hge : O.isGe1e6 (O.fbin .add fm ba bb) = true := by
             simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h2
             rcases h2 with ⟨ha2, hb1⟩ | ⟨ha1, hb2⟩
             · exact hL.isGe1e6_add_left fm _ _ (iha.2.1 ha2) (ihb.1 hb1)
             · exact hL.isGe1e6_add_right fm _ _ (iha.1 ha1) (ihb.2.1 hb2)
-          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge, fun h => by cases h⟩
+          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
         · simp only [h2, Bool.false_eq_true, ↓reduceIte]
           by_cases h1 : (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1)) = true
-          · simp only [h1, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+          · simp only [h1, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
             simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
             exact ⟨fun _ => hL.isNonNeg_add fm _ _ (iha.1 h1.1) (ihb.1 h1.2),
-                   fun h => by omega, fun h => by cases h⟩
+                   fun h => by omega, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
           · simp only [h1, Bool.false_eq_true, ↓reduceIte]
             exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-                   fun h => by simp [vlkUbLe1] at h⟩
+                   fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
       | sub =>
         simp only [certInterval]
         by_cases ha1 : a = sF32 bitsOneF32
         · subst ha1
-          simp only [↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+          simp only [↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
           simp only [evalSymS, evalSymLeaf, evalSymBinary] at he
           cases hb : evalSymS O mm env irE scAt b <;> rw [hb] at he <;> cases he
           have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
-          refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+          refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => by cases h⟩
           · split at h
-            · rename_i hu; exact hL.isNonNeg_one_sub_leOne fm _ (ihb.2.2 hu)
+            · rename_i hu; exact hL.isNonNeg_one_sub_leOne fm _ (ihb.2.2.1 hu)
             · omega
           · split at h <;> omega
           · exact hL.isLeOne_one_sub_nonNeg fm _ (ihb.1 (of_decide_eq_true h))
         · simp only [ha1, ↓reduceIte]
           exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-                 fun h => by simp [vlkUbLe1] at h⟩
+                 fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
       | mul =>
-        simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+        simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
         simp only [evalSymS, evalSymBinary] at he
         cases ha : evalSymS O mm env irE scAt a <;>
         cases hb : evalSymS O mm env irE scAt b <;>
           rw [ha, hb] at he <;> cases he
         have iha := certInterval_sound O hL mm env irE scAt vlk hVlk a _ ha
         have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
-        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => by cases h⟩
         · by_cases heq : a = b
           · subst heq; rw [ha] at hb; cases hb
             exact hL.isNonNeg_mul_self fm _
@@ -1214,10 +1272,10 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
         · split at h <;> omega
         · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
           rcases h with ⟨⟨⟨ha1, hau⟩, hb1⟩, hbu⟩
-          exact hL.isLeOne_mul_unit01 fm _ _ (iha.1 ha1) (iha.2.2 hau) (ihb.1 hb1) (ihb.2.2 hbu)
-      | div => simp [certInterval, vlkLb, vlkUbLe1]
+          exact hL.isLeOne_mul_unit01 fm _ _ (iha.1 ha1) (iha.2.2.1 hau) (ihb.1 hb1) (ihb.2.2.1 hbu)
+      | div => simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
     | fmin =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymBinary] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
@@ -1228,13 +1286,13 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       have hleB := vlkLb_le_two (certInterval vlk b)
       refine ⟨fun h => hL.isNonNeg_min _ _ (iha.1 (by omega)) (ihb.1 (by omega)),
               fun h => hL.isGe1e6_min _ _ (iha.2.1 (by omega)) (ihb.2.1 (by omega)),
-              fun h => ?_⟩
+              fun h => ?_, fun h => by cases h⟩
       simp only [Bool.or_eq_true] at h
       rcases h with hu | hu
-      · exact hL.isLeOne_min_left _ _ (iha.2.2 hu)
-      · exact hL.isLeOne_min_right _ _ (ihb.2.2 hu)
+      · exact hL.isLeOne_min_left _ _ (iha.2.2.1 hu)
+      · exact hL.isLeOne_min_right _ _ (ihb.2.2.1 hu)
     | fmax =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymBinary] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
@@ -1243,7 +1301,7 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
       have hleA := vlkLb_le_two (certInterval vlk a)
       have hleB := vlkLb_le_two (certInterval vlk b)
-      refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+      refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => by cases h⟩
       · by_cases hle : vlkLb (certInterval vlk a) ≤ vlkLb (certInterval vlk b)
         · exact hL.isNonNeg_max_right _ _ (ihb.1 (by omega))
         · exact hL.isNonNeg_max_left _ _ (iha.1 (by omega))
@@ -1251,42 +1309,43 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
         · exact hL.isGe1e6_max_right _ _ (ihb.2.1 (by omega))
         · exact hL.isGe1e6_max_left _ _ (iha.2.1 (by omega))
       · simp only [Bool.and_eq_true] at h
-        exact hL.isLeOne_max _ _ (iha.2.2 h.1) (ihb.2.2 h.2)
+        exact hL.isLeOne_max _ _ (iha.2.2.1 h.1) (ihb.2.2.1 h.2)
     | pow =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymBinary] at he
       cases hb : evalSymS O mm env irE scAt b <;> rw [hb] at he <;> try cases he
       rename_i bb
       by_cases hz : O.fcmp .oeq bb bitsZeroF32 = true
       · simp only [hz, ↓reduceIte, SVal.vF32.injEq] at he; subst he
-        exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega, fun h => by cases h⟩
+        exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega,
+               fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
       · simp only [hz] at he
         cases ha : evalSymS O mm env irE scAt a <;> rw [ha] at he <;> cases he
         simp only [ExtOracle.powD3d9, hz]
-        exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega, fun h => by cases h⟩
+        exact ⟨fun _ => hL.isNonNeg_exp2 _, fun h => by omega, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
     | slt =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymBinary, ExtOracle.sltD3d9] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
         rw [ha, hb] at he <;> cases he
       split
       · exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega,
-               fun _ => hL.isLeOne_const bitsOneF32 (by decide)⟩
+               fun _ => hL.isLeOne_const bitsOneF32 (by decide), fun h => by cases h⟩
       · exact ⟨fun _ => hL.isNonNeg_const bitsZeroF32 (by decide), fun h => by omega,
-               fun _ => hL.isLeOne_const bitsZeroF32 (by decide)⟩
+               fun _ => hL.isLeOne_const bitsZeroF32 (by decide), fun h => by cases h⟩
     | sge =>
-      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+      simp only [certInterval, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [evalSymS, evalSymBinary, ExtOracle.sgeD3d9] at he
       cases ha : evalSymS O mm env irE scAt a <;>
       cases hb : evalSymS O mm env irE scAt b <;>
         rw [ha, hb] at he <;> cases he
       split
       · exact ⟨fun _ => hL.isNonNeg_const bitsOneF32 (by decide), fun h => by omega,
-               fun _ => hL.isLeOne_const bitsOneF32 (by decide)⟩
+               fun _ => hL.isLeOne_const bitsOneF32 (by decide), fun h => by cases h⟩
       · exact ⟨fun _ => hL.isNonNeg_const bitsZeroF32 (by decide), fun h => by omega,
-               fun _ => hL.isLeOne_const bitsZeroF32 (by decide)⟩
-    | _ => simp [certInterval, vlkLb, vlkUbLe1]
+               fun _ => hL.isLeOne_const bitsZeroF32 (by decide), fun h => by cases h⟩
+    | _ => simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
   | .tri op a b c, x, he => by
     cases op with
     | fma =>
@@ -1303,34 +1362,34 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       by_cases hc2 : vlkLb (certInterval vlk c) = 2
       · simp only [hc2, beq_self_eq_true, ↓reduceIte]
         by_cases hpos : (decide (a = b) || (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1))) = true
-        · simp only [hpos, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+        · simp only [hpos, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
           have hge : O.isGe1e6 (O.fma ba bb bc) = true := by
             simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hpos
             rcases hpos with rfl | ⟨ha1, hb1⟩
             · rw [ha] at hb; cases hb; exact hL.isGe1e6_fma_self _ _ (ihc.2.1 hc2)
             · exact hL.isGe1e6_fma_ge _ _ _ (iha ha1) (ihb hb1) (ihc.2.1 hc2)
-          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge, fun h => by cases h⟩
+          exact ⟨fun _ => hL.isGe1e6_imp_nonNeg _ hge, fun _ => hge, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
         · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
           exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-                 fun h => by simp [vlkUbLe1] at h⟩
+                 fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
       · have hne2 : (vlkLb (certInterval vlk c) == 2) = false := beq_false_of_ne hc2
         simp only [hne2, Bool.false_eq_true, ↓reduceIte]
         by_cases hc1 : vlkLb (certInterval vlk c) ≥ 1
         · simp only [hc1, ↓reduceIte]
           by_cases hpos : (decide (a = b) || (decide (vlkLb (certInterval vlk a) ≥ 1) && decide (vlkLb (certInterval vlk b) ≥ 1))) = true
-          · simp only [hpos, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+          · simp only [hpos, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
             have hnn : O.isNonNeg (O.fma ba bb bc) = true := by
               simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hpos
               rcases hpos with rfl | ⟨ha1, hb1⟩
               · rw [ha] at hb; cases hb; exact hL.isNonNeg_fma_self _ _ (ihc.1 hc1)
               · exact hL.isNonNeg_fma_ge _ _ _ (iha ha1) (ihb hb1) (ihc.1 hc1)
-            exact ⟨fun _ => hnn, fun h => by omega, fun h => by cases h⟩
+            exact ⟨fun _ => hnn, fun h => by omega, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
           · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
             exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-                   fun h => by simp [vlkUbLe1] at h⟩
+                   fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
         · simp only [hc1, ↓reduceIte]
           exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-                 fun h => by simp [vlkUbLe1] at h⟩
+                 fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
     | lrp =>
       simp only [certInterval]
       have hleB := vlkLb_le_two (certInterval vlk b)
@@ -1344,20 +1403,25 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b _ hb
       have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c _ hc
       by_cases ht : (decide (vlkLb (certInterval vlk a) ≥ 1) && vlkUbLe1 (certInterval vlk a)) = true
-      · simp only [ht, ↓reduceIte, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      · simp only [ht, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk,
+                   vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
         simp only [Bool.and_eq_true, decide_eq_true_eq] at ht
         have ht0 := iha.1 ht.1
-        have ht1 := iha.2.2 ht.2
+        have ht1 := iha.2.2.1 ht.2
+        have hminL : min 2 (min (vlkLb (certInterval vlk b)) (vlkLb (certInterval vlk c))) =
+                     min (vlkLb (certInterval vlk b)) (vlkLb (certInterval vlk c)) := by omega
+        rw [hminL]
         refine ⟨fun h => hL.isNonNeg_lrp _ _ _ _ ht0 ht1 (ihb.1 (by omega)) (ihc.1 (by omega)),
                 fun h => hL.isGe1e6_lrp _ _ _ _ ht0 ht1 (ihb.2.1 (by omega)) (ihc.2.1 (by omega)),
                 fun h => by
                   simp only [Bool.and_eq_true] at h
-                  exact hL.isLeOne_lrp _ _ _ _ ht0 ht1 (ihb.2.2 h.1) (ihc.2.2 h.2)⟩
+                  exact hL.isLeOne_lrp _ _ _ _ ht0 ht1 (ihb.2.2.1 h.1) (ihc.2.2.1 h.2),
+                fun h => by cases h⟩
       · simp only [ht, Bool.false_eq_true, ↓reduceIte]
         exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-               fun h => by simp [vlkUbLe1] at h⟩
+               fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
     | cmp =>
-      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin, vlkAbsGe1e3_vlkJoin]
       have hleB := vlkLb_le_two (certInterval vlk b)
       have hleC := vlkLb_le_two (certInterval vlk c)
       simp only [evalSymS, evalSymTernary] at he
@@ -1365,12 +1429,14 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       split at he
       · have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b x he
         exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
-               fun h => ihb.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
+               fun h => ihb.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).1),
+               fun h => ihb.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
       · have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c x he
         exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2.1 (by omega),
-               fun h => ihc.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
+               fun h => ihc.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).2),
+               fun h => ihc.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
     | cnd =>
-      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin, vlkAbsGe1e3_vlkJoin]
       have hleB := vlkLb_le_two (certInterval vlk b)
       have hleC := vlkLb_le_two (certInterval vlk c)
       simp only [evalSymS, evalSymTernary] at he
@@ -1378,12 +1444,14 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       split at he
       · have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b x he
         exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
-               fun h => ihb.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
+               fun h => ihb.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).1),
+               fun h => ihb.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
       · have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c x he
         exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2.1 (by omega),
-               fun h => ihc.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
+               fun h => ihc.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).2),
+               fun h => ihc.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
     | select =>
-      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin]
+      simp only [certInterval, vlkLb_vlkJoin, vlkUbLe1_vlkJoin, vlkAbsGe1e3_vlkJoin]
       have hleB := vlkLb_le_two (certInterval vlk b)
       have hleC := vlkLb_le_two (certInterval vlk c)
       simp only [evalSymS, evalSymTernary] at he
@@ -1392,28 +1460,40 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       cases bv
       · have ihc := certInterval_sound O hL mm env irE scAt vlk hVlk c x he
         exact ⟨fun h => ihc.1 (by omega), fun h => ihc.2.1 (by omega),
-               fun h => ihc.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
+               fun h => ihc.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).2),
+               fun h => ihc.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).2)⟩
       · have ihb := certInterval_sound O hL mm env irE scAt vlk hVlk b x he
         exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
-               fun h => ihb.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
+               fun h => ihb.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).1),
+               fun h => ihb.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
   | .dot2 a0 a1 b0 b1, x, he => by
     simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1) = true
-    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with ⟨rfl, rfl⟩
       simp only [evalSymS] at he
       cases h0 : evalSymS O mm env irE scAt a0 <;>
       cases h1 : evalSymS O mm env irE scAt a1 <;>
         rw [h0, h1] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_dot2_self _ _, fun h => by omega, fun h => by cases h⟩
+      have ih0 := (certInterval_sound O hL mm env irE scAt vlk hVlk a0 _ h0).2.2.2
+      have ih1 := (certInterval_sound O hL mm env irE scAt vlk hVlk a1 _ h1).2.2.2
+      refine ⟨fun _ => hL.isNonNeg_dot2_self _ _, ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
+      intro hge
+      by_cases hc : (vlkAbsGe1e3 (certInterval vlk a0) || vlkAbsGe1e3 (certInterval vlk a1)) = true
+      · simp only [Bool.or_eq_true] at hc
+        apply hL.isGe1e6_dot2_self
+        rcases hc with c0 | c1
+        · exact Or.inl (ih0 c0)
+        · exact Or.inr (ih1 c1)
+      · simp [hc] at hge
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
       exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-             fun h => by simp [vlkUbLe1] at h⟩
+             fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
   | .dot3 a0 a1 a2 b0 b1 b2, x, he => by
     simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1 && a2 = b2) = true
-    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with ⟨⟨rfl, rfl⟩, rfl⟩
       simp only [evalSymS] at he
@@ -1421,14 +1501,27 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       cases h1 : evalSymS O mm env irE scAt a1 <;>
       cases h2 : evalSymS O mm env irE scAt a2 <;>
         rw [h0, h1, h2] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_dot3_self _ _ _, fun h => by omega, fun h => by cases h⟩
+      have ih0 := (certInterval_sound O hL mm env irE scAt vlk hVlk a0 _ h0).2.2.2
+      have ih1 := (certInterval_sound O hL mm env irE scAt vlk hVlk a1 _ h1).2.2.2
+      have ih2 := (certInterval_sound O hL mm env irE scAt vlk hVlk a2 _ h2).2.2.2
+      refine ⟨fun _ => hL.isNonNeg_dot3_self _ _ _, ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
+      intro hge
+      by_cases hc : (vlkAbsGe1e3 (certInterval vlk a0) || vlkAbsGe1e3 (certInterval vlk a1) ||
+                     vlkAbsGe1e3 (certInterval vlk a2)) = true
+      · simp only [Bool.or_eq_true] at hc
+        apply hL.isGe1e6_dot3_self
+        rcases hc with (c0 | c1) | c2
+        · exact Or.inl (ih0 c0)
+        · exact Or.inr (Or.inl (ih1 c1))
+        · exact Or.inr (Or.inr (ih2 c2))
+      · simp [hc] at hge
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
       exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-             fun h => by simp [vlkUbLe1] at h⟩
+             fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
   | .dot4 a0 a1 a2 a3 b0 b1 b2 b3, x, he => by
     simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1 && a2 = b2 && a3 = b3) = true
-    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk]
+    · simp only [h, ↓reduceIte, vlkLb_mkVlk, vlkUbLe1_mkVlk, vlkAbsGe1e3_mkVlk]
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩
       simp only [evalSymS] at he
@@ -1437,14 +1530,30 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       cases h2 : evalSymS O mm env irE scAt a2 <;>
       cases h3 : evalSymS O mm env irE scAt a3 <;>
         rw [h0, h1, h2, h3] at he <;> cases he
-      exact ⟨fun _ => hL.isNonNeg_dot4_self _ _ _ _, fun h => by omega, fun h => by cases h⟩
+      have ih0 := (certInterval_sound O hL mm env irE scAt vlk hVlk a0 _ h0).2.2.2
+      have ih1 := (certInterval_sound O hL mm env irE scAt vlk hVlk a1 _ h1).2.2.2
+      have ih2 := (certInterval_sound O hL mm env irE scAt vlk hVlk a2 _ h2).2.2.2
+      have ih3 := (certInterval_sound O hL mm env irE scAt vlk hVlk a3 _ h3).2.2.2
+      refine ⟨fun _ => hL.isNonNeg_dot4_self _ _ _ _, ?_, fun h => False.elim (Bool.false_ne_true h), fun h => False.elim (Bool.false_ne_true h)⟩
+      intro hge
+      by_cases hc :
+          (vlkAbsGe1e3 (certInterval vlk a0) || vlkAbsGe1e3 (certInterval vlk a1) ||
+           vlkAbsGe1e3 (certInterval vlk a2) || vlkAbsGe1e3 (certInterval vlk a3)) = true
+      · simp only [Bool.or_eq_true] at hc
+        apply hL.isGe1e6_dot4_self
+        rcases hc with ((c0 | c1) | c2) | c3
+        · exact Or.inl (ih0 c0)
+        · exact Or.inr (Or.inl (ih1 c1))
+        · exact Or.inr (Or.inr (Or.inl (ih2 c2)))
+        · exact Or.inr (Or.inr (Or.inr (ih3 c3)))
+      · simp [hc] at hge
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
       exact ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-             fun h => by simp [vlkUbLe1] at h⟩
-  | .constFloat _ _, _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
-  | .rawStreamLoad .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
-  | .scratchLoad .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
-  | .sample .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1]
+             fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
+  | .constFloat _ _, _, _ => by simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
+  | .rawStreamLoad .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
+  | .scratchLoad .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
+  | .sample .., _, _ => by simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
 
 theorem certLowerKind_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
@@ -1462,7 +1571,7 @@ theorem certLeOne_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (s : SymS) (x : F32Bits) (hc : certLeOne vlk s = true)
     (he : evalSymS O mm env irE scAt s = .vF32 x) :
     O.isLeOne x = true :=
-  (certInterval_sound O hL mm env irE scAt vlk hVlk s x he).2.2 hc
+  (certInterval_sound O hL mm env irE scAt vlk hVlk s x he).2.2.1 hc
 
 theorem certNonNeg_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
@@ -1562,6 +1671,89 @@ theorem evalSymS_mkRsqVlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
         simp [hNH]
     | _ => exact hFallback _
   | _ => exact hFallback _
+
+/-- Smart constructor for `air.fast_fmin` folding `fmin(air.fast_rsqrt(s), FLT_MAX)`
+    (including `pow(x, -0.5)` produced by `mkRsqVlk` on `fabs x`) to `.un .rsqStrict s`
+    when `s` is statically proven non-negative (`>= 0.0f`). -/
+def mkFminVlk (mm : MathMode) (vlk : Nat → Nat → Nat) (a b : SymS) : SymS :=
+  match a, b with
+  | .un .frsq s, .leaf (.f32 m) =>
+    if mm == .fastMath && m == bitsFltMaxF32 && !isGuardedPosSelect s && certNonNeg vlk s then
+      .un .rsqStrict s
+    else
+      .bin .fmin a b
+  | .bin .pow x (.leaf (.f32 e)), .leaf (.f32 m) =>
+    if mm == .fastMath && e == bitsNegHalfF32 && m == bitsFltMaxF32 then
+      .un .rsqStrict (.un .fabs x)
+    else
+      .bin .fmin a b
+  | _, _ => .bin .fmin a b
+
+theorem evalSymS_mkFminVlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (vlk : Nat → Nat → Nat) (hVlk : vlkSound O irE vlk) (a b : SymS) :
+    evalSymS O mm env irE scAt (mkFminVlk mm vlk a b) =
+      evalSymS O mm env irE scAt (.bin .fmin a b) := by
+  unfold mkFminVlk
+  cases a with
+  | un uop s =>
+    cases uop with
+    | frsq =>
+      cases b with
+      | leaf l =>
+        cases l with
+        | f32 m =>
+          dsimp only
+          split
+          · rename_i h
+            simp only [Bool.and_eq_true, beq_iff_eq] at h
+            rcases h with ⟨⟨⟨_, hm⟩, _⟩, hnn⟩
+            subst hm
+            simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary]
+            cases hs : evalSymS O mm env irE scAt s with
+            | vF32 xv =>
+              exact congrArg SVal.vF32 (hL.fast_rsq_nonNeg_fmin xv
+                (certNonNeg_sound O hL mm env irE scAt vlk hVlk s xv hnn hs)).symm
+            | _ => rfl
+          · rfl
+        | _ => rfl
+      | _ => rfl
+    | _ => rfl
+  | bin bop x e =>
+    cases bop with
+    | pow =>
+      cases e with
+      | leaf le =>
+        cases le with
+        | f32 ev =>
+          cases b with
+          | leaf lb =>
+            cases lb with
+            | f32 m =>
+              dsimp only
+              split
+              · rename_i h
+                simp only [Bool.and_eq_true, beq_iff_eq] at h
+                rcases h with ⟨⟨_, hev⟩, hm⟩
+                subst hev; subst hm
+                have hNH := hL.pow_nonzero_const bitsNegHalfF32 (by decide) (by decide) (by decide)
+                cases hx : evalSymS O mm env irE scAt x with
+                | vF32 xv =>
+                  simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary, hx, hNH,
+                    Bool.false_eq_true, ↓reduceIte]
+                  rw [hL.pow_neg_half (mm == .fastMath) xv]
+                  exact congrArg SVal.vF32
+                    (hL.fast_rsq_nonNeg_fmin (O.fabs xv) (hL.isNonNeg_abs xv)).symm
+                | _ =>
+                  simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary, hx, hNH,
+                    Bool.false_eq_true, ↓reduceIte]
+              · rfl
+            | _ => rfl
+          | _ => rfl
+        | _ => rfl
+      | _ => rfl
+    | _ => rfl
+  | _ => rfl
 
 /-- Smart constructor for `air.fast_log2` aware of `vlk` lower-bound proof. -/
 def mkLog2Vlk (mm : MathMode) (vlk : Nat → Nat → Nat) (a : SymS) : SymS :=

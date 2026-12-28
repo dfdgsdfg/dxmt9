@@ -575,19 +575,30 @@ def checkIrVlkBlock (ir : IrModule) (vlk : Nat → Nat → Nat) (b : Nat) : Bool
           else match inst.payload with
             | .constFloat b =>
               vlkCovers (mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
-                               (f32BitsLe1 b)) req
+                               (f32BitsLe1 b) (f32BitsAbsGe1e3 b)) req
             | .constFloat4 x y z w =>
               let b := [x, y, z, w].getD lane 0
               vlkCovers (mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
-                               (f32BitsLe1 b)) req
+                               (f32BitsLe1 b) (f32BitsAbsGe1e3 b)) req
+            | .unaryOp .neg src => vlkCovers (mkVlk 0 false (vlkAbsGe1e3 (vlk src lane))) req
             | .unaryOp .saturate _ | .unaryOp .frc _ => vlkCovers (mkVlk 1 true) req
-            | .unaryOp .abs _ | .unaryOp .exp2 _ | .unaryOp .exp _ => vlkCovers (mkVlk 1 false) req
+            | .unaryOp .abs src => vlkCovers (mkVlk 1 false (vlkAbsGe1e3 (vlk src lane))) req
+            | .unaryOp .exp2 _ | .unaryOp .exp _ => vlkCovers (mkVlk 1 false) req
             | .unaryOp .sqrt src => vlkLb (vlk src lane) ≥ 1 && vlkCovers (mkVlk 1 false) req
             | .unaryOp .rsq src | .unaryOp .rcp src =>
               vlkLb (vlk src lane) == 2 && vlkCovers (mkVlk 1 false) req
             | .binaryOp .slt _ _ | .binaryOp .sge _ _ => vlkCovers (mkVlk 1 true) req
-            | .binaryOp .dp2 l r | .binaryOp .dp3 l r | .binaryOp .dp4 l r =>
-              l == r && vlkCovers (mkVlk 1 false) req
+            | .binaryOp .dp2 l r =>
+              l == r && vlkCovers (mkVlk (if vlkAbsGe1e3 (vlk l 0) || vlkAbsGe1e3 (vlk l 1)
+                                          then 2 else 1) false) req
+            | .binaryOp .dp3 l r =>
+              l == r && vlkCovers (mkVlk (if vlkAbsGe1e3 (vlk l 0) || vlkAbsGe1e3 (vlk l 1) ||
+                                             vlkAbsGe1e3 (vlk l 2)
+                                          then 2 else 1) false) req
+            | .binaryOp .dp4 l r =>
+              l == r && vlkCovers (mkVlk (if vlkAbsGe1e3 (vlk l 0) || vlkAbsGe1e3 (vlk l 1) ||
+                                             vlkAbsGe1e3 (vlk l 2) || vlkAbsGe1e3 (vlk l 3)
+                                          then 2 else 1) false) req
             | .binaryOp .mul l r =>
               let ia := vlk l lane; let ib := vlk r lane
               let lb := if l == r || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
@@ -619,7 +630,8 @@ def checkIrVlkBlock (ir : IrModule) (vlk : Nat → Nat → Nat) (b : Nat) : Bool
               vlkCovers res req
             | .ternaryOp .lrp t b c =>
               let it := vlk t lane
-              vlkLb it ≥ 1 && vlkUbLe1 it && vlkCovers (vlkJoin (vlk b lane) (vlk c lane)) req
+              let j := vlkJoin (vlk b lane) (vlk c lane)
+              vlkLb it ≥ 1 && vlkUbLe1 it && vlkCovers (mkVlk (vlkLb j) (vlkUbLe1 j)) req
             | .ternaryOp .select _ t f | .ternaryOp .cmp _ t f | .ternaryOp .cnd _ t f =>
               vlkCovers (vlkJoin (vlk t lane) (vlk f lane)) req
             | .swizzle src l0 l1 l2 l3 _ =>
@@ -636,7 +648,7 @@ def checkIrVlkBlock (ir : IrModule) (vlk : Nat → Nat → Nat) (b : Nat) : Bool
                   match dv.getD lane .vUndef with
                   | .vF32 b =>
                     vlkCovers (mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
-                                     (f32BitsLe1 b)) req
+                                     (f32BitsLe1 b) (f32BitsAbsGe1e3 b)) req
                   | _ => false
                 | none => false
               else false

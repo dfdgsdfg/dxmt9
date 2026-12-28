@@ -70,6 +70,7 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.certLowerKind_sound
 #print axioms Dxmt9AirValidator.evalSymS_mkFdiv
 #print axioms Dxmt9AirValidator.evalSymS_mkRsqVlk
+#print axioms Dxmt9AirValidator.evalSymS_mkFminVlk
 #print axioms Dxmt9AirValidator.evalSymS_mkLog2Vlk
 #print axioms Dxmt9AirValidator.evalSymS_mkExp2Vlk
 #print axioms Dxmt9AirValidator.evalSymS_mkSelectPowVlk

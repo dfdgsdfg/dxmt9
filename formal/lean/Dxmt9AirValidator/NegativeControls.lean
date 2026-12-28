@@ -521,6 +521,43 @@ theorem pos_and_neg_pow_neg_three_halves_sym :
     (airGood == irPow) = true ∧ (airTrunc == irPow) = false := by
   decide
 
+/-- Positive & negative controls: `fmin(air.fast_rsqrt(s), FLT_MAX)` folds to `rsqStrict s`
+    when `s` is statically proven non-negative (`dot3(x, x)`), and stays `fmin` on unknown `s`. -/
+theorem pos_and_neg_fmin_rsq_nonneg_sym :
+    let x0 : SymS := .leaf (.input 0 0)
+    let x1 : SymS := .leaf (.input 0 1)
+    let x2 : SymS := .leaf (.input 0 2)
+    let dpSelf : SymS := .dot3 x0 x1 x2 x0 x1 x2
+    let vlk0 : Nat → Nat → Nat := fun _ _ => 0
+    let folded := mkFminVlk .fastMath vlk0 (.un .frsq dpSelf) (sF32 bitsFltMaxF32)
+    let kept := mkFminVlk .fastMath vlk0 (.un .frsq x0) (sF32 bitsFltMaxF32)
+    (folded == .un .rsqStrict dpSelf) = true ∧ (kept == .un .rsqStrict x0) = false := by
+  decide
+
+/-- Positive control: `fmin(mkRsqVlk(fabs x), FLT_MAX)` folds `pow(x, -0.5)` back to
+    `rsqStrict(fabs x)` matching `rsq(abs(x))` Tier-2 lowering. -/
+theorem pos_fmin_rsq_abs_fold :
+    let x0 : SymS := .leaf (.input 0 0)
+    let vlk0 : Nat → Nat → Nat := fun _ _ => 0
+    (mkFminVlk .fastMath vlk0 (mkRsqVlk .fastMath vlk0 (.un .fabs x0)) (sF32 bitsFltMaxF32) ==
+      .un .rsqStrict (.un .fabs x0)) = true := by
+  decide
+
+/-- Cross-block `vlkAbsGe1e3` (bit 3) certifies `dot3(v, v) >= 1e-6f` across blocks and is
+    dropped by non-convex `lrp(0.5, -1, 1)`. -/
+theorem pos_and_neg_vlk_abs_ge1e3_cross_block_and_lrp :
+    let x0 : SymS := .leaf (.var 1 0)
+    let x1 : SymS := .leaf (.var 1 1)
+    let x2 : SymS := .leaf (.var 1 2)
+    let dp : SymS := .dot3 x0 x1 x2 x0 x1 x2
+    let vlkPos : Nat → Nat → Nat := fun id lane => if id == 1 && lane == 2 then mkVlk 0 true true else 0
+    let vlkZero : Nat → Nat → Nat := fun _ _ => 0
+    let lrpMix : SymS := .tri .lrp (sF32 bitsHalfF32) (sF32 bitsNegOneF32) (sF32 bitsOneF32)
+    certLowerBoundGe1e6 vlkPos dp = true ∧
+    certLowerBoundGe1e6 vlkZero dp = false ∧
+    vlkAbsGe1e3 (certInterval vlkPos lrpMix) = false := by
+  decide
+
 private def mkMinimalBcFixture (retArg : Nat) (calleeName : String) (phiPred : Nat)
     (callFlag : Nat := 32768) (fmStr : String := "air.compile.fast_math_enable")
     (fragNode : List Nat := [13, 22, 23]) (vattrs : List DecodedMetallibAttr := []) :

@@ -785,14 +785,14 @@ def optAlgebraWitnessOracle : ExtOracle where
   fsat := optFsat
   fddx _ := bitsZeroF32
   fddy _ := bitsZeroF32
-  fdot2 _ _ _ _ := bitsZeroF32
-  fdot3 _ _ _ _ _ _ := bitsZeroF32
-  fdot4 _ _ _ _ _ _ _ _ := bitsZeroF32
+  fdot2 _ _ _ _ := bitsOneF32
+  fdot3 _ _ _ _ _ _ := bitsOneF32
+  fdot4 _ _ _ _ _ _ _ _ := bitsOneF32
   fcmp p a b :=
     match p with
     | .oeq => canonZeroF32 a == canonZeroF32 b
     | .une => canonZeroF32 a != canonZeroF32 b
-    | .ogt => optIsGe1e6 a && b == bitsZeroF32
+    | .ogt => optIsNonNeg a && (canonZeroF32 a != bitsZeroF32) && (b == bitsZeroF32)
     | _ => false
   fpTrunc _ := 0
   fpExt _ := 0
@@ -1485,7 +1485,7 @@ theorem evalSymS_normOptUnary_sat_unit01 (O : ExtOracle) (hL : LawfulOptOracle O
     svalOptEq (evalSymS O mm env irE scAt (.un .fsat x)) (.vF32 v) := by
   have hi := certInterval_sound O hL.toLawfulOracle mm env irE scAt vlk hVlk x v he
   simp only [evalSymS, he, evalSymUnary, svalOptEq]
-  exact hL.sat_unit01 v (hi.1 hnn) (hi.2.2 hle1)
+  exact hL.sat_unit01 v (hi.1 hnn) (hi.2.2.1 hle1)
 
 theorem evalSymS_normOptBinary_max_zero_nonNeg (O : ExtOracle) (hL : LawfulOptOracle O)
     (mm : MathMode) (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
@@ -3186,6 +3186,12 @@ private theorem opt_powD3d9_eq (fm : Bool) (a k : F32Bits)
 private theorem opt_flog2_fabs (a : F32Bits) : optFlog2 (optFabs a) = optFlog2 a := by
   unfold optFlog2; rw [opt_fabs_idem]
 
+private theorem opt_mag_eq_and7f (b : F32Bits) : optMag b = b &&& 0x7fffffff := by
+  unfold optMag canonZeroF32
+  by_cases h : b = bitsNegZeroF32
+  · subst h; decide
+  · simp [beq_false_of_ne h]
+
 theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
   refine ⟨optAlgebraWitnessOracle, ?_⟩
   constructor
@@ -3234,24 +3240,50 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
       change optFdiv bitsOneF32 x = ExtOracle.rcpStrict optAlgebraWitnessOracle x
       unfold ExtOracle.rcpStrict; dsimp only [optAlgebraWitnessOracle]
       have h0 : (canonZeroF32 x == bitsZeroF32) = false := beq_false_of_ne hne0
-      have hhi : ∀ v, (optIsGe1e6 v && (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
+      have hhi : ∀ v, (optIsNonNeg v && (canonZeroF32 v != bitsZeroF32) &&
+                       (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
         simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
       simp only [show canonZeroF32 bitsZeroF32 = bitsZeroF32 by decide, h0, hhi,
         Bool.false_eq_true, ↓reduceIte]
     · intro x hg
-      have hpos : (optIsGe1e6 x && (bitsZeroF32 == bitsZeroF32)) = true := by
-        dsimp only [optAlgebraWitnessOracle] at hg; simp [hg]
+      have hpos : (optIsNonNeg x && (canonZeroF32 x != bitsZeroF32) &&
+                   (bitsZeroF32 == bitsZeroF32)) = true := by
+        dsimp only [optAlgebraWitnessOracle] at hg
+        simp [opt_ge_nonNeg x hg, bne_iff_ne.mpr (opt_ge_ne0 x hg)]
       change optFrsq x = ExtOracle.rsqStrict optAlgebraWitnessOracle x
       unfold ExtOracle.rsqStrict; dsimp only [optAlgebraWitnessOracle]
-      have hhi : ∀ v, (optIsGe1e6 v && (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
+      have hhi : ∀ v, (optIsNonNeg v && (canonZeroF32 v != bitsZeroF32) &&
+                       (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
         simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
       simp only [hpos, hhi, Bool.false_eq_true, ↓reduceIte]
+    · intro x hx
+      change optFmin (optFrsq x) bitsFltMaxF32 = ExtOracle.rsqStrict optAlgebraWitnessOracle x
+      unfold ExtOracle.rsqStrict; dsimp only [optAlgebraWitnessOracle]
+      have hhi : ∀ v, (optIsNonNeg v && (canonZeroF32 v != bitsZeroF32) &&
+                       (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
+        simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
+      simp only [hhi, Bool.false_eq_true, ↓reduceIte]
+      by_cases hz : canonZeroF32 x = bitsZeroF32
+      · simp only [hz, bne_self_eq_false, Bool.and_false, Bool.false_and, Bool.false_eq_true,
+          ↓reduceIte, optFrsq, beq_self_eq_true]
+        decide
+      · have hpos : (optIsNonNeg x && (canonZeroF32 x != bitsZeroF32) &&
+                     (bitsZeroF32 == bitsZeroF32)) = true := by
+          dsimp only [optAlgebraWitnessOracle] at hx
+          simp [hx, bne_iff_ne.mpr hz]
+        simp only [hpos, ↓reduceIte, optFrsq, beq_false_of_ne hz, Bool.false_eq_true]
+        by_cases h1 : canonZeroF32 x = bitsOneF32
+        · simp only [h1, beq_self_eq_true, ↓reduceIte]; decide
+        · simp only [beq_false_of_ne h1, Bool.false_eq_true, ↓reduceIte]; decide
     · intro x hg
-      have hpos : (optIsGe1e6 x && (bitsZeroF32 == bitsZeroF32)) = true := by
-        dsimp only [optAlgebraWitnessOracle] at hg; simp [hg]
+      have hpos : (optIsNonNeg x && (canonZeroF32 x != bitsZeroF32) &&
+                   (bitsZeroF32 == bitsZeroF32)) = true := by
+        dsimp only [optAlgebraWitnessOracle] at hg
+        simp [opt_ge_nonNeg x hg, bne_iff_ne.mpr (opt_ge_ne0 x hg)]
       change optFlog2 x = ExtOracle.log2Strict optAlgebraWitnessOracle x
       unfold ExtOracle.log2Strict; dsimp only [optAlgebraWitnessOracle]
-      have hhi : ∀ v, (optIsGe1e6 v && (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
+      have hhi : ∀ v, (optIsNonNeg v && (canonZeroF32 v != bitsZeroF32) &&
+                       (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
         simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
       simp only [hpos, hhi, Bool.false_eq_true, ↓reduceIte]
     · intro b hb; exact (opt_const_bounds_helper b).1 hb
@@ -3290,10 +3322,12 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
       change optIsNonNeg (ExtOracle.rcpStrict optAlgebraWitnessOracle x) = true
       unfold ExtOracle.rcpStrict; dsimp only [optAlgebraWitnessOracle]
       have h0 : (canonZeroF32 x == bitsZeroF32) = false := beq_false_of_ne hne0
-      have hhi : ∀ v, (optIsGe1e6 v && (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
+      have hhi : ∀ v, (optIsNonNeg v && (canonZeroF32 v != bitsZeroF32) &&
+                       (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
         simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
-      have hlo : ∀ v, (optIsGe1e6 bitsNegFltMaxF32 && (v == bitsZeroF32)) = false := fun _ => by
-        simp only [show optIsGe1e6 bitsNegFltMaxF32 = false by decide, Bool.false_and]
+      have hlo : ∀ v, (optIsNonNeg bitsNegFltMaxF32 && (canonZeroF32 bitsNegFltMaxF32 != bitsZeroF32) &&
+                       (v == bitsZeroF32)) = false := fun _ => by
+        simp only [show optIsNonNeg bitsNegFltMaxF32 = false by decide, Bool.false_and]
       simp only [show canonZeroF32 bitsZeroF32 = bitsZeroF32 by decide, h0, hhi,
         Bool.false_eq_true, ↓reduceIte]
       exact opt_rcp_ge1e6_nonNeg x hg
@@ -3302,6 +3336,20 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
     · intro _ _; dsimp only [optAlgebraWitnessOracle]; decide
     · intro _ _ _; dsimp only [optAlgebraWitnessOracle]; decide
     · intro _ _ _ _; dsimp only [optAlgebraWitnessOracle]; decide
+    · intro b h
+      simp only [optAlgebraWitnessOracle, f32BitsAbsGe1e3, Bool.and_eq_true] at h ⊢
+      have hm : optFneg b &&& 0x7fffffff = b &&& 0x7fffffff := by
+        rw [← opt_mag_eq_and7f (optFneg b), opt_mag_neg, opt_mag_eq_and7f]
+      simpa only [hm] using h
+    · intro b h
+      simp only [optAlgebraWitnessOracle, f32BitsAbsGe1e3, Bool.and_eq_true] at h ⊢
+      unfold optFabs; dsimp only
+      split
+      · decide
+      · rw [opt_mag_eq_and7f, u32_and_7f_idem]; exact h
+    · intro _ _ _; dsimp only [optAlgebraWitnessOracle]; decide
+    · intro _ _ _ _; dsimp only [optAlgebraWitnessOracle]; decide
+    · intro _ _ _ _ _; dsimp only [optAlgebraWitnessOracle]; decide
     · intro _ x y hx hy; exact opt_fadd_nonNeg_l x y hx hy
     · intro x y hx; exact opt_max_pred_l x y 0 hx
     · intro x y hy; change optIsNonNeg (optFmax x y) = true; rw [opt_fmax_comm]; exact opt_max_pred_l y x 0 hy
@@ -3413,7 +3461,8 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
   · intro x y; change f32OptEq (optFneg (optFmin (optFneg x) (optFneg y))) (optFmax x y); rw [opt_fneg_min_neg]; rfl
   · intro _; rfl
   · intro x _
-    have hhi : ∀ v, (optIsGe1e6 v && (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
+    have hhi : ∀ v, (optIsNonNeg v && (canonZeroF32 v != bitsZeroF32) &&
+                     (bitsFltMaxF32 == bitsZeroF32)) = false := fun _ => by
       simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
     change f32OptEq (ExtOracle.rcpStrict optAlgebraWitnessOracle (optFrsq x)) (optFsqrt x)
     unfold ExtOracle.rcpStrict; dsimp only [optAlgebraWitnessOracle]

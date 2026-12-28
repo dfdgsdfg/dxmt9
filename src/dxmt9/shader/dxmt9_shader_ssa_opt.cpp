@@ -233,6 +233,61 @@ FloatInterval joinInterval(FloatInterval a, FloatInterval b) noexcept {
   return out;
 }
 
+bool isProvenAbsGe1e3ForLane(const IrModule& mod, ValueId v, u8 lane, int depth = 0) noexcept {
+  if (depth > 12 || !v.valid() || v.id >= mod.instructions.size()) {
+    return false;
+  }
+  const auto& inst = mod.instructions[v.id];
+  if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
+    return false;
+  }
+  return std::visit(
+      Overloaded{
+          [&](const ConstFloat& c) noexcept -> bool {
+            return generated::f32BitsAbsGe1e3(std::bit_cast<u32>(c.value));
+          },
+          [&](const ConstFloat4& c) noexcept -> bool {
+            return lane < 4u && generated::f32BitsAbsGe1e3(std::bit_cast<u32>(c.value[lane]));
+          },
+          [&](const LoadConstFloat& lcf) noexcept -> bool {
+            if (lcf.relAddr.has_value() || mod.hasRuntimeConstWrites || lane >= 4u) {
+              return false;
+            }
+            const auto it = mod.defFloats.find(lcf.index);
+            if (it == mod.defFloats.end()) {
+              return false;
+            }
+            return generated::f32BitsAbsGe1e3(std::bit_cast<u32>(it->second[lane]));
+          },
+          [&](const Swizzle& swz) noexcept -> bool {
+            if (lane >= swz.outLanes || !swz.src.valid() || swz.src.id >= mod.instructions.size()) {
+              return false;
+            }
+            const u8 sl = (mod.instructions[swz.src.id].type.lanes == 1u) ? 0u : swz.lanes[lane];
+            return isProvenAbsGe1e3ForLane(mod, swz.src, sl, depth + 1);
+          },
+          [&](const ExtractLane& ex) noexcept -> bool {
+            return isProvenAbsGe1e3ForLane(mod, ex.src, ex.lane, depth + 1);
+          },
+          [&](const ConstructVec& cv) noexcept -> bool {
+            if (lane >= cv.count) return false;
+            return isProvenAbsGe1e3ForLane(mod, cv.elems[lane], 0u, depth + 1);
+          },
+          [&](const WriteMaskMerge& wm) noexcept -> bool {
+            const ValueId src = ((wm.mask & (1u << lane)) != 0u) ? wm.value : wm.base;
+            return isProvenAbsGe1e3ForLane(mod, src, lane, depth + 1);
+          },
+          [&](const UnaryOp& u) noexcept -> bool {
+            if (u.op == UnaryKind::Neg || u.op == UnaryKind::Abs) {
+              return isProvenAbsGe1e3ForLane(mod, u.src, lane, depth + 1);
+            }
+            return false;
+          },
+          [](const auto&) noexcept -> bool { return false; },
+      },
+      inst.payload);
+}
+
 FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
                                         std::array<u32, 16>& visited, u32 visitedCount) noexcept {
   if (depth > 12 || !v.valid() || v.id >= mod.instructions.size()) {
@@ -326,9 +381,19 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
                 return {0.0f, 1.0f, true};
               case BinaryKind::Dp2:
               case BinaryKind::Dp3:
-              case BinaryKind::Dp4:
-                return (bin.lhs == bin.rhs) ? FloatInterval{0.0f, std::nullopt, false}
-                                            : FloatInterval{};
+              case BinaryKind::Dp4: {
+                if (bin.lhs != bin.rhs) {
+                  return {};
+                }
+                const u8 n = (bin.op == BinaryKind::Dp2) ? 2u
+                                                         : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
+                for (u8 k = 0u; k < n; ++k) {
+                  if (isProvenAbsGe1e3ForLane(mod, bin.lhs, k)) {
+                    return {1.0e-6f, std::nullopt, false};
+                  }
+                }
+                return {0.0f, std::nullopt, false};
+              }
               case BinaryKind::Mul: {
                 const FloatInterval ia = rec(bin.lhs, lane);
                 const FloatInterval ib = rec(bin.rhs, lane);
@@ -536,9 +601,19 @@ u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
                 return generated::vlkTransferBinary(static_cast<u32>(bin.op), 0u, 0u, false, false);
               case BinaryKind::Dp2:
               case BinaryKind::Dp3:
-              case BinaryKind::Dp4:
+              case BinaryKind::Dp4: {
+                if (bin.lhs == bin.rhs) {
+                  const u8 n = (bin.op == BinaryKind::Dp2) ? 2u
+                                                           : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
+                  for (u8 k = 0u; k < n; ++k) {
+                    if (isProvenAbsGe1e3ForLane(mod, bin.lhs, k)) {
+                      return generated::mkVlk(2u, false);
+                    }
+                  }
+                }
                 return generated::vlkTransferBinary(static_cast<u32>(bin.op), 0u, 0u,
                                                     bin.lhs == bin.rhs, false);
+              }
               case BinaryKind::Mul:
               case BinaryKind::Add:
               case BinaryKind::Max:

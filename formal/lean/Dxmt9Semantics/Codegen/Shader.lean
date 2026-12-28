@@ -975,6 +975,9 @@ def emitOptTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.Opt.f32BitsGe1e6
         as "f32BitsGe1e6" (b : "std::uint32_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.Opt.f32BitsAbsGe1e3
+        as "f32BitsAbsGe1e3" (b : "std::uint32_t") -> "bool"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.Opt.f32BitsGe0
         as "f32BitsGe0" (b : "std::uint32_t") -> "bool"
     , ""

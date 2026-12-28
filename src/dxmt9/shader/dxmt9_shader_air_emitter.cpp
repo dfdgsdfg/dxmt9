@@ -832,9 +832,15 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                 case UnaryKind::Abs:
                   getOrDeclareIntrinsic("air.fabs" + suffix, irTy, {irTy});
                   break;
-                case UnaryKind::Rsq:
+                case UnaryKind::Rsq: {
                   getOrDeclareIntrinsic("air.fast_rsqrt" + suffix, irTy, {irTy});
+                  const u8 eff = emittedMaskForInst(instIdx);
+                  if (opts.fastMath && !ir::isProvenLowerBoundAtLeast(mod, u.src, eff, 1.0e-6f) &&
+                      ir::isProvenLowerBoundAtLeast(mod, u.src, eff, 0.0f)) {
+                    getOrDeclareIntrinsic("air.fast_fmin" + suffix, irTy, {irTy, irTy});
+                  }
                   break;
+                }
                 case UnaryKind::Sqrt:
                   getOrDeclareIntrinsic("air.fast_sqrt" + suffix, irTy, {irTy});
                   break;

@@ -39,6 +39,10 @@ def isZeroBits (b : F32Bits) : Bool :=
 def f32BitsGe1e6 (b : F32Bits) : Bool :=
   ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000) && (b >= bitsOneE6F32)
 
+def f32BitsAbsGe1e3 (b : F32Bits) : Bool :=
+  let mag := b &&& 0x7fffffff
+  ((mag &&& 0x7f800000) != 0x7f800000) && (mag >= 0x3a83126f)
+
 def f32BitsGe0 (b : F32Bits) : Bool :=
   ((b &&& 0x80000000) == 0) && ((b &&& 0x7f800000) != 0x7f800000)
 
@@ -341,6 +345,8 @@ structure LawfulOracle (O : ExtOracle) : Prop where
     O.fbin .div true bitsOneF32 x = O.rcpStrict x
   fast_rsq_ge1e6 : ∀ x, O.isGe1e6 x = true →
     O.frsq x = O.rsqStrict x
+  fast_rsq_nonNeg_fmin : ∀ x, O.isNonNeg x = true →
+    O.fmin (O.frsq x) bitsFltMaxF32 = O.rsqStrict x
   fast_log2_ge1e6 : ∀ x, O.isGe1e6 x = true →
     O.flog2 x = O.log2Strict x
   isGe1e6_const : ∀ b, f32BitsGe1e6 b = true → O.isGe1e6 b = true
@@ -360,6 +366,18 @@ structure LawfulOracle (O : ExtOracle) : Prop where
   isNonNeg_dot2_self : ∀ x0 x1, O.isNonNeg (O.fdot2 x0 x1 x0 x1) = true
   isNonNeg_dot3_self : ∀ x0 x1 x2, O.isNonNeg (O.fdot3 x0 x1 x2 x0 x1 x2) = true
   isNonNeg_dot4_self : ∀ x0 x1 x2 x3, O.isNonNeg (O.fdot4 x0 x1 x2 x3 x0 x1 x2 x3) = true
+  fneg_absGe1e3 : ∀ b, f32BitsAbsGe1e3 b = true → f32BitsAbsGe1e3 (O.fneg b) = true
+  fabs_absGe1e3 : ∀ b, f32BitsAbsGe1e3 b = true → f32BitsAbsGe1e3 (O.fabs b) = true
+  isGe1e6_dot2_self : ∀ x0 x1,
+    (f32BitsAbsGe1e3 x0 = true ∨ f32BitsAbsGe1e3 x1 = true) →
+    O.isGe1e6 (O.fdot2 x0 x1 x0 x1) = true
+  isGe1e6_dot3_self : ∀ x0 x1 x2,
+    (f32BitsAbsGe1e3 x0 = true ∨ f32BitsAbsGe1e3 x1 = true ∨ f32BitsAbsGe1e3 x2 = true) →
+    O.isGe1e6 (O.fdot3 x0 x1 x2 x0 x1 x2) = true
+  isGe1e6_dot4_self : ∀ x0 x1 x2 x3,
+    (f32BitsAbsGe1e3 x0 = true ∨ f32BitsAbsGe1e3 x1 = true ∨ f32BitsAbsGe1e3 x2 = true ∨
+      f32BitsAbsGe1e3 x3 = true) →
+    O.isGe1e6 (O.fdot4 x0 x1 x2 x3 x0 x1 x2 x3) = true
   isNonNeg_add : ∀ fm x y, O.isNonNeg x = true → O.isNonNeg y = true →
     O.isNonNeg (O.fbin .add fm x y) = true
   isNonNeg_max_left : ∀ x y, O.isNonNeg x = true → O.isNonNeg (O.fmax x y) = true
@@ -403,12 +421,12 @@ structure LawfulOracle (O : ExtOracle) : Prop where
 
 /-- Concrete zero-returning witness proving `LawfulOracle` is satisfiable (F13). -/
 def lawfulOracleWitness : ExtOracle where
-  fbin _ _ _ _ := 0
-  fneg _ := 0
+  fbin op _ _ b := match op with | .sub => b | _ => 0
+  fneg b := b
   fma _ _ _ := 0
   fmin _ _ := 0
   fmax _ _ := 0
-  fabs _ := 0
+  fabs b := b
   fsqrt _ := 0
   frsq _ := 0
   fexp2 _ := 0
@@ -440,11 +458,67 @@ def lawfulOracleWitness : ExtOracle where
 
 theorem lawfulOracle_inhabited : ∃ O : ExtOracle, LawfulOracle O := by
   refine ⟨lawfulOracleWitness, ?_⟩
-  constructor <;> intros <;>
-    first
-    | rfl
-    | simp [lawfulOracleWitness, ExtOracle.powD3d9, ExtOracle.lrpD3d9,
-            ExtOracle.rcpStrict, ExtOracle.rsqStrict, ExtOracle.log2Strict]
+  refine {
+    fsub_negZero := fun _ _ => rfl
+    exp_as_exp2 := fun _ _ => rfl
+    pow_half := fun _ _ => rfl
+    pow_neg_half := fun _ _ => rfl
+    pow_neg_three_halves := fun _ _ => rfl
+    pow_neg_three_halves_nofm := fun _ _ => rfl
+    pow_nonzero_const := fun _ _ _ _ => rfl
+    fast_rcp_ge1e6 := fun _ _ => rfl
+    fast_rsq_ge1e6 := fun _ _ => rfl
+    fast_rsq_nonNeg_fmin := fun _ _ => rfl
+    fast_log2_ge1e6 := fun _ _ => rfl
+    isGe1e6_const := fun _ _ => rfl
+    isNonNeg_const := fun _ _ => rfl
+    isGe1e6_imp_nonNeg := fun _ _ => rfl
+    isNonNeg_abs := fun _ => rfl
+    isNonNeg_sat := fun _ => rfl
+    isNonNeg_exp2 := fun _ => rfl
+    isNonNeg_exp := fun _ => rfl
+    isNonNeg_frc := fun _ => rfl
+    isNonNeg_sqrt := fun _ _ => rfl
+    isNonNeg_rsq := fun _ _ => rfl
+    isNonNeg_rcpStrict := fun _ _ => rfl
+    isNonNeg_mul_self := fun _ _ => rfl
+    isNonNeg_mul := fun _ _ _ _ _ => rfl
+    isNonNeg_dot2_self := fun _ _ => rfl
+    isNonNeg_dot3_self := fun _ _ _ => rfl
+    isNonNeg_dot4_self := fun _ _ _ _ => rfl
+    fneg_absGe1e3 := fun _ h => h
+    fabs_absGe1e3 := fun _ h => h
+    isGe1e6_dot2_self := fun _ _ _ => rfl
+    isGe1e6_dot3_self := fun _ _ _ _ => rfl
+    isGe1e6_dot4_self := fun _ _ _ _ _ => rfl
+    isNonNeg_add := fun _ _ _ _ _ => rfl
+    isNonNeg_max_left := fun _ _ _ => rfl
+    isNonNeg_max_right := fun _ _ _ => rfl
+    isNonNeg_min := fun _ _ _ _ => rfl
+    isGe1e6_max_left := fun _ _ _ => rfl
+    isGe1e6_max_right := fun _ _ _ => rfl
+    isGe1e6_min := fun _ _ _ _ => rfl
+    isGe1e6_add_left := fun _ _ _ _ _ => rfl
+    isGe1e6_add_right := fun _ _ _ _ _ => rfl
+    isGe1e6_fma_ge := fun _ _ _ _ _ _ => rfl
+    isGe1e6_fma_self := fun _ _ _ => rfl
+    isNonNeg_fma_ge := fun _ _ _ _ _ _ => rfl
+    isNonNeg_fma_self := fun _ _ _ => rfl
+    round_round := fun _ => rfl
+    round_floor := fun _ => rfl
+    isLeOne_const := fun _ _ => rfl
+    isLeOne_sat := fun _ => rfl
+    isLeOne_frc := fun _ => rfl
+    isLeOne_mul_unit01 := fun _ _ _ _ _ _ _ => rfl
+    isLeOne_min_left := fun _ _ _ => rfl
+    isLeOne_min_right := fun _ _ _ => rfl
+    isLeOne_max := fun _ _ _ _ => rfl
+    isNonNeg_one_sub_leOne := fun _ _ _ => rfl
+    isLeOne_one_sub_nonNeg := fun _ _ _ => rfl
+    isNonNeg_lrp := fun _ _ _ _ _ _ _ _ => rfl
+    isGe1e6_lrp := fun _ _ _ _ _ _ _ _ => rfl
+    isLeOne_lrp := fun _ _ _ _ _ _ _ _ => rfl
+  }
 
 /-- Exact signed 32-bit comparison helpers over `UInt32` (two's complement). -/
 def i32ToInt (w : UInt32) : Int :=

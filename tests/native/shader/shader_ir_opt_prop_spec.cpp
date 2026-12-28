@@ -1096,6 +1096,203 @@ void runRcpSqrtAndLowerBoundTests() {
   checkContains(msl, "3.402823466e+38f", "MSL must keep strict FLT_MAX guard for unknown Rcp");
 }
 
+void runSelfDotAndTier2RsqTests() {
+  // 1) Tier-1 self-dot with -1.0f constant lane -> proven >= 1e-6f -> 1-op rsqrt (no fmin/select).
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs = {out0};
+
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId vx = add(ValueType::f32Ty(1u), ExtractLane{v, 0u});
+    const ValueId vy = add(ValueType::f32Ty(1u), ExtractLane{v, 1u});
+    const ValueId negOne = add(ValueType::f32Ty(1u), ConstFloat{-1.0f});
+    const ValueId dir = add(ValueType::f32Ty(3u), ConstructVec{{vx, vy, negOne}, 3u});
+    const ValueId dp = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, dir, dir});
+    const ValueId r = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp});
+    const ValueId out = add(ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    check(verifyIr(mod).has_value(), "Tier-1 self-dot IR invalid");
+    check(isProvenLowerBoundAtLeast(mod, dp, 0x1u, 1.0e-6f),
+          "self-dot with -1.0f lane must prove lower bound >= 1e-6f");
+    dxmt9::drawshader::ShaderSourceContext mslCtx{};
+    mslCtx.vsOutLayout.texcoordMask = 0x1u;
+    lowerRuntimeAbi(mod, nullptr, mslCtx);
+    const auto msl = tryEmitRuntimeMsl(mod).value();
+    checkContains(msl, "rsqrt(", "Tier-1 self-dot Rsq must emit rsqrt()");
+    checkNotContains(msl, "fmin(rsqrt(", "Tier-1 self-dot Rsq must not emit fmin()");
+    checkNotContains(msl, "3.402823466e+38f", "Tier-1 self-dot Rsq must not emit FLT_MAX guard");
+  }
+
+  // 2) Tier-2 dynamic self-dot -> >= 0.0f only -> 2-op fmin(rsqrt(s), FLT_MAX) (no select).
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs = {out0};
+
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId dp = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, v, v});
+    const ValueId r = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp});
+    const ValueId out = add(ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    check(verifyIr(mod).has_value(), "Tier-2 self-dot IR invalid");
+    check(isProvenLowerBoundAtLeast(mod, dp, 0x1u, 0.0f),
+          "dynamic self-dot must prove lower bound >= 0.0f");
+    check(!isProvenLowerBoundAtLeast(mod, dp, 0x1u, 1.0e-6f),
+          "dynamic self-dot must NOT prove lower bound >= 1e-6f");
+    dxmt9::drawshader::ShaderSourceContext mslCtx{};
+    mslCtx.vsOutLayout.texcoordMask = 0x1u;
+    lowerRuntimeAbi(mod, nullptr, mslCtx);
+    const auto msl = tryEmitRuntimeMsl(mod).value();
+    checkContains(msl, "fmin(rsqrt(", "Tier-2 dynamic self-dot Rsq must emit fmin(rsqrt())");
+    checkNotContains(msl, "clamp(rsqrt(", "Tier-2 dynamic self-dot Rsq must not emit select/clamp");
+  }
+
+  // 3) Negative control: rsq(c0.x) unknown sign -> preserves strict select/clamp guard.
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs = {out0};
+
+    BasicBlock bb{BlockId{0u}, "entry", {}, Return{}};
+    auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId c0 = add(ValueType::f32Ty(4u), LoadConstFloat{0u, std::nullopt});
+    const ValueId c0x = add(ValueType::f32Ty(1u), ExtractLane{c0, 0u});
+    const ValueId r = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, c0x});
+    const ValueId out = add(ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u});
+    (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+    check(!isProvenLowerBoundAtLeast(mod, c0x, 0x1u, 0.0f),
+          "rsq(c0.x) must NOT prove non-negative lower bound");
+    dxmt9::drawshader::ShaderSourceContext mslCtx{};
+    lowerRuntimeAbi(mod, nullptr, mslCtx);
+    const auto msl = tryEmitRuntimeMsl(mod).value();
+    checkContains(msl, "clamp(rsqrt(select(", "unknown-sign rsq(c0.x) must keep strict guard");
+  }
+
+  // 4) Cross-block positive control: WriteMaskMerge(-1.0f) in block 0, dp3 + rsq in block 1.
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0};
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs = {out0};
+
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
+    auto add = [&](BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                               PrecisionHint::Full, false, std::move(p)});
+      bb.instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId v = add(b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId vx = add(b0, ValueType::f32Ty(1u), ExtractLane{v, 0u});
+    const ValueId zero = add(b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId negOne4 =
+        add(b0, ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}});
+    const ValueId merged = add(b0, ValueType::f32Ty(4u), WriteMaskMerge{v, negOne4, 0x4u});
+    const ValueId cond = add(b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, vx, zero});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+    const ValueId dp = add(b1, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, merged, merged});
+    const ValueId r = add(b1, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp});
+    b1.terminator = Branch{BlockId{2u}};
+    const ValueId res = add(b2, ValueType::f32Ty(1u), Phi{{{BlockId{0u}, zero}, {BlockId{1u}, r}}});
+    const ValueId out = add(b2, ValueType::f32Ty(4u), Swizzle{res, {0u, 0u, 0u, 0u}, 4u});
+    (void)add(b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    b2.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
+    mod.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+    check(verifyIr(mod).has_value(), "cross-block Tier-1 self-dot IR invalid");
+    check(isProvenLowerBoundAtLeast(mod, dp, 0x1u, 1.0e-6f),
+          "cross-block self-dot with WriteMaskMerge(-1.0f) must prove >= 1e-6f");
+  }
+}
+
 void runSincosCmpSwizzleAndIntFoldTests() {
   IrModule mod;
   mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
@@ -1971,6 +2168,7 @@ int main() {
     runPhase3ScalarIrAndDceTests();
     runSignMinMaxAbsNormalizationTests();
     runRcpSqrtAndLowerBoundTests();
+    runSelfDotAndTier2RsqTests();
     runSincosCmpSwizzleAndIntFoldTests();
     runRandomSsaIrOptDifferentialFuzzTests();
     runAudit7BreakNodeAndCmpReallocInvariants();

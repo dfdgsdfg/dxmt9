@@ -1289,6 +1289,13 @@ std::expected<std::string, std::string> tryEmitRuntimeMslImpl(const IrModule& mo
                   const u8 fullMask = static_cast<u8>((1u << inst.type.lanes) - 1u);
                   if (fastMath && isProvenLowerBoundAtLeast(mod, x.src, fullMask, 1.0e-6f)) {
                     expr = "rsqrt(" + s + ")";
+                  } else if (fastMath && isProvenLowerBoundAtLeast(mod, x.src, fullMask, 0.0f)) {
+                    const char* maxLit =
+                        (dstScalar == ScalarType::Float16) ? "65504.0h" : "3.402823466e+38f";
+                    const std::string ty = scalarTypeMslName(dstScalar, inst.type.lanes);
+                    const std::string maxVal =
+                        (inst.type.lanes > 1u) ? (ty + "(" + maxLit + ")") : std::string(maxLit);
+                    expr = "fmin(rsqrt(" + s + "), " + maxVal + ")";
                   } else {
                     const char* oneLit = (dstScalar == ScalarType::Float16) ? "1.0h" : "1.0f";
                     const char* zeroLit = (dstScalar == ScalarType::Float16) ? "0.0h" : "0.0f";

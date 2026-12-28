@@ -1194,6 +1194,61 @@ private theorem symSWf_mkRsqVlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Na
     exact ⟨ha, trivial⟩
   | _ => dsimp only; split <;> exact ha
 
+private theorem symSWf_mkFminVlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat}
+    {a b : SymS} (ha : symSWf maxVer a) (hb : symSWf maxVer b) :
+    symSWf maxVer (mkFminVlk mm vlk a b) := by
+  unfold mkFminVlk
+  cases a with
+  | un op s =>
+    cases op with
+    | frsq =>
+      cases b with
+      | leaf l =>
+        cases l with
+        | f32 _ =>
+          dsimp only
+          split
+          · exact ha
+          · exact ⟨ha, hb⟩
+        | _ => exact ⟨ha, hb⟩
+      | _ => exact ⟨ha, hb⟩
+    | _ => exact ⟨ha, hb⟩
+  | bin bop x e =>
+    cases bop with
+    | pow =>
+      cases e with
+      | leaf le =>
+        cases le with
+        | f32 _ =>
+          cases b with
+          | leaf lb =>
+            cases lb with
+            | f32 _ =>
+              dsimp only
+              split
+              · exact ha.1
+              · exact ⟨ha, hb⟩
+            | _ => exact ⟨ha, hb⟩
+          | _ => exact ⟨ha, hb⟩
+        | _ => exact ⟨ha, hb⟩
+      | _ => exact ⟨ha, hb⟩
+    | _ => exact ⟨ha, hb⟩
+  | _ => exact ⟨ha, hb⟩
+
+private theorem symVWf_zipWith_fminVlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat}
+    {xs ys : List SymS} (hx : symVWf maxVer xs) (hy : symVWf maxVer ys) :
+    symVWf maxVer (List.zipWith (mkFminVlk mm vlk) xs ys) := by
+  induction xs generalizing ys with
+  | nil => intro s hs; simp at hs
+  | cons x xs ih =>
+    cases ys with
+    | nil => intro s hs; simp at hs
+    | cons y ys =>
+      intro s hs; simp only [List.zipWith_cons_cons, List.mem_cons] at hs
+      rcases hs with rfl | hmem
+      · exact symSWf_mkFminVlk (hx x (by simp)) (hy y (by simp))
+      · exact ih (fun t ht => hx t (by simp [ht])) (fun t ht => hy t (by simp [ht])) s hmem
+
 private theorem symSWf_mkLog2Vlk {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat} {a : SymS}
     (ha : symSWf maxVer a) : symSWf maxVer (mkLog2Vlk mm vlk a) := by
   unfold mkLog2Vlk; split <;> exact ha
@@ -1601,7 +1656,7 @@ private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {vlk : Nat �
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fmin" = true
-  · simp [h] at hCall; subst hCall; exact symVWf_zipWith_bin (hAV 0) (hAV 1)
+  · simp [h] at hCall; subst hCall; exact symVWf_zipWith_fminVlk (hAV 0) (hAV 1)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fmax" = true
   · simp [h] at hCall; subst hCall; exact symVWf_zipWith_bin (hAV 0) (hAV 1)

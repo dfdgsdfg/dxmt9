@@ -1450,6 +1450,116 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     emitAndValidate("wave4a_shadow_compare_bias", m,
                     {.fastMath = true, .abiMode = AirAbiMode::RuntimeDirect});
   }
+
+  // 9) Tier-1 self-dot (-1.0f lane, intra-block & cross-block), Tier-2 dynamic self-dot, and
+  //    negative-control unknown-sign rsq(c0.x).
+  auto countSubstr = [](std::string_view text, std::string_view needle) -> size_t {
+    size_t count = 0u;
+    size_t pos = 0u;
+    while ((pos = text.find(needle, pos)) != std::string_view::npos) {
+      ++count;
+      pos += needle.size();
+    }
+    return count;
+  };
+  {
+    IrModule m = makeBasePs(0xA1F00009ull);
+    std::vector<u32> ids;
+    const auto v = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vx = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{v, 0u});
+    const auto vy = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{v, 1u});
+    const auto negOne = pushInst(m, ids, ValueType::f32Ty(1u), ConstFloat{-1.0f});
+    const auto dir = pushInst(m, ids, ValueType::f32Ty(3u), ConstructVec{{vx, vy, negOne}, 3u});
+    const auto dp = pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, dir, dir});
+    const auto r = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp});
+    const auto out = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    const auto emitted = emitSsaIrToMetallibWithTrace(
+        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    check(emitted.has_value(), "tier1_self_dot_intrablock emit failed");
+    check(countSubstr(emitted->trace.traceV1Text, "CALL air.fast_rsqrt") == 1u &&
+              countSubstr(emitted->trace.traceV1Text, "CALL air.fast_fmin") == 0u &&
+              countSubstr(emitted->trace.traceV1Text, "VSEL ") == 0u,
+          "tier1_self_dot_intrablock must emit 1-op air.fast_rsqrt with zero fmin/select");
+    const auto verdict = validator.validateTrace(emitted->trace.traceV1Text);
+    check(verdict.valid, "tier1_self_dot_intrablock: " + formatVerdict(verdict));
+  }
+  {
+    IrModule m = makeBasePs(0xA1F0000Aull);
+    std::vector<u32> ids0, ids1, ids2;
+    const auto v = pushInst(m, ids0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto vx = pushInst(m, ids0, ValueType::f32Ty(1u), ExtractLane{v, 0u});
+    const auto zero = pushInst(m, ids0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const auto negOne4 =
+        pushInst(m, ids0, ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}});
+    const auto merged =
+        pushInst(m, ids0, ValueType::f32Ty(4u), WriteMaskMerge{v, negOne4, 0x4u});
+    const auto cond = pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, vx, zero});
+    const auto dp =
+        pushInst(m, ids1, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, merged, merged});
+    const auto r = pushInst(m, ids1, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp});
+    const auto res =
+        pushInst(m, ids2, ValueType::f32Ty(1u), Phi{{{BlockId{0u}, zero}, {BlockId{1u}, r}}});
+    const auto out = pushInst(m, ids2, ValueType::f32Ty(4u), Swizzle{res, {0u, 0u, 0u, 0u}, 4u});
+    pushInst(m, ids2, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(
+        BasicBlock{BlockId{0u}, "entry", ids0, CondBranch{cond, BlockId{1u}, BlockId{2u}}});
+    m.blocks.push_back(BasicBlock{BlockId{1u}, "then", ids1, Branch{BlockId{2u}}});
+    m.blocks.push_back(BasicBlock{BlockId{2u}, "merge", ids2, Return{}});
+    m.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+    const auto emitted = emitSsaIrToMetallibWithTrace(
+        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    check(emitted.has_value(), "tier1_self_dot_crossblock emit failed");
+    check(countSubstr(emitted->trace.traceV1Text, "CALL air.fast_rsqrt") == 1u &&
+              countSubstr(emitted->trace.traceV1Text, "CALL air.fast_fmin") == 0u &&
+              countSubstr(emitted->trace.traceV1Text, "VSEL ") == 0u,
+          "tier1_self_dot_crossblock must emit 1-op air.fast_rsqrt with zero fmin/select");
+    const auto verdict = validator.validateTrace(emitted->trace.traceV1Text);
+    check(verdict.valid, "tier1_self_dot_crossblock: " + formatVerdict(verdict));
+  }
+  {
+    IrModule m = makeBasePs(0xA1F0000Bull);
+    std::vector<u32> ids;
+    const auto v = pushInst(m, ids, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const auto dp = pushInst(m, ids, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, v, v});
+    const auto r = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dp});
+    const auto out = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    const auto emitted = emitSsaIrToMetallibWithTrace(
+        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    check(emitted.has_value(), "tier2_self_dot_dynamic emit failed");
+    check(countSubstr(emitted->trace.traceV1Text, "CALL air.fast_rsqrt") == 1u &&
+              countSubstr(emitted->trace.traceV1Text, "CALL air.fast_fmin") == 1u &&
+              countSubstr(emitted->trace.traceV1Text, "VSEL ") == 0u,
+          "tier2_self_dot_dynamic must emit 2-op fmin(rsqrt, FLT_MAX) with zero select");
+    const auto verdict = validator.validateTrace(emitted->trace.traceV1Text);
+    check(verdict.valid, "tier2_self_dot_dynamic: " + formatVerdict(verdict));
+  }
+  {
+    IrModule m = makeBasePs(0xA1F0000Cull);
+    std::vector<u32> ids;
+    const auto c0 = pushInst(m, ids, ValueType::f32Ty(4u), LoadConstFloat{0u, std::nullopt});
+    const auto c0x = pushInst(m, ids, ValueType::f32Ty(1u), ExtractLane{c0, 0u});
+    const auto r = pushInst(m, ids, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, c0x});
+    const auto out = pushInst(m, ids, ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u});
+    pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
+    m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
+    m.structuredBody.push_back(BlockNode{BlockId{0u}});
+    const auto emitted = emitSsaIrToMetallibWithTrace(
+        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    check(emitted.has_value(), "rsq_unknown_sign_strict emit failed");
+    check(countSubstr(emitted->trace.traceV1Text, "VSEL ") >= 3u,
+          "rsq(c0.x) must preserve strict 3-select guard");
+    const auto verdict = validator.validateTrace(emitted->trace.traceV1Text);
+    check(verdict.valid, "rsq_unknown_sign_strict: " + formatVerdict(verdict));
+  }
 }
 
 int main(int argc, char** argv) {

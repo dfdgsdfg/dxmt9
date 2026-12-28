@@ -499,27 +499,47 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
                 match inst.payload with
                 | .constFloat b =>
                   mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
+                    (f32BitsAbsGe1e3 b)
                 | .constFloat4 x y z w =>
                   let b := [x, y, z, w].getD lane 0
                   mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
+                    (f32BitsAbsGe1e3 b)
                 | .loadConstFloat idx none =>
                   if !m.hasRuntimeConstWrites then
                     match lookupDefFloat m.defFloats idx with
                     | some dv =>
                       match dv.getD lane .vUndef with
                       | .vF32 b =>
-                        mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0) (f32BitsLe1 b)
+                        mkVlk (if f32BitsGe1e6 b then 2 else if f32BitsGe0 b then 1 else 0)
+                          (f32BitsLe1 b) (f32BitsAbsGe1e3 b)
                       | _ => 0
                     | none => 0
                   else 0
+                | .unaryOp .neg src => mkVlk 0 false (vlkAbsGe1e3 (vlkAt acc src lane))
                 | .unaryOp .saturate _ | .unaryOp .frc _ => mkVlk 1 true
-                | .unaryOp .abs _ | .unaryOp .exp2 _ | .unaryOp .exp _ => mkVlk 1 false
+                | .unaryOp .abs src => mkVlk 1 false (vlkAbsGe1e3 (vlkAt acc src lane))
+                | .unaryOp .exp2 _ | .unaryOp .exp _ => mkVlk 1 false
                 | .unaryOp .sqrt src => mkVlk (if vlkLb (vlkAt acc src lane) ≥ 1 then 1 else 0) false
                 | .unaryOp .rsq src | .unaryOp .rcp src =>
                   mkVlk (if vlkLb (vlkAt acc src lane) == 2 then 1 else 0) false
                 | .binaryOp .slt _ _ | .binaryOp .sge _ _ => mkVlk 1 true
-                | .binaryOp .dp2 l r | .binaryOp .dp3 l r | .binaryOp .dp4 l r =>
-                  if l == r then mkVlk 1 false else 0
+                | .binaryOp .dp2 l r =>
+                  if l == r then
+                    mkVlk (if vlkAbsGe1e3 (vlkAt acc l 0) || vlkAbsGe1e3 (vlkAt acc l 1) then 2 else 1)
+                      false
+                  else 0
+                | .binaryOp .dp3 l r =>
+                  if l == r then
+                    mkVlk (if vlkAbsGe1e3 (vlkAt acc l 0) || vlkAbsGe1e3 (vlkAt acc l 1) ||
+                              vlkAbsGe1e3 (vlkAt acc l 2)
+                           then 2 else 1) false
+                  else 0
+                | .binaryOp .dp4 l r =>
+                  if l == r then
+                    mkVlk (if vlkAbsGe1e3 (vlkAt acc l 0) || vlkAbsGe1e3 (vlkAt acc l 1) ||
+                              vlkAbsGe1e3 (vlkAt acc l 2) || vlkAbsGe1e3 (vlkAt acc l 3)
+                           then 2 else 1) false
+                  else 0
                 | .binaryOp .mul l r =>
                   let ia := vlkAt acc l lane; let ib := vlkAt acc r lane
                   let lb := if l == r || (vlkLb ia ≥ 1 && vlkLb ib ≥ 1) then 1 else 0
@@ -549,7 +569,10 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
                   else 0
                 | .ternaryOp .lrp t b c =>
                   let it := vlkAt acc t lane
-                  if vlkLb it ≥ 1 && vlkUbLe1 it then vlkJoin (vlkAt acc b lane) (vlkAt acc c lane) else 0
+                  if vlkLb it ≥ 1 && vlkUbLe1 it then
+                    let j := vlkJoin (vlkAt acc b lane) (vlkAt acc c lane)
+                    mkVlk (vlkLb j) (vlkUbLe1 j)
+                  else 0
                 | .ternaryOp .select _ t f | .ternaryOp .cmp _ t f | .ternaryOp .cnd _ t f =>
                   vlkJoin (vlkAt acc t lane) (vlkAt acc f lane)
                 | .swizzle src l0 l1 l2 l3 _ =>

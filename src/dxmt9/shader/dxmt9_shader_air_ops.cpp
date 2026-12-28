@@ -1659,6 +1659,14 @@ void AirEmitState::emitBody() {
                           emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {s});
                       break;
                     }
+                    if (opts.fastMath && ir::isProvenLowerBoundAtLeast(mod, u.src, eff, 0.0f)) {
+                      const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
+                      const u32 rawRsq =
+                          emitCall(bbIdx, requireIntrinsicFn("air.fast_rsqrt" + suffix), true, {s});
+                      irValToLlvmVal[instIdx] = emitCall(
+                          bbIdx, requireIntrinsicFn("air.fast_fmin" + suffix), true, {rawRsq, fltMax});
+                      break;
+                    }
                     const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
                     const u32 one = b.constValueId(oneF32ForLanes(effLanes));
                     const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));

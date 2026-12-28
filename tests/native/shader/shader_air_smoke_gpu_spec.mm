@@ -10,12 +10,14 @@
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -1245,6 +1247,226 @@ void testNarrowedPhiAndPowNegHalfGpuParity(id<MTLDevice> device) {
   check(std::fabs(pxE[3] - 25.0f) <= 1e-5f, "narrowed 2-lane Phi else .z mismatch");
 }
 
+void testTier1AndTier2RsqGpuParity(id<MTLDevice> device) {
+  auto countSubstr = [](std::string_view text, std::string_view needle) -> size_t {
+    size_t count = 0u;
+    size_t pos = 0u;
+    while ((pos = text.find(needle, pos)) != std::string_view::npos) {
+      ++count;
+      pos += needle.size();
+    }
+    return count;
+  };
+
+  const std::vector<u32> vsWords = {
+      0xfffe0300u,
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000000u,
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      0x80000005u,
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x10bbull, vsWords),
+                                                                 true, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  u32 texLoc = 0u;
+  for (const auto& od : vsIr.outputs) {
+    if (od.semantic == OutputSemantic::Texcoord) {
+      texLoc = od.locationIndex;
+      break;
+    }
+  }
+
+  // PS computes:
+  //   oC0.x = rsq(abs(v0.x))                      (Tier-2: fmin(rsqrt, FLT_MAX))
+  //   oC0.y = rsq(dp3(v0.xyz, v0.xyz))            (Tier-2: fmin(rsqrt, FLT_MAX))
+  //   oC0.z = rsq(dp3(float3(v0.x, v0.y, -1), ..))(Tier-1: 1-op air.fast_rsqrt)
+  //   oC0.w = 1.0f
+  IrModule fsIr;
+  fsIr.stage = D3DShaderStage::Pixel;
+  fsIr.major = 3u;
+  fsIr.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = texLoc;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  fsIr.inputs = {in0};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  fsIr.outputs = {out0};
+  BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+  auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+    const u32 id = static_cast<u32>(fsIr.instructions.size());
+    fsIr.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                              PrecisionHint::Full, false, std::move(p)});
+    b0.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId v0x = add(ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+  const ValueId v0y = add(ValueType::f32Ty(1u), ExtractLane{v0, 1u});
+  const ValueId absX = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, v0x});
+  const ValueId rsqAbs = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, absX});
+  const ValueId dpDyn = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, v0, v0});
+  const ValueId rsqDyn = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dpDyn});
+  const ValueId negOne = add(ValueType::f32Ty(1u), ConstFloat{-1.0f});
+  const ValueId dir = add(ValueType::f32Ty(3u), ConstructVec{{v0x, v0y, negOne}, 3u});
+  const ValueId dpConst = add(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, dir, dir});
+  const ValueId rsqConst = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, dpConst});
+  const ValueId one = add(ValueType::f32Ty(1u), ConstFloat{1.0f});
+  const ValueId outV = add(ValueType::f32Ty(4u), ConstructVec{{rsqAbs, rsqDyn, rsqConst, one}, 4u});
+  (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+  b0.terminator = Return{};
+  fsIr.blocks = {std::move(b0)};
+  fsIr.structuredBody = {BlockNode{BlockId{0u}}};
+
+  check(verifyIr(fsIr).has_value(), "Tier-1/Tier-2 rsq GPU parity IR invalid");
+  const auto vsAir = emitSsaIrToMetallib(vsIr);
+  const auto fsRes = emitSsaIrToMetallibWithTrace(fsIr);
+  check(vsAir.has_value() && fsRes.has_value(), "Tier-1/Tier-2 rsq AIR emit failed");
+  check(countSubstr(fsRes->trace.traceV1Text, "CALL air.fast_rsqrt") == 3u &&
+            countSubstr(fsRes->trace.traceV1Text, "CALL air.fast_fmin") == 2u &&
+            countSubstr(fsRes->trace.traceV1Text, "VSEL ") == 0u,
+        "expected 3 air.fast_rsqrt, 2 air.fast_fmin, 0 VSEL for hybrid Tier-1/Tier-2 rsq");
+
+  id<MTLLibrary> vsLib = loadMetallib(device, vsAir->metallibBytes, "rsq-opt VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsRes->emit.metallibBytes, "rsq-opt FS");
+  MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+  psoDesc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
+  psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"fragmentMain"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat4;
+  vd.attributes[0].offset = 0u;
+  vd.attributes[0].bufferIndex = 1u;
+  vd.attributes[1].format = MTLVertexFormatFloat4;
+  vd.attributes[1].offset = 16u;
+  vd.attributes[1].bufferIndex = 1u;
+  vd.layouts[1].stride = 32u;
+  vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  psoDesc.vertexDescriptor = vd;
+  NSError* pErr = nil;
+  id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                          error:&pErr];
+  check(pso != nil, "rsq-opt PSO failed");
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+  struct Vtx {
+    float pos[4];
+    float attr[4];
+  };
+  auto runDraw = [&](float x, float y, float z) -> std::array<float, 4> {
+    const Vtx verts[3] = {
+        {{-1.0f, -1.0f, 0.0f, 1.0f}, {x, y, z, 0.0f}},
+        {{3.0f, -1.0f, 0.0f, 1.0f}, {x, y, z, 0.0f}},
+        {{-1.0f, 3.0f, 0.0f, 1.0f}, {x, y, z, 0.0f}},
+    };
+    id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                             length:sizeof(verts)
+                                            options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> q = [device newCommandQueue];
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "rsq-opt draw CB failed");
+    std::array<float, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:4 * sizeof(float) * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px;
+  };
+
+  constexpr float kFltMax = 3.402823466e+38f;
+  const float kInf = std::numeric_limits<float>::infinity();
+  auto rsqStrictRef = [&](float x) -> float {
+    if (!(x > 0.0f)) return kFltMax;
+    const float r = 1.0f / std::sqrt(x);
+    if (r > kFltMax) return kFltMax;
+    if (r < 0.0f) return 0.0f;
+    return r;
+  };
+
+  // Sweep scalar Tier-2 rsq(abs(x)) across normal, zero, and +inf edge values.
+  const std::array<float, 6> vals = {0.0f, std::numeric_limits<float>::min(), 1e-6f, 1.0f, 1e38f,
+                                     kInf};
+  for (float x : vals) {
+    const auto px = runDraw(x, 0.0f, 0.0f);
+    const float exp = rsqStrictRef(x);
+    const bool ok =
+        (exp == kFltMax)
+            ? (px[0] == kFltMax)
+            : (exp == 0.0f
+                   // Apple AGX fast_rsqrt(+inf) returns 2^-64 (0x1f800000), identical to the
+                   // guarded rsq path since +inf > 0.0f invokes the same intrinsic.
+                   ? (std::isfinite(px[0]) && px[0] >= 0.0f && px[0] < 1e-18f)
+                   : (std::isfinite(px[0]) &&
+                      std::fabs(px[0] - exp) <= std::max(1e-5f, exp * 1e-3f)));
+    check(ok, "Tier-2 fmin(rsqrt(abs(x)), FLT_MAX) mismatch for x=" + std::to_string(x) +
+                  " got=" + std::to_string(px[0]) +
+                  " got_bits=" + std::to_string(std::bit_cast<u32>(px[0])) +
+                  " exp=" + std::to_string(exp));
+  }
+  // Subnormal 1e-42f under Apple GPU fast-math FTZ/DAZ flushes to 0.0f -> clamped FLT_MAX.
+  {
+    const auto px = runDraw(1e-42f, 0.0f, 0.0f);
+    check(std::isfinite(px[0]) && px[0] == kFltMax,
+          "Tier-2 fmin(rsqrt(abs(1e-42f)), FLT_MAX) must clamp FTZ subnormal to FLT_MAX, got=" +
+              std::to_string(px[0]));
+  }
+  // Check dp3((0,0,0), (0,0,0)) -> FLT_MAX and dp3((0,0,-1), (0,0,-1)) -> 1.0f.
+  {
+    const auto px = runDraw(0.0f, 0.0f, 0.0f);
+    check(px[1] == kFltMax, "dp3(0,0) Tier-2 rsq must clamp to FLT_MAX");
+    check(std::fabs(px[2] - 1.0f) <= 1e-4f, "dp3((0,0,-1)) Tier-1 rsq must be 1.0f");
+  }
+  // Check dp3((3,4,0), (3,4,0)) -> 0.2f.
+  {
+    const auto px = runDraw(3.0f, 4.0f, 0.0f);
+    check(std::fabs(px[1] - 0.2f) <= 1e-4f, "dp3((3,4,0)) Tier-2 rsq must be 0.2f");
+    check(std::fabs(px[2] - (1.0f / std::sqrt(26.0f))) <= 1e-4f,
+          "dp3((3,4,-1)) Tier-1 rsq must be 1/sqrt(26)");
+  }
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -1273,6 +1495,7 @@ int main() {
       testPredicatedBoolAirCompileAndLoad(device);
       testRoundElisionAndBoolMaskCache(device);
       testNarrowedPhiAndPowNegHalfGpuParity(device);
+      testTier1AndTier2RsqGpuParity(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {

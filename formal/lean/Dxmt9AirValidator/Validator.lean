@@ -395,7 +395,8 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
               rwa [hsnd] at this)
           refine ⟨fun h1 => hPrev.1 (Nat.le_trans h1 hCov.1),
                   fun h2 => hPrev.2.1 (Nat.le_trans h2 hCov.1),
-                  fun hu => hPrev.2.2 (hCov.2 hu)⟩
+                  fun hu => hPrev.2.2.1 (hCov.2.1 hu),
+                  fun ha => hPrev.2.2.2 (hCov.2.2 ha)⟩
         · rcases hSim.len_edge irV hIn2 with ⟨vi, hvi, hvLen⟩
           rcases Option.map_eq_some_iff.mp hFind with ⟨pair, hfp, hsnd⟩
           have hLnAt := (checkIrLaneWf_at hLaneWf hiGet hiDead).2
@@ -406,7 +407,7 @@ private theorem evalIrBlock_phi_step_sound (O : ExtOracle) (mm : MathMode) (env 
           rw [hvi, Option.map_some, Option.map_some, Option.getD_some] at hEqL
           have hNone : (irSt.vals irV).getD lane .vUndef = .vUndef := by
             simp [List.getD, List.getElem?_eq_none (by omega : (irSt.vals irV).length ≤ lane)]
-          rw [hNone]; exact ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial⟩
+          rw [hNone]; exact ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial, fun _ => trivial⟩
     · have hNot : ∀ idx ∈ irPhis, match expIr.insts[idx]? with
           | some i => i.dead = true ∨ i.result ≠ id | none => True := fun idx hm =>
         match hi : expIr.insts[idx]? with
@@ -887,12 +888,13 @@ private theorem validateBlock_branch_step (O : ExtOracle) (hL : LawfulOracle O) 
             (sv.getD lane sUndef) x hS.symm
           refine ⟨fun h1 => hCL.1 (Nat.le_trans h1 hVC.1),
                   fun h2 => hCL.2.1 (by have := vlkLb_le_two (certInterval vlk (sv.getD lane sUndef)); omega),
-                  fun hu => hCL.2.2 (hVC.2 hu)⟩
-        | _ => exact ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial⟩
+                  fun hu => hCL.2.2.1 (hVC.2.1 hu),
+                  fun ha => hCL.2.2.2 (hVC.2.2 ha)⟩
+        | _ => exact ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial, fun _ => trivial⟩
       · have hZ := hVlkOob id lane (by omega)
         rw [hZ]
         refine ⟨fun h => by simp [vlkLb] at h, fun h => by simp [vlkLb] at h,
-                fun h => by simp [vlkUbLe1] at h⟩
+                fun h => by simp [vlkUbLe1] at h, fun h => by simp [vlkAbsGe1e3] at h⟩
 
 /-- Multi-step end-to-end simulation for `validateExpIrToAir`. -/
 theorem validateExpIrToAir_step_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
@@ -1386,7 +1388,7 @@ theorem validateExpIrToAir_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : Mat
             fun _ _ => rfl, fun _ _ => rfl,
             fun _ _ lane => by match lane with | 0 | 1 | 2 | 3 => trivial | _ + 4 => trivial,
             fun _ _ _ => rfl, rfl, rfl,
-            fun _ _ => ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial⟩⟩
+            fun _ _ => ⟨fun _ => trivial, fun _ => trivial, fun _ => trivial, fun _ => trivial⟩⟩
   exact validateExpIrToAir_step_sound O hL mm env expIr air w hEnv hInLen hAirInLen hVal
     fuel 0 0 0 0 initIrState (initAirState air env) obs hSim0 (fun h => absurd rfl h) hrun
 

@@ -1244,7 +1244,7 @@ def symAirCall (mm : MathMode) (vlk : Nat → Nat → Nat) (fnName : String) (ar
   else if fnName.startsWith "air.dfdy" then
     some (some (.vec ((args.getD 0 (.vec [])).asVec.map (.un .fddy))))
   else if fnName.startsWith "air.fast_fmin" then
-    some (some (.vec (List.zipWith (.bin .fmin) (args.getD 0 (.vec [])).asVec (args.getD 1 (.vec [])).asVec)))
+    some (some (.vec (List.zipWith (mkFminVlk mm vlk) (args.getD 0 (.vec [])).asVec (args.getD 1 (.vec [])).asVec)))
   else if fnName.startsWith "air.fast_fmax" then
     some (some (.vec (List.zipWith (.bin .fmax) (args.getD 0 (.vec [])).asVec (args.getD 1 (.vec [])).asVec)))
   else if fnName.startsWith "air.fma" then
@@ -2875,8 +2875,8 @@ theorem evalSymVal_symAirCall (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMo
   by_cases h : fnName.startsWith "air.fast_fmin" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
     simp only [evalSymVal, hArgVec]
-    congr 2; exact hZip2 (.bin .fmin) (fun x y => match x, y with | .vF32 a, .vF32 b => .vF32 (O.fmin a b) | _, _ => .vUndef)
-      (fun x y => by simp only [evalSymS, evalSymBinary]; cases evalSymS O mm env irE hist x <;> cases evalSymS O mm env irE hist y <;> rfl) _ _
+    congr 2; exact hZip2 (mkFminVlk mm vlk) (fun x y => match x, y with | .vF32 a, .vF32 b => .vF32 (O.fmin a b) | _, _ => .vUndef)
+      (fun x y => by rw [evalSymS_mkFminVlk O hL mm env irE hist vlk hVlk]; simp only [evalSymS, evalSymBinary]; cases evalSymS O mm env irE hist x <;> cases evalSymS O mm env irE hist y <;> rfl) _ _
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall ⊢
   by_cases h : fnName.startsWith "air.fast_fmax" = true
   · simp only [h, ↓reduceIte, Option.some.injEq] at hCall ⊢; subst hCall
