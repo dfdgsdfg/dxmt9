@@ -177,4 +177,26 @@ struct PeNvTextureLockCommitIntent {
 
 using PeNvTextureLockOutcome = PeNvOutcome<PeNvTextureLockCommitIntent, PeNvTextureLockFallback>;
 
+// --- Domain 6: In-Chunk Draw Fast Plane (F-REC-1.9) ---
+
+enum class PeNvDrawFastFallback : std::uint8_t {
+  None = 0,
+  UnavailableOrFaults = 1,
+  PendingQueryOrUpload = 2,
+  EmptyChunkNeedsSlotAttach = 3,
+  PrefixCheckRequired = 4,
+  UmaCursorRefreshNeeded = 5,
+  WideConstSplit = 6,
+  CapacityPreFlush = 7,
+  AdmissionFailedOrCapacity = 8,
+  SettlementPoison = 9,
+};
+
+struct PeNvDrawFastCommitIntent {
+  std::uint64_t publishedUmaCursor = 0u;
+  bool requiresUmaProducerPublish = false;
+};
+
+using PeNvDrawFastOutcome = PeNvOutcome<PeNvDrawFastCommitIntent, PeNvDrawFastFallback>;
+
 }  // namespace dxmt9::d3d9::pe

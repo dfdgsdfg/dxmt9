@@ -15,6 +15,7 @@
 #include "d3d9_pe_state_shadow.hpp"
 #include "d3d9_pe_stateblock_transaction.hpp"
 #include "d3d9_pe_recorder_transaction.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 #include "dxmt9/thread_ownership.hpp"
 
 namespace dxmt9::d3d9::pe {
@@ -71,9 +72,9 @@ struct PeRecorderState {
   bool recordCapacityPreEvidence(bool succeeded) noexcept {
     return chunkTransaction.recordCapacityPreEvidence(succeeded);
   }
-  bool prepareChunkRecord(std::uint32_t type, std::size_t sizeHint, bool capacityPreFlushed,
-                          std::size_t recordCount, std::size_t handleCount,
-                          std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool prepareChunkRecord(
+      std::uint32_t type, std::size_t sizeHint, bool capacityPreFlushed, std::size_t recordCount,
+      std::size_t handleCount, std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
     if (chunkTransaction.phase() == RecorderChunkTransactionPhase::Idle) {
       if (!chunkTransaction.beginChunk()) return false;
     }
@@ -86,8 +87,9 @@ struct PeRecorderState {
     }
     return true;
   }
-  bool settleSemanticEmitter(bool accepted, std::size_t recordCount, std::size_t handleCount,
-                             std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool settleSemanticEmitter(
+      bool accepted, std::size_t recordCount, std::size_t handleCount, std::size_t payloadBytes,
+      std::size_t retainedObjects) noexcept {
     if (!chunkTransaction.activeRecord()) return false;
     const auto recordCheckpoint = chunkTransaction.activeRecordCheckpoint();
     const auto handleCheckpoint = chunkTransaction.activeHandleCheckpoint();

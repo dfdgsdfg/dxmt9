@@ -758,4 +758,474 @@ theorem nv_plane_slab_rotation_and_buggy_publish_refuted
   refine ⟨by simp [canRotateDirectSlab], ?_⟩
   decide
 
+/-! ## F-REC-1.8: ST Epoch-Pinned Child Binding Non-Volatile Plane (`PeStBindingEpochPin`)
+
+Models the single-threaded epoch-pinned child-binding cache (`PeStBindingPinCache`)
+that executes warm rebinds and borrowed-slot null unbinds in `.textnv` with zero
+atomics while preserving exact `privRefs(o) = pinBit(o) + directSlotCount(o)`
+conservation, live-borrowed eviction protection, 31-bit epoch wraparound
+isomorphism, and `drainAll` completeness. -/
+
+def kStMaxEpoch : Nat := 0x7FFFFFFF
+def kStWarmEpochs : Nat := 1
+
+inductive StSlotOwnership where
+  | empty
+  | directOwned (obj : Nat)
+  | borrowedPin (obj : Nat)
+  deriving DecidableEq, Repr
+
+structure StBindingPinState where
+  slot : StSlotOwnership
+  pinEpoch : Nat → Option Nat
+  directCount : Nat → Nat
+  privRefs : Nat → Nat
+  currentEpoch : Nat
+  maxNvEffect : PeMemoryEffect
+  atomicOps : Nat
+
+def stPinBit (pinEpoch : Nat → Option Nat) (o : Nat) : Nat :=
+  if (pinEpoch o).isSome then 1 else 0
+
+def stRefConserved (s : StBindingPinState) : Prop :=
+  (∀ o, s.privRefs o = stPinBit s.pinEpoch o + s.directCount o) ∧
+  (∀ o, s.slot = .borrowedPin o → (s.pinEpoch o).isSome = true)
+
+def shouldEvictEpoch (closingEpoch stamp : Nat) : Bool :=
+  decide (closingEpoch - stamp > kStWarmEpochs)
+
+def remapEpochOnWrap (stamp : Nat) : Nat :=
+  if stamp == kStMaxEpoch then 2
+  else if stamp == kStMaxEpoch - 1 then 1
+  else 0
+
+def stepStBindPinnedHitNv (s : StBindingPinState) (obj : Nat) : StBindingPinState :=
+  match s.slot with
+  | .directOwned _ => s
+  | .empty | .borrowedPin _ =>
+      if (s.pinEpoch obj).isSome then
+        { s with
+            slot := .borrowedPin obj
+            pinEpoch := fun o => if o == obj then some s.currentEpoch else s.pinEpoch o
+            maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+            atomicOps := 0 }
+      else
+        s
+
+def stepStUnbindBorrowedNv (s : StBindingPinState) : StBindingPinState :=
+  match s.slot with
+  | .borrowedPin _ =>
+      { s with
+          slot := .empty
+          maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+          atomicOps := 0 }
+  | .empty | .directOwned _ => s
+
+def stepStBindPinMissSync (s : StBindingPinState) (obj : Nat) : StBindingPinState :=
+  let (nextPin, nextPriv0, acqAtomics) :=
+    if (s.pinEpoch obj).isSome then
+      (fun o => if o == obj then some s.currentEpoch else s.pinEpoch o, s.privRefs, 0)
+    else
+      (fun o => if o == obj then some s.currentEpoch else s.pinEpoch o,
+       fun o => if o == obj then s.privRefs o + 1 else s.privRefs o, 1)
+  match s.slot with
+  | .empty | .borrowedPin _ =>
+      { s with
+          slot := .borrowedPin obj
+          pinEpoch := nextPin
+          privRefs := nextPriv0
+          atomicOps := acqAtomics }
+  | .directOwned prev =>
+      { s with
+          slot := .borrowedPin obj
+          pinEpoch := nextPin
+          directCount := fun o => if o == prev then s.directCount o - 1 else s.directCount o
+          privRefs := fun o => if o == prev then nextPriv0 o - 1 else nextPriv0 o
+          atomicOps := acqAtomics + 1 }
+
+def stepColdOverwriteSlotSync (s : StBindingPinState) (newObj : Nat) : StBindingPinState :=
+  let decPrev := fun (f : Nat → Nat) =>
+    match s.slot with
+    | .directOwned prev => fun o => if o == prev then f o - 1 else f o
+    | .empty | .borrowedPin _ => f
+  let dc1 := decPrev s.directCount
+  let pr1 := decPrev s.privRefs
+  { s with
+      slot := .directOwned newObj
+      directCount := fun o => if o == newObj then dc1 o + 1 else dc1 o
+      privRefs := fun o => if o == newObj then pr1 o + 1 else pr1 o
+      atomicOps := match s.slot with | .directOwned _ => 2 | _ => 1 }
+
+def stepEvictUnbound (s : StBindingPinState) : StBindingPinState :=
+  let keep (o : Nat) : Bool := s.slot == .borrowedPin o
+  let nextPin (o : Nat) : Option Nat := if keep o then s.pinEpoch o else none
+  let nextPriv (o : Nat) : Nat :=
+    if keep o || (s.pinEpoch o).isNone then s.privRefs o else s.privRefs o - 1
+  { s with
+      pinEpoch := nextPin
+      privRefs := nextPriv }
+
+def stepDrainAllAfterClear (s : StBindingPinState) : StBindingPinState :=
+  let nextPriv (o : Nat) : Nat :=
+    if (s.pinEpoch o).isSome then s.privRefs o - 1 else s.privRefs o
+  { s with
+      slot := .empty
+      pinEpoch := fun _ => none
+      directCount := fun _ => 0
+      privRefs := nextPriv }
+
+def buggyEvictBorrowedPin (s : StBindingPinState) (obj : Nat) : StBindingPinState :=
+  { s with
+      pinEpoch := fun o => if o == obj then none else s.pinEpoch o
+      privRefs := fun o => if o == obj then s.privRefs o - 1 else s.privRefs o }
+
+def buggyColdOverwriteReleasesBorrowed (s : StBindingPinState) (prev : Nat) : StBindingPinState :=
+  { s with
+      slot := .empty
+      privRefs := fun o => if o == prev then s.privRefs o - 1 else s.privRefs o }
+
+theorem st_binding_pin_ref_conservation (s : StBindingPinState) (obj : Nat)
+    (hInv : stRefConserved s)
+    (hDirPos : ∀ prev, s.slot = .directOwned prev → 0 < s.directCount prev) :
+    stRefConserved (stepStBindPinnedHitNv s obj) ∧
+    stRefConserved (stepStUnbindBorrowedNv s) ∧
+    stRefConserved (stepStBindPinMissSync s obj) ∧
+    stRefConserved (stepColdOverwriteSlotSync s obj) := by
+  obtain ⟨hRefs, hBorrowed⟩ := hInv
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold stepStBindPinnedHitNv
+    cases hSlot : s.slot with
+    | directOwned prev => exact ⟨hRefs, hBorrowed⟩
+    | empty =>
+        by_cases hPin : (s.pinEpoch obj).isSome = true
+        · simp only [hPin, ↓reduceIte, stRefConserved, stPinBit]
+          refine ⟨fun o => ?_, fun o ho => ?_⟩
+          · have h := hRefs o
+            simp only [stPinBit] at h
+            by_cases hEq : o = obj
+            · subst hEq; simp [hPin] at h ⊢; exact h
+            · simp [beq_false_of_ne hEq]; exact h
+          · cases ho; simp
+        · simp only [hPin, Bool.false_eq_true, ↓reduceIte]; exact ⟨hRefs, hBorrowed⟩
+    | borrowedPin b =>
+        by_cases hPin : (s.pinEpoch obj).isSome = true
+        · simp only [hPin, ↓reduceIte, stRefConserved, stPinBit]
+          refine ⟨fun o => ?_, fun o ho => ?_⟩
+          · have h := hRefs o
+            simp only [stPinBit] at h
+            by_cases hEq : o = obj
+            · subst hEq; simp [hPin] at h ⊢; exact h
+            · simp [beq_false_of_ne hEq]; exact h
+          · cases ho; simp
+        · simp only [hPin, Bool.false_eq_true, ↓reduceIte]; exact ⟨hRefs, hBorrowed⟩
+  · unfold stepStUnbindBorrowedNv
+    cases hSlot : s.slot with
+    | borrowedPin _ =>
+        exact ⟨hRefs, by intro o ho; simp at ho⟩
+    | empty => exact ⟨hRefs, hBorrowed⟩
+    | directOwned _ => exact ⟨hRefs, hBorrowed⟩
+  · unfold stepStBindPinMissSync
+    cases hSlot : s.slot with
+    | empty =>
+        refine ⟨fun o => ?_, fun o ho => ?_⟩
+        · have h := hRefs o
+          simp only [stPinBit] at h ⊢
+          by_cases hPin : (s.pinEpoch obj).isSome = true
+          · simp only [hPin, ↓reduceIte]
+            by_cases hEq : o = obj
+            · subst hEq; simp [hPin] at h ⊢; exact h
+            · simp [beq_false_of_ne hEq]; exact h
+          · have hNone : (s.pinEpoch obj).isSome = false := by
+              cases hh : (s.pinEpoch obj).isSome <;> simp_all
+            simp only [hNone, Bool.false_eq_true, ↓reduceIte]
+            by_cases hEq : o = obj
+            · subst hEq; simp [hNone] at h ⊢; omega
+            · simp [beq_false_of_ne hEq]; exact h
+        · cases ho; by_cases hPin : (s.pinEpoch obj).isSome = true <;> simp [hPin]
+    | borrowedPin _ =>
+        refine ⟨fun o => ?_, fun o ho => ?_⟩
+        · have h := hRefs o
+          simp only [stPinBit] at h ⊢
+          by_cases hPin : (s.pinEpoch obj).isSome = true
+          · simp only [hPin, ↓reduceIte]
+            by_cases hEq : o = obj
+            · subst hEq; simp [hPin] at h ⊢; exact h
+            · simp [beq_false_of_ne hEq]; exact h
+          · have hNone : (s.pinEpoch obj).isSome = false := by
+              cases hh : (s.pinEpoch obj).isSome <;> simp_all
+            simp only [hNone, Bool.false_eq_true, ↓reduceIte]
+            by_cases hEq : o = obj
+            · subst hEq; simp [hNone] at h ⊢; omega
+            · simp [beq_false_of_ne hEq]; exact h
+        · cases ho; by_cases hPin : (s.pinEpoch obj).isSome = true <;> simp [hPin]
+    | directOwned prev =>
+        have hP : 0 < s.directCount prev := hDirPos prev hSlot
+        refine ⟨fun o => ?_, fun o ho => ?_⟩
+        · have h := hRefs o
+          simp only [stPinBit] at h ⊢
+          by_cases hPin : (s.pinEpoch obj).isSome = true
+          · simp only [hPin, ↓reduceIte]
+            by_cases hEqObj : o = obj <;> by_cases hEqPrev : o = prev
+            · subst hEqObj; subst hEqPrev; simp [hPin] at h ⊢; omega
+            · subst hEqObj; simp [hPin, beq_false_of_ne hEqPrev] at h ⊢; omega
+            · subst hEqPrev; simp [beq_false_of_ne hEqObj] at h ⊢; omega
+            · simp [beq_false_of_ne hEqObj, beq_false_of_ne hEqPrev]; exact h
+          · have hNone : (s.pinEpoch obj).isSome = false := by
+              cases hh : (s.pinEpoch obj).isSome <;> simp_all
+            simp only [hNone, Bool.false_eq_true, ↓reduceIte]
+            by_cases hEqObj : o = obj <;> by_cases hEqPrev : o = prev
+            · subst hEqObj; subst hEqPrev; simp [hNone] at h ⊢; omega
+            · subst hEqObj; simp [hNone, beq_false_of_ne hEqPrev] at h ⊢; omega
+            · subst hEqPrev; simp [beq_false_of_ne hEqObj] at h ⊢; omega
+            · simp [beq_false_of_ne hEqObj, beq_false_of_ne hEqPrev]; exact h
+        · cases ho; by_cases hPin : (s.pinEpoch obj).isSome = true <;> simp [hPin]
+  · unfold stepColdOverwriteSlotSync
+    cases hSlot : s.slot with
+    | empty =>
+        refine ⟨fun o => ?_, fun o ho => by cases ho⟩
+        have h := hRefs o
+        by_cases hEq : o = obj
+        · subst hEq; simp; omega
+        · simp [beq_false_of_ne hEq]; exact h
+    | borrowedPin _ =>
+        refine ⟨fun o => ?_, fun o ho => by cases ho⟩
+        have h := hRefs o
+        by_cases hEq : o = obj
+        · subst hEq; simp; omega
+        · simp [beq_false_of_ne hEq]; exact h
+    | directOwned prev =>
+        have hP : 0 < s.directCount prev := hDirPos prev hSlot
+        refine ⟨fun o => ?_, fun o ho => by cases ho⟩
+        have h := hRefs o
+        by_cases hEqObj : o = obj <;> by_cases hEqPrev : o = prev
+        · subst hEqObj; subst hEqPrev; simp at h ⊢; omega
+        · subst hEqObj; simp [beq_false_of_ne hEqPrev]; omega
+        · subst hEqPrev; simp [beq_false_of_ne hEqObj] at h ⊢; omega
+        · simp [beq_false_of_ne hEqObj, beq_false_of_ne hEqPrev]; exact h
+
+theorem st_binding_pin_hit_is_textnv_zero_atomic
+    (s : StBindingPinState) (obj : Nat)
+    (hNv : effectAllowsTextNv s.maxNvEffect = true)
+    (hZero : s.atomicOps = 0) :
+    effectAllowsTextNv (stepStBindPinnedHitNv s obj).maxNvEffect = true ∧
+    (stepStBindPinnedHitNv s obj).atomicOps = 0 ∧
+    effectAllowsTextNv (stepStUnbindBorrowedNv s).maxNvEffect = true ∧
+    (stepStUnbindBorrowedNv s).atomicOps = 0 := by
+  have hJoin : effectAllowsTextNv (effectJoin s.maxNvEffect .ringPayload) = true := by
+    have := (pe_effect_textnv_downward_closed s.maxNvEffect .ringPayload).1
+    exact this.mp ⟨hNv, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold stepStBindPinnedHitNv
+    cases s.slot with
+    | directOwned _ => exact hNv
+    | empty | borrowedPin _ =>
+        by_cases hPin : (s.pinEpoch obj).isSome = true <;> simp [hPin, hJoin, hNv]
+  · unfold stepStBindPinnedHitNv
+    cases s.slot with
+    | directOwned _ => exact hZero
+    | empty | borrowedPin _ =>
+        by_cases hPin : (s.pinEpoch obj).isSome = true <;> simp [hPin, hZero]
+  · unfold stepStUnbindBorrowedNv
+    cases s.slot with
+    | borrowedPin _ => exact hJoin
+    | empty | directOwned _ => exact hNv
+  · unfold stepStUnbindBorrowedNv
+    cases s.slot with
+    | borrowedPin _ => rfl
+    | empty | directOwned _ => exact hZero
+
+theorem st_binding_pin_epoch_wrap_isomorphic (stamp : Nat)
+    (hLe : stamp ≤ kStMaxEpoch)
+    (hSurv : shouldEvictEpoch kStMaxEpoch stamp = false) :
+    shouldEvictEpoch 3 (remapEpochOnWrap stamp) = shouldEvictEpoch (kStMaxEpoch + 1) stamp ∧
+    (remapEpochOnWrap stamp = 1 ∨ remapEpochOnWrap stamp = 2) := by
+  unfold shouldEvictEpoch kStWarmEpochs kStMaxEpoch at *
+  have hRange : stamp = 0x7FFFFFFF ∨ stamp = 0x7FFFFFFE := by
+    simp only [decide_eq_false_iff_not, gt_iff_lt, Nat.not_lt] at hSurv
+    omega
+  rcases hRange with rfl | rfl <;> decide
+
+theorem st_binding_pin_evict_never_drops_borrowed (s : StBindingPinState)
+    (hInv : stRefConserved s)
+    (hCleared : ∀ o, s.directCount o = 0) :
+    (∀ o, s.slot = .borrowedPin o →
+      ((stepEvictUnbound s).pinEpoch o).isSome = true ∧
+      1 ≤ (stepEvictUnbound s).privRefs o) ∧
+    (∀ o, (stepDrainAllAfterClear s).privRefs o = 0) := by
+  obtain ⟨hRefs, hBorrowed⟩ := hInv
+  refine ⟨?_, ?_⟩
+  · intro o ho
+    have hPin : (s.pinEpoch o).isSome = true := hBorrowed o ho
+    have hR := hRefs o
+    simp only [stPinBit, hPin, ↓reduceIte] at hR
+    simp only [stepEvictUnbound, ho, beq_self_eq_true, ↓reduceIte, Bool.true_or, hPin, true_and]
+    change 1 ≤ s.privRefs o
+    omega
+  · intro o
+    have hR := hRefs o
+    have hD := hCleared o
+    simp only [stepDrainAllAfterClear, stPinBit, hD, Nat.add_zero] at hR ⊢
+    by_cases hPin : (s.pinEpoch o).isSome = true <;> simp [hPin] at hR ⊢ <;> omega
+
+theorem buggy_st_pin_evict_borrowed_or_double_release_refuted :
+    let s0 : StBindingPinState := {
+      slot := .borrowedPin 7
+      pinEpoch := fun o => if o == 7 then some 1 else none
+      directCount := fun _ => 0
+      privRefs := fun o => if o == 7 then 1 else 0
+      currentEpoch := 1
+      maxNvEffect := .ringPayload
+      atomicOps := 0
+    }
+    let sEvictBad := buggyEvictBorrowedPin s0 7
+    let sRelBad := buggyColdOverwriteReleasesBorrowed s0 7
+    (sEvictBad.pinEpoch 7).isSome = false ∧
+    sEvictBad.slot = .borrowedPin 7 ∧
+    sRelBad.privRefs 7 = 0 ∧
+    stPinBit sRelBad.pinEpoch 7 + sRelBad.directCount 7 = 1 := by
+  decide
+
+/-! ## F-REC-1.9: Non-Volatile In-Chunk Draw Plane & Cached UMA Sub-Allocator (`PeDrawFastPlaneAndUmaCache`)
+
+Models steady-state in-chunk regular draws and non-atomic cached UMA const-ring
+allocations in Plane 1 (`.textnv`, `eff ⊑ RingPayload`), handing off empty-chunk
+slot attachment, prefix/capacity flush, wide constant splitting, atomic
+`gpuCompletedCursor`/`failStop` refreshes, and `sharedUp` `__ATOMIC_RELEASE`
+publication to Plane 2 (`.text`). -/
+
+structure DrawFastPlaneState where
+  writeCursor : Nat
+  savedUmaCursor : Nat
+  cachedCompleted : Nat
+  gpuCompleted : Nat
+  capacity : Nat
+  publishedCursor : Nat
+  chunkRecords : Nat
+  isUp : Bool
+  maxNvEffect : PeMemoryEffect
+  atomicOps : Nat
+  verdict : NvPlaneVerdict
+  deriving DecidableEq, Repr
+
+def canAllocCachedUmaNv (s : DrawFastPlaneState) (span : Nat) : Bool :=
+  decide (s.writeCursor + span ≤ s.cachedCompleted + s.capacity)
+
+def stepDrawPlane1Nv (s : DrawFastPlaneState) (span : Nat) (admitOk : Bool) :
+    DrawFastPlaneState :=
+  if s.chunkRecords == 0 then
+    { s with verdict := .needsFallback, atomicOps := 0 }
+  else if !canAllocCachedUmaNv s span then
+    { s with verdict := .needsFallback, atomicOps := 0 }
+  else
+    let nextWrite := s.writeCursor + span
+    if !admitOk then
+      { s with
+          writeCursor := s.savedUmaCursor
+          maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+          atomicOps := 0
+          verdict := .needsFallback }
+    else if s.isUp then
+      { s with
+          writeCursor := nextWrite
+          maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+          atomicOps := 0
+          verdict := .needsCommit }
+    else
+      { s with
+          writeCursor := nextWrite
+          chunkRecords := s.chunkRecords + 1
+          maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+          atomicOps := 0
+          verdict := .committedLocal }
+
+def stepDrawPlane2CommitUpRelease (s : DrawFastPlaneState) : DrawFastPlaneState :=
+  { s with
+      publishedCursor := s.writeCursor
+      chunkRecords := s.chunkRecords + 1
+      atomicOps := 1
+      verdict := .committedLocal }
+
+def buggyDrawFastPlaneSkipRollback (s : DrawFastPlaneState) (span : Nat) : DrawFastPlaneState :=
+  { s with
+      writeCursor := s.writeCursor + span
+      verdict := .needsFallback }
+
+theorem draw_fast_plane_cached_uma_sound (s : DrawFastPlaneState) (span : Nat)
+    (hCacheLeGpu : s.cachedCompleted ≤ s.gpuCompleted)
+    (hHit : canAllocCachedUmaNv s span = true)
+    (hNv : effectAllowsTextNv s.maxNvEffect = true) :
+    s.writeCursor + span ≤ s.gpuCompleted + s.capacity ∧
+    effectAllowsTextNv (effectJoin s.maxNvEffect .ringPayload) = true ∧
+    (stepDrawPlane1Nv s span true).atomicOps = 0 := by
+  simp only [canAllocCachedUmaNv, decide_eq_true_eq] at hHit
+  have hJoin := ((pe_effect_textnv_downward_closed s.maxNvEffect .ringPayload).1).mp ⟨hNv, rfl⟩
+  refine ⟨by omega, hJoin, ?_⟩
+  unfold stepDrawPlane1Nv
+  by_cases hC : (s.chunkRecords == 0) = true <;>
+    by_cases hU : s.isUp = true <;>
+    simp [hC, hU, canAllocCachedUmaNv, decide_eq_true hHit]
+
+theorem draw_fast_plane_in_chunk_commit_local_sound (s : DrawFastPlaneState) (span : Nat)
+    (hNonEmpty : 0 < s.chunkRecords)
+    (hNotUp : s.isUp = false)
+    (hHit : canAllocCachedUmaNv s span = true)
+    (hNv : effectAllowsTextNv s.maxNvEffect = true) :
+    let s1 := stepDrawPlane1Nv s span true
+    s1.verdict = .committedLocal ∧
+    effectAllowsTextNv s1.maxNvEffect = true ∧
+    s1.atomicOps = 0 ∧
+    s1.chunkRecords = s.chunkRecords + 1 ∧
+    s1.publishedCursor = s.publishedCursor := by
+  have hNe : (s.chunkRecords == 0) = false := beq_false_of_ne (by omega)
+  have hJoin := ((pe_effect_textnv_downward_closed s.maxNvEffect .ringPayload).1).mp ⟨hNv, rfl⟩
+  simp only [stepDrawPlane1Nv, hNe, Bool.false_eq_true, ↓reduceIte, hHit, Bool.not_true,
+    hNotUp, hJoin, and_self]
+
+theorem draw_fast_plane_fallback_rolls_back_uma_cursor (s : DrawFastPlaneState) (span : Nat)
+    (hNonEmpty : 0 < s.chunkRecords)
+    (hHit : canAllocCachedUmaNv s span = true) :
+    let s1 := stepDrawPlane1Nv s span false
+    s1.verdict = .needsFallback ∧
+    s1.writeCursor = s.savedUmaCursor ∧
+    s1.publishedCursor = s.publishedCursor ∧
+    s1.chunkRecords = s.chunkRecords := by
+  have hNe : (s.chunkRecords == 0) = false := beq_false_of_ne (by omega)
+  simp only [stepDrawPlane1Nv, hNe, Bool.false_eq_true, ↓reduceIte, hHit, Bool.not_true,
+    Bool.not_false, and_self]
+
+theorem draw_fast_plane_shared_up_requires_plane2_release (s : DrawFastPlaneState) (span : Nat)
+    (hNonEmpty : 0 < s.chunkRecords)
+    (hUp : s.isUp = true)
+    (hHit : canAllocCachedUmaNv s span = true) :
+    let s1 := stepDrawPlane1Nv s span true
+    let s2 := stepDrawPlane2CommitUpRelease s1
+    s1.verdict = .needsCommit ∧
+    s1.publishedCursor = s.publishedCursor ∧
+    s2.publishedCursor = s.writeCursor + span ∧
+    s2.chunkRecords = s.chunkRecords + 1 := by
+  have hNe : (s.chunkRecords == 0) = false := beq_false_of_ne (by omega)
+  simp only [stepDrawPlane1Nv, stepDrawPlane2CommitUpRelease, hNe, Bool.false_eq_true,
+    ↓reduceIte, hHit, Bool.not_true, hUp, and_self]
+
+theorem buggy_draw_fast_plane_stale_cached_gt_gpu_or_skip_rollback_refuted :
+    let sStale : DrawFastPlaneState := {
+      writeCursor := 2
+      savedUmaCursor := 2
+      cachedCompleted := 2
+      gpuCompleted := 0
+      capacity := 2
+      publishedCursor := 2
+      chunkRecords := 1
+      isUp := false
+      maxNvEffect := .ringPayload
+      atomicOps := 0
+      verdict := .committedLocal
+    }
+    let sBadRb := buggyDrawFastPlaneSkipRollback sStale 1
+    canAllocCachedUmaNv sStale 1 = true ∧
+    sStale.writeCursor + 1 > sStale.gpuCompleted + sStale.capacity ∧
+    sBadRb.verdict = .needsFallback ∧
+    sBadRb.writeCursor ≠ sStale.savedUmaCursor := by
+  decide
+
 end Dxmt9Semantics.PeRecorder

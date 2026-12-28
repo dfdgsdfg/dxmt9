@@ -4,6 +4,7 @@
 #include "d3d9_pe_semantic_owner.hpp"
 #include "d3d9_pe_query_stall.hpp"
 #include "d3d9_pe_shader_const_meta.hpp"
+#include "d3d9_pe_st_binding_pin.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
@@ -235,6 +236,8 @@ struct PeProductionSemanticRecorderState {
   dxmt9::d3d9::UmaConstRingAllocator sharedConstRingAlloc{};
   bool sharedConstRingChecked = false;
   bool sharedConstRingActive = false;
+  bool sharedConstRingFailStopped = false;
+  dxmt9::d3d9::pe::PeStBindingPinCache stBindingPins{};
   std::atomic<D9CSharedCommandRingHeader*> sharedCommandRingHeader{nullptr};
   std::uint8_t* sharedCommandRingData = nullptr;
   std::uint32_t sharedCommandRingSlotCount = 0u;

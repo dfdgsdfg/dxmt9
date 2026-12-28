@@ -1,4 +1,5 @@
 // @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics tla=formal/tla/pe/PeDrawRingPayloadCommit.tla
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics tla=formal/tla/pe/PeDrawFastPlaneAndUmaCache.tla
 /* src/d3d9/pe/d3d9_pe_device_recorder_draw.cpp — fast draw record append & primitive paths. */
 
 #include "d3d9_pe_device_impl.hpp"
@@ -112,13 +113,342 @@ std::size_t computePendingConstBytesPayload(const PeConstDirtySummary& dirtySumm
       inlinePsFloatLimit, umaBanks, dirtySummary, sharedUp);
 }
 
+[[gnu::noinline]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool stageUmaStageBanksPayload(
+    const ConstShadow& shadow, std::uint16_t stage, std::uint32_t summaryIdx, std::uint32_t limit,
+    const dxmt9::d3d9::pe::PeShaderConstMeta& meta, PeConstDirtySummary& dirtySummary,
+    dxmt9::d3d9::UmaConstRingAllocator& constAlloc, std::byte* constRingData,
+    std::array<D9CCommandChunkWireUmaConstBank, dxmt9::d3d9::kUmaMaxBanksPerDraw>& umaBanks,
+    std::uint32_t& umaBankCount, bool count,
+    PeProductionSemanticRecorderState::CommandStats& stats, std::uint32_t& indexedInlineMask,
+    std::uint32_t& indexedFlatMask, bool& umaMiss) noexcept {
+  const auto& rng = dirtySummary.ranges[summaryIdx];
+  if (!rng.active) return false;
+  using dxmt9::d3d9::pe::PeFloatTransport;
+  const auto transport = meta.transport(rng.start, rng.end);
+  if (transport == PeFloatTransport::Inline) {
+    DXMT9_ASSERT(limit == (stage == 0u ? 256u : 224u) && rng.end <= limit);
+    if (count) indexedInlineMask |= 1u << stage;
+    return false;
+  }
+  if (transport == PeFloatTransport::Flat) {
+    const std::uint32_t alignedSpan =
+        dxmt9::d3d9::umaBankAlignedSpan(stage, dxmt9::d3d9::kUmaFlatBank);
+    const auto allocRes = constAlloc.tryAllocateFastCachedNv(alignedSpan);
+    if (!allocRes.ok || umaBankCount >= umaBanks.size()) {
+      umaMiss = true;
+      return false;
+    }
+    const std::uint32_t flatRegs =
+        dxmt9::d3d9::umaBankRegCount(stage, dxmt9::d3d9::kUmaFlatBank);
+    if (count) {
+      indexedFlatMask |= 1u << stage;
+      stats.constBytesWritten += static_cast<std::size_t>(flatRegs) * 16u;
+      stats.constBytesReserved += alignedSpan;
+    }
+    writeUmaFlatBankPayload(constRingData + allocRes.physOffset, shadow, stage, flatRegs,
+                            allocRes.cursor, umaBanks[umaBankCount++]);
+    dirtySummary.clearBank(summaryIdx);
+    return true;
+  }
+  const std::uint32_t firstBank = dxmt9::d3d9::umaBankForReg(stage, rng.start);
+  const std::uint32_t lastBank = dxmt9::d3d9::umaBankForReg(stage, rng.end - 1u);
+  for (std::uint32_t b = firstBank; b <= lastBank; ++b) {
+    const std::uint32_t bStart = dxmt9::d3d9::umaBankStartReg(stage, b);
+    const std::uint32_t bRegs = dxmt9::d3d9::umaBankRegCount(stage, b);
+    const std::uint32_t bCheckEnd = std::min(bStart + bRegs, limit);
+    if (!meta.readsDirtyBank(shadow.dirtyWords, bStart, bRegs)) {
+      if (count && shadow.countDirtyInRange(bStart, bCheckEnd) != 0u) {
+        stats.constBytesFiltered += bRegs * 16u;
+      }
+      continue;
+    }
+    const std::uint32_t alignedSpan = dxmt9::d3d9::umaBankAlignedSpan(stage, b);
+    const auto allocRes = constAlloc.tryAllocateFastCachedNv(alignedSpan);
+    if (!allocRes.ok || umaBankCount >= umaBanks.size()) {
+      umaMiss = true;
+      return false;
+    }
+    if (count) {
+      stats.constBytesWritten += static_cast<std::size_t>(bRegs) * 16u;
+      stats.constBytesReserved += alignedSpan;
+    }
+    writeUmaSubbankPayload(constRingData + allocRes.physOffset, shadow, stage, b, bStart, bRegs,
+                           allocRes.cursor, umaBanks[umaBankCount++]);
+  }
+  dirtySummary.clearBank(summaryIdx);
+  return true;
+}
+
 }  // namespace
+
+// F-REC-1.9 Plane 1 (.textnv, eff <= RingPayload): zero-atomic steady-state
+// in-chunk draw fast plane with cached UMA sub-allocation. Empty-chunk slot
+// attachment, prefix/capacity flush, wide constant splitting, atomic
+// gpuCompletedCursor/failStop refresh, and sharedUp __ATOMIC_RELEASE commit
+// stay strictly in Plane 2 (appendDrawRecordFast).
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR dxmt9::d3d9::pe::PeNvDrawFastOutcome
+D3D9DeviceImpl::tryAppendDrawInChunkFastNv(
+    dxmt9::d3d9::pe::PeSemanticProducerKind producer, std::uint32_t recordType,
+    const D9CCommandChunkWireDrawHeader& zeroDeltaHeader,
+    const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvDrawFastOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvDrawFastCommitIntent;
+  using Fallback = dxmt9::d3d9::pe::PeNvDrawFastFallback;
+
+  const auto& knobs = dxmt9::d3d9::pe::peHotKnobs;
+  auto* const sr = semanticRecorderState_.get();
+  auto* const semanticOwner = semanticBatchOwner();
+  if (__builtin_expect(dev_ == nullptr || sr == nullptr || semanticOwner == nullptr ||
+                           recorderState_.stateBlockTransaction.isPoisoned() ||
+                           recorderState_.chunkTransaction.retryable() ||
+                           dxmt9::d3d9::pe::dxmt9PeHotRecorderFaultsEnabledDirect() ||
+                           !sr->sharedConstRingChecked,
+                       0)) {
+    return Outcome::needsFallback(Fallback::UnavailableOrFaults);
+  }
+  if (__builtin_expect(sr->occlusionHintBudget.readyForDraw() || !sr->peStagedUploadRanges.empty(),
+                       0)) {
+    return Outcome::needsFallback(Fallback::PendingQueryOrUpload);
+  }
+  const auto recordCountBefore = semanticOwner->size();
+  if (__builtin_expect(recordCountBefore == 0u, 0)) {
+    return Outcome::needsFallback(Fallback::EmptyChunkNeedsSlotAttach);
+  }
+  if (__builtin_expect(recordCountBefore == dxmt9::d3d9::pe::kCommandPrefixRecords &&
+                           sr->firstWriterAfterPresent,
+                       0)) {
+    return Outcome::needsFallback(Fallback::PrefixCheckRequired);
+  }
+
+  const bool isIndexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
+  const bool isUp = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                    recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
+  const std::uint32_t vsFloatLimit = sr->boundVs.maxConstF;
+  const std::uint32_t psFloatLimit = sr->boundPs.maxConstF;
+
+  PeConstDirtySummary dirtySummary =
+      recorderState_.peConsts.computeDirtySummary(vsFloatLimit, psFloatLimit);
+  std::array<D9CCommandChunkWireUmaConstBank, dxmt9::d3d9::kUmaMaxBanksPerDraw> umaBanks{};
+  std::uint32_t umaBankCount = 0u;
+  const std::uint64_t savedUmaCursor = sr->sharedConstRingAlloc.writeCursor;
+  bool vsUsedUma = false;
+  bool psUsedUma = false;
+  std::uint32_t indexedInlineMask = 0u;
+  std::uint32_t indexedFlatMask = 0u;
+  auto& constAlloc = sr->sharedConstRingAlloc;
+  const bool canUseUma =
+      sr->sharedConstRingActive && !sr->sharedConstRingFailStopped &&
+      sr->sharedConstRingHeader != nullptr && sr->sharedConstRingData != nullptr;
+
+  if ((dirtySummary.ranges[0].active || dirtySummary.ranges[3].active) && canUseUma) {
+    std::byte* const constRingData = sr->sharedConstRingData;
+    bool umaMiss = false;
+    if (dirtySummary.ranges[0].active) {
+      vsUsedUma = stageUmaStageBanksPayload(
+          recorderState_.peConsts.vsConstF, 0u, 0u, vsFloatLimit, sr->boundVs, dirtySummary,
+          constAlloc, constRingData, umaBanks, umaBankCount, knobs.perfCounters, sr->commandStats,
+          indexedInlineMask, indexedFlatMask, umaMiss);
+    }
+    if (!umaMiss && dirtySummary.ranges[3].active) {
+      psUsedUma = stageUmaStageBanksPayload(
+          recorderState_.peConsts.psConstF, 1u, 3u, psFloatLimit, sr->boundPs, dirtySummary,
+          constAlloc, constRingData, umaBanks, umaBankCount, knobs.perfCounters, sr->commandStats,
+          indexedInlineMask, indexedFlatMask, umaMiss);
+    }
+    if (__builtin_expect(umaMiss, 0)) {
+      constAlloc.writeCursor = savedUmaCursor;
+      return Outcome::needsFallback(Fallback::UmaCursorRefreshNeeded);
+    }
+  }
+
+  const std::uint32_t inlineVsFloatLimit = vsUsedUma ? 0u : vsFloatLimit;
+  const std::uint32_t inlinePsFloatLimit = psUsedUma ? 0u : psFloatLimit;
+  const bool vsNeedsWideSplit =
+      dirtySummary.ranges[0].active &&
+      (dirtySummary.ranges[0].end - dirtySummary.ranges[0].start) >= 48u &&
+      dirtySummary.ranges[0].end <= 256u;
+  const bool psNeedsWideSplit =
+      dirtySummary.ranges[3].active &&
+      (dirtySummary.ranges[3].end - dirtySummary.ranges[3].start) >= 48u &&
+      dirtySummary.ranges[3].end <= 256u;
+  if (__builtin_expect(vsNeedsWideSplit || psNeedsWideSplit, 0)) {
+    constAlloc.writeCursor = savedUmaCursor;
+    return Outcome::needsFallback(Fallback::WideConstSplit);
+  }
+
+  const bool anyConstDirty = umaBankCount != 0u || dirtySummary.anyActive();
+  const std::size_t pendingConstBytes =
+      anyConstDirty ? computePendingConstBytesPayload(dirtySummary, umaBankCount) : 0u;
+  D9CCommandChunkWireUmaUp upSlice{};
+  if (isUp && canUseUma) {
+    const auto layout =
+        dxmt9::d3d9::umaUpLayout(upPayloads.upVertex.size(), upPayloads.upIndex.size());
+    if (layout.span) {
+      const auto allocation = constAlloc.tryAllocateFastCachedNv(layout.span);
+      if (__builtin_expect(!allocation.ok, 0)) {
+        constAlloc.writeCursor = savedUmaCursor;
+        return Outcome::needsFallback(Fallback::UmaCursorRefreshNeeded);
+      }
+      writeUmaUpSlicePayload(sr->sharedConstRingData + allocation.physOffset, upPayloads,
+                             layout.indexOffset, allocation.cursor, upSlice);
+    }
+  }
+  const auto* sharedUp = upSlice.vertexBytes ? &upSlice : nullptr;
+  const std::size_t upBytes =
+      sharedUp ? sizeof(upSlice) : upPayloads.upVertex.size() + upPayloads.upIndex.size();
+  const std::size_t estDrawPayload =
+      sizeof(D9CCommandChunkWireDrawHeader) + 128u + pendingConstBytes + upBytes;
+
+  const auto maxRecords = maxPendingCommandRecords();
+  const auto maxBytes = maxPendingCommandBytes();
+  const auto prior = semanticOwner->fastFrontier();
+  const std::size_t priorHandles = prior.handleCount;
+  const std::size_t priorPayload = prior.payloadBytes;
+  if (__builtin_expect(
+          recordCountBefore + 1u >= maxRecords || priorPayload + estDrawPayload >= maxBytes, 0)) {
+    constAlloc.writeCursor = savedUmaCursor;
+    return Outcome::needsFallback(Fallback::CapacityPreFlush);
+  }
+  if (__builtin_expect(!recorderState_.prepareChunkRecord(
+                           recordType, estDrawPayload, false, recordCountBefore, priorHandles,
+                           priorPayload, semanticOwner->retainedCount()),
+                       0)) {
+    constAlloc.writeCursor = savedUmaCursor;
+    return Outcome::needsFallback(Fallback::SettlementPoison);
+  }
+  const auto sourceOrd = semanticOwner->nextSourceOrdinal();
+  const auto recordOrd = semanticOwner->nextRecordOrdinal();
+
+  const std::uint32_t unretainedStreams =
+      isUp ? 0u : (sr->nonNullStreamMask & ~sr->chunkRetainedStreamMask);
+  const bool bindingsChunkRetained =
+      isUp ? false : (unretainedStreams == 0u && (!isIndexed || sr->chunkRetainedIndexBuffer));
+
+  if (!isUp && bindingsChunkRetained && !recorderState_.peState.hasPendingHotState() &&
+      !anyConstDirty) {
+#ifndef NDEBUG
+    if (isIndexed) {
+      DXMT9_ASSERT(submittedIndexBufferKnown_);
+      DXMT9_ASSERT(semanticOwner->referencesBuffer(recorderState_.peBindingView.indexBuffer));
+    }
+#endif
+    const bool appended = emitZeroDeltaDrawPayload(*semanticOwner, producer, recordType,
+                                                   zeroDeltaHeader, sourceOrd, recordOrd);
+    if (__builtin_expect(!appended, 0)) {
+      const bool settled = recorderState_.settleSemanticEmitter(
+          false, semanticOwner->size(), priorHandles, priorPayload, semanticOwner->retainedCount());
+      constAlloc.writeCursor = savedUmaCursor;
+      return Outcome::needsFallback(settled ? Fallback::AdmissionFailedOrCapacity
+                                            : Fallback::SettlementPoison);
+    }
+    const auto frontier = semanticOwner->fastFrontier();
+    if (__builtin_expect(!recorderState_.settleSemanticEmitter(
+                             true, frontier.recordCount, frontier.handleCount,
+                             frontier.payloadBytes, semanticOwner->retainedCount()),
+                         0)) {
+      (void)recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                                 priorPayload, semanticOwner->retainedCount());
+      constAlloc.writeCursor = savedUmaCursor;
+      return Outcome::needsFallback(Fallback::SettlementPoison);
+    }
+    sr->cadenceBytes = frontier.payloadBytes;
+    return Outcome::committedLocal();
+  }
+
+  PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt{};
+  const bool appended = emitDirectSparseDrawPayload(
+      *semanticOwner, producer, recordType, zeroDeltaHeader, recorderState_.peState,
+      recorderState_.peConsts, recorderState_.peBindingView, unretainedStreams,
+      submittedIndexBufferKnown_, submittedIndexBufferWireValue_, sr->chunkRetainedIndexBuffer,
+      sourceOrd, recordOrd, receipt, upPayloads, inlineVsFloatLimit, inlinePsFloatLimit,
+      std::span<const D9CCommandChunkWireUmaConstBank>(umaBanks.data(), umaBankCount),
+      &dirtySummary, sharedUp);
+  if (__builtin_expect(!appended, 0)) {
+    const bool settled = recorderState_.settleSemanticEmitter(
+        false, semanticOwner->size(), priorHandles, priorPayload, semanticOwner->retainedCount());
+    constAlloc.writeCursor = savedUmaCursor;
+    return Outcome::needsFallback(settled ? Fallback::AdmissionFailedOrCapacity
+                                          : Fallback::SettlementPoison);
+  }
+  const auto frontier = semanticOwner->fastFrontier();
+  if (__builtin_expect(!recorderState_.settleSemanticEmitter(
+                           true, frontier.recordCount, frontier.handleCount, frontier.payloadBytes,
+                           semanticOwner->retainedCount()),
+                       0)) {
+    (void)recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                               priorPayload, semanticOwner->retainedCount());
+    constAlloc.writeCursor = savedUmaCursor;
+    return Outcome::needsFallback(Fallback::SettlementPoison);
+  }
+  sr->cadenceBytes = frontier.payloadBytes;
+#ifndef NDEBUG
+  if (sr->boundVs.indexedFloat) DXMT9_ASSERT(!recorderState_.peConsts.vsConstF.dirty());
+  if (sr->boundPs.indexedFloat) DXMT9_ASSERT(!recorderState_.peConsts.psConstF.dirty());
+#endif
+  if (knobs.perfCounters && (indexedInlineMask || indexedFlatMask)) {
+    auto& stats = sr->commandStats;
+    stats.indexedFlatStages += std::popcount(indexedFlatMask);
+    if (indexedFlatMask & 1u) stats.indexedFlatBytes += 256u * 16u;
+    if (indexedFlatMask & 2u) stats.indexedFlatBytes += 224u * 16u;
+    while (indexedInlineMask) {
+      const auto stage = static_cast<std::uint32_t>(std::countr_zero(indexedInlineMask));
+      indexedInlineMask &= indexedInlineMask - 1u;
+      const auto& range = dirtySummary.ranges[stage * 3u];
+      ++stats.indexedInlineStages;
+      stats.indexedInlineBytes += (range.end - range.start) * 16u;
+      stats.indexedInlineFullBytes += (stage == 0u ? 256u : 224u) * 16u;
+    }
+  }
+  if (isUp && knobs.perfCounters) {
+    auto& stats = sr->commandStats;
+    if (sharedUp)
+      ++stats.upShared;
+    else
+      ++stats.upInline;
+  }
+  sr->chunkRetainedStreamMask |= (receipt.emittedStreamMask & sr->nonNullStreamMask);
+  if (receipt.hasIndexedReceipt) {
+    submittedIndexBufferWireValue_ = receipt.indexedReceiptWire;
+    submittedIndexBufferKnown_ = receipt.indexedReceiptBound;
+    sr->chunkRetainedIndexBuffer = receipt.indexedReceiptBound;
+  }
+  if (sharedUp) {
+    return Outcome::needsCommit(Commit{
+        .publishedUmaCursor = constAlloc.writeCursor,
+        .requiresUmaProducerPublish = true,
+    });
+  }
+  return Outcome::committedLocal();
+}
+
 DXMT9_PE_EFFECT_RING_PAYLOAD_END
 
 HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducerKind producer,
                                              std::uint32_t recordType, std::size_t baseCadenceBytes,
                                              const D9CCommandChunkWireDrawHeader& zeroDeltaHeader,
                                              const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads) {
+  // F-REC-1.9: Try Plane 1 (.textnv) steady-state in-chunk fast path first.
+  const auto nvOutcome =
+      tryAppendDrawInChunkFastNv(producer, recordType, zeroDeltaHeader, upPayloads);
+  if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
+    return S_OK;
+  }
+  if (__builtin_expect(nvOutcome.isNeedsCommit(), 0)) {
+    if (nvOutcome.commit.requiresUmaProducerPublish && semanticRecorderState_ &&
+        semanticRecorderState_->sharedConstRingHeader) {
+      __atomic_store_n(&semanticRecorderState_->sharedConstRingHeader->producerCursor,
+                       nvOutcome.commit.publishedUmaCursor, __ATOMIC_RELEASE);
+    }
+    return S_OK;
+  }
+  if (__builtin_expect(
+          nvOutcome.fallback == dxmt9::d3d9::pe::PeNvDrawFastFallback::SettlementPoison, 0)) {
+    (void)recorderState_.chunkTransaction.poison();
+    poisonStateBlockTransaction();
+    clearSemanticRecordInput();
+    return D3DERR_DEVICELOST;
+  }
+
   // F-REC-1.4: caller holds the single top-level synchronization boundary.
   const HRESULT queryHr = prepareQuerySubmissionForDrawLocked();
   if (FAILED(queryHr)) return queryHr;
@@ -172,11 +502,16 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
     bool psUsedUma = false;
     std::uint32_t indexedInlineMask = 0u;
     std::uint32_t indexedFlatMask = 0u;
+    if (semanticRecorderState_->sharedConstRingActive &&
+        semanticRecorderState_->sharedConstRingHeader != nullptr) {
+      semanticRecorderState_->sharedConstRingFailStopped =
+          __atomic_load_n(&semanticRecorderState_->sharedConstRingHeader->failStop,
+                          __ATOMIC_ACQUIRE) != 0u;
+    }
     if ((dirtySummary.ranges[0].active || dirtySummary.ranges[3].active) &&
         semanticRecorderState_->sharedConstRingActive &&
         semanticRecorderState_->sharedConstRingHeader != nullptr &&
-        __atomic_load_n(&semanticRecorderState_->sharedConstRingHeader->failStop,
-                        __ATOMIC_ACQUIRE) == 0u) {
+        !semanticRecorderState_->sharedConstRingFailStopped) {
       auto* const constRingHdr = semanticRecorderState_->sharedConstRingHeader;
       std::byte* const constRingData = semanticRecorderState_->sharedConstRingData;
       auto& constAlloc = semanticRecorderState_->sharedConstRingAlloc;

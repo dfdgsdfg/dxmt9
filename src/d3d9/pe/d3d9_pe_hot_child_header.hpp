@@ -38,6 +38,12 @@ struct PeHotChildHeader {
   DualComLifetime lifetime{};
   std::uint8_t flags = 0u;
   std::uint8_t kind = 0u;
+  // ST-device-thread-confined epoch pin stamp (F-REC-1.8):
+  //   0           = unpinned
+  //   1..0x7FFFFF = last touched epoch
+  //   bit 31      = transient evictUnbound keep mark
+  // Plain non-atomic word; never accessed under D3DCREATE_MULTITHREADED.
+  std::uint32_t stPinEpoch = 0u;
   IDirect3DDevice9* ownerDevice = nullptr;
   PeWireObjectRef wire{};
 

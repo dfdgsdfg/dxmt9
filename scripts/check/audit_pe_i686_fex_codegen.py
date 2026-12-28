@@ -36,7 +36,8 @@ _SECTION_RE = re.compile(r"^Disassembly of section ([^:]+):")
 _INST_ADDR_RE = re.compile(r"^\s*([0-9a-fA-F]+):")
 _JMPTBL_REF_RE = re.compile(r"\bjmpl?\s+\*0x([0-9a-fA-F]+)\(")
 
-# F-REC-1.7 Plane 1 symbols required to reside inside `.textnv` for d3d9.dll.
+# F-REC-1.7 / F-REC-1.8 / F-REC-1.9 Plane 1 symbols required to reside inside
+# `.textnv` for d3d9.dll.
 _REQUIRED_D3D9_NV_PLANE_SYMBOLS = (
     "tryLockPeBufferFastNv",
     "tryUnlockPeBufferFastNv",
@@ -46,6 +47,18 @@ _REQUIRED_D3D9_NV_PLANE_SYMBOLS = (
     "stageDrawIndexedPrimitiveUpHeaderNv",
     "applyStateBlockPodCategoriesNv",
     "tryPrepareTexture2dLockFastNv",
+    "tryAppendDrawInChunkFastNv",
+    "stageUmaStageBanksPayload",
+    "computeDirtySummary",
+    "prepareChunkRecord",
+    "settleSemanticEmitter",
+    "16D3D9DeviceStImpl10SetTexture",
+    "16D3D9DeviceStImpl15SetStreamSource",
+    "16D3D9DeviceStImpl10SetIndices",
+    "16D3D9DeviceStImpl15SetVertexShader",
+    "16D3D9DeviceStImpl14SetPixelShader",
+    "16D3D9DeviceStImpl20SetVertexDeclaration",
+    "SetVertexDeclAndShader",
 )
 
 _HOT_SYMBOL_PATTERNS = (

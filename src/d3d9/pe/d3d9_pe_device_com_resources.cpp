@@ -562,6 +562,7 @@ HRESULT D3D9DeviceImpl::executeResetTransaction(D3DPRESENT_PARAMETERS* pPP,
     invalidateImplicitCachesForReset(pPP->Flags);
     releaseRecordedStateBlockRefs();
   }
+  evictUnboundStBindingPins();
   drainAllDeferredUnixReleasesLocked();
 
   D9CResetRequest req{};
@@ -878,11 +879,19 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   const std::uint64_t chargedVidmemBytes = dxmt9::d3d9::chargedDefaultPoolTexture2DVidmemBytes(
       extended_, isDefaultPool, w, h, levels, static_cast<std::uint32_t>(fmt));
   if (chargedVidmemBytes != 0u) {
-    const std::uint64_t usedVidmemBytes = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
+    std::uint64_t usedVidmemBytes = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
     if (!dxmt9::util::allowsDefaultPoolVidmemAlloc(
             extended_, isDefaultPool, dxmt9::util::runtimeConfig().maxAvailableMemoryMiB,
             usedVidmemBytes, chargedVidmemBytes)) {
-      return warnReject("vidmem_budget", D3DERR_OUTOFVIDEOMEMORY);
+      if (!recorderState_.recorderLockRequired) {
+        evictUnboundStBindingPins();
+        usedVidmemBytes = vidmemBytesUsedShadow_.load(std::memory_order_relaxed);
+      }
+      if (!dxmt9::util::allowsDefaultPoolVidmemAlloc(
+              extended_, isDefaultPool, dxmt9::util::runtimeConfig().maxAvailableMemoryMiB,
+              usedVidmemBytes, chargedVidmemBytes)) {
+        return warnReject("vidmem_budget", D3DERR_OUTOFVIDEOMEMORY);
+      }
     }
   }
   dxmt9DeviceDebugLog(

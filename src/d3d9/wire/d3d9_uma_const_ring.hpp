@@ -139,6 +139,19 @@ struct UmaConstRingAllocator {
     return out;
   }
 
+  // F-REC-1.9 Plane 1 (.textnv): zero-atomic cached allocation against
+  // `cachedCompleted` (caller refreshes strictly in Plane 2 on miss).
+  [[nodiscard]] inline __attribute__((always_inline)) UmaConstRingAllocResult
+  tryAllocateFastCachedNv(std::uint32_t alignedBytes) noexcept DXMT9_NONBLOCKING {
+    return tryAllocate(alignedBytes, cachedCompleted);
+  }
+
+  inline void refreshCachedCompleted(std::uint64_t gpuCompletedCursor) noexcept DXMT9_NONBLOCKING {
+    if (gpuCompletedCursor > cachedCompleted) {
+      cachedCompleted = gpuCompletedCursor;
+    }
+  }
+
   template <typename LoadCompletedFn>
   [[nodiscard]] UmaConstRingAllocResult tryAllocateCached(
       std::uint32_t alignedBytes, LoadCompletedFn&& loadCompleted) noexcept DXMT9_NONBLOCKING {

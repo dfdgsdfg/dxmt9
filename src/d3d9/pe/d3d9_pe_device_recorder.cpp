@@ -1326,6 +1326,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     if (semanticRecorderState_) {
       semanticRecorderState_->firstWriterAfterPresent = publishedPresent;
       if (publishedPresent) {
+        endStBindingPinEpoch();
         const std::uint64_t frameOrdinal = ++semanticRecorderState_->wirePresentOrdinal;
         if (dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling) {
           const auto& total = semanticRecorderState_->commandStats;

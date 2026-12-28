@@ -443,23 +443,26 @@ struct PeConstShadowBlock {
            psConstF.dirtyRangeBelow(psFloatLimit, s, e) || psConstI.dirty() || psConstB.dirty();
   }
 
-  PeConstDirtySummary computeDirtySummary(std::uint32_t vsFloatLimit,
-                                          std::uint32_t psFloatLimit) const noexcept {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR static void scanDirtySummarySlot(
+      PeConstDirtySummary& summary, std::uint32_t idx, const ConstShadow& s,
+      std::uint32_t limit) noexcept {
+    std::uint32_t st = 0u;
+    std::uint32_t en = 0u;
+    if (s.dirtyRangeBelow(limit, st, en)) {
+      summary.ranges[idx] = {st, en, true};
+      summary.activeMask |= static_cast<std::uint8_t>(1u << idx);
+    }
+  }
+
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR PeConstDirtySummary
+  computeDirtySummary(std::uint32_t vsFloatLimit, std::uint32_t psFloatLimit) const noexcept {
     PeConstDirtySummary summary{};
-    const auto scan = [&](std::uint32_t idx, const ConstShadow& s, std::uint32_t limit) noexcept {
-      std::uint32_t st = 0u;
-      std::uint32_t en = 0u;
-      if (s.dirtyRangeBelow(limit, st, en)) {
-        summary.ranges[idx] = {st, en, true};
-        summary.activeMask |= static_cast<std::uint8_t>(1u << idx);
-      }
-    };
-    scan(0u, vsConstF, vsFloatLimit);
-    if (__builtin_expect(vsConstI.dirty(), 0)) scan(1u, vsConstI, 16u);
-    if (__builtin_expect(vsConstB.dirty(), 0)) scan(2u, vsConstB, 16u);
-    scan(3u, psConstF, psFloatLimit);
-    if (__builtin_expect(psConstI.dirty(), 0)) scan(4u, psConstI, 16u);
-    if (__builtin_expect(psConstB.dirty(), 0)) scan(5u, psConstB, 16u);
+    scanDirtySummarySlot(summary, 0u, vsConstF, vsFloatLimit);
+    if (__builtin_expect(vsConstI.dirty(), 0)) scanDirtySummarySlot(summary, 1u, vsConstI, 16u);
+    if (__builtin_expect(vsConstB.dirty(), 0)) scanDirtySummarySlot(summary, 2u, vsConstB, 16u);
+    scanDirtySummarySlot(summary, 3u, psConstF, psFloatLimit);
+    if (__builtin_expect(psConstI.dirty(), 0)) scanDirtySummarySlot(summary, 4u, psConstI, 16u);
+    if (__builtin_expect(psConstB.dirty(), 0)) scanDirtySummarySlot(summary, 5u, psConstB, 16u);
     return summary;
   }
 

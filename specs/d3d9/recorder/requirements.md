@@ -1592,3 +1592,96 @@ Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `R-BACK-45.16`, `F-REC-1.4`, `
      `.fallback-mutates-state.counterexample`, and
      `.reuse-inflight-slab.counterexample`) MUST fail their respective
      invariants.
+
+### ST Epoch-Pinned Child Binding Non-Volatile Plane (`F-REC-1.8`, implemented)
+
+Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `F-REC-1.6`, `F-REC-1.7`,
+`F-CORE-3.1`,
+`formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
+`formal/tla/pe/PeStBindingEpochPin.tla`,
+`src/d3d9/pe/d3d9_pe_st_binding_pin.hpp`,
+`src/d3d9/pe/d3d9_pe_hot_child_header.hpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`.
+
+- **F-REC-1.8 (ST Epoch-Pinned Child Binding Cache — `PeStBindingEpochPin`)**:
+  Single-threaded (`D3D9DeviceStImpl` and `Dxmt9InternalD3D9DeviceStTearOff`)
+  hot child-binding setters (`SetTexture`, `SetStreamSource`, `SetIndices`,
+  `SetVertexShader`, `SetPixelShader`, `SetVertexDeclaration`,
+  `SetVertexDeclAndShader`) MUST execute warm pin hits and borrowed-slot null
+  unbinds inside Plane 1 (`.textnv`, zero atomics/fences/locks) using an
+  epoch-pinned ST private-ref cache (`PeStBindingPinCache`):
+  1. **Reference conservation (`st_binding_pin_ref_conservation`)**: Every
+     valid transition preserves `privRefs(o) = pinBit(o) + directSlotCount(o)`
+     and `borrowed(s) = some o => pinned(o)`. Cold/slow/StateBlock/SWVP/Reset
+     slot overwrites release the prior occupant iff it was direct-owned (never
+     double-releasing a borrowed pin).
+  2. **Zero-atomic `.textnv` warm path (`st_binding_pin_hit_is_textnv_zero_atomic`)**:
+     Warm pin hits and borrowed null unbinds satisfy `eff ⊑ RingPayload` with
+     `atomicOps = 0`. Pin misses and unborrowed prior occupants hand off to
+     Plane 2 (`DXMT9_PE_SYNC_COLD_ATTR`) outside `.textnv`.
+  3. **31-bit epoch wraparound isomorphism (`st_binding_pin_epoch_wrap_isomorphic`)**:
+     With `kWarmEpochs = 1` and `kMaxEpoch = 0x7FFFFFFF`, remapping surviving
+     stamps `E -> 2`, `E - 1 -> 1` and advancing `nextEpoch = 3` produces
+     identical eviction decisions at the following `endEpoch` as unbounded
+     `Nat` epochs.
+  4. **Borrowed-slot eviction safety & drain completeness
+     (`st_binding_pin_evict_never_drops_borrowed`)**: Refreshing live borrowed
+     slots before sweep/eviction guarantees live borrowed pins survive
+     `endEpoch` and `evictUnbound`, clearing `hdr->stPinEpoch = 0` strictly
+     before calling `releasePrivate`, and `drainAll` after clearing all slots
+     yields `privRefs'(o) = 0`.
+  5. **Negative controls (`buggy_st_pin_evict_borrowed_or_double_release_refuted`)**:
+     The 4 TLC negative controls (`.evict-borrowed.counterexample`,
+     `.double-release-borrowed.counterexample`,
+     `.release-before-zero-stamp.counterexample`, and
+     `.atomic-in-textnv.counterexample`) MUST fail their respective invariants.
+  - **Exclusions**: Multithreaded devices (`D3DCREATE_MULTITHREADED`) never
+    populate `stBindingPins`. Foreign/non-fast COM wrappers miss the immutable
+    vtable check and fall back to Plane 2 slow paths.
+
+### Non-Volatile In-Chunk Draw Plane & Cached UMA Sub-Allocator (`F-REC-1.9`, implemented)
+
+Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `F-REC-1.5`, `F-REC-1.7`,
+`R-VERIF-10`,
+`formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
+`formal/tla/pe/PeDrawFastPlaneAndUmaCache.tla`,
+`src/d3d9/wire/d3d9_uma_const_ring.hpp`,
+`src/d3d9/pe/d3d9_pe_nv_plane.hpp`,
+`src/d3d9/pe/d3d9_pe_device_recorder_draw.cpp`,
+`src/d3d9/pe/d3d9_pe_device.cpp`.
+
+- **F-REC-1.9 (In-Chunk Draw Fast Plane & Cached UMA Sub-Allocator —
+  `PeDrawFastPlaneAndUmaCache`)**:
+  Steady-state in-chunk regular draws and non-atomic cached UMA const-ring
+  allocations MUST execute inside Plane 1 (`.textnv`, `eff ⊑ RingPayload`) via
+  `tryAppendDrawInChunkFastNv` and
+  `UmaConstRingAllocator::tryAllocateFastCachedNv`, delegating empty-chunk
+  slot attachment, prefix/capacity flush, wide constant splitting, atomic
+  `gpuCompletedCursor` / `failStop` refreshes, and `sharedUp`
+  `__ATOMIC_RELEASE` publication strictly to Plane 2 (`.text`):
+  1. **Cached UMA waterline soundness (`draw_fast_plane_cached_uma_sound`)**:
+     When `cachedCompleted <= gpuCompleted` and
+     `writeCursor + span <= cachedCompleted + capacity`, allocation stays within
+     `gpuCompleted + capacity` with `eff ⊑ RingPayload` and `atomicOps = 0`.
+  2. **Regular in-chunk `CommittedLocal` (`draw_fast_plane_in_chunk_commit_local_sound`)**:
+     Non-UP in-chunk draws that pass cached capacity and UMA checks return
+     `CommittedLocal` inside `.textnv`, increment `chunkRecords`, and leave
+     `publishedCursor` untouched.
+  3. **Fallback UMA rollback (`draw_fast_plane_fallback_rolls_back_uma_cursor`)**:
+     Any `NeedsFallback` after staging UMA slices restores
+     `writeCursor = savedUmaCursor`, leaving `publishedCursor` and
+     `chunkRecords` unchanged.
+  4. **`sharedUp` Plane 2 release bracket
+     (`draw_fast_plane_shared_up_requires_plane2_release`)**: Staged UP slices
+     return `NeedsCommit` with `publishedCursor` unchanged inside `.textnv`;
+     Plane 2 advances `publishedCursor` to `writeCursor` strictly after
+     admission with `__ATOMIC_RELEASE`.
+  5. **Negative controls
+     (`buggy_draw_fast_plane_stale_cached_gt_gpu_or_skip_rollback_refuted`)**:
+     The 4 TLC negative controls (`.cached-ahead-of-gpu.counterexample`,
+     `.skip-uma-rollback.counterexample`, `.atomic-in-textnv.counterexample`,
+     and `.publish-up-in-textnv.counterexample`) MUST fail their respective
+     invariants.
+  - **Exclusions**: Multithreaded devices enter `D3D9DeviceImpl` with
+    `PeRecorderGuard`; `sharedConstRingHeader->gpuCompletedCursor` and
+    `failStop` atomic loads remain strictly in Plane 2 (`.text`).

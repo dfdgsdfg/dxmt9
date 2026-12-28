@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 122
-progress = 27
-counterexample = 402
-total = 551
+safety = 124
+progress = 29
+counterexample = 410
+total = 563
 
 [generated]
 dir = "generated"
@@ -576,6 +576,14 @@ name = "PeNonVolatilePlaneBoundary"
 domain = "pe"
 
 [[model]]
+name = "PeStBindingEpochPin"
+domain = "pe"
+
+[[model]]
+name = "PeDrawFastPlaneAndUmaCache"
+domain = "pe"
+
+[[model]]
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
 unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
@@ -713,6 +721,16 @@ config = "PeDualVtableDispatch.progress.cfg"
 model = "PeNonVolatilePlaneBoundary"
 domain = "pe"
 config = "PeNonVolatilePlaneBoundary.progress.cfg"
+
+[[progress]]
+model = "PeStBindingEpochPin"
+domain = "pe"
+config = "PeStBindingEpochPin.progress.cfg"
+
+[[progress]]
+model = "PeDrawFastPlaneAndUmaCache"
+domain = "pe"
+config = "PeDrawFastPlaneAndUmaCache.progress.cfg"
 
 [[progress]]
 model = "PeDynamicMirrorAndCoalesce"
@@ -3130,6 +3148,54 @@ model = "PeNonVolatilePlaneBoundary"
 domain = "pe"
 suffix = ".reuse-inflight-slab.counterexample"
 expected = "Invariant SlabNotReusedBeforeGpuComplete is violated"
+
+[[counterexample]]
+model = "PeStBindingEpochPin"
+domain = "pe"
+suffix = ".evict-borrowed.counterexample"
+expected = "Invariant BorrowedImpliesPinned is violated"
+
+[[counterexample]]
+model = "PeStBindingEpochPin"
+domain = "pe"
+suffix = ".double-release-borrowed.counterexample"
+expected = "Invariant RefConservation is violated"
+
+[[counterexample]]
+model = "PeStBindingEpochPin"
+domain = "pe"
+suffix = ".release-before-zero-stamp.counterexample"
+expected = "Invariant StampClearedBeforeRelease is violated"
+
+[[counterexample]]
+model = "PeStBindingEpochPin"
+domain = "pe"
+suffix = ".atomic-in-textnv.counterexample"
+expected = "Invariant NoAtomicInTextNv is violated"
+
+[[counterexample]]
+model = "PeDrawFastPlaneAndUmaCache"
+domain = "pe"
+suffix = ".cached-ahead-of-gpu.counterexample"
+expected = "Invariant CachedNeverAheadOfGpu is violated"
+
+[[counterexample]]
+model = "PeDrawFastPlaneAndUmaCache"
+domain = "pe"
+suffix = ".skip-uma-rollback.counterexample"
+expected = "Invariant FallbackRestoresCursor is violated"
+
+[[counterexample]]
+model = "PeDrawFastPlaneAndUmaCache"
+domain = "pe"
+suffix = ".atomic-in-textnv.counterexample"
+expected = "Invariant NoAtomicInTextNv is violated"
+
+[[counterexample]]
+model = "PeDrawFastPlaneAndUmaCache"
+domain = "pe"
+suffix = ".publish-up-in-textnv.counterexample"
+expected = "Invariant PublishedImpliesAdmitted is violated"
 
 # --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
 

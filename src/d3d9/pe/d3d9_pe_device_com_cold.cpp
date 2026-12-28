@@ -1332,8 +1332,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           return;
         }
         boundAutogenTextureSlots_.publish(slot, false);
-        clearFastTextureTrust(slot);
-        adoptPrivateRef(textures_[slot], taken);
+        adoptTextureSlotOwned(slot, taken);
         D3D9PeValidatedTexture validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateTexture(textures_[slot], static_cast<IDirect3DDevice9*>(this),
@@ -1371,8 +1370,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
-        clearFastStreamTrust(slot);
-        adoptPrivateRef(streamSrc_[slot], taken);
+        adoptStreamSlotOwned(slot, taken);
         D3D9PeValidatedVertexBuffer validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexBuffer(streamSrc_[slot],
@@ -1412,8 +1410,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
-        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVs);
-        adoptPrivateRef(vs_, taken);
+        adoptSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVs, vs_, taken);
         D3D9PeValidatedVertexShader validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexShader(vs_, static_cast<IDirect3DDevice9*>(this),
@@ -1436,8 +1433,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
-        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotPs);
-        adoptPrivateRef(ps_, taken);
+        adoptSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSinglePs, ps_, taken);
         D3D9PeValidatedPixelShader validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidatePixelShader(ps_, static_cast<IDirect3DDevice9*>(this),
@@ -1462,16 +1458,17 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         fvf_ = value;
         recorderState_.peState.maintenance().pendingFvf() = replayThroughPe;
         recorderState_.peState.maintenance().pendingVdecl() = replayThroughPe;
-        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
         if (value == 0u) {
-          setRef(vdecl_, static_cast<IDirect3DVertexDeclaration9*>(nullptr));
+          assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_,
+                                static_cast<IDirect3DVertexDeclaration9*>(nullptr));
         } else {
           const auto it = fvfDeclCache_.find(value);
           DXMT9_ASSERT(it != fvfDeclCache_.end());
           if (it == fvfDeclCache_.end()) {
             commitPublicationValid = false;
           }
-          setRef(vdecl_, it == fvfDeclCache_.end() ? nullptr : it->second);
+          assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_,
+                                it == fvfDeclCache_.end() ? nullptr : it->second);
         }
         D3D9PeValidatedDeclaration validated{};
         if (!validateForCommit([&] {
@@ -1495,8 +1492,8 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
-        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
-        setRef(vdecl_, value.raw());
+        assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_,
+                              value.raw());
         fvf_ = 0u;
         recorderState_.peBindingView.fvf = 0u;
         D3D9PeValidatedDeclaration validated{};
@@ -1519,8 +1516,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           }
           return;
         }
-        clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotIb);
-        adoptPrivateRef(indexBuf_, taken);
+        adoptSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleIb, indexBuf_, taken);
         D3D9PeValidatedIndexBuffer validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateIndexBuffer(indexBuf_, static_cast<IDirect3DDevice9*>(this),
@@ -1603,8 +1599,8 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       snapshot.categories().fvf().get(0u, capturedFvfForVdecl) && capturedFvfForVdecl != 0u;
   if (!fvfSupersedesVdecl && snapshot.hasVdecl() &&
       !snapshot.categories().vertexDeclaration().contains(0u)) {
-    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
-    setRef(vdecl_, snapshot.vdecl());
+    assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_,
+                          snapshot.vdecl());
     fvf_ = 0u;
     recorderState_.peBindingView.fvf = 0u;
     D3D9PeValidatedDeclaration validated{};

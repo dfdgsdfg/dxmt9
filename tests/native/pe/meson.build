@@ -351,3 +351,21 @@ d3d8_translate_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-d3d8-translate-prop-spec', d3d8_translate_prop_spec, suite: ['pe', 'cpu', 'd3d8'])
+
+pe_st_binding_pin_spec = executable(
+  'dxmt9-pe-st-binding-pin-spec',
+  'pe_st_binding_pin_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
+  dependencies: [dxmt9_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-pe-st-binding-pin-spec', pe_st_binding_pin_spec, suite: ['pe', 'cpu'])
+
+pe_draw_fast_plane_spec = executable(
+  'dxmt9-pe-draw-fast-plane-spec',
+  'pe_draw_fast_plane_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
+  dependencies: [dxmt9_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-pe-draw-fast-plane-spec', pe_draw_fast_plane_spec, suite: ['pe', 'cpu'])

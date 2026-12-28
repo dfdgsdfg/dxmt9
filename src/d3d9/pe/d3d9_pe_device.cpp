@@ -459,8 +459,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
     return S_OK;
   }
   recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
-    clearFastTextureTrust(textureSlot);
-    setRef(textures_[textureSlot], pTex);
+    assignTextureSlotOwned(textureSlot, pTex);
     recorderState_.peBindingView.textures[textureSlot] = validatedTexture.wire();
     boundAutogenTextureSlots_.publish(textureSlot,
                                       D3D9PeValidatedTextureAutogenEnabled(validatedTexture));
@@ -503,8 +502,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
       return S_OK;
     }
     recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-      clearFastStreamTrust(stream);
-      setRef(streamSrc_[stream], static_cast<IDirect3DVertexBuffer9*>(nullptr));
+      assignStreamSlotOwned(stream, nullptr);
       recorderState_.peBindingView.streams[stream].buffer = {};
       if (semanticRecorderState_) {
         semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
@@ -535,8 +533,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
     return S_OK;
   }
   recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-    clearFastStreamTrust(stream);
-    setRef(streamSrc_[stream], pBuf);
+    assignStreamSlotOwned(stream, pBuf);
     const auto wire = validatedBuffer.wire();
     recorderState_.peBindingView.streams[stream] = {
         .buffer = wire,
@@ -577,8 +574,8 @@ HRESULT D3D9DeviceImpl::setFvfLocked(DWORD fvf) noexcept {
   if (FAILED(membershipHr)) return membershipHr;
   recorderState_.peState.transition().bindVertexInput([&]() noexcept {
     fvf_ = fvf;
-    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
-    setRef(vdecl_, implicitDecl);
+    assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_,
+                          implicitDecl);
     recorderState_.peBindingView.fvf = fvf;
     recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
   });
@@ -651,8 +648,7 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
   }
   if (vdecl_ == pVD) return S_OK;
   recorderState_.peState.transition().bindVertexInput([&]() noexcept {
-    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
-    setRef(vdecl_, pVD);
+    assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_, pVD);
     fvf_ = 0;
     recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
     recorderState_.peBindingView.fvf = 0u;
@@ -717,8 +713,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
   }
   if (vs_ == pVS) return S_OK;
   recorderState_.peState.transition().bindVertexShader([&]() noexcept {
-    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVs);
-    setRef(vs_, pVS);
+    assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVs, vs_, pVS);
     recorderState_.peBindingView.vs = validatedShader.wire();
     if (semanticRecorderState_) {
       semanticRecorderState_->boundVs = D3D9PeGetVertexShaderConstMeta(pVS);
@@ -836,8 +831,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetIndices(IDirect3DIndexBuffer9* pIBu
   }
   if (indexBuf_ == pIBuf) return S_OK;
   recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
-    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotIb);
-    setRef(indexBuf_, pIBuf);
+    assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleIb, indexBuf_, pIBuf);
     recorderState_.peBindingView.indexBuffer = validatedBuffer.wire();
     if (semanticRecorderState_) {
       semanticRecorderState_->chunkRetainedIndexBuffer = false;
@@ -898,8 +892,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* 
   }
   if (ps_ == pPS) return S_OK;
   recorderState_.peState.transition().bindPixelShader([&]() noexcept {
-    clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotPs);
-    setRef(ps_, pPS);
+    assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSinglePs, ps_, pPS);
     recorderState_.peBindingView.ps = validatedShader.wire();
     if (semanticRecorderState_) {
       semanticRecorderState_->boundPs = D3D9PeGetPixelShaderConstMeta(pPS);
@@ -1220,8 +1213,7 @@ void D3D9DeviceImpl::resetUpBindingsLocked(bool indexed) noexcept {
   if (dxmt9::d3d9::generated::upPostDrawClearsStream0(upKindOrd, /*admitted=*/true) &&
       (streamSrc_[0] || stream.offset || stream.stride)) {
     recorderState_.peState.transition().bindStream(0u, [&]() noexcept {
-      clearFastStreamTrust(0u);
-      setRef(streamSrc_[0], static_cast<IDirect3DVertexBuffer9*>(nullptr));
+      assignStreamSlotOwned(0u, nullptr);
       stream = {};
       if (semanticRecorderState_) {
         semanticRecorderState_->nonNullStreamMask &= ~1u;
@@ -1232,8 +1224,8 @@ void D3D9DeviceImpl::resetUpBindingsLocked(bool indexed) noexcept {
   if (dxmt9::d3d9::generated::upPostDrawClearsIndexBuffer(upKindOrd, /*admitted=*/true) &&
       indexBuf_) {
     recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
-      clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotIb);
-      setRef(indexBuf_, static_cast<IDirect3DIndexBuffer9*>(nullptr));
+      assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleIb, indexBuf_,
+                            static_cast<IDirect3DIndexBuffer9*>(nullptr));
       recorderState_.peBindingView.indexBuffer = {};
       if (semanticRecorderState_) semanticRecorderState_->chunkRetainedIndexBuffer = false;
     });
@@ -1663,15 +1655,20 @@ D9CSwapChain* D3D9DeviceImpl::borrowSwapChainHandle(UINT index) {
 
 void D3D9DeviceImpl::releaseBoundSlots() {
   boundAutogenTextureSlots_.clear();
+  for (std::size_t i = 0; i < D9C_DRAW_PACKET_MAX_TEXTURES; ++i)
+    assignTextureSlotOwned(i, nullptr);
+  assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVs, vs_,
+                        static_cast<IDirect3DVertexShader9*>(nullptr));
+  assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSinglePs, ps_,
+                        static_cast<IDirect3DPixelShader9*>(nullptr));
+  for (std::size_t i = 0; i < 16u; ++i)
+    assignStreamSlotOwned(i, nullptr);
+  assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleIb, indexBuf_,
+                        static_cast<IDirect3DIndexBuffer9*>(nullptr));
+  assignSingleSlotOwned(dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl, vdecl_,
+                        static_cast<IDirect3DVertexDeclaration9*>(nullptr));
+  drainStBindingPins();
   clearAllFastSlotTrust();
-  for (auto& t : textures_)
-    setRef(t, (IDirect3DBaseTexture9*)nullptr);
-  setRef(vs_, (IDirect3DVertexShader9*)nullptr);
-  setRef(ps_, (IDirect3DPixelShader9*)nullptr);
-  for (auto& s : streamSrc_)
-    setRef(s, (IDirect3DVertexBuffer9*)nullptr);
-  setRef(indexBuf_, (IDirect3DIndexBuffer9*)nullptr);
-  setRef(vdecl_, static_cast<IDirect3DVertexDeclaration9*>(nullptr));
   /* Drop the FVF→decl shadow cache. Each entry owns one private allocation ref
      * (never a public ref or device ref, preventing Device <-> Decl cycles). */
   for (auto& [fvf, decl] : fvfDeclCache_) {
@@ -1832,14 +1829,8 @@ bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
       recorderState_.peSparsePayloads, params, inlineConstDelta, plan);
 }
 
-// Proved D3D9 primitive topology vertex count (FvfTopologySemantics.lean, R-VERIF-30.2):
-// returns 0 for primitiveCount == 0 across all topologies and std::nullopt on invalid
-// topology or 32-bit overflow.
-std::optional<UINT> D3D9DeviceImpl::checkedPrimitiveVertexCountOpt(D3DPRIMITIVETYPE type,
-                                                                   UINT primitiveCount) {
-  return dxmt9::d3d9::generated::checkedPrimitiveVertexCount(static_cast<std::uint32_t>(type),
-                                                             primitiveCount);
-}
+// checkedPrimitiveVertexCountOpt is defined inline in d3d9_pe_device_impl.hpp
+// so ST Plane 1 (.textnv) draw validation stays inside .textnv (F-REC-1.9).
 
 bool D3D9DeviceImpl::checkedByteCount(UINT count, UINT stride, std::uint32_t& bytes) {
   const auto value = static_cast<std::uint64_t>(count) * stride;
@@ -2948,6 +2939,256 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
   return S_OK;
 }
 
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::bindHotTexturePinMissSync(
+    std::uint32_t textureSlot, IDirect3DBaseTexture9* pTex,
+    dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  auto* const sr = semanticRecorderState_.get();
+  if (!sr || !hdr ||
+      !sr->stBindingPins.pinIfNeeded(
+          dxmt9::d3d9::pe::PeStBindingPinKind::Texture, pTex, hdr,
+          [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
+          releaseStBindingPinEntry)) {
+    return setTextureSlowLocked(textureSlot, pTex);
+  }
+  recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
+    const std::uint32_t bit = std::uint32_t{1u} << textureSlot;
+    const bool wasBorrowed = (sr->stBindingPins.borrowedTextureMask & bit) != 0u;
+    sr->stBindingPins.borrowedTextureMask |= bit;
+    sr->fastTextureSlotMask |= bit;
+    IDirect3DBaseTexture9* const prev = textures_[textureSlot];
+    textures_[textureSlot] = pTex;
+    if (!wasBorrowed && prev) D3D9PeReleasePrivateTexture(prev);
+    recorderState_.peBindingView.textures[textureSlot] =
+        hdr->wireAs<D9C_CHUNK_HANDLE_KIND_TEXTURE>();
+    boundAutogenTextureSlots_.publish(textureSlot, hdr->autogenMip());
+    if (__builtin_expect(currentPaletteSet_, 0)) {
+      applyCurrentPaletteToTexture(pTex);
+    }
+  });
+  return S_OK;
+}
+
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::bindHotStreamPinMissSync(
+    UINT stream, IDirect3DVertexBuffer9* pBuf, UINT offset, UINT stride,
+    dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  auto* const sr = semanticRecorderState_.get();
+  if (!sr || !hdr ||
+      !sr->stBindingPins.pinIfNeeded(
+          dxmt9::d3d9::pe::PeStBindingPinKind::VertexBuffer, pBuf, hdr,
+          [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
+          releaseStBindingPinEntry)) {
+    return setStreamSourceSlowLocked(stream, pBuf, offset, stride);
+  }
+  recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+    const auto bit = static_cast<std::uint16_t>(1u << stream);
+    const bool wasBorrowed = (sr->stBindingPins.borrowedStreamMask & bit) != 0u;
+    sr->stBindingPins.borrowedStreamMask |= bit;
+    sr->fastStreamSlotMask |= bit;
+    sr->nonNullStreamMask |= bit;
+    sr->chunkRetainedStreamMask &= static_cast<std::uint16_t>(~bit);
+    IDirect3DVertexBuffer9* const prev = streamSrc_[stream];
+    streamSrc_[stream] = pBuf;
+    if (!wasBorrowed && prev) D3D9PeReleasePrivateVertexBuffer(prev);
+    auto& binding = recorderState_.peBindingView.streams[stream];
+    binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
+    binding.offset = offset;
+    binding.stride = stride;
+  });
+  return S_OK;
+}
+
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::bindHotIndicesPinMissSync(
+    IDirect3DIndexBuffer9* pIBuf, dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  auto* const sr = semanticRecorderState_.get();
+  if (!sr || !hdr ||
+      !sr->stBindingPins.pinIfNeeded(
+          dxmt9::d3d9::pe::PeStBindingPinKind::IndexBuffer, pIBuf, hdr,
+          [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
+          releaseStBindingPinEntry)) {
+    return setIndicesSlowLocked(pIBuf);
+  }
+  constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSingleIb;
+  recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
+    const bool wasBorrowed = (sr->stBindingPins.borrowedSingleMask & kBit) != 0u;
+    sr->stBindingPins.borrowedSingleMask |= kBit;
+    sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotIb;
+    sr->chunkRetainedIndexBuffer = false;
+    IDirect3DIndexBuffer9* const prev = indexBuf_;
+    indexBuf_ = pIBuf;
+    if (!wasBorrowed && prev) D3D9PeReleasePrivateIndexBuffer(prev);
+    recorderState_.peBindingView.indexBuffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
+  });
+  return S_OK;
+}
+
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::bindHotVertexShaderPinMissSync(
+    IDirect3DVertexShader9* pVS, dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  auto* const sr = semanticRecorderState_.get();
+  if (!sr || !hdr ||
+      !sr->stBindingPins.pinIfNeeded(
+          dxmt9::d3d9::pe::PeStBindingPinKind::VertexShader, pVS, hdr,
+          [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
+          releaseStBindingPinEntry)) {
+    return setVertexShaderSlowLocked(pVS);
+  }
+  constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVs;
+  recorderState_.peState.transition().bindVertexShader([&]() noexcept {
+    const bool wasBorrowed = (sr->stBindingPins.borrowedSingleMask & kBit) != 0u;
+    sr->stBindingPins.borrowedSingleMask |= kBit;
+    sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotVs;
+    sr->boundVs = static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
+    IDirect3DVertexShader9* const prev = vs_;
+    vs_ = pVS;
+    if (!wasBorrowed && prev) D3D9PeReleasePrivateVertexShader(prev);
+    recorderState_.peBindingView.vs = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
+  });
+  return S_OK;
+}
+
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::bindHotPixelShaderPinMissSync(
+    IDirect3DPixelShader9* pPS, dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  auto* const sr = semanticRecorderState_.get();
+  if (!sr || !hdr ||
+      !sr->stBindingPins.pinIfNeeded(
+          dxmt9::d3d9::pe::PeStBindingPinKind::PixelShader, pPS, hdr,
+          [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
+          releaseStBindingPinEntry)) {
+    return setPixelShaderSlowLocked(pPS);
+  }
+  constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSinglePs;
+  recorderState_.peState.transition().bindPixelShader([&]() noexcept {
+    const bool wasBorrowed = (sr->stBindingPins.borrowedSingleMask & kBit) != 0u;
+    sr->stBindingPins.borrowedSingleMask |= kBit;
+    sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotPs;
+    sr->boundPs = static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
+    IDirect3DPixelShader9* const prev = ps_;
+    ps_ = pPS;
+    if (!wasBorrowed && prev) D3D9PeReleasePrivatePixelShader(prev);
+    recorderState_.peBindingView.ps = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
+  });
+  return S_OK;
+}
+
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::bindHotVertexDeclPinMissSync(
+    IDirect3DVertexDeclaration9* pVD, dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept {
+  auto* const sr = semanticRecorderState_.get();
+  if (!sr || !hdr ||
+      !sr->stBindingPins.pinIfNeeded(
+          dxmt9::d3d9::pe::PeStBindingPinKind::VertexDecl, pVD, hdr,
+          [&](auto&& touch) noexcept { forEachLiveBorrowedHeader(touch); },
+          releaseStBindingPinEntry)) {
+    return setVertexDeclarationSlowLocked(pVD);
+  }
+  constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl;
+  recorderState_.peState.transition().bindVertexInput([&]() noexcept {
+    const bool wasBorrowed = (sr->stBindingPins.borrowedSingleMask & kBit) != 0u;
+    sr->stBindingPins.borrowedSingleMask |= kBit;
+    sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotVdecl;
+    IDirect3DVertexDeclaration9* const prev = vdecl_;
+    vdecl_ = pVD;
+    fvf_ = 0u;
+    if (!wasBorrowed && prev) D3D9PeReleasePrivateVertexDecl(prev);
+    recorderState_.peBindingView.vdecl = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_VERTEX_DECL>();
+    recorderState_.peBindingView.fvf = 0u;
+  });
+  return S_OK;
+}
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT D3D9DeviceImpl::setVertexShaderStNv(
+    IDirect3DVertexShader9* pVS) noexcept {
+  const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
+  if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
+    return D3DERR_DEVICELOST;
+  }
+  if (__builtin_expect(isIdlePhase, 1)) {
+    if (vs_ == pVS) {
+      return S_OK;
+    }
+    auto* const sr = semanticRecorderState_.get();
+    constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVs;
+    if (pVS == nullptr) {
+      if (__builtin_expect(sr != nullptr && sr->stBindingPins.isSingleBorrowed(kBit), 1)) {
+        recorderState_.peState.transition().bindVertexShader([&]() noexcept {
+          sr->stBindingPins.borrowedSingleMask &= static_cast<std::uint8_t>(~kBit);
+          sr->fastSingleSlotMask &=
+              static_cast<std::uint8_t>(~PeProductionSemanticRecorderState::kFastSingleSlotVs);
+          sr->boundVs = dxmt9::d3d9::pe::PeShaderConstMeta::unused();
+          vs_ = nullptr;
+          recorderState_.peBindingView.vs = {};
+        });
+        return S_OK;
+      }
+    } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
+                   pVS, dxmt9::d3d9::pe::peVertexShaderVtable,
+                   static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_SHADER)) {
+      if (__builtin_expect(sr != nullptr && hdr->stPinEpoch != 0u &&
+                               (vs_ == nullptr || sr->stBindingPins.isSingleBorrowed(kBit)),
+                           1)) {
+        recorderState_.peState.transition().bindVertexShader([&]() noexcept {
+          hdr->stPinEpoch = sr->stBindingPins.currentEpoch();
+          sr->stBindingPins.borrowedSingleMask |= kBit;
+          sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotVs;
+          sr->boundVs = static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
+          vs_ = pVS;
+          recorderState_.peBindingView.vs = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
+        });
+        return S_OK;
+      }
+      return bindHotVertexShaderPinMissSync(pVS, hdr);
+    }
+  }
+  return setVertexShaderSlowLocked(pVS);
+}
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT D3D9DeviceImpl::setVertexDeclarationStNv(
+    IDirect3DVertexDeclaration9* pVD) noexcept {
+  const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
+  if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
+    return D3DERR_DEVICELOST;
+  }
+  if (__builtin_expect(isIdlePhase, 1)) {
+    if (vdecl_ == pVD && fvf_ == 0u) {
+      return S_OK;
+    }
+    auto* const sr = semanticRecorderState_.get();
+    constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSingleVdecl;
+    if (pVD == nullptr) {
+      if (__builtin_expect(sr != nullptr && sr->stBindingPins.isSingleBorrowed(kBit), 1)) {
+        recorderState_.peState.transition().bindVertexInput([&]() noexcept {
+          sr->stBindingPins.borrowedSingleMask &= static_cast<std::uint8_t>(~kBit);
+          sr->fastSingleSlotMask &=
+              static_cast<std::uint8_t>(~PeProductionSemanticRecorderState::kFastSingleSlotVdecl);
+          vdecl_ = nullptr;
+          fvf_ = 0u;
+          recorderState_.peBindingView.vdecl = {};
+          recorderState_.peBindingView.fvf = 0u;
+        });
+        return S_OK;
+      }
+    } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
+                   pVD, dxmt9::d3d9::pe::peVertexDeclVtable,
+                   static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
+      if (vdecl_ == pVD) return S_OK;
+      if (__builtin_expect(sr != nullptr && hdr->stPinEpoch != 0u &&
+                               (vdecl_ == nullptr || sr->stBindingPins.isSingleBorrowed(kBit)),
+                           1)) {
+        recorderState_.peState.transition().bindVertexInput([&]() noexcept {
+          hdr->stPinEpoch = sr->stBindingPins.currentEpoch();
+          sr->stBindingPins.borrowedSingleMask |= kBit;
+          sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotVdecl;
+          vdecl_ = pVD;
+          fvf_ = 0u;
+          recorderState_.peBindingView.vdecl = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_VERTEX_DECL>();
+          recorderState_.peBindingView.fvf = 0u;
+        });
+        return S_OK;
+      }
+      return bindHotVertexDeclPinMissSync(pVD, hdr);
+    }
+  }
+  return setVertexDeclarationSlowLocked(pVD);
+}
+
 #include <new>
 
 class Dxmt9InternalD3D9DeviceStTearOff final : public dxmt9::d3d9::pe::IDxmt9InternalD3D9Device {
@@ -2978,18 +3219,25 @@ public:
     return next;
   }
 
-  HRESULT STDMETHODCALLTYPE SetFvfAndClearVertexShader(DWORD fvf) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetFvfAndClearVertexShader(DWORD fvf) noexcept override {
     device_->assertRecorderThreadConfined();
+    if (__builtin_expect(device_->recorderState_.stateBlockTransaction.isIdle() &&
+                             device_->fvf_ == fvf && device_->vdecl_ != nullptr,
+                         0)) {
+      return device_->setVertexShaderStNv(nullptr);
+    }
     const HRESULT hr = device_->setFvfLocked(fvf);
     if (FAILED(hr)) return hr;
-    return device_->setVertexShaderLocked(nullptr);
+    return device_->setVertexShaderStNv(nullptr);
   }
-  HRESULT STDMETHODCALLTYPE SetVertexDeclAndShader(void* pVD, void* pVS) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetVertexDeclAndShader(void* pVD, void* pVS) noexcept override {
     device_->assertRecorderThreadConfined();
     const HRESULT hr =
-        device_->setVertexDeclarationLocked(static_cast<IDirect3DVertexDeclaration9*>(pVD));
+        device_->setVertexDeclarationStNv(static_cast<IDirect3DVertexDeclaration9*>(pVD));
     if (FAILED(hr)) return hr;
-    return device_->setVertexShaderLocked(static_cast<IDirect3DVertexShader9*>(pVS));
+    return device_->setVertexShaderStNv(static_cast<IDirect3DVertexShader9*>(pVS));
   }
   HRESULT STDMETHODCALLTYPE SetRenderTarget0AndDepthStencil(void* pRT, BOOL setRt,
                                                             void* pDS) noexcept override {
@@ -3336,7 +3584,23 @@ public:
       }
       const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
       if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
-      const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
+      if (__builtin_expect(!checkedPrimitiveVertexCountOpt(type, count), 0)) {
+        return D3DERR_INVALIDCALL;
+      }
+      D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
+      zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
+      zeroDeltaHeader.startVertex = startVertex;
+      zeroDeltaHeader.primitiveCount = count;
+      const auto nvOutcome = tryAppendDrawInChunkFastNv(
+          dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitive,
+          D9C_COMMAND_RECORD_DRAW_PRIMITIVE, zeroDeltaHeader);
+      if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
+        return S_OK;
+      }
+      const HRESULT hr = appendDrawRecordFast(
+          dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitive,
+          D9C_COMMAND_RECORD_DRAW_PRIMITIVE, kStableDrawPrimitiveCadenceBytes, zeroDeltaHeader);
       if (__builtin_expect(SUCCEEDED(hr), 1)) {
         markBoundRenderTargetsAutogenDirtyIfNeeded();
       }
@@ -3359,8 +3623,27 @@ public:
       }
       const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
       if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
-      const HRESULT hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices,
-                                                          startIndex, count);
+      if (__builtin_expect(!checkedPrimitiveVertexCountOpt(type, count), 0)) {
+        return D3DERR_INVALIDCALL;
+      }
+      D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
+      zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
+      zeroDeltaHeader.baseVertex = baseVertex;
+      zeroDeltaHeader.minVertex = minVertex;
+      zeroDeltaHeader.numVertices = numVertices;
+      zeroDeltaHeader.startIndex = startIndex;
+      zeroDeltaHeader.primitiveCount = count;
+      const auto nvOutcome = tryAppendDrawInChunkFastNv(
+          dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+          D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, zeroDeltaHeader);
+      if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
+        return S_OK;
+      }
+      const HRESULT hr =
+          appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                               D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+                               kStableDrawIndexedPrimitiveCadenceBytes, zeroDeltaHeader);
       if (__builtin_expect(SUCCEEDED(hr), 1)) {
         markBoundRenderTargetsAutogenDirtyIfNeeded();
       }
@@ -3425,9 +3708,9 @@ public:
                                             pVtxData, stride);
   }
 
-  // Lock-bearing hot child setters: kept in .text (DualComLifetime atomics),
-  // zero PeRecorderGuard / zero recorderLockRequired branch.
-  HRESULT STDMETHODCALLTYPE SetTexture(DWORD stage, IDirect3DBaseTexture9* pTex) noexcept override {
+  // F-REC-1.8 Plane 1 (.textnv, zero atomics on warm pin hits & borrowed null unbinds).
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetTexture(DWORD stage, IDirect3DBaseTexture9* pTex) noexcept override {
     assertRecorderThreadConfined();
     const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
     if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
@@ -3442,33 +3725,47 @@ public:
       if (textures_[textureSlot] == pTex) {
         return S_OK;
       }
-      if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotTexture(
-              pTex, static_cast<IDirect3DDevice9*>(this))) {
-        recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
-          bool prevTrusted = false;
-          if (semanticRecorderState_) {
-            const std::uint32_t bit = 1u << textureSlot;
-            prevTrusted = (semanticRecorderState_->fastTextureSlotMask & bit) != 0u;
-            semanticRecorderState_->fastTextureSlotMask |= bit;
-          }
-          dxmt9::d3d9::pe::swapHotTextureRefTrusted(
-              textures_[textureSlot], pTex, hdr, prevTrusted, D3D9PeAcquirePrivateTexture,
-              D3D9PeReleasePrivateTexture);
-          recorderState_.peBindingView.textures[textureSlot] =
-              hdr->wireAs<D9C_CHUNK_HANDLE_KIND_TEXTURE>();
-          boundAutogenTextureSlots_.publish(textureSlot, hdr->autogenMip());
-          if (__builtin_expect(currentPaletteSet_, 0)) {
-            applyCurrentPaletteToTexture(textures_[textureSlot]);
-          }
-        });
-        return S_OK;
+      auto* const sr = semanticRecorderState_.get();
+      if (pTex == nullptr) {
+        if (__builtin_expect(sr != nullptr && sr->stBindingPins.isTextureBorrowed(textureSlot),
+                             1)) {
+          recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
+            const std::uint32_t bit = std::uint32_t{1u} << textureSlot;
+            sr->stBindingPins.borrowedTextureMask &= ~bit;
+            sr->fastTextureSlotMask &= ~bit;
+            textures_[textureSlot] = nullptr;
+            recorderState_.peBindingView.textures[textureSlot] = {};
+            boundAutogenTextureSlots_.publish(textureSlot, false);
+          });
+          return S_OK;
+        }
+      } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotTexture(
+                     pTex, static_cast<IDirect3DDevice9*>(this))) {
+        if (__builtin_expect(sr != nullptr && hdr->stPinEpoch != 0u && !currentPaletteSet_ &&
+                                 (textures_[textureSlot] == nullptr ||
+                                  sr->stBindingPins.isTextureBorrowed(textureSlot)),
+                             1)) {
+          recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
+            const std::uint32_t bit = std::uint32_t{1u} << textureSlot;
+            hdr->stPinEpoch = sr->stBindingPins.currentEpoch();
+            sr->stBindingPins.borrowedTextureMask |= bit;
+            sr->fastTextureSlotMask |= bit;
+            textures_[textureSlot] = pTex;
+            recorderState_.peBindingView.textures[textureSlot] =
+                hdr->wireAs<D9C_CHUNK_HANDLE_KIND_TEXTURE>();
+            boundAutogenTextureSlots_.publish(textureSlot, hdr->autogenMip());
+          });
+          return S_OK;
+        }
+        return bindHotTexturePinMissSync(textureSlot, pTex, hdr);
       }
     }
     return setTextureSlowLocked(textureSlot, pTex);
   }
 
-  HRESULT STDMETHODCALLTYPE SetStreamSource(UINT stream, IDirect3DVertexBuffer9* pBuf, UINT offset,
-                                            UINT stride) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetStreamSource(UINT stream, IDirect3DVertexBuffer9* pBuf, UINT offset,
+                  UINT stride) noexcept override {
     assertRecorderThreadConfined();
     const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
     if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
@@ -3492,32 +3789,50 @@ public:
           }
           return S_OK;
         }
+      } else if (pBuf == nullptr && offset == 0u && stride == 0u) {
+        auto* const sr = semanticRecorderState_.get();
+        if (__builtin_expect(sr != nullptr && sr->stBindingPins.isStreamBorrowed(stream), 1)) {
+          recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+            const auto bit = static_cast<std::uint16_t>(1u << stream);
+            sr->stBindingPins.borrowedStreamMask &= static_cast<std::uint16_t>(~bit);
+            sr->fastStreamSlotMask &= static_cast<std::uint16_t>(~bit);
+            sr->nonNullStreamMask &= static_cast<std::uint16_t>(~bit);
+            sr->chunkRetainedStreamMask &= static_cast<std::uint16_t>(~bit);
+            streamSrc_[stream] = nullptr;
+            binding.buffer = {};
+          });
+          return S_OK;
+        }
       } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
                      pBuf, dxmt9::d3d9::pe::peVertexBufferVtable,
                      static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
-        recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-          bool prevTrusted = false;
-          if (semanticRecorderState_) {
+        auto* const sr = semanticRecorderState_.get();
+        if (__builtin_expect(sr != nullptr && hdr->stPinEpoch != 0u &&
+                                 (streamSrc_[stream] == nullptr ||
+                                  sr->stBindingPins.isStreamBorrowed(stream)),
+                             1)) {
+          recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
             const auto bit = static_cast<std::uint16_t>(1u << stream);
-            prevTrusted = (semanticRecorderState_->fastStreamSlotMask & bit) != 0u;
-            semanticRecorderState_->fastStreamSlotMask |= bit;
-            semanticRecorderState_->nonNullStreamMask |= bit;
-            semanticRecorderState_->chunkRetainedStreamMask &= static_cast<std::uint16_t>(~bit);
-          }
-          dxmt9::d3d9::pe::swapHotChildRefTrusted(
-              streamSrc_[stream], pBuf, hdr, prevTrusted, dxmt9::d3d9::pe::peVertexBufferVtable,
-              D3D9PeAcquirePrivateVertexBuffer, D3D9PeReleasePrivateVertexBuffer);
-          binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
-          binding.offset = offset;
-          binding.stride = stride;
-        });
-        return S_OK;
+            hdr->stPinEpoch = sr->stBindingPins.currentEpoch();
+            sr->stBindingPins.borrowedStreamMask |= bit;
+            sr->fastStreamSlotMask |= bit;
+            sr->nonNullStreamMask |= bit;
+            sr->chunkRetainedStreamMask &= static_cast<std::uint16_t>(~bit);
+            streamSrc_[stream] = pBuf;
+            binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
+            binding.offset = offset;
+            binding.stride = stride;
+          });
+          return S_OK;
+        }
+        return bindHotStreamPinMissSync(stream, pBuf, offset, stride, hdr);
       }
     }
     return setStreamSourceSlowLocked(stream, pBuf, offset, stride);
   }
 
-  HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer9* pIBuf) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetIndices(IDirect3DIndexBuffer9* pIBuf) noexcept override {
     assertRecorderThreadConfined();
     const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
     if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
@@ -3527,35 +3842,50 @@ public:
       if (indexBuf_ == pIBuf) {
         return S_OK;
       }
-      if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-              pIBuf, dxmt9::d3d9::pe::peIndexBufferVtable, static_cast<IDirect3DDevice9*>(this),
-              D9C_CHUNK_HANDLE_KIND_BUFFER)) {
-        recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
-          bool prevTrusted = false;
-          if (semanticRecorderState_) {
-            prevTrusted = (semanticRecorderState_->fastSingleSlotMask &
-                           PeProductionSemanticRecorderState::kFastSingleSlotIb) != 0u;
-            semanticRecorderState_->fastSingleSlotMask |=
-                PeProductionSemanticRecorderState::kFastSingleSlotIb;
-            semanticRecorderState_->chunkRetainedIndexBuffer = false;
-          }
-          dxmt9::d3d9::pe::swapHotChildRefTrusted(
-              indexBuf_, pIBuf, hdr, prevTrusted, dxmt9::d3d9::pe::peIndexBufferVtable,
-              D3D9PeAcquirePrivateIndexBuffer, D3D9PeReleasePrivateIndexBuffer);
-          recorderState_.peBindingView.indexBuffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
-        });
-        return S_OK;
+      auto* const sr = semanticRecorderState_.get();
+      constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSingleIb;
+      if (pIBuf == nullptr) {
+        if (__builtin_expect(sr != nullptr && sr->stBindingPins.isSingleBorrowed(kBit), 1)) {
+          recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
+            sr->stBindingPins.borrowedSingleMask &= static_cast<std::uint8_t>(~kBit);
+            sr->fastSingleSlotMask &=
+                static_cast<std::uint8_t>(~PeProductionSemanticRecorderState::kFastSingleSlotIb);
+            sr->chunkRetainedIndexBuffer = false;
+            indexBuf_ = nullptr;
+            recorderState_.peBindingView.indexBuffer = {};
+          });
+          return S_OK;
+        }
+      } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
+                     pIBuf, dxmt9::d3d9::pe::peIndexBufferVtable,
+                     static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
+        if (__builtin_expect(sr != nullptr && hdr->stPinEpoch != 0u &&
+                                 (indexBuf_ == nullptr || sr->stBindingPins.isSingleBorrowed(kBit)),
+                             1)) {
+          recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
+            hdr->stPinEpoch = sr->stBindingPins.currentEpoch();
+            sr->stBindingPins.borrowedSingleMask |= kBit;
+            sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotIb;
+            sr->chunkRetainedIndexBuffer = false;
+            indexBuf_ = pIBuf;
+            recorderState_.peBindingView.indexBuffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
+          });
+          return S_OK;
+        }
+        return bindHotIndicesPinMissSync(pIBuf, hdr);
       }
     }
     return setIndicesSlowLocked(pIBuf);
   }
 
-  HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9* pVS) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetVertexShader(IDirect3DVertexShader9* pVS) noexcept override {
     assertRecorderThreadConfined();
-    return setVertexShaderLocked(pVS);
+    return setVertexShaderStNv(pVS);
   }
 
-  HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* pPS) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetPixelShader(IDirect3DPixelShader9* pPS) noexcept override {
     assertRecorderThreadConfined();
     const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
     if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
@@ -3565,25 +3895,37 @@ public:
       if (ps_ == pPS) {
         return S_OK;
       }
-      if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-              pPS, dxmt9::d3d9::pe::pePixelShaderVtable, static_cast<IDirect3DDevice9*>(this),
-              D9C_CHUNK_HANDLE_KIND_SHADER)) {
-        recorderState_.peState.transition().bindPixelShader([&]() noexcept {
-          bool prevTrusted = false;
-          if (semanticRecorderState_) {
-            prevTrusted = (semanticRecorderState_->fastSingleSlotMask &
-                           PeProductionSemanticRecorderState::kFastSingleSlotPs) != 0u;
-            semanticRecorderState_->fastSingleSlotMask |=
-                PeProductionSemanticRecorderState::kFastSingleSlotPs;
-            semanticRecorderState_->boundPs =
-                static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
-          }
-          dxmt9::d3d9::pe::swapHotChildRefTrusted(
-              ps_, pPS, hdr, prevTrusted, dxmt9::d3d9::pe::pePixelShaderVtable,
-              D3D9PeAcquirePrivatePixelShader, D3D9PeReleasePrivatePixelShader);
-          recorderState_.peBindingView.ps = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
-        });
-        return S_OK;
+      auto* const sr = semanticRecorderState_.get();
+      constexpr std::uint8_t kBit = dxmt9::d3d9::pe::PeStBindingPinCache::kSinglePs;
+      if (pPS == nullptr) {
+        if (__builtin_expect(sr != nullptr && sr->stBindingPins.isSingleBorrowed(kBit), 1)) {
+          recorderState_.peState.transition().bindPixelShader([&]() noexcept {
+            sr->stBindingPins.borrowedSingleMask &= static_cast<std::uint8_t>(~kBit);
+            sr->fastSingleSlotMask &=
+                static_cast<std::uint8_t>(~PeProductionSemanticRecorderState::kFastSingleSlotPs);
+            sr->boundPs = dxmt9::d3d9::pe::PeShaderConstMeta::unused();
+            ps_ = nullptr;
+            recorderState_.peBindingView.ps = {};
+          });
+          return S_OK;
+        }
+      } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
+                     pPS, dxmt9::d3d9::pe::pePixelShaderVtable,
+                     static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_SHADER)) {
+        if (__builtin_expect(sr != nullptr && hdr->stPinEpoch != 0u &&
+                                 (ps_ == nullptr || sr->stBindingPins.isSingleBorrowed(kBit)),
+                             1)) {
+          recorderState_.peState.transition().bindPixelShader([&]() noexcept {
+            hdr->stPinEpoch = sr->stBindingPins.currentEpoch();
+            sr->stBindingPins.borrowedSingleMask |= kBit;
+            sr->fastSingleSlotMask |= PeProductionSemanticRecorderState::kFastSingleSlotPs;
+            sr->boundPs = static_cast<const dxmt9::d3d9::pe::PeHotShaderHeader*>(hdr)->constMeta;
+            ps_ = pPS;
+            recorderState_.peBindingView.ps = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
+          });
+          return S_OK;
+        }
+        return bindHotPixelShaderPinMissSync(pPS, hdr);
       }
     }
     return setPixelShaderSlowLocked(pPS);
@@ -3594,9 +3936,10 @@ public:
     return setFvfLocked(fvf);
   }
 
-  HRESULT STDMETHODCALLTYPE SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept override {
     assertRecorderThreadConfined();
-    return setVertexDeclarationLocked(pVD);
+    return setVertexDeclarationStNv(pVD);
   }
 };
 
