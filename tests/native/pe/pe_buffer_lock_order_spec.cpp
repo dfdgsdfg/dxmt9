@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -185,14 +186,16 @@ void testDynamicMirrorLockPlanPolicy() {
                               kDiscard | kReadOnly, kDiscard | kNoOverwrite | kReadOnly}) {
     const auto p =
         planPeDynamicMirrorLock(false, kPoolDefault, kUsageDynamic, true, true, flags);
-    check(!p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock,
+    check(!p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock &&
+              !p.restrictMappedToLockRange,
           "non-mirrored fast-path flags must not promote to DynamicMirror");
   }
 
   // Non-mirrored plain write (flags=0) promotes to DynamicMirror with full rename.
   {
     const auto p = planPeDynamicMirrorLock(false, kPoolDefault, kUsageDynamic, true, true, 0u);
-    check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock,
+    check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock &&
+              !p.restrictMappedToLockRange,
           "non-mirrored flags=0 promotes to DynamicMirror with full rename");
   }
 
@@ -200,20 +203,23 @@ void testDynamicMirrorLockPlanPolicy() {
   for (std::uint32_t flags : {0u, kDiscard}) {
     const auto p =
         planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
-    check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock,
-          "mirrored SyncWrite/DISCARD uses full rename upload");
+    check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock &&
+              !p.restrictMappedToLockRange,
+          "mirrored SyncWrite/DISCARD uses full rename upload without restricting mapping");
   }
   for (std::uint32_t flags : {kNoOverwrite, kDiscard | kNoOverwrite}) {
     const auto p =
         planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
-    check(p.useMirror && p.writable && p.uploadOnUnlock && !p.fullRenameOnUnlock,
-          "mirrored NOOVERWRITE uses range upload without full rename");
+    check(p.useMirror && p.writable && p.uploadOnUnlock && !p.fullRenameOnUnlock &&
+              p.restrictMappedToLockRange,
+          "mirrored NOOVERWRITE uses range upload and restricts mapping to lock range");
   }
   for (std::uint32_t flags : {kReadOnly, kDiscard | kReadOnly, kNoOverwrite | kReadOnly}) {
     const auto p =
         planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
-    check(p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock,
-          "mirrored READONLY reads mirror without uploading");
+    check(p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock &&
+              !p.restrictMappedToLockRange,
+          "mirrored READONLY reads mirror without uploading or restricting mapping");
   }
 
   // Ineligible pool, usage, size, or shared-upload state never uses DynamicMirror.
@@ -227,6 +233,102 @@ void testDynamicMirrorLockPlanPolicy() {
         "unavailable shared upload ring disables DynamicMirror");
 }
 
+void testDirectRingLockPlanPolicy() {
+  using dxmt9::d3d9::generated::PeDirectRingLockAction;
+  using dxmt9::d3d9::generated::planPeDirectRingLock;
+  constexpr std::uint32_t kPoolDefault = 0u;
+  constexpr std::uint32_t kPoolManaged = 1u;
+  constexpr std::uint32_t kUsageDynamic = 0x200u;
+  constexpr std::uint32_t kUsageWriteOnly = 0x8u;
+  constexpr std::uint32_t kReadOnly = 0x10u;
+  constexpr std::uint32_t kNoOverwrite = 0x1000u;
+  constexpr std::uint32_t kDiscard = 0x2000u;
+
+  // Enabled and active DirectRing handles all lock intents directly.
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, kReadOnly) ==
+            PeDirectRingLockAction::ReadActiveSlab,
+        "active DirectRing serves READONLY from active slab");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true,
+                             kDiscard | kReadOnly) == PeDirectRingLockAction::ReadActiveSlab,
+        "active DirectRing prioritizes READONLY over DISCARD");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, kNoOverwrite) ==
+            PeDirectRingLockAction::WriteActiveSlabNoOverwrite,
+        "active DirectRing serves NOOVERWRITE on active slab");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true,
+                             kDiscard | kNoOverwrite) ==
+            PeDirectRingLockAction::WriteActiveSlabNoOverwrite,
+        "active DirectRing prioritizes NOOVERWRITE over DISCARD");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, kDiscard) ==
+            PeDirectRingLockAction::RotateRetiredSlabDiscard,
+        "active DirectRing rotates retired slab for DISCARD");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, 0u) ==
+            PeDirectRingLockAction::RotateRetiredSlabSyncWrite,
+        "active DirectRing rotates retired slab for SyncWrite");
+
+  // Enabled but inactive DirectRing allows reversible return on DISCARD and SyncWrite only.
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, false, kDiscard) ==
+            PeDirectRingLockAction::RotateRetiredSlabDiscard,
+        "inactive enabled DirectRing allows return on DISCARD");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, false, 0u) ==
+            PeDirectRingLockAction::RotateRetiredSlabSyncWrite,
+        "inactive enabled DirectRing allows return on SyncWrite");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, false, kNoOverwrite) ==
+            PeDirectRingLockAction::None,
+        "inactive enabled DirectRing does not serve NOOVERWRITE directly");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, false, kReadOnly) ==
+            PeDirectRingLockAction::None,
+        "inactive enabled DirectRing does not serve READONLY directly");
+
+  // Disabled or ineligible buffers always return None.
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, false, true, 0u) ==
+            PeDirectRingLockAction::None,
+        "disabled DirectRing returns None");
+  check(planPeDirectRingLock(kPoolManaged, kUsageDynamic, true, true, true, 0u) ==
+            PeDirectRingLockAction::None,
+        "MANAGED buffer never uses DirectRing");
+  check(planPeDirectRingLock(kPoolDefault, kUsageWriteOnly, true, true, true, 0u) ==
+            PeDirectRingLockAction::None,
+        "non-DYNAMIC buffer never uses DirectRing");
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, false, true, true, 0u) ==
+            PeDirectRingLockAction::None,
+        "size-ineligible buffer never uses DirectRing");
+}
+
+void testValidEndAndStagedFlushPredicates() {
+  using dxmt9::d3d9::generated::advancePeBufferValidEnd;
+  using dxmt9::d3d9::generated::peStagedUploadFlushRequired;
+
+  // Monotonic growth on non-discard writes, reset on discard.
+  std::uint32_t validEnd = 0u;
+  validEnd = advancePeBufferValidEnd(validEnd, 0u, 64u, 4096u, false);
+  check(validEnd == 64u, "validEnd advances from 0 to 64");
+  validEnd = advancePeBufferValidEnd(validEnd, 16u, 32u, 4096u, false);
+  check(validEnd == 64u, "validEnd stays monotonic on smaller write");
+  validEnd = advancePeBufferValidEnd(validEnd, 64u, 128u, 4096u, false);
+  check(validEnd == 192u, "validEnd grows to 192");
+  validEnd = advancePeBufferValidEnd(validEnd, 0u, 32u, 4096u, true);
+  check(validEnd == 32u, "validEnd resets to 32 on discard");
+
+  // Clamping and overflow safety.
+  check(advancePeBufferValidEnd(5000u, 0u, 16u, 4096u, false) == 4096u,
+        "validEnd clamps oversized previous watermark to bufSize");
+  check(advancePeBufferValidEnd(0u, std::numeric_limits<std::uint32_t>::max() - 8u, 100u, 4096u,
+                                false) == 4096u,
+        "validEnd handles near-UINT32_MAX offset without overflow");
+  check(advancePeBufferValidEnd(0u, 4000u, 200u, 4096u, true) == 4096u,
+        "validEnd clamps off + size to bufSize on discard");
+
+  // Staged upload flush predicate includes chunkHasInStreamUploadCommit (Bug 2 regression).
+  check(!peStagedUploadFlushRequired(0u, false, false),
+        "no flush required when queue, advance, and chunk commit are all clear");
+  check(peStagedUploadFlushRequired(1u, false, false),
+        "flush required when staged ranges are pending");
+  check(peStagedUploadFlushRequired(0u, true, false),
+        "flush required when consumer advance is pending");
+  check(peStagedUploadFlushRequired(0u, false, true),
+        "flush required when open chunk has in-stream upload commit");
+}
+
 }  // namespace
 
 int main() {
@@ -237,6 +339,8 @@ int main() {
     testManagedWritableSealsBeforeUnlockUploadRename();
     testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal();
     testDynamicMirrorLockPlanPolicy();
+    testDirectRingLockPlanPolicy();
+    testValidEndAndStagedFlushPredicates();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;

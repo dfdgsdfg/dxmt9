@@ -341,11 +341,20 @@ enum class PeBufferLockMode : std::uint8_t {
   DynamicMirror = 5u,
 };
 
+enum class PeDirectRingLockAction : std::uint8_t {
+  None = 0u,
+  ReadActiveSlab = 1u,
+  WriteActiveSlabNoOverwrite = 2u,
+  RotateRetiredSlabDiscard = 3u,
+  RotateRetiredSlabSyncWrite = 4u,
+};
+
 struct PeDynamicMirrorLockPlan {
   bool useMirror = false;
   bool writable = false;
   bool uploadOnUnlock = false;
   bool fullRenameOnUnlock = false;
+  bool restrictMappedToLockRange = false;
 };
 
 enum class ProviderBufferLockMode : std::uint8_t {
@@ -596,6 +605,70 @@ enum class ProviderBufferReadSource : std::uint8_t {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd
+[[nodiscard]] inline constexpr std::uint32_t clampedRangeEnd(std::uint32_t off, std::uint32_t size, std::uint32_t bufSize) noexcept {
+  if ((off) >= (bufSize)) {
+    return static_cast<std::uint32_t>(bufSize);
+  } else {
+    if ((size) >= ((static_cast<std::uint64_t>(bufSize) > static_cast<std::uint64_t>(off) ? (static_cast<std::uint64_t>(bufSize) - static_cast<std::uint64_t>(off)) : 0ull))) {
+      return static_cast<std::uint32_t>(bufSize);
+    } else {
+      return static_cast<std::uint32_t>((static_cast<std::uint64_t>(off) + static_cast<std::uint64_t>(size)));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.advancePeBufferValidEnd
+[[nodiscard]] inline constexpr std::uint32_t advancePeBufferValidEnd(std::uint32_t prevValidEnd, std::uint32_t off, std::uint32_t size, std::uint32_t bufSize, bool isDiscard) noexcept {
+  const auto lockEnd_0 = clampedRangeEnd(off, size, bufSize);
+  if (isDiscard) {
+    return static_cast<std::uint32_t>(lockEnd_0);
+  } else {
+    if ((prevValidEnd) >= (lockEnd_0)) {
+      if ((prevValidEnd) <= (bufSize)) {
+        return static_cast<std::uint32_t>(prevValidEnd);
+      } else {
+        return static_cast<std::uint32_t>(bufSize);
+      }
+    } else {
+      return static_cast<std::uint32_t>(lockEnd_0);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeDirectRingLock
+[[nodiscard]] inline constexpr PeDirectRingLockAction planPeDirectRingLock(std::uint32_t pool, std::uint32_t usage, bool sizeOk, bool ringEnabled, bool ringActive, std::uint32_t sanitizedLockFlags) noexcept {
+  const auto eligible_0 = ((((((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))) && (sizeOk))) && (ringEnabled));
+  if (!(eligible_0)) {
+    return PeDirectRingLockAction::None;
+  } else {
+    const auto isReadOnly_1 = ((((sanitizedLockFlags) & (16u))) != (0u));
+    const auto isNoOverwrite_2 = (((!(isReadOnly_1))) && (((((sanitizedLockFlags) & (4096u))) != (0u))));
+    const auto isDiscard_3 = (((((!(isReadOnly_1))) && ((!(isNoOverwrite_2))))) && (((((sanitizedLockFlags) & (8192u))) != (0u))));
+    if (isReadOnly_1) {
+      if (ringActive) {
+        return PeDirectRingLockAction::ReadActiveSlab;
+      } else {
+        return PeDirectRingLockAction::None;
+      }
+    } else {
+      if (isNoOverwrite_2) {
+        if (ringActive) {
+          return PeDirectRingLockAction::WriteActiveSlabNoOverwrite;
+        } else {
+          return PeDirectRingLockAction::None;
+        }
+      } else {
+        if (isDiscard_3) {
+          return PeDirectRingLockAction::RotateRetiredSlabDiscard;
+        } else {
+          return PeDirectRingLockAction::RotateRetiredSlabSyncWrite;
+        }
+      }
+    }
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
 [[nodiscard]] inline constexpr PeDynamicMirrorLockPlan planPeDynamicMirrorLock(bool alreadyMirrored, std::uint32_t pool, std::uint32_t usage, bool sizeOk, bool sharedUploadReady, std::uint32_t sanitizedLockFlags) noexcept {
   const auto eligible_0 = ((((((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))) && (sizeOk))) && (sharedUploadReady));
@@ -605,7 +678,13 @@ enum class ProviderBufferReadSource : std::uint8_t {
   const auto isSyncWrite_4 = (((((!(isReadOnly_1))) && ((!(isNoOverwrite_2))))) && ((!(isDiscard_3))));
   const auto useMirror_5 = ((eligible_0) && (((alreadyMirrored) || (isSyncWrite_4))));
   const auto writable_6 = ((useMirror_5) && ((!(isReadOnly_1))));
-  return PeDynamicMirrorLockPlan{static_cast<bool>(useMirror_5), static_cast<bool>(writable_6), static_cast<bool>(writable_6), static_cast<bool>(((writable_6) && ((!(isNoOverwrite_2)))))};
+  const auto fullRename_7 = ((writable_6) && ((!(isNoOverwrite_2))));
+  return PeDynamicMirrorLockPlan{static_cast<bool>(useMirror_5), static_cast<bool>(writable_6), static_cast<bool>(writable_6), static_cast<bool>(fullRename_7), static_cast<bool>(((writable_6) && ((!(fullRename_7)))))};
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.peStagedUploadFlushRequired
+[[nodiscard]] inline constexpr bool peStagedUploadFlushRequired(std::uint32_t stagedRangeCount, bool needConsumerAdvance, bool chunkHasInStreamUploadCommit) noexcept {
+  return ((((((stagedRangeCount) != (0u))) || (needConsumerAdvance))) || (chunkHasInStreamUploadCommit));
 }
 
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource

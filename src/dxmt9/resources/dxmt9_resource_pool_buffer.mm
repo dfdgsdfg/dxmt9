@@ -915,6 +915,17 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
     record.bufferSubOffset = first.subOffset;
     record.directRingPackedPage = layout.packed;
     record.directRingSlabCount = requestedSlabs;
+    std::array<DirectRingSlabMetalMeta, kDirectRingMaxSlabs> meta{};
+    for (u32 i = 0u; i < requestedSlabs; ++i) {
+      const auto& entry = record.renameRing[i];
+      meta[i] = DirectRingSlabMetalMeta{
+          .backingIdentity = entry.buffer.handle,
+          .gpuAddress = entry.gpuAddress,
+          .contentsAddress = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.contents)),
+          .subOffset = entry.subOffset,
+      };
+    }
+    mapper.recordSlabMetalMeta({meta.data(), requestedSlabs});
     installed = true;
   });
   return installed;

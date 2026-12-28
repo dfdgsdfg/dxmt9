@@ -996,6 +996,25 @@ bool prepareSharedUploadRingChunkBatchForIngress(
         const bool isDirectSlabSwitch =
             (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u;
         if (isDirectSlabSwitch) {
+          const std::uint8_t zcMode = canZc ? rec.zeroCopyEligible[i] : 0u;
+          auto* buf = static_cast<D9CBuffer*>(allObjects[recOffsets[ri] + i]);
+          if (zcMode == 3u && replayToken == 0u && buf && s.srcOffset < buf->directRingSlabCount &&
+              buf->directRingSlabMetalMeta[s.srcOffset].backingIdentity != 0u) {
+            const auto& meta = buf->directRingSlabMetalMeta[s.srcOffset];
+            up.overrides.push_back(dxmt9::direct_wire::DirectBufferUploadOverride{
+                .buffer = dxmt9::core::Handle{s.handleValue},
+                .backingIdentity = meta.backingIdentity,
+                .gpuAddress = meta.gpuAddress,
+                .contentsAddress = meta.contentsAddress,
+                .offset = meta.subOffset,
+                .size = buf->desc.size,
+                .zeroCopyRing = true,
+                .isSliceOverride = false,
+                .isDiscard = true,
+            });
+            dxmt9::perf::countUmaRingBufZeroCopyHit();
+            continue;
+          }
           batchedCopySpecs.push_back(s);
           copySpecOwnerRec.push_back(static_cast<std::uint32_t>(ri));
           dxmt9::perf::countUmaRingBufZeroCopyHit();
@@ -1246,9 +1265,18 @@ public:
     return true;
   }
 
+  void recordSlabMetalMeta(
+      std::span<const dxmt9::resources::DirectRingSlabMetalMeta> meta) noexcept override {
+    const std::size_t count = std::min(meta.size(), slabMetalMeta_.size());
+    for (std::size_t i = 0u; i < count; ++i) {
+      slabMetalMeta_[i] = meta[i];
+    }
+  }
+
   void publish(D9CBuffer& buffer) noexcept {
     buffer.directRingRemaps = remaps_;
     buffer.directRingSlabAddrs = addresses_;
+    buffer.directRingSlabMetalMeta = slabMetalMeta_;
     buffer.directRingSlabCount = plan_.slabs;
     buffer.directRingSlabSize = size_;
     buffer.directRingReservedVaBytes = plan_.vaBytes;
@@ -1262,6 +1290,8 @@ private:
   bool published_ = false;
   std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps_{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addresses_{};
+  std::array<dxmt9::resources::DirectRingSlabMetalMeta, D9C_BUFFER_DIRECT_RING_MAX_SLABS>
+      slabMetalMeta_{};
 };
 
 bool installDirectRing(D9CBuffer& buffer) {

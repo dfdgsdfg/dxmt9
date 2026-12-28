@@ -219,11 +219,20 @@ def emitLockFlagsHeader : String :=
     , "  DynamicMirror = 5u,"
     , "};"
     , ""
+    , "enum class PeDirectRingLockAction : std::uint8_t {"
+    , "  None = 0u,"
+    , "  ReadActiveSlab = 1u,"
+    , "  WriteActiveSlabNoOverwrite = 2u,"
+    , "  RotateRetiredSlabDiscard = 3u,"
+    , "  RotateRetiredSlabSyncWrite = 4u,"
+    , "};"
+    , ""
     , "struct PeDynamicMirrorLockPlan {"
     , "  bool useMirror = false;"
     , "  bool writable = false;"
     , "  bool uploadOnUnlock = false;"
     , "  bool fullRenameOnUnlock = false;"
+    , "  bool restrictMappedToLockRange = false;"
     , "};"
     , ""
     , "enum class ProviderBufferLockMode : std::uint8_t {"
@@ -368,14 +377,41 @@ def emitLockFlagsHeader : String :=
                Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.managedPartialPatch => "ProviderBufferLockMode::ManagedPartialPatch",
                Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.coreBacked => "ProviderBufferLockMode::CoreBacked")
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd
+        as "clampedRangeEnd"
+        (off : "std::uint32_t", size : "std::uint32_t", bufSize : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.advancePeBufferValidEnd
+        as "advancePeBufferValidEnd"
+        (prevValidEnd : "std::uint32_t", off : "std::uint32_t", size : "std::uint32_t",
+         bufSize : "std::uint32_t", isDiscard : "bool") -> "std::uint32_t"
+        using (Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd => "clampedRangeEnd")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDirectRingLock
+        as "planPeDirectRingLock"
+        (pool : "std::uint32_t", usage : "std::uint32_t", sizeOk : "bool",
+         ringEnabled : "bool", ringActive : "bool",
+         sanitizedLockFlags : "std::uint32_t") -> "PeDirectRingLockAction"
+        ctors (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.none => "PeDirectRingLockAction::None",
+               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.readActiveSlab => "PeDirectRingLockAction::ReadActiveSlab",
+               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.writeActiveSlabNoOverwrite => "PeDirectRingLockAction::WriteActiveSlabNoOverwrite",
+               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.rotateRetiredSlabDiscard => "PeDirectRingLockAction::RotateRetiredSlabDiscard",
+               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.rotateRetiredSlabSyncWrite => "PeDirectRingLockAction::RotateRetiredSlabSyncWrite")
+        default "PeDirectRingLockAction::None"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
         as "planPeDynamicMirrorLock"
         (alreadyMirrored : "bool", pool : "std::uint32_t", usage : "std::uint32_t",
          sizeOk : "bool", sharedUploadReady : "bool",
          sanitizedLockFlags : "std::uint32_t") -> "PeDynamicMirrorLockPlan"
         structs (Dxmt9Semantics.SubresourceLockFsm.PeDynamicMirrorLockPlan.mk => "PeDynamicMirrorLockPlan"
-                   ["bool", "bool", "bool", "bool"])
+                   ["bool", "bool", "bool", "bool", "bool"])
         default "PeDynamicMirrorLockPlan{}"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.peStagedUploadFlushRequired
+        as "peStagedUploadFlushRequired"
+        (stagedRangeCount : "std::uint32_t", needConsumerAdvance : "bool",
+         chunkHasInStreamUploadCommit : "bool") -> "bool"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
         as "planProviderBufferReadSource"

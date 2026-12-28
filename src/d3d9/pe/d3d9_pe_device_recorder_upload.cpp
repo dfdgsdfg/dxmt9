@@ -3,6 +3,7 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_trace.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <cstdlib>
 #include <new>
@@ -310,6 +311,9 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     const HRESULT fifoHr = flushPendingCommandChunk(PeRecorderFlushReason::Barrier);
     state.inSyncUploadFlush = false;
     if (FAILED(fifoHr)) return fifoHr;
+  } else if (state.chunkHasInStreamUploadCommit &&
+             (!semanticBatchOwner() || semanticBatchOwner()->size() == 0u)) {
+    state.chunkHasInStreamUploadCommit = false;
   }
   if (stagedRanges.empty()) {
     if (activeLocks == 0u && state.sharedUploadRingNeedsConsumerAdvance) {
@@ -620,6 +624,15 @@ HRESULT D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::Bu
   }
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
+  if (!state.peStagedUploadRanges.empty()) {
+    auto& last = state.peStagedUploadRanges.back();
+    if ((last.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u &&
+        last.size == 0u && last.objectId == buffer.identity.objectId &&
+        last.generation == buffer.identity.generation) {
+      last.srcOffset = slabIndex;
+      return S_OK;
+    }
+  }
   try {
     state.peStagedUploadRanges.push_back(D9CBufferRangeUpload{
         .objectId = buffer.identity.objectId,
@@ -853,7 +866,8 @@ HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {
   const bool needAdvance = semanticRecorderState_->sharedUploadRingActive &&
                            semanticRecorderState_->sharedUploadRingNeedsConsumerAdvance &&
                            semanticRecorderState_->peStagedActiveLocks == 0u;
-  return (semanticRecorderState_->peStagedUploadRanges.empty() && !needAdvance)
-             ? S_OK
-             : flushPeStagedBufferUploadsLocked();
+  const bool needFlush = dxmt9::d3d9::generated::peStagedUploadFlushRequired(
+      static_cast<std::uint32_t>(semanticRecorderState_->peStagedUploadRanges.size()), needAdvance,
+      semanticRecorderState_->chunkHasInStreamUploadCommit);
+  return needFlush ? flushPeStagedBufferUploadsLocked() : S_OK;
 }

@@ -1,3 +1,5 @@
+import Dxmt9Rings.RenameRing
+
 /-!
 # PE Subresource Lock FSM & Tagged Buffer Backing Mode (`F-CORE-1`, Wave 4 Part 1)
 
@@ -294,11 +296,51 @@ inductive PeBufferLockMode where
   | dynamicMirror
   deriving Repr, DecidableEq, BEq
 
+def clampedRangeEnd (off size bufSize : Nat) : Nat :=
+  if off >= bufSize then bufSize
+  else if size >= bufSize - off then bufSize
+  else off + size
+
+def advancePeBufferValidEnd (prevValidEnd off size bufSize : Nat) (isDiscard : Bool) : Nat :=
+  let lockEnd := clampedRangeEnd off size bufSize
+  if isDiscard then lockEnd
+  else if prevValidEnd >= lockEnd then
+    (if prevValidEnd <= bufSize then prevValidEnd else bufSize)
+  else lockEnd
+
+inductive PeDirectRingLockAction where
+  | none
+  | readActiveSlab
+  | writeActiveSlabNoOverwrite
+  | rotateRetiredSlabDiscard
+  | rotateRetiredSlabSyncWrite
+  deriving Repr, DecidableEq, BEq
+
+def planPeDirectRingLock (pool usage : Nat) (sizeOk ringEnabled ringActive : Bool)
+    (sanitizedLockFlags : Nat) : PeDirectRingLockAction :=
+  let eligible :=
+    pool == kD3DPoolDefault && (usage &&& kD3DUsageDynamic) != 0 && sizeOk && ringEnabled
+  if !eligible then
+    .none
+  else
+    let isReadOnly := (sanitizedLockFlags &&& kD3DLockReadOnly) != 0
+    let isNoOverwrite := !isReadOnly && (sanitizedLockFlags &&& kD3DLockNoOverwrite) != 0
+    let isDiscard := !isReadOnly && !isNoOverwrite && (sanitizedLockFlags &&& kD3DLockDiscard) != 0
+    if isReadOnly then
+      if ringActive then .readActiveSlab else .none
+    else if isNoOverwrite then
+      if ringActive then .writeActiveSlabNoOverwrite else .none
+    else if isDiscard then
+      .rotateRetiredSlabDiscard
+    else
+      .rotateRetiredSlabSyncWrite
+
 structure PeDynamicMirrorLockPlan where
   useMirror : Bool := false
   writable : Bool := false
   uploadOnUnlock : Bool := false
   fullRenameOnUnlock : Bool := false
+  restrictMappedToLockRange : Bool := false
   deriving Repr, DecidableEq, BEq
 
 def planPeDynamicMirrorLock (alreadyMirrored : Bool) (pool usage : Nat)
@@ -311,10 +353,16 @@ def planPeDynamicMirrorLock (alreadyMirrored : Bool) (pool usage : Nat)
   let isSyncWrite := !isReadOnly && !isNoOverwrite && !isDiscard
   let useMirror := eligible && (alreadyMirrored || isSyncWrite)
   let writable := useMirror && !isReadOnly
+  let fullRename := writable && !isNoOverwrite
   { useMirror := useMirror
   , writable := writable
   , uploadOnUnlock := writable
-  , fullRenameOnUnlock := writable && !isNoOverwrite }
+  , fullRenameOnUnlock := fullRename
+  , restrictMappedToLockRange := writable && !fullRename }
+
+def peStagedUploadFlushRequired (stagedRangeCount : Nat)
+    (needConsumerAdvance chunkHasInStreamUploadCommit : Bool) : Bool :=
+  stagedRangeCount != 0 || needConsumerAdvance || chunkHasInStreamUploadCommit
 
 inductive ProviderBufferLockMode where
   | none
@@ -525,5 +573,175 @@ theorem peDynamicMirrorLock_readonly_never_uploads
     p.writable = false ∧ p.uploadOnUnlock = false ∧ p.fullRenameOnUnlock = false := by
   have hRoT : ((sanitizedLockFlags &&& kD3DLockReadOnly) != 0) = true := bne_iff_ne.mpr hRo
   simp [planPeDynamicMirrorLock, hRoT]
+
+/-! ### Independent Byte-Level Dynamic Buffer Semantics & Refinement Proofs -/
+
+def inRange (off size addr : Nat) : Bool :=
+  decide (off ≤ addr ∧ addr < off + size)
+
+structure D3d9DynamicBufferSem where
+  bufSize : Nat
+  bytes : Nat → Nat
+  written : Nat → Bool
+
+def semApplyDiscard (sem : D3d9DynamicBufferSem) (off size : Nat)
+    (patch : Nat → Nat) : D3d9DynamicBufferSem :=
+  { bufSize := sem.bufSize
+  , bytes := fun a => if inRange off size a then patch a else 0
+  , written := fun a => inRange off size a }
+
+def semApplyPreservingWrite (sem : D3d9DynamicBufferSem) (off size : Nat)
+    (patch : Nat → Nat) (touched : Nat → Bool) : D3d9DynamicBufferSem :=
+  { bufSize := sem.bufSize
+  , bytes := fun a => if inRange off size a && touched a then patch a else sem.bytes a
+  , written := fun a => sem.written a || (inRange off size a && touched a) }
+
+def copyPrefix (src dst : Nat → Nat) (prefixLen : Nat) : Nat → Nat :=
+  fun a => if a < prefixLen then src a else dst a
+
+def applyPartialWrite (mem patch : Nat → Nat) (off size : Nat)
+    (touched : Nat → Bool) : Nat → Nat :=
+  fun a => if inRange off size a && touched a then patch a else mem a
+
+private theorem clampedRangeEnd_le_bufSize (off size bufSize : Nat) :
+    clampedRangeEnd off size bufSize ≤ bufSize := by
+  unfold clampedRangeEnd
+  split
+  · exact Nat.le_refl _
+  · split <;> omega
+
+private theorem clampedRangeEnd_eq_add (off size bufSize : Nat)
+    (hOff : off ≤ bufSize) (hSize : size ≤ bufSize - off) :
+    clampedRangeEnd off size bufSize = off + size := by
+  unfold clampedRangeEnd
+  split
+  · omega
+  · split <;> omega
+
+theorem advancePeBufferValidEnd_le_bufSize
+    (prevValidEnd off size bufSize : Nat) (isDiscard : Bool) :
+    advancePeBufferValidEnd prevValidEnd off size bufSize isDiscard ≤ bufSize := by
+  have hLock := clampedRangeEnd_le_bufSize off size bufSize
+  unfold advancePeBufferValidEnd
+  cases isDiscard <;> dsimp only
+  · simp only [Bool.false_eq_true, ite_false]
+    split
+    · split <;> omega
+    · exact hLock
+  · simp only [ite_true]
+    exact hLock
+
+theorem advancePeBufferValidEnd_covers_discard
+    (sem : D3d9DynamicBufferSem) (prevValidEnd off size : Nat) (patch : Nat → Nat)
+    (hOff : off ≤ sem.bufSize) (hSize : size ≤ sem.bufSize - off) :
+    ∀ a, a < sem.bufSize →
+      (semApplyDiscard sem off size patch).written a = true →
+      a < advancePeBufferValidEnd prevValidEnd off size sem.bufSize true := by
+  intro a _hLt hW
+  have hAdd := clampedRangeEnd_eq_add off size sem.bufSize hOff hSize
+  simp only [semApplyDiscard, inRange, decide_eq_true_eq] at hW
+  simp only [advancePeBufferValidEnd, ite_true, hAdd]
+  exact hW.2
+
+theorem advancePeBufferValidEnd_covers_preserving_write
+    (sem : D3d9DynamicBufferSem) (prevValidEnd off size : Nat)
+    (patch : Nat → Nat) (touched : Nat → Bool)
+    (hPrev : ∀ a, a < sem.bufSize → sem.written a = true → a < prevValidEnd)
+    (hPrevLe : prevValidEnd ≤ sem.bufSize)
+    (hOff : off ≤ sem.bufSize) (hSize : size ≤ sem.bufSize - off) :
+    ∀ a, a < sem.bufSize →
+      (semApplyPreservingWrite sem off size patch touched).written a = true →
+      a < advancePeBufferValidEnd prevValidEnd off size sem.bufSize false := by
+  intro a hLt hW
+  have hAdd := clampedRangeEnd_eq_add off size sem.bufSize hOff hSize
+  simp only [semApplyPreservingWrite, Bool.or_eq_true, Bool.and_eq_true,
+    inRange, decide_eq_true_eq] at hW
+  simp only [advancePeBufferValidEnd, Bool.false_eq_true, ite_false, hAdd]
+  split
+  · rcases hW with hOld | ⟨⟨_, hIn⟩, _⟩
+    · exact hPrev a hLt hOld
+    · omega
+  · rcases hW with hOld | ⟨⟨_, hIn⟩, _⟩
+    · have := hPrev a hLt hOld
+      omega
+    · exact hIn
+
+theorem directRing_syncWrite_refines_d3d9_and_noninterfering
+    (sem : D3d9DynamicBufferSem) (src oldDst patch : Nat → Nat) (touched : Nat → Bool)
+    (prevValidEnd off size activeSlab dstSlab completedSeq : Nat) (direct : Bool)
+    (lastUse : Nat → Nat)
+    (hAuth : ∀ a, a < sem.bufSize → sem.written a = true → src a = sem.bytes a)
+    (hValid : ∀ a, a < sem.bufSize → sem.written a = true → a < prevValidEnd)
+    (hRet : Dxmt9Rings.RenameRing.isDirectRingRetiredSlab activeSlab dstSlab direct
+      (lastUse dstSlab) completedSeq = true) :
+    let dstAfter := applyPartialWrite (copyPrefix src oldDst prevValidEnd) patch off size touched
+    let sem' := semApplyPreservingWrite sem off size patch touched
+    (∀ a, a < sem.bufSize → sem'.written a = true → dstAfter a = sem'.bytes a) ∧
+    (lastUse dstSlab ≤ completedSeq ∧ (direct = true → dstSlab ≠ activeSlab)) := by
+  refine ⟨?_, Dxmt9Rings.RenameRing.isDirectRingRetiredSlab_safe activeSlab dstSlab direct
+    (lastUse dstSlab) completedSeq hRet⟩
+  intro a hLt hW
+  dsimp only [applyPartialWrite, copyPrefix, semApplyPreservingWrite] at hW ⊢
+  by_cases hTouch : (inRange off size a && touched a) = true
+  · simp [hTouch]
+  · simp only [Bool.not_eq_true] at hTouch
+    rw [hTouch, Bool.or_false] at hW
+    have hPre : a < prevValidEnd := hValid a hLt hW
+    simp [hTouch, hPre, hAuth a hLt hW]
+
+theorem directRing_exit_stamp_and_return_safe
+    (activeSlab j curSeq completedSeq completedSeq' lastUseJ : Nat)
+    (hCur : completedSeq ≤ curSeq)
+    (hRetJ : lastUseJ ≤ completedSeq') :
+    Dxmt9Rings.RenameRing.isDirectRingRetiredSlab activeSlab activeSlab false
+      (curSeq + 1) completedSeq = false ∧
+    Dxmt9Rings.RenameRing.isDirectRingRetiredSlab activeSlab j false
+      lastUseJ completedSeq' = true := by
+  unfold Dxmt9Rings.RenameRing.isDirectRingRetiredSlab
+  constructor
+  · have hGt : ¬(curSeq + 1 ≤ completedSeq) := by omega
+    simp [hGt]
+  · simp [hRetJ]
+
+theorem peDirectRingLock_allows_return_when_inactive
+    (usage sanitizedLockFlags : Nat) (hDyn : (usage &&& kD3DUsageDynamic) ≠ 0) :
+    let act := planPeDirectRingLock kD3DPoolDefault usage true true false sanitizedLockFlags
+    let isRo := (sanitizedLockFlags &&& kD3DLockReadOnly) != 0
+    let isNo := !isRo && (sanitizedLockFlags &&& kD3DLockNoOverwrite) != 0
+    let isDis := !isRo && !isNo && (sanitizedLockFlags &&& kD3DLockDiscard) != 0
+    (isRo = true → act = .none) ∧
+    (isNo = true → act = .none) ∧
+    (isDis = true → act = .rotateRetiredSlabDiscard) ∧
+    (isRo = false → isNo = false → isDis = false → act = .rotateRetiredSlabSyncWrite) := by
+  have hDynT : ((usage &&& kD3DUsageDynamic) != 0) = true := bne_iff_ne.mpr hDyn
+  unfold planPeDirectRingLock
+  dsimp only
+  simp only [kD3DPoolDefault, beq_self_eq_true, hDynT, Bool.and_self, Bool.not_true,
+    Bool.false_eq_true, ite_false]
+  by_cases hRo : ((sanitizedLockFlags &&& kD3DLockReadOnly) != 0) = true
+  · simp [hRo]
+  · by_cases hNo : ((sanitizedLockFlags &&& kD3DLockNoOverwrite) != 0) = true
+    · simp [hRo, hNo]
+    · by_cases hDis : ((sanitizedLockFlags &&& kD3DLockDiscard) != 0) = true
+      · simp [hRo, hNo, hDis]
+      · simp [hRo, hNo, hDis]
+
+theorem peDynamicMirrorLock_restricts_mapped_on_partial_upload
+    (alreadyMirrored : Bool) (pool usage : Nat) (sizeOk sharedUploadReady : Bool)
+    (sanitizedLockFlags : Nat)
+    (hWritable : (planPeDynamicMirrorLock alreadyMirrored pool usage sizeOk sharedUploadReady
+      sanitizedLockFlags).writable = true)
+    (hNotFull : (planPeDynamicMirrorLock alreadyMirrored pool usage sizeOk sharedUploadReady
+      sanitizedLockFlags).fullRenameOnUnlock = false) :
+    (planPeDynamicMirrorLock alreadyMirrored pool usage sizeOk sharedUploadReady
+      sanitizedLockFlags).restrictMappedToLockRange = true := by
+  dsimp only [planPeDynamicMirrorLock] at hWritable hNotFull ⊢
+  rw [hWritable, Bool.true_and] at hNotFull ⊢
+  rw [hNotFull]
+  rfl
+
+theorem peStagedUploadFlushRequired_covers_chunk_commit :
+    peStagedUploadFlushRequired 0 false true = true := by
+  decide
 
 end Dxmt9Semantics.SubresourceLockFsm

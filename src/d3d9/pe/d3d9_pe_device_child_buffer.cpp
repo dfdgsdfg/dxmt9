@@ -183,7 +183,7 @@ struct D3D9PeBufferLockState {
   bool stagedIsDiscard = false;
   bool descValid = false;
   bool mappingWritable = false;
-  bool everWritten = false;
+  UINT validEnd = 0u;
   bool dynamicMirrorValid = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
@@ -250,6 +250,16 @@ struct D3D9PeBufferLockState {
                               effectiveSize <= state.mappedSize &&
                               (off - state.mappedOffset) <= state.mappedSize - effectiveSize;
     if (withinMapped && (!nestedWritable || state.mappingWritable)) {
+      if (nestedWritable) {
+        if (state.descValid) {
+          state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+              state.validEnd, off, effectiveSize, state.desc.size, /*isDiscard=*/false);
+        }
+        if (state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror &&
+            !state.stagedIsDiscard && (flags & D3DLOCK_NOOVERWRITE) == 0u) {
+          state.stagedIsDiscard = true;
+        }
+      }
       *pp = static_cast<std::byte*>(state.mappedPtr) + (off - state.mappedOffset);
       ++state.lockCount;
       return S_OK;
@@ -362,51 +372,244 @@ struct D3D9PeBufferLockState {
     return S_OK;
   }
 
-  const bool dynamicMutable = descValid && desc.pool == D3DPOOL_DEFAULT &&
-                              (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
-                              (flags & D3DLOCK_READONLY) == 0u;
-  const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   const UINT actualSize = effectiveSize;
+  constexpr UINT kPeDirectAndMirrorMaxBytes = 4u * 1024u * 1024u;
+  const bool dynamicPoolUsage =
+      descValid && desc.pool == D3DPOOL_DEFAULT && (desc.usage & D3DUSAGE_DYNAMIC) != 0u;
+  const bool dynamicSizeOk = dynamicPoolUsage && desc.size > 0u &&
+                             desc.size <= kPeDirectAndMirrorMaxBytes && actualSize > 0u &&
+                             off <= desc.size && actualSize <= desc.size - off;
+  const bool dynamicMutable = dynamicPoolUsage && (flags & D3DLOCK_READONLY) == 0u;
+  const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
 
-  constexpr UINT kPeDynamicMirrorMaxBytes = 4u * 1024u * 1024u;
-  const bool mirrorSizeOk = descValid && desc.size > 0u && desc.size <= kPeDynamicMirrorMaxBytes &&
-                            actualSize > 0u && off <= desc.size && actualSize <= desc.size - off;
+  bool stampedActiveDirectSlab = false;
+  // Direct-mapped multi-slab GPU-visible UMA ring for DEFAULT+DYNAMIC buffers.
+  // Adaptive packing admits sub-256 B buffers and 2..16 slots under pressure.
+  // NOOVERWRITE writes into the active slab with no staging copy or wire record
+  // and zero Unix lock; DISCARD switches in-stream to the next GPU-retired slab
+  // with zero chunk flush; SyncWrite rotates to a retired slab and copies only
+  // [0, validEnd). All slabs use StorageModeShared so CPU reads remain coherent
+  // even when D3DUSAGE_WRITEONLY is omitted.
+  if (dynamicSizeOk && recorder != nullptr && wireObject.valid()) {
+    const bool wantsDirectProbe = !state.directRing.probed && (flags & D3DLOCK_READONLY) == 0u;
+    const bool needSeqs =
+        wantsDirectProbe ||
+        (state.directRing.enabled && (lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ||
+                                      lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
+    std::uint64_t curProducerSeq = 0u;
+    std::uint64_t completedProducerSeq = 0u;
+    const bool haveSeqs =
+        needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(curProducerSeq,
+                                                                completedProducerSeq)
+                 : true;
+    if (wantsDirectProbe && haveSeqs) {
+      bool canProbe = true;
+      if (state.validEnd > 0u) {
+        const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
+        if (FAILED(stagedFlushHr)) {
+          canProbe = false;
+        }
+      }
+      if (canProbe) {
+        state.directRing.probed = true;
+        D9CBufferDirectRingDesc ringDesc{};
+        if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc))) &&
+            ringDesc.slabSize >= desc.size &&
+            dxmt9::d3d9::directRingSlabsFitClient(ringDesc.slabAddrs, ringDesc.slabCount,
+                                                  ringDesc.slabSize)) {
+          for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
+            state.directRing.slabPtrs[i] =
+                reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
+          }
+          state.directRing.enabled = true;
+          state.directRing.active = true;
+          state.directRing.slabCount = ringDesc.slabCount;
+          state.directRing.slabSize = ringDesc.slabSize;
+          state.directRing.activeSlab =
+              ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
+        }
+      }
+    }
+    const auto directAction = dxmt9::d3d9::generated::planPeDirectRingLock(
+        desc.pool, desc.usage, dynamicSizeOk, state.directRing.enabled, state.directRing.active,
+        static_cast<std::uint32_t>(flags));
+    switch (directAction) {
+      case dxmt9::d3d9::generated::PeDirectRingLockAction::ReadActiveSlab:
+        if (state.directRing.activeSlab < state.directRing.slabCount &&
+            state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
+            state.directRing.slabSize >= desc.size) {
+          void* const basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
+          void* const directPtr = static_cast<std::byte*>(basePtr) + off;
+          *pp = directPtr;
+          state.lockCount = 1u;
+          state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
+          state.directRingSwitchPending = false;
+          state.stagedIsDiscard = false;
+          state.descValid = descValid;
+          state.desc = desc;
+          state.flags = flags;
+          state.data = directPtr;
+          state.mappedPtr = basePtr;
+          state.mappedOffset = 0u;
+          state.mappedSize = desc.size;
+          state.mappingWritable = false;
+          state.offset = off;
+          state.size = actualSize;
+          state.stagedSrcOffset = 0u;
+          return S_OK;
+        }
+        break;
+      case dxmt9::d3d9::generated::PeDirectRingLockAction::WriteActiveSlabNoOverwrite:
+        if (state.directRing.activeSlab < state.directRing.slabCount &&
+            state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
+            state.directRing.slabSize >= desc.size) {
+          void* const basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
+          void* const directPtr = static_cast<std::byte*>(basePtr) + off;
+          *pp = directPtr;
+          state.lockCount = 1u;
+          state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
+          state.directRingSwitchPending = false;
+          state.stagedIsDiscard = false;
+          state.descValid = descValid;
+          state.desc = desc;
+          state.flags = flags;
+          state.data = directPtr;
+          state.mappedPtr = basePtr;
+          state.mappedOffset = 0u;
+          state.mappedSize = desc.size;
+          state.mappingWritable = true;
+          state.offset = off;
+          state.size = actualSize;
+          state.stagedSrcOffset = 0u;
+          state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+              state.validEnd, off, actualSize, desc.size, /*isDiscard=*/false);
+          state.dynamicMirrorValid = false;
+          return S_OK;
+        }
+        break;
+      case dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabDiscard:
+      case dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabSyncWrite:
+        if (haveSeqs) {
+          if (state.directRing.active) {
+            state.directRing.slabLastProducerSeq[state.directRing.activeSlab] =
+                curProducerSeq + 1u;
+            stampedActiveDirectSlab = true;
+          }
+          const auto chosen = dxmt9::d3d9::pe::chooseRetiredSlab(
+              {state.directRing.slabLastProducerSeq.data(), state.directRing.slabCount},
+              state.directRing.activeSlab, state.directRing.active, completedProducerSeq);
+          if (chosen < state.directRing.slabCount &&
+              state.directRing.slabPtrs[chosen] != nullptr &&
+              state.directRing.slabSize >= desc.size) {
+            void* const basePtr = state.directRing.slabPtrs[chosen];
+            const bool isSyncWrite =
+                directAction ==
+                dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabSyncWrite;
+            const UINT prevValidEnd = std::min(state.validEnd, desc.size);
+            bool seedOk = true;
+            if (isSyncWrite && prevValidEnd > 0u) {
+              if (state.directRing.active &&
+                  state.directRing.activeSlab < state.directRing.slabCount &&
+                  state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
+                  state.directRing.slabSize >= prevValidEnd) {
+                std::memcpy(basePtr, state.directRing.slabPtrs[state.directRing.activeSlab],
+                            prevValidEnd);
+              } else if (state.dynamicMirrorValid && state.dynamicMirror.size() >= prevValidEnd) {
+                std::memcpy(basePtr, state.dynamicMirror.data(), prevValidEnd);
+              } else {
+                const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
+                if (FAILED(stagedFlushHr) ||
+                    FAILED(hr32(dxmt9c_buffer_read_subrange(buffer, 0u, prevValidEnd, basePtr)))) {
+                  seedOk = false;
+                }
+              }
+            }
+            if (seedOk) {
+              // Commit the new active index only when Unlock admits its switch.
+              void* const directPtr = static_cast<std::byte*>(basePtr) + off;
+              *pp = directPtr;
+              state.lockCount = 1u;
+              state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
+              state.directRingSwitchPending = true;
+              state.directRingSwitchSlab = chosen;
+              state.stagedIsDiscard = false;
+              state.descValid = descValid;
+              state.desc = desc;
+              state.flags = flags;
+              state.data = directPtr;
+              state.mappedPtr = basePtr;
+              state.mappedOffset = 0u;
+              state.mappedSize = desc.size;
+              state.mappingWritable = true;
+              state.offset = off;
+              state.size = actualSize;
+              state.stagedSrcOffset = 0u;
+              state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+                  state.validEnd, off, actualSize, desc.size, /*isDiscard=*/!isSyncWrite);
+              state.dynamicMirrorValid = false;
+              return S_OK;
+            }
+          }
+        }
+        break;
+      case dxmt9::d3d9::generated::PeDirectRingLockAction::None:
+        break;
+    }
+  }
+
+  // Reversible DynamicMirror fallback when DirectRing is unavailable or all
+  // slabs are still in flight. Keeps directRing.enabled intact whenever the
+  // exiting active slab was stamped with curProducerSeq + 1 so a later
+  // DISCARD/SyncWrite can safely return to DirectRing.
   const bool mirrorCandidates =
-      mirrorSizeOk && recorder != nullptr && wireObject.valid() &&
+      dynamicSizeOk && recorder != nullptr && wireObject.valid() &&
       (state.dynamicMirrorValid || lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite);
+  const UINT mirrorNeedUploadBytes =
+      descValid ? dxmt9::d3d9::generated::advancePeBufferValidEnd(
+                      lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ? 0u : state.validEnd,
+                      off, actualSize, desc.size,
+                      lockIntent == dxmt9::d3d9::BufferLockIntent::Discard)
+                : 0u;
   const bool mirrorSharedUploadReady =
-      mirrorCandidates ? recorder->CanUseStagedDynamicUploadForChild(desc.size) : false;
+      mirrorCandidates ? recorder->CanUseStagedDynamicUploadForChild(
+                             mirrorNeedUploadBytes > 0u ? mirrorNeedUploadBytes : desc.size)
+                       : false;
   const auto mirrorPlan = dxmt9::d3d9::generated::planPeDynamicMirrorLock(
       state.dynamicMirrorValid, descValid ? desc.pool : 0u, descValid ? desc.usage : 0u,
-      mirrorSizeOk, mirrorSharedUploadReady, static_cast<std::uint32_t>(flags));
+      dynamicSizeOk, mirrorSharedUploadReady, static_cast<std::uint32_t>(flags));
   if (mirrorPlan.useMirror && recorder != nullptr && wireObject.valid()) {
     bool mirrorReady = state.dynamicMirrorValid && state.dynamicMirror.size() == desc.size;
     if (!mirrorReady) {
-      try {
-        state.dynamicMirror.assign(desc.size, std::byte{0});
-      } catch (...) {
-        state.dynamicMirror.clear();
-        mirrorReady = false;
+      if (state.dynamicMirror.size() != desc.size) {
+        try {
+          state.dynamicMirror.assign(desc.size, std::byte{0});
+        } catch (...) {
+          state.dynamicMirror.clear();
+          mirrorReady = false;
+        }
       }
       if (state.dynamicMirror.size() == desc.size) {
         bool seedOk = true;
-        if (state.everWritten) {
+        const UINT prevValidEnd = std::min(state.validEnd, desc.size);
+        if (prevValidEnd > 0u) {
           if (state.directRing.active && state.directRing.activeSlab < state.directRing.slabCount &&
               state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
-              state.directRing.slabSize >= desc.size) {
+              state.directRing.slabSize >= prevValidEnd) {
             std::memcpy(state.dynamicMirror.data(),
-                        state.directRing.slabPtrs[state.directRing.activeSlab], desc.size);
+                        state.directRing.slabPtrs[state.directRing.activeSlab], prevValidEnd);
           } else {
             const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
             if (FAILED(stagedFlushHr) ||
-                FAILED(hr32(dxmt9c_buffer_read_subrange(buffer, 0u, desc.size,
+                FAILED(hr32(dxmt9c_buffer_read_subrange(buffer, 0u, prevValidEnd,
                                                         state.dynamicMirror.data())))) {
               seedOk = false;
             }
           }
         }
         if (seedOk) {
-          state.directRing.enabled = false;
+          if (state.directRing.active && !stampedActiveDirectSlab) {
+            state.directRing.enabled = false;
+          }
           state.directRing.active = false;
           state.dynamicMirrorValid = true;
           mirrorReady = true;
@@ -428,115 +631,25 @@ struct D3D9PeBufferLockState {
       state.desc = desc;
       state.flags = flags;
       state.data = lockPtr;
-      state.mappedPtr = basePtr;
-      state.mappedOffset = 0u;
-      state.mappedSize = desc.size;
+      if (mirrorPlan.restrictMappedToLockRange) {
+        state.mappedPtr = lockPtr;
+        state.mappedOffset = off;
+        state.mappedSize = actualSize;
+      } else {
+        state.mappedPtr = basePtr;
+        state.mappedOffset = 0u;
+        state.mappedSize = desc.size;
+      }
       state.mappingWritable = mirrorPlan.writable;
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = 0u;
-      if (mirrorPlan.writable) state.everWritten = true;
-      return S_OK;
-    }
-  }
-
-  bool exhaustedSlabs = false;
-  // Direct-mapped multi-slab GPU-visible UMA ring for DEFAULT+DYNAMIC buffers.
-  // Adaptive packing admits sub-256 B buffers and 2..16 slots under pressure.
-  // NOOVERWRITE writes into the active slab with no staging copy or wire record
-  // and zero Unix lock; DISCARD switches in-stream to the next GPU-retired slab
-  // with zero chunk flush. All slabs use StorageModeShared so CPU reads remain
-  // coherent even when D3DUSAGE_WRITEONLY is omitted.
-  if (dynamicMutable && recorder != nullptr && wireObject.valid() && actualSize > 0u &&
-      desc.size <= 4u * 1024u * 1024u) {
-    const bool isNoOverwrite = lockIntent == dxmt9::d3d9::BufferLockIntent::NoOverwrite;
-    const bool isDiscard = lockIntent == dxmt9::d3d9::BufferLockIntent::Discard;
-    if (isNoOverwrite || isDiscard) {
-      std::uint64_t curProducerSeq = 0u;
-      std::uint64_t completedProducerSeq = 0u;
-      if (recorder->QueryDirectRingCommandSeqsForChild(curProducerSeq, completedProducerSeq)) {
-        if (!state.directRing.probed) {
-          state.directRing.probed = true;
-          D9CBufferDirectRingDesc ringDesc{};
-          if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc))) &&
-              ringDesc.slabSize >= desc.size &&
-              dxmt9::d3d9::directRingSlabsFitClient(ringDesc.slabAddrs, ringDesc.slabCount,
-                                                    ringDesc.slabSize)) {
-            for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
-              state.directRing.slabPtrs[i] =
-                  reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
-            }
-            state.directRing.enabled = true;
-            state.directRing.active = true;
-            state.directRing.slabCount = ringDesc.slabCount;
-            state.directRing.slabSize = ringDesc.slabSize;
-            state.directRing.activeSlab =
-                ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
-          }
-        }
-        if (state.directRing.enabled) {
-          if (isNoOverwrite && state.directRing.active) {
-            void* basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
-            void* directPtr = static_cast<std::byte*>(basePtr) + off;
-            *pp = directPtr;
-            state.lockCount = 1u;
-            state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
-            state.directRingSwitchPending = false;
-            state.stagedIsDiscard = false;
-            state.descValid = descValid;
-            state.desc = desc;
-            state.flags = flags;
-            state.data = directPtr;
-            state.mappedPtr = basePtr;
-            state.mappedOffset = 0u;
-            state.mappedSize = desc.size;
-            state.mappingWritable = true;
-            state.offset = off;
-            state.size = actualSize;
-            state.stagedSrcOffset = 0u;
-            state.everWritten = true;
-            state.dynamicMirrorValid = false;
-            return S_OK;
-          }
-          if (isDiscard) {
-            if (state.directRing.active) {
-              state.directRing.slabLastProducerSeq[state.directRing.activeSlab] =
-                  curProducerSeq + 1u;
-            }
-            const auto chosen = dxmt9::d3d9::pe::chooseRetiredSlab(
-                {state.directRing.slabLastProducerSeq.data(), state.directRing.slabCount},
-                state.directRing.activeSlab, state.directRing.active, completedProducerSeq);
-            if (chosen < state.directRing.slabCount) {
-              // Commit the new active index only when Unlock admits its switch.
-              void* basePtr = state.directRing.slabPtrs[chosen];
-              void* directPtr = static_cast<std::byte*>(basePtr) + off;
-              *pp = directPtr;
-              state.lockCount = 1u;
-              state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
-              state.directRingSwitchPending = true;
-              state.directRingSwitchSlab = chosen;
-              state.stagedIsDiscard = false;
-              state.descValid = descValid;
-              state.desc = desc;
-              state.flags = flags;
-              state.data = directPtr;
-              state.mappedPtr = basePtr;
-              state.mappedOffset = 0u;
-              state.mappedSize = desc.size;
-              state.mappingWritable = true;
-              state.offset = off;
-              state.size = actualSize;
-              state.stagedSrcOffset = 0u;
-              state.everWritten = true;
-              state.dynamicMirrorValid = false;
-              return S_OK;
-            }
-            // All direct slabs are still in flight. Keep the old binding until
-            // a staged reservation or the synchronous lock actually succeeds.
-            exhaustedSlabs = true;
-          }
-        }
+      if (mirrorPlan.writable) {
+        state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+            state.validEnd, off, actualSize, desc.size,
+            lockIntent == dxmt9::d3d9::BufferLockIntent::Discard);
       }
+      return S_OK;
     }
   }
   if (dynamicWriteOnly && recorder != nullptr && wireObject.valid() &&
@@ -560,7 +673,8 @@ struct D3D9PeBufferLockState {
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
-      state.everWritten = true;
+      state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+          state.validEnd, off, actualSize, desc.size, /*isDiscard=*/false);
       state.dynamicMirrorValid = false;
       return S_OK;
     }
@@ -581,7 +695,7 @@ struct D3D9PeBufferLockState {
       state.lockCount = 1u;
       state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic;
       state.stagedIsDiscard = true;
-      if (state.directRing.active && !exhaustedSlabs) state.directRing.enabled = false;
+      if (state.directRing.active && !stampedActiveDirectSlab) state.directRing.enabled = false;
       state.directRing.active = false;
       state.descValid = descValid;
       state.desc = desc;
@@ -594,7 +708,8 @@ struct D3D9PeBufferLockState {
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
-      state.everWritten = true;
+      state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+          state.validEnd, off, actualSize, desc.size, /*isDiscard=*/true);
       state.dynamicMirrorValid = false;
       return S_OK;
     }
@@ -629,7 +744,7 @@ struct D3D9PeBufferLockState {
     if ((flags & D3DLOCK_DISCARD) && state.directRing.active) {
       // A synchronous DISCARD can rotate to a backend-only allocation.
       // Without a sampled producer sequence the old slabs cannot be reused.
-      if (!exhaustedSlabs) state.directRing.enabled = false;
+      if (!stampedActiveDirectSlab) state.directRing.enabled = false;
       state.directRing.active = false;
     }
     state.lockCount = 1u;
@@ -644,7 +759,11 @@ struct D3D9PeBufferLockState {
     state.mappedSize = backendEffectiveSize;
     state.mappingWritable = (flags & D3DLOCK_READONLY) == 0u;
     if (state.mappingWritable) {
-      state.everWritten = true;
+      if (descValid) {
+        state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+            state.validEnd, off, effectiveSize, desc.size,
+            lockIntent == dxmt9::d3d9::BufferLockIntent::Discard);
+      }
       state.dynamicMirrorValid = false;
     }
     if (widenFullLock && *pp) *pp = static_cast<std::byte*>(*pp) + off;
@@ -694,6 +813,7 @@ struct D3D9PeBufferLockState {
   const bool outerWasStaged =
       state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic ||
       state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror;
+  const UINT savedDescSize = state.descValid ? state.desc.size : 0u;
   auto clearState = [&]() noexcept {
     state.lockCount = 0u;
     state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::None;
@@ -752,12 +872,18 @@ struct D3D9PeBufferLockState {
       }
       const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
       if (FAILED(unlockHr)) return unlockHr;
+      if (savedDescSize > 0u) {
+        state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+            state.validEnd, entry.offset, entry.size, savedDescSize, /*isDiscard=*/false);
+      }
     }
     return S_OK;
   };
   switch (state.lockMode) {
     case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
-      __atomic_thread_fence(__ATOMIC_RELEASE);
+      if (state.mappingWritable) {
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+      }
       if (state.directRingSwitchPending) {
         if (!recorder) return D3DERR_DEVICELOST;
         const HRESULT hr =
@@ -782,8 +908,9 @@ struct D3D9PeBufferLockState {
       if (!recorder) return D3DERR_DEVICELOST;
       if (state.mappingWritable) {
         const bool fullRename = state.stagedIsDiscard;
+        const UINT clampedValidEnd = std::min(state.validEnd, state.desc.size);
         const UINT uploadOff = fullRename ? 0u : state.offset;
-        const UINT uploadSize = fullRename ? state.desc.size : state.size;
+        const UINT uploadSize = fullRename ? clampedValidEnd : state.size;
         if (uploadSize > 0u) {
           if (!recorder->TryUploadStagedDynamicForChild(wireObject, uploadOff, uploadSize,
                                                         state.dynamicMirror.data() + uploadOff,
@@ -792,15 +919,16 @@ struct D3D9PeBufferLockState {
             if (FAILED(stagedFlushHr)) return stagedFlushHr;
             const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, 0u);
             if (FAILED(flushHr)) return flushHr;
+            const UINT fallbackSize = clampedValidEnd > 0u ? clampedValidEnd : state.desc.size;
             void* dstPtr = nullptr;
             const HRESULT lockHr =
-                hr32(dxmt9c_buffer_lock(buffer, 0u, state.desc.size, &dstPtr, 0u));
+                hr32(dxmt9c_buffer_lock(buffer, 0u, fallbackSize, &dstPtr, 0u));
             if (FAILED(lockHr)) return lockHr;
             if (!dstPtr) {
               (void)dxmt9c_buffer_unlock(buffer);
               return D3DERR_INVALIDCALL;
             }
-            std::memcpy(dstPtr, state.dynamicMirror.data(), state.desc.size);
+            std::memcpy(dstPtr, state.dynamicMirror.data(), fallbackSize);
             const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
             if (FAILED(unlockHr)) return unlockHr;
           }
@@ -901,6 +1029,14 @@ public:
     if (state.dynamicMirrorValid && offset <= state.dynamicMirror.size() &&
         size <= state.dynamicMirror.size() - offset) {
       std::memcpy(dst, state.dynamicMirror.data() + offset, size);
+    } else if (state.lockCount == 0u && state.directRing.active &&
+               state.directRing.activeSlab < state.directRing.slabCount &&
+               state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
+               offset <= state.directRing.slabSize && size <= state.directRing.slabSize - offset) {
+      std::memcpy(
+          dst, static_cast<const std::byte*>(state.directRing.slabPtrs[state.directRing.activeSlab]) +
+                   offset,
+          size);
     } else {
       if (context_) {
         const HRESULT stagedHr = context_->FlushStagedBufferUploadsIfPendingForChild();
@@ -1000,6 +1136,13 @@ public:
       if (withinMapped) {
         std::memcpy(static_cast<std::byte*>(state.mappedPtr) + (offset - state.mappedOffset), src,
                     size);
+        if (state.descValid) {
+          state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+              state.validEnd, offset, size, state.desc.size, /*isDiscard=*/false);
+        }
+        if (state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror) {
+          state.stagedIsDiscard = true;
+        }
         state.readonlyCache.invalidate();
         return S_OK;
       }

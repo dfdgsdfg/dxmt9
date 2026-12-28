@@ -17,6 +17,7 @@
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
+#include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "tracing/dxmt9_trace.hpp"
 
@@ -626,6 +627,8 @@ struct D9CBuffer {
   std::array<dxmt9::d3d9::devicec::Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS>
       directRingRemaps{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> directRingSlabAddrs{};
+  std::array<dxmt9::resources::DirectRingSlabMetalMeta, D9C_BUFFER_DIRECT_RING_MAX_SLABS>
+      directRingSlabMetalMeta{};
   std::uint32_t directRingSlabCount = 0u;
   std::uint32_t directRingSlabSize = 0u;
   std::size_t directRingReservedVaBytes = 0u;

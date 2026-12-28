@@ -273,12 +273,17 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       for (std::uint32_t riRev = ur.rangeCount; riRev > 0u; --riRev) {
         const std::uint32_t ri = riRev - 1u;
         const auto& r = ranges[base + ri];
+        const bool isDirectSlabSwitch =
+            (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u;
         const bool isDiscard = (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
+        const bool isFullReplace = isDiscard || isDirectSlabSwitch;
         const NextUploadKind prevNextKind =
-            checkAndUpdateNextKind(r.objectId, r.generation, isDiscard);
+            checkAndUpdateNextKind(r.objectId, r.generation, isFullReplace);
         if (isDiscard && r.dstOffset == 0u && r.size != 0u &&
             prevNextKind == NextUploadKind::Discard) {
           allZcFlags[base + ri] = 1u;  // Full DISCARD zero-copy ring override
+        } else if (isDirectSlabSwitch && prevNextKind == NextUploadKind::Discard) {
+          allZcFlags[base + ri] = 3u;  // Superseded DirectSlabSwitch lock-free override
         }
       }
     }

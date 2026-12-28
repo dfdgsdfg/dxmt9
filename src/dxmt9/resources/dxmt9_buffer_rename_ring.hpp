@@ -111,12 +111,20 @@ struct DirectRingPlan {
   return {};
 }
 
+struct DirectRingSlabMetalMeta {
+  std::uint64_t backingIdentity = 0u;
+  std::uint64_t gpuAddress = 0u;
+  std::uint64_t contentsAddress = 0u;
+  std::uint64_t subOffset = 0u;
+};
+
 // The provider prepares its aliases synchronously outside the arena lock.
 // Any failed preparation or failed revalidation must roll back those aliases.
 class DirectRingMapper {
 public:
   [[nodiscard]] virtual bool prepare(std::span<void* const> contents,
                                      std::uint32_t slabSize) noexcept = 0;
+  virtual void recordSlabMetalMeta(std::span<const DirectRingSlabMetalMeta> /*meta*/) noexcept {}
 
 protected:
   ~DirectRingMapper() = default;
