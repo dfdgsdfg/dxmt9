@@ -150,6 +150,13 @@ std::string serializeCrossTraceV1(const CrossTraceInput& input) {
     os << ' ' << static_cast<unsigned>(s) << ' ' << static_cast<unsigned>(k);
   }
   os << '\n';
+  if (u.vsPosTransformKind != 0u) {
+    os << "VS_POS_XFORM " << static_cast<unsigned>(u.vsPosTransformKind);
+    for (std::uint16_t r : u.vsPosConstRegs) {
+      os << ' ' << static_cast<unsigned>(r);
+    }
+    os << '\n';
+  }
 
   const auto& tc = input.tbdrCtx;
   os << "TBDR_CTX " << static_cast<unsigned>(tc.colorWriteMask) << ' '

@@ -236,6 +236,7 @@ structure SampleKey where
     instances satisfying `LawfulOracle`. -/
 structure ExtOracle where
   fbin : FloatBinOp → Bool → F32Bits → F32Bits → F32Bits
+  fdivArcp : F32Bits → F32Bits → F32Bits
   fneg : F32Bits → F32Bits
   fma : F32Bits → F32Bits → F32Bits → F32Bits
   fmin : F32Bits → F32Bits → F32Bits
@@ -343,6 +344,11 @@ structure LawfulOracle (O : ExtOracle) : Prop where
     isNaNBits k = false → O.fcmp .oeq k bitsZeroF32 = false
   fast_rcp_ge1e6 : ∀ x, O.isGe1e6 x = true →
     O.fbin .div true bitsOneF32 x = O.rcpStrict x
+  rcpStrict_arcp : ∀ x,
+    let raw := O.fdivArcp bitsOneF32 x
+    let clampedHi := if O.fcmp .ogt raw bitsFltMaxF32 then bitsFltMaxF32 else raw
+    let clamped := if O.fcmp .olt clampedHi bitsNegFltMaxF32 then bitsNegFltMaxF32 else clampedHi
+    (if O.fcmp .oeq x bitsZeroF32 then bitsFltMaxF32 else clamped) = O.rcpStrict x
   fast_rsq_ge1e6 : ∀ x, O.isGe1e6 x = true →
     O.frsq x = O.rsqStrict x
   fast_rsq_nonNeg_fmin : ∀ x, O.isNonNeg x = true →
@@ -400,6 +406,14 @@ structure LawfulOracle (O : ExtOracle) : Prop where
   isNonNeg_fma_self : ∀ x z, O.isNonNeg z = true → O.isNonNeg (O.fma x x z) = true
   round_round : ∀ x, O.fround (O.fround x) = O.fround x
   round_floor : ∀ x, O.fround (O.ffloor x) = O.ffloor x
+  fpToSi_fround_fxcTrunc : ∀ fm (swapFma swapAdd : Bool) x,
+    let frc := O.ffrc x
+    let negFrc := O.fneg frc
+    let flr := if swapAdd then O.fbin .add fm negFrc x else O.fbin .add fm x negFrc
+    let nz := O.sltD3d9 negFrc frc
+    let lt0 := O.sltD3d9 x (O.fneg x)
+    let tr := if swapFma then O.fma nz lt0 flr else O.fma lt0 nz flr
+    O.fpToSi (O.fround tr) = O.fpToSi x
   isLeOne_const : ∀ b, f32BitsLe1 b = true → O.isLeOne b = true
   isLeOne_sat : ∀ x, O.isLeOne (O.fsat x) = true
   isLeOne_frc : ∀ x, O.isLeOne (O.ffrc x) = true
@@ -422,6 +436,7 @@ structure LawfulOracle (O : ExtOracle) : Prop where
 /-- Concrete zero-returning witness proving `LawfulOracle` is satisfiable (F13). -/
 def lawfulOracleWitness : ExtOracle where
   fbin op _ _ b := match op with | .sub => b | _ => 0
+  fdivArcp _ _ := 0
   fneg b := b
   fma _ _ _ := 0
   fmin _ _ := 0
@@ -467,6 +482,7 @@ theorem lawfulOracle_inhabited : ∃ O : ExtOracle, LawfulOracle O := by
     pow_neg_three_halves_nofm := fun _ _ => rfl
     pow_nonzero_const := fun _ _ _ _ => rfl
     fast_rcp_ge1e6 := fun _ _ => rfl
+    rcpStrict_arcp := fun _ => rfl
     fast_rsq_ge1e6 := fun _ _ => rfl
     fast_rsq_nonNeg_fmin := fun _ _ => rfl
     fast_log2_ge1e6 := fun _ _ => rfl
@@ -506,6 +522,7 @@ theorem lawfulOracle_inhabited : ∃ O : ExtOracle, LawfulOracle O := by
     isNonNeg_fma_self := fun _ _ _ => rfl
     round_round := fun _ => rfl
     round_floor := fun _ => rfl
+    fpToSi_fround_fxcTrunc := fun _ _ _ _ => rfl
     isLeOne_const := fun _ _ => rfl
     isLeOne_sat := fun _ => rfl
     isLeOne_frc := fun _ => rfl

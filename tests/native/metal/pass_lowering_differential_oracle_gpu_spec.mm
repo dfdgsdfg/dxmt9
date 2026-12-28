@@ -265,6 +265,13 @@ void emitSetPsConstF(Wire& w, unsigned startReg, std::array<float, 4> val) {
   w.record(D9C_COMMAND_RECORD_SET_PS_CONST_F, bytes);
 }
 
+void emitSetVsConstF(Wire& w, unsigned startReg, std::array<float, 4> val) {
+  std::vector<std::byte> bytes;
+  append(bytes, D9CCommandChunkWireSetConst{startReg, 1u});
+  append(bytes, val);
+  w.record(D9C_COMMAND_RECORD_SET_VS_CONST_F, bytes);
+}
+
 void emitDrawQuad(Wire& w, float x0, float y0, float x1, float y1, float z, unsigned color) {
   D9CCommandChunkWireDrawHeader h{};
   h.primitiveType = 4;  // D3DPT_TRIANGLELIST
@@ -317,6 +324,7 @@ struct ModeFixture {
   std::vector<D9CSurface*> ownedSurfaces;
   std::vector<D9CTexture*> ownedTextures;
   std::vector<D9CShader*> ownedShaders;
+  std::vector<D9CVertexDecl*> ownedDecls;
 
   explicit ModeFixture(PassLoweringMode mode) {
     factory = dxmt9c_factory_create();
@@ -385,6 +393,20 @@ struct ModeFixture {
     return sh;
   }
 
+  D9CShader* createVertexShader(const std::vector<std::uint32_t>& words) {
+    D9CShader* sh = dxmt9c_device_create_vertex_shader(device, words.data(), nullptr);
+    check(sh != nullptr, "create vertex shader");
+    ownedShaders.push_back(sh);
+    return sh;
+  }
+
+  D9CVertexDecl* createVertexDecl(const std::vector<D9CVertexElement>& elems) {
+    D9CVertexDecl* decl = dxmt9c_device_create_vertex_declaration(device, elems.data(), nullptr);
+    check(decl != nullptr, "create vertex decl");
+    ownedDecls.push_back(decl);
+    return decl;
+  }
+
   void commitChunk(const Wire& wire) {
     const auto bytes = wire.blob();
     const auto valid =
@@ -427,6 +449,8 @@ struct ModeFixture {
   PassLoweringStats stats() { return upper()->queue().passLoweringStatsForTest(); }
 
   ~ModeFixture() {
+    for (auto* d : ownedDecls)
+      dxmt9c_vdecl_release(d);
     for (auto* sh : ownedShaders)
       dxmt9c_shader_release(sh);
     for (auto* s : ownedSurfaces)
@@ -2774,6 +2798,183 @@ int main() {
           "scene27f TBDR discarded overwritten depth store on CloseAndCoalesce");
     check(tbdrF.scene.stats.discardedColorStores > 0u,
           "scene27f TBDR discarded overwritten color store on CloseAndCoalesce");
+  }
+
+  // Scene 28: ColMajorMat4 VS + FLOAT2 position + o1.zw written before o1.xy.
+  //   28a: Fullscreen overwrite kills prior non-cleared RT0 store via ChunkPassDag FO edge.
+  //   28b: 1:1 subpass fusion with ColMajorMat4 + FLOAT2 + +0.5/H Y half-pixel bias.
+  {
+    struct Pos2Uv {
+      float x, y;
+      float u, v;
+    };
+    auto makeVs3ColMajorMat4ZwBeforeXy = []() -> std::vector<std::uint32_t> {
+      auto dcl = [](std::uint32_t usage, std::uint32_t idx) {
+        return 0x80000000u | (usage & 0xfu) | ((idx & 0xfu) << 16);
+      };
+      auto dst = [](std::uint32_t type, std::uint32_t idx, std::uint32_t mask = 0xfu) {
+        return 0x80000000u | ((type & 0x7u) << 28) | (((type >> 3) & 0x3u) << 11) |
+               ((mask & 0xfu) << 16) | (idx & 0x7ffu);
+      };
+      auto src = [](std::uint32_t type, std::uint32_t idx, std::uint32_t swiz = 0xe4u) {
+        return 0x80000000u | ((type & 0x7u) << 28) | (((type >> 3) & 0x3u) << 11) |
+               ((swiz & 0xffu) << 16) | (idx & 0x7ffu);
+      };
+      return {
+          0xFFFE0300u,  // vs_3_0
+          0x0200001Fu, dcl(0u, 0u), dst(1u, 0u),       // dcl_position v0
+          0x0200001Fu, dcl(5u, 0u), dst(1u, 1u),       // dcl_texcoord v1
+          0x0200001Fu, dcl(0u, 0u), dst(6u, 0u),       // dcl_position o0
+          0x0200001Fu, dcl(5u, 0u), dst(6u, 1u),       // dcl_texcoord o1
+          0x03000005u, dst(0u, 0u), src(2u, 1u), src(1u, 0u, 0x55u),  // mul r0, c1, v0.y
+          0x04000004u, dst(0u, 0u), src(2u, 0u), src(1u, 0u, 0x00u), src(0u, 0u),  // mad r0, c0, v0.x, r0
+          0x04000004u, dst(0u, 0u), src(2u, 2u), src(1u, 0u, 0xAAu), src(0u, 0u),  // mad r0, c2, v0.z, r0
+          0x04000004u, dst(6u, 0u), src(2u, 3u), src(1u, 0u, 0xFFu), src(0u, 0u),  // mad o0, c3, v0.w, r0
+          0x02000001u, dst(6u, 1u, 0xcu), src(2u, 4u, 0x44u),  // mov o1.zw, c4.xyxy
+          0x02000001u, dst(6u, 1u, 0x3u), src(1u, 1u, 0xe4u),  // mov o1.xy, v1.xyzw
+          0x0000FFFFu,  // end
+      };
+    };
+    const std::vector<D9CVertexElement> pos2UvDecl = {
+        {0u, 0u, 1u /* FLOAT2 */, 0u, 0u /* POSITION */, 0u},
+        {0u, 8u, 1u /* FLOAT2 */, 0u, 5u /* TEXCOORD */, 0u},
+        {0xffu, 0u, 17u /* UNUSED */, 0u, 0u, 0u},
+    };
+    const float du = 0.5f / static_cast<float>(kSize);
+    const float dv = 0.5f / static_cast<float>(kSize);
+    const std::array<Pos2Uv, 3> fsTri = {{
+        {0.0f, 0.0f, 0.0f + du, 0.0f + dv},
+        {2.0f, 0.0f, 2.0f + du, 0.0f + dv},
+        {0.0f, 2.0f, 0.0f + du, 2.0f + dv},
+    }};
+    auto emitBindProgVs = [&](Wire& w, std::array<D9CSurface*, 4> rts,
+                              std::array<D9CTexture*, 4> texs, D9CShader* vs, D9CShader* ps,
+                              D9CVertexDecl* decl,
+                              std::vector<D9CCommandChunkWireRenderState> rsList) {
+      std::vector<Section> sections;
+      std::array<D9CCommandChunkWireRenderTargetBinding, 4> rtB{};
+      for (unsigned s = 0u; s < 4u; ++s) {
+        rtB[s] = {s, 1u, rts[s] ? w.handle(rts[s]->wireIdentity) : kNull, 0u};
+      }
+      sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtB));
+      sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
+                                 D9CCommandChunkWireDepthStencilBinding{1u, kNull}));
+      sections.push_back(
+          section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}));
+      std::array<D9CCommandChunkWireTextureBinding, 4> texB{};
+      for (unsigned s = 0u; s < 4u; ++s) {
+        texB[s] = {s, 1u, texs[s] ? w.handle(texs[s]->wireIdentity) : kNull, 0u};
+      }
+      sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texB));
+      const unsigned vsIdx = vs ? w.handle(vs->wireIdentity) : kNull;
+      const unsigned psIdx = ps ? w.handle(ps->wireIdentity) : kNull;
+      sections.push_back(arraySection(
+          D9C_COMMAND_CHUNK_SECTION_SHADER,
+          std::array<D9CCommandChunkWireShaderBinding, 2>{{{0u, 1u, vsIdx, 0u},
+                                                           {1u, 1u, psIdx, 0u}}}));
+      const unsigned declIdx = decl ? w.handle(decl->wireIdentity) : kNull;
+      sections.push_back(section(
+          D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+          D9CCommandChunkWireVertexInput{1u, D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION, 0u,
+                                         declIdx}));
+      if (!rsList.empty()) {
+        Section rsSec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
+                      sizeof(D9CCommandChunkWireRenderState),
+                      static_cast<unsigned>(rsList.size()),
+                      {}};
+        for (const auto& rs : rsList)
+          append(rsSec.bytes, rs);
+        sections.push_back(std::move(rsSec));
+      }
+      w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, std::move(sections)));
+    };
+    const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+        {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+        {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+    };
+    auto emitMat4 = [&](Wire& w) {
+      emitSetVsConstF(w, 0u, {2.0f, 0.0f, 0.0f, 0.0f});
+      emitSetVsConstF(w, 1u, {0.0f, -2.0f, 0.0f, 0.0f});
+      emitSetVsConstF(w, 2u, {0.0f, 0.0f, 1.0f, 0.0f});
+      emitSetVsConstF(w, 3u, {-1.0f, 1.0f, 0.5f, 1.0f});
+      emitSetVsConstF(w, 4u, {0.25f, 0.75f, 0.0f, 0.0f});
+    };
+    auto emitFsTri = [&](Wire& w) {
+      D9CCommandChunkWireDrawHeader h{};
+      h.primitiveType = 4u;
+      h.primitiveCount = 1u;
+      h.stride = sizeof(Pos2Uv);
+      Section up = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, fsTri);
+      up.elementSize = 1;
+      up.count = static_cast<unsigned>(up.bytes.size());
+      w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(h, {up}));
+    };
+
+    auto run28a = [&](PassLoweringMode mode) -> SceneOutput {
+      ModeFixture f(mode);
+      D9CSurface* scratch = f.createRt();
+      D9CShader* vs = f.createVertexShader(makeVs3ColMajorMat4ZwBeforeXy());
+      D9CShader* psSolid = f.createPixelShader(makePs3SolidColor(0.1f, 0.8f, 0.3f, 1.0f));
+      D9CVertexDecl* decl = f.createVertexDecl(pos2UvDecl);
+      Wire w;
+      emitMat4(w);
+      // Pass 0: write half-width red to backbuffer (not fullscreen).
+      emitBindTargets(w, f.backbuffer, nullptr, baseRs);
+      emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xffff2222u);
+      // Pass 1: write half-width blue to scratch (splits pass without sampling backbuffer).
+      emitBindTargets(w, scratch, nullptr, baseRs);
+      emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xff2222ffu);
+      // Pass 2: NO Clear! Fullscreen ColMajorMat4 FLOAT2 overwrite on backbuffer.
+      emitBindProgVs(w, {f.backbuffer, nullptr, nullptr, nullptr}, {}, vs, psSolid, decl, baseRs);
+      emitFsTri(w);
+      f.submit(w);
+      return {f.readback(f.backbuffer), f.stats()};
+    };
+    const auto cons28a = run28a(PassLoweringMode::Conservative);
+    const auto tbdr28a = run28a(PassLoweringMode::Tbdr);
+    checkExactParity("scene28a-colmajor-mat4-full-overwrite-kill", cons28a, tbdr28a);
+    check(tbdr28a.pixels[1] > 180u && tbdr28a.pixels[2] < 40u,
+          "scene28a expected green BGRA pixel output from ColMajorMat4 fullscreen draw");
+    check(tbdr28a.stats.fullscreenOverwriteDontCareLoads == 1u,
+          "scene28a TBDR expected fullscreenOverwriteDontCareLoads == 1");
+    check(tbdr28a.stats.discardedColorStores == 1u,
+          "scene28a TBDR expected prior RT0 store discarded by ChunkPassDag FO kill edge");
+
+    auto run28b = [&](PassLoweringMode mode) -> SceneOutput {
+      ModeFixture f(mode);
+      const auto inter = f.createRtTexture();
+      D9CShader* vs = f.createVertexShader(makeVs3ColMajorMat4ZwBeforeXy());
+      D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
+      D9CVertexDecl* decl = f.createVertexDecl(pos2UvDecl);
+      Wire w;
+      emitMat4(w);
+      // Pass 0 (Producer): draw distinct left/right halves into inter.
+      emitBindTargets(w, inter.surf, nullptr, baseRs);
+      emitClear(w, 1u, 0xff102050u);
+      emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xffcc2211u);
+      // Pass 1 (Consumer): 1:1 subpass fusion using ColMajorMat4 + FLOAT2 + o1.zw before o1.xy.
+      emitBindProgVs(w, {f.backbuffer, nullptr, nullptr, nullptr},
+                     {inter.tex, nullptr, nullptr, nullptr}, vs, psPost, decl, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+      emitFsTri(w);
+      // Trailing clear proves inter is dead after Pass 1.
+      emitBindTargets(w, inter.surf, nullptr, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+      f.submit(w);
+      return {f.readback(f.backbuffer), f.stats()};
+    };
+    const auto cons28b = run28b(PassLoweringMode::Conservative);
+    const auto tbdr28b = run28b(PassLoweringMode::Tbdr);
+    checkExactParity("scene28b-colmajor-mat4-subpass-fusion", cons28b, tbdr28b);
+    const std::size_t leftOff28 = (4 * kSize + 4) * 4;
+    const std::size_t rightOff28 = (4 * kSize + (kSize - 4)) * 4;
+    check(cons28b.pixels[leftOff28 + 0] != cons28b.pixels[rightOff28 + 0] ||
+              cons28b.pixels[leftOff28 + 2] != cons28b.pixels[rightOff28 + 2],
+          "scene28b preserved distinct left/right pixels");
+    check(tbdr28b.stats.fusedSubpasses == 1u,
+          "scene28b TBDR fused 1:1 ColMajorMat4 subpass");
+    check(tbdr28b.stats.elidedSubpassStores == 1u,
+          "scene28b TBDR elided intermediate RT store on ColMajorMat4 subpass fusion");
   }
 
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {

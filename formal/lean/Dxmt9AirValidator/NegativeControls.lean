@@ -792,4 +792,96 @@ theorem neg_air_rejects_pre_abi_sample_fields :
     checkNoPreAbiSampleFields m = false := by
   decide
 
+private def mkGuardedRcpFixture (fmf : Nat) : IrModule × AirModule × TranslationWitness :=
+  let ir0 := mkTestIr
+    #[{ result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+      { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .rcp 0 },
+      { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }]
+    #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+    1 #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+  let ir := { ir0 with inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }] }
+  -- constants: 0=undefOut, 1=0.0, 2=1.0, 3=FLT_MAX, 4=-FLT_MAX
+  -- param: 5=in0 (scalar f32)
+  let air : AirModule :=
+    { isVs := false, numGlobals := 0, numFunctions := 0, globals := #[]
+      constants := #[.cUndef 0, .cF32 bitsZeroF32, .cF32 bitsOneF32,
+                     .cF32 bitsFltMaxF32, .cF32 bitsNegFltMaxF32]
+      params := #[.input 0 4 1 none]
+      outFieldCount := 1
+      blocks := #[[
+        { result := some 6, op := .binop 4 2 5 fmf },
+        { result := some 7, op := .cmp2 6 3 2 },   -- ogt FLT_MAX
+        { result := some 8, op := .vselect 3 6 7 },
+        { result := some 9, op := .cmp2 8 4 4 },   -- olt -FLT_MAX
+        { result := some 10, op := .vselect 4 8 9 },
+        { result := some 11, op := .cmp2 5 1 1 },  -- oeq 0.0
+        { result := some 12, op := .vselect 3 10 11 },
+        { result := some 13, op := .insertVal 0 12 0 },
+        { result := none, op := .ret 13 }
+      ]] }
+  let w := mkTestWitness #[some 0] #[some 5, some 12, none] #[0x1, 0x1, 0x1]
+  (ir, air, w)
+
+/-- Phase 3 control: guarded `fdiv` with `arcp` only (`fmf = 16`) under `fastMath` folds to `rcpStrict` and is accepted. -/
+theorem pos_guarded_rcp_with_arcp_accepted :
+    let (ir, air, w) := mkGuardedRcpFixture 16
+    (match checkBlockEquivWithReason .fastMath ir air w (computeAvailIn ir w) (fun _ _ => 0) 0 with
+     | .ok () => true | .error _ => false) = true := rfl
+
+/-- Phase 3 control: guarded `fdiv` with `nnan|ninf` (`fmf = 31`) under `fastMath` is rejected. -/
+theorem neg_guarded_rcp_with_ninf_rejected :
+    let (ir, air, w) := mkGuardedRcpFixture 31
+    validateIrToAir .fastMath ir ir air w = false :=
+  validateIrToAir_false_of_ret_err_computeVlk _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl rfl
+
+/-- Phase 3 control: guarded `fdiv` with `arcp` (`fmf = 16`) under `strict` mode is rejected. -/
+theorem neg_guarded_rcp_arcp_strict_rejected :
+    let (ir, air, w) := mkGuardedRcpFixture 16
+    validateIrToAir .strict ir ir air w = false :=
+  validateIrToAir_false_of_ret_err_computeVlk _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl rfl
+
+/-- Phase 3 control: unguarded `fdiv` with `arcp` (`fmf = 16`) under `fastMath` is rejected. -/
+theorem neg_unguarded_rcp_arcp_rejected :
+    let ir := mkTestIr
+      #[{ result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .rcp 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }]
+      #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      1 #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+    let air : AirModule :=
+      { isVs := false, numGlobals := 0, numFunctions := 0, globals := #[]
+        constants := #[.cUndef 0, .cF32 bitsOneF32]
+        params := #[.input 0 4 1 none]
+        outFieldCount := 1
+        blocks := #[[
+          { result := some 3, op := .binop 4 1 2 16 },
+          { result := some 4, op := .insertVal 0 3 0 },
+          { result := none, op := .ret 4 }
+        ]] }
+    let w := mkTestWitness #[some 0] #[some 2, some 3, none] #[0x1, 0x1, 0x1]
+    validateIrToAir .fastMath ir ir air w = false :=
+  validateIrToAir_false_of_ret_err_computeVlk _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl rfl
+
+/-- Phase 3 control: FXC `trunc(x)` feeding `Round` + `FloatToInt` accepts direct `fptosi(x)`. -/
+theorem pos_fxc_trunc_mova_direct_fptosi_accepted :
+    let x : SymS := .leaf (.input 0 0)
+    let frc : SymS := .un .ffrc x
+    let negFrc : SymS := .un .fneg frc
+    let flr : SymS := .bin (.fbin .add true) x negFrc
+    let nz : SymS := .bin .slt negFrc frc
+    let lt0 : SymS := .bin .slt x (.un .fneg x)
+    let tr : SymS := .tri .fma lt0 nz flr
+    let irSym := symIrUnaryLane .fastMath .floatToInt .float32 (.un .fround tr)
+    let airSym := symAirCastLane 4 2 x
+    (irSym == airSym) = true := by
+  decide
+
+/-- Phase 3 control: non-`trunc` `FloatToInt(x)` lowered directly to `fptosi(x)` without `fast_round` is rejected. -/
+theorem neg_non_trunc_mova_direct_fptosi_rejected :
+    let x : SymS := .leaf (.input 0 0)
+    let irSym := symIrUnaryLane .fastMath .floatToInt .float32 x
+    let airSym := symAirCastLane 4 2 x
+    (irSym == airSym) = false := by
+  decide
+
 end Dxmt9AirValidator

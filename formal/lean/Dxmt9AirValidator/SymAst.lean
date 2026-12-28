@@ -41,6 +41,7 @@ inductive SymUnaryOp where
 
 inductive SymBinaryOp where
   | fbin (op : FloatBinOp) (fm : Bool)
+  | fdivArcp
   | fmin | fmax | pow | slt | sge
   | fcmp (pred : FcmpPred)
   | ibin (op : IntBinOp)
@@ -241,6 +242,7 @@ def evalSymUnary (O : ExtOracle) : SymUnaryOp → SVal → SVal
 
 def evalSymBinary (O : ExtOracle) (mm : MathMode) : SymBinaryOp → SVal → SVal → SVal
   | .fbin op fm, .vF32 x, .vF32 y => .vF32 (O.fbin op fm x y)
+  | .fdivArcp, .vF32 x, .vF32 y => .vF32 (O.fdivArcp x y)
   | .fmin, .vF32 x, .vF32 y => .vF32 (O.fmin x y)
   | .fmax, .vF32 x, .vF32 y => .vF32 (O.fmax x y)
   | .pow, x, .vF32 y =>
@@ -624,6 +626,141 @@ theorem evalSymS_mkFround (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       cases evalSymS O mm env irE scAt x with
       | vF32 v => exact congrArg SVal.vF32 (hL.round_round v).symm
       | _ => rfl
+  | _ => rfl
+
+/-- Recognizes FXC's `vs_3_0` `trunc(x)` lowering:
+    `fma(slt(x, -x), slt(-frc(x), frc(x)), x + -frc(x))` (allowing commuted
+    operands on `fma` and `add`). -/
+def isFxcLt0 (x : SymS) : SymS → Bool
+  | .bin .slt x1 (.un .fneg x2) => decide (x1 = x ∧ x2 = x)
+  | _ => false
+
+def isFxcFrcNz (x : SymS) : SymS → Bool
+  | .bin .slt (.un .fneg (.un .ffrc x1)) (.un .ffrc x2) => decide (x1 = x ∧ x2 = x)
+  | _ => false
+
+theorem isFxcLt0_eq {x s : SymS} (h : isFxcLt0 x s = true) :
+    s = .bin .slt x (.un .fneg x) := by
+  unfold isFxcLt0 at h
+  split at h
+  · simp only [decide_eq_true_eq] at h
+    rw [h.1, h.2]
+  · cases h
+
+theorem isFxcFrcNz_eq {x s : SymS} (h : isFxcFrcNz x s = true) :
+    s = .bin .slt (.un .fneg (.un .ffrc x)) (.un .ffrc x) := by
+  unfold isFxcFrcNz at h
+  split at h
+  · simp only [decide_eq_true_eq] at h
+    rw [h.1, h.2]
+  · cases h
+
+def extractFxcFloor? : SymS → Option (SymS × Bool × Bool)
+  | .bin (.fbin .add fm) x (.un .fneg (.un .ffrc y)) => if x = y then some (x, fm, false) else none
+  | .bin (.fbin .add fm) (.un .fneg (.un .ffrc y)) x => if x = y then some (x, fm, true) else none
+  | _ => none
+
+theorem extractFxcFloor?_sound {c x : SymS} {fm sw : Bool}
+    (h : extractFxcFloor? c = some (x, fm, sw)) :
+    c = (if sw then .bin (.fbin .add fm) (.un .fneg (.un .ffrc x)) x
+         else .bin (.fbin .add fm) x (.un .fneg (.un .ffrc x))) := by
+  unfold extractFxcFloor? at h
+  split at h
+  · split at h
+    · rename_i heq
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl, rfl⟩
+      simp_all
+    · cases h
+  · split at h
+    · rename_i heq
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl, rfl⟩
+      simp_all
+    · cases h
+  · cases h
+
+def matchFxcTrunc? : SymS → Option SymS
+  | .tri .fma a b c =>
+    match extractFxcFloor? c with
+    | some (x, _, _) =>
+      if (isFxcLt0 x a && isFxcFrcNz x b) || (isFxcLt0 x b && isFxcFrcNz x a) then some x else none
+    | none => none
+  | _ => none
+
+theorem matchFxcTrunc?_sound {inner x : SymS} (h : matchFxcTrunc? inner = some x) :
+    ∃ (fm swapFma swapAdd : Bool),
+      let frc := SymS.un .ffrc x
+      let negFrc := SymS.un .fneg frc
+      let flr := if swapAdd then SymS.bin (.fbin .add fm) negFrc x
+                 else SymS.bin (.fbin .add fm) x negFrc
+      let nz := SymS.bin .slt negFrc frc
+      let lt0 := SymS.bin .slt x (.un .fneg x)
+      inner = if swapFma then SymS.tri .fma nz lt0 flr else SymS.tri .fma lt0 nz flr := by
+  unfold matchFxcTrunc? at h
+  split at h
+  · rename_i a b c
+    cases hf : extractFxcFloor? c with
+    | none => simp [hf] at h
+    | some p =>
+      rcases p with ⟨x0, fm, swAdd⟩
+      simp only [hf] at h
+      split at h
+      · rename_i hcond
+        simp only [Option.some.injEq] at h
+        subst h
+        have hC := extractFxcFloor?_sound hf
+        simp only [Bool.or_eq_true, Bool.and_eq_true] at hcond
+        rcases hcond with ⟨h1, h2⟩ | ⟨h1, h2⟩
+        · exact ⟨fm, false, swAdd, by rw [isFxcLt0_eq h1, isFxcFrcNz_eq h2, hC]; rfl⟩
+        · exact ⟨fm, true, swAdd, by rw [isFxcLt0_eq h1, isFxcFrcNz_eq h2, hC]; rfl⟩
+      · cases h
+  · cases h
+
+def mkFpToSi : SymS → SymS
+  | .un .fround inner =>
+    match matchFxcTrunc? inner with
+    | some x => .un .fpToSi x
+    | none => .un .fpToSi (.un .fround inner)
+  | s => .un .fpToSi s
+
+theorem evalSymS_mkFpToSi (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (a : SymS) :
+    evalSymS O mm env irE scAt (mkFpToSi a) =
+      evalSymS O mm env irE scAt (.un .fpToSi a) := by
+  unfold mkFpToSi
+  cases a with
+  | un uop inner =>
+    cases uop <;> try rfl
+    dsimp only
+    cases hm : matchFxcTrunc? inner with
+    | none => rfl
+    | some x =>
+      rcases matchFxcTrunc?_sound hm with ⟨fm, swapFma, swapAdd, hInner⟩
+      subst hInner
+      have hStep : ∀ (sf sa : Bool),
+          evalSymS O mm env irE scAt (.un .fpToSi x) =
+          evalSymS O mm env irE scAt (.un .fpToSi (.un .fround (
+            if sf then
+              .tri .fma (.bin .slt (.un .fneg (.un .ffrc x)) (.un .ffrc x))
+                (.bin .slt x (.un .fneg x))
+                (if sa then .bin (.fbin .add fm) (.un .fneg (.un .ffrc x)) x
+                 else .bin (.fbin .add fm) x (.un .fneg (.un .ffrc x)))
+            else
+              .tri .fma (.bin .slt x (.un .fneg x))
+                (.bin .slt (.un .fneg (.un .ffrc x)) (.un .ffrc x))
+                (if sa then .bin (.fbin .add fm) (.un .fneg (.un .ffrc x)) x
+                 else .bin (.fbin .add fm) x (.un .fneg (.un .ffrc x)))))) := by
+        intro sf sa
+        cases sf <;> cases sa <;>
+          cases hx : evalSymS O mm env irE scAt x <;>
+          simp [evalSymS, evalSymUnary, evalSymBinary, evalSymTernary, hx]
+        · exact (hL.fpToSi_fround_fxcTrunc fm false false _).symm
+        · exact (hL.fpToSi_fround_fxcTrunc fm false true _).symm
+        · exact (hL.fpToSi_fround_fxcTrunc fm true false _).symm
+        · exact (hL.fpToSi_fround_fxcTrunc fm true true _).symm
+      exact hStep swapFma swapAdd
   | _ => rfl
 
 theorem evalSymS_mkSqrt (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
@@ -1829,7 +1966,8 @@ theorem evalSymS_mkExp2Vlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
   | _ => exact evalSymS_mkExp2 O hL mm env irE scAt _
 
-/-- Smart constructor for `select` handling `Pow(a, b)` with `log2Strict` folded under `>= 1e-6f`. -/
+/-- Smart constructor for `select` handling `Pow(a, b)` with `log2Strict` folded under `>= 1e-6f`
+    and guarded `Rcp(x)` with `arcp`-only `fdiv` (`fmf = 16`) under `fastMath`. -/
 def mkSelectPowVlk (mm : MathMode) (vlk : Nat → Nat → Nat) (cond t f : SymS) : SymS :=
   match cond, t, f with
   | .bin (.fcmp .oeq) x (.leaf (.f32 z)), .leaf (.f32 tBits),
@@ -1839,6 +1977,21 @@ def mkSelectPowVlk (mm : MathMode) (vlk : Nat → Nat → Nat) (cond t f : SymS)
       .bin .pow baseA x
     else
       mkSelect mm cond t f
+  | .bin (.fcmp .oeq) x (.leaf (.f32 z)), .leaf (.f32 tBits),
+    .tri .select (.bin (.fcmp .olt) hi (.leaf (.f32 nfm))) (.leaf (.f32 nfm2)) hi2 =>
+    if mm == .fastMath ∧ z = bitsZeroF32 ∧ tBits = bitsFltMaxF32 ∧
+       nfm = bitsNegFltMaxF32 ∧ nfm2 = bitsNegFltMaxF32 ∧ hi = hi2 then
+      match hi with
+      | .tri .select (.bin (.fcmp .ogt) raw (.leaf (.f32 fm))) (.leaf (.f32 fm2)) raw2 =>
+        if fm = bitsFltMaxF32 ∧ fm2 = bitsFltMaxF32 ∧ raw = raw2 then
+          match raw with
+          | .bin .fdivArcp (.leaf (.f32 oneB)) denom =>
+            if oneB = bitsOneF32 ∧ denom = x then .un .rcpStrict x
+            else mkSelect mm cond t f
+          | _ => mkSelect mm cond t f
+        else mkSelect mm cond t f
+      | _ => mkSelect mm cond t f
+    else mkSelect mm cond t f
   | _, _, _ => mkSelect mm cond t f
 
 theorem evalSymS_mkSelectPowVlk (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
@@ -1869,6 +2022,32 @@ theorem evalSymS_mkSelectPowVlk (O : ExtOracle) (hL : LawfulOracle O) (mm : Math
           cases O.fcmp .oeq yv bitsZeroF32 <;> simp
         | _ =>
           simp only [evalSymUnary, evalSymBinary, evalSymTernary]
+    · exact evalSymS_mkSelect O mm env irE scAt _ _ _
+  · split
+    · rename_i h1
+      rcases h1 with ⟨_, rfl, rfl, rfl, rfl, rfl⟩
+      split
+      · split
+        · rename_i h2
+          rcases h2 with ⟨rfl, rfl, rfl⟩
+          split
+          · split
+            · rename_i h3
+              rcases h3 with ⟨rfl, rfl⟩
+              simp only [evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary, evalSymTernary]
+              cases evalSymS O mm env irE scAt _ with
+              | vF32 xv =>
+                have h := (hL.rcpStrict_arcp xv).symm
+                simp only [ExtOracle.rcpStrict] at h
+                cases h1 : O.fcmp .oeq xv bitsZeroF32 <;>
+                cases h2 : O.fcmp .ogt (O.fdivArcp bitsOneF32 xv) bitsFltMaxF32 <;>
+                cases h3 : O.fcmp .olt (if O.fcmp .ogt (O.fdivArcp bitsOneF32 xv) bitsFltMaxF32 then bitsFltMaxF32 else O.fdivArcp bitsOneF32 xv) bitsNegFltMaxF32 <;>
+                simp_all [ExtOracle.rcpStrict]
+              | _ => rfl
+            · exact evalSymS_mkSelect O mm env irE scAt _ _ _
+          · exact evalSymS_mkSelect O mm env irE scAt _ _ _
+        · exact evalSymS_mkSelect O mm env irE scAt _ _ _
+      · exact evalSymS_mkSelect O mm env irE scAt _ _ _
     · exact evalSymS_mkSelect O mm env irE scAt _ _ _
   · exact evalSymS_mkSelect O mm env irE scAt _ _ _
 

@@ -48,6 +48,8 @@ struct CrossShaderUsageClaim {
   bool psWritesDepth = false;
   std::uint8_t psWrittenColorMask = 0u;
   bool vsIsDirectNdcPassThrough = false;
+  std::uint8_t vsPosTransformKind = 0u;
+  std::array<std::uint16_t, 4> vsPosConstRegs{0u, 0u, 0u, 0u};
   bool fragmentlessDepthOnly = false;
   std::array<std::int8_t, 8> vsPassthroughTexcoord{-1, -1, -1, -1, -1, -1, -1, -1};
   std::vector<std::pair<std::uint8_t, std::uint8_t>> fusedTilePairs{};

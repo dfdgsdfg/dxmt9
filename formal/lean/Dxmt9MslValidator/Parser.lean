@@ -52,6 +52,9 @@ private def parseOptWitnessLines (lines : List String) : Except String (OptWitne
   let mut postToPreVal : Array (Option Nat) := #[]
   let mut demandedPost : Array Nat := #[]
   let mut domPre : Array (List Nat) := #[]
+  let mut preSplitIr : Option IrModule := none
+  let mut demandedPreSplit : Option (Array Nat) := none
+  let mut splitSteps : List (Nat × Nat × Nat) := []
   let mut rem := lines
   let mut done := false
   while !done do
@@ -89,8 +92,33 @@ private def parseOptWitnessLines (lines : List String) : Except String (OptWitne
               arr := arr.push ds.toList
             | other => throw s!"expected DOM line, got {other}"
         domPre := arr
+      | ["PRE_SPLIT_IR"] =>
+        let (midIr, rem') ← parseIrModuleLines rem
+        preSplitIr := some midIr
+        rem := rem'
+      | "DEMANDED_PRE_SPLIT" :: nTok :: toks =>
+        let n ← parseNatTok nTok
+        if toks.length != n then throw "DEMANDED_PRE_SPLIT length mismatch"
+        let arr ← parseNatArray toks
+        demandedPreSplit := some arr
+      | ["SPLIT_STEPS", nTok] =>
+        let n ← parseNatTok nTok
+        let mut stepsRev : List (Nat × Nat × Nat) := []
+        for _ in List.range n do
+          match rem with
+          | [] => throw "truncated SPLIT_STEPS"
+          | sln :: stl =>
+            rem := stl
+            match splitToks sln with
+            | ["SPLIT_STEP", cTok, tTok, pTok] =>
+              let c ← parseNatTok cTok
+              let t ← parseNatTok tTok
+              let p ← parseNatTok pTok
+              stepsRev := (c, t, p) :: stepsRev
+            | other => throw s!"expected SPLIT_STEP line, got {other}"
+        splitSteps := stepsRev.reverse
       | other => throw s!"invalid OPT_WITNESS line: {other}"
-  return ({ postToPreBlock, postToPreVal, demandedPost, domPre }, rem)
+  return ({ postToPreBlock, postToPreVal, demandedPost, domPre, preSplitIr, demandedPreSplit, splitSteps }, rem)
 
 def parseOptTraceV1 (rawLines : List String) : Except String ParsedOptTrace := do
   let lines := rawLines.filter (fun s => !s.trimAscii.toString.isEmpty)

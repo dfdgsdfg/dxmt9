@@ -43,6 +43,8 @@ structure ShaderUsageClaim where
   psWritesDepth : Bool := false
   psWrittenColorMask : Nat := 0
   vsIsDirectNdcPassThrough : Bool := false
+  vsPosTransformKind : Nat := 0
+  vsPosConstRegs : List Nat := [0, 0, 0, 0]
   vsPassthroughTexcoord : List Int := [-1, -1, -1, -1, -1, -1, -1, -1]
   fusedTilePairs : List (Nat × Nat) := []
   fragmentlessDepthOnly : Bool := false

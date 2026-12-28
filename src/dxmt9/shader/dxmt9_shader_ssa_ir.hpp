@@ -675,6 +675,7 @@ struct IrOptStats {
   u32 deadBranchesFolded = 0;
   u32 deadLanesPruned = 0;
   u32 dceEliminated = 0;
+  u32 heavyBranchesSplit = 0;
 };
 
 struct IrOptOptions {
@@ -683,6 +684,7 @@ struct IrOptOptions {
   bool enableCse = true;
   bool enableDeadBranchElimination = true;
   bool enableDce = true;
+  bool enableHeavyBranchSplit = true;
   bool fastMath = true;
 };
 

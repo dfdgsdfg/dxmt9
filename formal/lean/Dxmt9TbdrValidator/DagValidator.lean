@@ -84,7 +84,7 @@ private def stepBackwardPassPreSample (stCont : List TrackedLiveState)
   let st1 := (List.range 4).foldl (fun acc s =>
     let rtH := getNatAt ev.rtHandles s 0
     if rtH == 0 then acc
-    else if (ev.pendingClearAspects &&& 1) != 0 then
+    else if (ev.pendingClearAspects &&& 1) != 0 || hasBit ev.fullOverwriteColorMask s then
       clearLiveByHandle acc rtH 9
     else if !hasBit stripped s || ev.openAtChunkEnd then
       setLiveByOwningId acc (getNatAt ev.rtOwningTex s 0) 1
@@ -95,7 +95,8 @@ private def stepBackwardPassPreSample (stCont : List TrackedLiveState)
     let mayReadD := !hasColorRt || ev.openAtChunkEnd || ev.usesDepth
     let mayReadS := (!hasColorRt && !ev.usesDepth) || ev.openAtChunkEnd || ev.usesStencil
     let sD :=
-      if (ev.pendingClearAspects &&& 2) != 0 then clearLiveByHandle st1 ev.dsHandle 2
+      if (ev.pendingClearAspects &&& 2) != 0 || ev.fullOverwriteDepth then
+        clearLiveByHandle st1 ev.dsHandle 2
       else if mayReadD then setLiveByOwningId st1 ev.dsOwningTex 2
       else st1
     if (ev.pendingClearAspects &&& 4) != 0 then clearLiveByHandle sD ev.dsHandle 4
@@ -641,7 +642,8 @@ private theorem map_ho_stepBackwardPassPreSample (stCont : List TrackedLiveState
   have hs1 : ((List.range 4).foldl (fun acc s =>
       let rtH := getNatAt ev.rtHandles s 0
       if rtH == 0 then acc
-      else if (ev.pendingClearAspects &&& 1) != 0 then clearLiveByHandle acc rtH 9
+      else if (ev.pendingClearAspects &&& 1) != 0 || hasBit ev.fullOverwriteColorMask s then
+        clearLiveByHandle acc rtH 9
       else if !hasBit stripped s || ev.openAtChunkEnd then
         setLiveByOwningId acc (getNatAt ev.rtOwningTex s 0) 1
       else acc) stCont).map trackHo = stCont.map trackHo :=

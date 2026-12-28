@@ -363,6 +363,7 @@ theorem lawfulMslOracle_inhabited : ∃ O : ExtOracle, LawfulMslOracle O :=
 /-- Constructive witness proving `LawfulConstFoldOracle` is inhabited (F13). -/
 def constFoldWitnessOracle : ExtOracle where
   fbin op _ a b := (constFoldBinaryRawBits (.fbin op false) a b).getD 0
+  fdivArcp _ _ := 0
   fneg b := (constFoldUnaryBits .fneg b).getD 0
   fma a b c := (constFoldFmaBits a b c).getD 0
   fmin a b := (constFoldBinaryRawBits .fmin a b).getD 0
@@ -767,6 +768,7 @@ def optAlgebraWitnessOracle : ExtOracle where
     | .sub => optFadd a (optFneg b)
     | .mul => optFmul a b
     | .div => optFdiv a b
+  fdivArcp := optFdiv
   fneg := optFneg
   fma a b c := optFadd (optFmul a b) c
   fmin := optFmin
@@ -3245,6 +3247,7 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
         simp only [show (bitsFltMaxF32 == bitsZeroF32) = false by decide, Bool.and_false]
       simp only [show canonZeroF32 bitsZeroF32 = bitsZeroF32 by decide, h0, hhi,
         Bool.false_eq_true, ↓reduceIte]
+    · intro _; rfl
     · intro x hg
       have hpos : (optIsNonNeg x && (canonZeroF32 x != bitsZeroF32) &&
                    (bitsZeroF32 == bitsZeroF32)) = true := by
@@ -3371,6 +3374,7 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
     · intro x z hz; exact opt_fadd_nonNeg_l _ _ (opt_fmul_self_nonNeg x) hz
     · intro _; rfl
     · intro _; rfl
+    · intro _ _ _ _; rfl
     · intro b hb; exact (opt_const_bounds_helper b).2.2 hb
     · intro x; exact (opt_sat_bounds x).2
     · intro _; dsimp only [optAlgebraWitnessOracle]; decide

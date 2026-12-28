@@ -265,12 +265,151 @@ bool AirEmitState::isScalarConstBankLoad(u32 id) const noexcept {
   return laneCountForMask(emittedMaskForInst(id)) == 1u;
 }
 
+namespace {
+
+struct FxcLaneRef {
+  u32 id = kInvalidId;
+  u8 lane = 0u;
+  bool operator==(const FxcLaneRef&) const = default;
+};
+
+// Matches FXC's SM3 `trunc(x)` lowering used before `MOVA`:
+//   fma(slt(x, -x), slt(-frc(x), frc(x)), x + -frc(x))
+// optionally wrapped by `round`, tracing `(ValueId, lane)` through same-block
+// lane/swizzle/merge/construct ops so all 6 occurrences resolve to one lane.
+std::optional<FxcLaneRef> tryMatchFxcTruncSource(const IrModule& mod,
+                                                 const std::vector<u32>& instBb, u32 startId,
+                                                 u32 curBb) {
+  if (curBb == kInvalidId || startId >= mod.instructions.size()) return std::nullopt;
+  auto inBlock = [&](FxcLaneRef r) -> bool {
+    return r.id < mod.instructions.size() && !mod.instructions[r.id].dead &&
+           instBb[r.id] == curBb;
+  };
+  auto resolveLane = [&](u32 id, u8 lane) -> FxcLaneRef {
+    for (u32 step = 0u; step < 12u; ++step) {
+      if (id >= mod.instructions.size() || mod.instructions[id].dead || instBb[id] != curBb) {
+        break;
+      }
+      const auto& p = mod.instructions[id].payload;
+      if (const auto* ex = std::get_if<ExtractLane>(&p)) {
+        if (!ex->src.valid() || ex->src.id >= mod.instructions.size()) break;
+        lane = static_cast<u8>(ex->lane & 3u);
+        id = ex->src.id;
+      } else if (const auto* swz = std::get_if<Swizzle>(&p)) {
+        if (!swz->src.valid() || swz->src.id >= mod.instructions.size()) break;
+        lane = (mod.instructions[swz->src.id].type.lanes == 1u)
+                   ? 0u
+                   : static_cast<u8>(swz->lanes[lane & 3u] & 3u);
+        id = swz->src.id;
+      } else if (const auto* wm = std::get_if<WriteMaskMerge>(&p)) {
+        const ValueId next = ((wm->mask & (1u << (lane & 3u))) != 0u) ? wm->value : wm->base;
+        if (!next.valid() || next.id >= mod.instructions.size()) break;
+        id = next.id;
+      } else if (const auto* cv = std::get_if<ConstructVec>(&p)) {
+        if (lane < cv->count && cv->elems[lane].valid() &&
+            cv->elems[lane].id < mod.instructions.size()) {
+          id = cv->elems[lane].id;
+          lane = 0u;
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    return FxcLaneRef{id, lane};
+  };
+  auto matchNegFrc = [&](FxcLaneRef n) -> std::optional<FxcLaneRef> {
+    if (!inBlock(n)) return std::nullopt;
+    const auto* neg = std::get_if<UnaryOp>(&mod.instructions[n.id].payload);
+    if (!neg || neg->op != UnaryKind::Neg || !neg->src.valid()) return std::nullopt;
+    const FxcLaneRef f = resolveLane(neg->src.id, n.lane);
+    if (!inBlock(f)) return std::nullopt;
+    const auto* frc = std::get_if<UnaryOp>(&mod.instructions[f.id].payload);
+    if (!frc || frc->op != UnaryKind::Frc || !frc->src.valid()) return std::nullopt;
+    return resolveLane(frc->src.id, f.lane);
+  };
+  auto matchLt0 = [&](FxcLaneRef n, FxcLaneRef x) -> bool {
+    if (!inBlock(n)) return false;
+    const auto* slt = std::get_if<BinaryOp>(&mod.instructions[n.id].payload);
+    if (!slt || slt->op != BinaryKind::Slt || !slt->lhs.valid() || !slt->rhs.valid()) return false;
+    if (resolveLane(slt->lhs.id, n.lane) != x) return false;
+    const FxcLaneRef r = resolveLane(slt->rhs.id, n.lane);
+    if (!inBlock(r)) return false;
+    const auto* neg = std::get_if<UnaryOp>(&mod.instructions[r.id].payload);
+    if (!neg || neg->op != UnaryKind::Neg || !neg->src.valid()) return false;
+    return resolveLane(neg->src.id, r.lane) == x;
+  };
+  auto matchFrcNz = [&](FxcLaneRef n, FxcLaneRef x) -> bool {
+    if (!inBlock(n)) return false;
+    const auto* slt = std::get_if<BinaryOp>(&mod.instructions[n.id].payload);
+    if (!slt || slt->op != BinaryKind::Slt || !slt->lhs.valid() || !slt->rhs.valid()) return false;
+    if (matchNegFrc(resolveLane(slt->lhs.id, n.lane)) != x) return false;
+    const FxcLaneRef r = resolveLane(slt->rhs.id, n.lane);
+    if (!inBlock(r)) return false;
+    const auto* frc = std::get_if<UnaryOp>(&mod.instructions[r.id].payload);
+    if (!frc || frc->op != UnaryKind::Frc || !frc->src.valid()) return false;
+    return resolveLane(frc->src.id, r.lane) == x;
+  };
+
+  FxcLaneRef cur = resolveLane(startId, 0u);
+  if (inBlock(cur)) {
+    if (const auto* ru = std::get_if<UnaryOp>(&mod.instructions[cur.id].payload);
+        ru && ru->op == UnaryKind::Round && ru->src.valid()) {
+      cur = resolveLane(ru->src.id, cur.lane);
+    }
+  }
+  if (!inBlock(cur)) return std::nullopt;
+  const auto* mad = std::get_if<TernaryOp>(&mod.instructions[cur.id].payload);
+  if (!mad || mad->op != TernaryKind::Mad || !mad->a.valid() || !mad->b.valid() ||
+      !mad->c.valid()) {
+    return std::nullopt;
+  }
+  const FxcLaneRef cRes = resolveLane(mad->c.id, cur.lane);
+  if (!inBlock(cRes)) return std::nullopt;
+  const auto* add = std::get_if<BinaryOp>(&mod.instructions[cRes.id].payload);
+  if (!add || add->op != BinaryKind::Add || !add->lhs.valid() || !add->rhs.valid()) {
+    return std::nullopt;
+  }
+  const FxcLaneRef cL = resolveLane(add->lhs.id, cRes.lane);
+  const FxcLaneRef cR = resolveLane(add->rhs.id, cRes.lane);
+  FxcLaneRef x{};
+  if (matchNegFrc(cR) == cL) {
+    x = cL;
+  } else if (matchNegFrc(cL) == cR) {
+    x = cR;
+  } else {
+    return std::nullopt;
+  }
+  const FxcLaneRef aRes = resolveLane(mad->a.id, cur.lane);
+  const FxcLaneRef bRes = resolveLane(mad->b.id, cur.lane);
+  if (!((matchLt0(aRes, x) && matchFrcNz(bRes, x)) ||
+        (matchLt0(bRes, x) && matchFrcNz(aRes, x)))) {
+    return std::nullopt;
+  }
+  if (x.id >= mod.instructions.size() || mod.instructions[x.id].dead ||
+      mod.instructions[x.id].type.scalar != ScalarType::Float32 ||
+      x.lane >= mod.instructions[x.id].type.lanes || x.id == startId) {
+    return std::nullopt;
+  }
+  return x;
+}
+
+}  // namespace
+
 void AirEmitState::computeNarrowPlans() {
   const size_t n = mod.instructions.size();
   effectiveLaneMask.assign(n, 0u);
   output.narrowedInstructionCount = 0u;
   output.scalarConstLoadCount = 0u;
   if (n == 0u) return;
+
+  std::vector<u32> instBb(n, kInvalidId);
+  for (u32 b = 0u; b < static_cast<u32>(mod.blocks.size()); ++b) {
+    for (u32 id : mod.blocks[b].instIndices) {
+      if (id < n) instBb[id] = b;
+    }
+  }
 
   const std::vector<u8> demanded =
       ir::computeIrDemandedLaneMasks(mod, ir::generated::OptDemandPassKind::AirOps);
@@ -393,6 +532,13 @@ void AirEmitState::computeNarrowPlans() {
                 requireOpMask(u.src, eff);
               } else {
                 requireOpMask(u.src, fullMaskForInst(u.src.id));
+                if (u.op == UnaryKind::FloatToInt && inst.type.lanes == 1u && u.src.valid() &&
+                    u.src.id < n && mod.instructions[u.src.id].type == ValueType::f32Ty(1u)) {
+                  if (const auto fxcX =
+                          tryMatchFxcTruncSource(mod, instBb, u.src.id, instBb[idx])) {
+                    requireOpMask(ValueId{fxcX->id}, static_cast<u8>(1u << fxcX->lane));
+                  }
+                }
               }
             },
             [&](const BinaryOp& bin) {
@@ -1328,24 +1474,20 @@ void AirEmitState::emitBody() {
                     const u32 bi = isVs ? uniform::vsDirectBankForReg(c) : (c >> 5u);
                     const u32 ptrParam = paramBaseValId + bankParamIndices[bi];
                     const u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
-                    if (isScalarConstBankLoad(instIdx)) {
-                      const u32 f32Ptr =
-                          emitInstr(bbIdx, kFuncInstCast, true,
-                                    {ptrParam, f32ConstPtrTy, kCastBitcast}, {true, false, false});
-                      const u32 gepVal =
-                          emitInstr(bbIdx, kFuncInstGep, true, {1u, b.f32Ty, f32Ptr, idxAbs},
-                                    {false, false, true, true});
-                      irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstLoad, true,
-                                                          {gepVal, b.f32Ty, 3u /* align 4 */, 0u},
-                                                          {true, false, false, false});
-                      return;
-                    }
                     const u32 gepVal =
                         emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
                                   {false, false, true, true});
-                    irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstLoad, true,
-                                                        {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
-                                                        {true, false, false, false});
+                    const u32 loaded =
+                        emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
+                                  {true, false, false, false});
+                    if (isScalarConstBankLoad(instIdx)) {
+                      const u32 lane = static_cast<u32>(std::countr_zero(eff));
+                      irValToLlvmVal[instIdx] =
+                          emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                    {loaded, b.constValueId(laneConstI32(lane))}, {true, true});
+                      return;
+                    }
+                    irValToLlvmVal[instIdx] = loaded;
                   } else {
                     u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
                     idxAbs = emitBinop(bbIdx, kBinopAdd, idxAbs, irValToLlvmVal[x.relAddr->id]);
@@ -1393,15 +1535,16 @@ void AirEmitState::emitBody() {
                 const u32 ptrParam = paramBaseValId + constPtrParamIndex;
                 u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
                 if (isScalarConstBankLoad(instIdx)) {
-                  const u32 f32Ptr =
-                      emitInstr(bbIdx, kFuncInstCast, true, {ptrParam, f32ConstPtrTy, kCastBitcast},
-                                {true, false, false});
                   const u32 gepVal =
-                      emitInstr(bbIdx, kFuncInstGep, true, {1u, b.f32Ty, f32Ptr, idxAbs},
+                      emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
                                 {false, false, true, true});
-                  irValToLlvmVal[instIdx] =
-                      emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, b.f32Ty, 3u /* align 4 */, 0u},
+                  const u32 loaded =
+                      emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
                                 {true, false, false, false});
+                  const u32 lane = static_cast<u32>(std::countr_zero(eff));
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                {loaded, b.constValueId(laneConstI32(lane))}, {true, true});
                   return;
                 }
                 if (x.relAddr.has_value()) {
@@ -1638,13 +1781,17 @@ void AirEmitState::emitBody() {
                       ++output.fastRcpCount;
                       break;
                     }
-                    // D3D9 SM2/3 RCP(±0.0) = +FLT_MAX and overflow clamps to ±FLT_MAX
-                    // (strict IEEE fdiv without ninf/nnan) so downstream `frc(±inf) -> NaN`
-                    // never breaks dynamic loop bounds (e.g. X-Ray accum_volumetric_sun sky).
+                    // D3D9 SM2/3 RCP(±0.0) = +FLT_MAX and overflow clamps to ±FLT_MAX;
+                    // `arcp`-only (`0x10`, no ninf/nnan) lowers to hardware `rcp` while
+                    // preserving exact IEEE ±inf for downstream clamps.
                     const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
                     const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
                     const u32 negFltMax = b.constValueId(negFltMaxF32ForLanes(effLanes));
-                    const u32 rawDiv = emitBinop(bbIdx, kBinopFDiv, one, s, /*fpFastMath=*/false);
+                    const u32 rawDiv =
+                        opts.fastMath
+                            ? emitInstr(bbIdx, kFuncInstBinop, true, {one, s, kBinopFDiv, 0x10u},
+                                        {true, true, false, false})
+                            : emitBinop(bbIdx, kBinopFDiv, one, s, /*fpFastMath=*/false);
                     const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawDiv, fltMax);
                     const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawDiv);
                     const u32 tooLow = emitFcmp(bbIdx, kFcmpOlt, clampedHi, negFltMax);
@@ -1768,6 +1915,18 @@ void AirEmitState::emitBody() {
                         bbIdx, kFuncInstCast, true, {s, irTy, kCastFpExt}, {true, false, false});
                     break;
                   case UnaryKind::FloatToInt: {
+                    if (inst.type.lanes == 1u &&
+                        mod.instructions[u.src.id].type == ValueType::f32Ty(1u)) {
+                      if (const auto fxcX =
+                              tryMatchFxcTruncSource(mod, instEmitBb, u.src.id, bbIdx)) {
+                        const u32 xScalar =
+                            getValForMask(bbIdx, fxcX->id, static_cast<u8>(1u << fxcX->lane));
+                        irValToLlvmVal[instIdx] =
+                            emitInstr(bbIdx, kFuncInstCast, true, {xScalar, irTy, kCastFpToSi},
+                                      {true, false, false});
+                        break;
+                      }
+                    }
                     u32 rounded = s;
                     if (!isAlreadyRoundedInBlock(isAlreadyRoundedInBlock, u.src.id, bbIdx, 0u)) {
                       const u32 srcLanes = mod.instructions[u.src.id].type.lanes;

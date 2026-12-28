@@ -336,7 +336,6 @@ struct AirEmitState {
   u32 i32x3Ty = 0;
   u32 i32x4Ty = 0;
   u32 boolx4Ty = 0;
-  u32 f32ConstPtrTy = 0;
   u32 f32x4ConstPtrTy = 0;
   u32 sampleResultTy = 0;
   u32 halfSampleResultTy = 0;

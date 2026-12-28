@@ -4,6 +4,7 @@
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_msl_trace.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
 #include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
@@ -16,6 +17,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -2157,6 +2162,269 @@ void runExactPow2DivAndPostAbiDeadBranchTests() {
   }
 }
 
+void runSplitHeavyCondBlocksTests() {
+  auto makeTwoInputPs = []() -> IrModule {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    for (u32 r = 0u; r < 2u; ++r) {
+      InputDecl in{};
+      in.id = InputId{r};
+      in.registerIndex = r;
+      in.locationIndex = r;
+      in.semantic = InputSemantic::Texcoord;
+      in.usage = 5u;
+      in.usageIndex = r;
+      in.type = ValueType::f32Ty(4u);
+      mod.inputs.push_back(in);
+    }
+    OutputDecl out0{};
+    out0.id = OutputId{0u};
+    out0.semantic = OutputSemantic::Color;
+    out0.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(out0);
+    return mod;
+  };
+  auto addInst = [](IrModule& mod, BasicBlock& bb, ValueType ty, InstPayload p) -> ValueId {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    mod.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                             PrecisionHint::Full, false, std::move(p)});
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  auto runMslOptValidator = [](const std::string& optTraceV1Text) {
+    const char* envBin = std::getenv("DXMT9_MSL_VALIDATOR_BIN");
+    const std::string bin = (envBin != nullptr && envBin[0] != '\0')
+                                ? std::string(envBin)
+                                : std::string("formal/lean/.lake/build/bin/"
+                                              "dxmt9-shader-msl-validator");
+    if (envBin != nullptr && envBin[0] != '\0') {
+      check(std::filesystem::exists(bin), "DXMT9_MSL_VALIDATOR_BIN missing: " + bin);
+    } else if (!std::filesystem::exists(bin)) {
+      return;
+    }
+    const auto tmpPath =
+        std::filesystem::temp_directory_path() / "dxmt9_split_opt_trace_test.txt";
+    {
+      std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+      check(bool(out), "failed to write temp OPT_TRACE_V1 file");
+      out << "BEGIN_OPT_TRACE\n" << optTraceV1Text;
+      if (!optTraceV1Text.empty() && optTraceV1Text.back() != '\n') out << '\n';
+      out << "END_OPT_TRACE\nQUIT\n";
+    }
+    const std::string cmd = "\"" + bin + "\" < \"" + tmpPath.string() + "\" 2>&1";
+    FILE* pipe = popen(cmd.c_str(), "r");
+    check(pipe != nullptr, "popen failed for dxmt9-shader-msl-validator");
+    std::string output;
+    char buf[512];
+    while (std::fgets(buf, sizeof(buf), pipe) != nullptr) {
+      output += buf;
+    }
+    const int rc = pclose(pipe);
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+    check(rc == 0, "dxmt9-shader-msl-validator failed: " + output);
+    check(output.find("VALID") != std::string::npos && output.find("REJECT") == std::string::npos,
+          "dxmt9-shader-msl-validator rejected split trace: " + output);
+  };
+  auto checkEvalEq = [](const IrModule& pre, const IrModule& post, std::string_view label) {
+    const std::array<std::array<float, 4>, 8> consts{};
+    for (float condVal : {-1.0f, 1.0f}) {
+      const std::array<std::array<float, 4>, 4> inputs{{
+          {0.3f, 0.7f, -0.2f, 1.0f},
+          {condVal, 0.0f, 0.0f, 0.0f},
+          {0.0f, 0.0f, 0.0f, 0.0f},
+          {0.0f, 0.0f, 0.0f, 0.0f},
+      }};
+      const auto outPre = evalSsaIr(pre, inputs, consts);
+      const auto outPost = evalSsaIr(post, inputs, consts);
+      const auto itPre = outPre.find(OutputSemantic::Color);
+      const auto itPost = outPost.find(OutputSemantic::Color);
+      check(itPre != outPre.end() && itPost != outPost.end(),
+            std::string(label) + ": missing Color output");
+      for (u32 c = 0u; c < 4u; ++c) {
+        check(std::fabs(itPre->second[c] - itPost->second[c]) <= 1e-5f,
+              std::string(label) + ": output mismatch between pre and post split IR");
+      }
+    }
+  };
+
+  // 1) heavy_if_block_splits_and_certifies (non-empty else arm).
+  {
+    IrModule mod = makeTwoInputPs();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "else", {}, Return{}};
+    BasicBlock b3{BlockId{3u}, "merge", {}, Return{}};
+    const ValueId x4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
+    const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+
+    ValueId acc = x4;
+    for (u32 i = 0u; i < 150u; ++i) {
+      const ValueId s = addInst(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, acc});
+      acc = addInst(mod, b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s, x4});
+    }
+    b1.terminator = Branch{BlockId{3u}};
+
+    const ValueId elseVal =
+        addInst(mod, b2, ValueType::f32Ty(4u), ConstFloat4{{0.25f, 0.5f, 0.75f, 1.0f}});
+    b2.terminator = Branch{BlockId{3u}};
+
+    const ValueId phi =
+        addInst(mod, b3, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, acc}, {BlockId{2u}, elseVal}}});
+    (void)addInst(mod, b3, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi});
+    b3.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2), std::move(b3)};
+    mod.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {BlockNode{BlockId{2u}}}, BlockId{3u}},
+        BlockNode{BlockId{3u}},
+    };
+    const IrModule preMod = mod;
+    OptTranslationTrace trace{};
+    const IrOptStats stats = optimizeSsaIrWithTrace(mod, trace, {}, /*fastMath=*/false);
+    check(stats.heavyBranchesSplit > 0u,
+          "heavy_if_block_splits_and_certifies: expected heavyBranchesSplit > 0");
+    check(verifyIr(mod).has_value(),
+          "heavy_if_block_splits_and_certifies: verifyIr failed after split");
+    checkContains(trace.optTraceV1Text, "PRE_SPLIT_IR",
+                  "heavy_if_block_splits_and_certifies: trace missing PRE_SPLIT_IR");
+    checkContains(trace.optTraceV1Text, "SPLIT_STEPS",
+                  "heavy_if_block_splits_and_certifies: trace missing SPLIT_STEPS");
+    checkEvalEq(preMod, mod, "heavy_if_block_splits_and_certifies");
+    runMslOptValidator(trace.optTraceV1Text);
+  }
+
+  // 2) heavy_if_empty_else_remaps_condbb_phi (eBb == mergeBb, merge Phi reads headVal & condBb).
+  {
+    IrModule mod = makeTwoInputPs();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
+    const ValueId x4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
+    const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    const ValueId outerVal =
+        addInst(mod, b0, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 2.0f, 3.0f, 4.0f}});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+
+    ValueId acc = x4;
+    ValueId headVal{};
+    for (u32 i = 0u; i < 150u; ++i) {
+      const ValueId s = addInst(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, acc});
+      acc = addInst(mod, b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s, x4});
+      if (i == 10u) headVal = acc;
+    }
+    b1.terminator = Branch{BlockId{2u}};
+
+    const ValueId phiTail =
+        addInst(mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, acc}, {BlockId{0u}, outerVal}}});
+    const ValueId phiHead = addInst(
+        mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, headVal}, {BlockId{0u}, x4}}});
+    const ValueId sum =
+        addInst(mod, b2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, phiTail, phiHead});
+    (void)addInst(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, sum});
+    b2.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
+    mod.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+    const IrModule preMod = mod;
+    OptTranslationTrace trace{};
+    const IrOptStats stats = optimizeSsaIrWithTrace(mod, trace, {}, /*fastMath=*/false);
+    check(stats.heavyBranchesSplit > 0u,
+          "heavy_if_empty_else_remaps_condbb_phi: expected heavyBranchesSplit > 0");
+    check(verifyIr(mod).has_value(),
+          "heavy_if_empty_else_remaps_condbb_phi: verifyIr failed after split");
+    bool sawJoinEdge = false;
+    bool sawThen1Edge = false;
+    for (u32 id : mod.blocks[2].instIndices) {
+      if (const auto* phi = std::get_if<Phi>(&mod.instructions[id].payload)) {
+        for (const auto& [pred, val] : phi->incoming) {
+          check(pred.id != 0u && pred.id != 1u,
+                "heavy_if_empty_else_remaps_condbb_phi: stale pred 0/1 left in merge Phi");
+          if (pred.id == 3u) sawJoinEdge = true;
+          if (pred.id == 4u) sawThen1Edge = true;
+        }
+      }
+    }
+    check(sawJoinEdge && sawThen1Edge,
+          "heavy_if_empty_else_remaps_condbb_phi: expected remapped joinBb/then1Bb Phi edges");
+    checkEvalEq(preMod, mod, "heavy_if_empty_else_remaps_condbb_phi");
+    runMslOptValidator(trace.optTraceV1Text);
+  }
+
+  // 3) small_if_block_not_split.
+  {
+    IrModule mod = makeTwoInputPs();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
+    const ValueId x4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
+    const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+    const ValueId s = addInst(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, x4});
+    b1.terminator = Branch{BlockId{2u}};
+    const ValueId phi =
+        addInst(mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, s}, {BlockId{0u}, x4}}});
+    (void)addInst(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi});
+    b2.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
+    mod.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+    const IrOptStats stats = optimizeSsaIr(mod);
+    check(stats.heavyBranchesSplit == 0u,
+          "small_if_block_not_split: expected heavyBranchesSplit == 0");
+  }
+
+  // 4) discard_in_then_not_split.
+  {
+    IrModule mod = makeTwoInputPs();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
+    const ValueId x4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+    const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
+    const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
+    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+    ValueId acc = x4;
+    for (u32 i = 0u; i < 150u; ++i) {
+      if (i == 75u) {
+        (void)addInst(mod, b1, ValueType::voidTy(), Discard{std::nullopt});
+      }
+      const ValueId s = addInst(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, acc});
+      acc = addInst(mod, b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s, x4});
+    }
+    b1.terminator = Branch{BlockId{2u}};
+    const ValueId phi =
+        addInst(mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, acc}, {BlockId{0u}, x4}}});
+    (void)addInst(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi});
+    b2.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
+    mod.structuredBody = {
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+    const IrOptStats stats = optimizeSsaIr(mod);
+    check(stats.heavyBranchesSplit == 0u,
+          "discard_in_then_not_split: expected heavyBranchesSplit == 0");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -2175,6 +2443,7 @@ int main() {
     runOptionAOptimizationTests();
     runLeanExtractedKernelTests();
     runExactPow2DivAndPostAbiDeadBranchTests();
+    runSplitHeavyCondBlocksTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

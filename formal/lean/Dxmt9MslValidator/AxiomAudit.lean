@@ -6,6 +6,7 @@ import Dxmt9MslValidator.MslAbi
 import Dxmt9MslValidator.MslLang
 import Dxmt9MslValidator.MslValidator
 import Dxmt9MslValidator.NegativeControls
+import Dxmt9MslValidator.SplitCondBlock
 
 /-!
 # Certified MSL & SSA Front-End Validator — Kernel Axiom Audit (`F-SHADER-4`)
@@ -111,3 +112,11 @@ open Dxmt9MslValidator
 #print axioms buggy_abi_swapped_r_rg_one_fill_rejected
 #print axioms buggy_abi_vs_sample_kill_without_one_fill_rejected
 #print axioms pos_abi_vs_sample_float_r_one_fill_accepted
+
+-- SplitCondBlock (6)
+#print axioms splitOneCondBlock_refines_evalIr
+#print axioms checkSplitCondSteps_sound
+#print axioms pos_split_cond_block_accepted
+#print axioms buggy_split_non_unique_pred_rejected
+#print axioms buggy_split_discard_in_then_rejected
+#print axioms pos_split_else_phi_remapped

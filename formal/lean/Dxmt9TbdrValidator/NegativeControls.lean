@@ -827,4 +827,30 @@ private def negLowDrawSrgbTileRead : LoweringTrace :=
 theorem neg_lowering_draw_srgb_tile_read_rejected :
     (validateTbdrLoweringWithReason negLowDrawSrgbTileRead).isOk = false := by decide
 
+-- ── Fullscreen opaque overwrite kill edge in ChunkPassDag ───────────────────
+
+private def posDagFullOverwriteKillsRt0 : DagTrace :=
+  { tracked := [{ handle := 10, owningId := 10 }]
+    events := [
+      { (mkPass 10) with claimedColorDiscardMask := 1, claimedPostEventLiveColorBitset := 0 },
+      { (mkPass 10) with
+          fullOverwriteColorMask := 1,
+          claimedColorDiscardMask := 0, claimedPostEventLiveColorBitset := 1 }
+    ] }
+
+private def negDagFullOverwriteWithSampleKeepsRt0 : DagTrace :=
+  { tracked := [{ handle := 10, owningId := 10 }]
+    events := [
+      { (mkPass 10) with claimedColorDiscardMask := 1, claimedPostEventLiveColorBitset := 0 },
+      { (mkPass 10 [10]) with
+          fullOverwriteColorMask := 1,
+          claimedColorDiscardMask := 0, claimedPostEventLiveColorBitset := 1 }
+    ] }
+
+theorem pos_dag_full_overwrite_kills_prior_rt0 :
+    (validateDagHintsWithReason posDagFullOverwriteKillsRt0).isOk = true := by decide
+
+theorem neg_dag_full_overwrite_with_sample_keeps_prior_rt0 :
+    (validateDagHintsWithReason negDagFullOverwriteWithSampleKeepsRt0).isOk = false := by decide
+
 end Dxmt9TbdrValidator

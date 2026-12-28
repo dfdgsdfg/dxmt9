@@ -138,12 +138,21 @@ void serializeIrModuleToTrace(std::ostringstream& os, const IrModule& mod, bool 
 // Computes dominator lists (`domPre[b]`) for all blocks of `mod`.
 std::vector<std::vector<u32>> computeIrDominators(const IrModule& mod);
 
+struct SplitCondStep {
+  u32 condBb = 0u;
+  u32 thenBb = 0u;
+  u32 cutPos = 0u;
+};
+
 // Serializes `OPT_TRACE_V1`.
 std::string serializeOptTraceV1(bool fastMath, const IrModule& preIr, const IrModule& postIr,
                                 const std::vector<u32>& postToPreBlock,
                                 const std::vector<u32>& postToPreVal,
                                 const std::vector<u8>& demandedPost,
-                                const std::vector<std::vector<u32>>& domPre);
+                                const std::vector<std::vector<u32>>& domPre,
+                                const IrModule* preSplitIr = nullptr,
+                                const std::vector<u8>* demandedPreSplit = nullptr,
+                                const std::vector<SplitCondStep>* splitSteps = nullptr);
 
 // Serializes `ABI_TRACE_V1`.
 std::string serializeAbiTraceV1(

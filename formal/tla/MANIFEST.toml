@@ -4,8 +4,8 @@
 [counts]
 safety = 124
 progress = 29
-counterexample = 410
-total = 563
+counterexample = 411
+total = 564
 
 [generated]
 dir = "generated"
@@ -1539,6 +1539,12 @@ expected = "Invariant ObservedMemoryMatchesReference is violated"
 model = "ChunkPassDagRefinement"
 domain = "direct_wire"
 suffix = ".chunk-end-color-discard.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "ChunkPassDagRefinement"
+domain = "direct_wire"
+suffix = ".partial-draw-kills-live.counterexample"
 expected = "Invariant ObservedMemoryMatchesReference is violated"
 
 [[counterexample]]

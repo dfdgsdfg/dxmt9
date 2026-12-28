@@ -351,7 +351,10 @@ std::string serializeOptTraceV1(bool fastMath, const IrModule& preIr, const IrMo
                                 const std::vector<u32>& postToPreBlock,
                                 const std::vector<u32>& postToPreVal,
                                 const std::vector<u8>& demandedPost,
-                                const std::vector<std::vector<u32>>& domPre) {
+                                const std::vector<std::vector<u32>>& domPre,
+                                const IrModule* preSplitIr,
+                                const std::vector<u8>* demandedPreSplit,
+                                const std::vector<SplitCondStep>* splitSteps) {
   std::ostringstream os;
   const bool postAbi = preIr.abiContract.has_value();
   os << "OPT_TRACE_V1\n";
@@ -362,6 +365,21 @@ std::string serializeOptTraceV1(bool fastMath, const IrModule& preIr, const IrMo
   serializeIrModuleToTrace(os, postIr, postAbi);
   os << "OPT_WITNESS\n";
   appendOptWitnessBody(os, postToPreBlock, postToPreVal, demandedPost, domPre);
+  if (preSplitIr != nullptr && splitSteps != nullptr && !splitSteps->empty()) {
+    os << "PRE_SPLIT_IR\n";
+    serializeIrModuleToTrace(os, *preSplitIr, postAbi);
+    if (demandedPreSplit != nullptr) {
+      os << "DEMANDED_PRE_SPLIT " << demandedPreSplit->size();
+      for (u8 m : *demandedPreSplit) {
+        os << ' ' << static_cast<u32>(m);
+      }
+      os << '\n';
+    }
+    os << "SPLIT_STEPS " << splitSteps->size() << '\n';
+    for (const auto& step : *splitSteps) {
+      os << "SPLIT_STEP " << step.condBb << ' ' << step.thenBb << ' ' << step.cutPos << '\n';
+    }
+  }
   os << "END_OPT_WITNESS\n";
   return os.str();
 }

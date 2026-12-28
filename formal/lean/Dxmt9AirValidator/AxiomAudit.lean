@@ -69,6 +69,7 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.evalSymS_mkFmul
 #print axioms Dxmt9AirValidator.certLowerKind_sound
 #print axioms Dxmt9AirValidator.evalSymS_mkFdiv
+#print axioms Dxmt9AirValidator.evalSymS_mkFpToSi
 #print axioms Dxmt9AirValidator.evalSymS_mkRsqVlk
 #print axioms Dxmt9AirValidator.evalSymS_mkFminVlk
 #print axioms Dxmt9AirValidator.evalSymS_mkLog2Vlk
@@ -131,3 +132,9 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.neg_bc_bad_alloca_align
 #print axioms Dxmt9AirValidator.neg_bc_bad_gep5_nonzero_idx0
 #print axioms Dxmt9AirValidator.neg_air_rejects_pre_abi_sample_fields
+#print axioms Dxmt9AirValidator.pos_guarded_rcp_with_arcp_accepted
+#print axioms Dxmt9AirValidator.neg_guarded_rcp_with_ninf_rejected
+#print axioms Dxmt9AirValidator.neg_guarded_rcp_arcp_strict_rejected
+#print axioms Dxmt9AirValidator.neg_unguarded_rcp_arcp_rejected
+#print axioms Dxmt9AirValidator.pos_fxc_trunc_mova_direct_fptosi_accepted
+#print axioms Dxmt9AirValidator.neg_non_trunc_mova_direct_fptosi_rejected

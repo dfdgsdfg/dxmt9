@@ -52,6 +52,10 @@ using u64 = std::uint64_t;
 // constants (b0..b15) so constant-buffer-0 uploads never need the trailing
 // bool array.
 // v6: D3D9 RCP/RSQ preserve signed/zero edge semantics without epsilon clamps.
+// v28: Direct AIR zero-bitcast scalar const-bank loads, `arcp`-only guarded
+// `Rcp`, and FXC `trunc` + `MOVA` direct `fptosi` lowering.
+// v27: Pass 5 certified conditional-block scheduling split (`splitHeavyCondBlocks`)
+// eliminates register spills in heavy pure `if` arms (e.g. Unigine Heaven SSDO).
 // v5: D3DSPDM_PARTIALPRECISION remains decoded metadata but no longer forces
 // an eager float4(half4(...)) destination conversion.
 // v4: depth-as-texture fragment resources use Metal depth2d declarations and
@@ -62,7 +66,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 26u;
+inline constexpr u32 kShaderEmitterVersion = 28u;
 inline constexpr u32 kShaderSourceLayoutVersion = 6u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 

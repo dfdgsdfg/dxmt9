@@ -2,6 +2,7 @@
 
 // @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.FusionValidator tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
 
+#include "d3d9_uma_const_ring.hpp"
 #include "dxmt9_chunk_pass_dag.hpp"
 #include "generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
@@ -706,21 +707,132 @@ inline bool isPositionTQuadPixelAligned1To1(const std::byte* vertexBytes, std::s
   return true;
 }
 
-inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
-                                                 std::uint32_t stride, std::uint32_t vertexCount,
-                                                 std::uint32_t posOffset, bool posHasW,
-                                                 std::uint32_t uvOffset, std::uint32_t rtWidth,
-                                                 std::uint32_t rtHeight, float psScaleU = 1.0f,
-                                                 float psBiasU = 0.0f, float psScaleV = 1.0f,
-                                                 float psBiasV = 0.0f) noexcept {
-  if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
+// Vertex shader position transform classification matching
+// `Dxmt9CrossValidator.ShaderUsageFacts.VsPosTransform`.
+enum class VsPosTransformKind : std::uint8_t {
+  None = 0u,
+  DirectNdc = 1u,
+  ColMajorMat4 = 2u,
+  RowMajorMat4 = 3u,
+};
+
+struct VsPosTransform {
+  VsPosTransformKind kind = VsPosTransformKind::None;
+  std::array<std::uint16_t, 4> constRegs{0u, 0u, 0u, 0u};
+
+  constexpr bool isValid() const noexcept { return kind != VsPosTransformKind::None; }
+  constexpr bool isMatrix() const noexcept {
+    return kind == VsPosTransformKind::ColMajorMat4 ||
+           kind == VsPosTransformKind::RowMajorMat4;
+  }
+};
+
+// Reads a single live VS float constant register `c[reg]` without materializing
+// the full 4 KiB constant bank. Honors `umaFlat[0]` + `umaFlatOverlay[0]`,
+// `umaVsBanks`, and `vsConstF` identically to `DirectEncodeState::copyUmaFlatTo`
+// / `materializeUmaBankToShadow`.
+inline bool tryReadLiveVsConstF(const DirectEncodeState& s, std::uint16_t reg,
+                                float out[4]) noexcept {
+  if (reg >= 256u) return false;
+  const std::byte* src = nullptr;
+  if (s.umaFlat[0].live) {
+    const auto& slot = s.umaFlat[0];
+    if (!s.umaConstRingCpuData || slot.bytes != sizeof(s.vsConstF) ||
+        slot.physOffset > s.umaConstRingCapacity ||
+        slot.bytes > s.umaConstRingCapacity - slot.physOffset) {
+      return false;
+    }
+    const auto& range = s.umaFlatOverlay[0];
+    if (!generated::umaFlatOverlayBoundsValid(range.minDirtyReg, range.maxDirtyReg, slot.bytes)) {
+      return false;
+    }
+    if (reg >= range.minDirtyReg && reg < range.maxDirtyReg) {
+      src = reinterpret_cast<const std::byte*>(s.vsConstF[reg].data());
+    } else {
+      src = s.umaConstRingCpuData + slot.physOffset + static_cast<std::size_t>(reg) * 16u;
+    }
+  } else {
+    for (std::uint32_t b = 0u; b < d3d9::kUmaVsBankCount; ++b) {
+      const auto& slot = s.umaVsBanks[b];
+      if (!slot.live) continue;
+      const std::uint32_t start = d3d9::umaBankStartReg(0u, b);
+      const std::uint32_t count = d3d9::umaBankRegCount(0u, b);
+      if (reg >= start && reg < start + count) {
+        const std::uint64_t off = static_cast<std::uint64_t>(reg - start) * 16u;
+        if (!s.umaConstRingCpuData || slot.physOffset > s.umaConstRingCapacity ||
+            slot.bytes > s.umaConstRingCapacity - slot.physOffset || off + 16u > slot.bytes) {
+          return false;
+        }
+        src = s.umaConstRingCpuData + slot.physOffset + off;
+        break;
+      }
+    }
+    if (!src) {
+      src = reinterpret_cast<const std::byte*>(s.vsConstF[reg].data());
+    }
+  }
+  std::memcpy(out, src, 16u);
+  return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]) &&
+         std::isfinite(out[3]);
+}
+
+inline bool tryResolveVsPosMatrix(const DirectEncodeState& s, const VsPosTransform& xf,
+                                  std::array<std::array<float, 4>, 4>& outRegs) noexcept {
+  if (!xf.isMatrix()) {
+    outRegs = {{
+        {1.0f, 0.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 0.0f, 1.0f},
+    }};
+    return xf.kind == VsPosTransformKind::DirectNdc;
+  }
+  for (std::size_t i = 0u; i < 4u; ++i) {
+    if (!tryReadLiveVsConstF(s, xf.constRegs[i], outRegs[i].data())) return false;
+  }
+  return true;
+}
+
+inline bool transformVsPosToClip(const VsPosTransform& xf,
+                                 const std::array<std::array<float, 4>, 4>& mat,
+                                 const float inPos[4], float outClip[4]) noexcept {
+  if (xf.kind == VsPosTransformKind::DirectNdc) {
+    outClip[0] = inPos[0];
+    outClip[1] = inPos[1];
+    outClip[2] = inPos[2];
+    outClip[3] = inPos[3];
+  } else if (xf.kind == VsPosTransformKind::ColMajorMat4) {
+    for (std::size_t c = 0u; c < 4u; ++c) {
+      outClip[c] = inPos[0] * mat[0][c] + inPos[1] * mat[1][c] + inPos[2] * mat[2][c] +
+                   inPos[3] * mat[3][c];
+    }
+  } else if (xf.kind == VsPosTransformKind::RowMajorMat4) {
+    for (std::size_t r = 0u; r < 4u; ++r) {
+      outClip[r] = inPos[0] * mat[r][0] + inPos[1] * mat[r][1] + inPos[2] * mat[r][2] +
+                   inPos[3] * mat[r][3];
+    }
+  } else {
+    return false;
+  }
+  return std::isfinite(outClip[0]) && std::isfinite(outClip[1]) && std::isfinite(outClip[2]) &&
+         std::isfinite(outClip[3]) && outClip[3] > 1.0e-5f;
+}
+
+inline bool isTransformedNdcQuadPixelAligned1To1(
+    const std::byte* vertexBytes, std::size_t byteSize, std::uint32_t stride,
+    std::uint32_t vertexCount, std::uint32_t posOffset, std::uint32_t posComps,
+    const VsPosTransform& xf, const std::array<std::array<float, 4>, 4>& mat,
+    std::uint32_t uvOffset, std::uint32_t rtWidth, std::uint32_t rtHeight, float psScaleU = 1.0f,
+    float psBiasU = 0.0f, float psScaleV = 1.0f, float psBiasV = 0.0f) noexcept {
+  if (!vertexBytes || !xf.isValid() || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u ||
+      rtHeight == 0u || posComps < 2u || posComps > 4u) {
     return false;
   }
   if (!std::isfinite(psScaleU) || !std::isfinite(psBiasU) || !std::isfinite(psScaleV) ||
       !std::isfinite(psBiasV)) {
     return false;
   }
-  const std::uint32_t posBytes = posHasW ? 16u : 12u;
+  const std::uint32_t posBytes = posComps * 4u;
   if (stride < posOffset + posBytes || stride < uvOffset + 8u) {
     return false;
   }
@@ -731,24 +843,35 @@ inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, s
   const float invH = 1.0f / static_cast<float>(rtHeight);
   const float tolU = 0.01f * invW;
   const float tolV = 0.01f * invH;
+  float firstW = 0.0f;
   for (std::uint32_t v = 0u; v < vertexCount; ++v) {
     const std::byte* base = vertexBytes + static_cast<std::size_t>(v) * stride;
     float pos[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    float clip[4]{};
     float uv[2]{};
     std::memcpy(pos, base + posOffset, posBytes);
     std::memcpy(uv, base + uvOffset, sizeof(uv));
-    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[3]) ||
-        !std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2]) ||
+        !std::isfinite(pos[3]) || !std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
       return false;
     }
-    if (std::fabs(pos[3] - 1.0f) > 1.0e-5f) {
+    if (!transformVsPosToClip(xf, mat, pos, clip)) {
       return false;
     }
-    // Programmable VS applies ProgVsHalfPixelFixup: finalNdc = pos.xy + (1/W, 1/H).
-    // Metal screen_x = ((pos.x + 1/W) + 1) * 0.5 * W -> u = (pos.x * 0.5 + 0.5) + 0.5 / W.
-    // Metal screen_y = (1 - (pos.y + 1/H)) * 0.5 * H -> v = (-pos.y * 0.5 + 0.5) - 0.5 / H.
-    const float expectedU = (pos[0] * 0.5f + 0.5f) + 0.5f * invW;
-    const float expectedV = (-pos[1] * 0.5f + 0.5f) - 0.5f * invH;
+    if (xf.kind == VsPosTransformKind::DirectNdc) {
+      if (std::fabs(clip[3] - 1.0f) > 1.0e-5f) return false;
+    } else if (v == 0u) {
+      firstW = clip[3];
+    } else if (std::fabs(clip[3] - firstW) > 1.0e-5f * firstW) {
+      return false;
+    }
+    const float ndcX = clip[0] / clip[3];
+    const float ndcY = clip[1] / clip[3];
+    // Programmable VS applies halfPixelFixup(W, H) = (+1/W, -1/H) per CoordSemantics.lean:116.
+    // Metal screen_x = ((ndcX + 1/W) + 1) * 0.5 * W -> u = (ndcX * 0.5 + 0.5) + 0.5 / W.
+    // Metal screen_y = (1 - (ndcY - 1/H)) * 0.5 * H -> v = (-ndcY * 0.5 + 0.5) + 0.5 / H.
+    const float expectedU = (ndcX * 0.5f + 0.5f) + 0.5f * invW;
+    const float expectedV = (-ndcY * 0.5f + 0.5f) + 0.5f * invH;
     const float finalU = uv[0] * psScaleU + psBiasU;
     const float finalV = uv[1] * psScaleV + psBiasV;
     if (std::fabs(finalU - expectedU) > tolU || std::fabs(finalV - expectedV) > tolV) {
@@ -756,6 +879,20 @@ inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, s
     }
   }
   return true;
+}
+
+inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
+                                                 std::uint32_t stride, std::uint32_t vertexCount,
+                                                 std::uint32_t posOffset, bool posHasW,
+                                                 std::uint32_t uvOffset, std::uint32_t rtWidth,
+                                                 std::uint32_t rtHeight, float psScaleU = 1.0f,
+                                                 float psBiasU = 0.0f, float psScaleV = 1.0f,
+                                                 float psBiasV = 0.0f) noexcept {
+  const VsPosTransform xf{.kind = VsPosTransformKind::DirectNdc};
+  const std::array<std::array<float, 4>, 4> identity{};
+  return isTransformedNdcQuadPixelAligned1To1(vertexBytes, byteSize, stride, vertexCount, posOffset,
+                                              posHasW ? 4u : 3u, xf, identity, uvOffset, rtWidth,
+                                              rtHeight, psScaleU, psBiasU, psScaleV, psBiasV);
 }
 
 inline bool isIndexedPositionTQuadPixelAligned1To1(
@@ -826,22 +963,23 @@ inline bool isIndexedPositionTQuadPixelAligned1To1(
   return true;
 }
 
-inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
+inline bool isIndexedTransformedNdcQuadPixelAligned1To1(
     const std::byte* vertexBytes, std::size_t vertexByteSize, std::uint32_t stride,
     std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
     bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount, std::uint32_t posOffset,
-    bool posHasW, std::uint32_t uvOffset, std::uint32_t rtWidth, std::uint32_t rtHeight,
-    float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
+    std::uint32_t posComps, const VsPosTransform& xf,
+    const std::array<std::array<float, 4>, 4>& mat, std::uint32_t uvOffset, std::uint32_t rtWidth,
+    std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
     float psBiasV = 0.0f) noexcept {
-  if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
-      rtHeight == 0u) {
+  if (!vertexBytes || !indexBytes || !xf.isValid() || indexCount < 3u || indexCount > 6u ||
+      rtWidth == 0u || rtHeight == 0u || posComps < 2u || posComps > 4u) {
     return false;
   }
   if (!std::isfinite(psScaleU) || !std::isfinite(psBiasU) || !std::isfinite(psScaleV) ||
       !std::isfinite(psBiasV)) {
     return false;
   }
-  const std::uint32_t posBytes = posHasW ? 16u : 12u;
+  const std::uint32_t posBytes = posComps * 4u;
   if (stride < posOffset + posBytes || stride < uvOffset + 8u) {
     return false;
   }
@@ -855,6 +993,7 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
   const float invH = 1.0f / static_cast<float>(rtHeight);
   const float tolU = 0.01f * invW;
   const float tolV = 0.01f * invH;
+  float firstW = 0.0f;
   for (std::uint32_t k = 0u; k < indexCount; ++k) {
     const std::byte* idxPtr = indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
     std::uint32_t rawIdx = 0u;
@@ -872,18 +1011,28 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
     if (vertOff + stride > vertexByteSize) return false;
     const std::byte* base = vertexBytes + vertOff;
     float pos[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    float clip[4]{};
     float uv[2]{};
     std::memcpy(pos, base + posOffset, posBytes);
     std::memcpy(uv, base + uvOffset, sizeof(uv));
-    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[3]) ||
-        !std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2]) ||
+        !std::isfinite(pos[3]) || !std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
       return false;
     }
-    if (std::fabs(pos[3] - 1.0f) > 1.0e-5f) {
+    if (!transformVsPosToClip(xf, mat, pos, clip)) {
       return false;
     }
-    const float expectedU = (pos[0] * 0.5f + 0.5f) + 0.5f * invW;
-    const float expectedV = (-pos[1] * 0.5f + 0.5f) - 0.5f * invH;
+    if (xf.kind == VsPosTransformKind::DirectNdc) {
+      if (std::fabs(clip[3] - 1.0f) > 1.0e-5f) return false;
+    } else if (k == 0u) {
+      firstW = clip[3];
+    } else if (std::fabs(clip[3] - firstW) > 1.0e-5f * firstW) {
+      return false;
+    }
+    const float ndcX = clip[0] / clip[3];
+    const float ndcY = clip[1] / clip[3];
+    const float expectedU = (ndcX * 0.5f + 0.5f) + 0.5f * invW;
+    const float expectedV = (-ndcY * 0.5f + 0.5f) + 0.5f * invH;
     const float finalU = uv[0] * psScaleU + psBiasU;
     const float finalV = uv[1] * psScaleV + psBiasV;
     if (std::fabs(finalU - expectedU) > tolU || std::fabs(finalV - expectedV) > tolV) {
@@ -891,6 +1040,21 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
     }
   }
   return true;
+}
+
+inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
+    const std::byte* vertexBytes, std::size_t vertexByteSize, std::uint32_t stride,
+    std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
+    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount, std::uint32_t posOffset,
+    bool posHasW, std::uint32_t uvOffset, std::uint32_t rtWidth, std::uint32_t rtHeight,
+    float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
+    float psBiasV = 0.0f) noexcept {
+  const VsPosTransform xf{.kind = VsPosTransformKind::DirectNdc};
+  const std::array<std::array<float, 4>, 4> identity{};
+  return isIndexedTransformedNdcQuadPixelAligned1To1(
+      vertexBytes, vertexByteSize, stride, baseVertex, indexBytes, indexByteSize, indexIs32Bit,
+      startIndex, indexCount, posOffset, posHasW ? 4u : 3u, xf, identity, uvOffset, rtWidth,
+      rtHeight, psScaleU, psBiasU, psScaleV, psBiasV);
 }
 
 // ---------------------------------------------------------------------------

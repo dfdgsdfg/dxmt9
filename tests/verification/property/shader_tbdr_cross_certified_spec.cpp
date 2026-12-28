@@ -320,6 +320,8 @@ CrossShaderUsageClaim makeUsageClaim(const TbdrShaderUsageFacts& u, bool isVs,
   c.psWritesDepth = u.psWritesDepth;
   c.psWrittenColorMask = u.psWrittenColorMask;
   c.vsIsDirectNdcPassThrough = u.vsIsDirectNdcPassThrough;
+  c.vsPosTransformKind = static_cast<std::uint8_t>(u.vsPosTransform.kind);
+  c.vsPosConstRegs = u.vsPosTransform.constRegs;
   c.vsPassthroughTexcoord = u.vsPassthroughTexcoord;
   c.fusedTilePairs = std::move(fused);
   c.fragmentlessDepthOnly = fragmentlessDepthOnly;
@@ -767,6 +769,111 @@ int main(int argc, char** argv) {
     inF.airTraceText = opaqueArt.airTraceText;
     inF.mslTraceText = opaqueArt.mslTraceText;
     verifyValid(client, serializeCrossTraceV1(inF), "pos_7c_fragmentless_depth_only");
+  }
+
+  // ── Constant-matrix affine VS position transforms (ColMajorMat4 / RowMajorMat4) ──
+  {
+    auto verifyVsBundle = [&](const std::string& label, std::uint64_t hash,
+                              const std::vector<u32>& words) {
+      const auto a = captureShaderArtifacts(label, hash, true, words, false, false, false);
+      CrossTraceInput in{};
+      in.usageClaim = makeUsageClaim(a.usage, true);
+      in.d3dbcTraceText = a.d3dbcTraceText;
+      in.optTraceText = a.optTraceText;
+      in.abiTraceText = a.abiTraceText;
+      in.airTraceText = a.airTraceText;
+      in.mslTraceText = a.mslTraceText;
+      return std::pair{a.usage, serializeCrossTraceV1(in)};
+    };
+
+    // vs_3_0 ColMajorMat4 (c1*v0.y + c0*v0.x + c2*v0.z + c3*v0.w) + o1.zw written before o1.xy.
+    std::vector<u32> colWords = {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_INPUT, 1u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsageTexcoord, 0u), dstTok(kD3DSPR_TEXCRDOUT, 1u),
+        opTok(kD3DSIO_MUL, 3u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_CONST, 1u), srcTok(kD3DSPR_INPUT, 0u, swz(1, 1, 1, 1)),
+        opTok(kD3DSIO_MAD, 4u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_INPUT, 0u, swz(0, 0, 0, 0)), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_MAD, 4u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_CONST, 2u), srcTok(kD3DSPR_INPUT, 0u, swz(2, 2, 2, 2)), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_MAD, 4u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_CONST, 3u), srcTok(kD3DSPR_INPUT, 0u, swz(3, 3, 3, 3)), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 1u, 0xcu), srcTok(kD3DSPR_CONST, 4u, swz(0, 1, 0, 1)),
+        opTok(kD3DSIO_MOV, 2u), dstTok(kD3DSPR_TEXCRDOUT, 1u, 0x3u), srcTok(kD3DSPR_INPUT, 1u),
+        kD3DSIO_END,
+    };
+    const auto [colUsage, colTrace] = verifyVsBundle("vs3_col_mat4", 0xC0010040ull, colWords);
+    check(colUsage.vsPosTransform.kind == VsPosTransformKind::ColMajorMat4,
+          "vs3_col_mat4 expected ColMajorMat4");
+    check(colUsage.vsPosTransform.constRegs == std::array<std::uint16_t, 4>{0u, 1u, 2u, 3u},
+          "vs3_col_mat4 expected constRegs {0,1,2,3}");
+    check(colUsage.vsPassthroughTexcoord[0] == 0 && colUsage.vsPassthroughTexcoordZWMask == 0u,
+          "vs3_col_mat4 expected tc0->0 and ZWMask==0");
+    verifyValid(client, colTrace, "pos_vs3_col_mat4_zw_before_xy");
+    auto badRegTrace = colTrace;
+    replaceFieldOnFirstPrefixLine(badRegTrace, "VS_POS_XFORM ", 5u, "4",
+                                  "mut_vs3_col_mat4_const_reg_mismatch");
+    verifyReject(client, badRegTrace, "mut_vs3_col_mat4_const_reg_mismatch");
+
+    // vs_2_0 RowMajorMat4 via dp4 x4 (c4..c7).
+    const std::vector<u32> dp4Words = {
+        verTok(true, 2u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DP4, 3u), dstTok(kD3DSPR_RASTOUT, 0u, 0x1u), srcTok(kD3DSPR_INPUT, 0u), srcTok(kD3DSPR_CONST, 4u),
+        opTok(kD3DSIO_DP4, 3u), dstTok(kD3DSPR_RASTOUT, 0u, 0x2u), srcTok(kD3DSPR_INPUT, 0u), srcTok(kD3DSPR_CONST, 5u),
+        opTok(kD3DSIO_DP4, 3u), dstTok(kD3DSPR_RASTOUT, 0u, 0x4u), srcTok(kD3DSPR_INPUT, 0u), srcTok(kD3DSPR_CONST, 6u),
+        opTok(kD3DSIO_DP4, 3u), dstTok(kD3DSPR_RASTOUT, 0u, 0x8u), srcTok(kD3DSPR_INPUT, 0u), srcTok(kD3DSPR_CONST, 7u),
+        kD3DSIO_END,
+    };
+    const auto [dp4Usage, dp4Trace] = verifyVsBundle("vs2_row_dp4", 0xC0010041ull, dp4Words);
+    check(dp4Usage.vsPosTransform.kind == VsPosTransformKind::RowMajorMat4 &&
+              dp4Usage.vsPosTransform.constRegs == std::array<std::uint16_t, 4>{4u, 5u, 6u, 7u},
+          "vs2_row_dp4 expected RowMajorMat4 {4,5,6,7}");
+    verifyValid(client, dp4Trace, "pos_vs2_row_dp4");
+
+    // vs_2_0 RowMajorMat4 via m4x4 (c8..c11).
+    const std::vector<u32> m4x4Words = {
+        verTok(true, 2u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_M4x4, 3u), dstTok(kD3DSPR_RASTOUT, 0u), srcTok(kD3DSPR_INPUT, 0u), srcTok(kD3DSPR_CONST, 8u),
+        kD3DSIO_END,
+    };
+    const auto [m4x4Usage, m4x4Trace] = verifyVsBundle("vs2_row_m4x4", 0xC0010042ull, m4x4Words);
+    check(m4x4Usage.vsPosTransform.kind == VsPosTransformKind::RowMajorMat4 &&
+              m4x4Usage.vsPosTransform.constRegs == std::array<std::uint16_t, 4>{8u, 9u, 10u, 11u},
+          "vs2_row_m4x4 expected RowMajorMat4 {8,9,10,11}");
+    verifyValid(client, m4x4Trace, "pos_vs2_row_m4x4");
+
+    // Negative: DEF c0 override must disqualify ColMajorMat4.
+    std::vector<u32> defWords = {verTok(true, 3u, 0u)};
+    pushDef(defWords, 0u, 1.0f, 0.0f, 0.0f, 0.0f);
+    defWords.insert(defWords.end(), colWords.begin() + 1, colWords.end());
+    const auto [defUsage, defTrace] = verifyVsBundle("vs3_col_def_override", 0xC0010043ull, defWords);
+    check(defUsage.vsPosTransform.kind == VsPosTransformKind::None,
+          "vs3_col_def_override must fail closed");
+    verifyValid(client, defTrace, "vs3_col_def_override_valid_none");
+    auto defMut = defTrace;
+    replaceFirstOrFail(defMut, "\nTBDR_CTX ", "\nVS_POS_XFORM 2 0 1 2 3\nTBDR_CTX ",
+                       "mut_vs3_col_def_override_claim");
+    verifyReject(client, defMut, "mut_vs3_col_def_override_claim");
+
+    // Negative: missing axis (only 3 of 4 axes) must fail closed.
+    const std::vector<u32> missWords = {
+        verTok(true, 3u, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_INPUT, 0u),
+        opTok(kD3DSIO_DCL, 2u), dclTok(kUsagePos, 0u), dstTok(kD3DSPR_TEXCRDOUT, 0u),
+        opTok(kD3DSIO_MUL, 3u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_CONST, 0u), srcTok(kD3DSPR_INPUT, 0u, swz(0, 0, 0, 0)),
+        opTok(kD3DSIO_MAD, 4u), dstTok(kD3DSPR_TEMP, 0u), srcTok(kD3DSPR_CONST, 1u), srcTok(kD3DSPR_INPUT, 0u, swz(1, 1, 1, 1)), srcTok(kD3DSPR_TEMP, 0u),
+        opTok(kD3DSIO_MAD, 4u), dstTok(kD3DSPR_TEXCRDOUT, 0u), srcTok(kD3DSPR_CONST, 2u), srcTok(kD3DSPR_INPUT, 0u, swz(2, 2, 2, 2)), srcTok(kD3DSPR_TEMP, 0u),
+        kD3DSIO_END,
+    };
+    const auto [missUsage, missTrace] = verifyVsBundle("vs3_col_missing_axis", 0xC0010044ull, missWords);
+    check(missUsage.vsPosTransform.kind == VsPosTransformKind::None,
+          "vs3_col_missing_axis must fail closed");
+    verifyValid(client, missTrace, "vs3_col_missing_axis_valid_none");
+    auto missMut = missTrace;
+    replaceFirstOrFail(missMut, "\nTBDR_CTX ", "\nVS_POS_XFORM 2 0 1 2 3\nTBDR_CTX ",
+                       "mut_vs3_col_missing_axis_claim");
+    verifyReject(client, missMut, "mut_vs3_col_missing_axis_claim");
   }
 
   // ── 12 live cross-domain trace mutations (all must REJECT) ───────────────

@@ -358,9 +358,11 @@ private:
     // For VS: true iff `oPos` is a direct unmodified `MOV` of input `POSITION`
     // with no control flow or vertex texture sampling.
     bool vsIsDirectNdcPassThrough = false;
+    VsPosTransform vsPosTransform{};
     // For VS: maps output `TEXCOORD[t]` -> input `TEXCOORD[k]` when copied by
     // direct unmodified `MOV`, else `-1`.
     std::array<std::int8_t, 8> vsPassthroughTexcoord{-1, -1, -1, -1, -1, -1, -1, -1};
+    std::uint8_t vsPassthroughTexcoordZWMask = 0u;
   };
   const CachedShaderUsage& resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(const core::ShaderRef& ref,

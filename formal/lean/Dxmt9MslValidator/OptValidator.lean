@@ -4,6 +4,7 @@ import Dxmt9AirValidator.SymAst
 import Dxmt9AirValidator.SymExec
 import Dxmt9AirValidator.ValidatorCore
 import Dxmt9MslValidator.OptOracle
+import Dxmt9MslValidator.SplitCondBlock
 
 /-!
 # Certified Shared SSA Optimizer Validator (`F-SHADER-4.2`)
@@ -30,6 +31,9 @@ structure OptWitness where
   postToPreVal : Array (Option Nat)
   demandedPost : Array Nat
   domPre : Array (List Nat)
+  preSplitIr : Option IrModule := none
+  demandedPreSplit : Option (Array Nat) := none
+  splitSteps : List (Nat × Nat × Nat) := []
   deriving DecidableEq, Repr, BEq, Inhabited
 
 def irDeclsMatch (pre post : IrModule) : Bool :=
@@ -946,23 +950,15 @@ def checkIrSsaWellFormed (label : String) (ir : IrModule) : Except String Unit :
             if bReach && !dominates cb b then
               throw s!"{label}: block {b} condBr cond {c} in block {cb} does not dominate block {b}"
 
-/-- Top-level `OPT_TRACE_V1` validator. -/
-def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness) :
+/-- Core block/instruction/terminator validation comparing `preIr` against `targetIr`. -/
+private def validateIrOptCore (mm : MathMode) (preIr targetIr : IrModule)
+    (mapBlk : Array Nat) (mapVal : Array (Option Nat)) (demanded : Array Nat) :
     Except String Unit :=
-  if preIr.blocks.isEmpty || postIr.blocks.isEmpty then .error "empty ir module in opt trace"
-  else if !irDeclsMatch preIr postIr then .error "pre/post ir declarations mismatch"
-  else if w.postToPreBlock.size != postIr.blocks.size then .error "postToPreBlock size mismatch"
-  else if w.postToPreVal.size != postIr.insts.size then .error "postToPreVal size mismatch"
-  else if w.postToPreBlock.getD 0 1 != 0 then .error "post entry block 0 does not map to pre block 0"
-  else if !(checkIrSsaWellFormed "pre" preIr).isOk then .error "invalid pre-ir SSA well-formedness"
-  else if !(checkIrSsaWellFormed "post" postIr).isOk then .error "invalid post-ir SSA well-formedness"
-  else if !checkDomTable preIr w.domPre then .error "invalid pre-ir dominator table"
-  else if !checkDemandedClosure postIr w.demandedPost then .error "invalid demandedPost lane closure"
+  if mapBlk.size != targetIr.blocks.size then .error "postToPreBlock size mismatch"
+  else if mapVal.size != targetIr.insts.size then .error "postToPreVal size mismatch"
   else do
-    let reachPost := computeReachable postIr
+    let reachPost := computeReachable targetIr
     let vlk := computeOptVlk preIr
-    let mapVal := w.postToPreVal
-    let mapBlk := w.postToPreBlock
     let isPreAnchorArr : Array Bool :=
       mapVal.foldl (fun acc opt =>
         match opt with
@@ -970,20 +966,20 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
         | none => acc) (Array.replicate preIr.insts.size false)
     let isPreAnchor : Nat → Bool := fun id => isPreAnchorArr.getD id false
     let isPreAnchorNonRouterArr : Array Bool :=
-      (List.range postIr.insts.size).foldl (fun acc pIdx =>
-        match mapVal[pIdx]?.join, postIr.insts[pIdx]? with
+      (List.range targetIr.insts.size).foldl (fun acc pIdx =>
+        match mapVal[pIdx]?.join, targetIr.insts[pIdx]? with
         | some preId, some pi =>
           if !pi.dead && !isLaneRouter pi.payload then acc.setIfInBounds preId true else acc
         | _, _ => acc) (Array.replicate preIr.insts.size false)
     let isPreAnchorNonRouter : Nat → Bool := fun id => isPreAnchorNonRouterArr.getD id false
     let survivingPostPhiPreArr : Array Bool :=
-      (List.range postIr.blocks.size).foldl (fun acc pb =>
+      (List.range targetIr.blocks.size).foldl (fun acc pb =>
         if !(reachPost.getD pb false) then acc
-        else match postIr.blocks[pb]? with
+        else match targetIr.blocks[pb]? with
           | none => acc
           | some postBb =>
             postBb.insts.foldl (fun a pIdx =>
-              match postIr.insts[pIdx]?, mapVal[pIdx]?.join with
+              match targetIr.insts[pIdx]?, mapVal[pIdx]?.join with
               | some pi, some preId =>
                 if !pi.dead then
                   match pi.payload with
@@ -994,12 +990,12 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
     let prePhiCollapseFull := computePrePhiCollapse vlk mm preIr
     let prePhiCollapse : Nat → Option Nat := fun id =>
       if survivingPostPhiPreArr.getD id false then none else prePhiCollapseFull id
-    -- Verify every reachable postIr block against its mapped preIr block.
-    for pb in List.range postIr.blocks.size do
+    -- Verify every reachable targetIr block against its mapped preIr block.
+    for pb in List.range targetIr.blocks.size do
       if !(reachPost.getD pb false) then pure ()
       else
         let preB := mapBlk.getD pb 999999
-        match preIr.blocks[preB]?, postIr.blocks[pb]? with
+        match preIr.blocks[preB]?, targetIr.blocks[pb]? with
         | none, _ => throw s!"mapped pre block {preB} out of bounds for post block {pb}"
         | _, none => throw s!"missing post block {pb}"
         | some preBb, some postBb =>
@@ -1011,7 +1007,7 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
               | _ => none
             | none => none
           let postEff := postBb.insts.filterMap fun idx =>
-            match postIr.insts[idx]? with
+            match targetIr.insts[idx]? with
             | some i => if i.dead then none else match i.payload with
               | .storeScratch .. | .discard _ | .storeOutput .. => some idx
               | _ => none
@@ -1021,37 +1017,37 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
           for k in List.range postEff.length do
             let pIdx := postEff.getD k 0
             let rIdx := preEff.getD k 0
-            match preIr.insts[rIdx]?, postIr.insts[pIdx]? with
+            match preIr.insts[rIdx]?, targetIr.insts[pIdx]? with
             | some ri, some pi =>
               let ok := match ri.payload, pi.payload with
                 | .storeScratch s1 i1 v1 m1, .storeScratch s2 i2 v2 m2 =>
-                  let mMask := if m1 == 0xf then (1 <<< irLanes postIr v2) - 1 else m1
+                  let mMask := if m1 == 0xf then (1 <<< irLanes targetIr v2) - 1 else m1
                   s1 == s2 && m1 == m2 &&
-                  checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
+                  checkOptValPairEquiv vlk mm preIr targetIr mapVal prePhiCollapse isPreAnchor
                     isPreAnchorNonRouter 4 i1 i2 1 1 true &&
-                  checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
-                    isPreAnchorNonRouter 4 v1 v2 mMask (irLanes postIr v2) true
+                  checkOptValPairEquiv vlk mm preIr targetIr mapVal prePhiCollapse isPreAnchor
+                    isPreAnchorNonRouter 4 v1 v2 mMask (irLanes targetIr v2) true
                 | .discard none, .discard none => true
                 | .discard (some c1), .discard (some c2) =>
-                  checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
+                  checkOptValPairEquiv vlk mm preIr targetIr mapVal prePhiCollapse isPreAnchor
                     isPreAnchorNonRouter 4 c1 c2 1 1 true
                 | .storeOutput o1 v1, .storeOutput o2 v2 =>
                   let l1 := irLanes preIr v1
-                  let l2 := irLanes postIr v2
+                  let l2 := irLanes targetIr v2
                   o1 == o2 && l1 == l2 &&
-                  checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
+                  checkOptValPairEquiv vlk mm preIr targetIr mapVal prePhiCollapse isPreAnchor
                     isPreAnchorNonRouter 4 v1 v2 ((1 <<< l2) - 1) l2 true
                 | _, _ => false
               if !ok then throw s!"side-effect mismatch at post block {pb} index {k}"
             | _, _ => throw s!"missing side-effect instruction at post block {pb}"
           -- Check every surviving pure instruction mapped via `postToPreVal` on its demanded lanes.
           for pIdx in postBb.insts do
-            match postIr.insts[pIdx]? with
+            match targetIr.insts[pIdx]? with
             | none => throw s!"missing post inst {pIdx}"
             | some pi =>
               if pi.dead then pure ()
               else
-                let dmask := w.demandedPost.getD pIdx 0
+                let dmask := demanded.getD pIdx 0
                 if dmask == 0 then pure ()
                 else match mapVal[pIdx]?.join with
                   | none => pure () -- synthesized helper (e.g. Pass 2A mul or Pass 2B Ge)
@@ -1064,10 +1060,10 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
                         throw s!"type mismatch between post inst {pIdx} and pre inst {preId}"
                       match ri.payload, pi.payload with
                       | .phi preInc, .phi postInc =>
-                        if !checkOptPhiEquiv vlk mm preIr postIr reachPost mapBlk mapVal prePhiCollapse isPreAnchor isPreAnchorNonRouter pb dmask preInc postInc then
+                        if !checkOptPhiEquiv vlk mm preIr targetIr reachPost mapBlk mapVal prePhiCollapse isPreAnchor isPreAnchorNonRouter pb dmask preInc postInc then
                           throw s!"opt phi incoming mismatch at post inst {pIdx} (pre {preId})"
                       | _, _ =>
-                        if !checkOptValEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor isPreAnchorNonRouter preId pIdx dmask ri pi then
+                        if !checkOptValEquiv vlk mm preIr targetIr mapVal prePhiCollapse isPreAnchor isPreAnchorNonRouter preId pIdx dmask ri pi then
                           throw s!"opt value mismatch on demanded lanes at post inst {pIdx} (pre {preId})"
           -- Terminator correspondence (including Pass 3 dead-branch fold!).
           match preBb.term, postBb.term with
@@ -1076,7 +1072,7 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
             if mapBlk.getD t2 999999 != t1 then
               throw s!"branch target mismatch at post block {pb}: pre {t1}, mapped {mapBlk.getD t2 999999}"
           | .condBr c1 t1 e1, .condBr c2 t2 e2 =>
-            let condOk := checkOptValPairEquiv vlk mm preIr postIr mapVal prePhiCollapse isPreAnchor
+            let condOk := checkOptValPairEquiv vlk mm preIr targetIr mapVal prePhiCollapse isPreAnchor
                             isPreAnchorNonRouter 4 c1 c2 1 1 true
             if !condOk || mapBlk.getD t2 999999 != t1 || mapBlk.getD e2 999999 != e1 then
               throw s!"condBr mismatch at post block {pb}"
@@ -1086,6 +1082,34 @@ def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWi
             else if m2 == e1 && provesConstBoolWith prePhiCollapseFull vlk mm preIr c1 false then pure ()
             else throw s!"unsound dead-branch fold at post block {pb}"
           | _, _ => throw s!"terminator mismatch at post block {pb}"
+
+/-- Top-level `OPT_TRACE_V1` validator. -/
+def validateIrOptWithReason (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness) :
+    Except String Unit :=
+  if preIr.blocks.isEmpty || postIr.blocks.isEmpty then .error "empty ir module in opt trace"
+  else if !irDeclsMatch preIr postIr then .error "pre/post ir declarations mismatch"
+  else if w.postToPreBlock.getD 0 1 != 0 then .error "post entry block 0 does not map to pre block 0"
+  else if !(checkIrSsaWellFormed "pre" preIr).isOk then .error "invalid pre-ir SSA well-formedness"
+  else if !(checkIrSsaWellFormed "post" postIr).isOk then .error "invalid post-ir SSA well-formedness"
+  else if !checkDomTable preIr w.domPre then .error "invalid pre-ir dominator table"
+  else if !checkDemandedClosure postIr w.demandedPost then .error "invalid demandedPost lane closure"
+  else
+    match w.preSplitIr with
+    | none =>
+      if !w.splitSteps.isEmpty then .error "splitSteps present without preSplitIr"
+      else validateIrOptCore mm preIr postIr w.postToPreBlock w.postToPreVal w.demandedPost
+    | some midIr =>
+      if w.splitSteps.isEmpty then .error "preSplitIr present without splitSteps"
+      else if midIr.blocks.isEmpty then .error "empty preSplitIr module in opt trace"
+      else if !irDeclsMatch preIr midIr then .error "pre/mid ir declarations mismatch"
+      else if !(checkIrSsaWellFormed "mid" midIr).isOk then .error "invalid mid-ir SSA well-formedness"
+      else
+        match w.demandedPreSplit with
+        | none => .error "missing demandedPreSplit for split opt witness"
+        | some demMid =>
+          if !checkDemandedClosure midIr demMid then .error "invalid demandedPreSplit lane closure"
+          else if !checkSplitCondSteps midIr postIr w.splitSteps then .error "invalid splitCondSteps transformation"
+          else validateIrOptCore mm preIr midIr w.postToPreBlock w.postToPreVal demMid
 
 def validateIrOpt (mm : MathMode) (preIr postIr : IrModule) (w : OptWitness) : Bool :=
   match validateIrOptWithReason mm preIr postIr w with
@@ -1118,8 +1142,6 @@ theorem validateIrOpt_checks_hold (mm : MathMode) (preIr postIr : IrModule) (w :
   unfold validateIrOptWithReason at hRun
   have ⟨_, hRun⟩ := if_err_ok_inv hRun
   have ⟨hDecls, hRun⟩ := if_err_ok_inv hRun
-  have ⟨_, hRun⟩ := if_err_ok_inv hRun
-  have ⟨_, hRun⟩ := if_err_ok_inv hRun
   have ⟨hEntry, hRun⟩ := if_err_ok_inv hRun
   have ⟨hPreSsa, hRun⟩ := if_err_ok_inv hRun
   have ⟨hPostSsa, hRun⟩ := if_err_ok_inv hRun

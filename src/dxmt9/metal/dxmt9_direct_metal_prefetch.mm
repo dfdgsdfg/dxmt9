@@ -78,7 +78,9 @@ const MetalDirectBackendOps::CachedShaderUsage& MetalDirectBackendOps::resolveSh
     result.psTileCoordProofs = tbdrUsage.psTileCoordProofs;
     result.vertexInputs = tbdrUsage.vertexInputs;
     result.vsIsDirectNdcPassThrough = tbdrUsage.vsIsDirectNdcPassThrough;
+    result.vsPosTransform = tbdrUsage.vsPosTransform;
     result.vsPassthroughTexcoord = tbdrUsage.vsPassthroughTexcoord;
+    result.vsPassthroughTexcoordZWMask = tbdrUsage.vsPassthroughTexcoordZWMask;
     if (!vertex) {
       result.psLivenessNoFog = translator::collectTranslatedFragmentVaryingLiveness(module, false);
       result.psLivenessWithFog = translator::collectTranslatedFragmentVaryingLiveness(module, true);
@@ -483,7 +485,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     return out;
   }
 
-  if (hasResolvedVs && !vsUsagePtr->vsIsDirectNdcPassThrough) {
+  if (hasResolvedVs && !vsUsagePtr->vsPosTransform.isValid()) {
     return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
   }
 
@@ -562,7 +564,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   // Resolve stream-0 Position / Texcoord byte offsets from VertexDecl or FVF.
   bool foundPos = false;
   bool posIsPretransformed = false;
-  bool posHasW = false;
+  std::uint32_t posComps = 0u;
   std::uint32_t posOffset = 0u;
   std::array<std::int32_t, 8> uvOffsets{};
   std::array<std::uint8_t, 8> uvComps{};
@@ -579,13 +581,13 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       if (el.usage == ffp::kD3DDeclUsagePositionT && el.usageIndex == 0u && el.type == 3u) {
         foundPos = true;
         posIsPretransformed = true;
-        posHasW = true;
+        posComps = 4u;
         posOffset = el.offset;
       } else if (el.usage == ffp::kD3DDeclUsagePosition && el.usageIndex == 0u &&
-                 (el.type == 2u || el.type == 3u)) {
+                 (el.type == 1u || el.type == 2u || el.type == 3u)) {
         foundPos = true;
         posIsPretransformed = false;
-        posHasW = (el.type == 3u);
+        posComps = el.type + 1u;  // 1->2 (FLOAT2), 2->3 (FLOAT3), 3->4 (FLOAT4)
         posOffset = el.offset;
       } else if (el.usage == ffp::kD3DDeclUsageTexcoord && el.usageIndex < 8u &&
                  (el.type == 1u || el.type == 2u || el.type == 3u)) {
@@ -604,7 +606,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     }
     foundPos = true;
     posIsPretransformed = posInfo->pretransformed;
-    posHasW = posInfo->hasW;
+    posComps = posInfo->hasW ? 4u : 3u;
     posOffset = 0u;
     std::uint32_t off = posInfo->byteSize;
     if ((s.fvf & 0x0010u) != 0u) off += 12u;  // D3DFVF_NORMAL
@@ -649,6 +651,10 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     }
   } else {
     if (posIsPretransformed) return reject(SubpassFusionDiagReason::RejectVertexData);
+    std::array<std::array<float, 4>, 4> vsMat{};
+    if (!tryResolveVsPosMatrix(s, vsUsagePtr->vsPosTransform, vsMat)) {
+      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+    }
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
       if (!requiredInputs[r].isTexcoord) continue;
       const std::int8_t outTc = requiredInputs[r].tcIdx;
@@ -658,18 +664,22 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0 || (needZW && uvComps[inTc] < 4u)) {
         return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
       }
+      if (needZW && (vsUsagePtr->vsPassthroughTexcoordZWMask & (1u << outTc)) == 0u) {
+        return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+      }
       const std::uint32_t uvOff = static_cast<std::uint32_t>(uvOffsets[inTc]) + (needZW ? 8u : 0u);
       const bool aligned =
-          isIndexed
-              ? isIndexedNdcPassThroughQuadPixelAligned1To1(
-                    vertexBytes, vertexByteSize, stride, baseVertex, indexBytes, indexByteSize,
-                    indexIs32Bit, startIndex, vertexCount, posOffset, posHasW, uvOff, rtWidth,
-                    rtHeight, requiredInputs[r].scaleU, requiredInputs[r].biasU,
-                    requiredInputs[r].scaleV, requiredInputs[r].biasV)
-              : isNdcPassThroughQuadPixelAligned1To1(
-                    vertexBytes, vertexByteSize, stride, vertexCount, posOffset, posHasW, uvOff,
-                    rtWidth, rtHeight, requiredInputs[r].scaleU, requiredInputs[r].biasU,
-                    requiredInputs[r].scaleV, requiredInputs[r].biasV);
+          isIndexed ? isIndexedTransformedNdcQuadPixelAligned1To1(
+                          vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
+                          indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset, posComps,
+                          vsUsagePtr->vsPosTransform, vsMat, uvOff, rtWidth, rtHeight,
+                          requiredInputs[r].scaleU, requiredInputs[r].biasU,
+                          requiredInputs[r].scaleV, requiredInputs[r].biasV)
+                    : isTransformedNdcQuadPixelAligned1To1(
+                          vertexBytes, vertexByteSize, stride, vertexCount, posOffset, posComps,
+                          vsUsagePtr->vsPosTransform, vsMat, uvOff, rtWidth, rtHeight,
+                          requiredInputs[r].scaleU, requiredInputs[r].biasU,
+                          requiredInputs[r].scaleV, requiredInputs[r].biasV);
       if (!aligned) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
@@ -887,6 +897,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
   // depth for every rasterized pixel when ZWRITEENABLE=TRUE and ZFUNC=ALWAYS.
   bool psUsesDiscard = false;
   std::uint8_t psWrittenMask = 0x01u;
+  std::uint32_t psSamplerMask = 0u;
   if (s.pixelShader) {
     if (!adapter.resolvePixelShader) return 0u;
     ShaderRef psRef{};
@@ -895,6 +906,14 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
     psUsesDiscard = psUsage.psUsesDiscard;
     if (psUsesDiscard) return 0u;
     psWrittenMask = psUsage.psWrittenColorMask;
+    psSamplerMask = psUsage.samplerMask & 0xffffu;
+  } else {
+    for (unsigned stage = 0u; stage < kMaxTextureStages; ++stage) {
+      if (s.textureStageStates[stage][TSS_COLOR_OP] == static_cast<u32>(TextureOp::Disable)) {
+        break;
+      }
+      psSamplerMask |= (1u << stage);
+    }
   }
   candidateMask = static_cast<std::uint8_t>(
       generated::tbdrDrawFullscreenColorMask(
@@ -905,13 +924,60 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
   if (candidateMask == 0u) return 0u;
 
   // Vertex shader proof: either pre-transformed POSITIONT (`!s.vertexShader`) OR
-  // direct unmodified NDC passthrough VS.
+  // direct NDC / constant-matrix affine VS matching `ShaderUsageFacts.lean`.
+  VsPosTransform vsPosXform{};
+  std::uint32_t vsSamplerMask = 0u;
   if (s.vertexShader) {
     if (!adapter.resolveVertexShader) return 0u;
     ShaderRef vsRef{};
     if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) return 0u;
     const CachedShaderUsage& vsUsage = resolveShaderUsage(vsRef, true);
-    if (!vsUsage.vsIsDirectNdcPassThrough) return 0u;
+    if (!vsUsage.vsPosTransform.isValid()) return 0u;
+    vsPosXform = vsUsage.vsPosTransform;
+    vsSamplerMask = vsUsage.samplerMask & (((1u << kMaxVertexTextureSamplers) - 1u)
+                                           << kVertexTextureSampler0);
+  }
+
+  // Feedback guard: never declare an RT or DS as full-overwrite load-DontCare
+  // if the draw itself samples the same owning texture.
+  std::uint32_t sampledMask = s.nonNullTextureMask & (psSamplerMask | vsSamplerMask);
+  if (sampledMask != 0u) {
+    std::array<std::uint64_t, 4> rtOwningIds{};
+    for (std::uint8_t i = 0u; i < 4u; ++i) {
+      if ((eligibleRtMask & (1u << i)) != 0u && s.renderTargets[i]) {
+        rtOwningIds[i] = resolveOwningTextureId(s.renderTargets[i]);
+      }
+    }
+    const std::uint64_t dsOwningId =
+        (depthCandidate && s.depthStencil) ? resolveOwningTextureId(s.depthStencil) : 0u;
+    while (sampledMask != 0u) {
+      const unsigned slot = static_cast<unsigned>(std::countr_zero(sampledMask));
+      sampledMask &= (sampledMask - 1u);
+      const core::Handle texH = s.textures[slot];
+      if (!texH) continue;
+      const std::uint64_t sampId = resolveSampledTextureOwningId(texH);
+      if (sampId == 0u) continue;
+      for (std::uint8_t i = 0u; i < 4u; ++i) {
+        if ((eligibleRtMask & (1u << i)) != 0u && rtOwningIds[i] == sampId) {
+          eligibleRtMask &= static_cast<std::uint8_t>(~(1u << i));
+        }
+      }
+      if (depthCandidate && dsOwningId == sampId) {
+        depthCandidate = false;
+      }
+    }
+    candidateMask = static_cast<std::uint8_t>(
+        generated::tbdrDrawFullscreenColorMask(
+            stateEligible, alphaBlendOff, eligibleRtMask, s.renderStates[RS_COLOR_WRITE_ENABLE],
+            s.renderStates[RS_COLOR_WRITE_ENABLE1], s.renderStates[RS_COLOR_WRITE_ENABLE2],
+            s.renderStates[RS_COLOR_WRITE_ENABLE3], psWrittenMask) |
+        (depthCandidate ? 0x10u : 0u));
+    if (candidateMask == 0u) return 0u;
+  }
+
+  std::array<std::array<float, 4>, 4> vsMat{};
+  if (s.vertexShader && !tryResolveVsPosMatrix(s, vsPosXform, vsMat)) {
+    return 0u;
   }
 
   // Resolve readable vertex/index bytes.
@@ -958,12 +1024,12 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
       resolveReadableBuffer(stream0.handle, startByte, vertexBytes, vertexByteSize);
     }
   }
-  if (!vertexBytes || stride < 12u || (isIndexed && !indexBytes)) return 0u;
+  if (!vertexBytes || stride < 8u || (isIndexed && !indexBytes)) return 0u;
 
   // Locate POSITION / POSITIONT element on stream 0.
   bool foundPos = false;
   bool posIsPretransformed = false;
-  bool posHasW = false;
+  std::uint32_t posComps = 0u;
   std::uint32_t posOffset = 0u;
   if (s.vertexDeclaration) {
     if (!adapter.resolveVertexDecl) return 0u;
@@ -975,15 +1041,15 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
       if (el.usage == ffp::kD3DDeclUsagePositionT && el.usageIndex == 0u && el.type == 3u) {
         foundPos = true;
         posIsPretransformed = true;
-        posHasW = true;
+        posComps = 4u;
         posOffset = el.offset;
         break;
       }
       if (el.usage == ffp::kD3DDeclUsagePosition && el.usageIndex == 0u &&
-          (el.type == 2u || el.type == 3u)) {
+          (el.type == 1u || el.type == 2u || el.type == 3u)) {
         foundPos = true;
         posIsPretransformed = false;
-        posHasW = (el.type == 3u);
+        posComps = el.type + 1u;
         posOffset = el.offset;
         break;
       }
@@ -995,14 +1061,14 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
                     posInfo->kind == shaders::generated::FvfPositionKind::Xyzw)) {
       foundPos = true;
       posIsPretransformed = posInfo->pretransformed;
-      posHasW = posInfo->hasW;
+      posComps = posInfo->hasW ? 4u : 3u;
       posOffset = 0u;
     }
   }
   if (!foundPos) return 0u;
   if (!s.vertexShader && !posIsPretransformed) return 0u;
   if (s.vertexShader && posIsPretransformed) return 0u;
-  const std::uint32_t posBytes = posHasW ? 16u : 12u;
+  const std::uint32_t posBytes = posComps * 4u;
   if (stride < posOffset + posBytes) return 0u;
 
   // Extract 2D pixel coordinates for the 3..6 vertices and verify convex fullscreen coverage.
@@ -1040,14 +1106,25 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
         !std::isfinite(pos[3])) {
       return 0u;
     }
-    if (pos[2] < 0.0f || pos[2] > 1.0f) return 0u;  // Guard against near/far clip plane clipping!
     if (posIsPretransformed) {
+      if (pos[2] < 0.0f || pos[2] > 1.0f) return 0u;  // Guard against near/far clip plane clipping!
       if (pos[3] <= 1.0e-6f) return 0u;
       pts[k] = {pos[0] + 0.5f, pos[1] + 0.5f};
     } else {
-      if (std::fabs(pos[3] - 1.0f) > 1.0e-5f) return 0u;
-      pts[k] = {(pos[0] * 0.5f + 0.5f) * static_cast<float>(rtW) + 0.5f,
-                (-pos[1] * 0.5f + 0.5f) * static_cast<float>(rtH) - 0.5f};
+      float clip[4]{};
+      if (!transformVsPosToClip(vsPosXform, vsMat, pos, clip)) return 0u;
+      if (vsPosXform.kind == VsPosTransformKind::DirectNdc &&
+          std::fabs(clip[3] - 1.0f) > 1.0e-5f) {
+        return 0u;
+      }
+      const float ndcX = clip[0] / clip[3];
+      const float ndcY = clip[1] / clip[3];
+      const float ndcZ = clip[2] / clip[3];
+      if (!std::isfinite(ndcX) || !std::isfinite(ndcY) || !std::isfinite(ndcZ)) return 0u;
+      if (ndcZ < 0.0f || ndcZ > 1.0f) return 0u;  // Guard against near/far clip plane clipping!
+      // halfPixelFixup(W, H) = (+1/W, -1/H) shifts both X and Y by +0.5 px (CoordSemantics.lean:116).
+      pts[k] = {(ndcX * 0.5f + 0.5f) * static_cast<float>(rtW) + 0.5f,
+                (-ndcY * 0.5f + 0.5f) * static_cast<float>(rtH) + 0.5f};
     }
   }
 

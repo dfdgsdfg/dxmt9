@@ -133,6 +133,16 @@ def parseCrossTraceV1 (rawLines : List String) : Except String CrossBundle := do
           if sawDrawRef then throw "duplicate DRAW_REF line in CROSS_TRACE_V1"
           sawDrawRef := true
           b := { b with drawOpId := ← parseOptNatTok oidTok, subpassIdx := ← parseOptNatTok spTok }
+        | ["VS_POS_XFORM", kindTok, r0Tok, r1Tok, r2Tok, r3Tok] =>
+          let kind ← parseNatTok kindTok
+          let r0 ← parseNatTok r0Tok
+          let r1 ← parseNatTok r1Tok
+          let r2 ← parseNatTok r2Tok
+          let r3 ← parseNatTok r3Tok
+          b := { b with usageClaim := {
+            b.usageClaim with
+            vsPosTransformKind := kind
+            vsPosConstRegs := [r0, r1, r2, r3] } }
         | ["BEGIN_SERIAL_IR"] =>
           if b.serialIr.isSome then throw "duplicate BEGIN_SERIAL_IR section"
           let (sub, rest') ← collectUntil "END_SERIAL_IR" rem

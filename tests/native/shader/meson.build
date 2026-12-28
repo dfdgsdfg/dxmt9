@@ -33,7 +33,12 @@ shader_ir_opt_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-shader-ir-opt-prop-spec', shader_ir_opt_prop_spec, suite: ['shader', 'cpu'])
+test('dxmt9-shader-ir-opt-prop-spec', shader_ir_opt_prop_spec,
+     env: [
+       'DXMT9_MSL_VALIDATOR_BIN=' + join_paths(
+         meson.project_source_root(), 'formal/lean/.lake/build/bin/dxmt9-shader-msl-validator'),
+     ],
+     suite: ['shader', 'cpu'])
 
 shader_ssa_ir_spec = executable(
   'dxmt9-shader-ssa-ir-spec',

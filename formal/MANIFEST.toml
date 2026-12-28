@@ -476,7 +476,7 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9AirValidator/AxiomAudit.lean"
-min_theorems = 89
+min_theorems = 96
 required_theorems = [
   "Dxmt9AirValidator.validateExpIrToAir_sound",
   "Dxmt9AirValidator.validateIrToAir_sound",
@@ -504,6 +504,7 @@ required_files = [
   "Dxmt9MslValidator/MslLang.lean",
   "Dxmt9MslValidator/MslValidator.lean",
   "Dxmt9MslValidator/NegativeControls.lean",
+  "Dxmt9MslValidator/SplitCondBlock.lean",
   "Dxmt9MslValidator/AxiomAudit.lean",
   "Dxmt9MslValidator/Parser.lean",
   "Dxmt9MslValidator/ValidatorMain.lean",
@@ -517,17 +518,20 @@ proof_modules = [
   "Dxmt9MslValidator/MslLang.lean",
   "Dxmt9MslValidator/MslValidator.lean",
   "Dxmt9MslValidator/NegativeControls.lean",
+  "Dxmt9MslValidator/SplitCondBlock.lean",
 ]
 check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9MslValidator/AxiomAudit.lean"
-min_theorems = 74
+min_theorems = 80
 required_theorems = [
   "Dxmt9MslValidator.validateIrOpt_checks_hold",
   "Dxmt9MslValidator.validateAbiTransform_checks_hold",
   "Dxmt9MslValidator.validateRuntimeAbi_checks_hold",
   "Dxmt9MslValidator.validateIrToMsl_sound",
+  "Dxmt9MslValidator.splitOneCondBlock_refines_evalIr",
+  "Dxmt9MslValidator.checkSplitCondSteps_sound",
 ]
 
 [[lean_suite.oracle_smoke]]
@@ -1215,6 +1219,7 @@ lean_modules = [
   "Dxmt9MslValidator.MslLang",
   "Dxmt9MslValidator.MslValidator",
   "Dxmt9MslValidator.NegativeControls",
+  "Dxmt9MslValidator.SplitCondBlock",
   "Dxmt9D3dbcValidator.D3dbcDecode",
   "Dxmt9D3dbcValidator.D3dbcInline",
   "Dxmt9D3dbcValidator.D3dbcLang",

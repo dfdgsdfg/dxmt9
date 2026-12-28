@@ -15,7 +15,8 @@
 EXTENDS Naturals, Sequences
 
 CONSTANT Mode
-ASSUME Mode \in {"Normal", "IgnoreInterveningSample", "ChunkEndColorDiscard"}
+ASSUME Mode \in {"Normal", "IgnoreInterveningSample", "ChunkEndColorDiscard",
+                 "PartialDrawKillsLive"}
 
 Surfaces == {"RT0", "RT1", "Depth", "Stencil"}
 Regions == {"Full", "Edge"}
@@ -23,6 +24,7 @@ Vals == {0, 1, 2, 9}  (* 9 = Garbage discarded by TBDR DontCare *)
 
 Ops == {
   "DrawRT0_NoStencil",     (* writes RT0, Depth; omits Stencil; samples none *)
+  "DrawRT0_FullOverwrite", (* opaque fullscreen overwrite of RT0; LoadActionDontCare *)
   "DrawRT0_WithStencil",   (* writes RT0, Depth, Stencil; samples none *)
   "DrawRT1_SampleRT0",     (* writes RT1; no DS; samples RT0 *)
   "FullClearRT0_DS",       (* full-region clear of RT0, Depth, Stencil *)
@@ -47,12 +49,17 @@ OpReadsMem(op) ==
   ELSE {}
 
 OpIsDraw(op) ==
-  op \in {"DrawRT0_NoStencil", "DrawRT0_WithStencil", "DrawRT1_SampleRT0"}
+  op \in {"DrawRT0_NoStencil", "DrawRT0_FullOverwrite", "DrawRT0_WithStencil", "DrawRT1_SampleRT0"}
 
 OpWrites(op) ==
   IF op = "DrawRT0_NoStencil" THEN {"RT0", "Depth"}
+  ELSE IF op = "DrawRT0_FullOverwrite" THEN {"RT0"}
   ELSE IF op = "DrawRT0_WithStencil" THEN {"RT0", "Depth", "Stencil"}
   ELSE IF op = "DrawRT1_SampleRT0" THEN {"RT1"}
+  ELSE {}
+
+OpFullOverwrites(op) ==
+  IF op = "DrawRT0_FullOverwrite" THEN {"RT0"}
   ELSE {}
 
 (* Backward liveness starting at record `idx` within `seq`. Returns subset of Surfaces LIVE. *)
@@ -71,8 +78,12 @@ BackwardLive(seq, idx) ==
          after \cup {"RT0", "Depth", "Stencil"}
        ELSE IF op = "SurfaceRead" THEN
          Surfaces
+       ELSE IF op = "DrawRT0_FullOverwrite" THEN
+         (after \ OpFullOverwrites(op)) \cup OpSampled(op)
+       ELSE IF op = "DrawRT0_NoStencil" /\ Mode = "PartialDrawKillsLive" THEN
+         (after \ {"RT0"}) \cup OpSampled(op) \cup {"Depth"}
        ELSE
-         (* Draw op: keeps after-live, kills nothing unless full clear, adds reads/writes loaded *)
+         (* Draw op: keeps after-live, kills nothing unless full overwrite/clear, adds reads/writes loaded *)
          after \cup OpSampled(op) \cup OpWrites(op)
 
 DiscardMaskForDraw(seq, cursor) ==
@@ -130,8 +141,8 @@ StepOp ==
                            IF u \in writes THEN [r \in Regions |-> 1]
                            ELSE s.refMem[u]]
               (* If a written surface relies on load preservation on partial write, *)
-              (* check sutMem vs refMem on load as well. *)
-              badLoad == \E u \in writes : s.sutMem[u] # s.refMem[u]
+              (* check sutMem vs refMem on load as well. Full opaque overwrite skips load. *)
+              badLoad == \E u \in (writes \ OpFullOverwrites(op)) : s.sutMem[u] # s.refMem[u]
           IN s' = [s EXCEPT
                !.cursor = s.cursor + 1,
                !.sutMem = nextSut,

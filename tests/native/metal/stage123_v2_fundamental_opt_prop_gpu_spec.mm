@@ -960,7 +960,7 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     float u, v;
   };
   const float du = 0.5f / static_cast<float>(kW);
-  const float dv = -0.5f / static_cast<float>(kH);
+  const float dv = 0.5f / static_cast<float>(kH);
   const std::array<NdcUv, 3> validNdcTri = {{
       {-1.0f, 1.0f, 0.0f, 1.0f, 0.0f + du, 0.0f + dv},
       {3.0f, 1.0f, 0.0f, 1.0f, 2.0f + du, 0.0f + dv},
@@ -970,6 +970,80 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
               reinterpret_cast<const std::byte*>(validNdcTri.data()), sizeof(validNdcTri),
               sizeof(NdcUv), 3u, 0u, true, 16u, kW, kH),
           "exact programmable NDC pass-through fullscreen triangle must verify");
+
+  // Negative control: inverted -0.5/H Y half-pixel sign must fail closed (CoordSemantics.lean:116).
+  const std::array<NdcUv, 3> badSignNdcTri = {{
+      {-1.0f, 1.0f, 0.0f, 1.0f, 0.0f + du, 0.0f - dv},
+      {3.0f, 1.0f, 0.0f, 1.0f, 2.0f + du, 0.0f - dv},
+      {-1.0f, -3.0f, 0.0f, 1.0f, 0.0f + du, 2.0f - dv},
+  }};
+  require(!isNdcPassThroughQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(badSignNdcTri.data()), sizeof(badSignNdcTri),
+              sizeof(NdcUv), 3u, 0u, true, 16u, kW, kH),
+          "inverted -0.5/H Y half-pixel bias must fail closed");
+
+  // 2a) Transformed affine ColMajorMat4 / RowMajorMat4 + FLOAT2 + live UMA const reader.
+  struct Pos2Uv {
+    float x, y;
+    float u, v;
+  };
+  const std::array<Pos2Uv, 3> pos2Tri = {{
+      {0.0f, 0.0f, 0.0f + du, 0.0f + dv},
+      {2.0f, 0.0f, 2.0f + du, 0.0f + dv},
+      {0.0f, 2.0f, 0.0f + du, 2.0f + dv},
+  }};
+  // Col-major matrix mapping (x, y, 0, 1) -> (2*x - 1, 1 - 2*y, 0.5, 1)
+  const std::array<std::array<float, 4>, 4> colMat = {{
+      {2.0f, 0.0f, 0.0f, 0.0f},
+      {0.0f, -2.0f, 0.0f, 0.0f},
+      {0.0f, 0.0f, 1.0f, 0.0f},
+      {-1.0f, 1.0f, 0.5f, 1.0f},
+  }};
+  const VsPosTransform colXf{.kind = VsPosTransformKind::ColMajorMat4, .constRegs = {0, 1, 2, 3}};
+  require(isTransformedNdcQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(pos2Tri.data()), sizeof(pos2Tri), sizeof(Pos2Uv),
+              3u, 0u, 2u, colXf, colMat, 8u, kW, kH),
+          "ColMajorMat4 FLOAT2 fullscreen triangle must verify 1:1");
+  const std::array<std::array<float, 4>, 4> rowMat = {{
+      {2.0f, 0.0f, 0.0f, -1.0f},
+      {0.0f, -2.0f, 0.0f, 1.0f},
+      {0.0f, 0.0f, 1.0f, 0.5f},
+      {0.0f, 0.0f, 0.0f, 1.0f},
+  }};
+  const VsPosTransform rowXf{.kind = VsPosTransformKind::RowMajorMat4, .constRegs = {4, 5, 6, 7}};
+  require(isTransformedNdcQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(pos2Tri.data()), sizeof(pos2Tri), sizeof(Pos2Uv),
+              3u, 0u, 2u, rowXf, rowMat, 8u, kW, kH),
+          "RowMajorMat4 FLOAT2 fullscreen triangle must verify 1:1");
+  auto colMatBad = colMat;
+  colMatBad[3][0] = -0.9f;
+  require(!isTransformedNdcQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(pos2Tri.data()), sizeof(pos2Tri), sizeof(Pos2Uv),
+              3u, 0u, 2u, colXf, colMatBad, 8u, kW, kH),
+          "shifted ColMajorMat4 translation must fail closed");
+  // tryReadLiveVsConstF: umaFlat[0] + umaFlatOverlay[0] vs shadow.
+  {
+    DirectEncodeState st;
+    st.bindToCurrentThread();
+    alignas(16) std::array<std::array<float, 4>, 256> flatBuf{};
+    flatBuf[1] = {10.0f, 20.0f, 30.0f, 40.0f};
+    flatBuf[2] = {50.0f, 60.0f, 70.0f, 80.0f};
+    st.setUmaConstRing(reinterpret_cast<const std::byte*>(flatBuf.data()), sizeof(flatBuf));
+    st.umaFlat[0] = {.live = true, .physOffset = 0u, .bytes = sizeof(flatBuf)};
+    st.umaFlatOverlay[0].minDirtyReg = 2u;
+    st.umaFlatOverlay[0].maxDirtyReg = 3u;
+    st.vsConstF[2] = {1.0f, 2.0f, 3.0f, 4.0f};
+    float out[4]{};
+    require(tryReadLiveVsConstF(st, 1u, out) && out[0] == 10.0f && out[3] == 40.0f,
+            "tryReadLiveVsConstF must read non-overlay slot from umaFlat");
+    require(tryReadLiveVsConstF(st, 2u, out) && out[0] == 1.0f && out[3] == 4.0f,
+            "tryReadLiveVsConstF must read overlay slot from vsConstF shadow");
+    st.umaFlat[0].live = false;
+    st.umaVsBanks[0] = {.live = true, .physOffset = 0u, .bytes = 16u * 16u};
+    flatBuf[1][0] = 99.0f;
+    require(tryReadLiveVsConstF(st, 1u, out) && out[0] == 99.0f,
+            "tryReadLiveVsConstF must read from live umaVsBanks");
+  }
 
   auto badW = validNdcTri;
   badW[1].w = 2.0f;

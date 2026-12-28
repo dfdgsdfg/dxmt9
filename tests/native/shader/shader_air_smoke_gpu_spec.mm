@@ -18,7 +18,9 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -402,14 +404,28 @@ void testDemandedLaneNarrowingGpuParity(id<MTLDevice> device) {
   optimizeSsaIr(fsIr);
 
   const auto vsAir = emitSsaIrToMetallib(vsIr);
-  const auto fsAir = emitSsaIrToMetallib(fsIr);
+  const auto fsRes = emitSsaIrToMetallibWithTrace(fsIr);
   check(vsAir.has_value(), "narrowing VS AIR emit failed: " + (vsAir ? "" : vsAir.error()));
-  check(fsAir.has_value(), "narrowing FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
+  check(fsRes.has_value(), "narrowing FS AIR emit failed: " + (fsRes ? "" : fsRes.error()));
+  const auto* fsAir = &fsRes->emit;
   check(fsAir->narrowedInstructionCount >= 4u, "expected >= 4 narrowed FS AIR instructions, got " +
                                                    std::to_string(fsAir->narrowedInstructionCount));
   check(fsAir->scalarConstLoadCount >= 1u,
         "expected >= 1 scalar constant-bank load in narrowed FS AIR, got " +
             std::to_string(fsAir->scalarConstLoadCount));
+  {
+    std::istringstream iss(fsRes->trace.traceV1Text);
+    std::string line;
+    while (std::getline(iss, line)) {
+      if (line.find("CAST ") == std::string::npos) continue;
+      std::istringstream ls(line);
+      std::string resId, op, srcId, castCode;
+      if ((ls >> resId >> op >> srcId >> castCode) && op == "CAST") {
+        check(castCode != "11",
+              "expected zero kCastBitcast on scalar constant-bank load, line=" + line);
+      }
+    }
+  }
 
   id<MTLLibrary> vsAirLib = loadMetallib(device, vsAir->metallibBytes, "narrowing VS");
   id<MTLLibrary> fsAirLib = loadMetallib(device, fsAir->metallibBytes, "narrowing FS");
@@ -1467,6 +1483,379 @@ void testTier1AndTier2RsqGpuParity(id<MTLDevice> device) {
   }
 }
 
+void testGuardedArcpRcpGpuParity(id<MTLDevice> device) {
+  const std::vector<u32> vsWords = {
+      makeVersionToken(true, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x10bcull, vsWords),
+                                                                 true, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  u32 texLoc = 0u;
+  for (const auto& od : vsIr.outputs) {
+    if (od.semantic == OutputSemantic::Texcoord) {
+      texLoc = od.locationIndex;
+      break;
+    }
+  }
+
+  IrModule fsIr;
+  fsIr.stage = D3DShaderStage::Pixel;
+  fsIr.major = 3u;
+  fsIr.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = texLoc;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  fsIr.inputs = {in0};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  fsIr.outputs = {out0};
+  BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+  auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+    const u32 id = static_cast<u32>(fsIr.instructions.size());
+    fsIr.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                              PrecisionHint::Full, false, std::move(p)});
+    b0.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId vx = add(ValueType::f32Ty(1u), ExtractLane{v0, 0u});
+  const ValueId rx = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, vx});
+  const ValueId one = add(ValueType::f32Ty(1u), ConstFloat{1.0f});
+  const ValueId outV = add(ValueType::f32Ty(4u), ConstructVec{{rx, rx, rx, one}, 4u});
+  (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+  b0.terminator = Return{};
+  fsIr.blocks = {std::move(b0)};
+  fsIr.structuredBody = {BlockNode{BlockId{0u}}};
+
+  check(verifyIr(fsIr).has_value(), "guarded arcp rcp IR invalid");
+  const auto vsAir = emitSsaIrToMetallib(vsIr);
+  const auto fsRes = emitSsaIrToMetallibWithTrace(fsIr);
+  check(vsAir.has_value() && fsRes.has_value(), "guarded arcp rcp AIR emit failed");
+  check(fsRes->trace.traceV1Text.find("BINOP 4 ") != std::string::npos &&
+            fsRes->trace.traceV1Text.find(" 16\n") != std::string::npos &&
+            fsRes->trace.traceV1Text.find(" 31\n") == std::string::npos,
+        "expected guarded rcp to emit fdiv with arcp-only flag 16 (no nnan/ninf 31)");
+
+  id<MTLLibrary> vsLib = loadMetallib(device, vsAir->metallibBytes, "arcp-rcp VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsRes->emit.metallibBytes, "arcp-rcp FS");
+  MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+  psoDesc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
+  psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"fragmentMain"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat4;
+  vd.attributes[0].offset = 0u;
+  vd.attributes[0].bufferIndex = 1u;
+  vd.attributes[1].format = MTLVertexFormatFloat4;
+  vd.attributes[1].offset = 16u;
+  vd.attributes[1].bufferIndex = 1u;
+  vd.layouts[1].stride = 32u;
+  vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  psoDesc.vertexDescriptor = vd;
+  NSError* pErr = nil;
+  id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                          error:&pErr];
+  check(pso != nil, "arcp-rcp PSO failed");
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+  struct Vtx {
+    float pos[4];
+    float attr[4];
+  };
+  auto runDraw = [&](float x) -> float {
+    const Vtx verts[3] = {
+        {{-1.0f, -1.0f, 0.0f, 1.0f}, {x, 0.0f, 0.0f, 0.0f}},
+        {{3.0f, -1.0f, 0.0f, 1.0f}, {x, 0.0f, 0.0f, 0.0f}},
+        {{-1.0f, 3.0f, 0.0f, 1.0f}, {x, 0.0f, 0.0f, 0.0f}},
+    };
+    id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                             length:sizeof(verts)
+                                            options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> q = [device newCommandQueue];
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "arcp-rcp draw CB failed");
+    std::array<float, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:4 * sizeof(float) * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px[0];
+  };
+
+  constexpr float kFltMax = 3.402823466e+38f;
+  const std::array<float, 8> xs = {0.0f, -0.0f, 1e-40f, -1e-40f, 2.0f, -4.0f, 1e-20f, 1e20f};
+  for (float x : xs) {
+    const float got = runDraw(x);
+    check(std::isfinite(got), "guarded arcp rcp returned non-finite for x=" + std::to_string(x));
+    if (x == 0.0f) {
+      check(got == kFltMax, "guarded arcp rcp(±0.0) must be +FLT_MAX, got=" + std::to_string(got));
+    } else if (std::fabs(x) == 1e-40f) {
+      check(std::fabs(got) == kFltMax,
+            "guarded arcp rcp(±1e-40) must clamp to ±FLT_MAX, got=" + std::to_string(got));
+    } else {
+      const float exp = 1.0f / x;
+      check(std::fabs(got - exp) <= std::max(1e-5f, std::fabs(exp) * 1e-3f),
+            "guarded arcp rcp mismatch for x=" + std::to_string(x) + " got=" + std::to_string(got) +
+                " exp=" + std::to_string(exp));
+    }
+  }
+}
+
+void testFxcTruncMovaDirectFpToSiGpuParity(id<MTLDevice> device) {
+  const std::vector<u32> vsWords = {
+      makeVersionToken(true, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x10bdull, vsWords),
+                                                                 true, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  u32 texLoc = 0u;
+  for (const auto& od : vsIr.outputs) {
+    if (od.semantic == OutputSemantic::Texcoord) {
+      texLoc = od.locationIndex;
+      break;
+    }
+  }
+
+  IrModule fsIr;
+  fsIr.stage = D3DShaderStage::Pixel;
+  fsIr.major = 3u;
+  fsIr.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = texLoc;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  fsIr.inputs = {in0};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  fsIr.outputs = {out0};
+  BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+  auto add = [&](ValueType ty, InstPayload p) -> ValueId {
+    const u32 id = static_cast<u32>(fsIr.instructions.size());
+    fsIr.instructions.push_back(IrInstruction{ty.isVoid() ? ValueId{} : ValueId{id}, ty,
+                                              PrecisionHint::Full, false, std::move(p)});
+    b0.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId v0 = add(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  // Path A: 4-lane vector FXC trunc(v0) -> Round -> ExtractLane 0 -> FloatToInt
+  const ValueId vFrc = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Frc, v0});
+  const ValueId vNegFrc = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vFrc});
+  const ValueId vFlr = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, v0, vNegFrc});
+  const ValueId vNz = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, vNegFrc, vFrc});
+  const ValueId vNegX = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, v0});
+  const ValueId vLt0 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, v0, vNegX});
+  const ValueId vTr = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vLt0, vNz, vFlr});
+  const ValueId vRnd = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, vTr});
+  const ValueId vS0 = add(ValueType::f32Ty(1u), ExtractLane{vRnd, 0u});
+  const ValueId iA = add(ValueType::i32Ty(1u), UnaryOp{UnaryKind::FloatToInt, vS0});
+  const ValueId fA = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::IntToFloat, iA});
+
+  // Path B: Cross-lane swizzled FXC trunc(v0.y) matching vs_1mova.metal (commuted Add/Mad)
+  const ValueId xVec = add(ValueType::f32Ty(4u), Swizzle{v0, {1u, 1u, 1u, 1u}, 4u});
+  const ValueId sFrc = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Frc, xVec});
+  const ValueId sFrcY = add(ValueType::f32Ty(4u), Swizzle{sFrc, {1u, 1u, 1u, 1u}, 4u});
+  const ValueId sNegFrcY = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg,
+                                                             add(ValueType::f32Ty(1u), ExtractLane{sFrc, 1u})});
+  const ValueId sNegFrcVec =
+      add(ValueType::f32Ty(4u), ConstructVec{{sNegFrcY, sNegFrcY, sNegFrcY, sNegFrcY}, 4u});
+  const ValueId sFlr = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, sNegFrcVec, xVec});
+  const ValueId sNz = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, sNegFrcVec, sFrcY});
+  const ValueId sNegX = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, xVec});
+  const ValueId sLt0 = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, xVec, sNegX});
+  const ValueId sLt0X = add(ValueType::f32Ty(4u), Swizzle{sLt0, {0u, 0u, 0u, 0u}, 4u});
+  const ValueId sNzY = add(ValueType::f32Ty(4u), Swizzle{sNz, {1u, 1u, 1u, 1u}, 4u});
+  const ValueId sFlrZ = add(ValueType::f32Ty(4u), Swizzle{sFlr, {2u, 2u, 2u, 2u}, 4u});
+  const ValueId sTr = add(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, sNzY, sLt0X, sFlrZ});
+  const ValueId sRnd = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Round, sTr});
+  const ValueId sS0 = add(ValueType::f32Ty(1u), ExtractLane{sRnd, 0u});
+  const ValueId iB = add(ValueType::i32Ty(1u), UnaryOp{UnaryKind::FloatToInt, sS0});
+  const ValueId fB = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::IntToFloat, iB});
+
+  const ValueId one = add(ValueType::f32Ty(1u), ConstFloat{1.0f});
+  const ValueId outV = add(ValueType::f32Ty(4u), ConstructVec{{fA, fB, one, one}, 4u});
+  (void)add(ValueType::voidTy(), StoreOutput{OutputId{0u}, outV});
+  b0.terminator = Return{};
+  fsIr.blocks = {std::move(b0)};
+  fsIr.structuredBody = {BlockNode{BlockId{0u}}};
+
+  check(verifyIr(fsIr).has_value(), "FXC trunc MOVA IR invalid");
+  const auto vsAir = emitSsaIrToMetallib(vsIr);
+  const auto fsRes = emitSsaIrToMetallibWithTrace(fsIr);
+  check(vsAir.has_value() && fsRes.has_value(), "FXC trunc MOVA AIR emit failed");
+
+  // Neither `<resId> CAST <srcId> 4 ` (kCastFpToSi) may take the result of `CALL air.fast_round`.
+  std::set<std::string> roundIds;
+  std::istringstream iss(fsRes->trace.traceV1Text);
+  std::string line;
+  u32 fpToSiCount = 0u;
+  while (std::getline(iss, line)) {
+    std::istringstream ls(line);
+    std::string resId, op;
+    if (!(ls >> resId >> op)) continue;
+    if (op == "CALL") {
+      std::string callee;
+      if ((ls >> callee) && callee.find("air.fast_round") != std::string::npos) {
+        roundIds.insert(resId);
+      }
+    } else if (op == "CAST") {
+      std::string srcId, castCode;
+      if ((ls >> srcId >> castCode) && castCode == "4") {
+        ++fpToSiCount;
+        check(!roundIds.contains(srcId),
+              "expected FXC trunc MOVA kCastFpToSi to bypass air.fast_round, line=" + line);
+      }
+    }
+  }
+  check(fpToSiCount == 2u,
+        "expected 2 direct kCastFpToSi ops in FXC trunc MOVA test, got " +
+            std::to_string(fpToSiCount));
+
+  id<MTLLibrary> vsLib = loadMetallib(device, vsAir->metallibBytes, "fxc-trunc VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsRes->emit.metallibBytes, "fxc-trunc FS");
+  MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+  psoDesc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
+  psoDesc.fragmentFunction = [fsLib newFunctionWithName:@"fragmentMain"];
+  psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+  MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat4;
+  vd.attributes[0].offset = 0u;
+  vd.attributes[0].bufferIndex = 1u;
+  vd.attributes[1].format = MTLVertexFormatFloat4;
+  vd.attributes[1].offset = 16u;
+  vd.attributes[1].bufferIndex = 1u;
+  vd.layouts[1].stride = 32u;
+  vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  psoDesc.vertexDescriptor = vd;
+  NSError* pErr = nil;
+  id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                          error:&pErr];
+  check(pso != nil, "fxc-trunc PSO failed");
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+  struct Vtx {
+    float pos[4];
+    float attr[4];
+  };
+  auto runDraw = [&](float x) -> std::array<float, 4> {
+    const Vtx verts[3] = {
+        {{-1.0f, -1.0f, 0.0f, 1.0f}, {x, x, x, x}},
+        {{3.0f, -1.0f, 0.0f, 1.0f}, {x, x, x, x}},
+        {{-1.0f, 3.0f, 0.0f, 1.0f}, {x, x, x, x}},
+    };
+    id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                             length:sizeof(verts)
+                                            options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> q = [device newCommandQueue];
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "fxc-trunc draw CB failed");
+    std::array<float, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:4 * sizeof(float) * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px;
+  };
+
+  const std::array<float, 9> xs = {-3.7f, -3.5f, -3.0f, -0.5f, -0.1f, 0.0f, 0.4f, 0.5f, 3.7f};
+  for (float x : xs) {
+    const auto px = runDraw(x);
+    const float exp = static_cast<float>(static_cast<int>(x));
+    check(px[0] == exp && px[1] == exp,
+          "FXC trunc MOVA mismatch for x=" + std::to_string(x) + " got=(" +
+              std::to_string(px[0]) + "," + std::to_string(px[1]) + ") exp=" +
+              std::to_string(exp));
+  }
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -1496,6 +1885,8 @@ int main() {
       testRoundElisionAndBoolMaskCache(device);
       testNarrowedPhiAndPowNegHalfGpuParity(device);
       testTier1AndTier2RsqGpuParity(device);
+      testGuardedArcpRcpGpuParity(device);
+      testFxcTruncMovaDirectFpToSiGpuParity(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {

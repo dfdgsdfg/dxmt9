@@ -289,4 +289,84 @@ theorem nc_cross_rejects_missing_required_section :
       "cross: missing required section 'D3DBC'" = true := by
   decide
 
+-- 15. Heaven-style vs_3_0 ColMajorMat4 (mul + 3*mad) and RowMajorMat4 / partial-TC controls
+private def mkColMat4Vs (defReg : Option Nat := none) (dropW : Bool := false)
+    (writeZwBeforeXy : Bool := false) : DecodedD3dbc :=
+  let defInst : Array D3dbcInst := match defReg with
+    | some r => #[{ opcode := 81, controls := 0, predicated := false, coissue := false,
+                    predicateToken := 0, operands := #[0xa00f0000 ||| r.toUInt32],
+                    relAddrTokens := #[0] }]
+    | none => #[]
+  let wInst : Array D3dbcInst :=
+    if dropW then
+      #[{ opcode := 1, controls := 0, predicated := false, coissue := false,
+          predicateToken := 0, operands := #[0xe00f0000, 0x80e40000], relAddrTokens := #[0, 0] }]
+    else
+      #[{ opcode := 4, controls := 0, predicated := false, coissue := false,
+          predicateToken := 0, operands := #[0xe00f0000, 0xa0e40003, 0x90ff0000, 0x80e40000],
+          relAddrTokens := #[0, 0, 0, 0] }]
+  let zwInst : Array D3dbcInst :=
+    if writeZwBeforeXy then
+      #[{ opcode := 4, controls := 0, predicated := false, coissue := false,
+          predicateToken := 0, operands := #[0xe00c0001, 0x90e40001, 0xa0e40004, 0xa0e40004],
+          relAddrTokens := #[0, 0, 0, 0] }]
+    else #[]
+  let decls : Array D3dbcInst := #[
+    { opcode := 31, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x80000000, 0x900f0000], relAddrTokens := #[0, 0] },
+    { opcode := 31, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x80000005, 0x900f0001], relAddrTokens := #[0, 0] },
+    { opcode := 31, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x80000000, 0xe00f0000], relAddrTokens := #[0, 0] },
+    { opcode := 31, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x80000005, 0xe00f0001], relAddrTokens := #[0, 0] }
+  ]
+  let body : Array D3dbcInst := #[
+    { opcode := 5, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x800f0000, 0xa0e40001, 0x90550000], relAddrTokens := #[0, 0, 0] },
+    { opcode := 4, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x800f0000, 0xa0e40000, 0x90000000, 0x80e40000], relAddrTokens := #[0, 0, 0, 0] },
+    { opcode := 4, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x800f0000, 0xa0e40002, 0x90aa0000, 0x80e40000], relAddrTokens := #[0, 0, 0, 0] }
+  ]
+  let movTc : D3dbcInst :=
+    { opcode := 1, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0xe0030001, 0x90e40001], relAddrTokens := #[0, 0] }
+  { isVs := true, major := 3, minor := 0, usesTexture := false, samplerTexTypes := #[],
+    insts := decls ++ defInst ++ body ++ wInst ++ zwInst ++ #[movTc] }
+
+theorem pc_cross_col_mat4_vs_recognized :
+    d3dbcVsPosTransformFacts (mkColMat4Vs none false false) =
+      ({ kind := 2, constRegs := [0, 1, 2, 3] }, [0, -1, -1, -1, -1, -1, -1, -1]) := by decide
+
+theorem nc_cross_col_mat4_def_override_rejected :
+    (d3dbcVsPosTransformFacts (mkColMat4Vs (some 3) false false)).1.kind = 0 := by decide
+
+theorem nc_cross_col_mat4_missing_axis_rejected :
+    (d3dbcVsPosTransformFacts (mkColMat4Vs none true false)).1.kind = 0 := by decide
+
+theorem pc_cross_col_mat4_zw_before_xy_keeps_tc0 :
+    d3dbcVsPosTransformFacts (mkColMat4Vs none false true) =
+      ({ kind := 2, constRegs := [0, 1, 2, 3] }, [0, -1, -1, -1, -1, -1, -1, -1]) := by decide
+
+theorem nc_cross_col_mat4_const_reg_mismatch_rejected :
+    let m := { mkBasePsIr false false none with isVs := true, samplers := #[] }
+    let prog := mkColMat4Vs none false false
+    let emptyDecls : LowerDecls :=
+      { defInts := [], defBools := [], scratchKinds := [],
+        inputMeta := [], outputMeta := [], samplerMeta := [] }
+    let b : CrossBundle := {
+      usageClaim := {
+        isVs := true, samplerMask := 0,
+        vsPosTransformKind := 2, vsPosConstRegs := [4, 5, 6, 7] }
+      tbdrCtx := mkBaseTbdrCtx
+      airTrace := some { mode := .strict, preIr := m, expIr := m,
+                         air := { mkDummyAir #[] with isVs := true },
+                         witness := emptyAirWitness }
+      d3dbcTrace := some { strictFloat := false, rawWords := #[], cppDecoded := prog,
+                           decls := emptyDecls, ir := m, body := [] }
+    }
+    errMsgEq (validateCrossChecks b m) "cross: D3DBC usage facts mismatch usageClaim" = true := by
+  decide
+
 end Dxmt9CrossValidator

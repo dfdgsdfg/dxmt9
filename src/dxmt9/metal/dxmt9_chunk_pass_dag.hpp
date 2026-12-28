@@ -148,6 +148,8 @@ public:
     std::uint8_t sampledTexCount = 0u;
     std::uint8_t pendingClearAspects = 0u;
     std::uint8_t colorWrittenMask = 0u;
+    std::uint8_t fullOverwriteColorMask = 0u;
+    bool fullOverwriteDepth = false;
     std::uint32_t flushTriggerRecordIndex = kInvalidIndex;
     std::uint8_t flushLiveAspects = 0x7u;
     std::uint8_t flushLiveColorMask = 0xfu;
@@ -323,7 +325,8 @@ public:
             typename ResolveSurfaceIsMsaaFn = std::nullptr_t,
             typename ResolveSurfaceIsDiscardableFn = std::nullptr_t,
             typename ResolveSampledTexIsWritableFn = std::nullptr_t,
-            typename ResolveClearRectsCoverFn = std::nullptr_t>
+            typename ResolveClearRectsCoverFn = std::nullptr_t,
+            typename ResolveFullscreenOverwriteFn = std::nullptr_t>
   bool build(std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
              std::uint32_t recordCount, const DirectEncodeState& initialState,
              bool omitUnusedDsPass, bool perNRecordsEnabled, std::uint32_t perNMidChunkCap,
@@ -337,7 +340,10 @@ public:
              ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr,
              bool inPassQuerySupported = false, bool initialOcclusionQueryActive = false,
              bool localPrevalidated = false, bool inPassClearSupported = false,
-             ResolveClearRectsCoverFn&& resolveClearRectsCover = nullptr) noexcept {
+             ResolveClearRectsCoverFn&& resolveClearRectsCover = nullptr,
+             ResolveFullscreenOverwriteFn&& resolveFullscreenOverwrite = nullptr,
+             DirectEncodeState* fsScratch = nullptr,
+             std::span<const DirectWireBufferSnapshot> localBufferSnapshots = {}) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
@@ -349,6 +355,18 @@ public:
       dagCacheGen_ = 1u;
     }
     const std::uint32_t curGen = dagCacheGen_;
+    constexpr bool kHasFullscreenOverwriteFn =
+        !std::is_same_v<std::decay_t<ResolveFullscreenOverwriteFn>, std::nullptr_t>;
+    bool useFsScratch = false;
+    bool sawUpload = false;
+    if constexpr (kHasFullscreenOverwriteFn) {
+      if (fsScratch != nullptr) {
+        fsScratch->setUmaConstRing(initialState.umaConstRingCpuData,
+                                   initialState.umaConstRingCapacity);
+        fsScratch->copyLogicalStateFrom(initialState);
+        useFsScratch = true;
+      }
+    }
 
     auto surfaceDiscardMask = [&](core::Handle h) noexcept -> std::uint8_t {
       if constexpr (!std::is_same_v<std::decay_t<ResolveSurfaceIsDiscardableFn>, std::nullptr_t>) {
@@ -703,10 +721,16 @@ public:
         const auto kind = classifyDirectWireOpcode(rec.type);
 
         if (kind == DirectWireOpcodeClass::ConstantUpload) {
+          if constexpr (kHasFullscreenOverwriteFn) {
+            if (useFsScratch && !fsScratch->applyConstantRecord(rec.type, payload)) {
+              useFsScratch = false;
+            }
+          }
           continue;
         }
         if (kind == DirectWireOpcodeClass::UploadCommit &&
             rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
+          sawUpload = true;
           // A buffer UploadCommit after the last draw of the preceding pass
           // must not be swallowed into the next pass's segment span; advance
           // `nextSegmentStart` past the upload whenever no pending clear is
@@ -956,6 +980,17 @@ public:
             }
           }
 
+          if (kind == DirectWireOpcodeClass::ApplyState || kind == DirectWireOpcodeClass::Draw) {
+            if constexpr (kHasFullscreenOverwriteFn) {
+              if (useFsScratch) {
+                const bool applied =
+                    validated ? fsScratch->applyValidatedSparseSections(payload, curHandles)
+                              : fsScratch->applySparseSections(payload, curHandles);
+                if (!applied) useFsScratch = false;
+              }
+            }
+          }
+
           if (kind == DirectWireOpcodeClass::Draw) {
             const std::uint8_t boundRtMask = st.boundRtMask;
             const std::uint8_t drawColorMask = st.drawColorMask;
@@ -1102,6 +1137,44 @@ public:
                 if (!trackSurface(passDs.value, dsId, surfaceDiscardMask(passDs))) return false;
                 if (writes.count < writes.owningTextures.size()) {
                   writes.owningTextures[writes.count++] = dsId;
+                }
+              }
+              if constexpr (kHasFullscreenOverwriteFn) {
+                const bool isUpDraw = (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                                       rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
+                if (useFsScratch && (!sawUpload || isUpDraw) &&
+                    (drawHdr.primitiveType == 4u || drawHdr.primitiveType == 5u) &&
+                    (drawHdr.primitiveCount == 1u || drawHdr.primitiveCount == 2u)) {
+                  std::span<const std::byte> upV{};
+                  std::span<const std::byte> upI{};
+                  if (isUpDraw) {
+                    for (unsigned sec = 0u; sec < drawHdr.sectionCount; ++sec) {
+                      D9CCommandChunkWireSectionDesc desc{};
+                      std::memcpy(&desc, secDescs + sec, sizeof(desc));
+                      if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
+                        upV = payload.subspan(desc.payloadOffset, desc.byteSize);
+                      } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
+                        upI = payload.subspan(desc.payloadOffset, desc.byteSize);
+                      }
+                    }
+                  }
+                  const std::span<const DirectWireBufferSnapshot> snaps =
+                      inLookahead ? std::span<const DirectWireBufferSnapshot>{}
+                                  : localBufferSnapshots;
+                  const PendingClearState* pendingPtr =
+                      st.pendingClear.aspects != 0u ? &st.pendingClear : nullptr;
+                  const std::uint8_t ov = resolveFullscreenOverwrite(*fsScratch, rec.type, drawHdr,
+                                                                     snaps, upV, upI, pendingPtr);
+                  std::uint8_t presentMask = 0u;
+                  for (std::size_t s = 0u; s < passEv.rtHandles.size(); ++s) {
+                    if (passEv.rtHandles[s] != 0u &&
+                        !isAliasedAttachment(passEv, passEv.rtOwningTex[s])) {
+                      presentMask |= static_cast<std::uint8_t>(1u << s);
+                    }
+                  }
+                  passEv.fullOverwriteColorMask = static_cast<std::uint8_t>(ov & presentMask);
+                  passEv.fullOverwriteDepth = (passDs && !isAliasedAttachment(passEv, passEv.dsOwningTex) &&
+                                               (ov & 0x10u) != 0u);
                 }
               }
 
@@ -1890,7 +1963,7 @@ private:
       // Pre-pass liveness propagation (reads/loads + sampled textures):
       for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {
         if (ev.rtHandles[s] == 0u) continue;
-        if ((ev.pendingClearAspects & 1u) != 0u) {
+        if ((ev.pendingClearAspects & 1u) != 0u || (ev.fullOverwriteColorMask & (1u << s)) != 0u) {
           clearLiveByHandle(ev.rtHandles[s], 9u);
         } else if ((strippedColorMask & (1u << s)) == 0u || ev.openAtChunkEnd) {
           setLiveByOwningId(ev.rtOwningTex[s], 1u);
@@ -1907,7 +1980,7 @@ private:
         const bool passMayReadDepth = !hasColorRt || ev.openAtChunkEnd || ev.usesDepth;
         const bool passMayReadStencil =
             (!hasColorRt && !ev.usesDepth) || ev.openAtChunkEnd || ev.usesStencil;
-        if ((ev.pendingClearAspects & 2u) != 0u) {
+        if ((ev.pendingClearAspects & 2u) != 0u || ev.fullOverwriteDepth) {
           clearLiveByHandle(ev.dsHandle, 2u);
         } else if (passMayReadDepth) {
           setLiveByOwningId(ev.dsOwningTex, 2u);

@@ -772,7 +772,7 @@ def symIrUnaryLane (mm : MathMode) (op : UnaryKind) (srcTy : ScalarType) (s : Sy
   | .ddy => .un .fddy s
   | .castF32ToF16 => .un .fpTrunc s
   | .castF16ToF32 => .un .fpExt s
-  | .floatToInt => .un .fpToSi (mkFround s)
+  | .floatToInt => mkFpToSi (mkFround s)
   | .intToFloat => if srcTy == .uint32 then .un .uiToFp s else .un .siToFp s
   | .not => .un .bNot s
 
@@ -1165,7 +1165,7 @@ def symAirParam : AirParamRole → SymVal
 
 def symAirBinopLane (mm : MathMode) (vlk : Nat → Nat → Nat)
     (inTy : Nat → Option ScalarType) (varTy : Nat → Option ScalarType)
-    (opCode : Nat) (fm : Bool) (a b : SymS) : Option SymS :=
+    (opCode : Nat) (fm arcpOnly : Bool) (a b : SymS) : Option SymS :=
   if a = sUndef ∨ b = sUndef then some sUndef
   else
     let ta := symInferScalar inTy varTy a
@@ -1194,7 +1194,11 @@ def symAirBinopLane (mm : MathMode) (vlk : Nat → Nat → Nat)
       | 0 => some (.bin (.fbin .add fm) a b)
       | 1 => some (mkFsub fm a b)
       | 2 => some (mkFmul mm fm a b)
-      | 4 => some (mkFdiv mm vlk fm a b)
+      | 4 =>
+        if arcpOnly then
+          if mm == .fastMath then some (.bin .fdivArcp a b) else none
+        else
+          some (mkFdiv mm vlk fm a b)
       | _ => some sUndef
     else none
 
@@ -1338,7 +1342,8 @@ def symExecAirInst (mm : MathMode) (isVs isEntryBlock : Bool) (maxConstIdx : Nat
       match symAirLookup? st.vals lhs, symAirLookup? st.vals rhs with
       | some lv, some rv =>
         let fm := (fmf != 0)
-        let res := List.zipWith (symAirBinopLane mm vlk inTy varTy code fm) lv.asVec rv.asVec
+        let arcpOnly := (fmf == 16)
+        let res := List.zipWith (symAirBinopLane mm vlk inTy varTy code fm arcpOnly) lv.asVec rv.asVec
         if res.all Option.isSome then
           bind (.vec (res.map (fun o => o.getD sUndef)))
         else { st with ok := false }
@@ -2135,6 +2140,10 @@ theorem evalSymS_symInferScalar (O : ExtOracle) (mm : MathMode) (env : RuntimeEn
       simp only [symInferScalar, SymS.inferScalar, Option.some.injEq] at ht; subst ht
       simp only [evalSymS, evalSymBinary]
       cases evalSymS O mm env irE hist a <;> cases evalSymS O mm env irE hist b <;> simp [svalHasScalar]
+    | fdivArcp =>
+      simp only [symInferScalar, SymS.inferScalar, Option.some.injEq] at ht; subst ht
+      simp only [evalSymS, evalSymBinary]
+      cases evalSymS O mm env irE hist a <;> cases evalSymS O mm env irE hist b <;> simp [svalHasScalar]
     | fmin | fmax | slt | sge =>
       simp only [symInferScalar, SymS.inferScalar, Option.some.injEq] at ht; subst ht
       simp only [evalSymS, evalSymBinary]
@@ -2330,10 +2339,10 @@ theorem evalSymS_symAirBinopLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Mat
     (hInTy : ∀ iid t, inTy iid = some t → ∃ info, cfg.inputs[iid]? = some info ∧ t = irInputInfoScalar cfg.isVs info)
     (hVarTy : ∀ id lane, match varTy id with | some t => svalHasScalar t ((irE id).getD lane .vUndef) | none => True)
     (hScTy : ∀ sid ver idx lane, svalHasScalar .float32 ((hist sid ver idx).getD lane .vUndef))
-    (opCode : Nat) (fm : Bool) (a b res : SymS)
-    (hRes : symAirBinopLane mm vlk inTy varTy opCode fm a b = some res) :
+    (opCode : Nat) (fm arcpOnly : Bool) (a b res : SymS)
+    (hRes : symAirBinopLane mm vlk inTy varTy opCode fm arcpOnly a b = some res) :
     evalSymS O mm env irE hist res =
-      evalAirBinopCode O opCode fm (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b) := by
+      evalAirBinopCode O opCode fm arcpOnly (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b) := by
   unfold symAirBinopLane at hRes
   by_cases hUnd : a = sUndef ∨ b = sUndef
   · simp only [hUnd, ↓reduceIte, Option.some.injEq] at hRes
@@ -2404,8 +2413,16 @@ theorem evalSymS_symAirBinopLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Mat
             cases hRes; rw [evalSymS_mkFmul O hL]; simp only [evalSymS, evalSymBinary]
             rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]
           | 4 =>
-            cases hRes; rw [evalSymS_mkFdiv O hL mm env irE hist vlk hVlk]; simp only [evalSymS, evalSymBinary]
-            rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]
+            cases hArcp : arcpOnly
+            · simp only [hArcp, Bool.false_eq_true, and_self, ↓reduceIte, Option.some.injEq] at hRes
+              subst hRes; rw [evalSymS_mkFdiv O hL mm env irE hist vlk hVlk]; simp only [evalSymS, evalSymBinary]
+              rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]
+            · simp only [hArcp, ↓reduceIte] at hRes
+              cases hmm : (mm == .fastMath)
+              · simp [hmm] at hRes
+              · simp only [hmm, and_self, ↓reduceIte, Option.some.injEq] at hRes
+                subst hRes; simp only [evalSymS, evalSymBinary]
+                rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]
           | 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | _ + 13 =>
             cases hRes; simp only [evalSymS, evalSymLeaf]
             rcases ha with ha | ⟨x, ha⟩ <;> rcases hb with hb | ⟨y, hb⟩ <;> simp [ha, hb, evalAirBinopCode]

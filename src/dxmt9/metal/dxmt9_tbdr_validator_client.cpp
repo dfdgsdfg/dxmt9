@@ -71,7 +71,8 @@ std::pair<std::int64_t, std::uint64_t> floatToExactRat(float v) noexcept {
   return {static_cast<std::int64_t>(scaled), kMaxDen};
 }
 
-void writeEventLine(std::ostringstream& os, const ChunkPassDag::DagEvent& ev) {
+void writeEventLine(std::ostringstream& os, const ChunkPassDag::DagEvent& ev,
+                    bool emitFullOverwrite = false) {
   os << "E " << static_cast<unsigned>(ev.kind);
   for (std::size_t s = 0u; s < 4u; ++s)
     os << ' ' << ev.rtHandles[s];
@@ -105,6 +106,10 @@ void writeEventLine(std::ostringstream& os, const ChunkPassDag::DagEvent& ev) {
     os << ' ' << ev.sampledTexIds[k];
   }
   os << '\n';
+  if (emitFullOverwrite && (ev.fullOverwriteColorMask != 0u || ev.fullOverwriteDepth)) {
+    os << "FO " << static_cast<unsigned>(ev.fullOverwriteColorMask) << ' '
+       << (ev.fullOverwriteDepth ? 1u : 0u) << '\n';
+  }
 }
 
 void writeAffineConst5(std::ostringstream& os, const PsAffineConst& c) {
@@ -176,7 +181,7 @@ std::string serializeDagTraceV1(const ChunkPassDag& dag) {
        << static_cast<unsigned>(ts.crossFrameDiscardMask) << '\n';
   }
   for (const auto& ev : dag.events()) {
-    writeEventLine(os, ev);
+    writeEventLine(os, ev, /*emitFullOverwrite=*/true);
   }
   os << "DAG_END " << tc << ' ' << dag.events().size() << '\n';
   return os.str();

@@ -1647,6 +1647,10 @@ struct DirectMetalEncoder::ChunkSession {
           options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords && options.midChunkCap != 0u;
       const bool chunkEndCanDefer =
           options.deferEndOfChunkClose && !chunk.hasPresent && !chunk.hasReadback;
+      if (!enc.inspectScratchState_) {
+        enc.inspectScratchState_ = std::make_unique<DirectEncodeState>();
+        enc.inspectScratchState_->bindToCurrentThread();
+      }
       (void)passDag_.build(
           std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
           std::span<const DirectWireHandleRef>(chunk.handles), header.recordCount, state_, true,
@@ -1669,7 +1673,15 @@ struct DirectMetalEncoder::ChunkSession {
               const D9CViewport& vp, const D9CRect& sc, bool scEn,
               std::span<const D9CRect> rects) {
             return ops.resolveClearRectsCoverAttachment(rts, ds, clearFlags, vp, sc, scEn, rects);
-          });
+          },
+          [&](const DirectEncodeState& fsState, std::uint32_t recType,
+              const D9CCommandChunkWireDrawHeader& drawHdr,
+              std::span<const DirectWireBufferSnapshot> snaps, std::span<const std::byte> upV,
+              std::span<const std::byte> upI, const PendingClearState* pend) {
+            return ops.computeFullscreenOpaqueOverwriteMask(fsState, recType, drawHdr, snaps, upV,
+                                                            upI, pend);
+          },
+          enc.inspectScratchState_.get(), chunk.bufferSnapshots);
     }
     ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                  std::span<const DirectWireHandleRef>(chunk.handles),

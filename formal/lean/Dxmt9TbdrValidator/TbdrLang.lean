@@ -60,6 +60,8 @@ structure DagEventTrace where
   isLookahead : Bool := false
   continuesInLookahead : Bool := false
   continuesAfterQuery : Bool := false
+  fullOverwriteColorMask : Nat := 0
+  fullOverwriteDepth : Bool := false
   -- Claimed outputs produced by C++ ChunkPassDag
   claimedValid : Bool := false
   claimedColorDiscardMask : Nat := 0

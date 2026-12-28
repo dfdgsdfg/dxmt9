@@ -129,6 +129,14 @@ def parseDagTraceV1 (lines : List String) : Except String DagTrace := do
             crossFrameDiscardMask := ← parseNatE mS "T.m" }
         | "E" :: evToks =>
           events := events.push (← parseEventToks evToks)
+        | ["FO", colMaskS, depthS] =>
+          if events.isEmpty then throw "FO without preceding E line"
+          let colMask ← parseNatE colMaskS "FO.colMask"
+          let depth ← parseBoolE depthS "FO.depth"
+          let idx := events.size - 1
+          let prev := events[idx]!
+          events := events.set! idx {
+            prev with fullOverwriteColorMask := colMask, fullOverwriteDepth := depth }
         | ["DAG_END", tCntS, eCntS] =>
           let expT ← parseNatE tCntS "DAG_END.tracked"
           let expE ← parseNatE eCntS "DAG_END.events"

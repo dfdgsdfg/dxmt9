@@ -493,6 +493,60 @@ int main(int argc, char** argv) {
         "DAG second build failed");
     verifyValid(client, serializeDagTraceV1(dag), 0, "dag_overwrite_clear");
   }
+  {
+    SimpleChunk ch;
+    ch.addRt(0u, 0u);  // Pass 0 writes RT0 (h=2, ow=10)
+    ch.addDraw();
+    ch.addRt(0u, 2u);  // Pass 1 writes scratch RT1 (h=4, ow=20) to split pass
+    ch.addDraw();
+    ch.addRt(0u, 0u);  // Pass 2 overwrites RT0 via full-overwrite draw (no clear!)
+    ch.addDraw();
+    ch.seal();
+    DirectEncodeState init{};
+    init.bindToCurrentThread();
+    DirectEncodeState scratch{};
+    scratch.bindToCurrentThread();
+    ChunkPassDag dag;
+    auto clearFactsFn = [](const std::array<core::Handle, 4>& rts, core::Handle ds,
+                           std::uint32_t flags, const D9CViewport&, const D9CRect&,
+                           bool scissorEn) noexcept -> PendingClearEligibilityInput {
+      PendingClearEligibilityInput f{};
+      f.scissorEnabled = scissorEn;
+      f.scissorCoversAttachment = !scissorEn;
+      f.viewportCoversAttachment = true;
+      f.requestedAspects = static_cast<std::uint8_t>(flags & 0x7u);
+      f.backingPresentAspects =
+          static_cast<std::uint8_t>((rts[0] ? 1u : 0u) | (ds ? (2u | 4u) : 0u));
+      f.preservesUnclearedAspects = true;
+      return f;
+    };
+    std::uint32_t foCalls = 0u;
+    auto foFn = [&](const DirectEncodeState&, std::uint32_t, const D9CCommandChunkWireDrawHeader&,
+                    std::span<const DirectWireBufferSnapshot>, std::span<const std::byte>,
+                    std::span<const std::byte>, const PendingClearState*) noexcept -> std::uint8_t {
+      ++foCalls;
+      return (foCalls == 3u) ? 1u : 0u;
+    };
+    check(
+        dag.build(
+            ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), init, true, false, 0u,
+            false, mockOwning, mockOwning,
+            [](core::Handle, core::Handle, std::uint32_t) noexcept -> std::uint32_t { return 0u; },
+            clearFactsFn, {}, nullptr, nullptr, nullptr, false, false, false, false, nullptr, foFn,
+            &scratch, {}),
+        "DAG full-overwrite build failed");
+    const std::string foTrace = serializeDagTraceV1(dag);
+    check(foTrace.find("FO 1 0\n") != std::string::npos,
+          "expected FO 1 0 line in DAG_TRACE_V1");
+    check((dag.events()[0].hints.colorDiscardMask & 1u) != 0u,
+          "expected Pass 0 RT0 store discarded by Pass 2 FO kill edge");
+    verifyValid(client, foTrace, 0, "dag_full_overwrite_kills_prior_rt0");
+    auto badFoTrace = foTrace;
+    const auto foPos = badFoTrace.find("FO 1 0\n");
+    check(foPos != std::string::npos, "FO 1 0 anchor missing");
+    badFoTrace.erase(foPos, 7u);
+    verifyReject(client, badFoTrace, 0, "dag_strip_fo_breaks_rt0_discard");
+  }
 
   // ── 2. Reorder positive cases ─────────────────────────────────────────────
   std::string reorderGoodSample;

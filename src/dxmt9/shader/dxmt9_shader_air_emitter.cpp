@@ -128,7 +128,6 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   i32x3Ty = b.getVectorTy(b.i32Ty, 3u);
   i32x4Ty = b.getVectorTy(b.i32Ty, 4u);
   boolx4Ty = b.getVectorTy(b.i1Ty, 4u);
-  f32ConstPtrTy = b.getPointerTy(b.f32Ty, kAddrSpaceConstant);
   f32x4ConstPtrTy = b.getPointerTy(f32x4Ty, kAddrSpaceConstant);
   sampleResultTy = b.getStructTy(std::array<u32, 2>{f32x4Ty, b.i8Ty}, false);
   halfSampleResultTy = b.getStructTy(std::array<u32, 2>{f16x4Ty, b.i8Ty}, false);
@@ -1227,12 +1226,6 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                       ? (isVs ? uniform::vsDirectBankLocalOffset(std::min(x.index, maxConstIdx))
                               : (std::min(x.index, maxConstIdx) & 31u))
                       : x.index;
-              if (isScalarConstBankLoad(i)) {
-                const u32 lane = static_cast<u32>(std::countr_zero(eff));
-                loadConstIdxConstIdx[i] =
-                    b.getOrAddConstInt(b.i32Ty, static_cast<i64>(effectiveIdx * 4u + lane));
-                return;
-              }
               loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(effectiveIdx));
             },
             [&](const LoadConstInt& x) {

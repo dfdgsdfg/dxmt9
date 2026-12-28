@@ -130,12 +130,12 @@ def evalAirParam (env : RuntimeEnv) : AirParamRole → AirVal
   | .texture idx d sh hf tt => .ptr (.texture idx d sh hf tt)
   | .sampler idx => .ptr (.sampler idx)
 
-def evalAirBinopCode (O : ExtOracle) (opCode : Nat) (fm : Bool) (a b : SVal) : SVal :=
+def evalAirBinopCode (O : ExtOracle) (opCode : Nat) (fm arcpOnly : Bool) (a b : SVal) : SVal :=
   match opCode, a, b with
   | 0, .vF32 x, .vF32 y => .vF32 (O.fbin .add fm x y)
   | 1, .vF32 x, .vF32 y => .vF32 (O.fbin .sub fm x y)
   | 2, .vF32 x, .vF32 y => .vF32 (O.fbin .mul fm x y)
-  | 4, .vF32 x, .vF32 y => .vF32 (O.fbin .div fm x y)
+  | 4, .vF32 x, .vF32 y => .vF32 (if arcpOnly then O.fdivArcp x y else O.fbin .div fm x y)
   | 0, .vI32 x, .vI32 y => .vI32 (x + y)
   | 1, .vI32 x, .vI32 y => .vI32 (x - y)
   | 2, .vI32 x, .vI32 y => .vI32 (x * y)
@@ -309,8 +309,9 @@ def evalAirInst (O : ExtOracle) (_mm : MathMode) (isVs : Bool) (env : RuntimeEnv
   match inst.op with
   | .binop code lhs rhs fmf =>
     let fm := (fmf != 0)
+    let arcpOnly := (fmf == 16)
     let av := (st.vals lhs).asVec; let bv := (st.vals rhs).asVec
-    .cont (bind (.vec (List.zipWith (fun x y => evalAirBinopCode O code fm x y) av bv)))
+    .cont (bind (.vec (List.zipWith (fun x y => evalAirBinopCode O code fm arcpOnly x y) av bv)))
   | .cast src castOp dstScalar _ =>
     match st.vals src with
     | .ptr p => .cont (bind (.ptr p))

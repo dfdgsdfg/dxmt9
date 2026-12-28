@@ -2932,6 +2932,604 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts,
   return stats;
 }
 
+// ============================================================================
+// Pass 5: Certified Conditional-Block Scheduling Split (`splitHeavyCondBlocks`)
+// Matches `Dxmt9MslValidator.SplitCondBlock` bit-for-bit.
+// ============================================================================
+
+namespace {
+
+constexpr u32 kSplitTriggerSamples = 16u;
+constexpr u32 kSplitTriggerInsts = 256u;
+constexpr u32 kSplitTargetSamples = 8u;
+constexpr u32 kSplitTargetInsts = 160u;
+constexpr u32 kSplitMinTailSamples = 4u;
+constexpr u32 kSplitMinTailInsts = 80u;
+constexpr u32 kSplitCutSearchHalfWindow = 32u;
+constexpr u32 kSplitMaxSplitsPerModule = 24u;
+
+void collectTermSuccIds(const Terminator& term, std::vector<u32>& out) {
+  out.clear();
+  if (const auto* br = std::get_if<Branch>(&term)) {
+    if (br->target.valid()) out.push_back(br->target.id);
+  } else if (const auto* cbr = std::get_if<CondBranch>(&term)) {
+    if (cbr->thenBlock.valid()) out.push_back(cbr->thenBlock.id);
+    if (cbr->elseBlock.valid()) out.push_back(cbr->elseBlock.id);
+  }
+}
+
+void collectInstNonPhiUses(const InstPayload& p, std::vector<ValueId>& out) {
+  out.clear();
+  if (std::holds_alternative<Phi>(p)) return;
+  collectOperands(p, out);
+}
+
+bool isPureSplittablePayload(const InstPayload& p) noexcept {
+  return !std::holds_alternative<Phi>(p) && !std::holds_alternative<Discard>(p) &&
+         !std::holds_alternative<StoreScratch>(p) && !std::holds_alternative<StoreOutput>(p);
+}
+
+bool isSupportedZeroType(ValueType t) noexcept {
+  if (t.scalar == ScalarType::Float32) {
+    return t.lanes >= 1u && t.lanes <= 4u;
+  }
+  return t.lanes == 1u && (t.scalar == ScalarType::Int32 || t.scalar == ScalarType::UInt32 ||
+                           t.scalar == ScalarType::Bool);
+}
+
+bool isLiveNonVoid(const IrModule& mod, u32 v) noexcept {
+  if (v >= mod.instructions.size()) return false;
+  const auto& inst = mod.instructions[v];
+  return !inst.dead && inst.type.scalar != ScalarType::Void;
+}
+
+ValueId substValIdMap(const std::unordered_map<u32, u32>& phiLookup, ValueId v) noexcept {
+  if (auto it = phiLookup.find(v.id); it != phiLookup.end()) {
+    return ValueId{it->second};
+  }
+  return v;
+}
+
+InstPayload substSplitPayload(const std::unordered_map<u32, u32>& phiLookup,
+                              const InstPayload& p) {
+  auto sv = [&](ValueId v) noexcept { return substValIdMap(phiLookup, v); };
+  auto so = [&](const std::optional<ValueId>& opt) noexcept -> std::optional<ValueId> {
+    if (!opt.has_value()) return std::nullopt;
+    return sv(*opt);
+  };
+  return std::visit(
+      Overloaded{
+          [&](const LoadConstFloat& x) -> InstPayload {
+            return LoadConstFloat{x.index, so(x.relAddr)};
+          },
+          [&](const LoadScratch& x) -> InstPayload { return LoadScratch{x.scratch, sv(x.index)}; },
+          [&](const StoreScratch& x) -> InstPayload {
+            return StoreScratch{x.scratch, sv(x.index), sv(x.value), x.writeMask};
+          },
+          [&](const UnaryOp& x) -> InstPayload { return UnaryOp{x.op, sv(x.src)}; },
+          [&](const BinaryOp& x) -> InstPayload { return BinaryOp{x.op, sv(x.lhs), sv(x.rhs)}; },
+          [&](const TernaryOp& x) -> InstPayload {
+            return TernaryOp{x.op, sv(x.a), sv(x.b), sv(x.c)};
+          },
+          [&](const Swizzle& x) -> InstPayload {
+            return Swizzle{sv(x.src), x.lanes, x.outLanes};
+          },
+          [&](const ExtractLane& x) -> InstPayload { return ExtractLane{sv(x.src), x.lane}; },
+          [&](const ConstructVec& x) -> InstPayload {
+            ConstructVec out = x;
+            for (u8 k = 0u; k < x.count && k < 4u; ++k) {
+              out.elems[k] = sv(x.elems[k]);
+            }
+            return out;
+          },
+          [&](const WriteMaskMerge& x) -> InstPayload {
+            return WriteMaskMerge{sv(x.base), sv(x.value), x.mask};
+          },
+          [&](const SampleTex& x) -> InstPayload {
+            return SampleTex{x.sampler,
+                             x.kind,
+                             sv(x.coord),
+                             so(x.biasOrLod),
+                             so(x.ddx),
+                             so(x.ddy),
+                             x.projected,
+                             x.flip2D,
+                             x.allowPs1StageProjection,
+                             so(x.ps1BumpDelta)};
+          },
+          [&](const Discard& x) -> InstPayload { return Discard{so(x.condition)}; },
+          [&](const StoreOutput& x) -> InstPayload { return StoreOutput{x.output, sv(x.value)}; },
+          [&](const auto& other) -> InstPayload { return other; },
+      },
+      p);
+}
+
+bool wfSplitCondStepCheck(const IrModule& mod, u32 condBb, u32 thenBb, u32 cutPos) {
+  const u32 nBlk = static_cast<u32>(mod.blocks.size());
+  const u32 nInst = static_cast<u32>(mod.instructions.size());
+  if (nBlk == 0u || condBb >= nBlk || thenBb >= nBlk || thenBb == 0u || condBb == thenBb) {
+    return false;
+  }
+  const auto* cbr = std::get_if<CondBranch>(&mod.blocks[condBb].terminator);
+  const auto* tbr = std::get_if<Branch>(&mod.blocks[thenBb].terminator);
+  if (!cbr || !tbr) return false;
+  if (!cbr->thenBlock.valid() || !cbr->elseBlock.valid() || !cbr->cond.valid() ||
+      !tbr->target.valid()) {
+    return false;
+  }
+  const u32 cond = cbr->cond.id;
+  const u32 eBb = cbr->elseBlock.id;
+  const u32 mergeBb = tbr->target.id;
+  const auto& thenInsts = mod.blocks[thenBb].instIndices;
+  if (cbr->thenBlock.id != thenBb || eBb == thenBb || eBb == 0u || eBb == condBb || eBb >= nBlk ||
+      mergeBb >= nBlk || mergeBb == 0u || mergeBb == thenBb || mergeBb == condBb ||
+      cond >= nInst || mod.instructions[cond].dead || cutPos == 0u ||
+      cutPos >= thenInsts.size()) {
+    return false;
+  }
+
+  std::vector<bool> inThen(nInst, false);
+  std::vector<bool> inHead(nInst, false);
+  std::vector<bool> inTail(nInst, false);
+  for (size_t i = 0u; i < thenInsts.size(); ++i) {
+    const u32 id = thenInsts[i];
+    if (id >= nInst || id == cond || inThen[id]) return false;
+    inThen[id] = true;
+    if (i < cutPos) {
+      inHead[id] = true;
+    } else {
+      inTail[id] = true;
+    }
+    const auto& inst = mod.instructions[id];
+    const u32 resId = inst.result.valid() ? inst.result.id : id;
+    if (!inst.dead && (resId != id || !isPureSplittablePayload(inst.payload))) {
+      return false;
+    }
+  }
+
+  // entryNoPhi
+  for (u32 idx : mod.blocks[0].instIndices) {
+    if (idx < nInst && !mod.instructions[idx].dead &&
+        std::holds_alternative<Phi>(mod.instructions[idx].payload)) {
+      return false;
+    }
+  }
+
+  // allInstResOk (void instructions leave `result` invalid and serialize as `i`)
+  for (u32 i = 0u; i < nInst; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (!inst.dead && inst.result.valid() && inst.result.id != i) return false;
+  }
+
+  std::vector<u32> succs;
+  std::vector<ValueId> ops;
+  std::vector<u32> livePhiOwner(nInst, kInvalidId);
+  for (u32 b = 0u; b < nBlk; ++b) {
+    const auto& bb = mod.blocks[b];
+    collectTermSuccIds(bb.terminator, succs);
+    for (u32 s : succs) {
+      if (s >= nBlk || s == 0u) return false;
+      if (s == thenBb && b != condBb) return false;
+    }
+    if (const auto* bcbr = std::get_if<CondBranch>(&bb.terminator)) {
+      if (!bcbr->cond.valid() || bcbr->cond.id >= nInst) return false;
+      if (b != thenBb && inHead[bcbr->cond.id]) return false;
+    }
+    for (u32 id : bb.instIndices) {
+      if (id >= nInst) return false;
+      if (b != thenBb && (inHead[id] || inTail[id])) return false;
+      const auto& inst = mod.instructions[id];
+      if (inst.dead) continue;
+      if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
+        if (livePhiOwner[id] != kInvalidId && livePhiOwner[id] != b) return false;
+        livePhiOwner[id] = b;
+        for (const auto& [pred, val] : phi->incoming) {
+          if (!pred.valid() || pred.id >= nBlk || !val.valid() || val.id >= nInst) return false;
+          if (b != thenBb && inHead[val.id] && !(b == mergeBb && pred.id == thenBb)) {
+            return false;
+          }
+          if (b == mergeBb && pred.id == thenBb && inHead[val.id] &&
+              !isLiveNonVoid(mod, val.id)) {
+            return false;
+          }
+        }
+      } else {
+        collectInstNonPhiUses(inst.payload, ops);
+        for (ValueId u : ops) {
+          if (!u.valid() || u.id >= nInst) return false;
+          if (b != thenBb && inHead[u.id]) return false;
+        }
+      }
+    }
+  }
+
+  // tailReadsInBounds + noDeadHeadInTail
+  for (size_t i = cutPos; i < thenInsts.size(); ++i) {
+    const auto& inst = mod.instructions[thenInsts[i]];
+    if (inst.dead) continue;
+    collectInstNonPhiUses(inst.payload, ops);
+    for (ValueId u : ops) {
+      if (!u.valid() || u.id >= nInst) return false;
+      if (inHead[u.id] && !isLiveNonVoid(mod, u.id)) return false;
+    }
+  }
+
+  // headNoFwd (live-only defs) + zeroTysOk for exported head values
+  std::vector<bool> defs(nInst, false);
+  for (size_t i = 0u; i < cutPos; ++i) {
+    const u32 id = thenInsts[i];
+    const auto& inst = mod.instructions[id];
+    if (inst.dead) continue;
+    collectInstNonPhiUses(inst.payload, ops);
+    for (ValueId u : ops) {
+      if (!u.valid() || u.id >= nInst) return false;
+      if (inHead[u.id] && !defs[u.id]) return false;
+    }
+    defs[id] = true;
+  }
+
+  // Check supported zero types for exported values.
+  std::vector<bool> usedOutside(nInst, false);
+  for (size_t i = cutPos; i < thenInsts.size(); ++i) {
+    const auto& inst = mod.instructions[thenInsts[i]];
+    if (inst.dead) continue;
+    collectInstNonPhiUses(inst.payload, ops);
+    for (ValueId u : ops) {
+      if (u.valid() && u.id < nInst && inHead[u.id]) usedOutside[u.id] = true;
+    }
+  }
+  for (u32 mid : mod.blocks[mergeBb].instIndices) {
+    const auto& inst = mod.instructions[mid];
+    if (inst.dead) continue;
+    if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
+      for (const auto& [pred, val] : phi->incoming) {
+        if (pred.valid() && pred.id == thenBb && val.valid() && val.id < nInst &&
+            inHead[val.id]) {
+          usedOutside[val.id] = true;
+        }
+      }
+    }
+  }
+  for (size_t i = 0u; i < cutPos; ++i) {
+    const u32 id = thenInsts[i];
+    if (isLiveNonVoid(mod, id) && usedOutside[id] &&
+        !isSupportedZeroType(mod.instructions[id].type)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool applySplitOneCondBlock(IrModule& mod, u32 condBb, u32 thenBb, u32 cutPos) {
+  if (!wfSplitCondStepCheck(mod, condBb, thenBb, cutPos)) return false;
+
+  const auto cbr = std::get<CondBranch>(mod.blocks[condBb].terminator);
+  const auto tbr = std::get<Branch>(mod.blocks[thenBb].terminator);
+  const ValueId cond = cbr.cond;
+  const u32 eBb = cbr.elseBlock.id;
+  const u32 mergeBb = tbr.target.id;
+  const u32 oldBlockCount = static_cast<u32>(mod.blocks.size());
+  const u32 joinBb = oldBlockCount;
+  const u32 then1Bb = oldBlockCount + 1u;
+
+  const auto& thenInsts = mod.blocks[thenBb].instIndices;
+  std::vector<u32> head(thenInsts.begin(), thenInsts.begin() + cutPos);
+  std::vector<u32> tail(thenInsts.begin() + cutPos, thenInsts.end());
+
+  const u32 oldInstCount = static_cast<u32>(mod.instructions.size());
+  std::vector<bool> inHead(oldInstCount, false);
+  for (u32 id : head) inHead[id] = true;
+
+  std::vector<bool> usedOutside(oldInstCount, false);
+  std::vector<ValueId> ops;
+  for (u32 tid : tail) {
+    const auto& inst = mod.instructions[tid];
+    if (inst.dead) continue;
+    collectInstNonPhiUses(inst.payload, ops);
+    for (ValueId u : ops) {
+      if (u.valid() && u.id < oldInstCount && inHead[u.id]) usedOutside[u.id] = true;
+    }
+  }
+  for (u32 mid : mod.blocks[mergeBb].instIndices) {
+    const auto& inst = mod.instructions[mid];
+    if (inst.dead) continue;
+    if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
+      for (const auto& [pred, val] : phi->incoming) {
+        if (pred.valid() && pred.id == thenBb && val.valid() && val.id < oldInstCount &&
+            inHead[val.id]) {
+          usedOutside[val.id] = true;
+        }
+      }
+    }
+  }
+
+  std::vector<u32> exported;
+  for (u32 v : head) {
+    if (isLiveNonVoid(mod, v) && usedOutside[v]) {
+      exported.push_back(v);
+    }
+  }
+
+  // Exact interleaved zero-cache + join-Phi emission matching Lean `buildJoinPhis`.
+  std::vector<u32> zeroPrependIds;
+  std::map<std::pair<u32, u8>, u32> zeroCache;
+  std::vector<u32> joinPhiIds;
+  std::unordered_map<u32, u32> phiLookup;
+
+  auto pushInst = [&](ValueType ty, InstPayload payload) -> u32 {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    mod.instructions.push_back(
+        IrInstruction{ValueId{id}, ty, PrecisionHint::Full, false, std::move(payload)});
+    return id;
+  };
+
+  auto emitZeroCached = [&](ValueType ty) -> u32 {
+    const std::pair<u32, u8> key{static_cast<u32>(ty.scalar), ty.lanes};
+    if (auto it = zeroCache.find(key); it != zeroCache.end()) return it->second;
+    u32 zid = kInvalidId;
+    if (ty.scalar == ScalarType::Float32 && ty.lanes == 1u) {
+      zid = pushInst(ty, ConstFloat{0.0f});
+      zeroPrependIds.push_back(zid);
+    } else if (ty.scalar == ScalarType::Float32 && ty.lanes == 4u) {
+      zid = pushInst(ty, ConstFloat4{{0.0f, 0.0f, 0.0f, 0.0f}});
+      zeroPrependIds.push_back(zid);
+    } else if (ty.scalar == ScalarType::Int32 && ty.lanes == 1u) {
+      zid = pushInst(ty, ConstInt{0});
+      zeroPrependIds.push_back(zid);
+    } else if (ty.scalar == ScalarType::UInt32 && ty.lanes == 1u) {
+      zid = pushInst(ty, ConstUInt{0u});
+      zeroPrependIds.push_back(zid);
+    } else if (ty.scalar == ScalarType::Bool && ty.lanes == 1u) {
+      zid = pushInst(ty, ConstBool{false});
+      zeroPrependIds.push_back(zid);
+    } else if (ty.scalar == ScalarType::Float32 && (ty.lanes == 2u || ty.lanes == 3u)) {
+      const u32 zs = [&]() -> u32 {
+        const std::pair<u32, u8> skey{static_cast<u32>(ScalarType::Float32), 1u};
+        if (auto sit = zeroCache.find(skey); sit != zeroCache.end()) return sit->second;
+        const u32 z0 = pushInst(ValueType::f32Ty(1u), ConstFloat{0.0f});
+        zeroPrependIds.push_back(z0);
+        zeroCache[skey] = z0;
+        return z0;
+      }();
+      ConstructVec cv{};
+      cv.count = ty.lanes;
+      for (u8 k = 0u; k < ty.lanes; ++k) cv.elems[k] = ValueId{zs};
+      zid = pushInst(ty, cv);
+      zeroPrependIds.push_back(zid);
+    }
+    zeroCache[key] = zid;
+    return zid;
+  };
+
+  for (u32 v : exported) {
+    const ValueType ty = mod.instructions[v].type;
+    const u32 zId = emitZeroCached(ty);
+    const u32 phiId =
+        pushInst(ty, Phi{{{BlockId{thenBb}, ValueId{v}}, {BlockId{condBb}, ValueId{zId}}}});
+    phiLookup[v] = phiId;
+    joinPhiIds.push_back(phiId);
+  }
+
+  // Rewrite live instructions in `tail`.
+  for (u32 tid : tail) {
+    auto& inst = mod.instructions[tid];
+    if (inst.dead) continue;
+    inst.payload = substSplitPayload(phiLookup, inst.payload);
+  }
+
+  // Rewrite all live Phis across blocks `0 .. oldBlockCount - 1`.
+  for (u32 b = 0u; b < oldBlockCount; ++b) {
+    for (u32 id : mod.blocks[b].instIndices) {
+      auto& inst = mod.instructions[id];
+      if (inst.dead) continue;
+      if (auto* phi = std::get_if<Phi>(&inst.payload)) {
+        for (auto& [pred, val] : phi->incoming) {
+          if (pred.id == thenBb) {
+            pred = BlockId{then1Bb};
+            val = substValIdMap(phiLookup, val);
+          } else if (b == eBb && pred.id == condBb) {
+            pred = BlockId{joinBb};
+          }
+        }
+      }
+    }
+  }
+
+  // Update blocks (prepend zeros to block 0 BEFORE updating condBb terminator when condBb == 0).
+  if (!zeroPrependIds.empty()) {
+    auto& b0 = mod.blocks[0].instIndices;
+    b0.insert(b0.begin(), zeroPrependIds.begin(), zeroPrependIds.end());
+  }
+  mod.blocks[condBb].terminator = CondBranch{cond, BlockId{thenBb}, BlockId{joinBb}};
+  mod.blocks[thenBb].id = BlockId{thenBb};
+  mod.blocks[thenBb].instIndices = std::move(head);
+  mod.blocks[thenBb].terminator = Branch{BlockId{joinBb}};
+  mod.blocks.push_back(BasicBlock{BlockId{joinBb}, "split_join_" + std::to_string(joinBb),
+                                  std::move(joinPhiIds),
+                                  CondBranch{cond, BlockId{then1Bb}, BlockId{eBb}}});
+  mod.blocks.push_back(BasicBlock{BlockId{then1Bb}, "split_then_" + std::to_string(then1Bb),
+                                  std::move(tail), Branch{BlockId{mergeBb}}});
+  return true;
+}
+
+std::optional<u32> chooseSplitCutPos(const IrModule& mod, u32 thenBb, u32 mergeBb) {
+  const auto& thenInsts = mod.blocks[thenBb].instIndices;
+  const size_t n = thenInsts.size();
+  if (n < 2u) return std::nullopt;
+
+  std::vector<u32> prefSamples(n + 1u, 0u);
+  std::vector<u32> prefInsts(n + 1u, 0u);
+  for (size_t i = 0u; i < n; ++i) {
+    prefSamples[i + 1u] = prefSamples[i];
+    prefInsts[i + 1u] = prefInsts[i];
+    const u32 id = thenInsts[i];
+    if (id >= mod.instructions.size()) return std::nullopt;
+    const auto& inst = mod.instructions[id];
+    if (!inst.dead) {
+      ++prefInsts[i + 1u];
+      if (std::holds_alternative<SampleTex>(inst.payload)) {
+        ++prefSamples[i + 1u];
+      }
+    }
+  }
+
+  const u32 totalSamples = prefSamples[n];
+  const u32 totalInsts = prefInsts[n];
+  const bool sampleTriggered = totalSamples >= kSplitTriggerSamples;
+  const bool instTriggered = totalInsts >= kSplitTriggerInsts;
+  if (!sampleTriggered && !instTriggered) return std::nullopt;
+
+  size_t anchor = 1u;
+  bool foundAnchor = false;
+  if (sampleTriggered) {
+    for (size_t i = 1u; i < n; ++i) {
+      if (prefSamples[i] >= kSplitTargetSamples &&
+          totalSamples - prefSamples[i] >= kSplitMinTailSamples) {
+        anchor = i;
+        foundAnchor = true;
+        break;
+      }
+    }
+  } else {
+    for (size_t i = 1u; i < n; ++i) {
+      if (prefInsts[i] >= kSplitTargetInsts && totalInsts - prefInsts[i] >= kSplitMinTailInsts) {
+        anchor = i;
+        foundAnchor = true;
+        break;
+      }
+    }
+  }
+  if (!foundAnchor) return std::nullopt;
+
+  const u32 nInst = static_cast<u32>(mod.instructions.size());
+  std::vector<bool> inThen(nInst, false);
+  for (u32 id : thenInsts) {
+    if (id < nInst) inThen[id] = true;
+  }
+  std::vector<int> lastUsePos(nInst, -1);
+  std::vector<ValueId> ops;
+  for (size_t i = 0u; i < n; ++i) {
+    const auto& inst = mod.instructions[thenInsts[i]];
+    if (inst.dead) continue;
+    collectInstNonPhiUses(inst.payload, ops);
+    for (ValueId u : ops) {
+      if (u.valid() && u.id < nInst && inThen[u.id]) {
+        lastUsePos[u.id] = static_cast<int>(i);
+      }
+    }
+  }
+  std::vector<bool> usedInMergePhi(nInst, false);
+  for (u32 mid : mod.blocks[mergeBb].instIndices) {
+    if (mid >= nInst) continue;
+    const auto& inst = mod.instructions[mid];
+    if (inst.dead) continue;
+    if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
+      for (const auto& [pred, val] : phi->incoming) {
+        if (pred.valid() && pred.id == thenBb && val.valid() && val.id < nInst && inThen[val.id]) {
+          usedInMergePhi[val.id] = true;
+        }
+      }
+    }
+  }
+
+  const size_t lo = anchor > kSplitCutSearchHalfWindow ? anchor - kSplitCutSearchHalfWindow : 1u;
+  const size_t hi = std::min(n - 1u, anchor + kSplitCutSearchHalfWindow);
+  std::optional<u32> bestCut;
+  u32 bestLanes = 0xffffffffu;
+  size_t bestDist = static_cast<size_t>(-1);
+  for (size_t cut = lo; cut <= hi; ++cut) {
+    if (sampleTriggered) {
+      if (prefSamples[cut] == 0u || totalSamples - prefSamples[cut] < kSplitMinTailSamples) {
+        continue;
+      }
+    }
+    if (instTriggered) {
+      if (prefInsts[cut] == 0u || totalInsts - prefInsts[cut] < kSplitMinTailInsts) {
+        continue;
+      }
+    }
+    u32 lanes = 0u;
+    for (size_t i = 0u; i < cut; ++i) {
+      const u32 id = thenInsts[i];
+      if (isLiveNonVoid(mod, id) &&
+          (lastUsePos[id] >= static_cast<int>(cut) || usedInMergePhi[id])) {
+        lanes += mod.instructions[id].type.lanes;
+      }
+    }
+    const size_t dist = cut > anchor ? cut - anchor : anchor - cut;
+    if (!bestCut.has_value() || lanes < bestLanes || (lanes == bestLanes && dist < bestDist)) {
+      bestCut = static_cast<u32>(cut);
+      bestLanes = lanes;
+      bestDist = dist;
+    }
+  }
+  return bestCut;
+}
+
+u32 splitHeavyCondBlocks(IrModule& mod, std::vector<SplitCondStep>* outSteps = nullptr) {
+  u32 splits = 0u;
+  auto visitNodes = [&](auto& self, std::vector<StructuredNode>& nodes) -> void {
+    for (size_t idx = 0u; idx < nodes.size() && splits < kSplitMaxSplitsPerModule;) {
+      if (auto* ifn = std::get_if<IfNode>(&nodes[idx])) {
+        if (ifn->thenBody.size() == 1u && std::holds_alternative<BlockNode>(ifn->thenBody[0]) &&
+            ifn->condBlock.valid() && ifn->condBlock.id < mod.blocks.size() &&
+            ifn->mergeBlock.valid() && ifn->mergeBlock.id < mod.blocks.size()) {
+          const u32 condBb = ifn->condBlock.id;
+          const u32 thenBb = std::get<BlockNode>(ifn->thenBody[0]).block.id;
+          if (thenBb < mod.blocks.size()) {
+            const auto* cbr = std::get_if<CondBranch>(&mod.blocks[condBb].terminator);
+            const auto* tbr = std::get_if<Branch>(&mod.blocks[thenBb].terminator);
+            if (cbr && tbr && cbr->thenBlock.valid() && cbr->thenBlock.id == thenBb &&
+                tbr->target.valid() && tbr->target.id == ifn->mergeBlock.id) {
+              const auto cutOpt = chooseSplitCutPos(mod, thenBb, ifn->mergeBlock.id);
+              if (cutOpt.has_value() && wfSplitCondStepCheck(mod, condBb, thenBb, *cutOpt)) {
+                const u32 joinBb = static_cast<u32>(mod.blocks.size());
+                const u32 then1Bb = joinBb + 1u;
+                const ValueId cond = cbr->cond;
+                const BlockId origMerge = ifn->mergeBlock;
+                std::vector<StructuredNode> origElse = std::move(ifn->elseBody);
+                if (applySplitOneCondBlock(mod, condBb, thenBb, *cutOpt)) {
+                  if (outSteps != nullptr) {
+                    outSteps->push_back(SplitCondStep{condBb, thenBb, *cutOpt});
+                  }
+                  ++splits;
+                  nodes[idx] = IfNode{BlockId{condBb},
+                                      cond,
+                                      {BlockNode{BlockId{thenBb}}},
+                                      {},
+                                      BlockId{joinBb}};
+                  nodes.insert(nodes.begin() + static_cast<std::ptrdiff_t>(idx + 1u),
+                               IfNode{BlockId{joinBb},
+                                      cond,
+                                      {BlockNode{BlockId{then1Bb}}},
+                                      std::move(origElse),
+                                      origMerge});
+                  // Advance to the newly created second IfNode so heavy tails continue splitting.
+                  ++idx;
+                  continue;
+                }
+                ifn->elseBody = std::move(origElse);
+              }
+            }
+          }
+        }
+        self(self, ifn->thenBody);
+        self(self, ifn->elseBody);
+      } else if (auto* ln = std::get_if<LoopNode>(&nodes[idx])) {
+        self(self, ln->body);
+      } else if (auto* cn = std::get_if<CallNode>(&nodes[idx])) {
+        self(self, cn->body);
+      }
+      ++idx;
+    }
+  };
+  visitNodes(visitNodes, mod.structuredBody);
+  return splits;
+}
+
+}  // namespace
+
 IrOptStats optimizeSsaIrTracked(IrModule& mod, const IrOptOptions& opts,
                                 std::vector<u32>* originPreId, std::vector<u32>* outBlockToPre) {
   if (originPreId != nullptr) {
@@ -2960,6 +3558,9 @@ IrOptStats optimizeSsaIrTracked(IrModule& mod, const IrOptOptions& opts,
       break;
     }
   }
+  if (opts.enableHeavyBranchSplit) {
+    total.heavyBranchesSplit = splitHeavyCondBlocks(mod);
+  }
   return total;
 }
 
@@ -2972,15 +3573,30 @@ IrOptStats optimizeSsaIrWithTrace(IrModule& mod, OptTranslationTrace& outTrace,
   const IrModule preIr = mod;
   IrOptOptions effOpts = opts;
   effOpts.fastMath = fastMath;
+  IrOptOptions preSplitOpts = effOpts;
+  preSplitOpts.enableHeavyBranchSplit = false;
   std::vector<u32> originPreId;
   std::vector<u32> postToPreBlock;
-  const IrOptStats stats = optimizeSsaIrTracked(mod, effOpts, &originPreId, &postToPreBlock);
+  IrOptStats stats = optimizeSsaIrTracked(mod, preSplitOpts, &originPreId, &postToPreBlock);
+  IrModule midIr;
+  std::vector<u8> demandedPreSplit;
+  std::vector<SplitCondStep> splitSteps;
+  if (effOpts.enableHeavyBranchSplit) {
+    midIr = mod;
+    stats.heavyBranchesSplit = splitHeavyCondBlocks(mod, &splitSteps);
+    if (!splitSteps.empty()) {
+      demandedPreSplit = computeIrDemandedLaneMasks(midIr, generated::OptDemandPassKind::Dce);
+    }
+  }
   const std::vector<u8> demandedPost =
       computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::Dce);
   const std::vector<std::vector<u32>> domPre = computeIrDominators(preIr);
   outTrace.fastMath = fastMath;
   outTrace.optTraceV1Text =
-      serializeOptTraceV1(fastMath, preIr, mod, postToPreBlock, originPreId, demandedPost, domPre);
+      serializeOptTraceV1(fastMath, preIr, mod, postToPreBlock, originPreId, demandedPost, domPre,
+                          splitSteps.empty() ? nullptr : &midIr,
+                          splitSteps.empty() ? nullptr : &demandedPreSplit,
+                          splitSteps.empty() ? nullptr : &splitSteps);
   return stats;
 }
 
