@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 121
-progress = 26
-counterexample = 397
-total = 544
+safety = 122
+progress = 27
+counterexample = 402
+total = 551
 
 [generated]
 dir = "generated"
@@ -579,6 +579,15 @@ domain = "pe"
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
 unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
+
+[[model]]
+name = "InPassClearRefinement"
+domain = "direct_wire"
+
+[[progress]]
+model = "InPassClearRefinement"
+domain = "direct_wire"
+config = "InPassClearRefinement.progress.cfg"
 
 [[progress]]
 model = "TracingGpuRetirement"
@@ -1657,6 +1666,36 @@ model = "CrossChunkRenderGraph"
 domain = "direct_wire"
 suffix = ".discard-non-discardable-ds-at-present.counterexample"
 expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "CrossChunkRenderGraph"
+domain = "direct_wire"
+suffix = ".partial-lookahead-clear-discard.counterexample"
+expected = "Invariant ObservedMemoryMatchesReference is violated"
+
+[[counterexample]]
+model = "InPassClearRefinement"
+domain = "direct_wire"
+suffix = ".clobber-without-dirty.counterexample"
+expected = "Invariant NoClobberedDrawState is violated"
+
+[[counterexample]]
+model = "InPassClearRefinement"
+domain = "direct_wire"
+suffix = ".clear-under-occlusion.counterexample"
+expected = "Invariant NoOcclusionCorruption is violated"
+
+[[counterexample]]
+model = "InPassClearRefinement"
+domain = "direct_wire"
+suffix = ".clear-stripped-color.counterexample"
+expected = "Invariant NoLostColorOrStencilWrite is violated"
+
+[[counterexample]]
+model = "InPassClearRefinement"
+domain = "direct_wire"
+suffix = ".dag-splits-encoder-open.counterexample"
+expected = "Invariant DagEncoderPassLockstep is violated"
 
 [[counterexample]]
 model = "AsyncPsoPrefetch"

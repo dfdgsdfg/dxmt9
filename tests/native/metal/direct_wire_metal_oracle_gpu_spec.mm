@@ -806,9 +806,13 @@ void renderQueuedPassCase(const char* label, QueuedPassSchedule schedule) {
   const auto after = perf::test::snapshotDepthStores();
   const auto stored = after.store - before.store;
   const auto dontCare = after.dontCare - before.dontCare;
-  const auto expectedPasses = fullClearAtTailStart ? 2u : (forced ? 3u : 2u);
+  const bool clearInPass = !conservative && !queryClose && !fullClearAtTailStart;
+  const auto expectedPasses =
+      fullClearAtTailStart ? 2u : (forced ? (clearInPass ? 2u : 3u) : (clearInPass ? 1u : 2u));
   const auto expectedStores =
-      conservative ? expectedPasses : (fullClearAtTailStart ? 1u : (forced ? 2u : 1u));
+      conservative
+          ? expectedPasses
+          : (fullClearAtTailStart ? 1u : (clearInPass ? expectedPasses : (forced ? 2u : 1u)));
   if (queryClose) {
     unsigned samples = 0u;
     check(dxmt9c_query_get_data_wait_hint(f.occlusion, &samples, sizeof(samples), 1u, nullptr,
@@ -941,13 +945,14 @@ void physicalPassDepthOracle(bool conservative, DepthDrawSchedule schedule) {
   check(mismatches == 0u, "the next physical pass must reload the preceding draw's depth");
   if (query)
     check(samples == (kSize / 2u) * kSize, "the query must retain blue across all pass boundaries");
-  const auto passes = 2u + unsigned(query) + unsigned(srgb);
+  const bool clearInPass = !conservative && !(query && extraDraw);
+  const auto passes = (clearInPass ? 1u : 2u) + unsigned(query) + unsigned(srgb);
   check(stats.openedPasses == passes && after.querySplits - before.querySplits == unsigned(query),
-        "only the first BEGIN, sRGB change and full clear may split these draws");
-  const auto expectedStores = conservative ? passes : passes - 1u;
+        "only the first BEGIN, sRGB change and non-in-pass full clear may split these draws");
+  const auto expectedStores = (conservative || clearInPass) ? passes : passes - 1u;
   check(stored == expectedStores && dontCare == passes - expectedStores &&
             stats.discardedDepthStores == dontCare,
-        "only the depth store immediately before the clear may be discarded");
+        "only the depth store immediately before a split clear may be discarded");
   check(conservative ? stats.conservativeChunks == 1u : stats.tbdrChunks == 1u,
         "query fallback ran under the selected pass lowering policy");
   check(direct_wire::directWireRenderPassAndGpuStatsForTest()[2] == 0u,

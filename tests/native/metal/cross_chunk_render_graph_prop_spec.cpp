@@ -1812,6 +1812,57 @@ void testPhase1TbdrLivenessProperties() {
   }
 }
 
+void testLookaheadPendingClearTailAndCoveringRect() {
+  auto runLookaheadCase = [&](bool partialRect, bool anyRectCoversFull) -> const PassDagHints* {
+    static ChunkPassDag dag;
+    ChunkBuilder c0(0u, 1u);
+    c0.bindTargets(0u, 4u);
+    c0.setDepthStencilEnable(true, false);
+    c0.draw();
+    c0.present(0u);
+    c0.seal();
+    ChunkBuilder c1(0u, 2u);
+    c1.bindTargets(0u, 4u);
+    c1.clear(2u, 0u, partialRect);  // PendingClearOnly depth clear, no trailing draw!
+    c1.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    st.bindToCurrentThread();
+    st.discardDepthStencilOnPresent = false;
+    const std::array<ChunkLookaheadView, 1> la{{c1.view()}};
+    const bool built = dag.build(
+        std::span<const std::byte>(c0.chunk.slab.data(), c0.chunk.slab.size()),
+        c0.chunk.handles, c0.chunk.recordCount, st, true, false, 0u, false,
+        [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+        [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+        [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+        [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+            const D9CViewport& vp, const D9CRect& sc,
+            bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); },
+        la, nullptr, [&](core::Handle) { return 0u; }, nullptr, false, false, false, true,
+        [&](const std::array<core::Handle, 4>&, core::Handle, std::uint32_t, const D9CViewport&,
+            const D9CRect&, bool, std::span<const D9CRect>) { return anyRectCoversFull; });
+    require(built && dag.valid(), "lookahead PendingClearOnly DAG build");
+    return dag.findHintsForDrawRecord(2u);
+  };
+
+  // 1. Full zero-rect lookahead PendingClearOnly flushes at tail and discards depth.
+  const PassDagHints* hFull = runLookaheadCase(false, false);
+  require(hFull && (hFull->dsDiscardMask & 2u) != 0u,
+          "cross-Present lookahead full PendingClearOnly must set dsDiscardMask |= 2");
+
+  // 2. Partial-rect lookahead clear keeps depth live under R1/F1.
+  const PassDagHints* hPartial = runLookaheadCase(true, false);
+  require(hPartial && (hPartial->dsDiscardMask & 2u) == 0u,
+          "cross-Present lookahead partial clear must keep dsDiscardMask bit 2 clear (R1/F1)");
+
+  // 3. Covering pRect lookahead clear sets clearFullCoverageMask and discards depth.
+  const PassDagHints* hCoverRect = runLookaheadCase(true, true);
+  require(hCoverRect && (hCoverRect->dsDiscardMask & 2u) != 0u,
+          "cross-Present lookahead covering pRect clear must set dsDiscardMask |= 2");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1828,6 +1879,7 @@ int main(int argc, char** argv) {
   testCrossChunkAndPresentBackwardLiveness();
   testSurfaceOpFullOverwriteKillsPriorColorStore();
   testPhase1TbdrLivenessProperties();
+  testLookaheadPendingClearTailAndCoveringRect();
   testRandomizedCrossChunkDifferentialOracle();
   std::printf("cross_chunk_render_graph_prop_spec: all properties passed\n");
   return 0;

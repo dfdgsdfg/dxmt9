@@ -195,6 +195,12 @@ struct TbdrOracleOps : public DirectMetalBackendOps {
   bool activeDepthAttached = false;
   bool activeStencilAttached = false;
   bool clipped = false;
+  bool inPassClearEnabled = false;
+  bool occlusionActive = false;
+  bool forceOmitColor0 = false;
+  bool forceUnwrittenStencilElided = false;
+  std::uint32_t inPassClearCalls = 0u;
+  std::uint32_t lastInPassClearFlags = 0u;
   std::uint32_t writeGen = 10u;
 
   std::vector<PassDagHints> openedHints;
@@ -216,6 +222,35 @@ struct TbdrOracleOps : public DirectMetalBackendOps {
     }
     if (openDs && resolveOwningTextureId(openDs) == owner) return true;
     return false;
+  }
+
+  bool supportsInPassClear() const noexcept override { return inPassClearEnabled; }
+  bool hasActiveOcclusionQuery() const noexcept override { return occlusionActive; }
+  InPassClearResult tryEmitInPassClear(DirectEncodeState&, const D9CCommandChunkWireClear& clear,
+                                       std::span<const D9CRect>, bool) override {
+    if (!inPassClearEnabled || !passOpen || occlusionActive) return InPassClearResult::Declined;
+    if ((clear.flags & 1u) != 0u && forceOmitColor0) return InPassClearResult::Declined;
+    if ((clear.flags & 4u) != 0u && forceUnwrittenStencilElided) {
+      return InPassClearResult::Declined;
+    }
+    ++inPassClearCalls;
+    lastInPassClearFlags = clear.flags;
+    if (clear.flags & 1u) {
+      const std::uint32_t v = ++writeGen;
+      tile[0] = {v, v};
+      refTile[0] = {v, v};
+    }
+    if (clear.flags & 2u) {
+      const std::uint32_t v = ++writeGen;
+      tile[2] = {v, v};
+      refTile[2] = {v, v};
+    }
+    if (clear.flags & 4u) {
+      const std::uint32_t v = ++writeGen;
+      tile[3] = {v, v};
+      refTile[3] = {v, v};
+    }
+    return InPassClearResult::Handled;
   }
 
   std::uint64_t resolveOwningTextureId(core::Handle h) const override {
@@ -1070,6 +1105,121 @@ void testSampledTexIdsOverflowSetsReadsAllTextures() {
           "W0.4 21st distinct sampled texture ID must set readsAllTextures");
 }
 
+void testInPassClearDagEncoderLockstep() {
+  const DirectEncodeChunkOptions tbdrOpts{MidChunkCommitPolicy::Off, 0u, false, false,
+                                           PassLoweringMode::Tbdr};
+  // 1. Mid-pass Z-only, Color-only, and Stencil-only clears lower in-pass without splitting.
+  for (std::uint32_t clrFlags : {2u, 1u, 4u}) {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, clrFlags == 4u);
+    b.draw();
+    b.clear(clrFlags, 0xff224466u, /*partial=*/true);
+    b.draw();
+    b.seal();
+
+    TbdrOracleOps ops;
+    ops.inPassClearEnabled = true;
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, tbdrOpts);
+    require(r.succeeded && r.inPassClears == 1u && ops.inPassClearCalls == 1u &&
+                ops.lastInPassClearFlags == clrFlags,
+            "mid-pass partial clear must lower to 1 in-pass clear draw");
+    require(r.openedPasses == 1u, "mid-pass in-pass clear must not split the render pass");
+  }
+
+  // 2. Full-overwrite clear (flags=7, full cover) prefers CloseAndCoalesce + discard.
+  {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, true);
+    b.draw();
+    b.clear(7u, 0xff112233u, /*partial=*/false);
+    b.draw();
+    b.seal();
+
+    TbdrOracleOps ops;
+    ops.inPassClearEnabled = true;
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, tbdrOpts);
+    require(r.succeeded && r.inPassClears == 0u && ops.inPassClearCalls == 0u,
+            "full-overwrite clear must prefer CloseAndCoalesce over InPassClearDraw");
+    require(r.pendingClearsFused == 1u && ops.depthDiscards >= 1u,
+            "full-overwrite clear must coalesce and discard prior depth");
+  }
+
+  // 3. Fail-closed: active occlusion query declines in-pass clear.
+  {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, false);
+    b.draw();
+    b.clear(2u, 0u, /*partial=*/true);
+    b.draw();
+    b.seal();
+
+    TbdrOracleOps ops;
+    ops.inPassClearEnabled = true;
+    ops.occlusionActive = true;
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, tbdrOpts);
+    require(r.succeeded && r.inPassClears == 0u && ops.inPassClearCalls == 0u,
+            "active occlusion query must block in-pass clear");
+  }
+
+  // 4. Fail-closed: preexisting pass with omitted color0 blocks color in-pass clear.
+  {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.clear(1u, 0xff334455u, /*partial=*/true);
+    b.seal();
+
+    TbdrOracleOps ops;
+    ops.inPassClearEnabled = true;
+    ops.passOpen = true;
+    ops.openRts = {core::Handle{2u}, {}, {}, {}};
+    ops.openDs = core::Handle{6u};
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    enc.state().renderTargets = ops.openRts;
+    enc.state().depthStencil = ops.openDs;
+    enc.state().onRenderPassOpened(
+        ops.openRts, ops.openDs, {},
+        OpenedPassAttachments{.depth = true, .stencil = true, .omittedColorMask = 1u});
+    const auto r = enc.encodeWireChunk(b.chunk, ops, tbdrOpts);
+    require(r.succeeded && r.inPassClears == 0u && ops.inPassClearCalls == 0u,
+            "Rule-H omitted color attachment must block color in-pass clear");
+  }
+
+  // 5. Fail-closed: preexisting pass with unwritten-stencil elision blocks stencil in-pass clear.
+  {
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.clear(4u, 0x5au, /*partial=*/true);
+    b.seal();
+
+    TbdrOracleOps ops;
+    ops.inPassClearEnabled = true;
+    ops.passOpen = true;
+    ops.openRts = {core::Handle{2u}, {}, {}, {}};
+    ops.openDs = core::Handle{6u};
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    enc.state().renderTargets = ops.openRts;
+    enc.state().depthStencil = ops.openDs;
+    enc.state().onRenderPassOpened(
+        ops.openRts, ops.openDs, {},
+        OpenedPassAttachments{
+            .depth = true, .stencil = true, .unwrittenStencilElided = true});
+    const auto r = enc.encodeWireChunk(b.chunk, ops, tbdrOpts);
+    require(r.succeeded && r.inPassClears == 0u && ops.inPassClearCalls == 0u,
+            "unwritten-stencil elision must block stencil in-pass clear");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1082,6 +1232,7 @@ int main() {
   testGraduatedPassElisionRules();
   testUploadedNonWritableTextureTrackedInSampledHints();
   testSampledTexIdsOverflowSetsReadsAllTextures();
+  testInPassClearDagEncoderLockstep();
   testRandomizedProperty();
   return 0;
 }

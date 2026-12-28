@@ -244,11 +244,14 @@ struct PendingClearEligibilityInput {
   bool activePassOpen = false;
   // For D24S8, only requested aspects clear; untouched aspects must Load.
   bool preservesUnclearedAspects = false;
+  bool anyRectCoversFull = false;
+  bool hasMixedSrgbCapability = false;
 };
 // FullClear / PendingClearRefinement; caller must end the active pass FIRST.
 constexpr bool canCoalescePendingClear(const PendingClearEligibilityInput& f) noexcept {
+  const std::uint32_t effectiveRectCount = f.anyRectCoversFull ? 0u : f.rectCount;
   return dxmt9::direct_wire::generated::canCoalescePendingClear(
-      f.rectCount, f.scissorEnabled, f.scissorCoversAttachment, f.viewportCoversAttachment,
+      effectiveRectCount, f.scissorEnabled, f.scissorCoversAttachment, f.viewportCoversAttachment,
       f.requestedAspects, f.backingPresentAspects, f.activePassOpen, f.preservesUnclearedAspects);
 }
 
@@ -259,10 +262,11 @@ constexpr std::uint8_t computePassCloseDiscardAspects(std::uint64_t openDsHandle
                                                       std::uint64_t boundDsHandle,
                                                       const PendingClearEligibilityInput& f,
                                                       std::uint32_t clearRectCount) noexcept {
+  const std::uint32_t effectiveRectCount = f.anyRectCoversFull ? 0u : clearRectCount;
   return dxmt9::direct_wire::generated::computePassCloseDiscardAspects(
       openDsHandle != 0u && openDsHandle == boundDsHandle, f.viewportCoversAttachment,
       f.scissorEnabled, f.scissorCoversAttachment, f.preservesUnclearedAspects, f.requestedAspects,
-      f.backingPresentAspects, clearRectCount);
+      f.backingPresentAspects, effectiveRectCount);
 }
 
 enum class PendingClearFlushReason : std::uint8_t {

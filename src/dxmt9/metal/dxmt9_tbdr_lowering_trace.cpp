@@ -262,7 +262,7 @@ void TbdrLoweringTrace::recordDraw(
 
 void TbdrLoweringTrace::recordPartialClear(std::uint64_t opId, std::uint8_t aspects,
                                            std::uint32_t cTag, std::uint32_t zTag,
-                                           std::uint32_t sTag) {
+                                           std::uint32_t sTag, bool fullCov) {
   TbdrMetal4Op op{};
   op.kind = TbdrMetal4Op::Kind::PartialClear;
   op.opId = opId;
@@ -270,6 +270,7 @@ void TbdrLoweringTrace::recordPartialClear(std::uint64_t opId, std::uint8_t aspe
   op.cTag = cTag;
   op.zTag = zTag;
   op.sTag = sTag;
+  op.clearFullCov = fullCov;
   metal4Ops.push_back(std::move(op));
 }
 
@@ -614,8 +615,16 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         d.dsSubMask = ops.resolveSurfaceSubresourceMask(scratch.depthStencil);
       }
       d.aspects = effAspects;
-      d.fullCov = (clear.rectCount == 0u) && facts.viewportCoversAttachment &&
-                  (!facts.scissorEnabled || facts.scissorCoversAttachment);
+      const std::span<const D9CRect> clearRects(
+          reinterpret_cast<const D9CRect*>(payload.data() + clear.rectOffset), clear.rectCount);
+      const bool anyRectCoversFull =
+          clear.rectCount > 0u &&
+          ops.resolveClearRectsCoverAttachment(clearRts, clearDs, clear.flags, scratch.viewport,
+                                               scratch.scissorRect, scissorEnabled, clearRects);
+      d.fullCov = generated::clearCoversFullAttachment(clear.rectCount, anyRectCoversFull,
+                                                       facts.viewportCoversAttachment,
+                                                       facts.scissorEnabled,
+                                                       facts.scissorCoversAttachment);
       d.cTag = clear.colorARGB;
       d.zTag = std::bit_cast<std::uint32_t>(clear.z);
       d.sTag = clear.stencil & 0xffu;
@@ -1014,7 +1023,7 @@ std::string serializeLoweringTraceV1(const TbdrLoweringTrace& trace) {
         break;
       case TbdrMetal4Op::Kind::PartialClear:
         os << "MPC " << m.opId << ' ' << static_cast<unsigned>(m.aspects) << ' ' << m.cTag << ' '
-           << m.zTag << ' ' << m.sTag << '\n';
+           << m.zTag << ' ' << m.sTag << ' ' << (m.clearFullCov ? 1u : 0u) << '\n';
         break;
       case TbdrMetal4Op::Kind::ClosePass:
         os << "MX " << static_cast<unsigned>(m.finalDepthStore) << ' '

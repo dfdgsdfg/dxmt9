@@ -38,6 +38,12 @@ std::string makeFillFragmentSource(u64 variantHash);
 // the depth value is read from constant float& clearDepth [[buffer(0)]].
 std::string makeDepthStencilClearFragmentSource(bool writeDepth, u64 variantHash);
 
+// Unified in-pass clear fragment shader emitting color outputs for every set
+// bit in colorWriteMask (0..3) and optional depth output [[depth(any)]].
+// Uniform layout at [[buffer(0)]]: struct InPassClearParams { float4 color; float depth; float3 pad; };
+std::string makeInPassClearFragmentSource(std::uint8_t colorWriteMask, bool writeDepth,
+                                          u64 variantHash);
+
 // Textured fullscreen-triangle vertex shader — generates UVs for a present
 // or stretch blit.
 std::string makeTexturedVertexSource(u64 variantHash);

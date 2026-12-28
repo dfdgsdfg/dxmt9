@@ -224,6 +224,46 @@ std::string makeDepthStencilClearFragmentSource(bool writeDepth, u64 variantHash
   return out.str();
 }
 
+std::string makeInPassClearFragmentSource(std::uint8_t colorWriteMask, bool writeDepth,
+                                          u64 variantHash) {
+  const std::uint8_t cm = static_cast<std::uint8_t>(colorWriteMask & 0xfu);
+  std::ostringstream out;
+  out << "#include <metal_stdlib>\nusing namespace metal;\n";
+  out << "struct VSOut { float4 position [[position, invariant]]; };\n";
+  if (cm == 0u && !writeDepth) {
+    out << "fragment void dxmt9_fs(VSOut in [[stage_in]]) { (void)in; }\n";
+    out << "// variant " << variantHash << "\n";
+    return out.str();
+  }
+  out << "struct InPassClearParams { float4 color; float depth; float3 pad; };\n";
+  out << "struct FSOut {\n";
+  for (std::uint32_t i = 0u; i < 4u; ++i) {
+    if ((cm & (1u << i)) != 0u) {
+      out << "  float4 c" << i << " [[color(" << i << ")]];\n";
+    }
+  }
+  if (writeDepth) {
+    out << "  float depth [[depth(any)]];\n";
+  }
+  out << "};\n";
+  out << "fragment FSOut dxmt9_fs(VSOut in [[stage_in]],\n";
+  out << "                        constant InPassClearParams& params [[buffer(0)]]) {\n";
+  out << "  (void)in;\n";
+  out << "  FSOut out;\n";
+  for (std::uint32_t i = 0u; i < 4u; ++i) {
+    if ((cm & (1u << i)) != 0u) {
+      out << "  out.c" << i << " = params.color;\n";
+    }
+  }
+  if (writeDepth) {
+    out << "  out.depth = params.depth;\n";
+  }
+  out << "  return out;\n";
+  out << "}\n";
+  out << "// variant " << variantHash << "\n";
+  return out.str();
+}
+
 std::string makeTexturedVertexSource(u64 variantHash) {
   std::ostringstream out;
   out << "#include <metal_stdlib>\nusing namespace metal;\n";

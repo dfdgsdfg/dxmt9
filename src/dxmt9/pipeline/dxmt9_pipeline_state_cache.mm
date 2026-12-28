@@ -286,6 +286,74 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDepthSt
   return shared;
 }
 
+std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildInPassClearPipeline(
+    metal_base::MtlDeviceHandle device, const std::array<u32, 4>& colorFormats, u32 sampleCount,
+    std::uint8_t colorWriteMask, bool writeDepth, bool writeStencil,
+    metal_base::MtlArchiveHandle* archive) {
+  const std::uint8_t cm = static_cast<std::uint8_t>(colorWriteMask & 0xfu);
+  const ShaderVariantKey key = detail::makeInPassClearPipelineKey(colorFormats, sampleCount, cm,
+                                                                  writeDepth, writeStencil);
+  std::lock_guard lock(mutex);
+  if (auto it = fill.find(key); it != fill.end()) {
+    perf::countPipelineCacheHit(perf::PipelineKind::Fill);
+    return it->second.future;
+  }
+  perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
+  const u32 sampleCountVal = key.sampleCount;
+  const auto vsSrc = shaders::makeGenericVertexSource(shaders::makeHash("in_pass_clear"));
+  const auto fsSrc = shaders::makeInPassClearFragmentSource(cm, writeDepth, key.hash);
+  auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
+  auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
+  metal_base::MtlArchiveHandle archiveSnapshot =
+      (archive && *archive) ? *archive : metal_base::MtlArchiveHandle{};
+  const bool allowPrewarmArchive = archive != nullptr;
+  auto shared = submitPipelineBuild([device, colorFormats, cm, writeDepth, writeStencil,
+                                     sampleCountVal, vsLibFut, fsLibFut, archiveSnapshot,
+                                     allowPrewarmArchive]() mutable {
+    auto vsLib = vsLibFut.get();
+    auto fsLib = fsLibFut.get();
+    if (!vsLib || !fsLib) {
+      return metal_base::MtlRenderPipelineHandle{};
+    }
+    metal_base::RenderPipelineDesc info{};
+    for (std::size_t i = 0u; i < 4u; ++i) {
+      if (colorFormats[i] == 0u) continue;
+      info.colors[i].pixel_format = static_cast<metal_base::PixelFormat>(colorFormats[i]);
+      info.colors[i].blending_enabled = false;
+      info.colors[i].write_mask =
+          (cm & (1u << i)) != 0u ? std::to_underlying(metal_base::ColorWriteMask::All) : 0u;
+    }
+    info.raster_sample_count = sampleCountVal;
+    info.rasterization_enabled = true;
+    auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
+                                                   std::move(archiveSnapshot), allowPrewarmArchive);
+    metal_base::MtlArchiveRef archiveRef = resolvedArchive
+                                               ? metal_base::MtlArchiveRef{resolvedArchive.handle}
+                                               : metal_base::MtlArchiveRef{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
+    perf::countPipelineBuild(perf::PipelineKind::Fill);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
+    if (pso) {
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_in_pass_clear_cm%u_d%u_s%u_msaa%u",
+                                            static_cast<unsigned>(cm), writeDepth ? 1u : 0u,
+                                            writeStencil ? 1u : 0u,
+                                            static_cast<unsigned>(sampleCountVal)]);
+      }
+    }
+    return pso;
+  });
+  fill.emplace(key, Entry{shared});
+  return shared;
+}
+
 std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretchPipeline(
     metal_base::MtlDeviceHandle device, const core::StretchRectDesc& stretch, u32 pixelFormat,
     metal_base::MtlArchiveHandle* archive) {

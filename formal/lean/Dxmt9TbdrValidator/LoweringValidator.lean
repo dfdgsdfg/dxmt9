@@ -519,30 +519,34 @@ private def applyM4OpenDs {α : Type} (alg : GpuAlgebra α) (dsOpt : Option M4Ds
     applyM4OpenDsAspect alg ds.texId 2 ds.subMask ds.hasStencil ds.sLoad ds.sClearOp ds.sClearTag dm tD
 
 private def partialColorStep {α : Type} (alg : GpuAlgebra α) (opId cTag : Nat)
-    (lp : List Nat) (cols : List M4ColorAttach) (cur : Mem α) (s : Nat) : Mem α :=
+    (fullCov : Bool) (lp : List Nat) (cols : List M4ColorAttach) (cur : Mem α) (s : Nat) : Mem α :=
   let p := getNatAt lp s 255
   match getColorAttachAt cols p with
   | some c =>
     if c.texId != 0 then
-      memMapSub cur c.texId 0 c.subMask (alg.mkPartialClear opId cTag)
+      if fullCov then memUpdateSub cur c.texId 0 c.subMask (alg.mkClear opId cTag)
+      else memMapSub cur c.texId 0 c.subMask (alg.mkPartialClear opId cTag)
     else cur
   | none => cur
 
 private def applyM4PartialColors {α : Type} (alg : GpuAlgebra α) (opId cTag : Nat)
-    (lp : List Nat) (cols : List M4ColorAttach) (slots : List Nat) (tm : Mem α) : Mem α :=
-  slots.foldl (partialColorStep alg opId cTag lp cols) tm
+    (fullCov : Bool) (lp : List Nat) (cols : List M4ColorAttach) (slots : List Nat) (tm : Mem α) : Mem α :=
+  slots.foldl (partialColorStep alg opId cTag fullCov lp cols) tm
 
 private def applyM4PartialDsAspect {α : Type} (alg : GpuAlgebra α) (opId tag tex asp subMask : Nat)
-    (enabled : Bool) (tm : Mem α) : Mem α :=
-  if enabled then memMapSub tm tex asp subMask (alg.mkPartialClear opId tag) else tm
+    (enabled fullCov : Bool) (tm : Mem α) : Mem α :=
+  if enabled then
+    if fullCov then memUpdateSub tm tex asp subMask (alg.mkClear opId tag)
+    else memMapSub tm tex asp subMask (alg.mkPartialClear opId tag)
+  else tm
 
 private def applyM4PartialDs {α : Type} (alg : GpuAlgebra α) (opId aspects zTag sTag : Nat)
-    (dsOpt : Option M4DsAttach) (tm : Mem α) : Mem α :=
+    (fullCov : Bool) (dsOpt : Option M4DsAttach) (tm : Mem α) : Mem α :=
   match dsOpt with
   | none => tm
   | some ds =>
-    let tD := applyM4PartialDsAspect alg opId zTag ds.texId 1 ds.subMask ((aspects &&& 2) != 0 && ds.hasDepth) tm
-    applyM4PartialDsAspect alg opId sTag ds.texId 2 ds.subMask ((aspects &&& 4) != 0 && ds.hasStencil) tD
+    let tD := applyM4PartialDsAspect alg opId zTag ds.texId 1 ds.subMask ((aspects &&& 2) != 0 && ds.hasDepth) fullCov tm
+    applyM4PartialDsAspect alg opId sTag ds.texId 2 ds.subMask ((aspects &&& 4) != 0 && ds.hasStencil) fullCov tD
 
 private def applyM4CloseColors {α : Type} (alg : GpuAlgebra α)
     (cols : List (M4ColorAttach × Nat)) (tm dm : Mem α) : Mem α :=
@@ -806,14 +810,14 @@ def stepMetal4 {α : Type} (alg : GpuAlgebra α) (subs : List Nat) (st : Metal4S
           let tw' := markDrawTileWritten subs st.physColors st.logToPhys dsTex dsSub
                        colorWriteMask activeDepth activeStencil st.tileWritten
           { st with tileMem := tm3, dirtyRead := dr', tileWritten := tw', drawCount := st.drawCount + 1 }
-  | .partialClear opId aspects cTag zTag sTag =>
+  | .partialClear opId aspects cTag zTag sTag fullCov =>
     if !st.passOpen then m4Fail st "partialClear outside render pass"
     else
       let tm1 :=
         if (aspects &&& 1) != 0 then
-          applyM4PartialColors alg opId cTag st.logToPhys st.physColors (List.range 4) st.tileMem
+          applyM4PartialColors alg opId cTag fullCov st.logToPhys st.physColors (List.range 4) st.tileMem
         else st.tileMem
-      let tm2 := applyM4PartialDs alg opId aspects zTag sTag st.physDs tm1
+      let tm2 := applyM4PartialDs alg opId aspects zTag sTag fullCov st.physDs tm1
       let tw' := markPartialTileWritten subs st.physColors st.logToPhys st.physDs aspects st.tileWritten
       { st with tileMem := tm2, tileWritten := tw' }
   | .closePass finalColorStores finalDepthStore finalStencilStore =>
@@ -2015,12 +2019,16 @@ private def dagApplyM4OpenDsAspect (initUndef : List (Nat × Nat)) (subs : List 
   else (tm, ds)
 
 private def dagApplyM4PartialColors (initUndef : List (Nat × Nat)) (subs : List Nat)
-    (opId cTag : Nat) (lp : List Nat) (cols : List M4ColorAttach) (slots : List Nat)
+    (opId cTag : Nat) (fullCov : Bool) (lp : List Nat) (cols : List M4ColorAttach) (slots : List Nat)
     (tm : DagMem) (ds : DagStore) : DagMem × DagStore :=
   slots.foldl (fun (cur, s0) s =>
     match getColorAttachAt cols (getNatAt lp s 255) with
     | some ca =>
-      if ca.texId != 0 then dagMemMapSub initUndef subs cur s0 ca.texId 0 ca.subMask opId cTag
+      if ca.texId != 0 then
+        if fullCov then
+          let (cid, s') := s0.intern (.clear opId cTag)
+          (dagMemUpdateSub subs cur ca.texId 0 ca.subMask cid, s')
+        else dagMemMapSub initUndef subs cur s0 ca.texId 0 ca.subMask opId cTag
       else (cur, s0)
     | none => (cur, s0)) (tm, ds)
 
@@ -2246,20 +2254,26 @@ def stepMetal4Dag (initUndef : List (Nat × Nat)) (subs : List Nat)
           let tw' := markDrawTileWritten subs st.physColors st.logToPhys dsTex dsSub
                        colorWriteMask activeDepth activeStencil st.tileWritten
           ({ st with tileMem := tm3, dirtyRead := dr', tileWritten := tw', drawCount := st.drawCount + 1 }, s1)
-  | .partialClear opId aspects cTag zTag sTag =>
+  | .partialClear opId aspects cTag zTag sTag fullCov =>
     if !st.passOpen then (dagM4Fail st "partialClear outside render pass", ds)
     else
       let (tm1, s1) :=
         if (aspects &&& 1) != 0 then
-          dagApplyM4PartialColors initUndef subs opId cTag st.logToPhys st.physColors (List.range 4) st.tileMem ds
+          dagApplyM4PartialColors initUndef subs opId cTag fullCov st.logToPhys st.physColors (List.range 4) st.tileMem ds
         else (st.tileMem, ds)
       let (tm2, s2) := match st.physDs with
         | none => (tm1, s1)
         | some d =>
           let (tD, sD) := if (aspects &&& 2) != 0 && d.hasDepth then
-            dagMemMapSub initUndef subs tm1 s1 d.texId 1 d.subMask opId zTag else (tm1, s1)
+            if fullCov then
+              let (cid, s') := s1.intern (.clear opId zTag)
+              (dagMemUpdateSub subs tm1 d.texId 1 d.subMask cid, s')
+            else dagMemMapSub initUndef subs tm1 s1 d.texId 1 d.subMask opId zTag else (tm1, s1)
           if (aspects &&& 4) != 0 && d.hasStencil then
-            dagMemMapSub initUndef subs tD sD d.texId 2 d.subMask opId sTag else (tD, sD)
+            if fullCov then
+              let (cid, s') := sD.intern (.clear opId sTag)
+              (dagMemUpdateSub subs tD d.texId 2 d.subMask cid, s')
+            else dagMemMapSub initUndef subs tD sD d.texId 2 d.subMask opId sTag else (tD, sD)
       let tw' := markPartialTileWritten subs st.physColors st.logToPhys st.physDs aspects st.tileWritten
       ({ st with tileMem := tm2, tileWritten := tw' }, s2)
   | .closePass finalColorStores finalDepthStore finalStencilStore =>
@@ -3174,15 +3188,15 @@ private theorem dagApplyM4OpenDsAspect_spec {initUndef : List (Nat × Nat)} {sub
         by_cases h1 : t = tex <;> by_cases h2 : a = asp <;> cases h3 : subMaskHas sm s <;> simp_all
 
 private theorem dagApplyM4PartialColors_spec {initUndef : List (Nat × Nat)} {subs : List Nat}
-    (hsNd : subs.Nodup) (opId cTag : Nat) (lp : List Nat) (cols : List M4ColorAttach)
+    (hsNd : subs.Nodup) (opId cTag : Nat) (fullCov : Bool) (lp : List Nat) (cols : List M4ColorAttach)
     (slots : List Nat) (cur : DagMem) (sa : DagStore) (cm : Mem SymMemVal)
     (hwa : dagWf sa.nodes) (hcm : dagMemMatches initUndef subs sa.nodes cur cm) :
-    dagWf (dagApplyM4PartialColors initUndef subs opId cTag lp cols slots cur sa).2.nodes ∧
-    dagExtends sa.nodes (dagApplyM4PartialColors initUndef subs opId cTag lp cols slots cur sa).2.nodes ∧
+    dagWf (dagApplyM4PartialColors initUndef subs opId cTag fullCov lp cols slots cur sa).2.nodes ∧
+    dagExtends sa.nodes (dagApplyM4PartialColors initUndef subs opId cTag fullCov lp cols slots cur sa).2.nodes ∧
     dagMemMatches initUndef subs
-      (dagApplyM4PartialColors initUndef subs opId cTag lp cols slots cur sa).2.nodes
-      (dagApplyM4PartialColors initUndef subs opId cTag lp cols slots cur sa).1
-      (applyM4PartialColors symAlgebra opId cTag lp cols slots cm) := by
+      (dagApplyM4PartialColors initUndef subs opId cTag fullCov lp cols slots cur sa).2.nodes
+      (dagApplyM4PartialColors initUndef subs opId cTag fullCov lp cols slots cur sa).1
+      (applyM4PartialColors symAlgebra opId cTag fullCov lp cols slots cm) := by
   induction slots generalizing cur sa cm with
   | nil => exact ⟨hwa, dagExtends_refl _, hcm⟩
   | cons s ss ih =>
@@ -3196,9 +3210,18 @@ private theorem dagApplyM4PartialColors_spec {initUndef : List (Nat × Nat)} {su
       | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact ih cur sa cm hwa hcm
       | true =>
         simp only [↓reduceIte]
-        have hM := dagMemMapSub_spec hwa hcm hsNd ca.texId 0 ca.subMask opId cTag
-        have hR := ih _ _ _ hM.1 hM.2.2
-        exact ⟨hR.1, dagExtends_trans hM.2.1 hR.2.1, hR.2.2⟩
+        cases fullCov with
+        | false =>
+          have hM := dagMemMapSub_spec hwa hcm hsNd ca.texId 0 ca.subMask opId cTag
+          have hR := ih _ _ _ hM.1 hM.2.2
+          exact ⟨hR.1, dagExtends_trans hM.2.1 hR.2.1, hR.2.2⟩
+        | true =>
+          have hI := intern_spec sa (.clear opId cTag) hwa (by intro _ h; cases h)
+          have hcm' := dagMemMatches_ext hwa hI.2.1 hcm
+          have hU := dagMemUpdateSub_spec hcm' ca.texId 0 ca.subMask (sa.intern (.clear opId cTag)).1
+                       (symAlgebra.mkClear opId cTag) hI.2.2.1 (by rw [hI.2.2.2.2]; rfl)
+          have hR := ih _ _ _ hI.1 hU
+          exact ⟨hR.1, dagExtends_trans hI.2.1 hR.2.1, hR.2.2⟩
 
 private theorem dagApplyM4CloseColors_spec {initUndef : List (Nat × Nat)} {subs : List Nat}
     {dTm : DagMem} {sTm : Mem SymMemVal} {ds : DagStore}
@@ -3571,25 +3594,25 @@ private theorem stepMetal4Dag_refines {initUndef : List (Nat × Nat)} {subs : Li
       exact ⟨hInt.1, he12, hDm1, hms, by rw [dagObs_ext hwf he12 dObs hObsB, hObs],
              obsBounded_mono he12.1 hObsB,
              ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-    | partialClear opId aspects cTag zTag sTag =>
+    | partialClear opId aspects cTag zTag sTag fullCov =>
       dsimp only
       split
       · exact ⟨hwf, dagExtends_refl _, hDm, hTm, hObs, hObsB,
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
       · let p1 : DagMem × DagStore :=
           if (aspects &&& 1) != 0 then
-            dagApplyM4PartialColors initUndef subs opId cTag dLp dPc (List.range 4) dTm ds
+            dagApplyM4PartialColors initUndef subs opId cTag fullCov dLp dPc (List.range 4) dTm ds
           else (dTm, ds)
         let sm1 : Mem SymMemVal :=
           if (aspects &&& 1) != 0 then
-            applyM4PartialColors symAlgebra opId cTag dLp dPc (List.range 4) sTm
+            applyM4PartialColors symAlgebra opId cTag fullCov dLp dPc (List.range 4) sTm
           else sTm
         have h1 : dagWf p1.2.nodes ∧ dagExtends ds.nodes p1.2.nodes ∧
             dagMemMatches initUndef subs p1.2.nodes p1.1 sm1 := by
           dsimp only [p1, sm1]
           cases ((aspects &&& 1) != 0) with
           | false => exact ⟨hwf, dagExtends_refl _, hTm⟩
-          | true => exact dagApplyM4PartialColors_spec hsNd opId cTag dLp dPc (List.range 4) dTm ds sTm hwf hTm
+          | true => exact dagApplyM4PartialColors_spec hsNd opId cTag fullCov dLp dPc (List.range 4) dTm ds sTm hwf hTm
         cases dPd with
         | none =>
           dsimp only [applyM4PartialDs]
@@ -3600,28 +3623,50 @@ private theorem stepMetal4Dag_refines {initUndef : List (Nat × Nat)} {subs : Li
           dsimp only [applyM4PartialDs]
           let pD : DagMem × DagStore :=
             if (aspects &&& 2) != 0 && d.hasDepth then
-              dagMemMapSub initUndef subs p1.1 p1.2 d.texId 1 d.subMask opId zTag else p1
+              if fullCov then
+                let (cid, s') := p1.2.intern (.clear opId zTag)
+                (dagMemUpdateSub subs p1.1 d.texId 1 d.subMask cid, s')
+              else dagMemMapSub initUndef subs p1.1 p1.2 d.texId 1 d.subMask opId zTag else p1
           have hD : dagWf pD.2.nodes ∧ dagExtends p1.2.nodes pD.2.nodes ∧
               dagMemMatches initUndef subs pD.2.nodes pD.1
                 (applyM4PartialDsAspect symAlgebra opId zTag d.texId 1 d.subMask
-                  ((aspects &&& 2) != 0 && d.hasDepth) sm1) := by
+                  ((aspects &&& 2) != 0 && d.hasDepth) fullCov sm1) := by
             dsimp only [pD]; unfold applyM4PartialDsAspect
             cases ((aspects &&& 2) != 0 && d.hasDepth) with
             | false => exact ⟨h1.1, dagExtends_refl _, h1.2.2⟩
-            | true => exact dagMemMapSub_spec h1.1 h1.2.2 hsNd d.texId 1 d.subMask opId zTag
+            | true =>
+              cases fullCov with
+              | false => exact dagMemMapSub_spec h1.1 h1.2.2 hsNd d.texId 1 d.subMask opId zTag
+              | true =>
+                have hI := intern_spec p1.2 (.clear opId zTag) h1.1 (by intro _ h; cases h)
+                have hcm' := dagMemMatches_ext h1.1 hI.2.1 h1.2.2
+                exact ⟨hI.1, hI.2.1,
+                       dagMemUpdateSub_spec hcm' d.texId 1 d.subMask (p1.2.intern (.clear opId zTag)).1
+                         (symAlgebra.mkClear opId zTag) hI.2.2.1 (by rw [hI.2.2.2.2]; rfl)⟩
           let pS : DagMem × DagStore :=
             if (aspects &&& 4) != 0 && d.hasStencil then
-              dagMemMapSub initUndef subs pD.1 pD.2 d.texId 2 d.subMask opId sTag else pD
+              if fullCov then
+                let (cid, s') := pD.2.intern (.clear opId sTag)
+                (dagMemUpdateSub subs pD.1 d.texId 2 d.subMask cid, s')
+              else dagMemMapSub initUndef subs pD.1 pD.2 d.texId 2 d.subMask opId sTag else pD
           have hS : dagWf pS.2.nodes ∧ dagExtends pD.2.nodes pS.2.nodes ∧
               dagMemMatches initUndef subs pS.2.nodes pS.1
                 (applyM4PartialDsAspect symAlgebra opId sTag d.texId 2 d.subMask
-                  ((aspects &&& 4) != 0 && d.hasStencil)
+                  ((aspects &&& 4) != 0 && d.hasStencil) fullCov
                   (applyM4PartialDsAspect symAlgebra opId zTag d.texId 1 d.subMask
-                    ((aspects &&& 2) != 0 && d.hasDepth) sm1)) := by
+                    ((aspects &&& 2) != 0 && d.hasDepth) fullCov sm1)) := by
             dsimp only [pS]; unfold applyM4PartialDsAspect
             cases ((aspects &&& 4) != 0 && d.hasStencil) with
             | false => exact ⟨hD.1, dagExtends_refl _, hD.2.2⟩
-            | true => exact dagMemMapSub_spec hD.1 hD.2.2 hsNd d.texId 2 d.subMask opId sTag
+            | true =>
+              cases fullCov with
+              | false => exact dagMemMapSub_spec hD.1 hD.2.2 hsNd d.texId 2 d.subMask opId sTag
+              | true =>
+                have hI := intern_spec pD.2 (.clear opId sTag) hD.1 (by intro _ h; cases h)
+                have hcm' := dagMemMatches_ext hD.1 hI.2.1 hD.2.2
+                exact ⟨hI.1, hI.2.1,
+                       dagMemUpdateSub_spec hcm' d.texId 2 d.subMask (pD.2.intern (.clear opId sTag)).1
+                         (symAlgebra.mkClear opId sTag) hI.2.2.1 (by rw [hI.2.2.2.2]; rfl)⟩
           have heAll := dagExtends_trans h1.2.1 (dagExtends_trans hD.2.1 hS.2.1)
           change dagWf pS.2.nodes ∧ dagExtends ds.nodes pS.2.nodes ∧
             dagMemMatches initUndef subs pS.2.nodes dDm sDm ∧
@@ -4093,9 +4138,9 @@ private theorem applyM4OpenDs_hom {α : Type} (alg : GpuAlgebra α) (dsOpt : Opt
     rw [applyM4OpenDsAspect_hom, applyM4OpenDsAspect_hom]
 
 private theorem partialColorStep_hom {α : Type} (alg : GpuAlgebra α) (opId cTag : Nat)
-    (lp : List Nat) (cols : List M4ColorAttach) (cur : Mem SymMemVal) (s : Nat) :
-    memMap (evalSymVal alg) (partialColorStep symAlgebra opId cTag lp cols cur s) =
-    partialColorStep alg opId cTag lp cols (memMap (evalSymVal alg) cur) s := by
+    (fullCov : Bool) (lp : List Nat) (cols : List M4ColorAttach) (cur : Mem SymMemVal) (s : Nat) :
+    memMap (evalSymVal alg) (partialColorStep symAlgebra opId cTag fullCov lp cols cur s) =
+    partialColorStep alg opId cTag fullCov lp cols (memMap (evalSymVal alg) cur) s := by
   unfold partialColorStep
   dsimp only
   cases getColorAttachAt cols (getNatAt lp s 255) with
@@ -4104,13 +4149,15 @@ private theorem partialColorStep_hom {α : Type} (alg : GpuAlgebra α) (opId cTa
     cases h : (c.texId != 0)
     · simp only [h, Bool.false_eq_true, ↓reduceIte]
     · simp only [h, ↓reduceIte]
-      exact memMap_mapSub (evalSymVal alg) cur c.texId 0 c.subMask _ _
-        (evalSymVal_partialClear alg opId cTag)
+      cases fullCov
+      · exact memMap_mapSub (evalSymVal alg) cur c.texId 0 c.subMask _ _
+          (evalSymVal_partialClear alg opId cTag)
+      · simp only [↓reduceIte, memMap_updateSub, evalSymVal_clear]
 
 private theorem applyM4PartialColors_hom {α : Type} (alg : GpuAlgebra α) (opId cTag : Nat)
-    (lp : List Nat) (cols : List M4ColorAttach) (slots : List Nat) (tm : Mem SymMemVal) :
-    memMap (evalSymVal alg) (applyM4PartialColors symAlgebra opId cTag lp cols slots tm) =
-    applyM4PartialColors alg opId cTag lp cols slots (memMap (evalSymVal alg) tm) := by
+    (fullCov : Bool) (lp : List Nat) (cols : List M4ColorAttach) (slots : List Nat) (tm : Mem SymMemVal) :
+    memMap (evalSymVal alg) (applyM4PartialColors symAlgebra opId cTag fullCov lp cols slots tm) =
+    applyM4PartialColors alg opId cTag fullCov lp cols slots (memMap (evalSymVal alg) tm) := by
   unfold applyM4PartialColors
   induction slots generalizing tm with
   | nil => rfl
@@ -4119,19 +4166,21 @@ private theorem applyM4PartialColors_hom {α : Type} (alg : GpuAlgebra α) (opId
     rw [ih, partialColorStep_hom]
 
 private theorem applyM4PartialDsAspect_hom {α : Type} (alg : GpuAlgebra α)
-    (opId tag tex asp sm : Nat) (enabled : Bool) (tm : Mem SymMemVal) :
-    memMap (evalSymVal alg) (applyM4PartialDsAspect symAlgebra opId tag tex asp sm enabled tm) =
-    applyM4PartialDsAspect alg opId tag tex asp sm enabled (memMap (evalSymVal alg) tm) := by
+    (opId tag tex asp sm : Nat) (enabled fullCov : Bool) (tm : Mem SymMemVal) :
+    memMap (evalSymVal alg) (applyM4PartialDsAspect symAlgebra opId tag tex asp sm enabled fullCov tm) =
+    applyM4PartialDsAspect alg opId tag tex asp sm enabled fullCov (memMap (evalSymVal alg) tm) := by
   unfold applyM4PartialDsAspect
   cases enabled
   · rfl
   · simp only [↓reduceIte]
-    exact memMap_mapSub (evalSymVal alg) tm tex asp sm _ _ (evalSymVal_partialClear alg opId tag)
+    cases fullCov
+    · exact memMap_mapSub (evalSymVal alg) tm tex asp sm _ _ (evalSymVal_partialClear alg opId tag)
+    · simp only [↓reduceIte, memMap_updateSub, evalSymVal_clear]
 
 private theorem applyM4PartialDs_hom {α : Type} (alg : GpuAlgebra α)
-    (opId aspects zTag sTag : Nat) (dsOpt : Option M4DsAttach) (tm : Mem SymMemVal) :
-    memMap (evalSymVal alg) (applyM4PartialDs symAlgebra opId aspects zTag sTag dsOpt tm) =
-    applyM4PartialDs alg opId aspects zTag sTag dsOpt (memMap (evalSymVal alg) tm) := by
+    (opId aspects zTag sTag : Nat) (fullCov : Bool) (dsOpt : Option M4DsAttach) (tm : Mem SymMemVal) :
+    memMap (evalSymVal alg) (applyM4PartialDs symAlgebra opId aspects zTag sTag fullCov dsOpt tm) =
+    applyM4PartialDs alg opId aspects zTag sTag fullCov dsOpt (memMap (evalSymVal alg) tm) := by
   cases dsOpt with
   | none => rfl
   | some ds =>
@@ -4312,7 +4361,7 @@ private theorem stepMetal4_hom {α : Type} (alg : GpuAlgebra α) (subs : List Na
               else m4ReadVal pc pd tm dm t a s)]
         simp only [hRead]
         rfl
-      | partialClear opId aspects cTag zTag sTag =>
+      | partialClear opId aspects cTag zTag sTag fullCov =>
         dsimp only
         refine m4_ite_hom alg (!po) _ _ _ _ rfl ?_
         dsimp only [m4StateMap]

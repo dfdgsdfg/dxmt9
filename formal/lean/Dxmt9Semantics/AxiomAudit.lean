@@ -732,6 +732,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TbdrPassKernel.ffp_vertex_key_rs_all_mark_vs_key_and_pipeline
 #print axioms Dxmt9Semantics.TbdrPassKernel.ffp_pixel_key_rs_all_mark_ps_key_and_pipeline
 #print axioms Dxmt9Semantics.TbdrPassKernel.ffp_key_bits_not_set_on_blend_or_cull_only
+#print axioms Dxmt9Semantics.TbdrPassKernel.decide_clear_conservative_never_in_pass
+#print axioms Dxmt9Semantics.TbdrPassKernel.decide_clear_closed_pass_never_in_pass
+#print axioms Dxmt9Semantics.TbdrPassKernel.decide_clear_in_pass_requires_guard_and_valid_aspects
+#print axioms Dxmt9Semantics.TbdrPassKernel.decide_clear_full_overwrite_prefers_close_and_coalesce
+#print axioms Dxmt9Semantics.TbdrPassKernel.clear_covers_full_zero_rects_agrees_with_legacy
+#print axioms Dxmt9Semantics.TbdrPassKernel.clear_covers_full_partial_rect_false
+#print axioms Dxmt9Semantics.TbdrPassKernel.in_pass_clear_guard_blocks_occlusion_and_fused
 
 -- Stage 1-B1 (Wave 4 Part 1): SubresourceLockFsm & Tagged BufferBackingMode
 #print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceLock_nonIdle_rejects

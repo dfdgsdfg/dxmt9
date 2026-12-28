@@ -87,6 +87,7 @@ struct DirectMetalEncoder::ChunkSession {
   bool repeatIndexed = false;
   bool scanIslands = false;
   bool diagFusion = false;
+  bool chunkHadInitialOcclusion = false;
   std::uint32_t i = 0u;
   std::uint32_t recordsInWindow = 0u;
   std::uint32_t nextRepeatIndex = UINT32_MAX;
@@ -578,11 +579,80 @@ struct DirectMetalEncoder::ChunkSession {
       const std::span<const D9CRect> clearRects(
           reinterpret_cast<const D9CRect*>(payload.data() + clear.rectOffset), clear.rectCount);
       const bool scissorEnabled = state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0;
+      const std::array<core::Handle, 4> clearRts =
+          (clear.flags & 1u) == 0u ? std::array<core::Handle, 4>{} : state_.renderTargets;
+      const core::Handle clearDs =
+          (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : state_.depthStencil;
       auto facts =
           ops.resolveAttachmentClearFacts(state_.renderTargets, state_.depthStencil, clear.flags,
                                           state_.viewport, state_.scissorRect, scissorEnabled);
+      const bool anyRectCoversFull =
+          clear.rectCount > 0u &&
+          ops.resolveClearRectsCoverAttachment(clearRts, clearDs, clear.flags, state_.viewport,
+                                               state_.scissorRect, scissorEnabled, clearRects);
       facts.rectCount = clear.rectCount;
+      facts.anyRectCoversFull = anyRectCoversFull;
       facts.activePassOpen = false;
+      const bool fullCover = generated::clearCoversFullAttachment(
+          clear.rectCount, anyRectCoversFull, facts.viewportCoversAttachment, facts.scissorEnabled,
+          facts.scissorCoversAttachment);
+      const bool perNEnabled =
+          options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords && options.midChunkCap != 0u;
+      const bool inPassClearAllowed = tbdr && ops.supportsInPassClear() && !perNEnabled;
+      if (inPassClearAllowed && state_.passOpen) {
+        const bool wantColor = (clear.flags & 1u) != 0u;
+        const bool wantDepth = (clear.flags & 2u) != 0u;
+        const bool wantStencil = (clear.flags & 4u) != 0u;
+        std::uint8_t boundRtMask = 0u;
+        std::uint8_t openLiveAspects = 0u;
+        for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
+          if (state_.renderTargets[rtIdx]) boundRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
+        }
+        for (std::size_t rtIdx = 0u; rtIdx < state_.openRts.size(); ++rtIdx) {
+          if (state_.openRts[rtIdx] &&
+              (state_.openColorOmittedMask & static_cast<std::uint8_t>(1u << rtIdx)) == 0u) {
+            openLiveAspects |= 1u;
+          }
+        }
+        if (state_.openDs) {
+          if (state_.openDsHasDepth) openLiveAspects |= 2u;
+          if (state_.openDsHasStencil) openLiveAspects |= 4u;
+        }
+        const bool colorOk = !wantColor || (state_.openRts == state_.renderTargets &&
+                                            (facts.backingPresentAspects & 1u) != 0u &&
+                                            !state_.needsColorReopen(boundRtMask));
+        const bool depthOk = !wantDepth || (state_.openDs && state_.openDs == state_.depthStencil &&
+                                            state_.openDsHasDepth &&
+                                            (facts.backingPresentAspects & 2u) != 0u &&
+                                            facts.preservesUnclearedAspects);
+        const bool stencilOk =
+            !wantStencil || (state_.openDs && state_.openDs == state_.depthStencil &&
+                             state_.openDsHasStencil && !state_.openUnwrittenStencilElided &&
+                             (facts.backingPresentAspects & 4u) != 0u &&
+                             facts.preservesUnclearedAspects);
+        const bool noReadOnlyDs = !(wantDepth || wantStencil) || !state_.openDsHazardReadOnly;
+        const bool noMixedSrgb =
+            !wantColor || !(state_.openPassSrgbWrite && state_.openColorHasMixedSrgb);
+        const bool canInPass = generated::canEmitInPassClearGuard(
+            inPassClearAllowed, state_.passOpen, false,
+            ops.hasActiveOcclusionQuery() || chunkHadInitialOcclusion,
+            clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk, depthOk, stencilOk,
+            noReadOnlyDs, noMixedSrgb);
+        const auto action = static_cast<generated::ClearLoweringAction>(
+            generated::decideClearLoweringAction(
+                inPassClearAllowed, state_.passOpen, fullCover, facts.preservesUnclearedAspects,
+                facts.requestedAspects, facts.backingPresentAspects, openLiveAspects, canInPass));
+        if (action == generated::ClearLoweringAction::InPassClearDraw) {
+          const auto inPassRes =
+              ops.tryEmitInPassClear(state_, clear, clearRects, scissorEnabled);
+          if (inPassRes == InPassClearResult::Failed) return false;
+          if (inPassRes == InPassClearResult::Handled) {
+            ++result.inPassClears;
+            nextRepeatIndex = UINT32_MAX;
+            return true;
+          }
+        }
+      }
       const bool wasOpen = state_.passOpen;
       std::uint8_t discardAspects =
           (tbdr && wasOpen)
@@ -590,9 +660,7 @@ struct DirectMetalEncoder::ChunkSession {
                                                facts, clear.rectCount)
               : 0u;
       std::uint8_t colorDiscardMask = 0u;
-      if (tbdr && wasOpen && (clear.flags & 1u) != 0u && clear.rectCount == 0u &&
-          facts.viewportCoversAttachment &&
-          (!facts.scissorEnabled || facts.scissorCoversAttachment) &&
+      if (tbdr && wasOpen && (clear.flags & 1u) != 0u && fullCover &&
           facts.preservesUnclearedAspects && (facts.backingPresentAspects & 1u) != 0u) {
         for (std::size_t rtIdx = 0u; rtIdx < state_.openRts.size(); ++rtIdx) {
           if (state_.openRts[rtIdx] && state_.openRts[rtIdx] == state_.renderTargets[rtIdx]) {
@@ -754,8 +822,8 @@ struct DirectMetalEncoder::ChunkSession {
     auto isSelfContainedPass = [&](const ChunkPassDag::DagEvent& ev) noexcept -> bool {
       // Shared UP snapshots must retire in producer order. Never speculate
       // across such a pass or submit a later slice ahead of an earlier use.
-      return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.splitByPerN &&
-             !ev.hasSharedUp && boundedSubpassSegment(ev, header.recordCount) &&
+      return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.hasInPassClear &&
+             !ev.splitByPerN && !ev.hasSharedUp && boundedSubpassSegment(ev, header.recordCount) &&
              !hasUploadInRange(ev.firstSegmentRecordIndex, ev.endSegmentRecordIndex);
     };
 
@@ -1572,6 +1640,7 @@ struct DirectMetalEncoder::ChunkSession {
       chunk.sectionsValidated = true;
     }
     header = load<D9CCommandChunkWireHeader>(chunk.slab.data());
+    chunkHadInitialOcclusion = ops.hasActiveOcclusionQuery();
     passDag_.reset();
     if (tbdr && chunkPassDagEnabled()) {
       const bool perNEnabled =
@@ -1594,7 +1663,13 @@ struct DirectMetalEncoder::ChunkSession {
           options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
           [&](core::Handle h) { return ops.resolveSurfaceCrossFrameDiscardMask(h); },
           [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
-          ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery(), /*localPrevalidated=*/true);
+          ops.supportsInPassQueries(), chunkHadInitialOcclusion, /*localPrevalidated=*/true,
+          ops.supportsInPassClear() && !perNEnabled,
+          [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
+              const D9CViewport& vp, const D9CRect& sc, bool scEn,
+              std::span<const D9CRect> rects) {
+            return ops.resolveClearRectsCoverAttachment(rts, ds, clearFlags, vp, sc, scEn, rects);
+          });
     }
     ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                  std::span<const DirectWireHandleRef>(chunk.handles),

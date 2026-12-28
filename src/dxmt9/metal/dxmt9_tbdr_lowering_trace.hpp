@@ -233,6 +233,7 @@ struct TbdrMetal4Op {
   std::uint32_t cTag = 0u;
   std::uint32_t zTag = 0u;
   std::uint32_t sTag = 0u;
+  bool clearFullCov = false;
 
   std::vector<std::uint8_t> finalColorStores{};
   std::uint8_t finalDepthStore = 0u;
@@ -285,7 +286,7 @@ struct TbdrLoweringTrace {
                   std::vector<std::pair<std::uint8_t, std::uint8_t>> shaderTileInputs = {},
                   bool hasShaderTileInputs = true);
   void recordPartialClear(std::uint64_t opId, std::uint8_t aspects, std::uint32_t cTag,
-                          std::uint32_t zTag, std::uint32_t sTag);
+                          std::uint32_t zTag, std::uint32_t sTag, bool fullCov = false);
   void recordClosePass(std::vector<std::uint8_t> finalColorStores, std::uint8_t finalDepthStore,
                        std::uint8_t finalStencilStore);
   void recordComputeBlit(std::uint64_t opId, std::uint64_t srcTex, std::uint8_t srcAsp,

@@ -336,6 +336,9 @@ void DirectEncodeState::applyResetExDefaults(const DirectEncodeDefaults& default
   openDsOmittedMask = 0u;
   openColorOmittedMask = 0u;
   openPassSrgbWrite = false;
+  openUnwrittenStencilElided = false;
+  openDsHazardReadOnly = false;
+  openColorHasMixedSrgb = false;
   pendingDsStoreMask = 0u;
   pendingColorStoreMask = 0u;
   activeWriteTextures = {};
@@ -475,6 +478,9 @@ void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rt
   openDsOmittedMask = ds ? (attached.supportedDsMask & ~attached.attachedDsMask()) : 0u;
   openColorOmittedMask = static_cast<std::uint8_t>(attached.omittedColorMask & 0xfu);
   openPassSrgbWrite = srgbWriteEnable;
+  openUnwrittenStencilElided = attached.unwrittenStencilElided;
+  openDsHazardReadOnly = attached.dsHazardReadOnly;
+  openColorHasMixedSrgb = attached.colorHasMixedSrgb;
   pendingDsStoreMask = 0u;
   pendingColorStoreMask = 0u;
   openRts = rts;
@@ -501,6 +507,9 @@ void DirectEncodeState::onRenderPassClosed() noexcept {
   openDsOmittedMask = 0u;
   openColorOmittedMask = 0u;
   openPassSrgbWrite = false;
+  openUnwrittenStencilElided = false;
+  openDsHazardReadOnly = false;
+  openColorHasMixedSrgb = false;
   pendingDsStoreMask = 0u;
   pendingColorStoreMask = 0u;
   openRts = {};

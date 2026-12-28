@@ -249,6 +249,15 @@ void emitClear(Wire& w, unsigned flags, unsigned color, float z = 1.0f, unsigned
   w.record(D9C_COMMAND_RECORD_CLEAR, bytes);
 }
 
+void emitClearRect(Wire& w, unsigned flags, unsigned color, float z, unsigned stencil,
+                   D9CRect rect) {
+  std::vector<std::byte> bytes;
+  append(bytes,
+         D9CCommandChunkWireClear{flags, color, z, stencil, 1u, sizeof(D9CCommandChunkWireClear)});
+  append(bytes, rect);
+  w.record(D9C_COMMAND_RECORD_CLEAR, bytes);
+}
+
 void emitSetPsConstF(Wire& w, unsigned startReg, std::array<float, 4> val) {
   std::vector<std::byte> bytes;
   append(bytes, D9CCommandChunkWireSetConst{startReg, 1u});
@@ -2079,6 +2088,178 @@ SceneOutput runScene25FullscreenOverwriteSubpixelAndNoOpRs(PassLoweringMode mode
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 27: Boundary B — TBDR in-pass clear lowering and cross-Present lookahead.
+enum class Scene27Case {
+  MidPassZOnlyAfterCullScissor,
+  MidPassSubViewportColorDsSrgb,
+  MidPassClearUnderOcclusion,
+  MidPassStencilClearUnwrittenGuard,
+  CrossPresentLookaheadPendingClearOnly,
+  FullOverwriteCloseAndCoalesceDsDiscard,
+};
+
+struct Scene27Output {
+  SceneOutput scene;
+  unsigned occlusionSamples = 0u;
+};
+
+Scene27Output runScene27InPassClearAndLookahead(PassLoweringMode mode, Scene27Case kind) {
+  ModeFixture f(mode);
+  D9CSurface* ds = f.createDs(kSize, kSize, 0u, 0u);
+  unsigned occSamples = 0u;
+  auto emitRs = [&](Wire& w, std::vector<D9CCommandChunkWireRenderState> rsList) {
+    Section rsSec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
+                  sizeof(D9CCommandChunkWireRenderState),
+                  static_cast<unsigned>(rsList.size()),
+                  {}};
+    for (const auto& rs : rsList)
+      append(rsSec.bytes, rs);
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, {std::move(rsSec)}));
+  };
+
+  if (kind == Scene27Case::MidPassZOnlyAfterCullScissor) {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 3u},
+                     {core::RS_Z_ENABLE, 1u},
+                     {core::RS_Z_WRITE_ENABLE, 1u},
+                     {core::RS_Z_FUNC, 2u /* LESS */},
+                     {core::RS_SCISSOR_TEST_ENABLE, 1u},
+                     {core::RS_STENCIL_ENABLE, 0u}});
+    D9CRect halfSc{0, 0, static_cast<std::int32_t>(kSize / 2u), static_cast<std::int32_t>(kSize)};
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE,
+             makeStatePayload({}, {section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, halfSc)}));
+    emitClear(w, 3u, 0xff102030u, 1.0f);
+    // Near quad at z=0.2 in left half.
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.2f, 0xffff2020u);
+    // Mid-pass partial Z-only clear under full scissor; must stay in-pass in TBDR.
+    D9CRect fullSc{0, 0, static_cast<std::int32_t>(kSize), static_cast<std::int32_t>(kSize)};
+    D9CRect partialZRect{0, 0, static_cast<std::int32_t>(kSize - 4u),
+                         static_cast<std::int32_t>(kSize)};
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE,
+             makeStatePayload({}, {section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, fullSc)}));
+    emitClearRect(w, 2u, 0u, 1.0f, 0u, partialZRect);
+    // Far quad at z=0.8 over right half (and would fail against z=0.2 if Z clear failed).
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.8f, 0xff20e040u);
+    f.submit(w);
+    return {{f.readback(f.backbuffer), f.stats()}, 0u};
+  }
+
+  if (kind == Scene27Case::MidPassSubViewportColorDsSrgb) {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1u},
+                     {core::RS_Z_ENABLE, 1u},
+                     {core::RS_Z_WRITE_ENABLE, 1u},
+                     {core::RS_Z_FUNC, 4u /* LESSEQUAL */},
+                     {core::RS_SRGB_WRITE_ENABLE, 1u},
+                     {core::RS_SCISSOR_TEST_ENABLE, 0u}});
+    emitClear(w, 3u, 0xff304050u, 1.0f);
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.3f, 0xff2040a0u);
+    D9CViewport subVp{4, 4, 16, 16, 0.0f, 1.0f};
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE,
+             makeStatePayload({}, {section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, subVp)}));
+    emitClear(w, 3u, 0xffc08040u, 0.9f);
+    D9CViewport fullVp{0, 0, kSize, kSize, 0.0f, 1.0f};
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE,
+             makeStatePayload({}, {section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, fullVp)}));
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.6f, 0xff10d020u);
+    f.submit(w);
+    return {{f.readback(f.backbuffer), f.stats()}, 0u};
+  }
+
+  if (kind == Scene27Case::MidPassClearUnderOcclusion) {
+    D9CQuery* q = dxmt9c_device_create_query(f.device, 9u /* OCCLUSION */, nullptr, nullptr);
+    check(q != nullptr, "scene27c occlusion query");
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1u},
+                     {core::RS_Z_ENABLE, 1u},
+                     {core::RS_Z_WRITE_ENABLE, 1u},
+                     {core::RS_Z_FUNC, 4u /* LESSEQUAL */}});
+    emitClear(w, 3u, 0xff000000u, 1.0f);
+    std::vector<std::byte> qBegin;
+    append(qBegin, D9CCommandChunkWireQueryIssue{w.handle(q->wireIdentity), 2u});
+    w.record(D9C_COMMAND_RECORD_QUERY_ISSUE, qBegin);
+    emitDrawQuad(w, 0, 0, 16, kSize, 0.2f, 0xffff0000u);
+    emitClearRect(w, 2u, 0u, 1.0f, 0u,
+                  D9CRect{0, 0, static_cast<std::int32_t>(kSize), static_cast<std::int32_t>(kSize)});
+    emitDrawQuad(w, 0, 0, 8, kSize, 0.7f, 0xff00ff00u);
+    std::vector<std::byte> qEnd;
+    append(qEnd, D9CCommandChunkWireQueryIssue{w.handle(q->wireIdentity), 1u});
+    w.record(D9C_COMMAND_RECORD_QUERY_ISSUE, qEnd);
+    f.submit(w);
+    const auto hr = dxmt9c_query_get_data_wait_hint(q, &occSamples, sizeof(occSamples), 1u, nullptr,
+                                                    nullptr, nullptr);
+    dxmt9c_query_release(q);
+    check(hr == 0, "scene27c occlusion query wait");
+    return {{f.readback(f.backbuffer), f.stats()}, occSamples};
+  }
+
+  if (kind == Scene27Case::MidPassStencilClearUnwrittenGuard) {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1u},
+                     {core::RS_Z_ENABLE, 1u},
+                     {core::RS_Z_WRITE_ENABLE, 1u},
+                     {core::RS_STENCIL_ENABLE, 0u}});
+    emitClear(w, 3u, 0xff101010u, 1.0f, 0x00u);
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.5f, 0xff404040u);
+    emitClearRect(w, 4u, 0u, 1.0f, 0x5au,
+                  D9CRect{8, 8, 24, 24});
+    emitRs(w, {{core::RS_STENCIL_ENABLE, 1u},
+               {core::RS_STENCIL_FUNC, 3u /* EQUAL */},
+               {core::RS_STENCIL_REF, 0x5au},
+               {core::RS_STENCIL_MASK, 0xffu},
+               {core::RS_Z_FUNC, 8u /* ALWAYS */}});
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.5f, 0xff30e0ffu);
+    f.submit(w);
+    return {{f.readback(f.backbuffer), f.stats()}, 0u};
+  }
+
+  if (kind == Scene27Case::FullOverwriteCloseAndCoalesceDsDiscard) {
+    Wire w;
+    emitBindTargets(w, f.backbuffer, ds,
+                    {{core::RS_CULL_MODE, 1u},
+                     {core::RS_LIGHTING, 0u},
+                     {core::RS_Z_ENABLE, 1u},
+                     {core::RS_Z_WRITE_ENABLE, 1u},
+                     {core::RS_Z_FUNC, 4u /* LESSEQUAL */},
+                     {core::RS_STENCIL_ENABLE, 0u}});
+    emitClear(w, 7u, 0xff102030u, 1.0f, 0u);
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.5f, 0xffcc3322u);
+    // Full overwrite of Color+Depth+Stencil hits CloseAndCoalesce and discards prior pass stores.
+    emitClear(w, 7u, 0xff081018u, 1.0f, 0u);
+    emitDrawQuad(w, 0, 0, static_cast<float>(kSize / 2u), static_cast<float>(kSize), 0.25f,
+                 0xff22bb44u);
+    f.submit(w);
+    return {{f.readback(f.backbuffer), f.stats()}, 0u};
+  }
+
+  // Cross-chunk lookahead PendingClearOnly (headless ModeFixture has hwnd=0, so
+  // Present is exercised in cross_chunk_render_graph_prop_spec.cpp; here we use
+  // a back-to-back two-chunk queue ending in a depth-only PendingClear).
+  const auto rt = f.createRtTexture();
+  Wire w1;
+  emitBindTargets(w1, rt.surf, ds,
+                  {{core::RS_CULL_MODE, 1u},
+                   {core::RS_Z_ENABLE, 1u},
+                   {core::RS_Z_WRITE_ENABLE, 1u},
+                   {core::RS_Z_FUNC, 4u}});
+  emitClear(w1, 3u, 0xff203040u, 1.0f);
+  emitDrawQuad(w1, 0, 0, 16, kSize, 0.25f, 0xffe06020u);
+  emitStretchRect(w1, rt.surf, f.backbuffer);
+
+  Wire w2;
+  emitBindTargets(w2, rt.surf, ds,
+                  {{core::RS_CULL_MODE, 1u}, {core::RS_Z_ENABLE, 1u}, {core::RS_Z_WRITE_ENABLE, 1u}});
+  emitClear(w2, 2u, 0u, 1.0f);
+  f.commitChunk(w1);
+  f.commitChunk(w2);
+  f.drainAndFlush();
+  return {{f.readback(f.backbuffer), f.stats()}, 0u};
+}
+
 enum class Scene26Case {
   PositiveFfpModulate,
   NegativeTexTransform,
@@ -2159,7 +2340,8 @@ int main() {
     checkExactParity("scene1-memoryless-ds-elision", cons, tbdr);
     check(tbdr.stats.memorylessSurfacesCreated > 0u,
           "TBDR created Memoryless discardable DS surface");
-    check(tbdr.stats.discardedDepthStores > 0u, "TBDR elided overwritten DS store");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR kept mid-pass DS clear inside open render pass");
   }
   {
     const auto cons = runScene2CombinedD24S8AspectPruning(PassLoweringMode::Conservative);
@@ -2544,6 +2726,54 @@ int main() {
     checkExactParity("scene26c-ffp-subpass-fusion-fail-closed-bumpenvmap", consNegBump,
                      tbdrNegBump);
     check(tbdrNegBump.stats.fusedSubpasses == 0u, "TBDR failed closed on FFP D3DTOP_BUMPENVMAP");
+  }
+
+  {
+    const auto consA = runScene27InPassClearAndLookahead(PassLoweringMode::Conservative,
+                                                        Scene27Case::MidPassZOnlyAfterCullScissor);
+    const auto tbdrA = runScene27InPassClearAndLookahead(PassLoweringMode::Tbdr,
+                                                        Scene27Case::MidPassZOnlyAfterCullScissor);
+    checkExactParity("scene27a-mid-pass-z-only-cull-scissor", consA.scene, tbdrA.scene);
+    check(tbdrA.scene.stats.openedPasses < consA.scene.stats.openedPasses,
+          "TBDR kept mid-pass Z-only clear inside the open render pass");
+
+    const auto consB = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Conservative, Scene27Case::MidPassSubViewportColorDsSrgb);
+    const auto tbdrB = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Tbdr, Scene27Case::MidPassSubViewportColorDsSrgb);
+    checkExactParity("scene27b-mid-pass-subvp-color-ds-srgb", consB.scene, tbdrB.scene);
+
+    const auto consC = runScene27InPassClearAndLookahead(PassLoweringMode::Conservative,
+                                                        Scene27Case::MidPassClearUnderOcclusion);
+    const auto tbdrC = runScene27InPassClearAndLookahead(PassLoweringMode::Tbdr,
+                                                        Scene27Case::MidPassClearUnderOcclusion);
+    checkExactParity("scene27c-mid-pass-clear-under-occlusion", consC.scene, tbdrC.scene);
+    check(consC.occlusionSamples == tbdrC.occlusionSamples,
+          "scene27c occlusion sample count matches Conservative bit-for-bit");
+
+    const auto consD = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Conservative, Scene27Case::MidPassStencilClearUnwrittenGuard);
+    const auto tbdrD = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Tbdr, Scene27Case::MidPassStencilClearUnwrittenGuard);
+    checkExactParity("scene27d-mid-pass-stencil-clear-unwritten-guard", consD.scene, tbdrD.scene);
+
+    const auto consE = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Conservative, Scene27Case::CrossPresentLookaheadPendingClearOnly);
+    const auto tbdrE = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Tbdr, Scene27Case::CrossPresentLookaheadPendingClearOnly);
+    checkExactParity("scene27e-cross-present-lookahead-pending-clear-only", consE.scene,
+                     tbdrE.scene);
+
+    const auto consF = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Conservative, Scene27Case::FullOverwriteCloseAndCoalesceDsDiscard);
+    const auto tbdrF = runScene27InPassClearAndLookahead(
+        PassLoweringMode::Tbdr, Scene27Case::FullOverwriteCloseAndCoalesceDsDiscard);
+    checkExactParity("scene27f-full-overwrite-close-and-coalesce-ds-discard", consF.scene,
+                     tbdrF.scene);
+    check(tbdrF.scene.stats.discardedDepthStores > 0u,
+          "scene27f TBDR discarded overwritten depth store on CloseAndCoalesce");
+    check(tbdrF.scene.stats.discardedColorStores > 0u,
+          "scene27f TBDR discarded overwritten color store on CloseAndCoalesce");
   }
 
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {

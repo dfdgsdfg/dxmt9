@@ -231,3 +231,28 @@ Traceability: `src/dxmt9/metal/dxmt9_pass_store_elision.hpp`,
   In `TbdrBarrierTracker`, every cross-pass RAW/WAR/WAW hazard on untracked
   resources MUST emit an explicit barrier covering producer and consumer stages
   before the conflicting read/write executes (`barrier_covers_all_hazards`).
+- **F-BACK-46.10 (In-pass mid-pass clear refinement & DAG-encoder lockstep)**:
+  `ChunkPassDag` and `DirectMetalEncoder` MUST consume the single Lean-extracted
+  `decideClearLoweringAction` and `canEmitInPassClearGuard` kernels
+  (`Dxmt9Semantics.TbdrPassKernelSemantics`, `InPassClearRefinement.tla`).
+  Mid-pass clears that do not overwrite every live aspect of an open TBDR pass
+  MAY execute as fullscreen/scissor triangle clear draws inside the already-open
+  `MTL4RenderCommandEncoder` only when fused subpasses and active occlusion
+  queries are inactive, every requested aspect is physically attached with
+  matching extent, no Rule-H stripped color or unwritten-stencil-elided conflict
+  exists, no read-only DS conflict exists, and MRT sRGB modes are uniform.
+  In-pass clear draws MUST invalidate every clobbered dynamic encoder state
+  and binding-shadow slot (`Pipeline`, `DepthStencil`, `StencilRef`,
+  `CullRasterizer`, `Viewport`, `Scissor`, and `PsConstF`/`FfpPs` when `fsTable`
+  slot 0 is touched), mark `activePassWroteStencil_` when clearing stencil, and
+  emit `MPC` carrying exact `fullCov` into `TbdrLoweringTrace` certified by
+  `Dxmt9TbdrValidator.LoweringValidator`.
+- **F-BACK-46.11 (Cross-Present lookahead full-clear liveness & covering-rect equivalence)**:
+  `clearCoversFullAttachment` MUST treat an explicit `pRects` entry whose
+  viewport- and scissor-clipped extent covers the entire attachment identically
+  to `rectCount == 0`. `ChunkPassDag::build` MUST save/restore
+  `st.pendingClear` on lookahead failure and flush any remaining lookahead
+  `PendingClear` at the tail of `lookaheadChunks` before backward liveness so
+  cross-`Present` full clears kill dead depth/stencil stores while preserving
+  strict `R1`/`F1` soundness (zero speculative discard when lookahead is absent
+  or partial; `CrossChunkRenderGraph.tla`).

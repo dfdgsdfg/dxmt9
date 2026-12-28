@@ -357,6 +357,12 @@ ShaderVariantKey makeDepthStencilClearPipelineKey(u32 depthFormat, u32 stencilFo
                                                   u32 sampleCount, bool writeDepth,
                                                   bool writeStencil) noexcept;
 
+// Key for an in-pass clear pipeline matching the open render pass's attached
+// color formats and sample count (Metal 4 decouples DS pixel formats).
+ShaderVariantKey makeInPassClearPipelineKey(const std::array<u32, 4>& colorFormats, u32 sampleCount,
+                                            std::uint8_t colorWriteMask, bool writeDepth,
+                                            bool writeStencil) noexcept;
+
 // Stretch/blit filtering is a separate pipeline concern: unlike general draw
 // PSOs, its linear-vs-nearest choice is part of the generated shader behavior.
 ShaderVariantKey makeStretchPipelineKey(const core::StretchRectDesc& stretch,
@@ -466,6 +472,13 @@ public:
   std::shared_future<metal_base::MtlRenderPipelineHandle> getOrBuildDepthStencilClearPipeline(
       metal_base::MtlDeviceHandle device, u32 depthFormat, u32 stencilFormat, u32 sampleCount,
       bool writeDepth, bool writeStencil, metal_base::MtlArchiveHandle* archive);
+
+  // Build an in-pass clear pipeline compatible with an already-open Metal 4 render
+  // pass whose color attachments carry `colorFormats` and `sampleCount`.
+  std::shared_future<metal_base::MtlRenderPipelineHandle> getOrBuildInPassClearPipeline(
+      metal_base::MtlDeviceHandle device, const std::array<u32, 4>& colorFormats, u32 sampleCount,
+      std::uint8_t colorWriteMask, bool writeDepth, bool writeStencil,
+      metal_base::MtlArchiveHandle* archive);
 
   // Look up or build a textured-blit (stretch-rect) pipeline keyed by
   // (linear, sampleCount, pixelFormat).

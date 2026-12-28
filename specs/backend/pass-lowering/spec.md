@@ -117,6 +117,37 @@ Because `Conservative` intentionally shares the single-pass base layer
 
 ---
 
+### 4.4 Unified clear lowering and cross-`Present` lookahead liveness (`F-BACK-46.10`, `F-BACK-46.11`)
+
+`ChunkPassDag` and `DirectMetalEncoder` both route `Clear` records through the
+same Lean-extracted decision kernel in
+`src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp`:
+
+1. `clearCoversFullAttachment`: treats `rectCount == 0` and any covering
+   `pRects` entry (clipped against viewport and scissor) identically.
+2. `canEmitInPassClearGuard`: gates mid-pass clear draws on TBDR mode, open
+   non-fused pass, no active occlusion query, valid aspect mask, attached
+   non-omitted color targets without mixed sRGB, attached matching-extent
+   depth/stencil without read-only-DS or unwritten-stencil-elided conflicts.
+3. `decideClearLoweringAction`: selects `CoalesceLoadAction` (closed full
+   clear), `CloseAndCoalesce` (open pass fully overwritten across all live
+   aspects, or fallback when in-pass guard fails), `InPassClearDraw` (open TBDR
+   pass with partial aspect or clipped coverage), or `CloseAndImmediateClear`.
+
+When `InPassClearDraw` runs, `ChunkPassDag` folds the cleared aspects into the
+open virtual pass (`hasInPassClear = true`, blocking subpass fusion) while
+`MetalDirectBackendOps::tryEmitInPassClear` renders fullscreen/scissor triangle
+clear draw(s), re-binds `fsTable` after `auxFsTable` (or invalidates slot 0),
+invalidates clobbered dynamic encoder state/shadows, records `MPC` with exact
+`fullCov`, and keeps the encoder open.
+
+At the end of `lookaheadChunks` scanning, `ChunkPassDag::build` flushes any
+remaining `st.pendingClear` via `lookaheadTailShouldFlushPendingClear` so
+cross-`Present` clear-only chunks kill dead depth/stencil backward without
+violating `R1`/`F1` on partial clears or absent lookahead.
+
+---
+
 ## 4. Runtime Fail-Closed Matrix (`R-BACK-46.4`)
 
 Every `TBDR` stage checks its preconditions deterministically before encoding

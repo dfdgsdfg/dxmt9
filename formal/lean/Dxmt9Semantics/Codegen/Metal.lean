@@ -946,6 +946,35 @@ def emitTbdrPassTablesHeader : String :=
          requestedAspects : "std::uint8_t", backingPresentAspects : "std::uint8_t",
          clearRectCount : "std::uint32_t") -> "std::uint8_t"
     , ""
+    , "enum class ClearLoweringAction : std::uint8_t {"
+    , "  CoalesceLoadAction = 0u,"
+    , "  CloseAndCoalesce = 1u,"
+    , "  InPassClearDraw = 2u,"
+    , "  CloseAndImmediateClear = 3u,"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.clearCoversFullAttachment
+        as "clearCoversFullAttachment"
+        (rectCount : "std::uint32_t", anyRectCoversFull : "bool",
+         viewportCovers : "bool", scissorEnabled : "bool", scissorCovers : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.canEmitInPassClearGuard
+        as "canEmitInPassClearGuard"
+        (tbdr : "bool", passOpen : "bool", fusedSubpassActive : "bool",
+         hasActiveOcclusion : "bool", validAspectMask : "bool",
+         colorOk : "bool", depthOk : "bool", stencilOk : "bool",
+         noReadOnlyDsConflict : "bool", noMixedSrgbConflict : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.decideClearLoweringActionOrd
+        as "decideClearLoweringAction"
+        (tbdr : "bool", passOpen : "bool", fullCover : "bool", preservesUncleared : "bool",
+         requestedAspects : "std::uint8_t", backingPresentAspects : "std::uint8_t",
+         openLiveAspects : "std::uint8_t", canInPassDraw : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.lookaheadTailShouldFlushPendingClear
+        as "lookaheadTailShouldFlushPendingClear"
+        (pendingAspects : "std::uint8_t", lookaheadScanSucceeded : "bool") -> "bool"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.mustFlushPendingClearBeforeOrd
         as "mustFlushPendingClearBefore"
         (reasonCode : "std::uint8_t", hasPendingClear : "bool",

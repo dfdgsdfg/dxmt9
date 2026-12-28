@@ -606,7 +606,7 @@ key = "tbdr_pass_tables"
 target = "src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 domain = "pass_lowering"
 lean_module = "Dxmt9Semantics.TbdrPassKernelSemantics"
-requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.2"]
+requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.2", "F-BACK-46.10", "F-BACK-46.11"]
 
 [[generated_header]]
 key = "pipeline_policy_tables"
@@ -979,7 +979,7 @@ exclusions = ["concrete GPU pixels without oracle", "wall-clock performance"]
 [[domain]]
 name = "pass_lowering"
 spec = "specs/backend/pass-lowering/requirements.md"
-requirements = ["R-VERIF-12", "R-BACK-46"]
+requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-46.10", "F-BACK-46.11"]
 lean_modules = [
   "Dxmt9Pass.PassAndBarrier",
   "Dxmt9Reduction.PassReduction",
@@ -1013,6 +1013,7 @@ bound_sources = [
   "src/dxmt9/metal/dxmt9_direct_metal_pass.mm",
   "src/dxmt9/metal/dxmt9_direct_metal_draw.mm",
   "src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp",
+  "src/dxmt9/metal/dxmt9_direct_metal_encoder.hpp",
   "src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp",
   "src/dxmt9/metal/dxmt9_tbdr_ps_coord_proof.hpp",

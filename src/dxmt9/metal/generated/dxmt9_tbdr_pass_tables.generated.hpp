@@ -83,6 +83,56 @@ struct TbdrBarrierSyncDecision {
   }
 }
 
+enum class ClearLoweringAction : std::uint8_t {
+  CoalesceLoadAction = 0u,
+  CloseAndCoalesce = 1u,
+  InPassClearDraw = 2u,
+  CloseAndImmediateClear = 3u,
+};
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.clearCoversFullAttachment
+[[nodiscard]] inline constexpr bool clearCoversFullAttachment(std::uint32_t rectCount, bool anyRectCoversFull, bool viewportCovers, bool scissorEnabled, bool scissorCovers) noexcept {
+  return ((((((((rectCount) == (0u))) || (anyRectCoversFull))) && (viewportCovers))) && ((((!(scissorEnabled))) || (scissorCovers))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.canEmitInPassClearGuard
+[[nodiscard]] inline constexpr bool canEmitInPassClearGuard(bool tbdr, bool passOpen, bool fusedSubpassActive, bool hasActiveOcclusion, bool validAspectMask, bool colorOk, bool depthOk, bool stencilOk, bool noReadOnlyDsConflict, bool noMixedSrgbConflict) noexcept {
+  return ((((((((((((((((((tbdr) && (passOpen))) && ((!(fusedSubpassActive))))) && ((!(hasActiveOcclusion))))) && (validAspectMask))) && (colorOk))) && (depthOk))) && (stencilOk))) && (noReadOnlyDsConflict))) && (noMixedSrgbConflict));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.decideClearLoweringActionOrd
+[[nodiscard]] inline constexpr std::uint8_t decideClearLoweringAction(bool tbdr, bool passOpen, bool fullCover, bool preservesUncleared, std::uint8_t requestedAspects, std::uint8_t backingPresentAspects, std::uint8_t openLiveAspects, bool canInPassDraw) noexcept {
+  const auto validReq_0 = ((((requestedAspects) != (0u))) && (((requestedAspects) <= (7u))));
+  const auto validCoalesce_1 = ((((((fullCover) && (preservesUncleared))) && (validReq_0))) && (((((requestedAspects) & (backingPresentAspects))) == (requestedAspects))));
+  const auto overwritesAllOpen_2 = ((validCoalesce_1) && (((((openLiveAspects) & (requestedAspects))) == (openLiveAspects))));
+  if (!(passOpen)) {
+    if (validCoalesce_1) {
+      return static_cast<std::uint8_t>(0u);
+    } else {
+      return static_cast<std::uint8_t>(3u);
+    }
+  } else {
+    if ((tbdr) && (overwritesAllOpen_2)) {
+      return static_cast<std::uint8_t>(1u);
+    } else {
+      if ((((tbdr) && (canInPassDraw))) && (validReq_0)) {
+        return static_cast<std::uint8_t>(2u);
+      } else {
+        if (validCoalesce_1) {
+          return static_cast<std::uint8_t>(1u);
+        } else {
+          return static_cast<std::uint8_t>(3u);
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.lookaheadTailShouldFlushPendingClear
+[[nodiscard]] inline constexpr bool lookaheadTailShouldFlushPendingClear(std::uint8_t pendingAspects, bool lookaheadScanSucceeded) noexcept {
+  return ((lookaheadScanSucceeded) && (((pendingAspects) != (0u))));
+}
+
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.mustFlushPendingClearBeforeOrd
 [[nodiscard]] inline constexpr bool mustFlushPendingClearBefore(std::uint8_t reasonCode, bool hasPendingClear, bool preservedAttachment) noexcept {
   if (!(hasPendingClear)) {

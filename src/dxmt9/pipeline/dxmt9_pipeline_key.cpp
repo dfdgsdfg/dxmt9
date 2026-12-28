@@ -351,6 +351,26 @@ ShaderVariantKey detail::makeDepthStencilClearPipelineKey(u32 depthFormat, u32 s
   return key;
 }
 
+ShaderVariantKey detail::makeInPassClearPipelineKey(const std::array<u32, 4>& colorFormats,
+                                                    u32 sampleCount, std::uint8_t colorWriteMask,
+                                                    bool writeDepth, bool writeStencil) noexcept {
+  constexpr u64 kInPassClearPipelineKeyTag = 0x6970636c725f7073ull;  // "ipclr_ps"
+  const std::uint8_t cm = static_cast<std::uint8_t>(colorWriteMask & 0xfu);
+  ShaderVariantKey key{};
+  key.vsIdentityHash = kInPassClearPipelineKeyTag;
+  key.psIdentityHash = kInPassClearPipelineKeyTag ^
+                       ((static_cast<u64>(cm) << 2u) | (static_cast<u64>(writeDepth) << 1u) |
+                        static_cast<u64>(writeStencil));
+  key.sampleCount = std::max(1u, sampleCount);
+  for (std::size_t i = 0u; i < 4u; ++i) {
+    key.colorFormats[i] = colorFormats[i];
+    key.blend[i].pixelFormat = colorFormats[i];
+    key.blend[i].colorWriteMask = (colorFormats[i] != 0u && (cm & (1u << i)) != 0u) ? 0xfu : 0u;
+  }
+  finalizeShaderVariantKeyHash(key);
+  return key;
+}
+
 ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& stretch,
                                                 u32 pixelFormat) noexcept {
   constexpr u64 kStretchPipelineKeyTag = 0x737472657463685full;

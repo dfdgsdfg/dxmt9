@@ -6,6 +6,7 @@
 #include "metal/dxmt9_blit_encoders.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_direct_metal_encoder.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
@@ -354,6 +355,103 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
   }
 }
 
+void testClearLoweringDecisionTableAndCoveringRects(dxmt9::CommandQueue& queue) {
+  using dxmt9::direct_wire::generated::ClearLoweringAction;
+  using dxmt9::direct_wire::generated::clearCoversFullAttachment;
+  using dxmt9::direct_wire::generated::decideClearLoweringAction;
+  const auto decide = [](bool tbdr, bool passOpen, bool fullCover, bool preserves,
+                         std::uint8_t req, std::uint8_t backing, std::uint8_t live,
+                         bool canInPass) {
+    return static_cast<ClearLoweringAction>(decideClearLoweringAction(
+        tbdr, passOpen, fullCover, preserves, req, backing, live, canInPass));
+  };
+  check(decide(true, false, true, true, 1u, 7u, 0u, false) ==
+            ClearLoweringAction::CoalesceLoadAction,
+        "closed full clear coalesces into load action");
+  check(decide(true, false, false, true, 1u, 7u, 0u, false) ==
+            ClearLoweringAction::CloseAndImmediateClear,
+        "closed partial clear emits immediate clear");
+  check(decide(true, true, true, true, 7u, 7u, 3u, true) == ClearLoweringAction::CloseAndCoalesce,
+        "open TBDR full overwrite prefers CloseAndCoalesce");
+  check(decide(true, true, false, true, 2u, 7u, 3u, true) == ClearLoweringAction::InPassClearDraw,
+        "open TBDR partial Z-only clear lowers to InPassClearDraw");
+  check(decide(false, true, false, true, 2u, 7u, 3u, true) ==
+            ClearLoweringAction::CloseAndImmediateClear,
+        "conservative open partial clear never lowers to InPassClearDraw");
+  check(decide(true, true, true, true, 2u, 7u, 3u, false) == ClearLoweringAction::CloseAndCoalesce,
+        "open TBDR full non-overwriting clear with canInPass=false falls back to CloseAndCoalesce");
+  check(clearCoversFullAttachment(0u, false, true, false, false),
+        "zero-rect full viewport covers full attachment");
+  check(!clearCoversFullAttachment(1u, false, true, false, false),
+        "partial rect does not cover full attachment");
+  check(clearCoversFullAttachment(1u, true, true, false, false),
+        "covering rect covers full attachment");
+  check(!clearCoversFullAttachment(1u, true, true, true, false),
+        "scissor-clipped covering rect does not cover full attachment");
+
+  auto rt = queue.pool().createSurface(queue.device(), queue.limits(), colorDesc());
+  SurfaceDesc dsDesc{.width = kWidth,
+                     .height = kHeight,
+                     .format = Format::D24S8,
+                     .pool = dxmt9::core::Pool::Default,
+                     .usage = dxmt9::core::UsageDepthStencil,
+                     .renderTarget = false,
+                     .depthStencil = true,
+                     .multiSampleType = MultiSampleType::None};
+  auto ds = queue.pool().createSurface(queue.device(), queue.limits(), dsDesc);
+  check(rt && ds, "combined clear surfaces created");
+  auto ops = dxmt9::direct_wire::createMetalDirectBackendOps(queue);
+  check(ops != nullptr, "create Metal 4 backend ops for covering-rect check");
+  const std::array<dxmt9::core::Handle, 4> rts{rt, {}, {}, {}};
+  const D9CViewport vp{0, 0, kWidth, kHeight, 0.0f, 1.0f};
+  const D9CRect sc{0, 0, static_cast<std::int32_t>(kWidth), static_cast<std::int32_t>(kHeight)};
+  const std::array<D9CRect, 1> coveringRects{{{-4, -4, 20, 20}}};
+  const std::array<D9CRect, 1> partialRects{{{4, 4, 12, 12}}};
+  check(ops->resolveClearRectsCoverAttachment(rts, ds, 7u, vp, sc, false, coveringRects),
+        "resolveClearRectsCoverAttachment accepts covering rect");
+  check(!ops->resolveClearRectsCoverAttachment(rts, ds, 7u, vp, sc, false, partialRects),
+        "resolveClearRectsCoverAttachment rejects partial rect");
+
+  // Closed-pass combined Color+DS clipped clear writes exact values inside rect
+  // and preserves base color/depth/stencil outside in a single aux pass.
+  const ColorRGBA base{16.0f / 255.0f, 32.0f / 255.0f, 48.0f / 255.0f, 1.0f};
+  const ColorRGBA fill{192.0f / 255.0f, 64.0f / 255.0f, 32.0f / 255.0f, 1.0f};
+  const std::array<Rect, 0> full{};
+  runClear(queue, rt, base, full);
+  runDepthStencilClear(queue, ds, true, true, 0.25f, 0x11u, full);
+  D9CCommandChunkWireClear combined{};
+  combined.flags = 7u;
+  combined.colorARGB = packArgb(fill);
+  combined.z = 0.75f;
+  combined.stencil = 0x5au;
+  combined.rectCount = 1u;
+  check(ops->emitImmediateClear(combined, partialRects, rts, ds, vp, sc, false),
+        "closed-pass combined Color+DS clipped clear encodes");
+  check(ops->commitSubCommandBuffer(true, 9001u, false, 0u),
+        "closed-pass combined Color+DS clipped clear commits");
+  queue.metal4()->waitUntilIdle();
+  const std::array expectedRect{Rect{4, 4, 12, 12}};
+  expectRectImage(readSurface(queue, rt), packed(base), packed(fill), expectedRect,
+                  "combined Color+DS clear matches exact color pixels");
+  auto* dsRec = queue.pool().findSurface(ds.value);
+  check(dsRec && dsRec->texture, "DS record valid for combined readback");
+  std::vector<float> gotDepth(kWidth * kHeight);
+  std::vector<std::uint8_t> gotStencil(kWidth * kHeight);
+  check(dxmt9_read_depth_stencil(dsRec->texture.handle, kWidth, kHeight, gotDepth.data(),
+                                 gotStencil.data()),
+        "combined clear DS readback succeeds");
+  for (std::uint32_t y = 0; y < kHeight; ++y) {
+    for (std::uint32_t x = 0; x < kWidth; ++x) {
+      const bool inside = x >= 4u && x < 12u && y >= 4u && y < 12u;
+      const std::size_t off = static_cast<std::size_t>(y) * kWidth + x;
+      check(gotDepth[off] == (inside ? 0.75f : 0.25f),
+            "combined Color+DS clear writes exact depth inside rect");
+      check(gotStencil[off] == (inside ? 0x5au : 0x11u),
+            "combined Color+DS clear writes exact stencil inside rect");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -372,6 +470,7 @@ int main() {
   testMrtAndMultipleClippedRects(queue);
   testMipAliasAndMsaaLoadPreservation(queue);
   testDepthStencilAspectPreservation(queue);
-  std::cout << "partial_clear_spec passed (MRT, clipped, mip-view, and MSAA readback)\n";
+  testClearLoweringDecisionTableAndCoveringRects(queue);
+  std::cout << "partial_clear_spec passed (MRT, clipped, mip-view, MSAA, and clear-lowering)\n";
   return 0;
 }

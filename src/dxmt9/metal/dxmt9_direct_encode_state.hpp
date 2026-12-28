@@ -25,6 +25,8 @@ struct OpenedPassAttachments {
   std::uint8_t supportedDsMask = 6u;
   std::uint8_t omittedColorMask = 0u;
   bool unwrittenStencilElided = false;
+  bool dsHazardReadOnly = false;
+  bool colorHasMixedSrgb = false;
 
   constexpr std::uint8_t attachedDsMask() const noexcept {
     return (depth ? 2u : 0u) | (stencil ? 4u : 0u);
@@ -174,6 +176,9 @@ struct DirectEncodeState {
   std::uint8_t openDsOmittedMask = 0u;
   std::uint8_t openColorOmittedMask = 0u;
   bool openPassSrgbWrite = false;
+  bool openUnwrittenStencilElided = false;
+  bool openDsHazardReadOnly = false;
+  bool openColorHasMixedSrgb = false;
   // Pending Unknown actions belong to the physical pass across chunk boundaries.
   std::uint8_t pendingDsStoreMask = 0u;
   std::uint8_t pendingColorStoreMask = 0u;

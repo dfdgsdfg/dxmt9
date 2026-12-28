@@ -262,7 +262,7 @@ inductive Metal4Op where
       (readsDepth readsStencil : Bool)
       (extSampled : List (Nat × Nat × Nat)) (tileReads : List Nat) (hasActiveQuery : Bool)
       (shaderTileInputs : Option (List (Nat × Nat)) := none)
-  | partialClear (opId aspects cTag zTag sTag : Nat)
+  | partialClear (opId aspects cTag zTag sTag : Nat) (fullCov : Bool := false)
   | closePass (finalColorStores : List Nat) (finalDepthStore finalStencilStore : Nat)
   | computeBlit (opId srcTex srcAsp dstTex dstAsp : Nat) (fullOver : Bool) (valTag : Nat)
       (stageBit : Nat := 1) (srcSubMask : Nat := 0) (dstSubMask : Nat := 0)

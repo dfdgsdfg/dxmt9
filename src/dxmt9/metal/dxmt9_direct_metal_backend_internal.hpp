@@ -246,6 +246,17 @@ public:
                       std::span<const DirectWireHandleRef> resolvedHandles,
                       std::uint64_t chunkSeqId) override;
   bool supportsInPassQueries() const noexcept override { return true; }
+  bool supportsInPassClear() const noexcept override {
+    return passLoweringMode_ == PassLoweringMode::Tbdr;
+  }
+  bool resolveClearRectsCoverAttachment(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                        std::uint32_t clearFlags, const D9CViewport& viewport,
+                                        const D9CRect& scissor, bool scissorEnabled,
+                                        std::span<const D9CRect> clearRects) const override;
+  InPassClearResult tryEmitInPassClear(DirectEncodeState& state,
+                                       const D9CCommandChunkWireClear& clear,
+                                       std::span<const D9CRect> clearRects,
+                                       bool scissorEnabled) override;
   bool hasActiveOcclusionQuery() const noexcept override {
     return queue_.hasActiveOcclusionScope();
   }
@@ -714,6 +725,10 @@ private:
   bool activeStencilEagerDiscard_ = false;
   bool activeStencilUndefinedAtOpen_ = false;
   bool activePassWroteStencil_ = false;
+  bool activeUnwrittenStencilElided_ = false;
+  std::uint8_t activeColorAttachmentMask_ = 0u;
+  bool activeColorIsSrgb_ = false;
+  bool activeColorHasMixedSrgb_ = false;
   static constexpr std::size_t kVisibilitySlotsPerBuffer = 512u;
   struct VisibilityBufferSlice {
     metal_base::MtlBufferHandle buffer;
@@ -808,6 +823,20 @@ private:
   std::uint8_t activeFusedHazardWriteCount_ = 0u;
   std::uint64_t activeHazardDsReadId_ = 0u;
   std::array<metal_base::MtlDepthStencilHandle, 4> clearDepthStencilStates_{};
+  struct InPassClearPsoEntry {
+    std::array<std::uint32_t, 4> colorFormats{};
+    std::uint32_t sampleCount = 0u;
+    std::uint8_t colorWriteMask = 0u;
+    bool writeDepth = false;
+    bool writeStencil = false;
+    metal_base::MtlRenderPipelineHandle pso{};
+  };
+  std::array<InPassClearPsoEntry, 16> inPassClearPsoCache_{};
+  std::size_t inPassClearPsoNextSlot_ = 0u;
+  metal_base::MtlDepthStencilRef ensureClearDepthStencilState(bool writeDepth, bool writeStencil);
+  metal_base::MtlRenderPipelineRef resolveInPassClearPipeline(
+      const std::array<std::uint32_t, 4>& colorFormats, std::uint32_t sampleCount,
+      std::uint8_t colorWriteMask, bool writeDepth, bool writeStencil);
   std::array<metal_base::MtlSamplerHandle, 2> stretchSamplers_{};
   std::array<metal_base::PixelFormat, 4> activeColorFormats_{};
   std::array<metal_base::PixelFormat, kMaxPhysicalColorAttachments> activePhysicalColorFormats_{};

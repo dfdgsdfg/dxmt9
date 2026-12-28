@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/InPassClearRefinement.tla
+
 #include "dxmt9_chunk_pass_dag.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
@@ -114,6 +116,7 @@ struct DirectEncodeChunkResult {
   std::uint32_t pendingClearsFlushed = 0;
   std::uint32_t rawHazardSplits = 0;
   std::uint32_t inPassQueryIssues = 0;
+  std::uint32_t inPassClears = 0;
   std::uint32_t discardedColorStores = 0;
   std::uint32_t discardedDepthStores = 0;
   std::uint32_t discardedStencilStores = 0;
@@ -162,7 +165,7 @@ inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
                                                bool upload) noexcept {
   using Reason = SubpassFusionDiagReason;
   if (!scanChunk || a.splitByPerN || b.splitByPerN) return Reason::PairBlockedChunk;
-  if (a.hitQuery || b.hitQuery) return Reason::PairBlockedQuery;
+  if (a.hitQuery || b.hitQuery || a.hasInPassClear || b.hasInPassClear) return Reason::PairBlockedQuery;
   if (a.hasSharedUp || b.hasSharedUp) return Reason::PairBlockedSharedUp;
   if (!boundedSubpassSegment(a, recordCount) || !boundedSubpassSegment(b, recordCount) ||
       a.endSegmentRecordIndex != b.firstSegmentRecordIndex)
@@ -216,6 +219,12 @@ struct SubpassDrawFusionCheck {
 
 enum class InPassQueryResult : std::uint8_t {
   NeedsPassClose = 0,
+  Handled = 1,
+  Failed = 2,
+};
+
+enum class InPassClearResult : std::uint8_t {
+  Declined = 0,
   Handled = 1,
   Failed = 2,
 };
@@ -402,6 +411,31 @@ public:
                               std::span<const DirectWireHandleRef> resolvedHandles,
                               std::uint64_t chunkSeqId) = 0;
   virtual bool supportsInPassQueries() const noexcept { return false; }
+  virtual bool supportsInPassClear() const noexcept { return false; }
+  virtual bool resolveClearRectsCoverAttachment(const std::array<core::Handle, 4>& rts,
+                                                core::Handle ds, std::uint32_t clearFlags,
+                                                const D9CViewport& viewport, const D9CRect& scissor,
+                                                bool scissorEnabled,
+                                                std::span<const D9CRect> clearRects) const {
+    (void)rts;
+    (void)ds;
+    (void)clearFlags;
+    (void)viewport;
+    (void)scissor;
+    (void)scissorEnabled;
+    (void)clearRects;
+    return false;
+  }
+  virtual InPassClearResult tryEmitInPassClear(DirectEncodeState& state,
+                                               const D9CCommandChunkWireClear& clear,
+                                               std::span<const D9CRect> clearRects,
+                                               bool scissorEnabled) {
+    (void)state;
+    (void)clear;
+    (void)clearRects;
+    (void)scissorEnabled;
+    return InPassClearResult::Declined;
+  }
   virtual bool hasActiveOcclusionQuery() const noexcept { return false; }
   virtual bool supportsDeadClearElision() const noexcept { return false; }
   virtual bool preservesMetal4TablesOnPassOpen() const noexcept { return false; }

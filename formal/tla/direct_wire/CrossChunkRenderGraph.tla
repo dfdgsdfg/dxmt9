@@ -26,12 +26,14 @@ CONSTANTS
   IgnoreLookaheadSample,
   IgnorePresentRead,
   DiscardOnPartialSurfaceOp,
-  DiscardNonDiscardableDsAtPresent
+  DiscardNonDiscardableDsAtPresent,
+  DiscardOnPartialLookaheadClear
 
 ASSUME IgnoreLookaheadSample \in BOOLEAN
 ASSUME IgnorePresentRead \in BOOLEAN
 ASSUME DiscardOnPartialSurfaceOp \in BOOLEAN
 ASSUME DiscardNonDiscardableDsAtPresent \in BOOLEAN
+ASSUME DiscardOnPartialLookaheadClear \in BOOLEAN
 
 Attachments == {"Color0", "Depth"}
 Chunk1Ops == {
@@ -41,6 +43,8 @@ Chunk1Ops == {
   "SampleColorThenClearAll",
   "SampleDepthThenClearAll",
   "PassLoadBoth",
+  "PendingClearOnlyFullDepth",
+  "PendingClearOnlyPartialDepth",
   "Barrier"
 }
 
@@ -79,6 +83,9 @@ LiveBeforeChunk1(op) ==
     [] op = "SampleDepthThenClearAll" ->
          IF IgnoreLookaheadSample THEN {} ELSE {"Depth"}
     [] op = "PassLoadBoth" -> {"Color0", "Depth"}
+    [] op = "PendingClearOnlyFullDepth" -> {"Color0"}
+    [] op = "PendingClearOnlyPartialDepth" ->
+         IF DiscardOnPartialLookaheadClear THEN {"Color0"} ELSE {"Color0", "Depth"}
     [] OTHER -> {"Color0", "Depth"} \* "Barrier"
 
 Chunk1Reads(op) ==
@@ -88,6 +95,8 @@ Chunk1Reads(op) ==
     [] op = "SampleColorThenClearAll" -> {"Color0"}
     [] op = "SampleDepthThenClearAll" -> {"Depth"}
     [] op = "PassLoadBoth" -> {"Color0", "Depth"}
+    [] op = "PendingClearOnlyFullDepth" -> {"Color0"}
+    [] op = "PendingClearOnlyPartialDepth" -> {"Color0", "Depth"}
     [] OTHER -> {"Color0", "Depth"} \* "Barrier"
 
 Init ==

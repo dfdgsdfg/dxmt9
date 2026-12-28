@@ -1187,4 +1187,117 @@ theorem tbdr_vs_change_marks_ffp_ps_dirty
   simp only [Bool.not_false, Bool.and_true, Bool.true_or, ↓reduceIte]
   cases declOrFvf <;> cases hasVs <;> decide
 
+-- ============================================================================
+-- F-BACK-46.10 / F-BACK-46.11: Unified Clear Lowering & Lookahead Tail Flush
+-- ============================================================================
+
+def clearCoversFullAttachment (rectCount : Nat)
+    (anyRectCoversFull viewportCovers scissorEnabled scissorCovers : Bool) : Bool :=
+  (rectCount == 0 || anyRectCoversFull) && viewportCovers && (!scissorEnabled || scissorCovers)
+
+def canEmitInPassClearGuard
+    (tbdr passOpen fusedSubpassActive hasActiveOcclusion validAspectMask
+     colorOk depthOk stencilOk noReadOnlyDsConflict noMixedSrgbConflict : Bool) : Bool :=
+  tbdr && passOpen && !fusedSubpassActive && !hasActiveOcclusion && validAspectMask &&
+  colorOk && depthOk && stencilOk && noReadOnlyDsConflict && noMixedSrgbConflict
+
+/-- Clear lowering action ordinals:
+    `0 = CoalesceLoadAction`, `1 = CloseAndCoalesce`,
+    `2 = InPassClearDraw`, `3 = CloseAndImmediateClear`. -/
+def decideClearLoweringActionOrd
+    (tbdr passOpen fullCover preservesUncleared : Bool)
+    (requestedAspects backingPresentAspects openLiveAspects : Nat)
+    (canInPassDraw : Bool) : Nat :=
+  let validReq := requestedAspects != 0 && requestedAspects <= 7
+  let validCoalesce :=
+    fullCover && preservesUncleared && validReq &&
+    ((requestedAspects &&& backingPresentAspects) == requestedAspects)
+  let overwritesAllOpen :=
+    validCoalesce && ((openLiveAspects &&& requestedAspects) == openLiveAspects)
+  if !passOpen then
+    if validCoalesce then 0 else 3
+  else if tbdr && overwritesAllOpen then 1
+  else if tbdr && canInPassDraw && validReq then 2
+  else if validCoalesce then 1
+  else 3
+
+def lookaheadTailShouldFlushPendingClear
+    (pendingAspects : Nat) (lookaheadScanSucceeded : Bool) : Bool :=
+  lookaheadScanSucceeded && pendingAspects != 0
+
+theorem decide_clear_conservative_never_in_pass
+    (passOpen fullCover preservesUncleared : Bool)
+    (req back openLive : Nat) (canInPass : Bool) :
+    decideClearLoweringActionOrd false passOpen fullCover preservesUncleared req back openLive canInPass ≠ 2 := by
+  unfold decideClearLoweringActionOrd
+  cases passOpen <;> simp only [Bool.not_false, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte] <;>
+    repeat' (first | split | omega)
+
+theorem decide_clear_closed_pass_never_in_pass
+    (tbdr fullCover preservesUncleared : Bool)
+    (req back openLive : Nat) (canInPass : Bool) :
+    decideClearLoweringActionOrd tbdr false fullCover preservesUncleared req back openLive canInPass ≠ 2 := by
+  unfold decideClearLoweringActionOrd
+  simp only [Bool.not_false, ↓reduceIte]
+  split <;> omega
+
+theorem decide_clear_in_pass_requires_guard_and_valid_aspects
+    (tbdr passOpen fullCover preservesUncleared : Bool)
+    (req back openLive : Nat) (canInPass : Bool)
+    (h : decideClearLoweringActionOrd tbdr passOpen fullCover preservesUncleared req back openLive canInPass = 2) :
+    tbdr = true ∧ passOpen = true ∧ canInPass = true ∧ req ≠ 0 ∧ req ≤ 7 := by
+  unfold decideClearLoweringActionOrd at h
+  cases tbdr <;> cases passOpen <;> cases canInPass <;>
+    simp only [Bool.not_false, Bool.not_true, Bool.false_and, Bool.true_and,
+      Bool.false_eq_true, ↓reduceIte] at h
+  · split at h <;> cases h
+  · split at h <;> cases h
+  · split at h <;> cases h
+  · split at h <;> cases h
+  · split at h <;> cases h
+  · split at h <;> cases h
+  · split at h
+    · cases h
+    · split at h <;> cases h
+  · split at h
+    · cases h
+    · split at h
+      · rename_i hValid
+        simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hValid
+        exact ⟨rfl, rfl, rfl, hValid.1, hValid.2⟩
+      · split at h <;> cases h
+
+theorem decide_clear_full_overwrite_prefers_close_and_coalesce
+    (fullCover preservesUncleared : Bool)
+    (req back openLive : Nat) (canInPass : Bool)
+    (hFull : fullCover = true) (hPres : preservesUncleared = true)
+    (hNe : req ≠ 0) (hLe : req ≤ 7)
+    (hBack : (req &&& back) = req)
+    (hOver : (openLive &&& req) = openLive) :
+    decideClearLoweringActionOrd true true fullCover preservesUncleared req back openLive canInPass = 1 := by
+  unfold decideClearLoweringActionOrd
+  have hNeB : (req != 0) = true := bne_iff_ne.mpr hNe
+  have hLeB : decide (req ≤ 7) = true := decide_eq_true hLe
+  have hBackB : ((req &&& back) == req) = true := beq_iff_eq.mpr hBack
+  have hOverB : ((openLive &&& req) == openLive) = true := beq_iff_eq.mpr hOver
+  simp [hFull, hPres, hNeB, hLeB, hBackB, hOverB]
+
+theorem clear_covers_full_zero_rects_agrees_with_legacy
+    (anyRect vp scEn scCov : Bool) :
+    clearCoversFullAttachment 0 anyRect vp scEn scCov = (vp && (!scEn || scCov)) := by
+  simp [clearCoversFullAttachment]
+
+theorem clear_covers_full_partial_rect_false
+    (rectCount : Nat) (vp scEn scCov : Bool) (h : rectCount ≠ 0) :
+    clearCoversFullAttachment rectCount false vp scEn scCov = false := by
+  have hb : (rectCount == 0) = false := beq_false_of_ne h
+  simp [clearCoversFullAttachment, hb]
+
+theorem in_pass_clear_guard_blocks_occlusion_and_fused
+    (tbdr passOpen fused occ validMask colorOk depthOk stencilOk noRo noMixed : Bool)
+    (hBad : fused = true ∨ occ = true ∨ colorOk = false ∨ stencilOk = false) :
+    canEmitInPassClearGuard tbdr passOpen fused occ validMask colorOk depthOk stencilOk noRo noMixed = false := by
+  unfold canEmitInPassClearGuard
+  rcases hBad with h | h | h | h <;> simp [h]
+
 end Dxmt9Semantics.TbdrPassKernel

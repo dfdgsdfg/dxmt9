@@ -159,6 +159,7 @@ public:
     bool writesStencil = false;
     bool splitByPerN = false;
     bool hitQuery = false;
+    bool hasInPassClear = false;
     bool hasSharedUp = false;
     bool readsAllTextures = false;
     bool hasVertexSampledTex = false;
@@ -321,7 +322,8 @@ public:
             typename ResolveSampledMaskFn, typename ResolveClearFactsFn,
             typename ResolveSurfaceIsMsaaFn = std::nullptr_t,
             typename ResolveSurfaceIsDiscardableFn = std::nullptr_t,
-            typename ResolveSampledTexIsWritableFn = std::nullptr_t>
+            typename ResolveSampledTexIsWritableFn = std::nullptr_t,
+            typename ResolveClearRectsCoverFn = std::nullptr_t>
   bool build(std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
              std::uint32_t recordCount, const DirectEncodeState& initialState,
              bool omitUnusedDsPass, bool perNRecordsEnabled, std::uint32_t perNMidChunkCap,
@@ -334,7 +336,8 @@ public:
              ResolveSurfaceIsDiscardableFn&& resolveSurfaceIsDiscardable = nullptr,
              ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr,
              bool inPassQuerySupported = false, bool initialOcclusionQueryActive = false,
-             bool localPrevalidated = false) noexcept {
+             bool localPrevalidated = false, bool inPassClearSupported = false,
+             ResolveClearRectsCoverFn&& resolveClearRectsCover = nullptr) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
@@ -1165,10 +1168,103 @@ public:
               clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect)) {
             return false;
           }
+          const std::span<const D9CRect> clearRects(
+              reinterpret_cast<const D9CRect*>(payload.data() + clear.rectOffset), clear.rectCount);
+          const std::array<core::Handle, 4> clearRts =
+              (clear.flags & 1u) == 0u ? std::array<core::Handle, 4>{} : st.rts;
+          const core::Handle clearDs = (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : st.ds;
           auto facts =
               resolveClearFacts(st.rts, st.ds, clear.flags, st.vp, st.sc, st.scissorEnabled);
+          bool anyRectCoversFull = false;
+          if constexpr (!std::is_same_v<std::decay_t<ResolveClearRectsCoverFn>, std::nullptr_t>) {
+            if (clear.rectCount > 0u) {
+              anyRectCoversFull = resolveClearRectsCover(clearRts, clearDs, clear.flags, st.vp,
+                                                         st.sc, st.scissorEnabled, clearRects);
+            }
+          }
           facts.rectCount = clear.rectCount;
+          facts.anyRectCoversFull = anyRectCoversFull;
           facts.activePassOpen = false;
+          const bool fullCover = generated::clearCoversFullAttachment(
+              clear.rectCount, anyRectCoversFull, facts.viewportCoversAttachment,
+              facts.scissorEnabled, facts.scissorCoversAttachment);
+          const bool wantColor = (clear.flags & 1u) != 0u;
+          const bool wantDepth = (clear.flags & 2u) != 0u;
+          const bool wantStencil = (clear.flags & 4u) != 0u;
+          std::uint8_t openLiveAspects = 0u;
+          if (st.passOpen && st.activePassEventIndex != kInvalidIndex) {
+            const auto& openEv = events_[st.activePassEventIndex];
+            for (std::size_t s = 0u; s < st.openRts.size(); ++s) {
+              if (!st.openRts[s]) continue;
+              const std::uint8_t bit = static_cast<std::uint8_t>(1u << s);
+              const bool omitted =
+                  st.preexistingOpen ? ((initialState.openColorOmittedMask & bit) != 0u)
+                                     : ((openEv.colorWrittenMask & bit) == 0u &&
+                                        (openEv.pendingClearAspects & 1u) == 0u &&
+                                        (st.openDs || (st.openRts.size() > 1u)));
+              if (!omitted) openLiveAspects |= 1u;
+            }
+            if (st.openDs) {
+              if (st.preexistingOpen ? initialState.openDsHasDepth : openEv.usesDepth) {
+                openLiveAspects |= 2u;
+              }
+              if (st.preexistingOpen ? initialState.openDsHasStencil : openEv.usesStencil) {
+                openLiveAspects |= 4u;
+              }
+            }
+          }
+          const bool colorOk =
+              !wantColor || (st.rtsMatchOpen && (facts.backingPresentAspects & 1u) != 0u &&
+                             (!st.preexistingOpen ||
+                              !initialState.needsColorReopen(st.boundRtMask)));
+          const bool depthOk =
+              !wantDepth || (st.openDs && st.openDs == st.ds &&
+                             (facts.backingPresentAspects & 2u) != 0u &&
+                             facts.preservesUnclearedAspects &&
+                             (!st.preexistingOpen || initialState.openDsHasDepth));
+          const bool stencilOk =
+              !wantStencil ||
+              (st.openDs && st.openDs == st.ds && (facts.backingPresentAspects & 4u) != 0u &&
+               facts.preservesUnclearedAspects &&
+               (!st.preexistingOpen || (initialState.openDsHasStencil &&
+                                        !initialState.openUnwrittenStencilElided)));
+          const bool noReadOnlyDs =
+              !(wantDepth || wantStencil) ||
+              (!st.preexistingOpen || !initialState.openDsHazardReadOnly);
+          const bool noMixedSrgb =
+              !wantColor ||
+              !(st.openSrgbWrite &&
+                (st.preexistingOpen ? initialState.openColorHasMixedSrgb
+                                    : facts.hasMixedSrgbCapability));
+          const bool canInPass = generated::canEmitInPassClearGuard(
+              inPassClearSupported, st.passOpen && st.activePassEventIndex != kInvalidIndex, false,
+              hasActiveOcclusion(), clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk, depthOk,
+              stencilOk, noReadOnlyDs, noMixedSrgb);
+          const auto action = static_cast<generated::ClearLoweringAction>(
+              generated::decideClearLoweringAction(
+                  inPassClearSupported, st.passOpen, fullCover, facts.preservesUnclearedAspects,
+                  facts.requestedAspects, facts.backingPresentAspects, openLiveAspects, canInPass));
+          if (action == generated::ClearLoweringAction::InPassClearDraw) {
+            auto& passEv = events_[st.activePassEventIndex];
+            passEv.hasInPassClear = true;
+            if (!inLookahead && !passEv.isLookahead) {
+              passEv.endSegmentRecordIndex = i + 1u;
+            } else if (!passEv.isLookahead) {
+              passEv.continuesInLookahead = true;
+            }
+            if (wantColor) {
+              passEv.colorWrittenMask |= st.boundRtMask;
+            }
+            if (wantDepth) {
+              passEv.usesDepth = true;
+              passEv.writesDepth = true;
+            }
+            if (wantStencil) {
+              passEv.usesStencil = true;
+              passEv.writesStencil = true;
+            }
+            continue;
+          }
           const bool wasOpen = st.passOpen;
           closeVirtualPass(false, false);
           const bool more = (i + 1u) < curRecordCount;
@@ -1212,10 +1308,7 @@ public:
           }
           const std::uint8_t fullDiscardable = static_cast<std::uint8_t>(
               (facts.requestedAspects & facts.backingPresentAspects) & 7u);
-          const bool fullCover = clear.rectCount == 0u && facts.viewportCoversAttachment &&
-                                 (!facts.scissorEnabled || facts.scissorCoversAttachment) &&
-                                 facts.preservesUnclearedAspects;
-          if (fullCover) {
+          if (fullCover && facts.preservesUnclearedAspects) {
             clearEv.clearFullCoverageMask = fullDiscardable;
           } else {
             clearEv.clearPartialReadMask = static_cast<std::uint8_t>(clear.flags & 7u);
@@ -1508,9 +1601,11 @@ public:
           break;
         }
         const std::uint32_t prevEventCount = eventCount_;
+        const PendingClearState prevPendingClear = st.pendingClear;
         if (!scanChunk(la.slab, la.handles, la.recordCount, /*inLookahead=*/true,
                        la.sectionsValidated)) {
           eventCount_ = prevEventCount;
+          st.pendingClear = prevPendingClear;
           break;
         }
         if (la.hasReadback) {
@@ -1522,6 +1617,9 @@ public:
           }
           sawLookaheadPresent = true;
         }
+      }
+      if (generated::lookaheadTailShouldFlushPendingClear(st.pendingClear.aspects, true)) {
+        (void)flushPendingClearEvent(kChunkEndFlushTrigger, /*inLookahead=*/true);
       }
     }
 

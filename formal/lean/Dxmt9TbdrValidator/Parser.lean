@@ -1058,7 +1058,16 @@ def parseLoweringTraceV1 (lines : List String) : Except String LoweringTrace := 
           (← parseNatE asp "MPC.asp")
           (← parseNatE ct "MPC.ct")
           (← parseNatE zt "MPC.zt")
-          (← parseNatE st "MPC.st"))
+          (← parseNatE st "MPC.st")
+          false)
+      | ["MPC", opS, asp, ct, zt, st, fcS] =>
+        m4 := m4.push (.partialClear
+          (← parseNatE opS "MPC.op")
+          (← parseNatE asp "MPC.asp")
+          (← parseNatE ct "MPC.ct")
+          (← parseNatE zt "MPC.zt")
+          (← parseNatE st "MPC.st")
+          (← parseBoolE fcS "MPC.fc"))
       | "MX" :: fd :: fs :: nFcS :: fcToks =>
         let nFc ← parseNatE nFcS "MX.nFc"
         if fcToks.length != nFc then throw "MX finalColors count mismatch"
