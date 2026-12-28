@@ -3,7 +3,7 @@
 Measured on **2026-12-25–28** on Apple M1 under Rosetta 2 (`x86_64` Wine). Each
 value comes from one run, so treat small differences as inconclusive. For
 native **ARM64 Wine (FEX)** benchmarks, see
-[README.md](../README.md#performance).
+[performance_arm64.md](performance_arm64.md).
 
 ## 3DMark, Street Fighter IV, and Unigine Heaven
 
@@ -62,7 +62,7 @@ profile, single run each; zero GPU or pipeline errors across all reported runs)
 and **DXVK v3.2.1** (`x32/d3d8.dll` + `x32/d3d9.dll`) with **Sikarugir
 KosmicKrisp** (`Template-1.0.31`, `x86_64`, `d3d9.presentInterval = 0`). For
 native **ARM64 Wine (Hadron 0.4.1 + FEX)** results, see
-[README.md](../README.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll).
+[performance_arm64.md](performance_arm64.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll).
 
 | Workload | Resolution | Metric | dxmt9 (CrossOver 26.3 CX_ROOT) | dxmt9 (Gcenx Wine 11.16) | dxmt9 (Sikarugir 11.0) | DXVK / KosmicKrisp (Sikarugir 11.0) |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
@@ -89,7 +89,7 @@ game-side integer divide-by-zero at `X2-Demo.exe+0xa398b`
 `v2`) and `9,615` presents (`67.61 s`, `v3`), with zero GPU or pipeline errors.
 
 ‖ `FFXiWinBench.exe` has an internal 60 FPS `Sleep` / `NtDelayExecution` pacer;
-on Hadron 0.4.1 (see [README.md](../README.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll))
+on Hadron 0.4.1 (see [performance_arm64.md](performance_arm64.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll))
 it hits `57.42` HUD FPS, whereas Rosetta 2 CPU overhead keeps all three
 `dxmt9` x86_64 runtimes at `660` presents in `~85.7 s` (`7.70` pres/s
 including startup/loading; `14.17` HUD FPS on Gcenx 11.16 and `14.21` HUD FPS
@@ -98,7 +98,7 @@ an intro logo transition.
 
 While Metal GPU command-buffer times stay low across all three x86_64 `dxmt9`
 runtimes (`0.37–2.72 ms`, comparable to Hadron 0.4.1 in
-[README.md](../README.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll)),
+[performance_arm64.md](performance_arm64.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll)),
 Rosetta 2 x86/x87 CPU overhead leaves these 32-bit D3D8.1 titles roughly
 **3.5×–13.8×** behind Hadron 0.4.1 (ARM64 + FEX, `FEX_X87REDUCEDPRECISION=1`). On Sikarugir 11.0, `dxmt9` outperformed
 `DXVK / KosmicKrisp` on UT2003 (`68.32` vs `51.89` FPS, `1.32×`) and cut HUD

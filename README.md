@@ -58,144 +58,31 @@ points, stated plainly:
 
 ## Performance
 
-Measured on **2026-12-24–25** on Apple M1 using native **ARM64 Wine (FEX)**.
-Each value comes from one run, so treat small differences as inconclusive. For
-**x86_64 Wine (Rosetta 2)** benchmarks (CrossOver 26.3, CrossOver Preview
-x86_64, Gcenx Wine 11.16, and Sikarugir 11.0), see
+Highlights from single-run Apple M1 (macOS 27.0.1) benchmarks using native
+**ARM64 Wine (FEX)**. See [docs/performance_arm64.md](docs/performance_arm64.md)
+for full ARM64 Wine (FEX) tables and provenance, and
+[docs/performance_x86_64.md](docs/performance_x86_64.md) for **x86_64 Wine
+(Rosetta 2)** results.
+
+| Workload | API | dxmt9 (CrossOver Preview ARM64) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
+| --- | --- | ---: | ---: | ---: |
+| 3DMark05 GT3 (`1024×768`) | D3D9 | `251.29` FPS | `194.40` FPS | `114.73` FPS |
+| 3DMark06 HDR1 (`1280×800`) | D3D9 | `173.42` FPS | `146.12` FPS | `40.88` FPS |
+| S.T.A.L.K.E.R.: CoP Rain (`1280×720`) | D3D9 | — | `148.18` avg FPS | `103.96` avg FPS |
+| Unigine Heaven 4.0 High (`1280×720`) | D3D9 | — | `75.40` FPS | `45.87` FPS |
+| UT2003 Demo Antalus (`800×600`) | D3D8.1 | — | `281.50` FPS | `194.17` FPS |
+| Codecreatures Pro (`1440×900` / `1024×768`\*) | D3D8.1 | — | `171.3` avg FPS | `122.3` avg FPS |
+| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | `219.20` HUD FPS | `225.51` HUD FPS | `182.52` HUD FPS |
+
+\* Codecreatures rendered at `1440×900` on `dxmt9` and `1024×768` on
+`DXVK / KosmicKrisp`.
+
+All 17 ARM64 scenes, CrossOver Preview MoltenVK/FEX caveats (`—` cells), and
+full provenance are recorded in
+[docs/performance_arm64.md](docs/performance_arm64.md), and Rosetta 2 x86_64
+results (CrossOver 26.3, CrossOver Preview x86_64, Gcenx Wine 11.16, and
+Sikarugir 11.0) are in
 [docs/performance_x86_64.md](docs/performance_x86_64.md).
-
-### 3DMark, Street Fighter IV, and Unigine Heaven
-
-Average FPS from the 3DMark `.3dr` file, the Street Fighter IV result screen,
-or the Unigine Heaven `log.html` Phoronix summary.
-
-| Workload | Resolution | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 3DMark05 GT1 | 1024×768 | `145.73` | — | `98.82` | `86.77` |
-| 3DMark05 GT2 | 1024×768 | `129.93` | — | `76.69` | `69.37` |
-| 3DMark05 GT3 | 1024×768 | `251.29` | — | `194.40` | `114.73` |
-| 3DMark06 GT1 | 1280×800 | `102.01` | — | `67.11` | `56.75` |
-| 3DMark06 GT2 | 1280×800 | `112.51` | — | `73.42` | `62.60` |
-| 3DMark06 HDR1 | 1280×800 | `173.42` | — | `146.12` | `40.88` |
-| 3DMark06 HDR2 | 1280×800 | `131.52` | — | `80.76` | `46.08` |
-| Street Fighter IV | 1280×800 | — | — | `256.75` | `13.31` |
-| Unigine Heaven 4.0 (High) | 1280×720 | — | — | `75.40` | `45.87` |
-
-The low DXVK / KosmicKrisp result in Street Fighter IV on Hadron 0.4.1
-(`13.31 FPS`, `App: 7.38GB`, consistent with the 2026-12-16 run) also
-reproduces on Sikarugir 11.0 under Rosetta 2 (see
-[docs/performance_x86_64.md](docs/performance_x86_64.md)); the root cause is
-unknown.
-
-### S.T.A.L.K.E.R.: Call of Pripyat
-
-Minimum / average / maximum FPS from the benchmark's `.result` file at
-1280×720.
-
-| Scene | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
-| --- | ---: | ---: | ---: | ---: |
-| Day | — | — | `59.64` / `121.20` / `180.84` | `65.52` / `88.06` / `99.45` |
-| Night | — | — | `56.93` / `130.93` / `230.96` | `54.85` / `98.23` / `120.86` |
-| Rain | — | — | `60.07` / `148.18` / `256.20` | `74.54` / `103.96` / `123.28` |
-| Sunshafts | — | — | `51.83` / `114.47` / `160.27` | `57.39` / `79.34` / `90.33` |
-
-Cells marked — on CrossOver Preview 20261223 (ARM64) reflect bundled
-`DXVK / MoltenVK` (`cxaddon-1.10.3` / MoltenVK `0.2.2018`) failing Metal
-shader compilation on macOS 27.0.1 on both ARM64 and x86_64, `Street Fighter
-IV` stalling on the CAPCOM logo on both `dxmt9` and builtin `WineD3D` due to a
-CrossOver Preview 20261223 WoW64/FEX `wow64.dll` stack overflow, and
-`S.T.A.L.K.E.R.: Call of Pripyat` hitting the same `wow64.dll+0x1c2d4` stack
-overflow pre-D3D9 (or livelocking on the loading screen in FEX
-`_sigtramp`/`NtProtectVirtualMemory` under `FEX_SMCCHECKS=full`); `Unigine
-Heaven` was not run on CrossOver Preview ARM64.
-
-### Direct3D 8.1 Benchmarks (Native d3d8.dll → d3d9.dll)
-
-Measured on **2026-12-28** on **CrossOver Preview 20261223 (ARM64 + FEX)**
-and **Hadron 0.4.1 (ARM64 + FEX)** using `dxmt9` `v0.2.2-58-g4c89349e4`
-(native 32-bit `d3d8.dll` → `d3d9.dll` shim, `DXMT9_D3D8_MODE=dxmt9`, zero GPU
-or pipeline errors across all passing runs). On Hadron 0.4.1, the Vulkan
-baseline uses **DXVK v3.2.1** (`x32/d3d8.dll` + `x32/d3d9.dll`) with **LunarG
-KosmicKrisp 1.4.370.0** (`d3d9.presentInterval = 0`); on stock CrossOver
-Preview ARM64, the Vulkan baseline uses bundled **DXVK cxaddon-1.10.3** +
-**MoltenVK 0.2.2018** (`CX_GRAPHICS_BACKEND=dxvk`, `d3d9.presentInterval = 0`)
-bridged via `dxwrapper D3d8to9` (since stock CrossOver Preview ships no
-`d3d8.dll` in `lib/dxvk/`). For **x86_64 Wine (Rosetta 2)** comparisons
-(CrossOver 26.3, Gcenx Wine 11.16, and Sikarugir 11.0), see
-[docs/performance_x86_64.md](docs/performance_x86_64.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll).
-
-| Workload | Resolution | Metric | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
-| --- | ---: | --- | ---: | ---: | ---: | ---: |
-| UT2003 Demo (Antalus Flyby) | 800×600 | `benchmark.log` avg FPS (`Score`) | — | — | `281.50` (`281.83`) | `194.17` (`201.20`)\* |
-| Codecreatures Benchmark Pro | 1440×900 / 1024×768† | `usb.ccb` avg / max FPS | — | — | `171.3` / `247` (`2.28 ms` avg GPU) | `122.3` / `186` (`5.17 ms` HUD GPU) |
-| X2: The Threat Rolling Demo | 1024×768 | Metal HUD FPS (`GPU` / `Metal 4`) | `219.20` (`1.20 ms` / `128.55 MB`)‡ | — | `225.51` (`1.24 ms` / `170.59 MB`)§ | `182.52` (`1.53 ms` / `286.65 MB`) |
-| Final Fantasy XI Benchmark 3 | 1024×768 | Metal HUD FPS (`GPU` / `App`) | — | — | `57.42` (`2.24 ms` / `578.42 MB`)§ | `58.16` (`4.37 ms` / `830.94 MB`) |
-
-\* DXVK exited `0` (`33.43 s`, `2,311` frames, full CSV written); `actual.png`
-landed during cold shader compilation (`capture_delay_sec=5.0`).
-
-† `dxmt9` rendered Codecreatures at `1440×900` (`73.9M` avg / `176.6M` max
-polys/s, `17,529` frames, `111.74 s`, exit `0`), while DXVK ran at `1024×768`
-(`45.5M` avg / `82.1M` max polys/s, `16,002` frames, `157.30 s`, exit `0`,
-HUD `110.28 FPS`).
-
-‡ On CrossOver Preview ARM64, `dxmt9` rendered `X2` cleanly (`App: 382.19 MB`,
-`present_encoded=3,600`, `0.75 ms` avg GPU across `7,197` samples, zero GPU or
-pipeline errors); logging stopped at `present_encoded=3,600` (`~25 s` elapsed)
-before the bounded `150 s` timeout.
-
-§ Run throughput (`present_encoded / process_elapsed_sec`, bounded timeout) on
-`dxmt9` was `362.08` pres/s (`52,860` / `145.99 s`, `0.88 ms` avg GPU) for X2
-and `51.92` pres/s (`4,200` / `80.90 s`, `0.91 ms` avg GPU) for FFXI.
-
-Cells marked — on CrossOver Preview 20261223 (ARM64) reflect runtime or driver
-failures on macOS 27.0.1:
-
-- `dxmt9`: **UT2003** hits the same `wow64.dll+0x1c2d4` stack overflow
-  (`0x6f793c4fc2d4`) right after loading `winemac.drv`/`uxtheme.dll` (pre-D3D9);
-  **Codecreatures** exits `53` because CrossOver Preview cannot map the
-  unaligned `.sdata` shared section in `SHW32.DLL` (`c000007b`); **FFXI** hits
-  `wow64.dll+0x1c2d4` (`0x6f2b7fe4c2d4`) after the first `Clear` (zero frames
-  presented).
-- `DXVK / MoltenVK` (bundled `cxaddon-1.10.3-1-25-g737aacd` + `MoltenVK
-  0.2.2018` via `dxwrapper D3d8to9`): **UT2003** renders a black screen with 126
-  failed pipelines / 312 MoltenVK shader-compile errors (`cannot reserve
-  'buffer'/'texture' resource location at index 0`, no `benchmark.log`);
-  **Codecreatures** hits the same `SHW32.DLL` `.sdata` mapping failure
-  (`c000007b`, `rc=53`); **X2** renders a solid yellow frame (6 failed pipelines
-  / 6 MoltenVK shader-compile errors: `cannot reserve 'buffer' resource location
-  at index 0`); **FFXI** renders a solid white frame (`mean_luma=255.0`, 1
-  MoltenVK shader-compile error plus `wow64.dll+0x1c2d4` at `0x6f24e1e5c2d4`).
-  A separate probe with `DXVK v3.2.1` (`x32/d3d8.dll` + `x32/d3d9.dll`) also
-  failed on stock `MoltenVK 0.2.2018` (`Vulkan 1.2.290` skipped: `Device does
-  not support Vulkan 1.3`, `No adapters found` on `X2`; pre-D3D9
-  `wow64.dll+0x1c2d4` on `UT2003`).
-
-`FFXiWinBench.exe` enforces an internal 60 FPS `Sleep` / `NtDelayExecution`
-frame pacer; in a 10 s Instruments Time Profiler trace on Hadron 0.4.1, the
-main thread was active for only `35.8%` of the window and the Metal encode
-worker for `15.6%`.
-
-### Provenance
-
-| Item | Version or setting |
-| --- | --- |
-| Machine | MacBook Air, Apple M1 (8-core GPU), 16 GB, macOS 27.0.1 |
-| Wine (CrossOver Preview ARM64) | CrossOver Preview 20261223 (27.0.0.41531; `wine-12.0-rc2-8967-ga92c2647f93`, ARM64 host, x86 games through FEX, `legacy-macdrv-symbols`) |
-| Wine (Hadron) | [Hadron 0.4.1](https://github.com/Broyojo/hadron/releases/tag/v0.4.1) (Wine 11.22, ARM64 host, FEX 2611.1, `FEX_DYNAMICL1CACHE=0`, `FEX_X87REDUCEDPRECISION=1`) |
-| dxmt9 | `v0.1.1-56-g13eb36db+` (release ThinLTO; Hadron Wine-builtin & CrossOver Preview ARM64 app-local; Heaven includes `d3d9_vidmem_accounting.hpp` fix) |
-| dxmt9 (D3D8.1) | `v0.2.2-58-g4c89349e4` (measured `2026-12-28`, `DXMT9_D3D8_MODE=dxmt9`, `DXMT9_ASYNC_PRESENT=0`, `MTL_HUD_ENABLED=1`, `perf` profile, `RetinaMode=N`, single run each; CrossOver Preview ARM64 uses app-local `build-win32-x86` + `build-arm64-builtin`, `CX_COMPATDB_DISABLED=1`, `WINEESYNC=0`, `WINEMSYNC=0`; Hadron DXVK baseline uses `DXVK v3.2.1` `x32/d3d8.dll` + `x32/d3d9.dll` with `LunarG KosmicKrisp 1.4.370.0` `arm64`, `d3d9.presentInterval = 0`; CrossOver Preview VK baseline uses bundled `DXVK cxaddon-1.10.3-1-25-g737aacd` + `MoltenVK 0.2.2018` via `dxwrapper D3d8to9`, `CX_GRAPHICS_BACKEND=dxvk`, `d3d9.presentInterval = 0`) |
-| DXVK | `v3.2.1`, Sikarugir macOS `gplasync` build (`DXVK_ASYNC` unset) |
-| KosmicKrisp | LunarG Vulkan SDK `1.4.370.0` (`KosmicKrisp 26.99.99`, `arm64`) on Hadron |
-| Presentation | VSync off |
-| Wine sync | `WINEESYNC=0`; `WINEMSYNC=1` for Street Fighter IV on Hadron (`0` elsewhere) |
-| 3DMark06 resolution | 16:10 mode filter (`d3d9.forceAspectRatio=16:10`) |
-| Call of Pripyat | D3D9 High, `renderer_r2.5`, `-max-threads 2`, `snd_targets 32`, `snd_efx off` |
-| Unigine Heaven 4.0 | D3D9, High, `sound_app=null`, Phoronix 26-scene sweep |
-| Cooldown | At least 60 seconds between runs, then all monitored sensors at 50 °C or less |
-
-Other settings were left at their defaults, and shader caches were not
-equalized between `dxmt9` and `DXVK / KosmicKrisp`.
 
 ## Requirements
 

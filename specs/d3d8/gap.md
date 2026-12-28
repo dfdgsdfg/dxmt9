@@ -33,7 +33,7 @@ core-only theorems PASS), `dxmt9-d3d8-lean-differential-spec` PASS,
 `scripts/install/install_heroic_wine.sh --wow64-d3d8-pe-build-dir`,
 `.github/workflows/release.yml`), and four native D3D8.1 wild benchmarks
 (*UT2003 Demo*, *Codecreatures Benchmark Pro*, *X2: The Threat Rolling Demo*,
-*Final Fantasy XI Benchmark 3*) recorded in `README.md` and
+*Final Fantasy XI Benchmark 3*) recorded in `docs/performance_arm64.md` and
 `docs/performance_x86_64.md`.
 
 | Area | Status | Requirements | Missing work / evidence |
