@@ -28,6 +28,13 @@ import Dxmt9D3d8
 #print axioms Dxmt9D3d8.HandleStateBlock.delete_fvf_rejected
 #print axioms Dxmt9D3d8.HandleStateBlock.applyStateBlock_all_restores_exact
 #print axioms Dxmt9D3d8.HandleStateBlock.capture_then_apply_roundtrip
+#print axioms Dxmt9D3d8.HandleStateBlock.allocSbToken_nonzero
+#print axioms Dxmt9D3d8.HandleStateBlock.allocSbToken_injective
+#print axioms Dxmt9D3d8.HandleStateBlock.sbTokenToSlot_roundtrip
+#print axioms Dxmt9D3d8.HandleStateBlock.sbTokenToSlot_zero_none
+#print axioms Dxmt9D3d8.HandleStateBlock.st_sb_borrow_preserves_alive_and_refs
+#print axioms Dxmt9D3d8.HandleStateBlock.mt_sb_pin_delete_release_conserves_refs
+#print axioms Dxmt9D3d8.HandleStateBlock.mt_sb_unpinned_concurrent_delete_uaf_refuted
 
 -- F-D3D8-1.3: Stateless TSS/RS/PP/Caps/CopyRects/SetRT translation
 #print axioms Dxmt9D3d8.StateTranslate.sdk_version_debug_bit_invariant

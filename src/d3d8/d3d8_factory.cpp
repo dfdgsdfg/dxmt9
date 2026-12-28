@@ -1,12 +1,15 @@
 // src/d3d8/d3d8_factory.cpp — IDirect3D8 wrapper backed by IDirect3D9.
 
 #include "d3d8_internal.hpp"
+#include "pe/d3d9_pe_volatile_section.hpp"
 
 #include <array>
 #include <cstring>
 #include <new>
 
 namespace dxmt9::d3d8 {
+
+namespace d3d9 = ::d3d9;
 
 namespace {
 
@@ -49,6 +52,8 @@ ULONG STDMETHODCALLTYPE D3D8Factory::Release() noexcept {
   return next;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Factory::RegisterSoftwareDevice(void*) noexcept {
   return D3DERR_INVALIDCALL;
 }
@@ -56,6 +61,8 @@ HRESULT STDMETHODCALLTYPE D3D8Factory::RegisterSoftwareDevice(void*) noexcept {
 UINT STDMETHODCALLTYPE D3D8Factory::GetAdapterCount() noexcept {
   return d3d9_->GetAdapterCount();
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Factory::GetAdapterIdentifier(UINT adapter, DWORD flags,
                                                             D3DADAPTER_IDENTIFIER8* pId) noexcept {
@@ -121,6 +128,8 @@ HRESULT STDMETHODCALLTYPE D3D8Factory::EnumAdapterModes(UINT adapter, UINT mode,
   return D3D_OK;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Factory::GetAdapterDisplayMode(UINT adapter, D3DDISPLAYMODE* pMode) noexcept {
   if (!pMode) return D3DERR_INVALIDCALL;
   d3d9::D3DDISPLAYMODE mode9{};
@@ -176,6 +185,8 @@ HRESULT STDMETHODCALLTYPE D3D8Factory::GetDeviceCaps(UINT adapter, D3DDEVTYPE de
 HMONITOR STDMETHODCALLTYPE D3D8Factory::GetAdapterMonitor(UINT adapter) noexcept {
   return d3d9_->GetAdapterMonitor(adapter);
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Factory::CreateDevice(UINT adapter, D3DDEVTYPE devType,
                                                     HWND hFocusWnd, DWORD behaviorFlags,

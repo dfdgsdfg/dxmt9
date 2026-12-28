@@ -33,3 +33,8 @@ example : ∀ st : Dxmt9D3d8.WrapperCache.State,
     Dxmt9D3d8.WrapperCache.Inv st →
     Dxmt9D3d8.WrapperCache.Inv (Dxmt9D3d8.WrapperCache.wrapGet st) :=
   Dxmt9D3d8.WrapperCache.inv_preserved_wrapGet
+
+example : ∀ slot : Nat,
+    Dxmt9D3d8.HandleStateBlock.sbTokenToSlot
+      (Dxmt9D3d8.HandleStateBlock.allocSbToken slot) = some slot :=
+  Dxmt9D3d8.HandleStateBlock.sbTokenToSlot_roundtrip

@@ -273,6 +273,23 @@ sequenceDiagram
     D8->>SB: replay shadow fields (VS/PS/FVF, baseVtx, ZBIAS, SWVP, PATCHSEGMENTS, obsolete RS)
 ```
 
+### Dense StateBlock Token Table & ST-Borrow / MT-Pin (`F-D3D8-1.5`)
+
+StateBlock handles are allocated monotonically as `token = slot + 1` (never `0`,
+injective, inverted via `sbTokenToSlot(token) = token - 1`) and stored in a
+dense `std::vector<std::optional<StateBlockEntry>>` matching `vsTable_` and
+`psTable_`, avoiding hash-table node allocations on `Create`/`End`/`Apply`/
+`Capture`/`Delete`.
+
+- **Single-threaded (`!stateLockRequired_`):** `ApplyStateBlock` and
+  `CaptureStateBlock` borrow `entry->sb9` directly under thread confinement
+  without `AddRef`/`Release` (zero atomic operations, `.textnv`-eligible).
+- **Multithreaded (`stateLockRequired_`):** `ApplyStateBlock` and
+  `CaptureStateBlock` MUST pin `sb9->AddRef()` while holding `stateMutex_`,
+  drop the lock to invoke `sb9->Apply()` / `sb9->Capture()`, and call
+  `sb9->Release()` afterward so concurrent `DeleteStateBlock` cannot free `sb9`
+  while in flight.
+
 ### `SetRenderTarget` NULL Preservation
 
 When `SetRenderTarget(NULL, pDS)` is called, `D3D8Device` MUST skip
@@ -290,6 +307,7 @@ previously bound color render target.
 | `R-D3D8-3.1`–`3.9`, `R-D3D8-5.1`–`5.7`, `F-D3D8-1.2` | `D3DFVF_RESERVED0` discrimination, handle tables, state-block shadow coherence | Lean 4 `Dxmt9D3d8.HandleStateBlockSemantics` + TLA+ `formal/tla/d3d8/D3d8HandleStateBlockProtocol.tla` + `dxmt9-d3d8-lean-oracle` | Concurrent unlocked COM calls |
 | `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1`, `F-D3D8-1.3` | Stateless TSS/RS/PP/Caps/Desc translators | Lean 4 `Dxmt9D3d8.StateTranslateSemantics` + `dxmt9-d3d8-lean-oracle` (future generated header + differential spec) | Metal hardware-queried cap limits |
 | `R-D3D8-11.1`, `F-D3D8-1.4` | Wrapper identity cache & COM refcount conservation | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla` + `dxmt9-d3d8-lean-oracle` | Post-zero caller UAF |
+| `R-D3D8-5.1`–`5.7`, `R-D3D8-11.1`–`11.4`, `F-D3D8-1.5` | Dense StateBlock token bijection and ST-borrow vs. MT-pin `sb9` lifetime | Lean 4 `Dxmt9D3d8.HandleStateBlockSemantics` + TLA+ `formal/tla/d3d8/D3d8StateBlockBorrowProtocol.tla` | Unlocked cross-thread calls in ST mode |
 | `R-D3D8-1.1`–`1.2`, `2.1`–`2.5`, `6.1`–`6.3`, `7.1`–`7.5`, `9.1`–`9.3`, `11.2`–`11.4` | Full 32-bit x86 PE ABI, `CopyRects`, `EnumAdapterModes`, visual readback | `tests/conformance/d3d8/` (Wine `dlls/d3d8/tests/{device,stateblock,visual}.c` behavioral oracle) + `app-d3d8-3dmark2001se` | D3D8-only N-patch tessellation (`Draw*Patch`) |
 
 ---

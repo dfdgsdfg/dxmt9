@@ -218,6 +218,14 @@ void testProtocolModelRegressions() {
   // D3DFVF_RESERVED0 disjointness across handles < 16 and FVFs >= 16.
   CHECK(isVertexShaderHandle(allocVsHandle(0u)) && allocVsHandle(0u) < 16u);
   CHECK(!isVertexShaderHandle(0x102u) && 0x102u >= 16u);
+  // Dense StateBlock token bijection (`F-D3D8-1.5`).
+  CHECK(!sbTokenToSlot(0u).has_value());
+  for (uint32_t slot = 0u; slot < 64u; ++slot) {
+    const uint32_t tok = allocSbToken(slot);
+    CHECK(tok != 0u);
+    CHECK(sbTokenToSlot(tok) == slot);
+    if (slot > 0u) CHECK(tok != allocSbToken(slot - 1u));
+  }
   CHECK(p.createVs(0u, 2u));
   uint32_t replays = 0u;
   CHECK(p.setVsHandle(0u, &replays) && replays == 2u);

@@ -1291,7 +1291,7 @@ exclusions = ["Filesystem I/O errors", "Win32/POSIX environment encoding"]
 [[domain]]
 name = "d3d8"
 spec = "specs/d3d8/requirements.md"
-requirements = ["F-D3D8-1.1", "F-D3D8-1.2", "F-D3D8-1.3", "F-D3D8-1.4"]
+requirements = ["F-D3D8-1.1", "F-D3D8-1.2", "F-D3D8-1.3", "F-D3D8-1.4", "F-D3D8-1.5"]
 lean_modules = [
   "Dxmt9D3d8.DeclSemantics",
   "Dxmt9D3d8.HandleStateBlockSemantics",

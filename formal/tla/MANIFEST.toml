@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 117
-progress = 23
-counterexample = 385
-total = 525
+safety = 118
+progress = 24
+counterexample = 387
+total = 529
 
 [generated]
 dir = "generated"
@@ -36,6 +36,10 @@ domain = "d3d8"
 
 [[model]]
 name = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+
+[[model]]
+name = "D3d8StateBlockBorrowProtocol"
 domain = "d3d8"
 
 [[model]]
@@ -588,6 +592,11 @@ config = "D3d8WrapperCacheLifetime.progress.cfg"
 model = "D3d8HandleStateBlockProtocol"
 domain = "d3d8"
 config = "D3d8HandleStateBlockProtocol.progress.cfg"
+
+[[progress]]
+model = "D3d8StateBlockBorrowProtocol"
+domain = "d3d8"
+config = "D3d8StateBlockBorrowProtocol.progress.cfg"
 
 [[progress]]
 model = "SharedQueryTable"
@@ -2958,6 +2967,18 @@ model = "D3d8HandleStateBlockProtocol"
 domain = "d3d8"
 suffix = ".apply-keeps-shadow-synced.counterexample"
 expected = "Invariant ShadowSyncElisionSound is violated"
+
+[[counterexample]]
+model = "D3d8StateBlockBorrowProtocol"
+domain = "d3d8"
+suffix = ".mt-skip-pin.counterexample"
+expected = "Invariant NoUseAfterFreeOnInnerSb9 is violated"
+
+[[counterexample]]
+model = "D3d8StateBlockBorrowProtocol"
+domain = "d3d8"
+suffix = ".st-concurrent-delete.counterexample"
+expected = "Invariant NoUseAfterFreeOnInnerSb9 is violated"
 
 [[counterexample]]
 model = "PeDynamicMirrorAndCoalesce"

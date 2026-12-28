@@ -44,12 +44,10 @@ WrapperT* getOrCreateWrapper(D3D8Device* device, InnerT* inner9) {
   return created;
 }
 
-template <typename WrapperT>
-ULONG releaseCachedWrapper(WrapperT* self, D3D8Device* device, auto* inner9) {
+template <typename WrapperT, typename InnerT>
+[[gnu::cold]] [[gnu::noinline]] ULONG releaseCachedWrapperSlow(WrapperT* self, D3D8Device* device,
+                                                                 InnerT* inner9) noexcept {
   ULONG remaining = 0u;
-  if (self->tryReleaseNonFinal(remaining)) {
-    return remaining;
-  }
   bool destroy = false;
   {
     std::lock_guard<std::mutex> lock(device->wrapperCacheMutex());
@@ -63,6 +61,15 @@ ULONG releaseCachedWrapper(WrapperT* self, D3D8Device* device, auto* inner9) {
     delete self;
   }
   return remaining;
+}
+
+template <typename WrapperT, typename InnerT>
+ULONG releaseCachedWrapper(WrapperT* self, D3D8Device* device, InnerT* inner9) noexcept {
+  ULONG remaining = 0u;
+  if (__builtin_expect(self->tryReleaseNonFinal(remaining), 1)) {
+    return remaining;
+  }
+  return releaseCachedWrapperSlow(self, device, inner9);
 }
 
 template <typename InnerSurfOrVolT>
@@ -165,20 +172,23 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
   HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) noexcept override {
     return getContainerImpl(device_, inner_, riid, ppContainer);
   }
-  HRESULT STDMETHODCALLTYPE GetDesc(D3DSURFACE_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetDesc(
+      D3DSURFACE_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;
     d3d9::D3DSURFACE_DESC desc9{};
     const HRESULT hr = inner_->GetDesc(&desc9);
@@ -186,11 +196,13 @@ public:
     toD3d8SurfaceDesc(desc9, *pDesc);
     return hr;
   }
-  HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* pLocked, const RECT* pRect,
-                                     DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE LockRect(
+      D3DLOCKED_RECT* pLocked, const RECT* pRect, DWORD flags) noexcept override {
     return inner_->LockRect(reinterpret_cast<d3d9::D3DLOCKED_RECT*>(pLocked), pRect, flags);
   }
-  HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override { return inner_->UnlockRect(); }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
+    return inner_->UnlockRect();
+  }
 
 private:
   std::atomic<ULONG> refCount_{1u};
@@ -250,20 +262,23 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
   HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) noexcept override {
     return getContainerImpl(device_, inner_, riid, ppContainer);
   }
-  HRESULT STDMETHODCALLTYPE GetDesc(D3DVOLUME_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetDesc(
+      D3DVOLUME_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;
     d3d9::D3DVOLUME_DESC desc9{};
     const HRESULT hr = inner_->GetDesc(&desc9);
@@ -271,12 +286,14 @@ public:
     toD3d8VolumeDesc(desc9, *pDesc);
     return hr;
   }
-  HRESULT STDMETHODCALLTYPE LockBox(D3DLOCKED_BOX* pLocked, const D3DBOX* pBox,
-                                    DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE LockBox(
+      D3DLOCKED_BOX* pLocked, const D3DBOX* pBox, DWORD flags) noexcept override {
     return inner_->LockBox(reinterpret_cast<d3d9::D3DLOCKED_BOX*>(pLocked),
                            reinterpret_cast<const d3d9::D3DBOX*>(pBox), flags);
   }
-  HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override { return inner_->UnlockBox(); }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
+    return inner_->UnlockBox();
+  }
 
 private:
   std::atomic<ULONG> refCount_{1u};
@@ -318,8 +335,8 @@ public:
     return next;
   }
 
-  HRESULT STDMETHODCALLTYPE Present(const RECT* pSrc, const RECT* pDst, HWND hWnd,
-                                    const RGNDATA* pDirty) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE Present(
+      const RECT* pSrc, const RECT* pDst, HWND hWnd, const RGNDATA* pDirty) noexcept override {
     return inner_->Present(pSrc, pDst, hWnd, pDirty, 0u);
   }
   HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT backBuffer, D3DBACKBUFFER_TYPE type,
@@ -396,27 +413,40 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
-  DWORD STDMETHODCALLTYPE SetPriority(DWORD prio) noexcept override { return inner_->SetPriority(prio); }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return inner_->GetPriority(); }
-  void STDMETHODCALLTYPE PreLoad() noexcept override { inner_->PreLoad(); }
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
+      DWORD prio) noexcept override {
+    return inner_->SetPriority(prio);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return inner_->GetPriority();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR void STDMETHODCALLTYPE PreLoad() noexcept override {
+    inner_->PreLoad();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
     return toD3d8ResType(inner_->GetType());
   }
-  HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT sz, BYTE** ppData, DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT sz, BYTE** ppData,
+                                                                   DWORD flags) noexcept override {
     return inner_->Lock(off, sz, reinterpret_cast<void**>(ppData), flags);
   }
-  HRESULT STDMETHODCALLTYPE Unlock() noexcept override { return inner_->Unlock(); }
-  HRESULT STDMETHODCALLTYPE GetDesc(D3DVERTEXBUFFER_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
+    return inner_->Unlock();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetDesc(
+      D3DVERTEXBUFFER_DESC* pDesc) noexcept override {
     return inner_->GetDesc(reinterpret_cast<d3d9::D3DVERTEXBUFFER_DESC*>(pDesc));
   }
 
@@ -477,27 +507,40 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
-  DWORD STDMETHODCALLTYPE SetPriority(DWORD prio) noexcept override { return inner_->SetPriority(prio); }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return inner_->GetPriority(); }
-  void STDMETHODCALLTYPE PreLoad() noexcept override { inner_->PreLoad(); }
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
+      DWORD prio) noexcept override {
+    return inner_->SetPriority(prio);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return inner_->GetPriority();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR void STDMETHODCALLTYPE PreLoad() noexcept override {
+    inner_->PreLoad();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
     return toD3d8ResType(inner_->GetType());
   }
-  HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT sz, BYTE** ppData, DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT sz, BYTE** ppData,
+                                                                   DWORD flags) noexcept override {
     return inner_->Lock(off, sz, reinterpret_cast<void**>(ppData), flags);
   }
-  HRESULT STDMETHODCALLTYPE Unlock() noexcept override { return inner_->Unlock(); }
-  HRESULT STDMETHODCALLTYPE GetDesc(D3DINDEXBUFFER_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
+    return inner_->Unlock();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetDesc(
+      D3DINDEXBUFFER_DESC* pDesc) noexcept override {
     return inner_->GetDesc(reinterpret_cast<d3d9::D3DINDEXBUFFER_DESC*>(pDesc));
   }
 
@@ -563,26 +606,42 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
-  DWORD STDMETHODCALLTYPE SetPriority(DWORD prio) noexcept override { return inner_->SetPriority(prio); }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return inner_->GetPriority(); }
-  void STDMETHODCALLTYPE PreLoad() noexcept override { inner_->PreLoad(); }
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
+      DWORD prio) noexcept override {
+    return inner_->SetPriority(prio);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return inner_->GetPriority();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR void STDMETHODCALLTYPE PreLoad() noexcept override {
+    inner_->PreLoad();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
     return toD3d8ResType(inner_->GetType());
   }
-  DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override { return inner_->SetLOD(lod); }
-  DWORD STDMETHODCALLTYPE GetLOD() noexcept override { return inner_->GetLOD(); }
-  DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return inner_->GetLevelCount(); }
-  HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT level, D3DSURFACE_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
+    return inner_->SetLOD(lod);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
+    return inner_->GetLOD();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override {
+    return inner_->GetLevelCount();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetLevelDesc(
+      UINT level, D3DSURFACE_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;
     d3d9::D3DSURFACE_DESC desc9{};
     const HRESULT hr = inner_->GetLevelDesc(level, &desc9);
@@ -600,12 +659,16 @@ public:
     surf9->Release();
     return *ppSurf ? S_OK : E_OUTOFMEMORY;
   }
-  HRESULT STDMETHODCALLTYPE LockRect(UINT level, D3DLOCKED_RECT* pLocked, const RECT* pRect,
-                                     DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE LockRect(
+      UINT level, D3DLOCKED_RECT* pLocked, const RECT* pRect, DWORD flags) noexcept override {
     return inner_->LockRect(level, reinterpret_cast<d3d9::D3DLOCKED_RECT*>(pLocked), pRect, flags);
   }
-  HRESULT STDMETHODCALLTYPE UnlockRect(UINT level) noexcept override { return inner_->UnlockRect(level); }
-  HRESULT STDMETHODCALLTYPE AddDirtyRect(const RECT* pRect) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockRect(
+      UINT level) noexcept override {
+    return inner_->UnlockRect(level);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE AddDirtyRect(
+      const RECT* pRect) noexcept override {
     return inner_->AddDirtyRect(pRect);
   }
 
@@ -668,26 +731,42 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
-  DWORD STDMETHODCALLTYPE SetPriority(DWORD prio) noexcept override { return inner_->SetPriority(prio); }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return inner_->GetPriority(); }
-  void STDMETHODCALLTYPE PreLoad() noexcept override { inner_->PreLoad(); }
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
+      DWORD prio) noexcept override {
+    return inner_->SetPriority(prio);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return inner_->GetPriority();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR void STDMETHODCALLTYPE PreLoad() noexcept override {
+    inner_->PreLoad();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
     return toD3d8ResType(inner_->GetType());
   }
-  DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override { return inner_->SetLOD(lod); }
-  DWORD STDMETHODCALLTYPE GetLOD() noexcept override { return inner_->GetLOD(); }
-  DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return inner_->GetLevelCount(); }
-  HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT level, D3DSURFACE_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
+    return inner_->SetLOD(lod);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
+    return inner_->GetLOD();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override {
+    return inner_->GetLevelCount();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetLevelDesc(
+      UINT level, D3DSURFACE_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;
     d3d9::D3DSURFACE_DESC desc9{};
     const HRESULT hr = inner_->GetLevelDesc(level, &desc9);
@@ -707,15 +786,18 @@ public:
     surf9->Release();
     return *ppSurf ? S_OK : E_OUTOFMEMORY;
   }
-  HRESULT STDMETHODCALLTYPE LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT* pLocked,
-                                     const RECT* pRect, DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE LockRect(
+      D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT* pLocked, const RECT* pRect,
+      DWORD flags) noexcept override {
     return inner_->LockRect(static_cast<d3d9::D3DCUBEMAP_FACES>(face), level,
                             reinterpret_cast<d3d9::D3DLOCKED_RECT*>(pLocked), pRect, flags);
   }
-  HRESULT STDMETHODCALLTYPE UnlockRect(D3DCUBEMAP_FACES face, UINT level) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockRect(
+      D3DCUBEMAP_FACES face, UINT level) noexcept override {
     return inner_->UnlockRect(static_cast<d3d9::D3DCUBEMAP_FACES>(face), level);
   }
-  HRESULT STDMETHODCALLTYPE AddDirtyRect(D3DCUBEMAP_FACES face, const RECT* pRect) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE AddDirtyRect(
+      D3DCUBEMAP_FACES face, const RECT* pRect) noexcept override {
     return inner_->AddDirtyRect(static_cast<d3d9::D3DCUBEMAP_FACES>(face), pRect);
   }
 
@@ -778,26 +860,42 @@ public:
     *ppDev = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
-                                           DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
     return inner_->SetPrivateData(guid, data, size, flags);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data, DWORD* size) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
     return inner_->GetPrivateData(guid, data, size);
   }
-  HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
     return inner_->FreePrivateData(guid);
   }
-  DWORD STDMETHODCALLTYPE SetPriority(DWORD prio) noexcept override { return inner_->SetPriority(prio); }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return inner_->GetPriority(); }
-  void STDMETHODCALLTYPE PreLoad() noexcept override { inner_->PreLoad(); }
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
+      DWORD prio) noexcept override {
+    return inner_->SetPriority(prio);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
+    return inner_->GetPriority();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR void STDMETHODCALLTYPE PreLoad() noexcept override {
+    inner_->PreLoad();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
     return toD3d8ResType(inner_->GetType());
   }
-  DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override { return inner_->SetLOD(lod); }
-  DWORD STDMETHODCALLTYPE GetLOD() noexcept override { return inner_->GetLOD(); }
-  DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return inner_->GetLevelCount(); }
-  HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT level, D3DVOLUME_DESC* pDesc) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
+    return inner_->SetLOD(lod);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
+    return inner_->GetLOD();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override {
+    return inner_->GetLevelCount();
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetLevelDesc(
+      UINT level, D3DVOLUME_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;
     d3d9::D3DVOLUME_DESC desc9{};
     const HRESULT hr = inner_->GetLevelDesc(level, &desc9);
@@ -815,13 +913,17 @@ public:
     vol9->Release();
     return *ppVol ? S_OK : E_OUTOFMEMORY;
   }
-  HRESULT STDMETHODCALLTYPE LockBox(UINT level, D3DLOCKED_BOX* pLocked, const D3DBOX* pBox,
-                                    DWORD flags) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE LockBox(
+      UINT level, D3DLOCKED_BOX* pLocked, const D3DBOX* pBox, DWORD flags) noexcept override {
     return inner_->LockBox(level, reinterpret_cast<d3d9::D3DLOCKED_BOX*>(pLocked),
                            reinterpret_cast<const d3d9::D3DBOX*>(pBox), flags);
   }
-  HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override { return inner_->UnlockBox(level); }
-  HRESULT STDMETHODCALLTYPE AddDirtyBox(const D3DBOX* pBox) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockBox(
+      UINT level) noexcept override {
+    return inner_->UnlockBox(level);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE AddDirtyBox(
+      const D3DBOX* pBox) noexcept override {
     return inner_->AddDirtyBox(reinterpret_cast<const d3d9::D3DBOX*>(pBox));
   }
 
@@ -890,8 +992,6 @@ d3d9::IDirect3DSurface9* unwrapSurface(IDirect3DSurface8* surf8) {
   return surf8 ? static_cast<D3D8Surface*>(surf8)->inner9() : nullptr;
 }
 
-DXMT9_PE_EFFECT_PURE_END
-
 d3d9::IDirect3DBaseTexture9* unwrapBaseTexture(IDirect3DBaseTexture8* tex8) {
   if (!tex8) return nullptr;
   const void* const vptr = *reinterpret_cast<const void* const*>(tex8);
@@ -917,8 +1017,6 @@ d3d9::IDirect3DBaseTexture9* unwrapBaseTexture(IDirect3DBaseTexture8* tex8) {
       return nullptr;
   }
 }
-
-DXMT9_PE_EFFECT_PURE_BEGIN
 
 d3d9::IDirect3DVertexBuffer9* unwrapVertexBuffer(IDirect3DVertexBuffer8* vb8) {
   return vb8 ? static_cast<D3D8VertexBuffer*>(vb8)->inner9() : nullptr;

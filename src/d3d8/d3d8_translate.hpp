@@ -321,6 +321,15 @@ enum class CopyRectsPath : std::uint8_t {
   return slot * 2u + 1u;
 }
 
+[[nodiscard]] inline constexpr std::uint32_t allocSbToken(std::uint32_t slot) noexcept {
+  return slot + 1u;
+}
+
+[[nodiscard]] inline constexpr std::optional<std::uint32_t> sbTokenToSlot(
+    std::uint32_t token) noexcept {
+  return token == 0u ? std::nullopt : std::optional<std::uint32_t>{token - 1u};
+}
+
 // ============================================================================
 // D3DVSD_* Parser & vs_1_1 D3DSIO_DCL Synthesizer (`R-D3D8-3.11`, `4.1`–`4.7`)
 // ============================================================================

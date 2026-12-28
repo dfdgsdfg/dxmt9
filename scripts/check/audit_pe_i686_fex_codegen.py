@@ -249,6 +249,10 @@ def main() -> int:
         max_cold_cmpxchg8b = 0 if args.profile == "d3d8" else 25
     else:
         max_cold_cmpxchg8b = args.max_cold_cmpxchg8b
+    # d3d8.dll no longer pulls in std::unordered_map (whose libc++ bucket resize
+    # math emitted the only ceilf/roundss ops in the shim), so SSE4.1 presence
+    # checks only apply to d3d9 unless a caller explicitly requests them via API.
+    require_sse41 = (not args.no_require_sse41) and (args.profile == "d3d9")
     require_pextrd = args.profile == "d3d9"
 
     if not args.dll.is_file():
@@ -267,7 +271,7 @@ def main() -> int:
 
     report = audit_disassembly_text(
         res.stdout,
-        require_sse41=not args.no_require_sse41,
+        require_sse41=require_sse41,
         require_pextrd=require_pextrd,
         max_cold_cmpxchg8b=max_cold_cmpxchg8b,
     )

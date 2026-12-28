@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 namespace dxmt9::d3d8 {
@@ -283,9 +282,26 @@ private:
   const VsEntry* findVsEntry(DWORD handle) const noexcept;
   PsEntry* findPsEntry(DWORD handle) noexcept;
   const PsEntry* findPsEntry(DWORD handle) const noexcept;
+  StateBlockEntry* findSbEntry(DWORD token) noexcept;
+  const StateBlockEntry* findSbEntry(DWORD token) const noexcept;
   void applyShadowDelta(const D3d8StateBlockMask& mask, const D3d8ShadowState& snap);
   void captureShadowDelta(const D3d8StateBlockMask& mask, D3d8ShadowState& outSnap) const;
-  void replayConstPatches(const std::vector<PreconvertedConstPatch>& consts) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] void replayConstPatches(
+      const std::vector<PreconvertedConstPatch>& consts) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setRenderStateSpecialSlow(D3DRENDERSTATETYPE state,
+                                                                    DWORD value) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT getRenderStateSpecialSlow(D3DRENDERSTATETYPE state,
+                                                                    DWORD* pValue) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT drawIndexedPrimitiveMtSlow(D3DPRIMITIVETYPE primType,
+                                                                     UINT minIndex, UINT numVerts,
+                                                                     UINT startIndex,
+                                                                     UINT primCount) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setIndicesMtSlow(IDirect3DIndexBuffer8* pIB,
+                                                           UINT baseVtxIdx) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setVertexShaderMtSlow(DWORD handle) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setPixelShaderMtSlow(DWORD handle) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT applyStateBlockMtSlow(DWORD token) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT captureStateBlockMtSlow(DWORD token) noexcept;
   void assertStateThreadConfined() const noexcept {
     DXMT9_ASSERT_OWNED_BY_OR_LOCKED(stateOwnership_, stateLockRequired_);
   }
@@ -311,7 +327,7 @@ private:
   std::uint32_t nextSbToken_ = 1u;
   std::vector<std::optional<VsEntry>> vsTable_{};
   std::vector<std::optional<PsEntry>> psTable_{};
-  std::unordered_map<DWORD, StateBlockEntry> sbTable_{};
+  std::vector<std::optional<StateBlockEntry>> sbTable_{};
 };
 
 // ============================================================================
