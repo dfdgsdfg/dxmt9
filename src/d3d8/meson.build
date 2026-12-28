@@ -24,7 +24,7 @@ d3d8_dll = shared_library(
   name_prefix: '',
   name_suffix: 'dll',
   vs_module_defs: files('d3d8.def')[0],
-  include_directories: [dxmt9_d3d8_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d8_inc],
   install: true,
   install_dir: d3d8_install_dir,
 )

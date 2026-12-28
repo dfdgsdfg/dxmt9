@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d8_com_include.hpp"
+#include "dxmt9/thread_ownership.hpp"
 
 #include <array>
 #include <atomic>
@@ -80,8 +81,11 @@ private:
 
 class D3d8StateLockGuard final {
 public:
-  D3d8StateLockGuard(std::mutex& mutex, bool required) noexcept
+  D3d8StateLockGuard(std::mutex& mutex, bool required,
+                     const dxmt9::core::ThreadOwnershipToken& owner) noexcept
       : mutex_(mutex), required_(required) {
+    (void)owner;
+    DXMT9_ASSERT_OWNED_BY_OR_LOCKED(owner, required_);
     if (required_) mutex_.lock();
   }
   ~D3d8StateLockGuard() noexcept {
@@ -282,6 +286,9 @@ private:
   void applyShadowDelta(const D3d8StateBlockMask& mask, const D3d8ShadowState& snap);
   void captureShadowDelta(const D3d8StateBlockMask& mask, D3d8ShadowState& outSnap) const;
   void replayConstPatches(const std::vector<PreconvertedConstPatch>& consts) noexcept;
+  void assertStateThreadConfined() const noexcept {
+    DXMT9_ASSERT_OWNED_BY_OR_LOCKED(stateOwnership_, stateLockRequired_);
+  }
 
   std::atomic<ULONG> refCount_{1u};
   D3D8Factory* factory_ = nullptr;
@@ -290,6 +297,7 @@ private:
   bool stateLockRequired_ = false;
   bool vsShadowSynced_ = false;
   bool psShadowSynced_ = false;
+  [[no_unique_address]] dxmt9::core::ThreadOwnershipToken stateOwnership_{};
 
   std::mutex wrapperCacheMutex_{};
   std::mutex stateMutex_{};

@@ -329,6 +329,39 @@ void testValidEndAndStagedFlushPredicates() {
         "flush required when open chunk has in-stream upload commit");
 }
 
+void testPeStagedUploadAlignAndBounds() {
+  using dxmt9::d3d9::generated::peStagedUploadAllocBytes;
+  using dxmt9::d3d9::generated::peUploadSliceInBounds;
+  constexpr std::uint32_t kMax = std::numeric_limits<std::uint32_t>::max();
+  constexpr std::uint32_t kCap = 1024u;
+
+  check(peStagedUploadAllocBytes(0u, kCap) == 0u, "zero size rejected");
+  check(peStagedUploadAllocBytes(1u, kCap) == 16u, "1 rounds up to 16");
+  check(peStagedUploadAllocBytes(15u, kCap) == 16u, "15 rounds up to 16");
+  check(peStagedUploadAllocBytes(16u, kCap) == 16u, "16 stays 16");
+  check(peStagedUploadAllocBytes(17u, kCap) == 32u, "17 rounds up to 32");
+  check(peStagedUploadAllocBytes(kCap / 2u - 16u, kCap) == kCap / 2u - 16u,
+        "aligned cap/2 - 16 accepted");
+  check(peStagedUploadAllocBytes(kCap / 2u, kCap) == 0u, "aligned cap/2 rejected");
+  check(peStagedUploadAllocBytes(kCap / 2u - 15u, kCap) == 0u,
+        "unaligned size rounding to cap/2 rejected");
+  check(peStagedUploadAllocBytes(kMax - 15u, kMax) == 0u,
+        "kMax - 15 rejected against half ring capacity");
+  check(peStagedUploadAllocBytes(kMax - 14u, kMax) == 0u, "kMax - 14 overflow rejected");
+  check(peStagedUploadAllocBytes(kMax, kMax) == 0u, "kMax overflow rejected");
+  check(peStagedUploadAllocBytes(1u, 0u) == 0u, "zero ring capacity rejected");
+  check(peStagedUploadAllocBytes(1u, 31u) == 0u, "ring capacity 31 (half=15) rejects 16");
+  check(peStagedUploadAllocBytes(1u, 32u) == 0u, "ring capacity 32 (half=16) rejects 16");
+  check(peStagedUploadAllocBytes(1u, 34u) == 16u, "ring capacity 34 (half=17) accepts 16");
+
+  check(peUploadSliceInBounds(0u, 0u, 0u), "empty slice at 0 fits in 0");
+  check(peUploadSliceInBounds(0u, 16u, 16u), "exact full slice fits");
+  check(!peUploadSliceInBounds(16u, 1u, 16u), "slice starting at end with size 1 rejected");
+  check(!peUploadSliceInBounds(kMax, 1u, kMax), "kMax + 1 overflow rejected");
+  check(peUploadSliceInBounds(kMax - 15u, 15u, kMax), "kMax - 15 + 15 fits");
+  check(!peUploadSliceInBounds(kMax - 15u, 16u, kMax), "kMax - 15 + 16 rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -341,6 +374,7 @@ int main() {
     testDynamicMirrorLockPlanPolicy();
     testDirectRingLockPlanPolicy();
     testValidEndAndStagedFlushPredicates();
+    testPeStagedUploadAlignAndBounds();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;

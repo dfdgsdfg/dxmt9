@@ -744,4 +744,84 @@ theorem peStagedUploadFlushRequired_covers_chunk_commit :
     peStagedUploadFlushRequired 0 false true = true := by
   decide
 
+def kPeStagedUploadU32Max : Nat := 4294967295
+def kPeStagedUploadAlign : Nat := 16
+
+/-- Checked 16-byte alignment and half-ring capacity guard for PE staged
+shared-upload-ring allocations. Returns `0` when `size == 0`, 16-byte rounding
+would overflow `uint32_t`, or the aligned size is not strictly less than
+`ringCapacity / 2`. -/
+def peStagedUploadAllocBytes (size ringCapacity : Nat) : Nat :=
+  if size == 0 || size > 4294967280 then
+    0
+  else
+    let aligned := ((size + 15) / 16) * 16
+    if aligned < ringCapacity / 2 then aligned else 0
+
+/-- Overflow-safe slice bounds check `srcOffset + size <= boundCapacity`. -/
+def peUploadSliceInBounds (srcOffset size boundCapacity : Nat) : Bool :=
+  srcOffset <= boundCapacity && size <= boundCapacity - srcOffset
+
+theorem peStagedUploadAllocBytes_zero_and_overflow_rejected
+    (size ringCapacity : Nat) :
+    peStagedUploadAllocBytes 0 ringCapacity = 0 ∧
+    (size > kPeStagedUploadU32Max - 15 → peStagedUploadAllocBytes size ringCapacity = 0) := by
+  constructor
+  · simp [peStagedUploadAllocBytes]
+  · intro hGt
+    unfold kPeStagedUploadU32Max at hGt
+    unfold peStagedUploadAllocBytes
+    have hCond : (size == 0 || decide (size > 4294967280)) = true := by
+      simp only [Bool.or_eq_true, decide_eq_true_eq]
+      right
+      omega
+    simp [hCond]
+
+theorem peStagedUploadAllocBytes_sound
+    {size ringCapacity r : Nat}
+    (h : peStagedUploadAllocBytes size ringCapacity = r)
+    (hne : r ≠ 0) :
+    0 < size ∧ size ≤ r ∧ r < size + 16 ∧ r % 16 = 0 ∧
+    r ≤ kPeStagedUploadU32Max ∧ r < ringCapacity / 2 := by
+  unfold peStagedUploadAllocBytes at h
+  unfold kPeStagedUploadU32Max
+  split at h
+  · exact absurd h.symm hne
+  · rename_i hNotBad
+    simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hNotBad
+    dsimp only at h
+    split at h
+    · rename_i hLtCap
+      subst h
+      have hDiv := Nat.div_add_mod (size + 15) 16
+      have hMod : (size + 15) % 16 < 16 := Nat.mod_lt _ (by decide)
+      omega
+    · exact absurd h.symm hne
+
+theorem peStagedUploadAllocBytes_minimal
+    {size ringCapacity r : Nat}
+    (h : peStagedUploadAllocBytes size ringCapacity = r)
+    (hne : r ≠ 0)
+    (m : Nat) (hge : size ≤ m) (hmod : m % 16 = 0) :
+    r ≤ m := by
+  unfold peStagedUploadAllocBytes at h
+  split at h
+  · exact absurd h.symm hne
+  · dsimp only at h
+    split at h
+    · subst h
+      have hDivS := Nat.div_add_mod (size + 15) 16
+      have hModS : (size + 15) % 16 < 16 := Nat.mod_lt _ (by decide)
+      have hDivM := Nat.div_add_mod m 16
+      omega
+    · exact absurd h.symm hne
+
+theorem peUploadSliceInBounds_iff
+    (srcOffset size boundCapacity : Nat) :
+    peUploadSliceInBounds srcOffset size boundCapacity = true ↔
+    srcOffset + size ≤ boundCapacity := by
+  unfold peUploadSliceInBounds
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
 end Dxmt9Semantics.SubresourceLockFsm

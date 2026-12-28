@@ -1,5 +1,6 @@
 /* src/d3d9/pe/d3d9_pe_device_child_buffer.cpp — PE-side child COM wrappers
  * for IDirect3DVertexBuffer9 and IDirect3DIndexBuffer9. */
+// @formal-binding: domain=pe tla=formal/tla/pe/PeDynamicMirrorAndCoalesce.tla
 
 #include "d3d9_pe_child_factories.hpp"
 #include "d3d9_pe_hresult.hpp"

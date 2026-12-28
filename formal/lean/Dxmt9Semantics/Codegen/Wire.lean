@@ -413,6 +413,15 @@ def emitLockFlagsHeader : String :=
         (stagedRangeCount : "std::uint32_t", needConsumerAdvance : "bool",
          chunkHasInStreamUploadCommit : "bool") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes
+        as "peStagedUploadAllocBytes"
+        (size : "std::uint32_t", ringCapacity : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.peUploadSliceInBounds
+        as "peUploadSliceInBounds"
+        (srcOffset : "std::uint32_t", size : "std::uint32_t",
+         boundCapacity : "std::uint32_t") -> "bool"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
         as "planProviderBufferReadSource"
         (mode : "ProviderBufferLockMode", pool : "std::uint32_t",

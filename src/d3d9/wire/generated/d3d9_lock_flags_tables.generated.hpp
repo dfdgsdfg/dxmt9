@@ -687,6 +687,25 @@ enum class ProviderBufferReadSource : std::uint8_t {
   return ((((((stagedRangeCount) != (0u))) || (needConsumerAdvance))) || (chunkHasInStreamUploadCommit));
 }
 
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes
+[[nodiscard]] inline constexpr std::uint32_t peStagedUploadAllocBytes(std::uint32_t size, std::uint32_t ringCapacity) noexcept {
+  if ((((size) == (0u))) || (((size) > (4294967280u)))) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    const auto aligned_0 = (static_cast<std::uint64_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(size) + static_cast<std::uint64_t>(15u))) / static_cast<std::uint64_t>(16u)))) * static_cast<std::uint64_t>(16u));
+    if ((aligned_0) < (((static_cast<std::uint64_t>(2u)) == 0ull ? 0ull : (static_cast<std::uint64_t>(ringCapacity) / static_cast<std::uint64_t>(2u))))) {
+      return static_cast<std::uint32_t>(aligned_0);
+    } else {
+      return static_cast<std::uint32_t>(0u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.peUploadSliceInBounds
+[[nodiscard]] inline constexpr bool peUploadSliceInBounds(std::uint32_t srcOffset, std::uint32_t size, std::uint32_t boundCapacity) noexcept {
+  return ((((srcOffset) <= (boundCapacity))) && (((size) <= ((static_cast<std::uint64_t>(boundCapacity) > static_cast<std::uint64_t>(srcOffset) ? (static_cast<std::uint64_t>(boundCapacity) - static_cast<std::uint64_t>(srcOffset)) : 0ull)))));
+}
+
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
 [[nodiscard]] inline constexpr ProviderBufferReadSource planProviderBufferReadSource(ProviderBufferLockMode mode, std::uint32_t pool, std::uint32_t usage, bool coreLocked, bool hasCpuStorage) noexcept {
   switch (mode) {

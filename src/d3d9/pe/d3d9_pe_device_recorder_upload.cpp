@@ -1,4 +1,5 @@
 /* src/d3d9/pe/d3d9_pe_device_recorder_upload.cpp — shared ring & staged UMA upload paths. */
+// @formal-binding: domain=pe tla=formal/tla/pe/PeDynamicMirrorAndCoalesce.tla
 
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
@@ -349,8 +350,9 @@ bool D3D9DeviceImpl::CanUseStagedDynamicUploadForChild(std::uint32_t size) noexc
   if (!state.sharedUploadRingActive) {
     return false;
   }
-  const std::uint32_t allocSize = (size + 15u) & ~15u;
-  if (allocSize < size || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
+  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
+      size, state.sharedUploadRingAlloc.capacity);
+  if (allocSize == 0u) {
     return false;
   }
   auto* hdr = state.sharedUploadRingHeader;
@@ -378,8 +380,9 @@ bool D3D9DeviceImpl::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
   if (!state.sharedUploadRingActive) {
     return false;
   }
-  const std::uint32_t allocSize = (size + 15u) & ~15u;
-  if (allocSize < size || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
+  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
+      size, state.sharedUploadRingAlloc.capacity);
+  if (allocSize == 0u) {
     return false;
   }
   auto* hdr = state.sharedUploadRingHeader;
@@ -391,7 +394,6 @@ bool D3D9DeviceImpl::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
   if (isFailStopped()) {
     return false;
   }
-  const std::size_t boundCapacity = static_cast<std::size_t>(state.sharedUploadRingAlloc.capacity);
   // Coalesce back-to-back full-buffer DISCARD writes in-place before any draw
   // commits the staged upload record.
   if (isDiscard && dstOffset == 0u && !stagedRanges.empty()) {
@@ -399,8 +401,9 @@ bool D3D9DeviceImpl::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
     if ((last.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u &&
         last.objectId == buffer.identity.objectId &&
         last.generation == buffer.identity.generation && last.dstOffset == 0u &&
-        last.size == size && last.srcOffset <= boundCapacity &&
-        size <= boundCapacity - last.srcOffset) {
+        last.size == size &&
+        dxmt9::d3d9::generated::peUploadSliceInBounds(last.srcOffset, size,
+                                                      state.sharedUploadRingAlloc.capacity)) {
       std::memcpy(state.sharedUploadRingData + last.srcOffset, srcData, size);
       return true;
     }
@@ -490,8 +493,9 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   if (!state.sharedUploadRingActive) {
     return false;
   }
-  const std::uint32_t allocSize = (size + 15u) & ~15u;
-  if (allocSize < size || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
+  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
+      size, state.sharedUploadRingAlloc.capacity);
+  if (allocSize == 0u) {
     return false;
   }
   auto* hdr = state.sharedUploadRingHeader;
@@ -555,11 +559,11 @@ HRESULT D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
   if (!state.sharedUploadRingActive) {
     return D3DERR_DEVICELOST;
   }
-  const std::size_t boundCapacity = static_cast<std::size_t>(state.sharedUploadRingAlloc.capacity);
   auto& stagedRanges = state.peStagedUploadRanges;
   auto& activeLocks = state.peStagedActiveLocks;
-  if (activeLocks == 0u || !buffer.valid() || size == 0u || srcOffset > boundCapacity ||
-      size > boundCapacity - srcOffset) {
+  if (activeLocks == 0u || !buffer.valid() || size == 0u ||
+      !dxmt9::d3d9::generated::peUploadSliceInBounds(srcOffset, size,
+                                                     state.sharedUploadRingAlloc.capacity)) {
     return D3DERR_DEVICELOST;
   }
   const std::uint32_t uploadFlags =
@@ -675,8 +679,9 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
       !state.sharedUploadRingData) {
     return false;
   }
-  const std::uint32_t allocSize = (byteSize + 15u) & ~15u;
-  if (allocSize < byteSize || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
+  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
+      byteSize, state.sharedUploadRingAlloc.capacity);
+  if (allocSize == 0u) {
     return false;
   }
   auto* hdr = state.sharedUploadRingHeader;

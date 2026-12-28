@@ -6,10 +6,20 @@ EXTENDS Integers
 \* cache), Release, cache eviction, and Reset invalidation across 2 app threads
 \* sharing one canonical D3D8 wrapper per inner D3D9 object.
 \*
+\* Release uses the 2-stage lock-free CAS protocol from src/d3d8/d3d8_resources.cpp:
+\*   1. ReleaseAtomicKeep: tryReleaseNonFinal CAS decrements cur > 1 lock-free.
+\*   2. ReleaseCheckOne: tryReleaseNonFinal observes cur == 1 without decrementing,
+\*      leaving pendingLockRelease[t] = TRUE while racing to acquire wrapperCacheMutex_.
+\*      A concurrent WrapGetHit may bump extRefs 1 -> 2 before the mutex is acquired.
+\*   3. ReleaseLockFinal: under wrapperCacheMutex_, re-decrements extRefs; only when
+\*      extRefs reaches 0 does it mark wrapperAlive = FALSE and evicting = TRUE.
+\*
 \* Fault toggles drive named *.counterexample.cfg negative controls:
 \*   - AllowEvictAfterDestroy: leaves cacheSlot stale after wrapperAlive becomes FALSE.
 \*   - AllowDuplicateWrapper: allocates a second wrapper while cacheSlot is occupied.
 \*   - AllowDoubleInnerRelease: decrements inner D3D9 refcount twice on eviction.
+\*   - AllowSkipLockOnOne: drops extRefs 1 -> 0 without acquiring wrapperCacheMutex_,
+\*     exposing a UAF window to concurrent WrapGetHit.
 
 CONSTANTS
   Threads,
@@ -17,7 +27,8 @@ CONSTANTS
   MaxAllocs,
   AllowEvictAfterDestroy,
   AllowDuplicateWrapper,
-  AllowDoubleInnerRelease
+  AllowDoubleInnerRelease,
+  AllowSkipLockOnOne
 
 VARIABLES
   wrapperAlive,
@@ -30,10 +41,13 @@ VARIABLES
   threadHolding,
   opsLeft,
   uafHit,
-  dupWrapper
+  dupWrapper,
+  pendingLockRelease,
+  unlockedZeroDrop
 
 vars == <<wrapperAlive, wrapperId, nextId, extRefs, cacheSlot, evicting,
-          innerRefs, threadHolding, opsLeft, uafHit, dupWrapper>>
+          innerRefs, threadHolding, opsLeft, uafHit, dupWrapper,
+          pendingLockRelease, unlockedZeroDrop>>
 
 TypeOK ==
   /\ wrapperAlive \in BOOLEAN
@@ -47,6 +61,8 @@ TypeOK ==
   /\ opsLeft \in 0..MaxAllocs
   /\ uafHit \in BOOLEAN
   /\ dupWrapper \in BOOLEAN
+  /\ pendingLockRelease \in [Threads -> BOOLEAN]
+  /\ unlockedZeroDrop \in BOOLEAN
 
 Init ==
   /\ wrapperAlive = FALSE
@@ -60,6 +76,8 @@ Init ==
   /\ opsLeft = MaxAllocs
   /\ uafHit = FALSE
   /\ dupWrapper = FALSE
+  /\ pendingLockRelease = [t \in Threads |-> FALSE]
+  /\ unlockedZeroDrop = FALSE
 
 WrapGetNew(t) ==
   /\ opsLeft > 0
@@ -76,23 +94,25 @@ WrapGetNew(t) ==
   /\ innerRefs' = innerRefs + 1
   /\ threadHolding' = [threadHolding EXCEPT ![t] = nextId]
   /\ opsLeft' = opsLeft - 1
-  /\ UNCHANGED <<evicting, uafHit, dupWrapper>>
+  /\ UNCHANGED <<evicting, uafHit, dupWrapper, pendingLockRelease, unlockedZeroDrop>>
 
 WrapGetHit(t) ==
   /\ opsLeft > 0
   /\ threadHolding[t] = 0
   /\ cacheSlot /= 0
-  /\ (~evicting \/ AllowEvictAfterDestroy)
+  /\ (~evicting \/ AllowEvictAfterDestroy \/ unlockedZeroDrop)
   /\ IF wrapperAlive THEN
        /\ extRefs < 2
        /\ extRefs' = extRefs + 1
        /\ threadHolding' = [threadHolding EXCEPT ![t] = cacheSlot]
        /\ opsLeft' = opsLeft - 1
-       /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, cacheSlot, evicting, innerRefs, uafHit, dupWrapper>>
+       /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, cacheSlot, evicting, innerRefs,
+                      uafHit, dupWrapper, pendingLockRelease, unlockedZeroDrop>>
      ELSE
        /\ uafHit' = TRUE
        /\ opsLeft' = opsLeft - 1
-       /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, extRefs, cacheSlot, evicting, innerRefs, threadHolding, dupWrapper>>
+       /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, extRefs, cacheSlot, evicting, innerRefs,
+                      threadHolding, dupWrapper, pendingLockRelease, unlockedZeroDrop>>
 
 BuggyDuplicateWrapper(t) ==
   /\ AllowDuplicateWrapper
@@ -104,37 +124,71 @@ BuggyDuplicateWrapper(t) ==
   /\ dupWrapper' = TRUE
   /\ innerRefs' = innerRefs + 1
   /\ opsLeft' = opsLeft - 1
-  /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, extRefs, cacheSlot, evicting, threadHolding, uafHit>>
+  /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, extRefs, cacheSlot, evicting,
+                 threadHolding, uafHit, pendingLockRelease, unlockedZeroDrop>>
 
-ReleaseKeep(t) ==
+ReleaseAtomicKeep(t) ==
   /\ threadHolding[t] /= 0
+  /\ ~pendingLockRelease[t]
   /\ extRefs > 1
   /\ extRefs' = extRefs - 1
   /\ threadHolding' = [threadHolding EXCEPT ![t] = 0]
-  /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, cacheSlot, evicting, innerRefs, opsLeft, uafHit, dupWrapper>>
+  /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, cacheSlot, evicting, innerRefs,
+                 opsLeft, uafHit, dupWrapper, pendingLockRelease, unlockedZeroDrop>>
 
-ReleaseFinalRef(t) ==
+ReleaseCheckOne(t) ==
   /\ threadHolding[t] /= 0
+  /\ ~pendingLockRelease[t]
+  /\ extRefs = 1
+  /\ pendingLockRelease' = [pendingLockRelease EXCEPT ![t] = TRUE]
+  /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, extRefs, cacheSlot, evicting, innerRefs,
+                 threadHolding, opsLeft, uafHit, dupWrapper, unlockedZeroDrop>>
+
+ReleaseLockFinal(t) ==
+  /\ threadHolding[t] /= 0
+  /\ pendingLockRelease[t]
+  /\ pendingLockRelease' = [pendingLockRelease EXCEPT ![t] = FALSE]
+  /\ threadHolding' = [threadHolding EXCEPT ![t] = 0]
+  /\ IF extRefs > 1 THEN
+       /\ extRefs' = extRefs - 1
+       /\ UNCHANGED <<wrapperAlive, wrapperId, nextId, cacheSlot, evicting, innerRefs,
+                      opsLeft, uafHit, dupWrapper, unlockedZeroDrop>>
+     ELSE
+       /\ extRefs' = 0
+       /\ wrapperAlive' = FALSE
+       /\ evicting' = TRUE
+       /\ UNCHANGED <<wrapperId, nextId, cacheSlot, innerRefs,
+                      opsLeft, uafHit, dupWrapper, unlockedZeroDrop>>
+
+BuggyReleaseSkipLockOnOne(t) ==
+  /\ AllowSkipLockOnOne
+  /\ threadHolding[t] /= 0
+  /\ ~pendingLockRelease[t]
   /\ extRefs = 1
   /\ extRefs' = 0
   /\ wrapperAlive' = FALSE
   /\ evicting' = TRUE
+  /\ unlockedZeroDrop' = TRUE
   /\ threadHolding' = [threadHolding EXCEPT ![t] = 0]
-  /\ UNCHANGED <<wrapperId, nextId, cacheSlot, innerRefs, opsLeft, uafHit, dupWrapper>>
+  /\ UNCHANGED <<wrapperId, nextId, cacheSlot, innerRefs, opsLeft, uafHit,
+                 dupWrapper, pendingLockRelease>>
 
 EvictAndReleaseInner ==
   /\ evicting
   /\ evicting' = FALSE
   /\ cacheSlot' = 0
   /\ wrapperId' = 0
+  /\ unlockedZeroDrop' = FALSE
   /\ innerRefs' = IF AllowDoubleInnerRelease /\ innerRefs >= 2 THEN innerRefs - 2 ELSE innerRefs - 1
-  /\ UNCHANGED <<wrapperAlive, nextId, extRefs, threadHolding, opsLeft, uafHit, dupWrapper>>
+  /\ UNCHANGED <<wrapperAlive, nextId, extRefs, threadHolding, opsLeft, uafHit,
+                 dupWrapper, pendingLockRelease>>
 
 TerminalIdle ==
   /\ opsLeft = 0
   /\ extRefs = 0
   /\ ~evicting
   /\ ~wrapperAlive
+  /\ \A t \in Threads : ~pendingLockRelease[t]
   /\ UNCHANGED vars
 
 Next ==
@@ -142,8 +196,10 @@ Next ==
        \/ WrapGetNew(t)
        \/ WrapGetHit(t)
        \/ BuggyDuplicateWrapper(t)
-       \/ ReleaseKeep(t)
-       \/ ReleaseFinalRef(t)
+       \/ ReleaseAtomicKeep(t)
+       \/ ReleaseCheckOne(t)
+       \/ ReleaseLockFinal(t)
+       \/ BuggyReleaseSkipLockOnOne(t)
   \/ EvictAndReleaseInner
   \/ TerminalIdle
 
@@ -153,7 +209,10 @@ SpecProgress ==
   /\ Init
   /\ [][Next]_vars
   /\ WF_vars(EvictAndReleaseInner)
-  /\ \A t \in Threads : WF_vars(ReleaseKeep(t)) /\ WF_vars(ReleaseFinalRef(t))
+  /\ \A t \in Threads :
+       /\ WF_vars(ReleaseAtomicKeep(t))
+       /\ WF_vars(ReleaseCheckOne(t))
+       /\ WF_vars(ReleaseLockFinal(t))
 
 WrapperIdentityUnique ==
   /\ ~dupWrapper
@@ -164,6 +223,10 @@ NoUseAfterFreeOnCacheHit == ~uafHit
 
 ExactInnerD3d9RefConservation ==
   innerRefs = InnerBaseRefs + (IF wrapperAlive \/ evicting THEN 1 ELSE 0)
+
+PendingReleaseHoldsLiveRef ==
+  \A t \in Threads :
+    pendingLockRelease[t] => (threadHolding[t] /= 0 /\ wrapperAlive /\ extRefs >= 1)
 
 EventuallyReclaimed ==
   (extRefs > 0 \/ evicting) ~>

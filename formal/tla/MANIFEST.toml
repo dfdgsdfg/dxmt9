@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 114
-progress = 20
-counterexample = 371
-total = 505
+safety = 115
+progress = 21
+counterexample = 379
+total = 515
 
 [generated]
 dir = "generated"
@@ -544,6 +544,10 @@ name = "DualComIndicatorSum"
 domain = "pe"
 
 [[model]]
+name = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+
+[[model]]
 name = "PeMultithreadedSerialization"
 domain = "pe"
 
@@ -651,6 +655,11 @@ config = "ArchiveCompactionSafety.progress.cfg"
 model = "PeMultithreadedSerialization"
 domain = "pe"
 config = "PeMultithreadedSerialization.progress.cfg"
+
+[[progress]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+config = "PeDynamicMirrorAndCoalesce.progress.cfg"
 
 [[counterexample]]
 model = "CommandQueue"
@@ -2855,6 +2864,12 @@ suffix = ".double-inner-release.counterexample"
 expected = "Invariant ExactInnerD3d9RefConservation is violated"
 
 [[counterexample]]
+model = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+suffix = ".skip-lock-on-one.counterexample"
+expected = "Invariant NoUseAfterFreeOnCacheHit is violated"
+
+[[counterexample]]
 model = "D3d8HandleStateBlockProtocol"
 domain = "d3d8"
 suffix = ".delete-leaves-bound-vs.counterexample"
@@ -2877,6 +2892,48 @@ model = "D3d8HandleStateBlockProtocol"
 domain = "d3d8"
 suffix = ".fvf-handle-threshold-bug.counterexample"
 expected = "Invariant HandleFvfDisjoint is violated"
+
+[[counterexample]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+suffix = ".set-fvf-ignore-unbind-fail.counterexample"
+expected = "Invariant ShadowSyncElisionSound is violated"
+
+[[counterexample]]
+model = "D3d8HandleStateBlockProtocol"
+domain = "d3d8"
+suffix = ".apply-keeps-shadow-synced.counterexample"
+expected = "Invariant ShadowSyncElisionSound is violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".skip-chunk-flush-on-seed.counterexample"
+expected = "Invariant NoStaleMirrorSeed is violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".overwrite-after-commit.counterexample"
+expected = "Invariant NoInFlightRingOverwrite is violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".skip-exit-slab-stamp.counterexample"
+expected = "Invariant NoInFlightSlabReuse is violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".skip-nested-mirror-invalidate.counterexample"
+expected = "Invariant MirrorCoherentWithRef is violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".drop-oom-needs-advance.counterexample"
+expected = "Temporal propert(ies were|y EventuallyRingSpaceReclaimed was) violated"
 
 # --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
 

@@ -185,6 +185,8 @@ FAMILY_CONTROLS: dict[str, tuple[dict, ...]] = {
                  "WrapperIdentityUnique"),
                 (".double-inner-release.counterexample.cfg", "INVARIANT",
                  "ExactInnerD3d9RefConservation"),
+                (".skip-lock-on-one.counterexample.cfg", "INVARIANT",
+                 "NoUseAfterFreeOnCacheHit"),
             ),
         },
         {
@@ -201,6 +203,10 @@ FAMILY_CONTROLS: dict[str, tuple[dict, ...]] = {
                  "ShadowMatchesInnerD3d9"),
                 (".fvf-handle-threshold-bug.counterexample.cfg", "INVARIANT",
                  "HandleFvfDisjoint"),
+                (".set-fvf-ignore-unbind-fail.counterexample.cfg", "INVARIANT",
+                 "ShadowSyncElisionSound"),
+                (".apply-keeps-shadow-synced.counterexample.cfg", "INVARIANT",
+                 "ShadowSyncElisionSound"),
             ),
         },
     ),
@@ -310,7 +316,8 @@ _MODEL_SPECS: dict[str, dict] = {
         "str_fields": (),
         "liveness_props": frozenset({"EventuallyReclaimed"}),
         "valid_props": frozenset({"WrapperIdentityUnique", "NoUseAfterFreeOnCacheHit",
-                                  "ExactInnerD3d9RefConservation", "EventuallyReclaimed"}),
+                                  "ExactInnerD3d9RefConservation", "PendingReleaseHoldsLiveRef",
+                                  "EventuallyReclaimed"}),
     },
     "D3d8HandleStateBlockProtocol": {
         "fields": ("d8Vs", "d9Vs", "d8BaseVtx", "d9BaseVtx", "d8Rt", "d9Rt",
@@ -321,8 +328,8 @@ _MODEL_SPECS: dict[str, dict] = {
         "str_fields": (),
         "liveness_props": frozenset({"EventuallyCleanTeardown"}),
         "valid_props": frozenset({"HandleFvfDisjoint", "NoDanglingBoundShader",
-                                  "ShadowMatchesInnerD3d9", "StateBlockRecordingWellFormed",
-                                  "EventuallyCleanTeardown"}),
+                                  "ShadowMatchesInnerD3d9", "ShadowSyncElisionSound",
+                                  "StateBlockRecordingWellFormed", "EventuallyCleanTeardown"}),
     },
 }
 

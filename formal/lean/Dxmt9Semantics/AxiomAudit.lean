@@ -721,6 +721,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.SubresourceLockFsm.advancePeBufferValidEnd_covers_preserving_write
 #print axioms Dxmt9Semantics.SubresourceLockFsm.directRing_syncWrite_refines_d3d9_and_noninterfering
 #print axioms Dxmt9Semantics.SubresourceLockFsm.directRing_exit_stamp_and_return_safe
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes_zero_and_overflow_rejected
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes_sound
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes_minimal
+#print axioms Dxmt9Semantics.SubresourceLockFsm.peUploadSliceInBounds_iff
 
 -- Stage 1-B2 (Wave 4 Part 2): ProgressLedger monotonic watermarks & fail-stop rebase
 #print axioms Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic_ge_left
