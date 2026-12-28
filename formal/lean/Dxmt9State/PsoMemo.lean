@@ -173,4 +173,98 @@ theorem psoMemoInsertTargetWay_zero_iff (readyHandle : Nat) (nextBit : Bool) :
   unfold psoMemoInsertTargetWay
   cases h0 : (readyHandle == 0) <;> cases nextBit <;> simp_all
 
+-- ============================================================================
+-- F-BACK-47.1: Dirty-Tracked FFP Key Cache & Unified 4-Mode DirectPsoInputs
+-- ============================================================================
+
+structure FfpVsCacheToken where
+  resetGen : Nat
+  rsKeyVer : Nat
+  tssVer : Nat
+  lightVer : Nat
+  deriving Repr, DecidableEq, BEq
+
+structure FfpPsCacheToken where
+  resetGen : Nat
+  rsKeyVer : Nat
+  tssVer : Nat
+  texShapeGen : Nat
+  isPoint : Bool
+  hasProgVs : Bool
+  deriving Repr, DecidableEq, BEq
+
+structure FfpKeyCacheEntry (Tok Key : Type) where
+  valid : Bool := false
+  token : Tok
+  key : Key
+  deriving Repr, DecidableEq, BEq
+
+def ffpKeyCacheHit {Tok Key : Type} [DecidableEq Tok]
+    (entry : FfpKeyCacheEntry Tok Key) (liveTok : Tok) : Bool :=
+  entry.valid && entry.token == liveTok
+
+/-- Semantic token refinement: if every input mutation advances the token
+    tuple (never leaving an older token paired with a different oracle key),
+    any cache hit returns the exact recomputed FFP key. -/
+theorem ffpKeyCache_hit_refines_oracle {Tok Key : Type} [DecidableEq Tok]
+    (entry : FfpKeyCacheEntry Tok Key) (liveTok : Tok) (oracleKey : Key)
+    (hInv : entry.valid = true → entry.key = oracleKey ∨ entry.token ≠ liveTok)
+    (hHit : ffpKeyCacheHit entry liveTok = true) :
+    entry.key = oracleKey := by
+  unfold ffpKeyCacheHit at hHit
+  simp only [Bool.and_eq_true, beq_iff_eq] at hHit
+  rcases hInv hHit.1 with hEq | hNe
+  · exact hEq
+  · exact absurd hHit.2 hNe
+
+/-- Four-mode unified `(vs, ps)` draw key input (`Prog+Prog`, `Ffp+Prog`, `Prog+Ffp`, `Ffp+Ffp`). -/
+structure UnifiedPsoInput (ProgBase VsKey PsKey : Type) where
+  base : ProgBase
+  vsIsProg : Bool
+  psIsProg : Bool
+  ffpDeclLayoutHash : Nat
+  ffpVsKey : Option VsKey
+  ffpPsKey : Option PsKey
+  deriving Repr, DecidableEq, BEq
+
+def unifiedPsoInputCanonical {ProgBase VsKey PsKey : Type}
+    (u : UnifiedPsoInput ProgBase VsKey PsKey) : Prop :=
+  (u.vsIsProg = true → u.ffpVsKey = none ∧ u.ffpDeclLayoutHash = 0) ∧
+  (u.vsIsProg = false → u.ffpVsKey.isSome = true) ∧
+  (u.psIsProg = true → u.ffpPsKey = none) ∧
+  (u.psIsProg = false → u.ffpPsKey.isSome = true)
+
+theorem unified_memo_find_sound {ProgBase VsKey PsKey : Type}
+    [DecidableEq ProgBase] [DecidableEq VsKey] [DecidableEq PsKey]
+    (setIdx : UnifiedPsoInput ProgBase VsKey PsKey → Nat)
+    (oracle : UnifiedPsoInput ProgBase VsKey PsKey → DirectPsoReady)
+    {m : Memo (UnifiedPsoInput ProgBase VsKey PsKey)}
+    (hInv : MemoValid oracle m)
+    {input : UnifiedPsoInput ProgBase VsKey PsKey} {r : DirectPsoReady}
+    (hFind : Memo.find setIdx m input = some r) :
+    r.handle ≠ 0 ∧ r = oracle input :=
+  memo_find_sound setIdx oracle hInv hFind
+
+theorem unified_modes_never_collide {ProgBase VsKey PsKey : Type}
+    (a b : UnifiedPsoInput ProgBase VsKey PsKey)
+    (hMode : a.vsIsProg ≠ b.vsIsProg ∨ a.psIsProg ≠ b.psIsProg) :
+    a ≠ b := by
+  intro heq
+  subst heq
+  rcases hMode with h | h <;> exact h rfl
+
+/-- Negative control: omitting `hasProgVs` from the FFP pixel key cache token
+    produces a stale hit when switching between FFP VS and programmable VS. -/
+theorem buggy_omitting_hasProgVs_in_ffp_ps_cache_refuted :
+    let tokFfpVs : FfpPsCacheToken := { resetGen := 1, rsKeyVer := 2, tssVer := 3, texShapeGen := 4, isPoint := false, hasProgVs := false }
+    let tokProgVs : FfpPsCacheToken := { resetGen := 1, rsKeyVer := 2, tssVer := 3, texShapeGen := 4, isPoint := false, hasProgVs := true }
+    let buggySameTok : Bool :=
+      tokFfpVs.resetGen == tokProgVs.resetGen &&
+      tokFfpVs.rsKeyVer == tokProgVs.rsKeyVer &&
+      tokFfpVs.tssVer == tokProgVs.tssVer &&
+      tokFfpVs.texShapeGen == tokProgVs.texShapeGen &&
+      tokFfpVs.isPoint == tokProgVs.isPoint
+    buggySameTok = true ∧ (tokFfpVs == tokProgVs) = false := by
+  decide
+
 end Dxmt9State.PsoMemo

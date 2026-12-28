@@ -942,7 +942,7 @@ exclusions = ["ARM64/x86 weak hardware memory reordering", "OS thread scheduler 
 [[domain]]
 name = "direct_wire"
 spec = "specs/backend/direct-wire-encode/requirements.md"
-requirements = ["R-VERIF-4", "R-VERIF-7", "R-VERIF-11", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.1", "F-BACK-5.2", "F-CORE-4.1"]
+requirements = ["R-VERIF-4", "R-VERIF-7", "R-VERIF-11", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.1", "F-BACK-5.2", "F-BACK-47.1", "F-CORE-4.1"]
 lean_modules = [
   "Dxmt9State.BindingShadow",
   "Dxmt9State.PsoMemo",
@@ -1070,6 +1070,7 @@ bound_sources = [
   "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
   "src/dxmt9/metal/dxmt9_direct_draw_variant.hpp",
+  "src/dxmt9/metal/dxmt9_direct_metal_constants.cpp",
   "src/dxmt9/pipeline/dxmt9_archive_coordinator.hpp",
   "src/dxmt9/pipeline/dxmt9_archive_prewarm.mm",
   "src/dxmt9/pipeline/dxmt9_shader_archive.mm",

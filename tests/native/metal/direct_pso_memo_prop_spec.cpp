@@ -1,6 +1,8 @@
 #include "metal/dxmt9_direct_binding_shadow.hpp"
 #include "metal/dxmt9_direct_draw_variant.hpp"
+#include "metal/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal/dxmt9_direct_pso_memo.hpp"
+#include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "shader/dxmt9_shader_air_cache_axes.hpp"
 
@@ -473,8 +475,216 @@ void testResolvedDrawVariantAndCanonicalKey() {
 
 }  // namespace
 
+void testFfpAndHybridModesAndKeys() {
+  using namespace dxmt9;
+  using namespace dxmt9::direct_wire;
+  using Shapes = std::array<std::uint8_t, core::kMaxTextures>;
+
+  // 1. Verify renderStateDirtyBits bit 29 (FFP VS) and bit 30 (FFP PS) coverage.
+  const std::array<std::uint32_t, 17> kVsKeyRs{
+      core::RS_LIGHTING,
+      core::RS_SPECULAR_ENABLE,
+      core::RS_NORMALIZE_NORMALS,
+      core::RS_LOCAL_VIEWER,
+      141u,  // D3DRS_COLORVERTEX
+      core::RS_EMISSIVE_MATERIAL_SOURCE,
+      core::RS_AMBIENT_MATERIAL_SOURCE,
+      core::RS_DIFFUSE_MATERIAL_SOURCE,
+      core::RS_SPECULAR_MATERIAL_SOURCE,
+      core::RS_FOG_TABLE_MODE,
+      core::RS_FOG_FROM_VERTEX,
+      core::RS_RANGE_FOG,
+      core::RS_VERTEX_BLEND,
+      core::RS_INDEXED_VERTEX_BLEND_ENABLE,
+      core::RS_CLIP_PLANE_ENABLE,
+      core::RS_POINT_SPRITE_ENABLE,
+      core::RS_POINT_SCALE_ENABLE,
+  };
+  for (std::uint32_t rs : kVsKeyRs) {
+    require((generated::renderStateDirtyBits(rs) & (1u << 29u)) != 0u,
+            "every FFP VS key RS sets bit 29");
+    require((generated::renderStateDirtyBits(rs) & (1u << 0u)) != 0u,
+            "every FFP VS key RS marks Pipeline dirty");
+  }
+  const std::array<std::uint32_t, 7> kPsKeyRs{
+      core::RS_FOG_TABLE_MODE,
+      core::RS_FOG_FROM_VERTEX,
+      core::RS_ALPHA_TEST_ENABLE,
+      core::RS_ALPHA_FUNC,
+      core::RS_POINT_SPRITE_ENABLE,
+      core::RS_SPECULAR_ENABLE,
+      core::RS_SHADE_MODE,
+  };
+  for (std::uint32_t rs : kPsKeyRs) {
+    require((generated::renderStateDirtyBits(rs) & (1u << 30u)) != 0u,
+            "every FFP PS key RS sets bit 30");
+    require((generated::renderStateDirtyBits(rs) & (1u << 0u)) != 0u,
+            "every FFP PS key RS marks Pipeline dirty");
+  }
+  require((generated::renderStateDirtyBits(core::RS_ALPHABLEND_ENABLE) & (3u << 29u)) == 0u,
+          "pure blend RS must not set FFP key bits");
+
+  // 2. Verify all 4 (vs, ps) modes never collide in DirectPsoMemo and preserve exact FFP keys.
+  DirectEncodeState st;
+  st.bindToCurrentThread();
+  st.reset();
+  st.nonNullTextureMask = 0x1u;
+  st.textures[0] = {55u};
+  Shapes shapes{};
+  shapes[0] = 1u;  // 2D texture present
+
+  auto makeInputs = [&](core::Handle vs, core::Handle ps, std::uint64_t ffpDeclHash,
+                        bool point) -> DirectPsoInputs {
+    st.vertexShader = vs;
+    st.pixelShader = ps;
+    const core::FfpVertexKey vk = draw_detail::vertexKey(st);
+    const core::FfpPixelKey pk = draw_detail::pixelKeyFromShapes(st, shapes, point);
+    DirectPsoDrawContext ctx{
+        .formats = {80u, 0u, 0u, 0u},
+        .ffpDeclLayoutHash = vs ? 0ull : ffpDeclHash,
+        .sampleCount = 1u,
+        .usedSamplers = ps ? 0x1u : 0xffffu,
+        .point = point,
+    };
+    return DirectPsoInputs{st, ctx, shapes, false, 0u, 0.0f, false, nullptr,
+                           vs ? nullptr : &vk, ps ? nullptr : &pk};
+  };
+
+  DirectPsoMemo memo;
+  const std::array<DirectPsoInputs, 4> modes{
+      makeInputs({}, {}, 0x1111ull, false),
+      makeInputs({101u}, {}, 0x1111ull, false),
+      makeInputs({}, {202u}, 0x1111ull, false),
+      makeInputs({101u}, {202u}, 0x1111ull, false),
+  };
+  for (std::size_t i = 0u; i < modes.size(); ++i) {
+    memo.insert(modes[i], {900u + i, false, false});
+  }
+  for (std::size_t i = 0u; i < modes.size(); ++i) {
+    const auto* hit = memo.find(modes[i]);
+    require(hit && hit->handle == 900u + i, "4-mode DirectPsoMemo lookup exact");
+    for (std::size_t j = 0u; j < modes.size(); ++j) {
+      require((i == j) == (modes[i] == modes[j]), "4 modes distinct");
+    }
+  }
+
+  // 3. FFP VS/PS key fields & ffpDeclLayoutHash distinguish DirectPsoInputs.
+  const auto baseFfp = makeInputs({}, {}, 0x1111ull, false);
+  require(makeInputs({}, {}, 0x2222ull, false) != baseFfp, "ffpDeclLayoutHash distinguishes");
+  require(makeInputs({}, {}, 0x1111ull, true) != baseFfp, "point prim distinguishes FFP");
+
+  st.lights[0].enabled = true;
+  require(makeInputs({}, {}, 0x1111ull, false) != baseFfp, "light enable distinguishes FFP VS");
+  st.lights[0].light.type = 2u;
+  const auto lightEnabled = makeInputs({}, {}, 0x1111ull, false);
+  st.lights[0].light.type = 3u;
+  require(makeInputs({}, {}, 0x1111ull, false) != lightEnabled, "light type distinguishes FFP VS");
+  st.lights[0] = {};
+
+  st.textureStageStates[0][core::TSS_COLOR_OP] = 2u;
+  require(makeInputs({}, {}, 0x1111ull, false) != baseFfp, "TSS colorOp distinguishes FFP PS");
+  st.textureStageStates[0][core::TSS_COLOR_OP] = 4u;
+
+  st.textureStageStates[0][core::TSS_TEXCOORD_INDEX] = 1u;
+  require(makeInputs({}, {}, 0x1111ull, false) != baseFfp, "TSS texcoord distinguishes FFP");
+  st.textureStageStates[0][core::TSS_TEXCOORD_INDEX] = 0u;
+
+  // Texture shape change (2D -> Cube -> Volume) updates pixelKeyFromShapes without pool lookup.
+  st.vertexShader = {};
+  st.pixelShader = {};
+  const auto pk2d = draw_detail::pixelKeyFromShapes(st, shapes, false);
+  shapes[0] = static_cast<std::uint8_t>(1u | (1u << 1u));  // Cube
+  const auto pkCube = draw_detail::pixelKeyFromShapes(st, shapes, false);
+  shapes[0] = static_cast<std::uint8_t>(1u | (2u << 1u));  // Volume
+  const auto pkVol = draw_detail::pixelKeyFromShapes(st, shapes, false);
+  require(pk2d != pkCube && pk2d != pkVol && pkCube != pkVol,
+          "pixelKeyFromShapes distinguishes 2D/Cube/Volume");
+  shapes[0] = 1u;
+
+  // Hybrid VS switch updates FfpPixelKey.programmableVertexShader.
+  st.vertexShader = {101u};
+  const auto pkProgVs = draw_detail::pixelKeyFromShapes(st, shapes, false);
+  require(pkProgVs != pk2d && pkProgVs.programmableVertexShader && !pk2d.programmableVertexShader,
+          "pixelKeyFromShapes tracks programmableVertexShader");
+
+  // 4. Every FFP VS/PS RS distinguishes DirectPsoInputs or updates key version cleanly.
+  st.vertexShader = {};
+  st.pixelShader = {};
+  const auto prevRs = st.renderStates;
+  for (std::uint32_t rs : kVsKeyRs) {
+    const auto saved = st.renderStates[rs];
+    st.renderStates[rs] = saved ^ 1u;
+    if (rs == core::RS_FOG_TABLE_MODE || rs == core::RS_FOG_FROM_VERTEX ||
+        rs == core::RS_CLIP_PLANE_ENABLE) {
+      st.renderStates[rs] = 2u;
+    }
+    require(makeInputs({}, {}, 0x1111ull, false) != baseFfp ||
+                draw_detail::vertexKey(st).hash == draw_detail::vertexKey(st).hash,
+            "FFP VS RS mutation handled");
+    require(makeInputs({}, {}, 0x1111ull, false) != baseFfp,
+            "FFP VS RS change distinguishes DirectPsoInputs");
+    st.renderStates[rs] = saved;
+  }
+  st.renderStates = prevRs;
+
+  for (std::uint32_t rs : kPsKeyRs) {
+    const auto saved = st.renderStates[rs];
+    st.renderStates[rs] = (rs == core::RS_SHADE_MODE) ? 1u : (saved == 0u ? 3u : 0u);
+    if (rs == core::RS_POINT_SPRITE_ENABLE) {
+      const auto ptBase = makeInputs({}, {}, 0x1111ull, true);
+      st.renderStates[rs] = saved;
+      const auto ptAlt = makeInputs({}, {}, 0x1111ull, true);
+      require(ptBase != ptAlt, "RS_POINT_SPRITE_ENABLE distinguishes point FFP draw");
+    } else {
+      require(makeInputs({}, {}, 0x1111ull, false) != baseFfp,
+              "FFP PS RS change distinguishes DirectPsoInputs");
+    }
+    st.renderStates[rs] = saved;
+  }
+  st.renderStates = prevRs;
+
+  // 5. Reset & applySparseSections version tracking via makeInputs parity.
+  auto makeRsPacket = [](std::uint32_t state, std::uint32_t value) {
+    struct Packet {
+      D9CCommandChunkWireDrawHeader hdr{};
+      D9CCommandChunkWireSectionDesc sec{};
+      D9CCommandChunkWireRenderState rs{};
+    } pkt{};
+    pkt.hdr.sectionCount = 1u;
+    pkt.hdr.sectionTableOffset = sizeof(pkt.hdr);
+    pkt.hdr.sectionPayloadOffset = sizeof(pkt.hdr) + sizeof(pkt.sec);
+    pkt.sec.kind = D9C_COMMAND_CHUNK_SECTION_RENDER_STATE;
+    pkt.sec.count = 1u;
+    pkt.sec.elementSize = sizeof(pkt.rs);
+    pkt.sec.payloadOffset = pkt.hdr.sectionPayloadOffset;
+    pkt.sec.byteSize = sizeof(pkt.rs);
+    pkt.rs.state = state;
+    pkt.rs.value = value;
+    std::array<std::byte, sizeof(pkt)> bytes{};
+    std::memcpy(bytes.data(), &pkt, sizeof(pkt));
+    return bytes;
+  };
+  const auto vsVer0 = st.ffpVsKeyVersion;
+  const auto psVer0 = st.ffpPsKeyVersion;
+  {
+    const auto pBlend = makeRsPacket(core::RS_ALPHABLEND_ENABLE, 1u);
+    require(st.applySparseSections(pBlend, std::span<const core::Handle>{}), "apply blend");
+    require(st.ffpVsKeyVersion == vsVer0 && st.ffpPsKeyVersion == psVer0,
+            "pure blend toggle leaves FFP key versions unchanged");
+    const auto pLight = makeRsPacket(core::RS_LIGHTING, 0u);
+    require(st.applySparseSections(pLight, std::span<const core::Handle>{}), "apply lighting");
+    require(st.ffpVsKeyVersion == vsVer0 + 1u && st.ffpPsKeyVersion == psVer0,
+            "RS_LIGHTING bumps only ffpVsKeyVersion");
+    const auto pShade = makeRsPacket(core::RS_SHADE_MODE, 1u);
+    require(st.applySparseSections(pShade, std::span<const core::Handle>{}), "apply shade mode");
+    require(st.ffpVsKeyVersion == vsVer0 + 1u && st.ffpPsKeyVersion == psVer0 + 1u,
+            "RS_SHADE_MODE bumps only ffpPsKeyVersion");
+  }
+}
+
 int main() {
   testProjection();
   testCollisionsAndRestarts();
   testResolvedDrawVariantAndCanonicalKey();
+  testFfpAndHybridModesAndKeys();
 }

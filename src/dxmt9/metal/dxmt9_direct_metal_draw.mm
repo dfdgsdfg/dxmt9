@@ -1030,6 +1030,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const std::uint8_t supSwz = t ? t->suppressedReadSwizzle : 0u;
       if (shape != boundTexShapes_[i] || supSwz != boundTexSuppressedSwizzle_[i]) {
         const bool shadowFlipped = ((shape ^ boundTexShapes_[i]) & 0x10u) != 0u;
+        if (static_cast<u32>(i) < kMaxTextureStages &&
+            ((shape ^ boundTexShapes_[i]) & 0x0fu) != 0u) {
+          ++boundTexShapesFfpGen_;
+        }
         boundTexShapes_[i] = shape;
         boundTexSuppressedSwizzle_[i] = supSwz;
         dirty = dirty | DirectDirtyMask::Pipeline;
@@ -1292,14 +1296,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   bool needsPipeline = has(dirty, DirectDirtyMask::Pipeline) ||
                        (crossCertifyCapture_ != nullptr && !lastBoundCrossShaderCtxValid_);
   std::optional<DirectPsoInputs> memoInputs;
-  if (needsPipeline && psoMemoEnabled_ && s.vertexShader && s.pixelShader && !useMeshEmulation &&
-      !activeFusedSubpassActive_ && !psoCacheDiagnosticsEnabled_) {
+  if (needsPipeline && psoMemoEnabled_ && !useMeshEmulation && !activeFusedSubpassActive_ &&
+      !psoCacheDiagnosticsEnabled_) {
+    const core::FfpVertexKey* ffpVsPtr =
+        s.vertexShader ? nullptr : &resolveCachedFfpVertexKey(s);
+    const core::FfpPixelKey* ffpPsPtr =
+        s.pixelShader ? nullptr : &resolveCachedFfpPixelKey(s, isPointPrim);
     const DirectPsoDrawContext context{
         .formats = colorFormats(),
         .descriptorHash = stageInHash,
+        .ffpDeclLayoutHash = s.vertexShader ? 0ull : cachedStageInFfpLayoutHash_,
         .sampleCount = activeSampleCount(),
         .declFvf = cachedDeclSnapshot_.fvf,
-        .usedSamplers = cachedPsUsage_->samplerMask & 0xffffu,
+        .usedSamplers = s.pixelShader ? (cachedPsUsage_->samplerMask & 0xffffu) : 0xffffu,
         .stageIn = useStageIn,
         .point = isPointPrim,
         .depthOrStencil = activeDepthFormat() != metal_base::PixelFormat::Invalid ||
@@ -1308,7 +1317,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         .psBanks = useDirectPsBanks};
     const auto& rtCfg = util::runtimeConfig();
     memoInputs.emplace(s, context, boundTexShapes_, up, draw.stride, rtCfg.samplerLodBias,
-                       rtCfg.clampNegativeLodBias, &boundTexSuppressedSwizzle_);
+                       rtCfg.clampNegativeLodBias, &boundTexSuppressedSwizzle_, ffpVsPtr, ffpPsPtr);
     if (countersEnabled_) ++drawCounters_.psoMemoProbes;
     if (const auto* ready = psoMemo_.find(*memoInputs)) {
       bool memoCrossOk = true;
@@ -3059,13 +3068,46 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   return true;
 }
 
+[[gnu::noinline]] const core::FfpVertexKey& MetalDirectBackendOps::resolveCachedFfpVertexKey(
+    const DirectEncodeState& s) noexcept {
+  if (!cachedFfpVsKeyValid_ || cachedFfpVsKeyResetGen_ != s.resetGeneration ||
+      cachedFfpVsKeyRsVer_ != s.ffpVsKeyVersion || cachedFfpVsKeyTssVer_ != s.tssBlockVersion ||
+      cachedFfpVsKeyLightVer_ != s.ffpLightKeyVersion) {
+    cachedFfpVsKey_ = vertexKey(s);
+    cachedFfpVsKeyResetGen_ = s.resetGeneration;
+    cachedFfpVsKeyRsVer_ = s.ffpVsKeyVersion;
+    cachedFfpVsKeyTssVer_ = s.tssBlockVersion;
+    cachedFfpVsKeyLightVer_ = s.ffpLightKeyVersion;
+    cachedFfpVsKeyValid_ = true;
+  }
+  return cachedFfpVsKey_;
+}
+
+[[gnu::noinline]] const core::FfpPixelKey& MetalDirectBackendOps::resolveCachedFfpPixelKey(
+    const DirectEncodeState& s, bool isPointPrim) noexcept {
+  const bool progVs = static_cast<bool>(s.vertexShader);
+  if (!cachedFfpPsKeyValid_ || cachedFfpPsKeyResetGen_ != s.resetGeneration ||
+      cachedFfpPsKeyRsVer_ != s.ffpPsKeyVersion || cachedFfpPsKeyTssVer_ != s.tssBlockVersion ||
+      cachedFfpPsKeyShapeGen_ != boundTexShapesFfpGen_ || cachedFfpPsKeyIsPoint_ != isPointPrim ||
+      cachedFfpPsKeyProgVs_ != progVs) {
+    cachedFfpPsKey_ = draw_detail::pixelKeyFromShapes(s, boundTexShapes_, isPointPrim);
+    cachedFfpPsKeyResetGen_ = s.resetGeneration;
+    cachedFfpPsKeyRsVer_ = s.ffpPsKeyVersion;
+    cachedFfpPsKeyTssVer_ = s.tssBlockVersion;
+    cachedFfpPsKeyShapeGen_ = boundTexShapesFfpGen_;
+    cachedFfpPsKeyIsPoint_ = isPointPrim;
+    cachedFfpPsKeyProgVs_ = progVs;
+    cachedFfpPsKeyValid_ = true;
+  }
+  return cachedFfpPsKey_;
+}
+
 [[gnu::noinline]] bool MetalDirectBackendOps::resolveDrawPipelineSlow(
     const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
     const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
     bool useStageIn, std::uint64_t stageInHash, bool isPointPrim, bool up, bool useDirectVsBanks,
     bool useDirectPsBanks, std::uint8_t meshEmulationMode, metal_base::MtlRenderPipelineRef& outPso,
     bool& outLodBiasBecameActive, bool& outSamplerLodBias, bool& outFragmentlessDepthOnly) {
-  auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
   std::optional<DrawShaderLayoutContext> layoutStorage;
@@ -3077,11 +3119,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (s.vertexShader) layout.vertexShader = *cachedVsRef_;
     if (s.pixelShader) layout.pixelShader = *cachedPsRef_;
     if (!s.vertexShader) {
-      auto key = vertexKey(s);
+      const auto& key = resolveCachedFfpVertexKey(s);
       layout.vertexShader = ShaderRef::makeFfpVertex(key.hash, key);
     }
     if (!s.pixelShader) {
-      auto key = pixelKey(s, pool, texHandleCache_, draw.primitiveType == 1u);
+      const auto& key = resolveCachedFfpPixelKey(s, isPointPrim);
       layout.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
     }
     layout.clipPlaneMask = clipMask;
@@ -3163,14 +3205,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (s.vertexShader) {
       vsRefPtr = cachedVsRef_;
     } else {
-      auto vKey = vertexKey(s);
+      const auto& vKey = resolveCachedFfpVertexKey(s);
       localVsRef = ShaderRef::makeFfpVertex(vKey.hash, vKey);
       vsRefPtr = &localVsRef;
     }
     if (s.pixelShader) {
       psRefPtr = cachedPsRef_;
     } else {
-      auto pKey = pixelKey(s, pool, texHandleCache_, draw.primitiveType == 1u);
+      const auto& pKey = resolveCachedFfpPixelKey(s, isPointPrim);
       localPsRef = ShaderRef::makeFfpPixel(pKey.hash, pKey);
       psRefPtr = &localPsRef;
     }

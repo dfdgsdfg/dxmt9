@@ -21,11 +21,12 @@ inline constexpr std::uint32_t kDirectPsoMemoCoveredEmitterVersion = 26u;
 
 // Programmable shader usage, bytecode versions and declaration elements are
 // immutable within an adapter metadata epoch. The backend discards all ways
-// on metadata invalidation. FFP, diagnostic projections and fused subpasses
-// have additional inputs and use the canonical path.
+// and FFP key caches on metadata invalidation. Fused subpasses and diagnostic
+// projections have additional inputs and use the canonical path.
 struct DirectPsoDrawContext {
   std::array<std::uint32_t, core::kMaxRenderTargets> formats{};
   std::uint64_t descriptorHash = 0u;
+  std::uint64_t ffpDeclLayoutHash = 0u;
   std::uint32_t sampleCount = 1u;
   std::uint32_t declFvf = 0u;
   std::uint32_t usedSamplers = 0u;
@@ -110,6 +111,9 @@ struct DirectPsoInputs {
   std::array<std::uint32_t, 6> blendOpsAndFactors;
   // Populated/compared only when !context.stageIn.
   std::array<std::uint16_t, core::kMaxStreams> strides;
+  // Populated/compared only when !vs / !ps respectively.
+  core::FfpVertexKey ffpVsKey{};
+  core::FfpPixelKey ffpPsKey{};
 
   bool operator==(const DirectPsoInputs& rhs) const noexcept {
     if (vs != rhs.vs || ps != rhs.ps || decl != rhs.decl || packedFlags != rhs.packedFlags ||
@@ -131,6 +135,12 @@ struct DirectPsoInputs {
       return false;
     }
     if (!context.stageIn && std::memcmp(strides.data(), rhs.strides.data(), sizeof(strides)) != 0) {
+      return false;
+    }
+    if (!vs && (ffpVsKey.hash != rhs.ffpVsKey.hash || ffpVsKey != rhs.ffpVsKey)) {
+      return false;
+    }
+    if (!ps && (ffpPsKey.hash != rhs.ffpPsKey.hash || ffpPsKey != rhs.ffpPsKey)) {
       return false;
     }
     return true;
@@ -160,6 +170,12 @@ struct DirectPsoInputs {
     if (!o.context.stageIn) {
       strides = o.strides;
     }
+    if (!o.vs) {
+      ffpVsKey = o.ffpVsKey;
+    }
+    if (!o.ps) {
+      ffpPsKey = o.ffpPsKey;
+    }
   }
 
   DirectPsoInputs& operator=(const DirectPsoInputs& o) noexcept {
@@ -184,6 +200,12 @@ struct DirectPsoInputs {
     if (!o.context.stageIn) {
       strides = o.strides;
     }
+    if (!o.vs) {
+      ffpVsKey = o.ffpVsKey;
+    }
+    if (!o.ps) {
+      ffpPsKey = o.ffpPsKey;
+    }
     return *this;
   }
 
@@ -191,7 +213,9 @@ struct DirectPsoInputs {
       const DirectEncodeState& s, const DirectPsoDrawContext& draw,
       const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
       std::uint32_t upStride, float globalLodBias = 0.0f, bool clampNegativeLodBias = false,
-      const std::array<std::uint8_t, core::kMaxTextures>* boundSuppressedSwizzle = nullptr) noexcept
+      const std::array<std::uint8_t, core::kMaxTextures>* boundSuppressedSwizzle = nullptr,
+      const core::FfpVertexKey* ffpVs = nullptr,
+      const core::FfpPixelKey* ffpPs = nullptr) noexcept
       : vs(s.vertexShader),
         ps(s.pixelShader),
         decl(s.vertexDeclaration),
@@ -298,10 +322,17 @@ struct DirectPsoInputs {
         }
       }
     }
-    ps1ProjectedDivisorPacked = computePs1ProjectedDivisorPacked(s, textures, boundShapes);
+    ps1ProjectedDivisorPacked =
+        ps ? computePs1ProjectedDivisorPacked(s, textures, boundShapes) : 0u;
     ditherTargetPacked =
         convert::packDitherTargetKinds(rs[core::RS_DITHER_ENABLE] != 0u, context.formats);
     packedFlags = flags;
+    if (!vs && ffpVs) {
+      ffpVsKey = *ffpVs;
+    }
+    if (!ps && ffpPs) {
+      ffpPsKey = *ffpPs;
+    }
   }
 };
 
@@ -334,12 +365,15 @@ public:
                                  (static_cast<std::uint64_t>(input.colorWrite[1]) << 4u);
     const std::uint64_t stateWord =
         cwWord | (blendWord << 8u) | (static_cast<std::uint64_t>(input.context.formats[0]) << 40u);
+    const std::uint64_t ffpVsHash = !input.vs ? input.ffpVsKey.hash : 0ull;
+    const std::uint64_t ffpPsHash = !input.ps ? input.ffpPsKey.hash : 0ull;
     const std::uint64_t raw =
         input.vs.value ^ std::rotl(input.ps.value, 17) ^ std::rotl(input.decl.value, 33) ^
         input.textures ^ std::rotl(static_cast<std::uint64_t>(input.packedFlags), 7) ^
         std::rotl(static_cast<std::uint64_t>(input.ps1ProjectedDivisorPacked), 41) ^
         std::rotl(static_cast<std::uint64_t>(input.ditherTargetPacked), 53) ^
-        std::rotl(input.suppressedSwizzlePacked, 11) ^ std::rotl(stateWord, 23) ^
+        std::rotl(input.suppressedSwizzlePacked, 11) ^ std::rotl(stateWord, 23) ^ ffpVsHash ^
+        std::rotl(ffpPsHash, 29) ^ std::rotl(input.context.ffpDeclLayoutHash, 13) ^
         input.context.descriptorHash;
     return raw * 0x9e3779b97f4a7c15ull;
   }

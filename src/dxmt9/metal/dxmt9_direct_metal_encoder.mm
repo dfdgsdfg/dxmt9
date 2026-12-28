@@ -106,6 +106,8 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   inStreamBufferOverrides_.clear();
   if (!retainMetadata) {
     psoMemo_.clear();
+    cachedFfpVsKeyValid_ = false;
+    cachedFfpPsKeyValid_ = false;
     crossMemoCtxByPso_.clear();
     resolvedVsCache_.clear();
     resolvedPsCache_.clear();

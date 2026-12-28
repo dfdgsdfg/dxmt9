@@ -39,7 +39,11 @@ constexpr std::array<unsigned, 6> capacities{256, 16, 16, 224, 16, 16};
 constexpr std::array<DirectDirtyMask, 6> constBits{
     DirectDirtyMask::VsConstF, DirectDirtyMask::VsConstI, DirectDirtyMask::VsConstB,
     DirectDirtyMask::PsConstF, DirectDirtyMask::PsConstI, DirectDirtyMask::PsConstB};
+inline constexpr std::uint32_t kRenderStateFfpVsKeyBit = 1u << 29u;
+inline constexpr std::uint32_t kRenderStateFfpPsKeyBit = 1u << 30u;
 inline constexpr std::uint32_t kRenderStateDrawPredBit = 1u << 31u;
+inline constexpr std::uint32_t kRenderStateMetaBits =
+    kRenderStateFfpVsKeyBit | kRenderStateFfpPsKeyBit | kRenderStateDrawPredBit;
 
 consteval std::array<std::uint32_t, 256> makeRenderStateDirtyTable() noexcept {
   std::array<std::uint32_t, 256> tbl{};
@@ -50,7 +54,7 @@ consteval std::array<std::uint32_t, 256> makeRenderStateDirtyTable() noexcept {
 }
 
 // Lean-extracted SSOT LUT (`Dxmt9Semantics.TbdrPassKernel.renderStateDirtyBits`)
-// with `kRenderStateDrawPredBit` encoded in bit 31 across all `Fin 256` states.
+// with FFP key-version bits (29/30) and `kRenderStateDrawPredBit` (31) across `Fin 256`.
 inline constexpr std::array<std::uint32_t, 256> kRenderStateDirtyTable =
     makeRenderStateDirtyTable();
 }  // namespace
@@ -245,6 +249,9 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   ++psConstVersion;
   ++vsBufferConstVersion;
   ++psBufferConstVersion;
+  ++ffpVsKeyVersion;
+  ++ffpPsKeyVersion;
+  ++ffpLightKeyVersion;
   stateDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffffu;
   streamFreqDirty = true;
@@ -310,6 +317,9 @@ void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noex
   viewport = defaults.viewport;
   scissorRect = defaults.scissorRect;
   renderStates[core::RS_Z_ENABLE] = defaults.zEnable ? 1u : 0u;
+  ++ffpVsKeyVersion;
+  ++ffpPsKeyVersion;
+  ++ffpLightKeyVersion;
   stateDirty = encoderDirty = kAllEncoderDirtyBits;
 }
 
@@ -317,6 +327,9 @@ void DirectEncodeState::applyResetExDefaults(const DirectEncodeDefaults& default
   DXMT9_ASSERT_OWNED_BY(ownership_);
   ++renderPassGeneration;
   ++resetGeneration;
+  ++ffpVsKeyVersion;
+  ++ffpPsKeyVersion;
+  ++ffpLightKeyVersion;
   passOpen = false;
   openRts = {};
   openDs = {};
@@ -357,6 +370,9 @@ void DirectEncodeState::reset() noexcept {
   samplerBlockVersion = 0u;
   vsConstBlockVersion = 0u;
   psConstBlockVersion = 0u;
+  ++ffpVsKeyVersion;
+  ++ffpPsKeyVersion;
+  ++ffpLightKeyVersion;
   renderStates = {};
   // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
   for (unsigned state : {7u, 14u, 16u, 136u, 137u, 141u, 142u, 161u})
@@ -767,9 +783,15 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             if (renderStates[v.state] == v.value) continue;
             renderStates[v.state] = v.value;
             const std::uint32_t lutEntry = kRenderStateDirtyTable[v.state];
-            dirty = dirty | static_cast<D>(lutEntry & ~kRenderStateDrawPredBit);
+            dirty = dirty | static_cast<D>(lutEntry & ~kRenderStateMetaBits);
             if ((lutEntry & kRenderStateDrawPredBit) != 0u) {
               drawPredicatesDirty = true;
+            }
+            if ((lutEntry & kRenderStateFfpVsKeyBit) != 0u) {
+              ++ffpVsKeyVersion;
+            }
+            if ((lutEntry & kRenderStateFfpPsKeyBit) != 0u) {
+              ++ffpPsKeyVersion;
             }
           }
         }
@@ -1060,6 +1082,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         }
         if (ffpChanged) {
           ffpColdBlockVersion = allocColdBlockVersion();
+          ++ffpLightKeyVersion;
         }
         break;
       }
@@ -1081,6 +1104,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         }
         if (ffpChanged) {
           ffpColdBlockVersion = allocColdBlockVersion();
+          ++ffpLightKeyVersion;
         }
         break;
       }

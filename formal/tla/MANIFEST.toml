@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 120
+safety = 121
 progress = 26
-counterexample = 394
-total = 540
+counterexample = 397
+total = 544
 
 [generated]
 dir = "generated"
@@ -523,6 +523,10 @@ unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and 
 
 [[model]]
 name = "DirectPsoMemo"
+domain = "pipeline"
+
+[[model]]
+name = "FfpPsoMemoCache"
 domain = "pipeline"
 
 [[model]]
@@ -2757,6 +2761,24 @@ model = "DirectPsoMemo"
 domain = "pipeline"
 suffix = ".publish-failed.counterexample"
 expected = "Invariant OnlyReadyEntries is violated"
+
+[[counterexample]]
+model = "FfpPsoMemoCache"
+domain = "pipeline"
+suffix = ".stale-on-tss.counterexample"
+expected = "Invariant CachedKeysMatchOracle is violated"
+
+[[counterexample]]
+model = "FfpPsoMemoCache"
+domain = "pipeline"
+suffix = ".stale-on-tex-shape.counterexample"
+expected = "Invariant CachedKeysMatchOracle is violated"
+
+[[counterexample]]
+model = "FfpPsoMemoCache"
+domain = "pipeline"
+suffix = ".hybrid-vs-switch.counterexample"
+expected = "Invariant NoCrossModeCollision is violated"
 
 [[counterexample]]
 model = "TbdrDeferredHazardAndAlias"

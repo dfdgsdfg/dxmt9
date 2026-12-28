@@ -27,6 +27,10 @@ import Dxmt9State
 #print axioms Dxmt9State.PsoMemo.memo_find_sound
 #print axioms Dxmt9State.PsoMemo.psoMemoLookupWay_eq_find
 #print axioms Dxmt9State.PsoMemo.psoMemoInsertTargetWay_zero_iff
+#print axioms Dxmt9State.PsoMemo.ffpKeyCache_hit_refines_oracle
+#print axioms Dxmt9State.PsoMemo.unified_memo_find_sound
+#print axioms Dxmt9State.PsoMemo.unified_modes_never_collide
+#print axioms Dxmt9State.PsoMemo.buggy_omitting_hasProgVs_in_ffp_ps_cache_refuted
 
 -- R-VERIF-11.3: PE Constant Dirty-Mask & Chunk-Cut Settlement
 #print axioms Dxmt9State.ConstDirty.constInv_init

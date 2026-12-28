@@ -282,23 +282,38 @@ and bank copies. The same logical data can contribute to multiple counters.
 The [verification binding](../../verification/spec.md) covers replacement,
 disjoint edits, relative addressing, snapshot and promotion.
 
-### 4.6 Programmable draw pipeline reuse
+### 4.6 Unified programmable, FFP, and hybrid draw pipeline reuse
 
-Under [`R-BACK-3.20` through `3.22`](../requirements.md), a pipeline-dirty
-draw with programmable VS and PS can consult `DirectPsoMemo` before building
-the full draw key. Fixed-function stages, fused subpasses and PSO diagnostic
-projection go through the canonical path. A clean pipeline needs no probe.
+Under [`R-BACK-3.20` through `3.22`](../requirements.md) and `F-BACK-47.1`, any
+pipeline-dirty non-mesh, non-fused, non-diagnostic draw across all four
+`(vs, ps)` modes (`Prog+Prog`, `Ffp+Prog`, `Prog+Ffp`, `Ffp+Ffp`) consults
+`DirectPsoMemo` before building the full draw key. A clean pipeline needs no
+probe.
 
-The encode thread keeps 16 sets of two entries with alternating replacement.
-The tag selects the set. A hit requires field equality on shader and
-declaration handles, reset generation, FVF, effective pulling strides or
-the canonical stage-in descriptor identity, color formats, sample count,
-depth/stencil presence, point topology and constant-bank modes. Include
-every render-state input of the programmable key and its refinements.
-The pixel shader's sampler mask selects the relevant texture presence,
-shape, raw LOD bias and point magnification bits. Shader bytecode, usage
-and declaration contents are immutable within an adapter metadata epoch.
-Invalidate the entries with that epoch.
+Fixed-function draws reuse encode-thread dirty-tracked `FfpVertexKey` and
+`FfpPixelKey` caches instead of rebuilding keys per draw. `FfpVertexKey` is
+keyed by `(resetGeneration, ffpVsKeyVersion, tssBlockVersion,
+ffpLightKeyVersion)`, where `renderStateDirtyBits` bit 29 marks all 17
+render states read by `vertexKey(s)`. `FfpPixelKey` derives texture types
+directly from `boundTexShapes_[0..7]` (no resource-pool lookups) and is keyed
+by `(resetGeneration, ffpPsKeyVersion, tssBlockVersion, boundTexShapesFfpGen_,
+isPointPrim, hasProgVs)`, where `renderStateDirtyBits` bit 30 marks all 7
+render states read by `pixelKeyFromShapes(s, ...)`.
+
+The encode thread keeps 128 sets of two entries with alternating replacement.
+The tag selects the set and mixes `ffpVsKey.hash`, `ffpPsKey.hash`, and
+`ffpDeclLayoutHash` when those stages are active. A hit requires field equality
+on shader and declaration handles, reset generation, FVF, effective pulling
+strides or the canonical stage-in descriptor identity, `ffpDeclLayoutHash`,
+color formats, sample count, depth/stencil presence, point topology,
+constant-bank modes, and (conditionally) `FfpVertexKey` / `FfpPixelKey`
+when `!vs` / `!ps`. Include every render-state input of the draw key and its
+refinements. For programmable PS, its sampler mask selects the relevant texture
+presence, shape, raw LOD bias, and point magnification bits; for FFP PS,
+`usedSamplers` is `0xffffu` to match `makeDirectShaderVariantKey`. Shader
+bytecode, usage, and declaration contents are immutable within an adapter
+metadata epoch; invalidate both memo entries and FFP key caches with that
+epoch.
 
 Admit only a ready pipeline owned by `localPsoCache_`. The memo borrows
 its handle and keeps the sampler LOD-bias activation flag. Failed builds

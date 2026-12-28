@@ -433,6 +433,8 @@ inline constexpr std::uint32_t kDirtyDepthAndCull = 6u;
 inline constexpr std::uint32_t kDirtyCullAndScissor = 20u;
 inline constexpr std::uint32_t kDirtyAlphaTestAndMask = 1572865u;
 inline constexpr std::uint32_t kDirtyGenericRenderState = 1835009u;
+inline constexpr std::uint32_t kRenderStateFfpVsKeyBit = 536870912u;
+inline constexpr std::uint32_t kRenderStateFfpPsKeyBit = 1073741824u;
 inline constexpr std::uint32_t kRenderStateDrawPredBit = 2147483648u;
 
 }  // namespace dxmt9::api_constants

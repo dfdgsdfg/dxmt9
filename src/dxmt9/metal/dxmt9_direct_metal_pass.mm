@@ -285,6 +285,7 @@ bool MetalDirectBackendOps::commitOpenMetal4Pass(
         if (texEpoch != lastTableTexEpoch_) {
           bindingShadow_.invalidateAllTextures();
           boundTexShapes_ = {};
+          ++boundTexShapesFfpGen_;
           boundTexSuppressedSwizzle_ = {};
           boundWritableTexMask_ = 0u;
           suppressedAliasTexMask_ = 0u;

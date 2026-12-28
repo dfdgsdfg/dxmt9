@@ -539,6 +539,7 @@ private:
   std::array<core::Handle, core::kMaxTextures> cachedTexLodHandles_{};
   std::array<std::uint32_t, core::kMaxTextures> cachedTexLods_{};
   std::array<std::uint8_t, core::kMaxTextures> boundTexShapes_{};
+  std::uint64_t boundTexShapesFfpGen_ = 0u;
   std::array<std::uint8_t, core::kMaxTextures> boundTexSuppressedSwizzle_{};
   std::uint32_t boundWritableTexMask_ = 0u;
   std::uint32_t suppressedAliasTexMask_ = 0u;
@@ -554,6 +555,10 @@ private:
   bool ensureDirectVsBankDummy();
   void resetPerPassEncoderBindings() noexcept;
 
+  [[gnu::noinline]] const core::FfpVertexKey& resolveCachedFfpVertexKey(
+      const DirectEncodeState& s) noexcept;
+  [[gnu::noinline]] const core::FfpPixelKey& resolveCachedFfpPixelKey(
+      const DirectEncodeState& s, bool isPointPrim) noexcept;
   [[gnu::noinline]] bool resolveDrawPipelineSlow(
       const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
       const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,
@@ -640,6 +645,20 @@ private:
       localPsoCache_{};
   DirectPsoMemo psoMemo_{};
   bool psoMemoEnabled_ = false;
+  core::FfpVertexKey cachedFfpVsKey_{};
+  bool cachedFfpVsKeyValid_ = false;
+  std::uint64_t cachedFfpVsKeyResetGen_ = 0u;
+  std::uint64_t cachedFfpVsKeyRsVer_ = 0u;
+  std::uint64_t cachedFfpVsKeyTssVer_ = 0u;
+  std::uint64_t cachedFfpVsKeyLightVer_ = 0u;
+  core::FfpPixelKey cachedFfpPsKey_{};
+  bool cachedFfpPsKeyValid_ = false;
+  std::uint64_t cachedFfpPsKeyResetGen_ = 0u;
+  std::uint64_t cachedFfpPsKeyRsVer_ = 0u;
+  std::uint64_t cachedFfpPsKeyTssVer_ = 0u;
+  std::uint64_t cachedFfpPsKeyShapeGen_ = 0u;
+  bool cachedFfpPsKeyIsPoint_ = false;
+  bool cachedFfpPsKeyProgVs_ = false;
   FlatOpenHashCache<std::uint64_t, DirectCachedSampler, DirectSamplerKeyHash, 16u>
       localSamplerCache_{};
   std::array<SamplerSlotL0, core::kMaxTextures> samplerSlotL0_{};

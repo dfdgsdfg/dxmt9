@@ -494,7 +494,26 @@ def renderStateDirtyBits (state : Nat) : Nat :=
        state == kD3DRS_COLORWRITEENABLE2 || state == kD3DRS_COLORWRITEENABLE3 then
       kRenderStateDrawPredBit
     else 0
-  base ||| pred
+  let ffpVsKey :=
+    if state == kD3DRS_LIGHTING || state == kD3DRS_SPECULARENABLE ||
+       state == kD3DRS_NORMALIZENORMALS || state == kD3DRS_LOCALVIEWER ||
+       state == kD3DRS_COLORVERTEX || state == kD3DRS_EMISSIVEMATERIALSOURCE ||
+       state == kD3DRS_AMBIENTMATERIALSOURCE || state == kD3DRS_DIFFUSEMATERIALSOURCE ||
+       state == kD3DRS_SPECULARMATERIALSOURCE || state == kD3DRS_FOGTABLEMODE ||
+       state == kD3DRS_FOGVERTEXMODE || state == kD3DRS_RANGEFOGENABLE ||
+       state == kD3DRS_VERTEXBLEND || state == kD3DRS_INDEXEDVERTEXBLENDENABLE ||
+       state == kD3DRS_CLIPPLANEENABLE || state == kD3DRS_POINTSPRITEENABLE ||
+       state == kD3DRS_POINTSCALEENABLE then
+      kRenderStateFfpVsKeyBit
+    else 0
+  let ffpPsKey :=
+    if state == kD3DRS_FOGTABLEMODE || state == kD3DRS_FOGVERTEXMODE ||
+       state == kD3DRS_ALPHATESTENABLE || state == kD3DRS_ALPHAFUNC ||
+       state == kD3DRS_POINTSPRITEENABLE || state == kD3DRS_SPECULARENABLE ||
+       state == kD3DRS_SHADEMODE then
+      kRenderStateFfpPsKeyBit
+    else 0
+  base ||| pred ||| ffpVsKey ||| ffpPsKey
 
 def coldBlockNeedsCopy (dstVer srcVer : Nat) : Bool :=
   dstVer != srcVer
@@ -575,6 +594,32 @@ theorem pending_clear_mismatch_targets_cannot_coalesce :
 theorem buggy_cull_mode_skipping_depth_stencil_refuted :
     (renderStateDirtyBits 22 &&& 2) = 2 ∧
     (4 &&& 2) = 0 := by
+  decide
+
+theorem ffp_vertex_key_rs_all_mark_vs_key_and_pipeline :
+    ∀ s ∈ [kD3DRS_LIGHTING, kD3DRS_SPECULARENABLE, kD3DRS_NORMALIZENORMALS,
+           kD3DRS_LOCALVIEWER, kD3DRS_COLORVERTEX, kD3DRS_EMISSIVEMATERIALSOURCE,
+           kD3DRS_AMBIENTMATERIALSOURCE, kD3DRS_DIFFUSEMATERIALSOURCE,
+           kD3DRS_SPECULARMATERIALSOURCE, kD3DRS_FOGTABLEMODE, kD3DRS_FOGVERTEXMODE,
+           kD3DRS_RANGEFOGENABLE, kD3DRS_VERTEXBLEND, kD3DRS_INDEXEDVERTEXBLENDENABLE,
+           kD3DRS_CLIPPLANEENABLE, kD3DRS_POINTSPRITEENABLE, kD3DRS_POINTSCALEENABLE],
+      (renderStateDirtyBits s &&& kRenderStateFfpVsKeyBit) != 0 ∧
+      (renderStateDirtyBits s &&& kDirtyPipeline) != 0 := by
+  decide
+
+theorem ffp_pixel_key_rs_all_mark_ps_key_and_pipeline :
+    ∀ s ∈ [kD3DRS_FOGTABLEMODE, kD3DRS_FOGVERTEXMODE, kD3DRS_ALPHATESTENABLE,
+           kD3DRS_ALPHAFUNC, kD3DRS_POINTSPRITEENABLE, kD3DRS_SPECULARENABLE,
+           kD3DRS_SHADEMODE],
+      (renderStateDirtyBits s &&& kRenderStateFfpPsKeyBit) != 0 ∧
+      (renderStateDirtyBits s &&& kDirtyPipeline) != 0 := by
+  decide
+
+theorem ffp_key_bits_not_set_on_blend_or_cull_only :
+    (renderStateDirtyBits kD3DRS_ALPHABLENDENABLE &&&
+      (kRenderStateFfpVsKeyBit ||| kRenderStateFfpPsKeyBit)) = 0 ∧
+    (renderStateDirtyBits kD3DRS_CULLMODE &&&
+      (kRenderStateFfpVsKeyBit ||| kRenderStateFfpPsKeyBit)) = 0 := by
   decide
 
 -- ============================================================================

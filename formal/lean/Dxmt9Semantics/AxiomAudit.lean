@@ -729,6 +729,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_store_or_load_requires_private_backing
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_ds_written_when_stored_or_cleared
 #print axioms Dxmt9Semantics.TbdrPassKernel.tbdr_vs_change_marks_ffp_ps_dirty
+#print axioms Dxmt9Semantics.TbdrPassKernel.ffp_vertex_key_rs_all_mark_vs_key_and_pipeline
+#print axioms Dxmt9Semantics.TbdrPassKernel.ffp_pixel_key_rs_all_mark_ps_key_and_pipeline
+#print axioms Dxmt9Semantics.TbdrPassKernel.ffp_key_bits_not_set_on_blend_or_cull_only
 
 -- Stage 1-B1 (Wave 4 Part 1): SubresourceLockFsm & Tagged BufferBackingMode
 #print axioms Dxmt9Semantics.SubresourceLockFsm.peSubresourceLock_nonIdle_rejects

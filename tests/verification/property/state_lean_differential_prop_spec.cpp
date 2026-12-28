@@ -252,16 +252,19 @@ void testDirectPsoMemoDifferential(LeanOracleClient& oracle) {
   DirectPsoMemo memo{};
   CHECK_EQ(oracle.query("memo_clear"), "ok");
 
-  // Build 24 distinct DirectPsoInputs (including deliberate same-set collisions).
+  // Build 24 distinct DirectPsoInputs across all 4 (vs, ps) modes including collisions.
   std::vector<DirectPsoInputs> pool(24);
   for (std::size_t i = 0u; i < pool.size(); ++i) {
-    pool[i].vs.value = 100u + (i % 6u);
-    pool[i].ps.value = 200u + (i / 6u);
+    pool[i].vs.value = (i % 4u == 0u || i % 4u == 2u) ? 0u : (100u + (i % 6u));
+    pool[i].ps.value = (i % 4u == 0u || i % 4u == 1u) ? 0u : (200u + (i / 6u));
     pool[i].decl.value = 300u + (i % 3u);
     pool[i].packedFlags =
         static_cast<std::uint32_t>((i & 1u) ? DirectPsoInputs::kFlagBlendEnable : 0u);
     pool[i].context.formats[0] = 80u;
+    pool[i].context.ffpDeclLayoutHash = pool[i].vs ? 0ull : (0x4000ull + (i % 5u));
     pool[i].colorWrite[0] = 0xfu;
+    if (!pool[i].vs) pool[i].ffpVsKey.hash = 0x1000ull + i;
+    if (!pool[i].ps) pool[i].ffpPsKey.hash = 0x2000ull + i;
   }
 
   for (int step = 0; step < 500; ++step) {

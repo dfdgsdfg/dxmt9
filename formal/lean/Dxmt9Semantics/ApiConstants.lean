@@ -433,6 +433,8 @@ def kDirtyDepthAndCull : Nat := 6
 def kDirtyCullAndScissor : Nat := 20
 def kDirtyAlphaTestAndMask : Nat := 1572865
 def kDirtyGenericRenderState : Nat := 1835009
+def kRenderStateFfpVsKeyBit : Nat := 536870912
+def kRenderStateFfpPsKeyBit : Nat := 1073741824
 def kRenderStateDrawPredBit : Nat := 2147483648
 
 end Dxmt9Semantics.ApiConstants

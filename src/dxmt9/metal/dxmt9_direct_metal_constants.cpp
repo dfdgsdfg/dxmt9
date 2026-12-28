@@ -1,3 +1,4 @@
+// @formal-binding: domain=pipeline lean=Dxmt9State.PsoMemo tla=formal/tla/pipeline/FfpPsoMemoCache.tla
 #include "dxmt9_direct_metal_draw_internal.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
@@ -73,8 +74,9 @@ FfpVertexKey vertexKey(const DirectEncodeState& s) {
   k.hash = mix(h, k.pointScaleEnable);
   return k;
 }
-FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
-                     resources::TextureHandleCache& texCache, bool isPointPrimitive) {
+FfpPixelKey pixelKeyFromShapes(const DirectEncodeState& s,
+                               const std::array<std::uint8_t, core::kMaxTextures>& boundTexShapes,
+                               bool isPointPrimitive) noexcept {
   FfpPixelKey k;
   u64 h = 1469598103934665603ull;
   for (unsigned i = 0; i < kMaxTextureStages; ++i) {
@@ -89,8 +91,10 @@ FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
     v.alphaArg2 = t[TSS_ALPHA_ARG2];
     v.alphaArg0 = t[TSS_ALPHA_ARG0];
     v.resultArg = t[TSS_RESULT_ARG];
-    if (const auto* texture = pool.findTexture(s.textures[i].value, texCache))
-      v.texType = static_cast<u32>(texture->desc.type);
+    const std::uint8_t shape = boundTexShapes[i];
+    if ((shape & 1u) != 0u) {
+      v.texType = static_cast<u32>((shape >> 1) & 0x7u);
+    }
     v.texCoordIndex = t[TSS_TEXCOORD_INDEX];
     v.texTransformFlags = t[TSS_TEXTURE_TRANSFORM_FLAGS];
     for (auto n :
@@ -116,6 +120,17 @@ FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
   h = mix(h, k.flatShading);
   k.hash = mix(h, k.programmableVertexShader);
   return k;
+}
+
+FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
+                     resources::TextureHandleCache& texCache, bool isPointPrimitive) {
+  std::array<std::uint8_t, kMaxTextures> shapes{};
+  for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+    if (const auto* texture = pool.findTexture(s.textures[i].value, texCache)) {
+      shapes[i] = static_cast<std::uint8_t>(1u | ((static_cast<u32>(texture->desc.type) & 0x7u) << 1u));
+    }
+  }
+  return pixelKeyFromShapes(s, shapes, isPointPrimitive);
 }
 
 Matrix4x4 matrix(const D9CMatrix& m) {

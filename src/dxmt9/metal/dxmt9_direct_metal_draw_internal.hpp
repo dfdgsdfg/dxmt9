@@ -19,6 +19,10 @@ std::uint64_t mix(std::uint64_t seed, std::uint64_t value) noexcept;
 core::FfpVertexKey vertexKey(const DirectEncodeState& s);
 core::FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
                            resources::TextureHandleCache& texCache, bool isPointPrimitive = true);
+core::FfpPixelKey pixelKeyFromShapes(
+    const DirectEncodeState& s,
+    const std::array<std::uint8_t, core::kMaxTextures>& boundTexShapes,
+    bool isPointPrimitive = true) noexcept;
 
 core::Matrix4x4 matrix(const D9CMatrix& m);
 core::Matrix4x4 product(const core::Matrix4x4& a, const core::Matrix4x4& b);

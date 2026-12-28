@@ -372,6 +372,19 @@ Traceability: `R-BACK-45.19`–`45.20`,
   the exact serial pipeline key (`pso_memo_hit_equals_serial_key`), and failed
   publication, AIR->MSL fallback, or axis invalidation MUST never leave a stale
   ready entry observable.
+- **F-BACK-47.1 (Unified 4-mode `DirectPsoMemo` & dirty-tracked FFP key cache, extends `R-VERIF-11.2`)**:
+  `DirectDrawVariantProjection` MUST cover all four `(vs, ps)` combinations
+  (`Prog+Prog`, `Ffp+Prog`, `Prog+Ffp`, `Ffp+Ffp`) under `DirectPsoInputs`
+  with conditional copy, structural equality (`TagOnly = FALSE`), and tag hash
+  mixing over `FfpVertexKey`, `FfpPixelKey`, and `ffpDeclLayoutHash`.
+  Dirty-tracked `FfpVertexKey` caching MUST invalidate on `resetGeneration`,
+  `ffpVsKeyVersion` (covering all 17 vertex-key render states via bit `29` of
+  `renderStateDirtyBits`), `tssBlockVersion`, and `ffpLightKeyVersion`.
+  Dirty-tracked `FfpPixelKey` caching MUST derive texture types directly from
+  `boundTexShapes_[0..7]` and invalidate on `resetGeneration`,
+  `ffpPsKeyVersion` (covering all 7 pixel-key render states via bit `30` of
+  `renderStateDirtyBits`), `tssBlockVersion`, `boundTexShapesFfpGen_`,
+  `isPointPrim`, and `hasProgVs` (`Dxmt9State.PsoMemo`, `FfpPsoMemoCache.tla`).
 - **R-VERIF-11.3 (Constant dirty-mask & chunk-cut settlement)**: Dirty masks
   MUST cover every differing VS/PS float/int/bool register
   (`dirty_mask_covers_all_diffs`), and chunk cuts / bank transitions MUST
