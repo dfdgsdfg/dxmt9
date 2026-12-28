@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeRecorderSettlement.tla
+
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
 #include "pe/recorder/d3d9_pe_semantic_types.hpp"
 #include "pe/abi/d3d9_pe_volatile_section.hpp"

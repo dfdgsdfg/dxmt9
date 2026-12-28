@@ -19,6 +19,9 @@
  * The wrapper is what gives them internal linkage; the file bodies are
  * unchanged. */
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.StateBlockSemantics tla=formal/tla/pe/PeStateBlockTransaction.tla
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
+
 #include "pe/device/d3d9_pe_device_impl.hpp"
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
 #include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"

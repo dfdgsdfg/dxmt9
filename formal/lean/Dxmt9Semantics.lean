@@ -39,6 +39,9 @@ import Dxmt9Semantics.CrossPathRefinementSemantics
 import Dxmt9Semantics.TracingHresultSemantics
 import Dxmt9Semantics.TbdrPassKernelSemantics
 import Dxmt9Semantics.ShaderBankAbiSemantics
+import Dxmt9Semantics.PeChunkCommitSemantics
+import Dxmt9Semantics.PeEffectPlaneSemantics
+import Dxmt9Semantics.PeSyncDispatchSemantics
 import Dxmt9Semantics.PeRecorderSemantics
 import Dxmt9Semantics.SubresourceLockFsmSemantics
 import Dxmt9Semantics.ProgressLedgerSemantics

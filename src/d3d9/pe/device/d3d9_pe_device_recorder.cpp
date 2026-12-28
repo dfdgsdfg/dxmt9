@@ -1,9 +1,11 @@
-/* src/d3d9/pe/d3d9_pe_device_recorder.cpp — cold recorder settlement/flush.
+/* src/d3d9/pe/device/d3d9_pe_device_recorder.cpp — cold recorder settlement/flush.
  *
  * Commit, cleanup, and constant-drain paths are intentionally out of the
  * device class header. The hot owner calls these semantic cold boundaries
  * normally; the generic append envelope remains header-defined for its
  * recorder/cold-COM instantiations. */
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeChunkCommitSemantics tla=formal/tla/pe/PeRecorderCommit.tla
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
 
 #include "pe/device/d3d9_pe_device_impl.hpp"
 #include "pe/recorder/d3d9_pe_append_preparation.hpp"

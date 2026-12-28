@@ -2,6 +2,8 @@
  * QueryInterface deliberately anchors the vtable here alongside the hot
  * state/draw/present definitions. */
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeSyncDispatchSemantics tla=formal/tla/pe/PeDualVtableDispatch.tla
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
 #include "pe/device/d3d9_pe_device_impl.hpp"
 #include "pe/recorder/d3d9_pe_append_preparation.hpp"
 #include "pe/abi/d3d9_pe_internal_fast_iface.hpp"

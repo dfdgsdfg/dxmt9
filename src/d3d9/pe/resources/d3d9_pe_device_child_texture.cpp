@@ -1,6 +1,8 @@
-/* src/d3d9/pe/d3d9_pe_device_child_texture.cpp — PE-side child COM wrappers
+/* src/d3d9/pe/resources/d3d9_pe_device_child_texture.cpp — PE-side child COM wrappers
  * for IDirect3DTexture9, IDirect3DCubeTexture9, IDirect3DVolumeTexture9
  * (and the inner IDirect3DVolume9 helper). */
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeEffectPlaneSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
+// @formal-binding: domain=resources lean=Dxmt9Semantics.SubresourceLockFsmSemantics
 
 #include "d3d9_pe_device_child_surface_internal.hpp"
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
