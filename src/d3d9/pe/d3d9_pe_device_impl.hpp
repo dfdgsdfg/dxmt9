@@ -731,6 +731,22 @@ private:
       IDirect3DIndexBuffer9* pIBuf) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT setPixelShaderSlowLocked(
       IDirect3DPixelShader9* pPS) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT drawPrimitiveSlowLocked(D3DPRIMITIVETYPE type,
+                                                                  UINT startVertex,
+                                                                  UINT count) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT drawIndexedPrimitiveSlowLocked(
+      D3DPRIMITIVETYPE type, INT baseVertex, UINT minVertex, UINT numVertices, UINT startIndex,
+      UINT count) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT drawPrimitiveUpSlowLocked(D3DPRIMITIVETYPE type,
+                                                                    UINT count, const void* pData,
+                                                                    UINT stride) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT drawIndexedPrimitiveUpSlowLocked(
+      D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* pIdxData,
+      D3DFORMAT idxFmt, const void* pVtxData, UINT stride) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setTextureStageStateRecordingLocked(
+      TextureStageIndex stageKey, TextureStageStateType typeKey, DWORD value) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT setSamplerStateRecordingLocked(
+      SamplerIndex samplerIndexKeyVal, SamplerStateType stateTypeKeyVal, DWORD value) noexcept;
 
   StateBlockTextureRef stateBlockTextureRef(IDirect3DBaseTexture9* value) const noexcept;
   StateBlockStreamSourceValue::BufferRef stateBlockBufferRef(
@@ -1964,65 +1980,7 @@ public:
       }
       return hr;
     }
-    // T2 device-lost gate.
-    if (deviceNotReset_) return D3DERR_DEVICELOST;
-    dxmt9DeviceDebugLog("device_draw_primitive device=%p type=%u startVertex=%u count=%u", this,
-                        (unsigned)type, startVertex, count);
-    if (recorderState_.peState.pendingRenderStatesTyped().size() >
-        D9C_DRAW_PACKET_MAX_RENDER_STATES) {
-      const HRESULT barrierHr = chunkBarrierFlush();
-      if (FAILED(barrierHr)) return barrierHr;
-    }
-    if (!softwareVertexProcessing_) {
-      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-      if (FAILED(mipHr)) return mipHr;
-      const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
-      if (SUCCEEDED(hr)) {
-        markBoundRenderTargetsAutogenDirtyIfNeeded();
-      }
-      return hr;
-    }
-    SoftwareFfpDrawData swvpDraw{};
-    HRESULT hr = prepareSoftwareDrawCandidate([&] {
-      HRESULT candidateHr = trySoftwareFfpDrawPrimitive(type, startVertex, count, swvpDraw);
-      if (candidateHr == S_FALSE) {
-        candidateHr = trySoftwareProgrammableDrawPrimitive(type, startVertex, count, swvpDraw);
-      }
-      if (candidateHr == S_OK) {
-        candidateHr = filterSoftwareDrawOutsideClipPrimitives(swvpDraw);
-      }
-      return candidateHr;
-    });
-    if (SUCCEEDED(hr)) {
-      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-      if (FAILED(mipHr)) return mipHr;
-    }
-    bool appendedDraw = false;
-    if (hr == S_OK) {
-      dxmt9DeviceDebugLog(
-          "device_draw_primitive swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu", this,
-          (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
-      const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
-      if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
-        hr = appendDrawPrimitiveUPRecordWithFvf(swvpDraw.primitiveType, swvpPrimitiveCount,
-                                                swvpDraw.vertices.data(), swvpDraw.stride, true,
-                                                swvpDraw.fvf, swvpDraw.bypassVertexShader);
-        appendedDraw = SUCCEEDED(hr);
-      }
-    } else if (hr == S_FALSE) {
-      hr = appendDrawPrimitiveRecord(type, startVertex, count);
-      appendedDraw = SUCCEEDED(hr);
-    }
-    if (SUCCEEDED(hr) && appendedDraw) {
-      markBoundRenderTargetsAutogenDirtyIfNeeded();
-      if (!swvpDraw.vertices.empty()) {
-        clearPendingHotState();
-        recorderState_.peState.maintenance().pendingFvf() = true;
-        recorderState_.peState.maintenance().pendingVdecl() = true;
-        if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
-      }
-    }
-    return hr;
+    return drawPrimitiveSlowLocked(type, startVertex, count);
   }
 
   HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type, UINT startVertex,
@@ -2049,82 +2007,8 @@ public:
       }
       return hr;
     }
-    if (deviceNotReset_) return D3DERR_DEVICELOST;
-    dxmt9DeviceDebugLog(
-        "device_draw_indexed_primitive device=%p type=%u base=%d min=%u num=%u startIndex=%u "
-        "count=%u",
-        this, (unsigned)type, baseVertex, minVertex, numVertices, startIndex, count);
-    if (recorderState_.peState.pendingRenderStatesTyped().size() >
-        D9C_DRAW_PACKET_MAX_RENDER_STATES) {
-      const HRESULT barrierHr = chunkBarrierFlush();
-      if (FAILED(barrierHr)) return barrierHr;
-    }
-    if (!softwareVertexProcessing_) {
-      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-      if (FAILED(mipHr)) return mipHr;
-      const HRESULT hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices,
-                                                          startIndex, count);
-      if (SUCCEEDED(hr)) {
-        markBoundRenderTargetsAutogenDirtyIfNeeded();
-      }
-      return hr;
-    }
-    SoftwareFfpDrawData swvpDraw{};
-    std::vector<std::uint8_t> swvpIndices{};
-    D3DFORMAT swvpIndexFormat = D3DFMT_UNKNOWN;
-    HRESULT hr = prepareSoftwareDrawCandidate([&] {
-      HRESULT candidateHr =
-          trySoftwareFfpDrawIndexedPrimitive(type, baseVertex, minVertex, numVertices, startIndex,
-                                             count, swvpDraw, swvpIndices, swvpIndexFormat);
-      if (candidateHr == S_FALSE) {
-        candidateHr = trySoftwareProgrammableDrawIndexedPrimitive(
-            type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
-            swvpIndexFormat);
-      }
-      if (candidateHr == S_OK) {
-        candidateHr =
-            filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, swvpIndices, swvpIndexFormat);
-      }
-      return candidateHr;
-    });
-    if (SUCCEEDED(hr)) {
-      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-      if (FAILED(mipHr)) return mipHr;
-    }
-    bool appendedDraw = false;
-    if (hr == S_OK) {
-      dxmt9DeviceDebugLog(
-          "device_draw_indexed_primitive swvp_fallback device=%p fvf=0x%x stride=%u "
-          "vertexBytes=%zu indexBytes=%zu",
-          this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size(),
-          swvpIndices.size());
-      const UINT swvpNumVertices =
-          swvpDraw.stride ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
-                          : numVertices;
-      const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
-      if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && !swvpIndices.empty()) {
-        hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
-            swvpDraw.primitiveType, 0, swvpNumVertices, swvpPrimitiveCount, swvpIndices.data(),
-            swvpIndexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true, swvpDraw.fvf,
-            swvpDraw.bypassVertexShader);
-        appendedDraw = SUCCEEDED(hr);
-      }
-    } else if (hr == S_FALSE) {
-      hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices, startIndex,
-                                            count);
-      appendedDraw = SUCCEEDED(hr);
-    }
-    if (SUCCEEDED(hr) && appendedDraw) {
-      markBoundRenderTargetsAutogenDirtyIfNeeded();
-      if (!swvpDraw.vertices.empty()) {
-        clearPendingHotState();
-        recorderState_.peState.maintenance().pendingFvf() = true;
-        recorderState_.peState.maintenance().pendingVdecl() = true;
-        recorderState_.peState.maintenance().pendingIb() = indexBuf_ != nullptr;
-        if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
-      }
-    }
-    return hr;
+    return drawIndexedPrimitiveSlowLocked(type, baseVertex, minVertex, numVertices, startIndex,
+                                          count);
   }
   HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT count, const void* pData,
                                             UINT stride) noexcept override;

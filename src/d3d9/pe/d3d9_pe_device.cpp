@@ -212,6 +212,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
     recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
     return S_OK;
   }
+  return setTextureStageStateRecordingLocked(stageKey, typeKey, value);
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::setTextureStageStateRecordingLocked(
+    TextureStageIndex stageKey, TextureStageStateType typeKey, DWORD value) noexcept {
+  using namespace dxmt9::d3d9::pe;
   std::uint32_t liveValue = 0u;
   const bool liveContains =
       recorderState_.peState.tssShadowTyped().get(stageKey, typeKey, liveValue);
@@ -279,6 +285,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler, D3DSAMP
     recorderState_.peState.transition().setSamplerState(samplerIndexKeyVal, stateTypeKeyVal, value);
     return S_OK;
   }
+  return setSamplerStateRecordingLocked(samplerIndexKeyVal, stateTypeKeyVal, value);
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::setSamplerStateRecordingLocked(
+    SamplerIndex samplerIndexKeyVal, SamplerStateType stateTypeKeyVal, DWORD value) noexcept {
+  using namespace dxmt9::d3d9::pe;
   std::uint32_t liveValue = 0u;
   const bool liveContains = recorderState_.peState.samplerStateShadowTyped().get(
       samplerIndexKeyVal, stateTypeKeyVal, liveValue);
@@ -1038,6 +1050,151 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitive(D3DPRIMITIVETYPE type, U
   return drawPrimitiveCore(type, startVertex, count);
 }
 
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::drawPrimitiveSlowLocked(
+    D3DPRIMITIVETYPE type, UINT startVertex, UINT count) noexcept {
+  // T2 device-lost gate.
+  if (deviceNotReset_) return D3DERR_DEVICELOST;
+  dxmt9DeviceDebugLog("device_draw_primitive device=%p type=%u startVertex=%u count=%u", this,
+                      (unsigned)type, startVertex, count);
+  if (recorderState_.peState.pendingRenderStatesTyped().size() >
+      D9C_DRAW_PACKET_MAX_RENDER_STATES) {
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+  }
+  if (!softwareVertexProcessing_) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+    const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
+    if (SUCCEEDED(hr)) {
+      markBoundRenderTargetsAutogenDirtyIfNeeded();
+    }
+    return hr;
+  }
+  SoftwareFfpDrawData swvpDraw{};
+  HRESULT hr = prepareSoftwareDrawCandidate([&] {
+    HRESULT candidateHr = trySoftwareFfpDrawPrimitive(type, startVertex, count, swvpDraw);
+    if (candidateHr == S_FALSE) {
+      candidateHr = trySoftwareProgrammableDrawPrimitive(type, startVertex, count, swvpDraw);
+    }
+    if (candidateHr == S_OK) {
+      candidateHr = filterSoftwareDrawOutsideClipPrimitives(swvpDraw);
+    }
+    return candidateHr;
+  });
+  if (SUCCEEDED(hr)) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+  }
+  bool appendedDraw = false;
+  if (hr == S_OK) {
+    dxmt9DeviceDebugLog(
+        "device_draw_primitive swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu", this,
+        (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
+    const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
+    if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
+      hr = appendDrawPrimitiveUPRecordWithFvf(swvpDraw.primitiveType, swvpPrimitiveCount,
+                                              swvpDraw.vertices.data(), swvpDraw.stride, true,
+                                              swvpDraw.fvf, swvpDraw.bypassVertexShader);
+      appendedDraw = SUCCEEDED(hr);
+    }
+  } else if (hr == S_FALSE) {
+    hr = appendDrawPrimitiveRecord(type, startVertex, count);
+    appendedDraw = SUCCEEDED(hr);
+  }
+  if (SUCCEEDED(hr) && appendedDraw) {
+    markBoundRenderTargetsAutogenDirtyIfNeeded();
+    if (!swvpDraw.vertices.empty()) {
+      clearPendingHotState();
+      recorderState_.peState.maintenance().pendingFvf() = true;
+      recorderState_.peState.maintenance().pendingVdecl() = true;
+      if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
+    }
+  }
+  return hr;
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::drawIndexedPrimitiveSlowLocked(
+    D3DPRIMITIVETYPE type, INT baseVertex, UINT minVertex, UINT numVertices, UINT startIndex,
+    UINT count) noexcept {
+  if (deviceNotReset_) return D3DERR_DEVICELOST;
+  dxmt9DeviceDebugLog(
+      "device_draw_indexed_primitive device=%p type=%u base=%d min=%u num=%u startIndex=%u "
+      "count=%u",
+      this, (unsigned)type, baseVertex, minVertex, numVertices, startIndex, count);
+  if (recorderState_.peState.pendingRenderStatesTyped().size() >
+      D9C_DRAW_PACKET_MAX_RENDER_STATES) {
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+  }
+  if (!softwareVertexProcessing_) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+    const HRESULT hr =
+        appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices, startIndex,
+                                         count);
+    if (SUCCEEDED(hr)) {
+      markBoundRenderTargetsAutogenDirtyIfNeeded();
+    }
+    return hr;
+  }
+  SoftwareFfpDrawData swvpDraw{};
+  std::vector<std::uint8_t> swvpIndices{};
+  D3DFORMAT swvpIndexFormat = D3DFMT_UNKNOWN;
+  HRESULT hr = prepareSoftwareDrawCandidate([&] {
+    HRESULT candidateHr =
+        trySoftwareFfpDrawIndexedPrimitive(type, baseVertex, minVertex, numVertices, startIndex,
+                                           count, swvpDraw, swvpIndices, swvpIndexFormat);
+    if (candidateHr == S_FALSE) {
+      candidateHr = trySoftwareProgrammableDrawIndexedPrimitive(
+          type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
+          swvpIndexFormat);
+    }
+    if (candidateHr == S_OK) {
+      candidateHr =
+          filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, swvpIndices, swvpIndexFormat);
+    }
+    return candidateHr;
+  });
+  if (SUCCEEDED(hr)) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+  }
+  bool appendedDraw = false;
+  if (hr == S_OK) {
+    dxmt9DeviceDebugLog(
+        "device_draw_indexed_primitive swvp_fallback device=%p fvf=0x%x stride=%u "
+        "vertexBytes=%zu indexBytes=%zu",
+        this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size(),
+        swvpIndices.size());
+    const UINT swvpNumVertices =
+        swvpDraw.stride ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
+                        : numVertices;
+    const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
+    if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && !swvpIndices.empty()) {
+      hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
+          swvpDraw.primitiveType, 0, swvpNumVertices, swvpPrimitiveCount, swvpIndices.data(),
+          swvpIndexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true, swvpDraw.fvf,
+          swvpDraw.bypassVertexShader);
+      appendedDraw = SUCCEEDED(hr);
+    }
+  } else if (hr == S_FALSE) {
+    hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices, startIndex,
+                                          count);
+    appendedDraw = SUCCEEDED(hr);
+  }
+  if (SUCCEEDED(hr) && appendedDraw) {
+    markBoundRenderTargetsAutogenDirtyIfNeeded();
+    if (!swvpDraw.vertices.empty()) {
+      clearPendingHotState();
+      recorderState_.peState.maintenance().pendingFvf() = true;
+      recorderState_.peState.maintenance().pendingVdecl() = true;
+      recorderState_.peState.maintenance().pendingIb() = indexBuf_ != nullptr;
+      if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
+    }
+  }
+  return hr;
+}
+
 // Only the public UP entry points perform this implicit live-state transition.
 // A regular draw lowered to UP for software processing keeps its app bindings.
 // Do not route through public setters, which would record a StateBlock entry
@@ -1089,6 +1246,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
     }
     return hr;
   }
+  return drawPrimitiveUpSlowLocked(type, count, pData, stride);
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::drawPrimitiveUpSlowLocked(
+    D3DPRIMITIVETYPE type, UINT count, const void* pData, UINT stride) noexcept {
   if (deviceNotReset_) return D3DERR_DEVICELOST;
   dxmt9DeviceDebugLog("device_draw_primitive_up device=%p type=%u count=%u data=%p stride=%u", this,
                       (unsigned)type, count, pData, stride);
@@ -1174,6 +1336,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     }
     return hr;
   }
+  return drawIndexedPrimitiveUpSlowLocked(type, minVertex, numVertices, count, pIdxData, idxFmt,
+                                          pVtxData, stride);
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::drawIndexedPrimitiveUpSlowLocked(
+    D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* pIdxData,
+    D3DFORMAT idxFmt, const void* pVtxData, UINT stride) noexcept {
   if (deviceNotReset_) return D3DERR_DEVICELOST;
   if (!pIdxData || !pVtxData || stride == 0u || numVertices == 0u) return D3DERR_INVALIDCALL;
   dxmt9DeviceDebugLog(

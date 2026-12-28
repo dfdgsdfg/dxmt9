@@ -9,6 +9,7 @@
 #include "d3d9_pe_hot_child_header.hpp"
 #include "d3d9_pe_hot_knobs.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 
 #include "d3d9_pe_buffer_readonly_cache.hpp"
 #include "d3d9_pe_buffer_hazard.hpp"
@@ -35,6 +36,43 @@ void publishBufferVtable(std::atomic<const void*>& slot, Interface* iface) noexc
   if (!iface) return;
   dxmt9::d3d9::pe::publishImmutableOncePtr(slot, *reinterpret_cast<const void* const*>(iface));
 }
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
+
+[[gnu::noinline]] void copyBufferBytesNv(void* dst, const void* src, std::size_t bytes) noexcept {
+  if (bytes > 0u) {
+    std::memcpy(dst, src, bytes);
+  }
+}
+
+[[gnu::noinline]] void overlayBufferRangeNv(std::byte* dstBuf, UINT dstOff, UINT dstSize,
+                                            const std::byte* srcBuf, UINT srcOff,
+                                            UINT srcSize) noexcept {
+  if (!dstBuf || !srcBuf || srcSize == 0u || dstSize == 0u) return;
+  const std::uint64_t dStart = dstOff;
+  const std::uint64_t dEnd = dStart + dstSize;
+  const std::uint64_t sStart = srcOff;
+  const std::uint64_t sEnd = sStart + srcSize;
+  const std::uint64_t oStart = std::max(dStart, sStart);
+  const std::uint64_t oEnd = std::min(dEnd, sEnd);
+  if (oEnd > oStart) {
+    std::memcpy(dstBuf + (oStart - dStart), srcBuf + (oStart - sStart),
+                static_cast<std::size_t>(oEnd - oStart));
+  }
+}
+
+[[gnu::noinline]] void commitNestedBufferDiffBytesNv(std::byte* dstBytes, const std::byte* srcBytes,
+                                                     const std::byte* baselineBytes,
+                                                     UINT size) noexcept {
+  for (UINT k = 0u; k < size; ++k) {
+    if (srcBytes[k] != baselineBytes[k]) {
+      dstBytes[k] = srcBytes[k];
+    }
+  }
+}
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_END
+
 }  // namespace
 
 template <typename T, typename... Args>
@@ -278,7 +316,8 @@ struct D3D9PeBufferLockState {
         switch (state.lockMode) {
           case dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache:
             if (state.readonlyCache.dataFor(off)) {
-              std::memcpy(entry.storage.data(), state.readonlyCache.dataFor(off), effectiveSize);
+              copyBufferBytesNv(entry.storage.data(), state.readonlyCache.dataFor(off),
+                                effectiveSize);
             } else {
               const HRESULT seedHr = hr32(
                   dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
@@ -288,8 +327,9 @@ struct D3D9PeBufferLockState {
           case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
             if (state.mappedPtr && off <= state.mappedSize &&
                 effectiveSize <= state.mappedSize - off) {
-              std::memcpy(entry.storage.data(),
-                          static_cast<const std::byte*>(state.mappedPtr) + off, effectiveSize);
+              copyBufferBytesNv(entry.storage.data(),
+                                static_cast<const std::byte*>(state.mappedPtr) + off,
+                                effectiveSize);
             } else {
               const HRESULT seedHr = hr32(
                   dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
@@ -299,7 +339,8 @@ struct D3D9PeBufferLockState {
           case dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror:
             if (state.dynamicMirrorValid && off <= state.dynamicMirror.size() &&
                 effectiveSize <= state.dynamicMirror.size() - off) {
-              std::memcpy(entry.storage.data(), state.dynamicMirror.data() + off, effectiveSize);
+              copyBufferBytesNv(entry.storage.data(), state.dynamicMirror.data() + off,
+                                effectiveSize);
             } else {
               const HRESULT seedHr = hr32(
                   dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
@@ -315,26 +356,15 @@ struct D3D9PeBufferLockState {
             break;
           }
         }
-        auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf) noexcept {
-          if (!srcBuf || srcSize == 0u) return;
-          const std::uint64_t dStart = off;
-          const std::uint64_t dEnd = dStart + effectiveSize;
-          const std::uint64_t sStart = srcOff;
-          const std::uint64_t sEnd = sStart + srcSize;
-          const std::uint64_t oStart = std::max(dStart, sStart);
-          const std::uint64_t oEnd = std::min(dEnd, sEnd);
-          if (oEnd > oStart) {
-            std::memcpy(entry.storage.data() + (oStart - dStart), srcBuf + (oStart - sStart),
-                        static_cast<std::size_t>(oEnd - oStart));
-          }
-        };
         if (state.mappingWritable && state.mappedPtr) {
-          overlayRange(state.mappedOffset, state.mappedSize,
-                       static_cast<const std::byte*>(state.mappedPtr));
+          overlayBufferRangeNv(entry.storage.data(), off, effectiveSize,
+                               static_cast<const std::byte*>(state.mappedPtr), state.mappedOffset,
+                               state.mappedSize);
         }
         for (const auto& prior : state.nestedLocks) {
           if (prior.writable && prior.size > 0u) {
-            overlayRange(prior.offset, prior.size, prior.storage.data());
+            overlayBufferRangeNv(entry.storage.data(), off, effectiveSize, prior.storage.data(),
+                                 prior.offset, prior.size);
           }
         }
         entry.baseline = entry.storage;
@@ -594,8 +624,8 @@ struct D3D9PeBufferLockState {
           if (state.directRing.active && state.directRing.activeSlab < state.directRing.slabCount &&
               state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
               state.directRing.slabSize >= prevValidEnd) {
-            std::memcpy(state.dynamicMirror.data(),
-                        state.directRing.slabPtrs[state.directRing.activeSlab], prevValidEnd);
+            copyBufferBytesNv(state.dynamicMirror.data(),
+                              state.directRing.slabPtrs[state.directRing.activeSlab], prevValidEnd);
           } else {
             const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
             if (FAILED(stagedFlushHr) ||
@@ -860,14 +890,10 @@ struct D3D9PeBufferLockState {
         return D3DERR_INVALIDCALL;
       }
       if (entry.baseline.size() == entry.size && (entry.flags & D3DLOCK_DISCARD) == 0u) {
-        auto* dstBytes = static_cast<std::byte*>(dstPtr);
-        for (UINT k = 0u; k < entry.size; ++k) {
-          if (entry.storage[k] != entry.baseline[k]) {
-            dstBytes[k] = entry.storage[k];
-          }
-        }
+        commitNestedBufferDiffBytesNv(static_cast<std::byte*>(dstPtr), entry.storage.data(),
+                                      entry.baseline.data(), entry.size);
       } else {
-        std::memcpy(dstPtr, entry.storage.data(), entry.size);
+        copyBufferBytesNv(dstPtr, entry.storage.data(), entry.size);
       }
       const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
       if (FAILED(unlockHr)) return unlockHr;
@@ -927,7 +953,7 @@ struct D3D9PeBufferLockState {
               (void)dxmt9c_buffer_unlock(buffer);
               return D3DERR_INVALIDCALL;
             }
-            std::memcpy(dstPtr, state.dynamicMirror.data(), fallbackSize);
+            copyBufferBytesNv(dstPtr, state.dynamicMirror.data(), fallbackSize);
             const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
             if (FAILED(unlockHr)) return unlockHr;
           }

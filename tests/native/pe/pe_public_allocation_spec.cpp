@@ -82,28 +82,57 @@ void testProductionDrawCandidateBindings() {
   check(hotInput.good(), "production hot draw source is available for the binding audit");
   const std::string hotSource{std::istreambuf_iterator<char>(hotInput),
                               std::istreambuf_iterator<char>()};
-  constexpr std::array<std::string_view, 4> drawNames{"DrawPrimitive", "DrawIndexedPrimitive",
-                                                      "DrawPrimitiveUP", "DrawIndexedPrimitiveUP"};
-  for (const auto drawName : drawNames) {
-    const bool inlineOwner = drawName == "DrawIndexedPrimitive";
+  struct DrawBinding {
+    std::string_view name;
+    bool inlineOwner;
+    std::string_view wrapperName;
+    std::string_view slowHelperName;
+  };
+  constexpr std::array<DrawBinding, 4> drawBindings{{
+      {"DrawPrimitive", false, "drawPrimitiveCore", "drawPrimitiveSlowLocked"},
+      {"DrawIndexedPrimitive", true, "", "drawIndexedPrimitiveSlowLocked"},
+      {"DrawPrimitiveUP", false, "", "drawPrimitiveUpSlowLocked"},
+      {"DrawIndexedPrimitiveUP", false, "", "drawIndexedPrimitiveUpSlowLocked"},
+  }};
+  for (const auto& binding : drawBindings) {
     const std::string signature = std::string("HRESULT STDMETHODCALLTYPE ") +
-                                  (inlineOwner ? "" : "D3D9DeviceImpl::") + std::string(drawName) +
-                                  "(";
-    const std::string& publicOwner = inlineOwner ? source : hotSource;
+                                  (binding.inlineOwner ? "" : "D3D9DeviceImpl::") +
+                                  std::string(binding.name) + "(";
+    const std::string& publicOwner = binding.inlineOwner ? source : hotSource;
     const std::size_t publicBegin = publicOwner.find(signature);
     check(publicBegin != std::string::npos,
           "production draw entry is present for the binding audit");
-    const std::string& bodyOwner = drawName == "DrawPrimitive" ? source : publicOwner;
-    const std::size_t begin =
-        drawName == "DrawPrimitive" ? bodyOwner.find("HRESULT drawPrimitiveCore") : publicBegin;
-    check(begin != std::string::npos, "production draw entry is present for the binding audit");
-    if (drawName == "DrawPrimitive") {
-      check(publicOwner.find("drawPrimitiveCore", publicBegin) != std::string::npos,
+    const std::size_t publicNext =
+        publicOwner.find("HRESULT STDMETHODCALLTYPE ", publicBegin + signature.size());
+    const std::string publicBody = publicOwner.substr(
+        publicBegin, publicNext == std::string::npos ? std::string::npos : publicNext - publicBegin);
+    if (!binding.wrapperName.empty()) {
+      check(publicBody.find(binding.wrapperName) != std::string::npos,
             "DrawPrimitive routes through the shared draw core");
+      const std::size_t wrapperBegin = source.find(std::string("HRESULT ") +
+                                                   std::string(binding.wrapperName));
+      check(wrapperBegin != std::string::npos,
+            "shared draw core is present for the binding audit");
+      const std::size_t wrapperNext = source.find("HRESULT STDMETHODCALLTYPE ", wrapperBegin);
+      const std::string wrapperBody = source.substr(
+          wrapperBegin,
+          wrapperNext == std::string::npos ? std::string::npos : wrapperNext - wrapperBegin);
+      check(wrapperBody.find(binding.slowHelperName) != std::string::npos,
+            "shared draw core routes its SWVP tail through the outlined slow helper");
+    } else {
+      check(publicBody.find(binding.slowHelperName) != std::string::npos,
+            "public draw entry routes its SWVP tail through the outlined slow helper");
     }
-    const std::size_t next = bodyOwner.find("HRESULT STDMETHODCALLTYPE ", begin + signature.size());
+    const std::string slowSignature =
+        std::string("D3D9DeviceImpl::") + std::string(binding.slowHelperName) + "(";
+    const std::size_t begin = hotSource.find(slowSignature);
+    check(begin != std::string::npos, "outlined SWVP slow helper is present for the binding audit");
+    const std::size_t nextMethod = hotSource.find("D3D9DeviceImpl::", begin + slowSignature.size());
+    const std::size_t nextCom =
+        hotSource.find("HRESULT STDMETHODCALLTYPE ", begin + slowSignature.size());
+    const std::size_t next = std::min(nextMethod, nextCom);
     const std::string body =
-        bodyOwner.substr(begin, next == std::string::npos ? std::string::npos : next - begin);
+        hotSource.substr(begin, next == std::string::npos ? std::string::npos : next - begin);
     const std::size_t phase = body.find("prepareSoftwareDrawCandidate([&]");
     check(phase != std::string::npos, "every public SWVP draw enters the shared candidate phase");
     const std::size_t transform = body.find("trySoftware");
