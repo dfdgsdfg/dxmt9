@@ -39,8 +39,11 @@ IMAGE_FILE_MACHINE_AMD64 = 0x8664
 PE32_MAGIC = 0x010B
 PE32PLUS_MAGIC = 0x020B
 
+IMAGE_DIRECTORY_ENTRY_SECURITY = 4
 IMAGE_DIRECTORY_ENTRY_BASERELOC = 5
+IMAGE_DIRECTORY_ENTRY_DEBUG = 6
 IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG = 10
+IMAGE_DEBUG_DIRECTORY_SIZE = 28
 
 IMAGE_REL_BASED_ABSOLUTE = 0
 IMAGE_REL_BASED_HIGHLOW = 3
@@ -97,6 +100,8 @@ class PeLayout:
     pe_offset: int
     opt_header_offset: int
     num_sections: int
+    ptr_to_symbol_table_offset: int
+    ptr_to_symbol_table: int
     opt_header_size: int
     section_table_offset: int
     image_base: int
@@ -104,6 +109,8 @@ class PeLayout:
     file_alignment: int
     size_of_image_offset: int
     size_of_image: int
+    size_of_headers_offset: int
+    size_of_headers: int
     checksum_offset: int
     data_dir_offset: int
     num_data_dirs: int
@@ -173,9 +180,10 @@ def _parse_pe(data: bytes | bytearray, path: Path) -> PeLayout:
     if data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
         raise ValueError(f"{path}: missing PE\\0\\0 signature at 0x{pe_offset:x}")
 
-    machine, num_sections, _, _, _, opt_header_size, _ = struct.unpack_from(
+    machine, num_sections, _, ptr_to_symbol_table, _, opt_header_size, _ = struct.unpack_from(
         "<HHIIIHH", data, pe_offset + 4
     )
+    ptr_to_symbol_table_offset = pe_offset + 12
     if machine not in (IMAGE_FILE_MACHINE_I386, IMAGE_FILE_MACHINE_AMD64):
         raise ValueError(
             f"{path}: unsupported PE machine 0x{machine:04x} (expected x86 or x86_64)"
@@ -191,6 +199,8 @@ def _parse_pe(data: bytes | bytearray, path: Path) -> PeLayout:
         section_alignment, file_alignment = struct.unpack_from("<II", data, opt_offset + 32)
         size_of_image_offset = opt_offset + 56
         (size_of_image,) = struct.unpack_from("<I", data, size_of_image_offset)
+        size_of_headers_offset = opt_offset + 60
+        (size_of_headers,) = struct.unpack_from("<I", data, size_of_headers_offset)
         checksum_offset = opt_offset + 64
         (num_data_dirs,) = struct.unpack_from("<I", data, opt_offset + 92)
         data_dir_offset = opt_offset + 96
@@ -200,6 +210,8 @@ def _parse_pe(data: bytes | bytearray, path: Path) -> PeLayout:
         section_alignment, file_alignment = struct.unpack_from("<II", data, opt_offset + 32)
         size_of_image_offset = opt_offset + 56
         (size_of_image,) = struct.unpack_from("<I", data, size_of_image_offset)
+        size_of_headers_offset = opt_offset + 60
+        (size_of_headers,) = struct.unpack_from("<I", data, size_of_headers_offset)
         checksum_offset = opt_offset + 64
         (num_data_dirs,) = struct.unpack_from("<I", data, opt_offset + 108)
         data_dir_offset = opt_offset + 112
@@ -237,6 +249,8 @@ def _parse_pe(data: bytes | bytearray, path: Path) -> PeLayout:
         pe_offset=pe_offset,
         opt_header_offset=opt_offset,
         num_sections=num_sections,
+        ptr_to_symbol_table_offset=ptr_to_symbol_table_offset,
+        ptr_to_symbol_table=ptr_to_symbol_table,
         opt_header_size=opt_header_size,
         section_table_offset=section_table_offset,
         image_base=image_base,
@@ -244,6 +258,8 @@ def _parse_pe(data: bytes | bytearray, path: Path) -> PeLayout:
         file_alignment=file_alignment,
         size_of_image_offset=size_of_image_offset,
         size_of_image=size_of_image,
+        size_of_headers_offset=size_of_headers_offset,
+        size_of_headers=size_of_headers,
         checksum_offset=checksum_offset,
         data_dir_offset=data_dir_offset,
         num_data_dirs=num_data_dirs,
@@ -492,6 +508,68 @@ def check_volatile_metadata(
     _run_disasm_audit(path, llvm_objdump, no_disasm_audit)
 
 
+def _grow_header_slack(
+    data: bytearray, layout: PeLayout, needed_end: int, path: Path
+) -> PeLayout:
+    """Shift raw section payloads down by `FileAlignment` when section table is full."""
+    min_raw = min((s.raw_offset for s in layout.sections if s.raw_offset > 0), default=0)
+    if needed_end <= min_raw:
+        return layout
+    if min_raw == 0 or layout.file_alignment == 0:
+        raise ValueError(
+            f"{path}: cannot grow header slack (min_raw=0x{min_raw:x}, "
+            f"file_alignment=0x{layout.file_alignment:x})"
+        )
+    sec_off, sec_size = layout.data_dir(data, IMAGE_DIRECTORY_ENTRY_SECURITY)
+    if sec_off != 0 or sec_size != 0:
+        raise ValueError(
+            f"{path}: cannot grow header slack on signed PE "
+            f"(SECURITY dir=0x{sec_off:x}+0x{sec_size:x})"
+        )
+
+    delta = _align_up(needed_end - min_raw, layout.file_alignment)
+    new_size_of_headers = _align_up(
+        max(layout.size_of_headers, min_raw) + delta, layout.file_alignment
+    )
+    min_va = min((s.virtual_address for s in layout.sections if s.virtual_address > 0), default=0)
+    if min_va > 0 and new_size_of_headers > min_va:
+        raise ValueError(
+            f"{path}: grown SizeOfHeaders 0x{new_size_of_headers:x} overlaps first section VA "
+            f"0x{min_va:x}"
+        )
+
+    # Patch IMAGE_DIRECTORY_ENTRY_DEBUG raw pointers before shifting bytes.
+    dbg_rva, dbg_size = layout.data_dir(data, IMAGE_DIRECTORY_ENTRY_DEBUG)
+    if dbg_rva != 0 and dbg_size != 0:
+        dbg_off = layout.rva_to_offset(dbg_rva)
+        if dbg_off is None or dbg_off + dbg_size > len(data):
+            raise ValueError(f"{path}: debug directory RVA 0x{dbg_rva:x} out of file bounds")
+        if dbg_size % IMAGE_DEBUG_DIRECTORY_SIZE != 0:
+            raise ValueError(
+                f"{path}: debug directory size 0x{dbg_size:x} not a multiple of "
+                f"{IMAGE_DEBUG_DIRECTORY_SIZE}"
+            )
+        for entry_off in range(dbg_off, dbg_off + dbg_size, IMAGE_DEBUG_DIRECTORY_SIZE):
+            (raw_ptr,) = struct.unpack_from("<I", data, entry_off + 24)
+            if raw_ptr >= min_raw:
+                struct.pack_into("<I", data, entry_off + 24, raw_ptr + delta)
+
+    struct.pack_into("<I", data, layout.size_of_headers_offset, new_size_of_headers)
+    if layout.ptr_to_symbol_table >= min_raw:
+        struct.pack_into(
+            "<I", data, layout.ptr_to_symbol_table_offset, layout.ptr_to_symbol_table + delta
+        )
+
+    for sec in layout.sections:
+        for field_rel in (20, 24, 28):
+            (val,) = struct.unpack_from("<I", data, sec.header_offset + field_rel)
+            if val >= min_raw:
+                struct.pack_into("<I", data, sec.header_offset + field_rel, val + delta)
+
+    data[min_raw:min_raw] = b"\x00" * delta
+    return _parse_pe(data, path)
+
+
 def stamp_volatile_metadata(
     path: Path, *, llvm_objdump: Path | None = None, no_disasm_audit: bool = False
 ) -> bool:
@@ -512,12 +590,10 @@ def stamp_volatile_metadata(
         raise ValueError(f"{path}: .voltbl already exists while VolatileMetadataPointer is 0")
 
     new_hdr_off = layout.section_table_offset + layout.num_sections * SECTION_HEADER_SIZE
-    min_raw = min((s.raw_offset for s in layout.sections if s.raw_offset > 0), default=0)
-    if new_hdr_off + SECTION_HEADER_SIZE > min_raw:
-        raise ValueError(
-            f"{path}: insufficient header slack for .voltbl section header "
-            f"(need 0x{new_hdr_off + SECTION_HEADER_SIZE:x} <= 0x{min_raw:x})"
-        )
+    layout = _grow_header_slack(data, layout, new_hdr_off + SECTION_HEADER_SIZE, path)
+    textnv = _validate_textnv(layout, path)
+    lc_rva, _, lc_off, _ = _read_load_config(data, layout, path)
+    new_hdr_off = layout.section_table_offset + layout.num_sections * SECTION_HEADER_SIZE
 
     voltbl_rva = _align_up(
         max((s.virtual_address + s.span_size for s in layout.sections), default=0),

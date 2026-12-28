@@ -29,6 +29,10 @@ def build_synthetic_pe(
     same_page_reloc: bool = False,
     textnv_chars: int = SVM.IMAGE_SCN_CNT_CODE | SVM.IMAGE_SCN_MEM_EXECUTE,
     include_textnv: bool = True,
+    pe_off: int = 0x80,
+    extra_dummy_sections: int = 0,
+    with_debug_dir: bool = False,
+    with_coff_symtab: bool = False,
 ) -> None:
     file_align = 0x200
     sec_align = 0x1000
@@ -36,7 +40,6 @@ def build_synthetic_pe(
     machine = SVM.IMAGE_FILE_MACHINE_AMD64 if is_64bit else SVM.IMAGE_FILE_MACHINE_I386
     magic = SVM.PE32PLUS_MAGIC if is_64bit else SVM.PE32_MAGIC
     opt_size = 0xF0 if is_64bit else 0xE0
-    pe_off = 0x80
 
     sections: list[tuple[bytes, int, int, bytes, int]] = [
         (b".text\x00\x00\x00", 0x1000, 0x100, b"\xC3" * 0x100, SVM.IMAGE_SCN_CNT_CODE | SVM.IMAGE_SCN_MEM_EXECUTE),
@@ -50,6 +53,13 @@ def build_synthetic_pe(
     lc_size = 0x138 if is_64bit else 0xBC
     rdata = bytearray(lc_size)
     struct.pack_into("<I", rdata, 0, lc_size)
+    dbg_entry_rel = 0
+    dbg_marker_rel = 0
+    if with_debug_dir:
+        dbg_entry_rel = len(rdata)
+        rdata.extend(b"\x00" * SVM.IMAGE_DEBUG_DIRECTORY_SIZE)
+        dbg_marker_rel = len(rdata)
+        rdata.extend(b"RSDS_TEST_MARK")
     sections.append((b".rdata\x00\x00", rdata_rva, len(rdata), bytes(rdata), SVM.IMAGE_SCN_CNT_INITIALIZED_DATA | SVM.IMAGE_SCN_MEM_READ))
     next_rva += 0x1000
 
@@ -61,7 +71,12 @@ def build_synthetic_pe(
     sections.append((b".reloc\x00\x00", reloc_rva, len(reloc), reloc, SVM.IMAGE_SCN_CNT_INITIALIZED_DATA | SVM.IMAGE_SCN_MEM_READ))
     next_rva += 0x1000
 
-    # Headers fit in 0x400 so there is ample slack for adding .voltbl.
+    for idx in range(extra_dummy_sections):
+        name = f".pad{idx:02d}".encode("ascii").ljust(8, b"\x00")
+        sections.append((name, next_rva, 0x10, b"\x00" * 0x10, SVM.IMAGE_SCN_CNT_INITIALIZED_DATA | SVM.IMAGE_SCN_MEM_READ))
+        next_rva += 0x1000
+
+    # Headers fit in 0x400 so there is ample slack for adding .voltbl unless extra sections fill it.
     headers_raw = 0x400
     buf = bytearray(headers_raw)
     buf[0:2] = b"MZ"
@@ -91,11 +106,22 @@ def build_synthetic_pe(
 
     struct.pack_into("<II", buf, dd_off + SVM.IMAGE_DIRECTORY_ENTRY_BASERELOC * 8, reloc_rva, len(reloc))
     struct.pack_into("<II", buf, dd_off + SVM.IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG * 8, rdata_rva, lc_size)
+    if with_debug_dir:
+        struct.pack_into(
+            "<II",
+            buf,
+            dd_off + SVM.IMAGE_DIRECTORY_ENTRY_DEBUG * 8,
+            rdata_rva + dbg_entry_rel,
+            SVM.IMAGE_DEBUG_DIRECTORY_SIZE,
+        )
 
     sec_tbl_off = opt_off + opt_size
     cur_raw = headers_raw
+    rdata_raw_off = 0
     for idx, (name, vaddr, vsize, payload, chars) in enumerate(sections):
         rsize = SVM._align_up(len(payload), file_align)
+        if name == b".rdata\x00\x00":
+            rdata_raw_off = cur_raw
         struct.pack_into(
             "<8sIIIIIIHHI",
             buf,
@@ -115,6 +141,28 @@ def build_synthetic_pe(
         if rsize > len(payload):
             buf.extend(b"\x00" * (rsize - len(payload)))
         cur_raw += rsize
+
+    if with_debug_dir:
+        dbg_raw_off = rdata_raw_off + dbg_entry_rel
+        marker_raw_off = rdata_raw_off + dbg_marker_rel
+        struct.pack_into(
+            "<IIHHIIII",
+            buf,
+            dbg_raw_off,
+            0,
+            0,
+            0,
+            0,
+            2,  # IMAGE_DEBUG_TYPE_CODEVIEW
+            len(b"RSDS_TEST_MARK"),
+            rdata_rva + dbg_marker_rel,
+            marker_raw_off,
+        )
+
+    if with_coff_symtab:
+        symtab_off = len(buf)
+        buf.extend(b"COFFSYMS")
+        struct.pack_into("<I", buf, pe_off + 12, symtab_off)
 
     path.write_bytes(buf)
 
@@ -216,6 +264,66 @@ class StampVolatileMetadataTests(unittest.TestCase):
         self._assert_roundtrip(is_64bit=False, with_builtin_sig=True, same_page_reloc=True)
         self._assert_roundtrip(is_64bit=True, with_builtin_sig=False, same_page_reloc=False)
         self._assert_roundtrip(is_64bit=True, with_builtin_sig=True, same_page_reloc=True)
+
+    def test_stamp_grows_header_slack_when_section_table_full(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dll = root / "d3d9.dll"
+            # 16 sections with pe_off=0x78 puts section table end at 0x170 + 16*0x28 = 0x3F0,
+            # so appending .voltbl needs 0x418 > 0x400 and forces +0x200 header-slack growth.
+            build_synthetic_pe(
+                dll,
+                is_64bit=False,
+                with_builtin_sig=True,
+                pe_off=0x78,
+                extra_dummy_sections=12,
+                with_debug_dir=True,
+                with_coff_symtab=True,
+            )
+            pre_layout = SVM._parse_pe(dll.read_bytes(), dll)
+            self.assertEqual(pre_layout.num_sections, 16)
+            self.assertEqual(pre_layout.size_of_headers, 0x400)
+            pre_raw_offsets = {s.name: s.raw_offset for s in pre_layout.sections}
+
+            changed = SVM.stamp_volatile_metadata(dll, no_disasm_audit=True)
+            self.assertTrue(changed)
+            SVM.check_volatile_metadata(dll, no_disasm_audit=True)
+
+            sig_chk = subprocess.run(
+                [sys.executable, str(BUILTIN_SCRIPT), "--check", str(dll)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(sig_chk.returncode, 0, msg=sig_chk.stderr)
+
+            data = dll.read_bytes()
+            post_layout = SVM._parse_pe(data, dll)
+            self.assertEqual(post_layout.size_of_headers, 0x600)
+            self.assertEqual(post_layout.num_sections, 17)
+            for name, old_off in pre_raw_offsets.items():
+                sec = post_layout.find_section(name)
+                self.assertIsNotNone(sec)
+                assert sec is not None
+                self.assertEqual(sec.raw_offset, old_off + 0x200)
+
+            self.assertEqual(
+                data[post_layout.ptr_to_symbol_table : post_layout.ptr_to_symbol_table + 8],
+                b"COFFSYMS",
+            )
+            dbg_rva, dbg_size = post_layout.data_dir(data, SVM.IMAGE_DIRECTORY_ENTRY_DEBUG)
+            self.assertEqual(dbg_size, SVM.IMAGE_DEBUG_DIRECTORY_SIZE)
+            dbg_off = post_layout.rva_to_offset(dbg_rva)
+            assert dbg_off is not None
+            (dbg_raw_ptr,) = struct.unpack_from("<I", data, dbg_off + 24)
+            self.assertEqual(
+                data[dbg_raw_ptr : dbg_raw_ptr + len(b"RSDS_TEST_MARK")],
+                b"RSDS_TEST_MARK",
+            )
+
+            # Second stamp must be idempotent.
+            self.assertFalse(SVM.stamp_volatile_metadata(dll, no_disasm_audit=True))
+            self.assertEqual(dll.read_bytes(), data)
 
     def test_check_rejects_corrupted_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

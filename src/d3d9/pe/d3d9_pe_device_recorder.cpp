@@ -35,9 +35,27 @@ std::uint64_t pePerfQpcNow() noexcept {
 std::uint64_t pePerfElapsedNs(std::uint64_t begin, std::uint64_t end) noexcept {
   const std::uint64_t frequency = dxmt9::d3d9::pe::peHotKnobs.perfQpcFrequency;
   if (begin == 0u || end < begin || frequency == 0u) return 0u;
-  const long double ns =
-      static_cast<long double>(end - begin) * 1000000000.0L / static_cast<long double>(frequency);
-  return ns >= static_cast<long double>(UINT64_MAX) ? UINT64_MAX : static_cast<std::uint64_t>(ns);
+  constexpr std::uint64_t kNsPerSec = 1000000000ull;
+  const std::uint64_t delta = end - begin;
+  const std::uint64_t wholeSec = delta / frequency;
+  if (wholeSec > UINT64_MAX / kNsPerSec) return UINT64_MAX;
+  const std::uint64_t rem = delta % frequency;
+  std::uint64_t fracNs = 0u;
+  if (rem <= UINT64_MAX / kNsPerSec) {
+    fracNs = (rem * kNsPerSec) / frequency;
+  } else {
+    // Only reachable when frequency > ~1.84e10 Hz; scale both operands down
+    // equally until rem * kNsPerSec fits in uint64_t (pure integer, zero x87).
+    std::uint64_t scaledRem = rem;
+    std::uint64_t scaledFreq = frequency;
+    while (scaledRem > UINT64_MAX / kNsPerSec) {
+      scaledRem >>= 1u;
+      scaledFreq >>= 1u;
+    }
+    fracNs = scaledFreq != 0u ? (scaledRem * kNsPerSec) / scaledFreq : 0u;
+  }
+  const std::uint64_t wholeNs = wholeSec * kNsPerSec;
+  return fracNs > (UINT64_MAX - wholeNs) ? UINT64_MAX : (wholeNs + fracNs);
 }
 
 bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
