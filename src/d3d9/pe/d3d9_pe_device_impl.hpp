@@ -432,7 +432,10 @@ static constexpr DWORD kReszDepthResolveSentinel = 0x7FA05000u;
  * D3D9DeviceImpl — IDirect3DDevice9Ex
  * ========================================================================= */
 
+class Dxmt9InternalD3D9DeviceTearOff;
+
 class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
+  friend class Dxmt9InternalD3D9DeviceTearOff;
   friend struct D3D9PeStateBlockContext;
   friend struct D3D9PeBufferContext;
   friend struct D3D9PeSurfaceTextureContext;
@@ -747,6 +750,13 @@ private:
       TextureStageIndex stageKey, TextureStageStateType typeKey, DWORD value) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT setSamplerStateRecordingLocked(
       SamplerIndex samplerIndexKeyVal, SamplerStateType stateTypeKeyVal, DWORD value) noexcept;
+  HRESULT setFvfLocked(DWORD fvf) noexcept;
+  __attribute__((always_inline)) HRESULT setVertexDeclarationLocked(
+      IDirect3DVertexDeclaration9* pVD) noexcept;
+  __attribute__((always_inline)) HRESULT setVertexShaderLocked(
+      IDirect3DVertexShader9* pVS) noexcept;
+  HRESULT setRenderTargetLocked(DWORD idx, IDirect3DSurface9* pSurf) noexcept;
+  HRESULT setDepthStencilSurfaceLocked(IDirect3DSurface9* pSurf) noexcept;
 
   StateBlockTextureRef stateBlockTextureRef(IDirect3DBaseTexture9* value) const noexcept;
   StateBlockStreamSourceValue::BufferRef stateBlockBufferRef(

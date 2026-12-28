@@ -123,9 +123,19 @@ D3D8Device::D3D8Device(D3D8Factory* factory, d3d9::IDirect3DDevice9* inner, DWOR
   shadow_.swvp = ((behaviorFlags_ & D3DCREATE_SOFTWARE_VERTEXPROCESSING) != 0u);
   stateLockRequired_ =
       ((behaviorFlags_ & D3DCREATE_MULTITHREADED) != 0u) || d3d8ForceStateLockEnabled();
+  void* fastIface = nullptr;
+  if (dev9_ && SUCCEEDED(dev9_->QueryInterface(dxmt9::d3d9::pe::kIidDxmt9InternalD3D9Device,
+                                               &fastIface)) &&
+      fastIface != nullptr) {
+    fast9_ = static_cast<dxmt9::d3d9::pe::IDxmt9InternalD3D9Device*>(fastIface);
+  }
 }
 
 D3D8Device::~D3D8Device() {
+  if (fast9_) {
+    fast9_->Release();
+    fast9_ = nullptr;
+  }
   for (auto& slot : sbTable_) {
     if (!slot.has_value()) continue;
     if (slot->sb9) slot->sb9->Release();
@@ -384,8 +394,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateTexture(UINT width, UINT height, UIN
   const HRESULT hr = dev9_->CreateTexture(width, height, levels, usage, toD3d9Format(fmt),
                                           toD3d9Pool(pool), &tex9, nullptr);
   if (FAILED(hr) || !tex9) return hr;
-  *ppTex = wrapTexture(this, tex9);
-  tex9->Release();
+  *ppTex = adoptTexture(this, tex9);
   return *ppTex ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -399,8 +408,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateVolumeTexture(UINT width, UINT heigh
   const HRESULT hr = dev9_->CreateVolumeTexture(
       width, height, depth, levels, usage, toD3d9Format(fmt), toD3d9Pool(pool), &tex9, nullptr);
   if (FAILED(hr) || !tex9) return hr;
-  *ppTex = wrapVolumeTexture(this, tex9);
-  tex9->Release();
+  *ppTex = adoptVolumeTexture(this, tex9);
   return *ppTex ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -413,8 +421,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateCubeTexture(UINT edgeLen, UINT level
   const HRESULT hr = dev9_->CreateCubeTexture(edgeLen, levels, usage, toD3d9Format(fmt),
                                               toD3d9Pool(pool), &tex9, nullptr);
   if (FAILED(hr) || !tex9) return hr;
-  *ppTex = wrapCubeTexture(this, tex9);
-  tex9->Release();
+  *ppTex = adoptCubeTexture(this, tex9);
   return *ppTex ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -426,8 +433,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateVertexBuffer(UINT len, DWORD usage, 
   d3d9::IDirect3DVertexBuffer9* vb9 = nullptr;
   const HRESULT hr = dev9_->CreateVertexBuffer(len, usage, fvf, toD3d9Pool(pool), &vb9, nullptr);
   if (FAILED(hr) || !vb9) return hr;
-  *ppVB = wrapVertexBuffer(this, vb9);
-  vb9->Release();
+  *ppVB = adoptVertexBuffer(this, vb9);
   return *ppVB ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -440,8 +446,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateIndexBuffer(UINT len, DWORD usage, D
   const HRESULT hr =
       dev9_->CreateIndexBuffer(len, usage, toD3d9Format(fmt), toD3d9Pool(pool), &ib9, nullptr);
   if (FAILED(hr) || !ib9) return hr;
-  *ppIB = wrapIndexBuffer(this, ib9);
-  ib9->Release();
+  *ppIB = adoptIndexBuffer(this, ib9);
   return *ppIB ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -454,8 +459,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateRenderTarget(UINT width, UINT height
   const HRESULT hr = dev9_->CreateRenderTarget(width, height, toD3d9Format(fmt), toD3d9MsType(ms),
                                                0u, lockable, &surf9, nullptr);
   if (FAILED(hr) || !surf9) return hr;
-  *ppSurf = wrapSurface(this, surf9);
-  surf9->Release();
+  *ppSurf = adoptSurface(this, surf9);
   return *ppSurf ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -469,8 +473,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateDepthStencilSurface(UINT width, UINT
   const HRESULT hr = dev9_->CreateDepthStencilSurface(width, height, toD3d9Format(fmt),
                                                       toD3d9MsType(ms), 0u, FALSE, &surf9, nullptr);
   if (FAILED(hr) || !surf9) return hr;
-  *ppSurf = wrapSurface(this, surf9);
-  surf9->Release();
+  *ppSurf = adoptSurface(this, surf9);
   return *ppSurf ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -496,8 +499,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateImageSurface(UINT width, UINT height
     surf9->UnlockRect();
   }
 
-  *ppSurf = wrapSurface(this, surf9);
-  surf9->Release();
+  *ppSurf = adoptSurface(this, surf9);
   return *ppSurf ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -578,12 +580,17 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetFrontBuffer(IDirect3DSurface8* pDst) no
 
 HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderTarget(IDirect3DSurface8* pRT,
                                                       IDirect3DSurface8* pDS) noexcept {
+  d3d9::IDirect3DSurface9* rt9 = unwrapSurface(pRT);
+  d3d9::IDirect3DSurface9* ds9 = unwrapSurface(pDS);
+  if (__builtin_expect(fast9_ != nullptr, 1)) {
+    return fast9_->SetRenderTarget0AndDepthStencil(rt9, pRT != nullptr ? TRUE : FALSE, ds9);
+  }
   HRESULT hr = D3D_OK;
   if (pRT != nullptr) {
-    hr = dev9_->SetRenderTarget(0u, unwrapSurface(pRT));
+    hr = dev9_->SetRenderTarget(0u, rt9);
     if (FAILED(hr)) return hr;
   }
-  return dev9_->SetDepthStencilSurface(unwrapSurface(pDS));
+  return dev9_->SetDepthStencilSurface(ds9);
 }
 
 DXMT9_PE_EFFECT_PURE_END
@@ -816,13 +823,27 @@ DXMT9_PE_EFFECT_PURE_END
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Device::BeginStateBlock() noexcept {
+  assertStateThreadConfined();
+  if (__builtin_expect(stateLockRequired_, 0)) {
+    return beginStateBlockMtSlow();
+  }
+  if (recordingStateBlock_) return D3DERR_INVALIDCALL;
+  const HRESULT hr = dev9_->BeginStateBlock();
+  if (FAILED(hr)) return hr;
+  recordingStateBlock_ = true;
+  recordingMask_ = {};
+  recordingValues_ = {};
+  return D3D_OK;
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::beginStateBlockMtSlow() noexcept {
   {
-    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
+    std::lock_guard<std::mutex> lock(stateMutex_);
     if (recordingStateBlock_) return D3DERR_INVALIDCALL;
   }
   const HRESULT hr = dev9_->BeginStateBlock();
   if (FAILED(hr)) return hr;
-  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
+  std::lock_guard<std::mutex> lock(stateMutex_);
   recordingStateBlock_ = true;
   recordingMask_ = {};
   recordingValues_ = {};
@@ -831,13 +852,13 @@ HRESULT STDMETHODCALLTYPE D3D8Device::BeginStateBlock() noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D8Device::EndStateBlock(DWORD* pToken) noexcept {
   if (!pToken) return D3DERR_INVALIDCALL;
-  {
-    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
-    if (!recordingStateBlock_) return D3DERR_INVALIDCALL;
+  assertStateThreadConfined();
+  if (__builtin_expect(stateLockRequired_, 0)) {
+    return endStateBlockMtSlow(pToken);
   }
+  if (!recordingStateBlock_) return D3DERR_INVALIDCALL;
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
   const HRESULT hr = dev9_->EndStateBlock(&sb9);
-  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
   recordingStateBlock_ = false;
   if (FAILED(hr) || !sb9) return hr;
   if (nextSbToken_ == 0xffffffffu) {
@@ -845,7 +866,37 @@ HRESULT STDMETHODCALLTYPE D3D8Device::EndStateBlock(DWORD* pToken) noexcept {
     return E_OUTOFMEMORY;
   }
   const DWORD token = nextSbToken_++;
-  const std::size_t slot = static_cast<std::size_t>(*sbTokenToSlot(static_cast<std::uint32_t>(token)));
+  const std::size_t slot =
+      static_cast<std::size_t>(*sbTokenToSlot(static_cast<std::uint32_t>(token)));
+  if (sbTable_.size() <= slot) {
+    sbTable_.resize(slot + 1u);
+  }
+  sbTable_[slot].emplace(StateBlockEntry{
+      .sb9 = sb9,
+      .mask = recordingMask_,
+      .snapshot = recordingValues_,
+  });
+  *pToken = token;
+  return D3D_OK;
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::endStateBlockMtSlow(DWORD* pToken) noexcept {
+  {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!recordingStateBlock_) return D3DERR_INVALIDCALL;
+  }
+  d3d9::IDirect3DStateBlock9* sb9 = nullptr;
+  const HRESULT hr = dev9_->EndStateBlock(&sb9);
+  std::lock_guard<std::mutex> lock(stateMutex_);
+  recordingStateBlock_ = false;
+  if (FAILED(hr) || !sb9) return hr;
+  if (nextSbToken_ == 0xffffffffu) {
+    sb9->Release();
+    return E_OUTOFMEMORY;
+  }
+  const DWORD token = nextSbToken_++;
+  const std::size_t slot =
+      static_cast<std::size_t>(*sbTokenToSlot(static_cast<std::uint32_t>(token)));
   if (sbTable_.size() <= slot) {
     sbTable_.resize(slot + 1u);
   }
@@ -963,9 +1014,24 @@ DXMT9_PE_EFFECT_PURE_END
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Device::DeleteStateBlock(DWORD token) noexcept {
+  assertStateThreadConfined();
+  if (__builtin_expect(stateLockRequired_, 0)) {
+    return deleteStateBlockMtSlow(token);
+  }
+  const auto slotOpt = sbTokenToSlot(static_cast<std::uint32_t>(token));
+  if (!slotOpt.has_value()) return D3DERR_INVALIDCALL;
+  const std::size_t slot = static_cast<std::size_t>(*slotOpt);
+  if (slot >= sbTable_.size() || !sbTable_[slot].has_value()) return D3DERR_INVALIDCALL;
+  d3d9::IDirect3DStateBlock9* sb9 = sbTable_[slot]->sb9;
+  sbTable_[slot].reset();
+  if (sb9) sb9->Release();
+  return D3D_OK;
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::deleteStateBlockMtSlow(DWORD token) noexcept {
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
   {
-    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
+    std::lock_guard<std::mutex> lock(stateMutex_);
     const auto slotOpt = sbTokenToSlot(static_cast<std::uint32_t>(token));
     if (!slotOpt.has_value()) return D3DERR_INVALIDCALL;
     const std::size_t slot = static_cast<std::size_t>(*slotOpt);
@@ -977,14 +1043,16 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DeleteStateBlock(DWORD token) noexcept {
   return D3D_OK;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::CreateStateBlock(D3DSTATEBLOCKTYPE type, DWORD* pToken) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::CreateStateBlock(D3DSTATEBLOCKTYPE type,
+                                                       DWORD* pToken) noexcept {
   if (!pToken) return D3DERR_INVALIDCALL;
+  assertStateThreadConfined();
+  if (__builtin_expect(stateLockRequired_, 0)) {
+    return createStateBlockMtSlow(type, pToken);
+  }
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
-  const HRESULT hr =
-      dev9_->CreateStateBlock(static_cast<d3d9::D3DSTATEBLOCKTYPE>(type), &sb9);
+  const HRESULT hr = dev9_->CreateStateBlock(static_cast<d3d9::D3DSTATEBLOCKTYPE>(type), &sb9);
   if (FAILED(hr) || !sb9) return hr;
-
-  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
   if (nextSbToken_ == 0xffffffffu) {
     sb9->Release();
     return E_OUTOFMEMORY;
@@ -993,7 +1061,33 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateStateBlock(D3DSTATEBLOCKTYPE type, D
   D3d8ShadowState snap{};
   captureShadowDelta(mask, snap);
   const DWORD token = nextSbToken_++;
-  const std::size_t slot = static_cast<std::size_t>(*sbTokenToSlot(static_cast<std::uint32_t>(token)));
+  const std::size_t slot =
+      static_cast<std::size_t>(*sbTokenToSlot(static_cast<std::uint32_t>(token)));
+  if (sbTable_.size() <= slot) {
+    sbTable_.resize(slot + 1u);
+  }
+  sbTable_[slot].emplace(StateBlockEntry{.sb9 = sb9, .mask = mask, .snapshot = snap});
+  *pToken = token;
+  return D3D_OK;
+}
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::createStateBlockMtSlow(
+    D3DSTATEBLOCKTYPE type, DWORD* pToken) noexcept {
+  d3d9::IDirect3DStateBlock9* sb9 = nullptr;
+  const HRESULT hr = dev9_->CreateStateBlock(static_cast<d3d9::D3DSTATEBLOCKTYPE>(type), &sb9);
+  if (FAILED(hr) || !sb9) return hr;
+
+  std::lock_guard<std::mutex> lock(stateMutex_);
+  if (nextSbToken_ == 0xffffffffu) {
+    sb9->Release();
+    return E_OUTOFMEMORY;
+  }
+  const D3d8StateBlockMask mask = maskForStateBlockType(type);
+  D3d8ShadowState snap{};
+  captureShadowDelta(mask, snap);
+  const DWORD token = nextSbToken_++;
+  const std::size_t slot =
+      static_cast<std::size_t>(*sbTokenToSlot(static_cast<std::uint32_t>(token)));
   if (sbTable_.size() <= slot) {
     sbTable_.resize(slot + 1u);
   }
@@ -1250,11 +1344,15 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetVertexShader(DWORD handle) noexcept {
     if (!recordingStateBlock_ && vsShadowSynced_ && shadow_.activeVs == handle) {
       return D3D_OK;
     }
-    const HRESULT hrFvf = dev9_->SetFVF(handle);
-    const HRESULT hrVs = SUCCEEDED(hrFvf) ? dev9_->SetVertexShader(nullptr) : hrFvf;
-    if (FAILED(hrFvf) || FAILED(hrVs)) {
+    const HRESULT hr = __builtin_expect(fast9_ != nullptr, 1)
+                           ? fast9_->SetFvfAndClearVertexShader(handle)
+                           : ([&]() noexcept {
+                               const HRESULT hrFvf = dev9_->SetFVF(handle);
+                               return SUCCEEDED(hrFvf) ? dev9_->SetVertexShader(nullptr) : hrFvf;
+                             })();
+    if (FAILED(hr)) {
       if (!recordingStateBlock_) vsShadowSynced_ = false;
-      return FAILED(hrFvf) ? hrFvf : hrVs;
+      return hr;
     }
     if (recordingStateBlock_) {
       recordingMask_.vs = true;
@@ -1273,11 +1371,15 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetVertexShader(DWORD handle) noexcept {
     if (__builtin_expect(!entry->consts.empty(), 0)) replayConstPatches(entry->consts);
     return D3D_OK;
   }
-  const HRESULT hrDecl = dev9_->SetVertexDeclaration(entry->decl9);
-  const HRESULT hrVs = SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(entry->vs9) : hrDecl;
-  if (FAILED(hrDecl) || FAILED(hrVs)) {
+  const HRESULT hr = __builtin_expect(fast9_ != nullptr, 1)
+                         ? fast9_->SetVertexDeclAndShader(entry->decl9, entry->vs9)
+                         : ([&]() noexcept {
+                             const HRESULT hrDecl = dev9_->SetVertexDeclaration(entry->decl9);
+                             return SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(entry->vs9) : hrDecl;
+                           })();
+  if (FAILED(hr)) {
     if (!recordingStateBlock_) vsShadowSynced_ = false;
-    return FAILED(hrDecl) ? hrDecl : hrVs;
+    return hr;
   }
   if (recordingStateBlock_) {
     recordingMask_.vs = true;
@@ -1294,12 +1396,15 @@ DXMT9_PE_EFFECT_PURE_END
 
 [[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::setVertexShaderMtSlow(DWORD handle) noexcept {
   if (!isVertexShaderHandle(handle)) {
-    const HRESULT hrFvf = dev9_->SetFVF(handle);
-    const HRESULT hrVs = SUCCEEDED(hrFvf) ? dev9_->SetVertexShader(nullptr) : hrFvf;
+    const HRESULT hr = fast9_ ? fast9_->SetFvfAndClearVertexShader(handle)
+                              : ([&]() noexcept {
+                                  const HRESULT hrFvf = dev9_->SetFVF(handle);
+                                  return SUCCEEDED(hrFvf) ? dev9_->SetVertexShader(nullptr) : hrFvf;
+                                })();
     std::lock_guard<std::mutex> lock(stateMutex_);
-    if (FAILED(hrFvf) || FAILED(hrVs)) {
+    if (FAILED(hr)) {
       if (!recordingStateBlock_) vsShadowSynced_ = false;
-      return FAILED(hrFvf) ? hrFvf : hrVs;
+      return hr;
     }
     if (recordingStateBlock_) {
       recordingMask_.vs = true;
@@ -1326,14 +1431,17 @@ DXMT9_PE_EFFECT_PURE_END
     if (!entry->consts.empty()) consts = entry->consts;
   }
 
-  const HRESULT hrDecl = dev9_->SetVertexDeclaration(decl9);
-  const HRESULT hrVs = SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(vs9) : hrDecl;
+  const HRESULT hr = fast9_ ? fast9_->SetVertexDeclAndShader(decl9, vs9)
+                            : ([&]() noexcept {
+                                const HRESULT hrDecl = dev9_->SetVertexDeclaration(decl9);
+                                return SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(vs9) : hrDecl;
+                              })();
   if (vs9) vs9->Release();
   if (decl9) decl9->Release();
-  if (FAILED(hrDecl) || FAILED(hrVs)) {
+  if (FAILED(hr)) {
     std::lock_guard<std::mutex> lock(stateMutex_);
     if (!recordingStateBlock_) vsShadowSynced_ = false;
-    return FAILED(hrDecl) ? hrDecl : hrVs;
+    return hr;
   }
   {
     std::lock_guard<std::mutex> lock(stateMutex_);
@@ -1349,9 +1457,22 @@ DXMT9_PE_EFFECT_PURE_END
   return D3D_OK;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShader(DWORD* pHandle) noexcept {
   if (!pHandle) return D3DERR_INVALIDCALL;
-  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
+  assertStateThreadConfined();
+  if (__builtin_expect(stateLockRequired_, 0)) {
+    return getVertexShaderMtSlow(pHandle);
+  }
+  *pHandle = shadow_.activeVs;
+  return D3D_OK;
+}
+
+DXMT9_PE_EFFECT_PURE_END
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::getVertexShaderMtSlow(DWORD* pHandle) noexcept {
+  std::lock_guard<std::mutex> lock(stateMutex_);
   *pHandle = shadow_.activeVs;
   return D3D_OK;
 }
@@ -1605,9 +1726,22 @@ DXMT9_PE_EFFECT_PURE_END
   return hr;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShader(DWORD* pHandle) noexcept {
   if (!pHandle) return D3DERR_INVALIDCALL;
-  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_, stateOwnership_);
+  assertStateThreadConfined();
+  if (__builtin_expect(stateLockRequired_, 0)) {
+    return getPixelShaderMtSlow(pHandle);
+  }
+  *pHandle = shadow_.activePs;
+  return D3D_OK;
+}
+
+DXMT9_PE_EFFECT_PURE_END
+
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::getPixelShaderMtSlow(DWORD* pHandle) noexcept {
+  std::lock_guard<std::mutex> lock(stateMutex_);
   *pHandle = shadow_.activePs;
   return D3D_OK;
 }

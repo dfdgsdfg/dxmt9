@@ -465,6 +465,7 @@ executable Lean 4 models to generated C++ tables and host differential specs:
 | `F-D3D8-1.3` | `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1` | Total `D3DTSS_*` ↔ `D3DSAMP_*`, D3D8 `D3DRS_*` (`ZBIAS`, `SWVP`, `PATCHSEGMENTS`, obsolete states), `D3DPRESENT_PARAMETERS8`, and `D3DCAPS8` clamp transforms. | Lean 4 `Dxmt9D3d8.StateTranslateSemantics` + `dxmt9-d3d8-lean-oracle` (future generated header + host differential spec). | Device-specific runtime caps queried from Metal. |
 | `F-D3D8-1.4` | `R-D3D8-11.1` | Wrapper identity-cache uniqueness and exact inner D3D9 COM refcount conservation across wrap/unwrap/release cycles. | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla` + `dxmt9-d3d8-lean-oracle`. | External caller refcount misuse after zero refcount. |
 | `F-D3D8-1.5` | `R-D3D8-5.1`–`5.7`, `R-D3D8-11.1`–`11.4` | Dense monotonic StateBlock token-to-slot bijection (`slot + 1`) and ST-borrow vs. MT-pin inner `IDirect3DStateBlock9` lifetime soundness. | Lean 4 `Dxmt9D3d8.HandleStateBlockSemantics` + TLA+ `formal/tla/d3d8/D3d8StateBlockBorrowProtocol.tla`. | Unlocked cross-thread calls on single-threaded devices (app UB). |
+| `F-D3D8-1.6` | `R-D3D8-3.5`, `R-D3D8-6.1`, `R-D3D8-11.1`, `R-D3D8-11.3` | Device-owned flat open-addressed `D3D8WrapperCache` with `adoptNewWrapper` refcount adoption (zero extra `inner9->AddRef()`/`Release()`, OOM rollback to 0) and opt-in fused `IDxmt9InternalD3D9Device` tear-off equivalence (`SetFvfAndClearVertexShader`, `SetVertexDeclAndShader`, `SetRenderTarget0AndDepthStencil`). | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + `Dxmt9D3d8.StateTranslateSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla`. | External non-dxmt9 `d3d9.dll` (uses standard COM fallback). |
 
 - **F-D3D8-1.1** (`R-D3D8-3.11`, `R-D3D8-4.1`–`4.7`): Proven in
   `Dxmt9D3d8.DeclSemantics` and differentially verified against
@@ -485,6 +486,13 @@ executable Lean 4 models to generated C++ tables and host differential specs:
   `Dxmt9D3d8.HandleStateBlockSemantics`, model-checked by
   `formal/tla/d3d8/D3d8StateBlockBorrowProtocol.tla`, and bound to
   `src/d3d8/d3d8_device.cpp`.
+- **F-D3D8-1.6** (`R-D3D8-3.5`, `R-D3D8-6.1`, `R-D3D8-11.1`, `R-D3D8-11.3`):
+  Flat open-addressed `D3D8WrapperCache` + `adoptNewWrapper` refcount adoption
+  and fused `IDxmt9InternalD3D9Device` tear-off equivalence proven in
+  `Dxmt9D3d8.WrapperCacheSemantics` and `Dxmt9D3d8.StateTranslateSemantics`,
+  model-checked by `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla`, and bound to
+  `src/d3d8/d3d8_wrapper_cache.hpp`, `src/d3d8/d3d8_resources.cpp`, and
+  `src/d3d9/pe/d3d9_pe_device.cpp`.
 
 ---
 

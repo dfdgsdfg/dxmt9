@@ -133,4 +133,43 @@ theorem buggy_release_controls_refuted :
     (buggyReleaseDoubleInner st).innerRefs = 1 := by
   decide
 
+-- ============================================================================
+-- Direct Ownership Adoption for Fresh `Create*` Objects (`F-D3D8-1.6`)
+-- ============================================================================
+
+def adoptNew (st : State) : State :=
+  { st with
+    wrapperAlive := true
+    cached := true
+    extRefs := 1
+    innerRefs := st.innerRefs + 1
+  }
+
+/-- Negative control: `Create*` wrapper adds a redundant `AddRef` without releasing caller ref. -/
+def buggyAdoptExtraAddRef (st : State) : State :=
+  { st with
+    wrapperAlive := true
+    cached := true
+    extRefs := 1
+    innerRefs := st.innerRefs + 2
+  }
+
+def adoptNewOom (innerRefsAfterCreate : Nat) : Nat :=
+  innerRefsAfterCreate - 1
+
+theorem inv_preserved_adoptNew (st : State) (h : Inv st)
+    (hw : st.wrapperAlive = false) (hc : st.cached = false) :
+    Inv (adoptNew st) := by
+  rcases h with ⟨_, _, href⟩
+  simp [hw] at href
+  have _ := hc
+  simp [Inv, adoptNew, href]
+
+theorem adoptNew_oom_releases_inner : adoptNewOom 1 = 0 := by
+  decide
+
+theorem buggy_adopt_extra_addref_violates_inv :
+    ¬ Inv (buggyAdoptExtraAddRef (init 0)) := by
+  simp [Inv, buggyAdoptExtraAddRef, init]
+
 end Dxmt9D3d8.WrapperCache

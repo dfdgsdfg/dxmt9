@@ -3,6 +3,7 @@
 // format row/surface byte-size saturation, wrapper cache conservation, and StateBlock protocol.
 
 #include "d3d8_translate.hpp"
+#include "d3d8_wrapper_cache.hpp"
 
 #include <array>
 #include <cstdint>
@@ -264,6 +265,65 @@ void testProtocolModelRegressions() {
         p.shadow.swvp == p.initSwvp && p.recordingWellFormed() && p.shadowMatchesInnerD3d9());
 }
 
+void testWrapperCacheTableInvariants() {
+  D3D8WrapperCache cache;
+  CHECK(cache.sizeLocked() == 0u);
+  CHECK(cache.findLocked(nullptr) == nullptr);
+
+  // Tombstone-preserving probe chains and slot reuse.
+  int a = 1, b = 2, c = 3, va = 10, vb = 20, vc = 30;
+  CHECK(cache.insertLocked(&a, &va));
+  CHECK(cache.insertLocked(&b, &vb));
+  CHECK(cache.insertLocked(&c, &vc));
+  CHECK(cache.sizeLocked() == 3u);
+  CHECK(cache.findLocked(&a) == &va);
+  CHECK(cache.findLocked(&b) == &vb);
+  CHECK(cache.findLocked(&c) == &vc);
+  CHECK(cache.eraseLocked(&a));
+  CHECK(!cache.eraseLocked(&a));
+  CHECK(cache.sizeLocked() == 2u);
+  CHECK(cache.findLocked(&a) == nullptr);
+  CHECK(cache.findLocked(&b) == &vb);
+  CHECK(cache.findLocked(&c) == &vc);
+  CHECK(cache.insertLocked(&a, &va));
+  CHECK(cache.sizeLocked() == 3u);
+  CHECK(cache.findLocked(&a) == &va);
+
+  // Dense growth, rehash, and tombstone churn across 512+ distinct keys.
+  constexpr std::size_t kCount = 600u;
+  std::vector<std::uint64_t> keys(kCount);
+  std::vector<std::uint64_t> vals(kCount);
+  D3D8WrapperCache big;
+  for (std::size_t i = 0u; i < kCount; ++i) {
+    vals[i] = i + 1000u;
+    CHECK(big.insertLocked(&keys[i], &vals[i]));
+  }
+  CHECK(big.sizeLocked() == kCount);
+  for (std::size_t i = 0u; i < kCount; i += 2u) {
+    CHECK(big.eraseLocked(&keys[i]));
+  }
+  CHECK(big.sizeLocked() == kCount / 2u);
+  for (std::size_t i = 0u; i < kCount; ++i) {
+    void* got = big.findLocked(&keys[i]);
+    if ((i % 2u) == 0u) {
+      CHECK(got == nullptr);
+    } else {
+      CHECK(got == &vals[i]);
+    }
+  }
+  for (std::size_t i = 0u; i < kCount; i += 2u) {
+    CHECK(big.insertLocked(&keys[i], &vals[i]));
+  }
+  CHECK(big.sizeLocked() == kCount);
+  for (std::size_t i = 0u; i < kCount; ++i) {
+    CHECK(big.findLocked(&keys[i]) == &vals[i]);
+  }
+  for (std::size_t i = 0u; i < kCount; ++i) {
+    CHECK(big.eraseLocked(&keys[i]));
+  }
+  CHECK(big.sizeLocked() == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -271,6 +331,7 @@ int main() {
   testShaderMeasureAndDclSynthesis();
   testFormatByteSizeOverflowSafety();
   testProtocolModelRegressions();
+  testWrapperCacheTableInvariants();
   std::printf("d3d8_translate_prop_spec: PASS\n");
   return 0;
 }

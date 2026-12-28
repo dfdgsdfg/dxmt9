@@ -275,4 +275,29 @@ theorem copy_rects_dispatch_exact :
     dispatchCopyRectsPool .managed .managed = .cpuLockRectCopy := by
   decide
 
+-- ============================================================================
+-- Opt-In Fused `IDxmt9InternalD3D9Device` Tear-Off Equivalence (`F-D3D8-1.6`)
+-- ============================================================================
+
+def fusedTwoStepOk (step1Ok : Bool) (step1Err : Nat) (step2Ok : Bool) (step2Err : Nat) :
+    (Bool × Nat × Bool) :=
+  if step1Ok then
+    if step2Ok then (true, 0, true) else (false, step2Err, true)
+  else
+    (false, step1Err, false)
+
+theorem fused_two_step_short_circuits_on_first_failure
+    (step1Err : Nat) (step2Ok : Bool) (step2Err : Nat) :
+    fusedTwoStepOk false step1Err step2Ok step2Err = (false, step1Err, false) := by
+  simp [fusedTwoStepOk]
+
+def fusedSetRtDs (curRt : Nat) (hasNewRt : Bool) (newRt : Nat) (newDs : Nat) : Nat × Nat :=
+  (planSetRenderTarget curRt hasNewRt newRt, newDs)
+
+theorem fused_set_rt_ds_equiv_two_step (curRt : Nat) (hasNewRt : Bool) (newRt : Nat) (newDs : Nat) :
+    fusedSetRtDs curRt hasNewRt newRt newDs =
+      (if hasNewRt then newRt else curRt, newDs) ∧
+    (hasNewRt = false → (fusedSetRtDs curRt hasNewRt newRt newDs).1 = curRt) := by
+  cases hasNewRt <;> simp [fusedSetRtDs, planSetRenderTarget]
+
 end Dxmt9D3d8.StateTranslate

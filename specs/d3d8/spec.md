@@ -215,14 +215,37 @@ entry so `GetVertexShaderFunction` returns exact caller bytecode.
 | `DEFAULT` | `SYSTEMMEM` | `GetRenderTargetData` (via scratch `SYSTEMMEM` surface if partial/offset copy) |
 | `SYSTEMMEM` / `MANAGED` | `SYSTEMMEM` / `MANAGED` | CPU `LockRect` row-by-row copy per rect |
 
-### Wrapper Identity Cache (`R-D3D8-11.1`)
+### Wrapper Identity Cache (`R-D3D8-11.1`, `F-D3D8-1.6`)
 
-Attach a private-data GUID (`IID_D3D8WrapperCache` using `D3DSPD_IUNKNOWN` or
-non-owning weak pointer cleared on wrapper destruction) to each inner D3D9
-object so `GetRenderTarget`, `GetDepthStencilSurface`, `GetBackBuffer`,
-`GetSurfaceLevel`, `GetTexture`, `GetStreamSource`, and `GetIndices` return the
-canonical D3D8 wrapper without creating duplicate aliases or leaking reference
-counts.
+`D3D8Device` owns a flat open-addressed pointer hash table (`D3D8WrapperCache`,
+`inner9* -> Wrapper*` with tombstone-preserving probe chains) instead of
+attaching `ComPrivateData` entries to inner D3D9 objects. This removes
+`ComPrivateData::mutex_` contention and 4-byte heap allocations on every
+wrapper lookup/creation.
+
+- **`Create*` paths (`adoptNewWrapper`):** Take direct ownership of the fresh
+  inner D3D9 ref returned by `IDirect3DDevice9::Create*` (zero extra
+  `AddRef`/`Release`, zero lookup miss). On wrapper or table-insert OOM, the
+  adopted ref is released back to `0`.
+- **`Get*` paths (`getOrCreateWrapper`):** Look up `inner9*` in
+  `D3D8WrapperCache` under `mutex()`, returning the canonical wrapper with
+  `addRefLocked()` on hit or inserting a newly created wrapper on miss.
+
+### Opt-In Fused `IDxmt9InternalD3D9Device` Tear-Off (`F-D3D8-1.6`)
+
+When `D3D8Device` runs over dxmt9's in-process `d3d9.dll`, it queries
+`kIidDxmt9InternalD3D9Device` once at construction to obtain a heap-allocated
+COM tear-off (zero `sizeof(D3D9DeviceImpl)` change, no new DLL exports). The
+tear-off merges 1-to-2 D3D8 calls under a single `PeRecorderGuard`:
+
+- `SetFvfAndClearVertexShader(fvf)` ≡ `SetFVF(fvf)` + `SetVertexShader(NULL)`
+- `SetVertexDeclAndShader(pVD, pVS)` ≡ `SetVertexDeclaration(pVD)` + `SetVertexShader(pVS)`
+- `SetRenderTarget0AndDepthStencil(pRT, setRt, pDS)` ≡ conditional
+  `SetRenderTarget(0, pRT)` + `SetDepthStencilSurface(pDS)`
+
+On external `d3d9.dll` implementations where `QueryInterface` returns
+`E_NOINTERFACE`, `D3D8Device` transparently falls back to the standard 2-call
+`IDirect3DDevice9` path.
 
 ---
 
@@ -308,6 +331,7 @@ previously bound color render target.
 | `R-D3D8-2.3`, `R-D3D8-8.1`–`8.3`, `R-D3D8-10.1`, `F-D3D8-1.3` | Stateless TSS/RS/PP/Caps/Desc translators | Lean 4 `Dxmt9D3d8.StateTranslateSemantics` + `dxmt9-d3d8-lean-oracle` (future generated header + differential spec) | Metal hardware-queried cap limits |
 | `R-D3D8-11.1`, `F-D3D8-1.4` | Wrapper identity cache & COM refcount conservation | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla` + `dxmt9-d3d8-lean-oracle` | Post-zero caller UAF |
 | `R-D3D8-5.1`–`5.7`, `R-D3D8-11.1`–`11.4`, `F-D3D8-1.5` | Dense StateBlock token bijection and ST-borrow vs. MT-pin `sb9` lifetime | Lean 4 `Dxmt9D3d8.HandleStateBlockSemantics` + TLA+ `formal/tla/d3d8/D3d8StateBlockBorrowProtocol.tla` | Unlocked cross-thread calls in ST mode |
+| `R-D3D8-3.5`, `R-D3D8-6.1`, `R-D3D8-11.1`, `R-D3D8-11.3`, `F-D3D8-1.6` | Flat `D3D8WrapperCache` + `adoptNewWrapper` refcount adoption and fused `IDxmt9InternalD3D9Device` equivalence | Lean 4 `Dxmt9D3d8.WrapperCacheSemantics` + `Dxmt9D3d8.StateTranslateSemantics` + TLA+ `formal/tla/d3d8/D3d8WrapperCacheLifetime.tla` | External non-dxmt9 `d3d9.dll` fallback |
 | `R-D3D8-1.1`–`1.2`, `2.1`–`2.5`, `6.1`–`6.3`, `7.1`–`7.5`, `9.1`–`9.3`, `11.2`–`11.4` | Full 32-bit x86 PE ABI, `CopyRects`, `EnumAdapterModes`, visual readback | `tests/conformance/d3d8/` (Wine `dlls/d3d8/tests/{device,stateblock,visual}.c` behavioral oracle) + `app-d3d8-3dmark2001se` | D3D8-only N-patch tessellation (`Draw*Patch`) |
 
 ---

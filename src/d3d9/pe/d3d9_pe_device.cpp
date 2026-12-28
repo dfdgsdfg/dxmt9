@@ -4,6 +4,7 @@
 
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
+#include "d3d9_pe_internal_fast_iface.hpp"
 #include "d3d9_pe_sparse_iteration.hpp"
 #include "d3d9_pe_volatile_section.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
@@ -554,9 +555,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
   return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetFVF(DWORD fvf) noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+HRESULT D3D9DeviceImpl::setFvfLocked(DWORD fvf) noexcept {
   if (!recorderState_.stateBlockTransaction.writeAllowed()) {
     return D3DERR_DEVICELOST;
   }
@@ -586,10 +585,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetFVF(DWORD fvf) noexcept {
   return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE
-D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept {
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetFVF(DWORD fvf) noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  return setFvfLocked(fvf);
+}
+
+__attribute__((always_inline)) HRESULT D3D9DeviceImpl::setVertexDeclarationLocked(
+    IDirect3DVertexDeclaration9* pVD) noexcept {
   const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
   if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
     return D3DERR_DEVICELOST;
@@ -624,6 +627,13 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
   return setVertexDeclarationSlowLocked(pVD);
 }
 
+HRESULT STDMETHODCALLTYPE
+D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  return setVertexDeclarationLocked(pVD);
+}
+
 [[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::setVertexDeclarationSlowLocked(
     IDirect3DVertexDeclaration9* pVD) noexcept {
   D3D9PeValidatedDeclaration validatedDeclaration{};
@@ -650,9 +660,8 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
   return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9* pVS) noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+__attribute__((always_inline)) HRESULT D3D9DeviceImpl::setVertexShaderLocked(
+    IDirect3DVertexShader9* pVS) noexcept {
   const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
   if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
     return D3DERR_DEVICELOST;
@@ -684,6 +693,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
     }
   }
   return setVertexShaderSlowLocked(pVS);
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9* pVS) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  return setVertexShaderLocked(pVS);
 }
 
 [[gnu::cold]] [[gnu::noinline]] HRESULT D3D9DeviceImpl::setVertexShaderSlowLocked(
@@ -2333,10 +2348,7 @@ D3D9PeShaderDeclarationContext* D3D9DeviceImpl::shaderDeclarationContext() noexc
   return &shaderDeclarationContext_;
 }
 
-HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
-                                                          IDirect3DSurface9* pSurf) noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+HRESULT D3D9DeviceImpl::setRenderTargetLocked(DWORD idx, IDirect3DSurface9* pSurf) noexcept {
   const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
   if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
     return D3DERR_DEVICELOST;
@@ -2439,10 +2451,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
   return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE
-D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
+                                                          IDirect3DSurface9* pSurf) noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  return setRenderTargetLocked(idx, pSurf);
+}
+
+HRESULT D3D9DeviceImpl::setDepthStencilSurfaceLocked(IDirect3DSurface9* pSurf) noexcept {
   if (!recorderState_.stateBlockTransaction.writeAllowed()) {
     return D3DERR_DEVICELOST;
   }
@@ -2517,6 +2533,13 @@ D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
     dsSurfaceExplicit_ = true;
   }
   return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE
+D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  return setDepthStencilSurfaceLocked(pSurf);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTransform(D3DTRANSFORMSTATETYPE state,
@@ -2858,6 +2881,69 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
 
 #include <new>
 
+class Dxmt9InternalD3D9DeviceTearOff final : public dxmt9::d3d9::pe::IDxmt9InternalD3D9Device {
+public:
+  explicit Dxmt9InternalD3D9DeviceTearOff(D3D9DeviceImpl* device) noexcept : device_(device) {
+    device_->AddRef();
+  }
+  ~Dxmt9InternalD3D9DeviceTearOff() {
+    if (device_) device_->Release();
+  }
+
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
+    if (!ppv) return E_POINTER;
+    if (IsEqualGUID(riid, IID_IUnknown) ||
+        IsEqualGUID(riid, dxmt9::d3d9::pe::kIidDxmt9InternalD3D9Device)) {
+      *ppv = static_cast<dxmt9::d3d9::pe::IDxmt9InternalD3D9Device*>(this);
+      AddRef();
+      return S_OK;
+    }
+    return device_->QueryInterface(riid, ppv);
+  }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    return refs_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  }
+  ULONG STDMETHODCALLTYPE Release() noexcept override {
+    const ULONG next = refs_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+    if (next == 0u) delete this;
+    return next;
+  }
+
+  HRESULT STDMETHODCALLTYPE SetFvfAndClearVertexShader(DWORD fvf) noexcept override {
+    device_->assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(device_->recorderState_.recorderMutex,
+                                 device_->recorderState_.recorderLockRequired);
+    const HRESULT hr = device_->setFvfLocked(fvf);
+    if (FAILED(hr)) return hr;
+    return device_->setVertexShaderLocked(nullptr);
+  }
+  HRESULT STDMETHODCALLTYPE SetVertexDeclAndShader(void* pVD, void* pVS) noexcept override {
+    device_->assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(device_->recorderState_.recorderMutex,
+                                 device_->recorderState_.recorderLockRequired);
+    const HRESULT hr =
+        device_->setVertexDeclarationLocked(static_cast<IDirect3DVertexDeclaration9*>(pVD));
+    if (FAILED(hr)) return hr;
+    return device_->setVertexShaderLocked(static_cast<IDirect3DVertexShader9*>(pVS));
+  }
+  HRESULT STDMETHODCALLTYPE SetRenderTarget0AndDepthStencil(void* pRT, BOOL setRt,
+                                                            void* pDS) noexcept override {
+    device_->assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(device_->recorderState_.recorderMutex,
+                                 device_->recorderState_.recorderLockRequired);
+    if (setRt) {
+      const HRESULT hr =
+          device_->setRenderTargetLocked(0u, static_cast<IDirect3DSurface9*>(pRT));
+      if (FAILED(hr)) return hr;
+    }
+    return device_->setDepthStencilSurfaceLocked(static_cast<IDirect3DSurface9*>(pDS));
+  }
+
+private:
+  std::atomic<ULONG> refs_{1u};
+  D3D9DeviceImpl* device_ = nullptr;
+};
+
 /* =========================================================================
  * Key function -- QueryInterface is declaration-only in the class header so
  * this hot TU owns the device vtable. Keep its COM behavior unchanged.
@@ -2879,6 +2965,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::QueryInterface(REFIID riid, void** ppv
     *ppv = static_cast<IDirect3DDevice9Ex*>(this);
     dxmt9DeviceDebugLog("device_query_interface_ex this=%p -> out=%p", this, *ppv);
     AddRef();
+    return S_OK;
+  }
+  if (IsEqualGUID(riid, dxmt9::d3d9::pe::kIidDxmt9InternalD3D9Device)) {
+    auto* tearOff = new (std::nothrow) Dxmt9InternalD3D9DeviceTearOff(this);
+    if (!tearOff) {
+      *ppv = nullptr;
+      return E_OUTOFMEMORY;
+    }
+    *ppv = static_cast<dxmt9::d3d9::pe::IDxmt9InternalD3D9Device*>(tearOff);
     return S_OK;
   }
   *ppv = nullptr;

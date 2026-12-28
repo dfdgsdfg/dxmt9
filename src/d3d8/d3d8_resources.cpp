@@ -9,9 +9,10 @@
 
 namespace dxmt9::d3d8 {
 
-namespace d3d9 = ::d3d9;
-
 namespace {
+
+struct AdoptInnerRef {};
+inline constexpr AdoptInnerRef adoptInnerRef{};
 
 std::atomic<const void*> texture8Vtable{nullptr};
 std::atomic<const void*> cubeTexture8Vtable{nullptr};
@@ -26,12 +27,10 @@ void publishD3d8Vtable(std::atomic<const void*>& slot, Interface* iface) noexcep
 template <typename WrapperT, typename InnerT>
 WrapperT* getOrCreateWrapper(D3D8Device* device, InnerT* inner9) {
   if (!device || !inner9) return nullptr;
-  std::lock_guard<std::mutex> lock(device->wrapperCacheMutex());
+  D3D8WrapperCache& cache = device->wrapperCache();
+  std::lock_guard<std::mutex> lock(cache.mutex());
 
-  void* cachedPtr = nullptr;
-  DWORD size = sizeof(cachedPtr);
-  if (SUCCEEDED(inner9->GetPrivateData(kD3d8WrapperGuid, &cachedPtr, &size)) &&
-      size == sizeof(cachedPtr) && cachedPtr != nullptr) {
+  if (void* cachedPtr = cache.findLocked(static_cast<const void*>(inner9))) {
     auto* existing = static_cast<WrapperT*>(cachedPtr);
     existing->addRefLocked();
     return existing;
@@ -39,8 +38,29 @@ WrapperT* getOrCreateWrapper(D3D8Device* device, InnerT* inner9) {
 
   auto* created = new (std::nothrow) WrapperT(device, inner9);
   if (!created) return nullptr;
-  void* raw = static_cast<void*>(created);
-  inner9->SetPrivateData(kD3d8WrapperGuid, &raw, sizeof(raw), 0u);
+  if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+    delete created;
+    return nullptr;
+  }
+  return created;
+}
+
+template <typename WrapperT, typename InnerT>
+WrapperT* adoptNewWrapper(D3D8Device* device, InnerT* inner9) {
+  if (!device || !inner9) return nullptr;
+  // F-D3D8-1.6: Fresh Create* inner9 transfers ownership directly into the wrapper
+  // (zero extra AddRef/Release, zero lookup miss).
+  auto* created = new (std::nothrow) WrapperT(device, inner9, adoptInnerRef);
+  if (!created) {
+    inner9->Release();
+    return nullptr;
+  }
+  D3D8WrapperCache& cache = device->wrapperCache();
+  std::lock_guard<std::mutex> lock(cache.mutex());
+  if (!cache.insertLocked(static_cast<const void*>(inner9), static_cast<void*>(created))) {
+    delete created;
+    return nullptr;
+  }
   return created;
 }
 
@@ -50,10 +70,11 @@ template <typename WrapperT, typename InnerT>
   ULONG remaining = 0u;
   bool destroy = false;
   {
-    std::lock_guard<std::mutex> lock(device->wrapperCacheMutex());
+    D3D8WrapperCache& cache = device->wrapperCache();
+    std::lock_guard<std::mutex> lock(cache.mutex());
     remaining = self->releaseRefLocked();
     if (remaining == 0u) {
-      inner9->FreePrivateData(kD3d8WrapperGuid);
+      cache.eraseLocked(static_cast<const void*>(inner9));
       destroy = true;
     }
   }
@@ -63,14 +84,75 @@ template <typename WrapperT, typename InnerT>
   return remaining;
 }
 
-template <typename WrapperT, typename InnerT>
-ULONG releaseCachedWrapper(WrapperT* self, D3D8Device* device, InnerT* inner9) noexcept {
-  ULONG remaining = 0u;
-  if (__builtin_expect(self->tryReleaseNonFinal(remaining), 1)) {
-    return remaining;
+template <typename Derived, typename Iface8, typename Inner9>
+class D3D8CachedWrapperBase : public Iface8 {
+public:
+  D3D8CachedWrapperBase(D3D8Device* device, Inner9* inner) : device_(device), inner_(inner) {
+    device_->AddRef();
+    inner_->AddRef();
   }
-  return releaseCachedWrapperSlow(self, device, inner9);
-}
+  D3D8CachedWrapperBase(D3D8Device* device, Inner9* inner, AdoptInnerRef)
+      : device_(device), inner_(inner) {
+    device_->AddRef();
+  }
+  ~D3D8CachedWrapperBase() {
+    inner_->Release();
+    device_->Release();
+  }
+
+  Inner9* inner9() const noexcept { return inner_; }
+  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
+  ULONG releaseRefLocked() noexcept {
+    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+  }
+  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
+    ULONG cur = refCount_.load(std::memory_order_relaxed);
+    while (cur > 1u) {
+      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
+                                          std::memory_order_relaxed)) {
+        outRemaining = cur - 1u;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
+    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  }
+  ULONG STDMETHODCALLTYPE Release() noexcept override {
+    auto* self = static_cast<Derived*>(this);
+    ULONG remaining = 0u;
+    if (__builtin_expect(tryReleaseNonFinal(remaining), 1)) {
+      return remaining;
+    }
+    return releaseCachedWrapperSlow(self, device_, inner_);
+  }
+
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
+    if (!ppDev) return D3DERR_INVALIDCALL;
+    device_->AddRef();
+    *ppDev = device_;
+    return S_OK;
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
+      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
+    return inner_->SetPrivateData(guid, data, size, flags);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
+      REFGUID guid, void* data, DWORD* size) noexcept override {
+    return inner_->GetPrivateData(guid, data, size);
+  }
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
+      REFGUID guid) noexcept override {
+    return inner_->FreePrivateData(guid);
+  }
+
+protected:
+  std::atomic<ULONG> refCount_{1u};
+  D3D8Device* device_ = nullptr;
+  Inner9* inner_ = nullptr;
+};
 
 template <typename InnerSurfOrVolT>
 HRESULT getContainerImpl(D3D8Device* device, InnerSurfOrVolT* inner9, REFIID riid,
@@ -123,33 +205,12 @@ HRESULT getContainerImpl(D3D8Device* device, InnerSurfOrVolT* inner9, REFIID rii
 // IDirect3DSurface8 (inherits directly from IUnknown)
 // ============================================================================
 
-class D3D8Surface final : public IDirect3DSurface8 {
-public:
-  D3D8Surface(D3D8Device* device, d3d9::IDirect3DSurface9* inner) : device_(device), inner_(inner) {
-    device_->AddRef();
-    inner_->AddRef();
-  }
-  ~D3D8Surface() {
-    inner_->Release();
-    device_->Release();
-  }
+class D3D8Surface final
+    : public D3D8CachedWrapperBase<D3D8Surface, IDirect3DSurface8, d3d9::IDirect3DSurface9> {
+  using Base = D3D8CachedWrapperBase<D3D8Surface, IDirect3DSurface8, d3d9::IDirect3DSurface9>;
 
-  d3d9::IDirect3DSurface9* inner9() const noexcept { return inner_; }
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-  }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
-  }
+public:
+  using Base::Base;
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -160,29 +221,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) noexcept override {
     return getContainerImpl(device_, inner_, riid, ppContainer);
@@ -203,43 +241,18 @@ public:
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
     return inner_->UnlockRect();
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DSurface9* inner_ = nullptr;
 };
 
 // ============================================================================
 // IDirect3DVolume8 (inherits directly from IUnknown)
 // ============================================================================
 
-class D3D8Volume final : public IDirect3DVolume8 {
-public:
-  D3D8Volume(D3D8Device* device, d3d9::IDirect3DVolume9* inner) : device_(device), inner_(inner) {
-    device_->AddRef();
-    inner_->AddRef();
-  }
-  ~D3D8Volume() {
-    inner_->Release();
-    device_->Release();
-  }
+class D3D8Volume final
+    : public D3D8CachedWrapperBase<D3D8Volume, IDirect3DVolume8, d3d9::IDirect3DVolume9> {
+  using Base = D3D8CachedWrapperBase<D3D8Volume, IDirect3DVolume8, d3d9::IDirect3DVolume9>;
 
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-  }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
-  }
+public:
+  using Base::Base;
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -250,29 +263,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) noexcept override {
     return getContainerImpl(device_, inner_, riid, ppContainer);
@@ -294,11 +284,6 @@ public:
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
     return inner_->UnlockBox();
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DVolume9* inner_ = nullptr;
 };
 
 // ============================================================================
@@ -362,34 +347,14 @@ private:
 // IDirect3DVertexBuffer8 / IDirect3DIndexBuffer8
 // ============================================================================
 
-class D3D8VertexBuffer final : public IDirect3DVertexBuffer8 {
-public:
-  D3D8VertexBuffer(D3D8Device* device, d3d9::IDirect3DVertexBuffer9* inner)
-      : device_(device), inner_(inner) {
-    device_->AddRef();
-    inner_->AddRef();
-  }
-  ~D3D8VertexBuffer() {
-    inner_->Release();
-    device_->Release();
-  }
+class D3D8VertexBuffer final
+    : public D3D8CachedWrapperBase<D3D8VertexBuffer, IDirect3DVertexBuffer8,
+                                   d3d9::IDirect3DVertexBuffer9> {
+  using Base = D3D8CachedWrapperBase<D3D8VertexBuffer, IDirect3DVertexBuffer8,
+                                     d3d9::IDirect3DVertexBuffer9>;
 
-  d3d9::IDirect3DVertexBuffer9* inner9() const noexcept { return inner_; }
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-  }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
-  }
+public:
+  using Base::Base;
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -401,29 +366,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
       DWORD prio) noexcept override {
@@ -449,41 +391,16 @@ public:
       D3DVERTEXBUFFER_DESC* pDesc) noexcept override {
     return inner_->GetDesc(reinterpret_cast<d3d9::D3DVERTEXBUFFER_DESC*>(pDesc));
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DVertexBuffer9* inner_ = nullptr;
 };
 
-class D3D8IndexBuffer final : public IDirect3DIndexBuffer8 {
-public:
-  D3D8IndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner)
-      : device_(device), inner_(inner) {
-    device_->AddRef();
-    inner_->AddRef();
-  }
-  ~D3D8IndexBuffer() {
-    inner_->Release();
-    device_->Release();
-  }
+class D3D8IndexBuffer final
+    : public D3D8CachedWrapperBase<D3D8IndexBuffer, IDirect3DIndexBuffer8,
+                                   d3d9::IDirect3DIndexBuffer9> {
+  using Base = D3D8CachedWrapperBase<D3D8IndexBuffer, IDirect3DIndexBuffer8,
+                                     d3d9::IDirect3DIndexBuffer9>;
 
-  d3d9::IDirect3DIndexBuffer9* inner9() const noexcept { return inner_; }
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-  }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
-  }
+public:
+  using Base::Base;
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
     if (!ppv) return E_POINTER;
@@ -495,29 +412,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
       DWORD prio) noexcept override {
@@ -543,44 +437,23 @@ public:
       D3DINDEXBUFFER_DESC* pDesc) noexcept override {
     return inner_->GetDesc(reinterpret_cast<d3d9::D3DINDEXBUFFER_DESC*>(pDesc));
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DIndexBuffer9* inner_ = nullptr;
 };
 
 // ============================================================================
 // Textures (IDirect3DTexture8, IDirect3DCubeTexture8, IDirect3DVolumeTexture8)
 // ============================================================================
 
-class D3D8Texture final : public IDirect3DTexture8 {
-public:
-  D3D8Texture(D3D8Device* device, d3d9::IDirect3DTexture9* inner) : device_(device), inner_(inner) {
-    publishD3d8Vtable(texture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
-    device_->AddRef();
-    inner_->AddRef();
-  }
-  ~D3D8Texture() {
-    inner_->Release();
-    device_->Release();
-  }
+class D3D8Texture final
+    : public D3D8CachedWrapperBase<D3D8Texture, IDirect3DTexture8, d3d9::IDirect3DTexture9> {
+  using Base = D3D8CachedWrapperBase<D3D8Texture, IDirect3DTexture8, d3d9::IDirect3DTexture9>;
 
-  d3d9::IDirect3DTexture9* inner9() const noexcept { return inner_; }
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+public:
+  D3D8Texture(D3D8Device* device, d3d9::IDirect3DTexture9* inner) : Base(device, inner) {
+    publishD3d8Vtable(texture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
   }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
+  D3D8Texture(D3D8Device* device, d3d9::IDirect3DTexture9* inner, AdoptInnerRef tag)
+      : Base(device, inner, tag) {
+    publishD3d8Vtable(texture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
@@ -594,29 +467,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
       DWORD prio) noexcept override {
@@ -649,7 +499,8 @@ public:
     toD3d8SurfaceDesc(desc9, *pDesc);
     return hr;
   }
-  HRESULT STDMETHODCALLTYPE GetSurfaceLevel(UINT level, IDirect3DSurface8** ppSurf) noexcept override {
+  HRESULT STDMETHODCALLTYPE GetSurfaceLevel(UINT level,
+                                            IDirect3DSurface8** ppSurf) noexcept override {
     if (!ppSurf) return D3DERR_INVALIDCALL;
     *ppSurf = nullptr;
     d3d9::IDirect3DSurface9* surf9 = nullptr;
@@ -671,41 +522,21 @@ public:
       const RECT* pRect) noexcept override {
     return inner_->AddDirtyRect(pRect);
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DTexture9* inner_ = nullptr;
 };
 
-class D3D8CubeTexture final : public IDirect3DCubeTexture8 {
-public:
-  D3D8CubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner)
-      : device_(device), inner_(inner) {
-    publishD3d8Vtable(cubeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
-    device_->AddRef();
-    inner_->AddRef();
-  }
-  ~D3D8CubeTexture() {
-    inner_->Release();
-    device_->Release();
-  }
+class D3D8CubeTexture final
+    : public D3D8CachedWrapperBase<D3D8CubeTexture, IDirect3DCubeTexture8,
+                                   d3d9::IDirect3DCubeTexture9> {
+  using Base = D3D8CachedWrapperBase<D3D8CubeTexture, IDirect3DCubeTexture8,
+                                     d3d9::IDirect3DCubeTexture9>;
 
-  d3d9::IDirect3DCubeTexture9* inner9() const noexcept { return inner_; }
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+public:
+  D3D8CubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner) : Base(device, inner) {
+    publishD3d8Vtable(cubeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
   }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
+  D3D8CubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner, AdoptInnerRef tag)
+      : Base(device, inner, tag) {
+    publishD3d8Vtable(cubeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
@@ -719,29 +550,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
       DWORD prio) noexcept override {
@@ -800,41 +608,22 @@ public:
       D3DCUBEMAP_FACES face, const RECT* pRect) noexcept override {
     return inner_->AddDirtyRect(static_cast<d3d9::D3DCUBEMAP_FACES>(face), pRect);
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DCubeTexture9* inner_ = nullptr;
 };
 
-class D3D8VolumeTexture final : public IDirect3DVolumeTexture8 {
+class D3D8VolumeTexture final
+    : public D3D8CachedWrapperBase<D3D8VolumeTexture, IDirect3DVolumeTexture8,
+                                   d3d9::IDirect3DVolumeTexture9> {
+  using Base = D3D8CachedWrapperBase<D3D8VolumeTexture, IDirect3DVolumeTexture8,
+                                     d3d9::IDirect3DVolumeTexture9>;
+
 public:
   D3D8VolumeTexture(D3D8Device* device, d3d9::IDirect3DVolumeTexture9* inner)
-      : device_(device), inner_(inner) {
+      : Base(device, inner) {
     publishD3d8Vtable(volumeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
-    device_->AddRef();
-    inner_->AddRef();
   }
-  ~D3D8VolumeTexture() {
-    inner_->Release();
-    device_->Release();
-  }
-
-  d3d9::IDirect3DVolumeTexture9* inner9() const noexcept { return inner_; }
-  void addRefLocked() noexcept { refCount_.fetch_add(1u, std::memory_order_acq_rel); }
-  ULONG releaseRefLocked() noexcept {
-    return refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
-  }
-  bool tryReleaseNonFinal(ULONG& outRemaining) noexcept {
-    ULONG cur = refCount_.load(std::memory_order_relaxed);
-    while (cur > 1u) {
-      if (refCount_.compare_exchange_weak(cur, cur - 1u, std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
-        outRemaining = cur - 1u;
-        return true;
-      }
-    }
-    return false;
+  D3D8VolumeTexture(D3D8Device* device, d3d9::IDirect3DVolumeTexture9* inner, AdoptInnerRef tag)
+      : Base(device, inner, tag) {
+    publishD3d8Vtable(volumeTexture8Vtable, static_cast<IDirect3DBaseTexture8*>(this));
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
@@ -848,29 +637,6 @@ public:
     }
     *ppv = nullptr;
     return E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override {
-    return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
-  }
-  ULONG STDMETHODCALLTYPE Release() noexcept override { return releaseCachedWrapper(this, device_, inner_); }
-
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice8** ppDev) noexcept override {
-    if (!ppDev) return D3DERR_INVALIDCALL;
-    device_->AddRef();
-    *ppDev = device_;
-    return S_OK;
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPrivateData(
-      REFGUID guid, const void* data, DWORD size, DWORD flags) noexcept override {
-    return inner_->SetPrivateData(guid, data, size, flags);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPrivateData(
-      REFGUID guid, void* data, DWORD* size) noexcept override {
-    return inner_->GetPrivateData(guid, data, size);
-  }
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE FreePrivateData(
-      REFGUID guid) noexcept override {
-    return inner_->FreePrivateData(guid);
   }
   DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DWORD STDMETHODCALLTYPE SetPriority(
       DWORD prio) noexcept override {
@@ -903,7 +669,8 @@ public:
     toD3d8VolumeDesc(desc9, *pDesc);
     return hr;
   }
-  HRESULT STDMETHODCALLTYPE GetVolumeLevel(UINT level, IDirect3DVolume8** ppVol) noexcept override {
+  HRESULT STDMETHODCALLTYPE GetVolumeLevel(UINT level,
+                                           IDirect3DVolume8** ppVol) noexcept override {
     if (!ppVol) return D3DERR_INVALIDCALL;
     *ppVol = nullptr;
     d3d9::IDirect3DVolume9* vol9 = nullptr;
@@ -926,15 +693,10 @@ public:
       const D3DBOX* pBox) noexcept override {
     return inner_->AddDirtyBox(reinterpret_cast<const d3d9::D3DBOX*>(pBox));
   }
-
-private:
-  std::atomic<ULONG> refCount_{1u};
-  D3D8Device* device_ = nullptr;
-  d3d9::IDirect3DVolumeTexture9* inner_ = nullptr;
 };
 
 // ============================================================================
-// Wrap / Unwrap Entry Points
+// Wrap / Adopt / Unwrap Entry Points
 // ============================================================================
 
 IDirect3DSurface8* wrapSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9) {
@@ -979,6 +741,32 @@ IDirect3DVertexBuffer8* wrapVertexBuffer(D3D8Device* device,
 
 IDirect3DIndexBuffer8* wrapIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner9) {
   return getOrCreateWrapper<D3D8IndexBuffer>(device, inner9);
+}
+
+IDirect3DSurface8* adoptSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9) {
+  return adoptNewWrapper<D3D8Surface>(device, inner9);
+}
+
+IDirect3DTexture8* adoptTexture(D3D8Device* device, d3d9::IDirect3DTexture9* inner9) {
+  return adoptNewWrapper<D3D8Texture>(device, inner9);
+}
+
+IDirect3DCubeTexture8* adoptCubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner9) {
+  return adoptNewWrapper<D3D8CubeTexture>(device, inner9);
+}
+
+IDirect3DVolumeTexture8* adoptVolumeTexture(D3D8Device* device,
+                                            d3d9::IDirect3DVolumeTexture9* inner9) {
+  return adoptNewWrapper<D3D8VolumeTexture>(device, inner9);
+}
+
+IDirect3DVertexBuffer8* adoptVertexBuffer(D3D8Device* device,
+                                          d3d9::IDirect3DVertexBuffer9* inner9) {
+  return adoptNewWrapper<D3D8VertexBuffer>(device, inner9);
+}
+
+IDirect3DIndexBuffer8* adoptIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner9) {
+  return adoptNewWrapper<D3D8IndexBuffer>(device, inner9);
 }
 
 IDirect3DSwapChain8* createSwapChainWrapper(D3D8Device* device, d3d9::IDirect3DSwapChain9* inner9) {

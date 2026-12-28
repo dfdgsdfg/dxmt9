@@ -28,7 +28,8 @@ CONSTANTS
   AllowEvictAfterDestroy,
   AllowDuplicateWrapper,
   AllowDoubleInnerRelease,
-  AllowSkipLockOnOne
+  AllowSkipLockOnOne,
+  AllowAdoptExtraAddRef
 
 VARIABLES
   wrapperAlive,
@@ -92,6 +93,26 @@ WrapGetNew(t) ==
   /\ extRefs' = 1
   /\ cacheSlot' = nextId
   /\ innerRefs' = innerRefs + 1
+  /\ threadHolding' = [threadHolding EXCEPT ![t] = nextId]
+  /\ opsLeft' = opsLeft - 1
+  /\ UNCHANGED <<evicting, uafHit, dupWrapper, pendingLockRelease, unlockedZeroDrop>>
+
+AdoptNewWrapper(t) ==
+  /\ opsLeft > 0
+  /\ threadHolding[t] = 0
+  /\ cacheSlot = 0
+  /\ ~wrapperAlive
+  /\ ~evicting
+  /\ nextId <= MaxAllocs
+  /\ wrapperAlive' = TRUE
+  /\ wrapperId' = nextId
+  /\ nextId' = nextId + 1
+  /\ extRefs' = 1
+  /\ cacheSlot' = nextId
+  /\ innerRefs' = IF AllowAdoptExtraAddRef THEN
+                    IF innerRefs + 2 <= InnerBaseRefs + 2 THEN innerRefs + 2 ELSE innerRefs
+                  ELSE
+                    innerRefs + 1
   /\ threadHolding' = [threadHolding EXCEPT ![t] = nextId]
   /\ opsLeft' = opsLeft - 1
   /\ UNCHANGED <<evicting, uafHit, dupWrapper, pendingLockRelease, unlockedZeroDrop>>
@@ -194,6 +215,7 @@ TerminalIdle ==
 Next ==
   \/ \E t \in Threads :
        \/ WrapGetNew(t)
+       \/ AdoptNewWrapper(t)
        \/ WrapGetHit(t)
        \/ BuggyDuplicateWrapper(t)
        \/ ReleaseAtomicKeep(t)

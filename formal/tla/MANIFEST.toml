@@ -4,8 +4,8 @@
 [counts]
 safety = 118
 progress = 24
-counterexample = 387
-total = 529
+counterexample = 388
+total = 530
 
 [generated]
 dir = "generated"
@@ -2931,6 +2931,12 @@ model = "D3d8WrapperCacheLifetime"
 domain = "d3d8"
 suffix = ".skip-lock-on-one.counterexample"
 expected = "Invariant NoUseAfterFreeOnCacheHit is violated"
+
+[[counterexample]]
+model = "D3d8WrapperCacheLifetime"
+domain = "d3d8"
+suffix = ".adopt-extra-addref.counterexample"
+expected = "Invariant ExactInnerD3d9RefConservation is violated"
 
 [[counterexample]]
 model = "D3d8HandleStateBlockProtocol"

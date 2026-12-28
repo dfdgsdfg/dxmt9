@@ -77,10 +77,6 @@ inline constexpr GUID kIidIDirect3DVolumeTexture9 = {
 inline constexpr GUID kIidIDirect3DSurface9 = {
     0x0CFBAF3Au, 0x9FF6u, 0x429Au, {0x99u, 0xB3u, 0xA2u, 0x79u, 0x6Au, 0xF8u, 0xB8u, 0x9Bu}};
 
-// Private-data key storing the canonical non-owning D3D8 wrapper pointer on inner D3D9 objects.
-inline constexpr GUID kD3d8WrapperGuid = {
-    0xD3D809AAu, 0x4E1Bu, 0x49C4u, {0x92u, 0x71u, 0xA3u, 0x4Bu, 0x79u, 0x0Eu, 0x08u, 0x9Cu}};
-
 // Layout compatibility assertions for direct pointer forwarding / copies.
 static_assert(sizeof(D3DDISPLAYMODE) == sizeof(d3d9::D3DDISPLAYMODE));
 static_assert(sizeof(D3DDEVICE_CREATION_PARAMETERS) ==

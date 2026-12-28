@@ -1,7 +1,9 @@
 #pragma once
 
 #include "d3d8_com_include.hpp"
+#include "d3d8_wrapper_cache.hpp"
 #include "dxmt9/thread_ownership.hpp"
+#include "pe/d3d9_pe_internal_fast_iface.hpp"
 
 #include <array>
 #include <atomic>
@@ -11,6 +13,8 @@
 #include <vector>
 
 namespace dxmt9::d3d8 {
+
+namespace d3d9 = ::d3d9;
 
 class D3D8Factory;
 class D3D8Device;
@@ -131,7 +135,7 @@ public:
   D3D8Device(const D3D8Device&) = delete;
   D3D8Device& operator=(const D3D8Device&) = delete;
 
-  std::mutex& wrapperCacheMutex() noexcept { return wrapperCacheMutex_; }
+  D3D8WrapperCache& wrapperCache() noexcept { return wrapperCache_; }
   d3d9::IDirect3DDevice9* inner9() const noexcept { return dev9_; }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override;
@@ -299,7 +303,14 @@ private:
   [[gnu::cold]] [[gnu::noinline]] HRESULT setIndicesMtSlow(IDirect3DIndexBuffer8* pIB,
                                                            UINT baseVtxIdx) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT setVertexShaderMtSlow(DWORD handle) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT getVertexShaderMtSlow(DWORD* pHandle) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT setPixelShaderMtSlow(DWORD handle) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT getPixelShaderMtSlow(DWORD* pHandle) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT beginStateBlockMtSlow() noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT endStateBlockMtSlow(DWORD* pToken) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT createStateBlockMtSlow(D3DSTATEBLOCKTYPE type,
+                                                                 DWORD* pToken) noexcept;
+  [[gnu::cold]] [[gnu::noinline]] HRESULT deleteStateBlockMtSlow(DWORD token) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT applyStateBlockMtSlow(DWORD token) noexcept;
   [[gnu::cold]] [[gnu::noinline]] HRESULT captureStateBlockMtSlow(DWORD token) noexcept;
   void assertStateThreadConfined() const noexcept {
@@ -309,13 +320,14 @@ private:
   std::atomic<ULONG> refCount_{1u};
   D3D8Factory* factory_ = nullptr;
   d3d9::IDirect3DDevice9* dev9_ = nullptr;
+  dxmt9::d3d9::pe::IDxmt9InternalD3D9Device* fast9_ = nullptr;
   DWORD behaviorFlags_ = 0u;
   bool stateLockRequired_ = false;
   bool vsShadowSynced_ = false;
   bool psShadowSynced_ = false;
   [[no_unique_address]] dxmt9::core::ThreadOwnershipToken stateOwnership_{};
 
-  std::mutex wrapperCacheMutex_{};
+  D3D8WrapperCache wrapperCache_{};
   std::mutex stateMutex_{};
   D3d8ShadowState shadow_{};
   bool recordingStateBlock_ = false;
@@ -344,6 +356,15 @@ IDirect3DBaseTexture8* wrapBaseTexture(D3D8Device* device, d3d9::IDirect3DBaseTe
 IDirect3DVertexBuffer8* wrapVertexBuffer(D3D8Device* device,
                                          d3d9::IDirect3DVertexBuffer9* inner9);
 IDirect3DIndexBuffer8* wrapIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner9);
+IDirect3DSurface8* adoptSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9);
+IDirect3DTexture8* adoptTexture(D3D8Device* device, d3d9::IDirect3DTexture9* inner9);
+IDirect3DCubeTexture8* adoptCubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner9);
+IDirect3DVolumeTexture8* adoptVolumeTexture(D3D8Device* device,
+                                            d3d9::IDirect3DVolumeTexture9* inner9);
+IDirect3DVertexBuffer8* adoptVertexBuffer(D3D8Device* device,
+                                          d3d9::IDirect3DVertexBuffer9* inner9);
+IDirect3DIndexBuffer8* adoptIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner9);
+
 IDirect3DSwapChain8* createSwapChainWrapper(D3D8Device* device, d3d9::IDirect3DSwapChain9* inner9);
 
 d3d9::IDirect3DSurface9* unwrapSurface(IDirect3DSurface8* surf8);
