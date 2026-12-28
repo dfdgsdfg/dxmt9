@@ -124,23 +124,33 @@ domain = "direct_wire"
 [[model]]
 name = "PeRecorderCommit"
 domain = "pe"
+axis = "recorder"
+scope = "5-state PeChunkCommitFsm seal/bridge/drain/reset/warm-advance/poison settlement transitions."
 
 [[model]]
 name = "PeRecorderSettlement"
 domain = "pe"
+axis = "recorder"
+scope = "Composed CapacityPre/Emit/CapacityPost producer settlement over PeRecorderCommitTable and PeRecorderSettlementTable."
 
 [[model]]
 name = "PeRecorderTransition"
 domain = "pe"
+axis = "recorder"
+scope = "Qualified (key,value,ordinal) live/pending state-write and append prepare/accept/fail/discard transition algebra."
 unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeStateBlockTransaction"
 domain = "pe"
+axis = "stateblock"
+scope = "StateBlock phase/epoch/capability transitions, staged COM ref release, poison latch, and Reset recovery."
 
 [[model]]
 name = "PeStateBlockValues"
 domain = "pe"
+axis = "stateblock"
+scope = "Frozen tracked-set Capture/Apply value isolation across repeated multi-cycle mutations."
 
 [[model]]
 name = "PresentFrameLatency"
@@ -456,6 +466,8 @@ unbound_reason = "Pipeline/archive/shader sub-protocol verified by TLC; primary 
 [[model]]
 name = "PeConstCutAndEventStallKick"
 domain = "pe"
+axis = "recorder"
+scope = "Shader maxConstF partial-range dirty constant cut, matrix opcode span accounting, and EVENT cut interleaving."
 unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
@@ -485,11 +497,15 @@ unbound_reason = "Resource backing/lifetime sub-protocol verified by TLC; primar
 [[model]]
 name = "PeHotPathDietAndInlineBind"
 domain = "pe"
+axis = "recorder"
+scope = "1-word pendingCategoryMask_ sync, single-scan PeConstDirtySummary batch clear, and PeHotChildHeader inline refcount swap."
 unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
 name = "PeDeferredUnixRelease"
 domain = "pe"
+axis = "recorder"
+scope = "Seq-gated deferred Unix handle release and worker-sole SharedCommandRing consumption preserving defaultPoolRefs."
 unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
@@ -519,6 +535,8 @@ unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; 
 [[model]]
 name = "IndexedConstTransport"
 domain = "pe"
+axis = "recorder"
+scope = "Bounded inline vs. full-flat shared-ring indexed float constant transport preserving untouched shadow/alias ranges."
 unbound_reason = "PE state-machine or recorder sub-protocol verified by TLC and table codegen; Wave 2 consolidates PE health/reset/lock bindings."
 
 [[model]]
@@ -546,42 +564,66 @@ domain = "present"
 [[model]]
 name = "ComContainerLifetime"
 domain = "pe"
+axis = "lifetime"
+scope = "F-CORE-3.2 implicit container/child-surface parent-credit conservation under concurrent GetBackBuffer/Release/Reset."
 
 [[model]]
 name = "DualComIndicatorSum"
 domain = "pe"
+axis = "lifetime"
+scope = "F-CORE-3.1 32-bit two-word Indicator-Sum DualComLifetime protocol eliminating cmpxchg8b on public/private refcount edges."
 
 [[model]]
 name = "PeDynamicMirrorAndCoalesce"
 domain = "pe"
+axis = "upload"
+scope = "Reversible DirectRing <-> DynamicMirror transitions, pre-commit DISCARD/DirectSlabSwitch coalescing, and OOM consumer-advance recovery."
 
 [[model]]
 name = "PeMultithreadedSerialization"
 domain = "pe"
+axis = "sync"
+scope = "Baseline F-REC-1.3 MT recorder mutex serialization and recorder->resourceRegistry lock hierarchy."
 
 [[model]]
 name = "PeTopLevelSyncBoundary"
 domain = "pe"
+axis = "sync"
+refines = "PeMultithreadedSerialization"
+scope = "F-REC-1.4 single top-level non-recursive ST/MT boundary, zero-lock ST, and leaf-only registry lock."
 
 [[model]]
 name = "PeDrawRingPayloadCommit"
 domain = "pe"
+axis = "plane"
+scope = "F-REC-1.5 appendDrawRecordFast RingPayload (.textnv) vs. Commit (.text) release-publish and UMA cursor rollback."
 
 [[model]]
 name = "PeDualVtableDispatch"
 domain = "pe"
+axis = "sync"
+refines = "PeTopLevelSyncBoundary"
+scope = "F-REC-1.6 construction-time immutable ST/MT dual-vtable dispatch and monotonic PeVtableRegistry publication."
 
 [[model]]
 name = "PeNonVolatilePlaneBoundary"
 domain = "pe"
+axis = "plane"
+refines = "PeDrawRingPayloadCommit"
+scope = "F-REC-1.7 unified PeNonVolatilePlane boundary across BufferLock, SemanticAppend, DrawUP, and StateBlockApply."
 
 [[model]]
 name = "PeStBindingEpochPin"
 domain = "pe"
+axis = "lifetime"
+scope = "F-REC-1.8 ST epoch-pinned child-binding cache in .textnv, 31-bit epoch wraparound remap, and live-borrowed eviction safety."
 
 [[model]]
 name = "PeDrawFastPlaneAndUmaCache"
 domain = "pe"
+axis = "plane"
+refines = "PeNonVolatilePlaneBoundary"
+scope = "F-REC-1.9 in-chunk draw fast plane (tryAppendDrawInChunkFastNv) and cached UMA sub-allocator headroom/rollback."
 
 [[model]]
 name = "MidChunkMultiCbSplit"

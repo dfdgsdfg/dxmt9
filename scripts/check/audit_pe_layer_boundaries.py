@@ -15,6 +15,8 @@ Also enforces:
   - Zero upward #include edges (dst_layer > src_layer) and zero #include cycles.
   - src/d3d8/ may only include src/d3d9/pe/abi/ (never higher PE layers).
   - src/d3d9/pe/resources/ never includes src/d3d9/pe/device/.
+  - Every domain="pe" model in formal/tla/MANIFEST.toml declares a valid
+    boundary `axis`, non-empty `scope`, and acyclic same-axis `refines` chain.
 """
 
 from __future__ import annotations
@@ -22,10 +24,15 @@ from __future__ import annotations
 import pathlib
 import re
 import sys
+import tomllib
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PE_DIR = REPO_ROOT / "src" / "d3d9" / "pe"
 D3D8_DIR = REPO_ROOT / "src" / "d3d8"
+TLA_MANIFEST = REPO_ROOT / "formal" / "tla" / "MANIFEST.toml"
+
+PE_TLA_AXES = ("sync", "plane", "lifetime", "recorder", "stateblock", "upload")
+PE_TLA_AXIS_SET = set(PE_TLA_AXES)
 
 LAYER_ORDER = (
     "abi",
@@ -147,6 +154,44 @@ def main() -> int:
                         f"{p.relative_to(REPO_ROOT)}:{lineno} -> {inc}"
                     )
 
+    # 5. Every domain="pe" model in formal/tla/MANIFEST.toml must carry a valid
+    #    boundary axis, non-empty scope, and acyclic same-axis refines edge.
+    tla_data = tomllib.loads(TLA_MANIFEST.read_text(encoding="utf-8"))
+    pe_models = [m for m in tla_data.get("model", []) if m.get("domain") == "pe"]
+    pe_model_by_name = {m["name"]: m for m in pe_models}
+    for m in pe_models:
+        name = m["name"]
+        axis = m.get("axis", "")
+        scope = m.get("scope", "")
+        if axis not in PE_TLA_AXIS_SET:
+            errors.append(
+                f"PE TLA+ model '{name}' has missing or invalid axis '{axis}' "
+                f"(expected one of {sorted(PE_TLA_AXIS_SET)})"
+            )
+        if not isinstance(scope, str) or not scope.strip():
+            errors.append(f"PE TLA+ model '{name}' is missing a non-empty scope in formal/tla/MANIFEST.toml")
+        refines = m.get("refines")
+        if refines is not None:
+            if refines not in pe_model_by_name:
+                errors.append(f"PE TLA+ model '{name}' refines unknown PE model '{refines}'")
+            elif refines == name:
+                errors.append(f"PE TLA+ model '{name}' refines itself")
+            elif pe_model_by_name[refines].get("axis") != axis:
+                errors.append(
+                    f"PE TLA+ model '{name}' (axis={axis}) refines '{refines}' "
+                    f"on different axis ({pe_model_by_name[refines].get('axis')})"
+                )
+    # Check refines acyclicity.
+    for name in pe_model_by_name:
+        seen: set[str] = set()
+        cur: str | None = name
+        while cur is not None and cur in pe_model_by_name:
+            if cur in seen:
+                errors.append(f"PE TLA+ refines cycle detected involving '{name}'")
+                break
+            seen.add(cur)
+            cur = pe_model_by_name[cur].get("refines")
+
     if errors:
         for err in errors:
             print(f"audit_pe_layer_boundaries: {err}", file=sys.stderr)
@@ -154,7 +199,12 @@ def main() -> int:
 
     counts = {l: sum(1 for la, _ in all_pe_files if la == l) for l in LAYER_ORDER}
     summary = ", ".join(f"{l}={counts[l]}" for l in LAYER_ORDER)
-    print(f"audit_pe_layer_boundaries: OK ({len(all_pe_files)} files across 7 layers: {summary}; 0 upward edges, 0 cycles)")
+    axis_counts = {a: sum(1 for m in pe_models if m.get("axis") == a) for a in PE_TLA_AXES}
+    axis_summary = ", ".join(f"{a}={axis_counts[a]}" for a in PE_TLA_AXES)
+    print(
+        f"audit_pe_layer_boundaries: OK ({len(all_pe_files)} files across 7 layers: {summary}; "
+        f"0 upward edges, 0 cycles; {len(pe_models)} PE TLA+ models across 6 axes: {axis_summary})"
+    )
     return 0
 
 
