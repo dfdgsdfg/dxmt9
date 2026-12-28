@@ -355,6 +355,115 @@ bool D3D9DeviceImpl::CanUseStagedDynamicUploadForChild(std::uint32_t size) noexc
          (!sp || !dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost());
 }
 
+bool D3D9DeviceImpl::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                    std::uint32_t dstOffset, std::uint32_t size,
+                                                    const void* srcData, bool isDiscard) noexcept {
+  if (!srcData || size == 0u || size > kPeStagedMaxSingleRange || !buffer.valid() ||
+      !semanticRecorderState_) {
+    return false;
+  }
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!dev_) {
+    return false;
+  }
+  auto& state = *semanticRecorderState_;
+  auto& stagedRanges = state.peStagedUploadRanges;
+  auto& activeLocks = state.peStagedActiveLocks;
+  ensureSharedUploadRingInitializedLocked();
+  if (!state.sharedUploadRingActive) {
+    return false;
+  }
+  const std::uint32_t allocSize = (size + 15u) & ~15u;
+  if (allocSize < size || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
+    return false;
+  }
+  auto* hdr = state.sharedUploadRingHeader;
+  const auto* sp = state.sharedQueueProgress;
+  auto isFailStopped = [&]() noexcept {
+    return (hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) ||
+           (sp && dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost());
+  };
+  if (isFailStopped()) {
+    return false;
+  }
+  const std::size_t boundCapacity = static_cast<std::size_t>(state.sharedUploadRingAlloc.capacity);
+  // Coalesce back-to-back full-buffer DISCARD writes in-place before any draw
+  // commits the staged upload record.
+  if (isDiscard && dstOffset == 0u && !stagedRanges.empty()) {
+    auto& last = stagedRanges.back();
+    if ((last.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u &&
+        last.objectId == buffer.identity.objectId &&
+        last.generation == buffer.identity.generation && last.dstOffset == 0u &&
+        last.size == size && last.srcOffset <= boundCapacity &&
+        size <= boundCapacity - last.srcOffset) {
+      std::memcpy(state.sharedUploadRingData + last.srcOffset, srcData, size);
+      return true;
+    }
+  }
+  auto loadConsumer = [&]() noexcept {
+    return __atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE);
+  };
+  auto allocRes = state.sharedUploadRingAlloc.tryAllocateCached(allocSize, loadConsumer);
+  if (!allocRes.ok) {
+    if (activeLocks != 0u) {
+      return false;
+    }
+    PeTraceWaitScope traceWait(dev_, D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN);
+    if (!stagedRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance ||
+        state.chunkHasInStreamUploadCommit) {
+      if (FAILED(flushPeStagedBufferUploadsLocked())) {
+        return false;
+      }
+    }
+    (void)RequestSharedRingFlushForChild();
+    for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
+      if (isFailStopped()) {
+        return false;
+      }
+      allocRes = state.sharedUploadRingAlloc.tryAllocateCached(allocSize, loadConsumer);
+      if (allocRes.ok) {
+        break;
+      }
+      peCpuRelax();
+      if ((iter & 63u) == 63u) {
+        std::this_thread::yield();
+      }
+    }
+    if (!allocRes.ok) {
+      return false;
+    }
+  }
+  std::memcpy(state.sharedUploadRingData + allocRes.physOffset, srcData, size);
+  const std::uint32_t uploadFlags =
+      isDiscard ? D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD : D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE;
+  try {
+    if (!isDiscard && !stagedRanges.empty()) {
+      auto& last = stagedRanges.back();
+      if (last.size != 0u && last.objectId == buffer.identity.objectId &&
+          last.generation == buffer.identity.generation &&
+          last.dstOffset + last.size == dstOffset &&
+          last.srcOffset + last.size == allocRes.physOffset) {
+        last.size += size;
+        return true;
+      }
+    }
+    stagedRanges.push_back(D9CBufferRangeUpload{
+        .objectId = buffer.identity.objectId,
+        .generation = buffer.identity.generation,
+        .dstOffset = dstOffset,
+        .srcOffset = allocRes.physOffset,
+        .size = size,
+        .flags = uploadFlags,
+        .reserved = 0u,
+    });
+  } catch (...) {
+    state.sharedUploadRingNeedsConsumerAdvance = true;
+    return false;
+  }
+  return true;
+}
+
 bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                                      std::uint32_t dstOffset, std::uint32_t size,
                                                      bool isDiscard, void** outPtr,

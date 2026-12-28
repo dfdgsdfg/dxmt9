@@ -66,6 +66,13 @@ bool D3D9PeBufferContext::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe:
   return device && device->TryAcquireStagedDynamicForChild(buffer, dstOffset, size, isDiscard,
                                                            outPtr, outSrcOffset);
 }
+bool D3D9PeBufferContext::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                         std::uint32_t dstOffset,
+                                                         std::uint32_t size, const void* srcData,
+                                                         bool isDiscard) noexcept {
+  return device &&
+         device->TryUploadStagedDynamicForChild(buffer, dstOffset, size, srcData, isDiscard);
+}
 HRESULT D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                                          std::uint32_t dstOffset,
                                                          std::uint32_t srcOffset,

@@ -785,18 +785,9 @@ struct D3D9PeBufferLockState {
         const UINT uploadOff = fullRename ? 0u : state.offset;
         const UINT uploadSize = fullRename ? state.desc.size : state.size;
         if (uploadSize > 0u) {
-          void* stagedPtr = nullptr;
-          std::uint32_t stagedSrcOffset = 0u;
-          if (recorder->TryAcquireStagedDynamicForChild(wireObject, uploadOff, uploadSize,
-                                                        fullRename, &stagedPtr, stagedSrcOffset)) {
-            std::memcpy(stagedPtr, state.dynamicMirror.data() + uploadOff, uploadSize);
-            const HRESULT commitHr = recorder->CommitStagedDynamicForChild(
-                wireObject, uploadOff, stagedSrcOffset, uploadSize, fullRename);
-            if (FAILED(commitHr)) {
-              recorder->AbortStagedDynamicForChild();
-              return commitHr;
-            }
-          } else {
+          if (!recorder->TryUploadStagedDynamicForChild(wireObject, uploadOff, uploadSize,
+                                                        state.dynamicMirror.data() + uploadOff,
+                                                        fullRename)) {
             const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
             if (FAILED(stagedFlushHr)) return stagedFlushHr;
             const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, 0u);

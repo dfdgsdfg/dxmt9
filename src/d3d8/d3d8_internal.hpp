@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -77,12 +78,35 @@ private:
 // Device (IDirect3DDevice8)
 // ============================================================================
 
+class D3d8StateLockGuard final {
+public:
+  D3d8StateLockGuard(std::mutex& mutex, bool required) noexcept
+      : mutex_(mutex), required_(required) {
+    if (required_) mutex_.lock();
+  }
+  ~D3d8StateLockGuard() noexcept {
+    if (required_) mutex_.unlock();
+  }
+  D3d8StateLockGuard(const D3d8StateLockGuard&) = delete;
+  D3d8StateLockGuard& operator=(const D3d8StateLockGuard&) = delete;
+
+private:
+  std::mutex& mutex_;
+  bool required_;
+};
+
+struct PreconvertedConstPatch {
+  std::uint32_t address = 0u;
+  std::uint32_t count = 0u;
+  std::vector<float> floats;
+};
+
 struct VsEntry {
   d3d9::IDirect3DVertexDeclaration9* decl9 = nullptr;
   d3d9::IDirect3DVertexShader9* vs9 = nullptr;
   std::vector<DWORD> rawDecl;
   std::vector<DWORD> rawFunc;
-  std::vector<ParsedConstPatch> consts;
+  std::vector<PreconvertedConstPatch> consts;
 };
 
 struct PsEntry {
@@ -251,14 +275,21 @@ public:
   HRESULT STDMETHODCALLTYPE DeletePatch(UINT handle) noexcept override;
 
 private:
+  VsEntry* findVsEntry(DWORD handle) noexcept;
+  const VsEntry* findVsEntry(DWORD handle) const noexcept;
+  PsEntry* findPsEntry(DWORD handle) noexcept;
+  const PsEntry* findPsEntry(DWORD handle) const noexcept;
   void applyShadowDelta(const D3d8StateBlockMask& mask, const D3d8ShadowState& snap);
   void captureShadowDelta(const D3d8StateBlockMask& mask, D3d8ShadowState& outSnap) const;
-  void replayConstPatches(const std::vector<ParsedConstPatch>& consts);
+  void replayConstPatches(const std::vector<PreconvertedConstPatch>& consts) noexcept;
 
   std::atomic<ULONG> refCount_{1u};
   D3D8Factory* factory_ = nullptr;
   d3d9::IDirect3DDevice9* dev9_ = nullptr;
   DWORD behaviorFlags_ = 0u;
+  bool stateLockRequired_ = false;
+  bool vsShadowSynced_ = false;
+  bool psShadowSynced_ = false;
 
   std::mutex wrapperCacheMutex_{};
   std::mutex stateMutex_{};
@@ -270,8 +301,8 @@ private:
   std::uint32_t nextVsSlot_ = 0u;
   std::uint32_t nextPsToken_ = 1u;
   std::uint32_t nextSbToken_ = 1u;
-  std::unordered_map<DWORD, VsEntry> vsTable_{};
-  std::unordered_map<DWORD, PsEntry> psTable_{};
+  std::vector<std::optional<VsEntry>> vsTable_{};
+  std::vector<std::optional<PsEntry>> psTable_{};
   std::unordered_map<DWORD, StateBlockEntry> sbTable_{};
 };
 

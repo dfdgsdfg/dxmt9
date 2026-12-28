@@ -82,12 +82,29 @@ D3d8StateBlockMask maskForStateBlockType(D3DSTATEBLOCKTYPE type) noexcept {
   return d3d8MaskForStateBlockType(static_cast<std::uint32_t>(type));
 }
 
+static_assert((allocVsHandle(0u) >> 1u) == 0u);
+static_assert((allocVsHandle(12345u) >> 1u) == 12345u);
+
+bool d3d8ForceStateLockEnabled() noexcept {
+  static const bool enabled = []() noexcept {
+    char buf[16]{};
+    const DWORD len = GetEnvironmentVariableA("DXMT9_PE_FORCE_RECORDER_LOCK", buf, sizeof(buf));
+    if (len == 0u || len >= sizeof(buf)) return false;
+    return std::strcmp(buf, "1") == 0 || std::strcmp(buf, "true") == 0 ||
+           std::strcmp(buf, "TRUE") == 0 || std::strcmp(buf, "yes") == 0 ||
+           std::strcmp(buf, "on") == 0;
+  }();
+  return enabled;
+}
+
 }  // namespace
 
 D3D8Device::D3D8Device(D3D8Factory* factory, d3d9::IDirect3DDevice9* inner, DWORD behaviorFlags)
     : factory_(factory), dev9_(inner), behaviorFlags_(behaviorFlags) {
   factory_->AddRef();
   shadow_.swvp = ((behaviorFlags_ & D3DCREATE_SOFTWARE_VERTEXPROCESSING) != 0u);
+  stateLockRequired_ =
+      ((behaviorFlags_ & D3DCREATE_MULTITHREADED) != 0u) || d3d8ForceStateLockEnabled();
 }
 
 D3D8Device::~D3D8Device() {
@@ -96,15 +113,15 @@ D3D8Device::~D3D8Device() {
     if (entry.sb9) entry.sb9->Release();
   }
   sbTable_.clear();
-  for (auto& [h, entry] : vsTable_) {
-    (void)h;
-    if (entry.vs9) entry.vs9->Release();
-    if (entry.decl9) entry.decl9->Release();
+  for (auto& slot : vsTable_) {
+    if (!slot.has_value()) continue;
+    if (slot->vs9) slot->vs9->Release();
+    if (slot->decl9) slot->decl9->Release();
   }
   vsTable_.clear();
-  for (auto& [h, entry] : psTable_) {
-    (void)h;
-    if (entry.ps9) entry.ps9->Release();
+  for (auto& slot : psTable_) {
+    if (!slot.has_value()) continue;
+    if (slot->ps9) slot->ps9->Release();
   }
   psTable_.clear();
   if (dev9_) {
@@ -117,12 +134,34 @@ D3D8Device::~D3D8Device() {
   }
 }
 
-void D3D8Device::replayConstPatches(const std::vector<ParsedConstPatch>& consts) {
-  for (const ParsedConstPatch& patch : consts) {
-    if (patch.count == 0u || patch.words.size() < patch.count * 4u) continue;
-    std::vector<float> floats(patch.count * 4u);
-    std::memcpy(floats.data(), patch.words.data(), floats.size() * sizeof(float));
-    dev9_->SetVertexShaderConstantF(patch.address, floats.data(), patch.count);
+VsEntry* D3D8Device::findVsEntry(DWORD handle) noexcept {
+  if (!isVertexShaderHandle(handle)) return nullptr;
+  const std::size_t slot = static_cast<std::size_t>(handle >> 1u);
+  return (slot < vsTable_.size() && vsTable_[slot].has_value()) ? &*vsTable_[slot] : nullptr;
+}
+
+const VsEntry* D3D8Device::findVsEntry(DWORD handle) const noexcept {
+  if (!isVertexShaderHandle(handle)) return nullptr;
+  const std::size_t slot = static_cast<std::size_t>(handle >> 1u);
+  return (slot < vsTable_.size() && vsTable_[slot].has_value()) ? &*vsTable_[slot] : nullptr;
+}
+
+PsEntry* D3D8Device::findPsEntry(DWORD handle) noexcept {
+  if (handle == 0u) return nullptr;
+  const std::size_t slot = static_cast<std::size_t>(handle - 1u);
+  return (slot < psTable_.size() && psTable_[slot].has_value()) ? &*psTable_[slot] : nullptr;
+}
+
+const PsEntry* D3D8Device::findPsEntry(DWORD handle) const noexcept {
+  if (handle == 0u) return nullptr;
+  const std::size_t slot = static_cast<std::size_t>(handle - 1u);
+  return (slot < psTable_.size() && psTable_[slot].has_value()) ? &*psTable_[slot] : nullptr;
+}
+
+void D3D8Device::replayConstPatches(const std::vector<PreconvertedConstPatch>& consts) noexcept {
+  for (const PreconvertedConstPatch& patch : consts) {
+    if (patch.count == 0u || patch.floats.size() < patch.count * 4u) continue;
+    dev9_->SetVertexShaderConstantF(patch.address, patch.floats.data(), patch.count);
   }
 }
 
@@ -238,8 +277,10 @@ HRESULT STDMETHODCALLTYPE D3D8Device::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept
   const HRESULT hr = dev9_->Reset(&pp9);
   if (SUCCEEDED(hr)) {
     writeBackPresentParams8(pp9, *pPP);
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     resetD3d8ShadowState(shadow_, (behaviorFlags_ & D3DCREATE_SOFTWARE_VERTEXPROCESSING) != 0u);
+    vsShadowSynced_ = false;
+    psShadowSynced_ = false;
     recordingStateBlock_ = false;
     recordingMask_ = {};
     recordingValues_ = {};
@@ -580,7 +621,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state, D
   switch (classifyD3d8RenderState(static_cast<std::uint32_t>(state))) {
     case D3d8RsAction::MapZBiasToDepthBias: {
       {
-        std::lock_guard<std::mutex> lock(stateMutex_);
+        D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
         if (recordingStateBlock_) {
           recordingMask_.zbias = true;
           recordingValues_.zbias = value;
@@ -593,7 +634,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state, D
     case D3d8RsAction::RouteSwvpMethod: {
       const bool enable = (value != 0u);
       {
-        std::lock_guard<std::mutex> lock(stateMutex_);
+        D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
         if (recordingStateBlock_) {
           recordingMask_.swvp = true;
           recordingValues_.swvp = enable;
@@ -606,7 +647,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state, D
     }
     case D3d8RsAction::RouteNPatchMode: {
       {
-        std::lock_guard<std::mutex> lock(stateMutex_);
+        D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
         if (recordingStateBlock_) {
           recordingMask_.patchSegs = true;
           recordingValues_.patchSegments = value;
@@ -617,7 +658,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state, D
       return dev9_->SetNPatchMode(std::bit_cast<float>(static_cast<std::uint32_t>(value)));
     }
     case D3d8RsAction::ShadowNoOp: {
-      std::lock_guard<std::mutex> lock(stateMutex_);
+      D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
       if (state == D3DRS_LINEPATTERN) {
         if (recordingStateBlock_) {
           recordingMask_.linePattern = true;
@@ -652,22 +693,22 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetRenderState(D3DRENDERSTATETYPE state, D
   if (!pValue) return D3DERR_INVALIDCALL;
   switch (classifyD3d8RenderState(static_cast<std::uint32_t>(state))) {
     case D3d8RsAction::MapZBiasToDepthBias: {
-      std::lock_guard<std::mutex> lock(stateMutex_);
+      D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
       *pValue = shadow_.zbias;
       return D3D_OK;
     }
     case D3d8RsAction::RouteSwvpMethod: {
-      std::lock_guard<std::mutex> lock(stateMutex_);
+      D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
       *pValue = shadow_.swvp ? 1u : 0u;
       return D3D_OK;
     }
     case D3d8RsAction::RouteNPatchMode: {
-      std::lock_guard<std::mutex> lock(stateMutex_);
+      D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
       *pValue = shadow_.patchSegments;
       return D3D_OK;
     }
     case D3d8RsAction::ShadowNoOp: {
-      std::lock_guard<std::mutex> lock(stateMutex_);
+      D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
       if (state == D3DRS_LINEPATTERN) {
         *pValue = shadow_.linePattern;
       } else if (state == D3DRS_ZVISIBLE) {
@@ -685,12 +726,12 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetRenderState(D3DRENDERSTATETYPE state, D
 
 HRESULT STDMETHODCALLTYPE D3D8Device::BeginStateBlock() noexcept {
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     if (recordingStateBlock_) return D3DERR_INVALIDCALL;
   }
   const HRESULT hr = dev9_->BeginStateBlock();
   if (FAILED(hr)) return hr;
-  std::lock_guard<std::mutex> lock(stateMutex_);
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
   recordingStateBlock_ = true;
   recordingMask_ = {};
   recordingValues_ = {};
@@ -700,12 +741,12 @@ HRESULT STDMETHODCALLTYPE D3D8Device::BeginStateBlock() noexcept {
 HRESULT STDMETHODCALLTYPE D3D8Device::EndStateBlock(DWORD* pToken) noexcept {
   if (!pToken) return D3DERR_INVALIDCALL;
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     if (!recordingStateBlock_) return D3DERR_INVALIDCALL;
   }
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
   const HRESULT hr = dev9_->EndStateBlock(&sb9);
-  std::lock_guard<std::mutex> lock(stateMutex_);
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
   recordingStateBlock_ = false;
   if (FAILED(hr) || !sb9) return hr;
   const DWORD token = nextSbToken_++;
@@ -723,7 +764,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::ApplyStateBlock(DWORD token) noexcept {
   D3d8StateBlockMask mask{};
   D3d8ShadowState snap{};
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     auto it = sbTable_.find(token);
     if (it == sbTable_.end()) return D3DERR_INVALIDCALL;
     sb9 = it->second.sb9;
@@ -737,16 +778,18 @@ HRESULT STDMETHODCALLTYPE D3D8Device::ApplyStateBlock(DWORD token) noexcept {
     if (mask.swvp) {
       dev9_->SetSoftwareVertexProcessing(snap.swvp ? TRUE : FALSE);
     }
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     D3d8StateBlockMask safeMask = mask;
     if (safeMask.vs && isVertexShaderHandle(snap.activeVs) &&
-        vsTable_.find(snap.activeVs) == vsTable_.end()) {
+        findVsEntry(snap.activeVs) == nullptr) {
       safeMask.vs = false;
     }
-    if (safeMask.ps && snap.activePs != 0u && psTable_.find(snap.activePs) == psTable_.end()) {
+    if (safeMask.ps && snap.activePs != 0u && findPsEntry(snap.activePs) == nullptr) {
       safeMask.ps = false;
     }
     applyShadowDelta(safeMask, snap);
+    vsShadowSynced_ = false;
+    psShadowSynced_ = false;
   }
   return hr;
 }
@@ -754,7 +797,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::ApplyStateBlock(DWORD token) noexcept {
 HRESULT STDMETHODCALLTYPE D3D8Device::CaptureStateBlock(DWORD token) noexcept {
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     auto it = sbTable_.find(token);
     if (it == sbTable_.end()) return D3DERR_INVALIDCALL;
     sb9 = it->second.sb9;
@@ -763,7 +806,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CaptureStateBlock(DWORD token) noexcept {
   const HRESULT hr = sb9->Capture();
   sb9->Release();
   if (SUCCEEDED(hr)) {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     auto it = sbTable_.find(token);
     if (it != sbTable_.end()) {
       captureShadowDelta(it->second.mask, it->second.snapshot);
@@ -775,7 +818,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CaptureStateBlock(DWORD token) noexcept {
 HRESULT STDMETHODCALLTYPE D3D8Device::DeleteStateBlock(DWORD token) noexcept {
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     auto it = sbTable_.find(token);
     if (it == sbTable_.end()) return D3DERR_INVALIDCALL;
     sb9 = it->second.sb9;
@@ -792,7 +835,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateStateBlock(D3DSTATEBLOCKTYPE type, D
       dev9_->CreateStateBlock(static_cast<d3d9::D3DSTATEBLOCKTYPE>(type), &sb9);
   if (FAILED(hr) || !sb9) return hr;
 
-  std::lock_guard<std::mutex> lock(stateMutex_);
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
   const D3d8StateBlockMask mask = maskForStateBlockType(type);
   D3d8ShadowState snap{};
   captureShadowDelta(mask, snap);
@@ -880,8 +923,10 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE prim
                                                            UINT numVerts, UINT startIndex,
                                                            UINT primCount) noexcept {
   INT baseVtx = 0;
-  {
+  if (stateLockRequired_) {
     std::lock_guard<std::mutex> lock(stateMutex_);
+    baseVtx = static_cast<INT>(shadow_.baseVertexIndex);
+  } else {
     baseVtx = static_cast<INT>(shadow_.baseVertexIndex);
   }
   return dev9_->DrawIndexedPrimitive(static_cast<d3d9::D3DPRIMITIVETYPE>(primType), baseVtx,
@@ -971,55 +1016,109 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateVertexShader(const DWORD* pDecl, con
     }
   }
 
+  std::vector<PreconvertedConstPatch> preconvertedConsts;
+  preconvertedConsts.reserve(parsed->consts.size());
+  for (const ParsedConstPatch& patch : parsed->consts) {
+    if (patch.count == 0u || patch.words.size() < patch.count * 4u) continue;
+    std::vector<float> floats(patch.count * 4u);
+    std::memcpy(floats.data(), patch.words.data(), floats.size() * sizeof(float));
+    preconvertedConsts.push_back(PreconvertedConstPatch{
+        .address = patch.address,
+        .count = patch.count,
+        .floats = std::move(floats),
+    });
+  }
+
   std::vector<DWORD> rawDecl(pDecl, pDecl + parsed->rawWordCount);
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  const DWORD handle = allocVsHandle(nextVsSlot_++);
-  vsTable_.emplace(handle, VsEntry{
-                               .decl9 = decl9,
-                               .vs9 = vs9,
-                               .rawDecl = std::move(rawDecl),
-                               .rawFunc = std::move(rawFunc),
-                               .consts = parsed->consts,
-                           });
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+  if (nextVsSlot_ >= 0x7fffffffu) {
+    if (vs9) vs9->Release();
+    decl9->Release();
+    return E_OUTOFMEMORY;
+  }
+  const std::uint32_t slot = nextVsSlot_++;
+  const DWORD handle = allocVsHandle(slot);
+  if (vsTable_.size() <= slot) {
+    vsTable_.resize(static_cast<std::size_t>(slot) + 1u);
+  }
+  vsTable_[slot].emplace(VsEntry{
+      .decl9 = decl9,
+      .vs9 = vs9,
+      .rawDecl = std::move(rawDecl),
+      .rawFunc = std::move(rawFunc),
+      .consts = std::move(preconvertedConsts),
+  });
   *pHandle = handle;
   return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Device::SetVertexShader(DWORD handle) noexcept {
   if (!isVertexShaderHandle(handle)) {
+    if (!stateLockRequired_ && !recordingStateBlock_ && vsShadowSynced_ &&
+        shadow_.activeVs == handle) {
+      return D3D_OK;
+    }
     const HRESULT hr = dev9_->SetFVF(handle);
     if (FAILED(hr)) return hr;
     dev9_->SetVertexShader(nullptr);
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     if (recordingStateBlock_) {
       recordingMask_.vs = true;
       recordingValues_.activeVs = handle;
     } else {
       shadow_.activeVs = handle;
+      vsShadowSynced_ = true;
     }
+    return D3D_OK;
+  }
+
+  if (!stateLockRequired_) {
+    VsEntry* entry = findVsEntry(handle);
+    if (!entry) return D3DERR_INVALIDCALL;
+    if (!recordingStateBlock_ && vsShadowSynced_ && shadow_.activeVs == handle) {
+      if (!entry->consts.empty()) replayConstPatches(entry->consts);
+      return D3D_OK;
+    }
+    const HRESULT hrDecl = dev9_->SetVertexDeclaration(entry->decl9);
+    const HRESULT hrVs = SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(entry->vs9) : hrDecl;
+    if (FAILED(hrDecl) || FAILED(hrVs)) {
+      if (!recordingStateBlock_) vsShadowSynced_ = false;
+      return FAILED(hrDecl) ? hrDecl : hrVs;
+    }
+    if (recordingStateBlock_) {
+      recordingMask_.vs = true;
+      recordingValues_.activeVs = handle;
+    } else {
+      shadow_.activeVs = handle;
+      vsShadowSynced_ = true;
+    }
+    if (!entry->consts.empty()) replayConstPatches(entry->consts);
     return D3D_OK;
   }
 
   d3d9::IDirect3DVertexDeclaration9* decl9 = nullptr;
   d3d9::IDirect3DVertexShader9* vs9 = nullptr;
-  std::vector<ParsedConstPatch> consts;
+  std::vector<PreconvertedConstPatch> consts;
   {
     std::lock_guard<std::mutex> lock(stateMutex_);
-    auto it = vsTable_.find(handle);
-    if (it == vsTable_.end()) return D3DERR_INVALIDCALL;
-    decl9 = it->second.decl9;
-    vs9 = it->second.vs9;
+    VsEntry* entry = findVsEntry(handle);
+    if (!entry) return D3DERR_INVALIDCALL;
+    decl9 = entry->decl9;
+    vs9 = entry->vs9;
     if (decl9) decl9->AddRef();
     if (vs9) vs9->AddRef();
-    consts = it->second.consts;
+    if (!entry->consts.empty()) consts = entry->consts;
   }
 
   const HRESULT hrDecl = dev9_->SetVertexDeclaration(decl9);
   const HRESULT hrVs = SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(vs9) : hrDecl;
   if (vs9) vs9->Release();
   if (decl9) decl9->Release();
-  if (FAILED(hrDecl)) return hrDecl;
-  if (FAILED(hrVs)) return hrVs;
+  if (FAILED(hrDecl) || FAILED(hrVs)) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!recordingStateBlock_) vsShadowSynced_ = false;
+    return FAILED(hrDecl) ? hrDecl : hrVs;
+  }
   {
     std::lock_guard<std::mutex> lock(stateMutex_);
     if (recordingStateBlock_) {
@@ -1027,15 +1126,16 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetVertexShader(DWORD handle) noexcept {
       recordingValues_.activeVs = handle;
     } else {
       shadow_.activeVs = handle;
+      vsShadowSynced_ = true;
     }
   }
-  replayConstPatches(consts);
+  if (!consts.empty()) replayConstPatches(consts);
   return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShader(DWORD* pHandle) noexcept {
   if (!pHandle) return D3DERR_INVALIDCALL;
-  std::lock_guard<std::mutex> lock(stateMutex_);
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
   *pHandle = shadow_.activeVs;
   return D3D_OK;
 }
@@ -1046,25 +1146,26 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DeleteVertexShader(DWORD handle) noexcept 
   d3d9::IDirect3DVertexShader9* vs9 = nullptr;
   bool unbind = false;
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
-    auto it = vsTable_.find(handle);
-    if (it == vsTable_.end()) return D3DERR_INVALIDCALL;
-    decl9 = it->second.decl9;
-    vs9 = it->second.vs9;
-    vsTable_.erase(it);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+    VsEntry* entry = findVsEntry(handle);
+    if (!entry) return D3DERR_INVALIDCALL;
+    decl9 = entry->decl9;
+    vs9 = entry->vs9;
+    vsTable_[static_cast<std::size_t>(handle >> 1u)].reset();
     if (shadow_.activeVs == handle) {
       shadow_.activeVs = 0u;
+      vsShadowSynced_ = false;
       unbind = true;
     }
     if (recordingStateBlock_ && recordingMask_.vs && recordingValues_.activeVs == handle) {
       recordingMask_.vs = false;
       recordingValues_.activeVs = 0u;
     }
-    for (auto& [tok, entry] : sbTable_) {
+    for (auto& [tok, sbEntry] : sbTable_) {
       (void)tok;
-      if (entry.mask.vs && entry.snapshot.activeVs == handle) {
-        entry.mask.vs = false;
-        entry.snapshot.activeVs = 0u;
+      if (sbEntry.mask.vs && sbEntry.snapshot.activeVs == handle) {
+        sbEntry.mask.vs = false;
+        sbEntry.snapshot.activeVs = 0u;
       }
     }
   }
@@ -1090,10 +1191,10 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderConstant(DWORD reg, void* p
 HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderDeclaration(DWORD handle, void* pData,
                                                                  DWORD* pSize) noexcept {
   if (!pSize || !isVertexShaderHandle(handle)) return D3DERR_INVALIDCALL;
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  auto it = vsTable_.find(handle);
-  if (it == vsTable_.end()) return D3DERR_INVALIDCALL;
-  const DWORD needed = static_cast<DWORD>(it->second.rawDecl.size() * sizeof(DWORD));
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+  const VsEntry* entry = findVsEntry(handle);
+  if (!entry) return D3DERR_INVALIDCALL;
+  const DWORD needed = static_cast<DWORD>(entry->rawDecl.size() * sizeof(DWORD));
   if (!pData) {
     *pSize = needed;
     return D3D_OK;
@@ -1102,7 +1203,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderDeclaration(DWORD handle, v
     // Real Windows D3D8 leaves *pSize unchanged and returns D3DERR_INVALIDCALL.
     return D3DERR_INVALIDCALL;
   }
-  std::memcpy(pData, it->second.rawDecl.data(), needed);
+  std::memcpy(pData, entry->rawDecl.data(), needed);
   *pSize = needed;
   return D3D_OK;
 }
@@ -1110,10 +1211,10 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderDeclaration(DWORD handle, v
 HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderFunction(DWORD handle, void* pData,
                                                               DWORD* pSize) noexcept {
   if (!pSize || !isVertexShaderHandle(handle)) return D3DERR_INVALIDCALL;
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  auto it = vsTable_.find(handle);
-  if (it == vsTable_.end()) return D3DERR_INVALIDCALL;
-  const DWORD needed = static_cast<DWORD>(it->second.rawFunc.size() * sizeof(DWORD));
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+  const VsEntry* entry = findVsEntry(handle);
+  if (!entry) return D3DERR_INVALIDCALL;
+  const DWORD needed = static_cast<DWORD>(entry->rawFunc.size() * sizeof(DWORD));
   if (!pData) {
     *pSize = needed;
     return D3D_OK;
@@ -1122,7 +1223,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderFunction(DWORD handle, void
     return D3DERR_INVALIDCALL;
   }
   if (needed > 0u) {
-    std::memcpy(pData, it->second.rawFunc.data(), needed);
+    std::memcpy(pData, entry->rawFunc.data(), needed);
   }
   *pSize = needed;
   return D3D_OK;
@@ -1149,7 +1250,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetStreamSource(UINT stream, IDirect3DVert
 HRESULT STDMETHODCALLTYPE D3D8Device::SetIndices(IDirect3DIndexBuffer8* pIB, UINT baseVtxIdx) noexcept {
   const HRESULT hr = dev9_->SetIndices(unwrapIndexBuffer(pIB));
   if (FAILED(hr)) return hr;
-  std::lock_guard<std::mutex> lock(stateMutex_);
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
   if (recordingStateBlock_) {
     recordingMask_.baseVtx = true;
     recordingValues_.baseVertexIndex = baseVtxIdx;
@@ -1166,7 +1267,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetIndices(IDirect3DIndexBuffer8** ppIB, U
   const HRESULT hr = dev9_->GetIndices(&ib9);
   if (FAILED(hr)) return hr;
   if (pBaseVtxIdx) {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
     *pBaseVtxIdx = shadow_.baseVertexIndex;
   }
   if (!ib9) return D3D_OK;
@@ -1188,52 +1289,71 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreatePixelShader(const DWORD* pFunc, DWOR
   if (FAILED(hr) || !ps9) return hr;
 
   std::vector<DWORD> rawFunc(pFunc, pFunc + *fnWords);
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  const DWORD handle = nextPsToken_++;
-  psTable_.emplace(handle, PsEntry{.ps9 = ps9, .rawFunc = std::move(rawFunc)});
-  *pHandle = handle;
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+  if (nextPsToken_ == 0xffffffffu) {
+    ps9->Release();
+    return E_OUTOFMEMORY;
+  }
+  const DWORD token = nextPsToken_++;
+  const std::size_t slot = static_cast<std::size_t>(token - 1u);
+  if (psTable_.size() <= slot) {
+    psTable_.resize(slot + 1u);
+  }
+  psTable_[slot].emplace(PsEntry{.ps9 = ps9, .rawFunc = std::move(rawFunc)});
+  *pHandle = token;
   return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Device::SetPixelShader(DWORD handle) noexcept {
-  if (handle == 0u) {
-    const HRESULT hr = dev9_->SetPixelShader(nullptr);
-    if (FAILED(hr)) return hr;
-    std::lock_guard<std::mutex> lock(stateMutex_);
-    if (recordingStateBlock_) {
-      recordingMask_.ps = true;
-      recordingValues_.activePs = 0u;
-    } else {
-      shadow_.activePs = 0u;
+  if (!stateLockRequired_) {
+    PsEntry* entry = (handle != 0u) ? findPsEntry(handle) : nullptr;
+    if (handle != 0u && !entry) return D3DERR_INVALIDCALL;
+    if (!recordingStateBlock_ && psShadowSynced_ && shadow_.activePs == handle) {
+      return D3D_OK;
     }
-    return D3D_OK;
-  }
-
-  d3d9::IDirect3DPixelShader9* ps9 = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(stateMutex_);
-    auto it = psTable_.find(handle);
-    if (it == psTable_.end()) return D3DERR_INVALIDCALL;
-    ps9 = it->second.ps9;
-    if (ps9) ps9->AddRef();
-  }
-  const HRESULT hr = dev9_->SetPixelShader(ps9);
-  if (ps9) ps9->Release();
-  if (SUCCEEDED(hr)) {
-    std::lock_guard<std::mutex> lock(stateMutex_);
+    const HRESULT hr = dev9_->SetPixelShader(entry ? entry->ps9 : nullptr);
+    if (FAILED(hr)) {
+      if (!recordingStateBlock_) psShadowSynced_ = false;
+      return hr;
+    }
     if (recordingStateBlock_) {
       recordingMask_.ps = true;
       recordingValues_.activePs = handle;
     } else {
       shadow_.activePs = handle;
+      psShadowSynced_ = true;
     }
+    return D3D_OK;
+  }
+
+  d3d9::IDirect3DPixelShader9* ps9 = nullptr;
+  if (handle != 0u) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    PsEntry* entry = findPsEntry(handle);
+    if (!entry) return D3DERR_INVALIDCALL;
+    ps9 = entry->ps9;
+    if (ps9) ps9->AddRef();
+  }
+  const HRESULT hr = dev9_->SetPixelShader(ps9);
+  if (ps9) ps9->Release();
+  std::lock_guard<std::mutex> lock(stateMutex_);
+  if (SUCCEEDED(hr)) {
+    if (recordingStateBlock_) {
+      recordingMask_.ps = true;
+      recordingValues_.activePs = handle;
+    } else {
+      shadow_.activePs = handle;
+      psShadowSynced_ = true;
+    }
+  } else if (!recordingStateBlock_) {
+    psShadowSynced_ = false;
   }
   return hr;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShader(DWORD* pHandle) noexcept {
   if (!pHandle) return D3DERR_INVALIDCALL;
-  std::lock_guard<std::mutex> lock(stateMutex_);
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
   *pHandle = shadow_.activePs;
   return D3D_OK;
 }
@@ -1243,24 +1363,25 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DeletePixelShader(DWORD handle) noexcept {
   d3d9::IDirect3DPixelShader9* ps9 = nullptr;
   bool unbind = false;
   {
-    std::lock_guard<std::mutex> lock(stateMutex_);
-    auto it = psTable_.find(handle);
-    if (it == psTable_.end()) return D3DERR_INVALIDCALL;
-    ps9 = it->second.ps9;
-    psTable_.erase(it);
+    D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+    PsEntry* entry = findPsEntry(handle);
+    if (!entry) return D3DERR_INVALIDCALL;
+    ps9 = entry->ps9;
+    psTable_[static_cast<std::size_t>(handle - 1u)].reset();
     if (shadow_.activePs == handle) {
       shadow_.activePs = 0u;
+      psShadowSynced_ = false;
       unbind = true;
     }
     if (recordingStateBlock_ && recordingMask_.ps && recordingValues_.activePs == handle) {
       recordingMask_.ps = false;
       recordingValues_.activePs = 0u;
     }
-    for (auto& [tok, entry] : sbTable_) {
+    for (auto& [tok, sbEntry] : sbTable_) {
       (void)tok;
-      if (entry.mask.ps && entry.snapshot.activePs == handle) {
-        entry.mask.ps = false;
-        entry.snapshot.activePs = 0u;
+      if (sbEntry.mask.ps && sbEntry.snapshot.activePs == handle) {
+        sbEntry.mask.ps = false;
+        sbEntry.snapshot.activePs = 0u;
       }
     }
   }
@@ -1285,10 +1406,10 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderConstant(DWORD reg, void* pD
 HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderFunction(DWORD handle, void* pData,
                                                              DWORD* pSize) noexcept {
   if (!pSize || handle == 0u) return D3DERR_INVALIDCALL;
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  auto it = psTable_.find(handle);
-  if (it == psTable_.end()) return D3DERR_INVALIDCALL;
-  const DWORD needed = static_cast<DWORD>(it->second.rawFunc.size() * sizeof(DWORD));
+  D3d8StateLockGuard lock(stateMutex_, stateLockRequired_);
+  const PsEntry* entry = findPsEntry(handle);
+  if (!entry) return D3DERR_INVALIDCALL;
+  const DWORD needed = static_cast<DWORD>(entry->rawFunc.size() * sizeof(DWORD));
   if (!pData) {
     *pSize = needed;
     return D3D_OK;
@@ -1296,7 +1417,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderFunction(DWORD handle, void*
   if (*pSize < needed) {
     return D3DERR_INVALIDCALL;
   }
-  std::memcpy(pData, it->second.rawFunc.data(), needed);
+  std::memcpy(pData, entry->rawFunc.data(), needed);
   *pSize = needed;
   return D3D_OK;
 }

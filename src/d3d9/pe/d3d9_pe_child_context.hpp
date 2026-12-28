@@ -40,6 +40,9 @@ struct D3D9PeBufferContext {
   bool TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                        std::uint32_t dstOffset, std::uint32_t size, bool isDiscard,
                                        void** outPtr, std::uint32_t& outSrcOffset) noexcept;
+  bool TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                      std::uint32_t dstOffset, std::uint32_t size,
+                                      const void* srcData, bool isDiscard) noexcept;
   HRESULT CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                       std::uint32_t dstOffset, std::uint32_t srcOffset,
                                       std::uint32_t size, bool isDiscard) noexcept;
