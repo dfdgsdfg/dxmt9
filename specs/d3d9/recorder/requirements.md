@@ -1552,3 +1552,43 @@ Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `R-BACK-45.16`, `F-REC-1.4`, `
      violate `MutualExclusionInCore` and `VtableImmutableAndMatchesMode`
      respectively, and Lean 4 `buggy_st_vtable_under_mt_mode_refuted` MUST
      refute ST-vtable dispatch under MT mode.
+
+### Unified Non-Volatile Fast Plane (`F-REC-1.7`, formal boundary contract)
+
+Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `R-BACK-45.16`, `F-REC-1.4`, `F-REC-1.5`, `F-REC-1.6`,
+`formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
+`formal/tla/pe/PeNonVolatilePlaneBoundary.tla`,
+`src/d3d9/pe/d3d9_pe_nv_plane.hpp`,
+`src/d3d9/pe/d3d9_pe_volatile_section.hpp`,
+`scripts/check/audit_pe_i686_fex_codegen.py`,
+`scripts/tools/stamp_volatile_metadata.py`.
+
+- **F-REC-1.7 (Unified `PeNonVolatilePlane` — Two-Plane Effect Boundary)**:
+  PE hot subsystems (`BufferLock`, `SemanticAppend`, `DrawUP`, and
+  `StateBlockApply`) MUST separate non-volatile local/ring-payload work
+  (Plane 1, `.textnv`, `eff ⊑ RingPayload`) from volatile synchronization and
+  host-escape commit work (Plane 2, `.text`, `SyncWrite | HostEscape`) behind
+  the single typed POD contract `PeNvOutcome<CommitIntent, FallbackReason>`:
+  1. **Plane 1 effect bound (`nv_plane_stage_effect_bound`)**: Every Plane 1
+     staging entry executes strictly inside `.textnv` with `eff ⊑ RingPayload`
+     and MUST NOT emit `lock`, `xchg`, `cmpxchg8b`, memory fences, `pause`,
+     heap allocations, or `dxmt9c_*` host calls, nor advance externally visible
+     published versions.
+  2. **Zero-mutation fallback (`nv_plane_fallback_preserves_visible_state`)**:
+     Returning `PeNvVerdict::NeedsFallback` MUST leave externally visible
+     versions, lock counts, semantic owner records, and active slabs unmodified
+     before handing off to Plane 2.
+  3. **Release-before-publish & atomic rollback (`nv_plane_commit_bracket_sound`,
+     `nv_plane_commit_rollback_sound`)**: Returning `PeNvVerdict::NeedsCommit`
+     hands a POD `CommitIntent` to Plane 2 (`.text`), which performs any
+     required `__ATOMIC_RELEASE` fence, slab-switch commit, chunk flush, or COM
+     refcount swap strictly after Plane 1 staging succeeds, or rolls back
+     `localVersion` to `publishedVersion` on failure / `CapacityPre`.
+  4. **Slab retirement & negative controls
+     (`nv_plane_slab_rotation_and_buggy_publish_refuted`)**: Direct-ring slab
+     rotation requires `slabLastUseSeq <= gpuCompletedSeq`. The 4 TLC negative
+     controls (`.atomic-in-textnv.counterexample`,
+     `.publish-without-release.counterexample`,
+     `.fallback-mutates-state.counterexample`, and
+     `.reuse-inflight-slab.counterexample`) MUST fail their respective
+     invariants.

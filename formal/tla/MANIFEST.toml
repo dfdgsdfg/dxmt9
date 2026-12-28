@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 119
-progress = 25
-counterexample = 390
-total = 534
+safety = 120
+progress = 26
+counterexample = 394
+total = 540
 
 [generated]
 dir = "generated"
@@ -568,6 +568,10 @@ name = "PeDualVtableDispatch"
 domain = "pe"
 
 [[model]]
+name = "PeNonVolatilePlaneBoundary"
+domain = "pe"
+
+[[model]]
 name = "MidChunkMultiCbSplit"
 domain = "direct_wire"
 unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
@@ -691,6 +695,11 @@ config = "PeDrawRingPayloadCommit.progress.cfg"
 model = "PeDualVtableDispatch"
 domain = "pe"
 config = "PeDualVtableDispatch.progress.cfg"
+
+[[progress]]
+model = "PeNonVolatilePlaneBoundary"
+domain = "pe"
+config = "PeNonVolatilePlaneBoundary.progress.cfg"
 
 [[progress]]
 model = "PeDynamicMirrorAndCoalesce"
@@ -3036,6 +3045,30 @@ model = "PeDualVtableDispatch"
 domain = "pe"
 suffix = ".runtime-vtable-swap.counterexample"
 expected = "Invariant VtableImmutableAndMatchesMode is violated"
+
+[[counterexample]]
+model = "PeNonVolatilePlaneBoundary"
+domain = "pe"
+suffix = ".atomic-in-textnv.counterexample"
+expected = "Invariant NoAtomicOrFenceInTextNv is violated"
+
+[[counterexample]]
+model = "PeNonVolatilePlaneBoundary"
+domain = "pe"
+suffix = ".publish-without-release.counterexample"
+expected = "Invariant NoTornPublication is violated"
+
+[[counterexample]]
+model = "PeNonVolatilePlaneBoundary"
+domain = "pe"
+suffix = ".fallback-mutates-state.counterexample"
+expected = "Invariant FallbackNoPartialMutation is violated"
+
+[[counterexample]]
+model = "PeNonVolatilePlaneBoundary"
+domain = "pe"
+suffix = ".reuse-inflight-slab.counterexample"
+expected = "Invariant SlabNotReusedBeforeGpuComplete is violated"
 
 # --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
 

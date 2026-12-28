@@ -614,4 +614,148 @@ theorem buggy_st_vtable_under_mt_mode_refuted :
     vtableDispatchEffect .stVtable ≠ vtableDispatchEffect .mtVtable := by
   decide
 
+/-! ## F-REC-1.7: Unified Non-Volatile Fast Plane (`PeNonVolatilePlane`)
+
+Generalizes `F-REC-1.5` into a single two-plane effect boundary shared across
+`BufferLock`, `SemanticAppend`, `DrawUP`, and `StateBlockApply`:
+- Plane 1 (`.textnv`, `eff ⊑ RingPayload`) stages pure/local/ring-payload work
+  and returns a typed POD verdict (`committedLocal`, `needsCommit`, or
+  `needsFallback`) without executing atomics, fences, or host escapes.
+- Plane 2 (`.text`, `SyncWrite | HostEscape`) performs release publication,
+  slab-switch commit, capacity flush/retry, COM refcount swaps, and cold
+  fallbacks strictly outside `.textnv`. -/
+
+inductive NvPlaneDomain where
+  | bufferLock
+  | semanticAppend
+  | drawUp
+  | stateBlockApply
+  deriving DecidableEq, Repr
+
+inductive NvPlaneVerdict where
+  | committedLocal
+  | needsCommit
+  | needsFallback
+  deriving DecidableEq, Repr
+
+structure NvPlaneState where
+  domain : NvPlaneDomain
+  maxNvEffect : PeMemoryEffect
+  localVersion : Nat
+  publishedVersion : Nat
+  lockCount : Nat
+  ownerRecords : Nat
+  activeSlab : Nat
+  pendingRelease : Bool
+  pendingPublish : Bool
+  deriving DecidableEq, Repr
+
+def initNvPlaneState (domain : NvPlaneDomain) (baseVersion lockCount ownerRecords slab : Nat) :
+    NvPlaneState :=
+  { domain := domain
+    maxNvEffect := .pure
+    localVersion := baseVersion
+    publishedVersion := baseVersion
+    lockCount := lockCount
+    ownerRecords := ownerRecords
+    activeSlab := slab
+    pendingRelease := false
+    pendingPublish := false }
+
+def canRotateDirectSlab (slabLastUseSeq gpuCompletedSeq : Nat) : Bool :=
+  decide (slabLastUseSeq ≤ gpuCompletedSeq)
+
+def stepNvStage (s : NvPlaneState) (verdict : NvPlaneVerdict) (requiresRelease : Bool) :
+    NvPlaneState :=
+  match verdict with
+  | .committedLocal =>
+      { s with
+          maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+          localVersion := s.localVersion + 1
+          pendingRelease := false
+          pendingPublish := false }
+  | .needsCommit =>
+      { s with
+          maxNvEffect := effectJoin s.maxNvEffect .ringPayload
+          localVersion := s.localVersion + 1
+          pendingRelease := requiresRelease
+          pendingPublish := true }
+  | .needsFallback =>
+      { s with maxNvEffect := effectJoin s.maxNvEffect .pure }
+
+def stepSyncCommit (s : NvPlaneState) (commitOk : Bool) : NvPlaneState :=
+  if commitOk then
+    { s with
+        publishedVersion := s.localVersion
+        pendingRelease := false
+        pendingPublish := false }
+  else
+    { s with
+        localVersion := s.publishedVersion
+        pendingRelease := false
+        pendingPublish := false }
+
+def buggyNvStagePublishesDirectly (s : NvPlaneState) : NvPlaneState :=
+  { s with
+      localVersion := s.localVersion + 1
+      publishedVersion := s.localVersion + 1
+      pendingRelease := true
+      pendingPublish := false }
+
+theorem nv_plane_stage_effect_bound
+    (domain : NvPlaneDomain) (base lockCnt recs slab : Nat)
+    (verdict : NvPlaneVerdict) (reqRel : Bool) :
+    let s0 := initNvPlaneState domain base lockCnt recs slab
+    let s1 := stepNvStage s0 verdict reqRel
+    effectAllowsTextNv s1.maxNvEffect = true ∧
+    s1.publishedVersion = base := by
+  cases verdict <;> exact ⟨rfl, rfl⟩
+
+theorem nv_plane_fallback_preserves_visible_state
+    (domain : NvPlaneDomain) (base lockCnt recs slab : Nat) (reqRel : Bool) :
+    let s0 := initNvPlaneState domain base lockCnt recs slab
+    let s1 := stepNvStage s0 .needsFallback reqRel
+    s1.localVersion = s0.localVersion ∧
+    s1.publishedVersion = s0.publishedVersion ∧
+    s1.lockCount = s0.lockCount ∧
+    s1.ownerRecords = s0.ownerRecords ∧
+    s1.activeSlab = s0.activeSlab ∧
+    s1.pendingRelease = false ∧
+    s1.pendingPublish = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem nv_plane_commit_bracket_sound
+    (domain : NvPlaneDomain) (base lockCnt recs slab : Nat) (reqRel : Bool) :
+    let s0 := initNvPlaneState domain base lockCnt recs slab
+    let s1 := stepNvStage s0 .needsCommit reqRel
+    let s2 := stepSyncCommit s1 true
+    effectAllowsTextNv s1.maxNvEffect = true ∧
+    s1.publishedVersion = base ∧
+    s1.pendingPublish = true ∧
+    s2.publishedVersion = base + 1 ∧
+    base ≤ s2.publishedVersion ∧
+    s2.pendingRelease = false ∧
+    s2.pendingPublish = false := by
+  exact ⟨rfl, rfl, rfl, rfl, Nat.le_add_right base 1, rfl, rfl⟩
+
+theorem nv_plane_commit_rollback_sound
+    (domain : NvPlaneDomain) (base lockCnt recs slab : Nat) (reqRel : Bool) :
+    let s0 := initNvPlaneState domain base lockCnt recs slab
+    let s1 := stepNvStage s0 .needsCommit reqRel
+    let s2 := stepSyncCommit s1 false
+    s2.localVersion = base ∧
+    s2.publishedVersion = base ∧
+    s2.pendingRelease = false ∧
+    s2.pendingPublish = false := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem nv_plane_slab_rotation_and_buggy_publish_refuted
+    (lastUse gpuDone : Nat) :
+    (canRotateDirectSlab lastUse gpuDone = true ↔ lastUse ≤ gpuDone) ∧
+    (let s0 := initNvPlaneState .bufferLock 4 1 0 0
+     let sBad := buggyNvStagePublishesDirectly s0
+     sBad.publishedVersion = 5 ∧ sBad.pendingRelease = true) := by
+  refine ⟨by simp [canRotateDirectSlab], ?_⟩
+  decide
+
 end Dxmt9Semantics.PeRecorder
