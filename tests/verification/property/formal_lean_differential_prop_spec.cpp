@@ -4,13 +4,13 @@
 // Requirements: R-VERIF-12.1, R-VERIF-13.1, R-VERIF-13.2, R-VERIF-14.1,
 // R-VERIF-15.1, R-VERIF-16.1, R-VERIF-16.2, R-VERIF-17.1.
 
-#include "metal/dxmt9_chunk_pass_dag.hpp"
-#include "metal/dxmt9_direct_encode_state.hpp"
-#include "metal/dxmt9_direct_metal_encoder.hpp"
-#include "metal/dxmt9_direct_wire_storage.hpp"
-#include "metal/dxmt9_query_replay_receipt.hpp"
-#include "metal/dxmt9_tbdr_barrier_tracker.hpp"
-#include "metal/dxmt9_tbdr_subpass_fusion.hpp"
+#include "metal/tbdr/dxmt9_chunk_pass_dag.hpp"
+#include "metal/state/dxmt9_direct_encode_state.hpp"
+#include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
+#include "metal/abi/dxmt9_query_replay_receipt.hpp"
+#include "metal/tbdr/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/tbdr/dxmt9_tbdr_subpass_fusion.hpp"
 #include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "resources/dxmt9_mark_reclaim_predicates.hpp"

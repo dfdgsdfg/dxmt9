@@ -3,9 +3,9 @@
 // back through the queue-owned synchronous readback helper.  The expected
 // image is computed from the clear rectangles, never from the implementation.
 
-#include "metal/dxmt9_blit_encoders.hpp"
-#include "metal/dxmt9_command_queue.hpp"
-#include "metal/dxmt9_direct_metal_encoder.hpp"
+#include "metal/hal/dxmt9_blit_encoders.hpp"
+#include "metal/hal/dxmt9_command_queue.hpp"
+#include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"

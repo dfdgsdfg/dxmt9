@@ -1,7 +1,7 @@
 #include "com.hpp"
 
 #include "core/core_private.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "wire/d3d9_sdk_version.hpp"
 
 #include <algorithm>

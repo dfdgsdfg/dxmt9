@@ -3,7 +3,7 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "config/runtime_config.hpp"
 #include "log/log.hpp"

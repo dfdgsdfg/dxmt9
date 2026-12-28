@@ -16,7 +16,7 @@
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
-#include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "tracing/dxmt9_trace.hpp"

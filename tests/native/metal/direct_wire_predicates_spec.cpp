@@ -1,4 +1,4 @@
-#include "metal/dxmt9_direct_wire_predicates.hpp"
+#include "metal/abi/dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9/device_c.h"
 
 #include <cstdlib>

@@ -7,7 +7,7 @@
 #include "d3d9_shared_upload_ring.hpp"
 #include "d3d9_uma_const_ring.hpp"
 #include "dxmt9/device_c.h"
-#include "metal/dxmt9_bump_ring_policy.hpp"
+#include "metal/abi/dxmt9_bump_ring_policy.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 
 #include <algorithm>

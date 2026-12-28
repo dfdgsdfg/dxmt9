@@ -3,7 +3,7 @@
 #include "core/core_resources_internal.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 
 #include <algorithm>
 #include <array>

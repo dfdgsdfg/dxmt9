@@ -2,8 +2,8 @@
 #include "device_c_direct_wire_ingress.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
-#include "metal/dxmt9_device.hpp"
-#include "metal/dxmt9_query_policy.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
+#include "metal/abi/dxmt9_query_policy.hpp"
 
 namespace dxmt9::d3d9 {
 namespace {

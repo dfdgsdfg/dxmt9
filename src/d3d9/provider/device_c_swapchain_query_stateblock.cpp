@@ -4,7 +4,7 @@
 #include "device_c_direct_wire_ingress.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "config/config.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 
 #include <new>

@@ -1,7 +1,7 @@
 #include "dxmt9/core.hpp"
 #include "core_private.hpp"
 #include "dxmt9/assert.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "direct_state_abi.h"
 #include "dxmt9/core_constants.hpp"
-#include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/state/dxmt9_direct_encode_state.hpp"
 
 #include <algorithm>
 #include <bit>

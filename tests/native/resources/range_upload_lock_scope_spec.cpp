@@ -1,4 +1,4 @@
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 
 #include <algorithm>

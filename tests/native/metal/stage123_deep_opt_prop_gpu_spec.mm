@@ -1,10 +1,10 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "metal/dxmt9_chunk_pass_dag.hpp"
+#include "metal/tbdr/dxmt9_chunk_pass_dag.hpp"
 #include "shader/abi/dxmt9_draw_state.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
-#include "metal/dxmt9_metal4_backend.hpp"
+#include "metal/hal/dxmt9_metal4_backend.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "shader/air/dxmt9_shader_air_emitter.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
@@ -12,7 +12,7 @@
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 #include "shader/service/dxmt9_shader_translator.hpp"
-#include "metal/dxmt9_tbdr_subpass_fusion.hpp"
+#include "metal/tbdr/dxmt9_tbdr_subpass_fusion.hpp"
 #include "shader/abi/dxmt9_vs_const_banks.hpp"
 
 #include <array>

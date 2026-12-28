@@ -10,7 +10,7 @@
 #include "config/runtime_config.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
-#include "metal/dxmt9_direct_metal_draw_internal.hpp"
+#include "metal/encoder/dxmt9_direct_metal_draw_internal.hpp"
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"

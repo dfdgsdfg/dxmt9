@@ -7,7 +7,7 @@
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/msl/dxmt9_shader_runtime_msl.hpp"
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
-#include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/tbdr/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 
 #include <array>

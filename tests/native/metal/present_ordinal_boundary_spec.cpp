@@ -1,6 +1,6 @@
 // Pure spec for dxmt9::presentOrdinalBoundaryTarget and present frame-latency
 // resolution helpers in dxmt9_present_policy.hpp.
-#include "metal/dxmt9_command_queue.hpp"
+#include "metal/hal/dxmt9_command_queue.hpp"
 
 #include <cstdint>
 #include <iostream>

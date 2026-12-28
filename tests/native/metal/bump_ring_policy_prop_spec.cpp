@@ -1,4 +1,4 @@
-#include "metal/dxmt9_bump_ring_policy.hpp"
+#include "metal/abi/dxmt9_bump_ring_policy.hpp"
 
 #include <cstddef>
 #include <cstdint>

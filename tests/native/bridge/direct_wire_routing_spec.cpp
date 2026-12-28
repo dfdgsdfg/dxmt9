@@ -1,9 +1,9 @@
 #include "provider/device_c_direct_queue.hpp"
 #include "provider/device_c_direct_wire_ingress.hpp"
-#include "metal/dxmt9_command_queue.hpp"
+#include "metal/hal/dxmt9_command_queue.hpp"
 #include "provider/device_c_common.hpp"
 #include "provider/device_c_chunk_validate.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 
 #include <cstdlib>
 #include <cstdio>

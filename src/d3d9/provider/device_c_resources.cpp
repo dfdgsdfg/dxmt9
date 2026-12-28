@@ -4,7 +4,7 @@
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 

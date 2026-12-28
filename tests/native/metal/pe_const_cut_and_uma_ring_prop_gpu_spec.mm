@@ -10,9 +10,9 @@
 #include "provider/device_c_common.hpp"
 #include "provider/device_c_direct_queue.hpp"
 #include "provider/device_c_direct_wire_ingress.hpp"
-#include "metal/dxmt9_direct_encode_state.hpp"
-#include "metal/dxmt9_command_queue.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/state/dxmt9_direct_encode_state.hpp"
+#include "metal/hal/dxmt9_command_queue.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>

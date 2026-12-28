@@ -3,8 +3,8 @@
 // formally proven Lean 4 oracle (`dxmt9-state-lean-oracle`).
 // Requirements: R-VERIF-11.1 through R-VERIF-11.3, R-VERIF-17.1.
 
-#include "metal/dxmt9_direct_binding_shadow.hpp"
-#include "metal/dxmt9_direct_pso_memo.hpp"
+#include "metal/state/dxmt9_direct_binding_shadow.hpp"
+#include "metal/state/dxmt9_direct_pso_memo.hpp"
 #include "pe/state/d3d9_pe_const_shadow.hpp"
 
 #include <sys/wait.h>

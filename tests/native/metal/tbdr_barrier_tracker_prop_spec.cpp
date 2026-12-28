@@ -1,4 +1,4 @@
-#include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/tbdr/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 
 #include <array>

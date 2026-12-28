@@ -1,7 +1,7 @@
 #include "core_private.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
 

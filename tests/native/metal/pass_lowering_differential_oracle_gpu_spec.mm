@@ -12,10 +12,10 @@
 #include "provider/device_c_chunk_validate.hpp"
 #include "provider/device_c_common.hpp"
 #include "provider/device_c_direct_wire_ingress.hpp"
-#include "metal/dxmt9_command_queue.hpp"
-#include "metal/dxmt9_device.hpp"
-#include "metal/dxmt9_cross_validator_client.hpp"
-#include "metal/dxmt9_tbdr_validator_client.hpp"
+#include "metal/hal/dxmt9_command_queue.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
+#include "metal/tbdr/dxmt9_cross_validator_client.hpp"
+#include "metal/tbdr/dxmt9_tbdr_validator_client.hpp"
 
 #include <algorithm>
 #include <array>

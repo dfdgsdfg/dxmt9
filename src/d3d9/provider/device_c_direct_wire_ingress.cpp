@@ -1,5 +1,5 @@
 #include "device_c_provider.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "config/config.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 #include <cstdlib>

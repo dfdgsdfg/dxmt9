@@ -1,6 +1,6 @@
 #include "provider/device_c_chunk_registry.hpp"
 #include "provider/device_c_dense_table.hpp"
-#include "metal/dxmt9_direct_encode_queue.hpp"
+#include "metal/state/dxmt9_direct_encode_queue.hpp"
 #include "resources/dxmt9_replay_waterline.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
 

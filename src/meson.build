@@ -3,7 +3,7 @@ subdir('d3d8')
 subdir('d3d9')
 subdir('dxmt9')
 subdir('winemetal')
-dxmt9_anchor_srcs = files('dxmt9/metal/dxmt9.cpp')
+dxmt9_anchor_srcs = files('dxmt9/metal/runtime/dxmt9.cpp')
 dxmt9_native_bridge_srcs = files(
   'winemetal/unix/dxmt9_provider_public_api.cpp',
 )

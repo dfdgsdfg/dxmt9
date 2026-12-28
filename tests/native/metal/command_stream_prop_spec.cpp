@@ -1,6 +1,6 @@
 // CommandStreamRefinement. The serial oracle never skips a shader read,
 // reuses a live backing, or carries parameters from the preceding draw.
-#include "metal/dxmt9_direct_wire_predicates.hpp"
+#include "metal/abi/dxmt9_direct_wire_predicates.hpp"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
 #include "pe/recorder/d3d9_pe_command_prefix.hpp"
 #include "pe/state/d3d9_pe_const_shadow.hpp"

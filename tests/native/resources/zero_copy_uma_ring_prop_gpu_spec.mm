@@ -4,9 +4,9 @@
 #include "dxmt9/device_c.h"
 #include "provider/device_c_common.hpp"
 #include "provider/device_c_direct_queue.hpp"
-#include "metal/dxmt9_device.hpp"
-#include "metal/dxmt9_direct_wire_storage.hpp"
-#include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
+#include "metal/state/dxmt9_direct_encode_state.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 
 #include <array>

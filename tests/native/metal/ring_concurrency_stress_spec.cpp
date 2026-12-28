@@ -13,7 +13,7 @@
 #include "d3d9_shared_ring_abi.hpp"
 #include "d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
-#include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
 #include "present/dxmt9_async_present_ring.hpp"
 
 #include <algorithm>

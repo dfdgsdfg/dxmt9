@@ -27,7 +27,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
 #include "provider/device_c_common.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "shader/abi/dxmt9_d3d9_bytecode.hpp"
 #include "pipeline/dxmt9_shader_archive.hpp"
 #include "shader/air/dxmt9_shader_air_emitter.hpp"

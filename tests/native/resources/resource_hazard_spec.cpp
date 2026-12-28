@@ -17,7 +17,7 @@
 #include "com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/device_c.h"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "present/dxmt9_presenter.hpp"
 #include "perf/dxmt9_queue.hpp"
 #include "resources/dxmt9_resource_pool.hpp"

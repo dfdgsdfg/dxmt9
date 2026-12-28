@@ -1,4 +1,4 @@
-#include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
 #include "dxmt9/device_c.h"
 
 #include <chrono>

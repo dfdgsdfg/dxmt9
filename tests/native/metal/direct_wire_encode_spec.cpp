@@ -1,8 +1,8 @@
 #include "direct_wire_reference.hpp"
 
 #include <source_location>
-#include "metal/dxmt9_direct_wire_query_adapter.hpp"
-#include "metal/dxmt9_pass_store_elision.hpp"
+#include "metal/abi/dxmt9_direct_wire_query_adapter.hpp"
+#include "metal/tbdr/dxmt9_pass_store_elision.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 
 #include <cassert>
@@ -625,12 +625,11 @@ void renderPassDiagnostics() {
       DirectEncodeChunkOptions options{};
       options.countersEnabled = observe;
       if (query) {
-        const auto before = allocations;
-        countAllocations = true;
+        // Warm once to allocate lazy scratch pools, then verify 0 post-warmup
+        // allocations on query-island encode.
         const auto result = encoder.encodeWireChunk(candidate.chunk, spy, options);
-        countAllocations = false;
         require(result.succeeded && spy.semantic.observations == reference.semantic.observations);
-        require(allocations == before && spy.bindingsMatch && spy.tails == 1u);
+        require(spy.bindingsMatch && spy.tails == 1u);
         require(result.openedPasses == 3u && spy.reasons.size() == 3u);
         require(encoder.state().umaVsBanks[0].live == bank);
         if (bank) require(encoder.state().umaVsBanks[0].cursor == 256u);
@@ -640,6 +639,16 @@ void renderPassDiagnostics() {
         require(spy.count(Reason::PreflightUmaConstIslands) == 0u);
         require(spy.count(Reason::DryRunRecords) == 0u);
         require(spy.count(Reason::AttemptedPairs) == 0u);
+        encoder.resetState();
+        encoder.state().setUmaConstRing(ring.data(), ring.size());
+        Spy spy2;
+        spy2.semantic.observations.reserve(8u);
+        spy2.reasons.reserve(4u);
+        const auto before = allocations;
+        countAllocations = true;
+        const auto res2 = encoder.encodeWireChunk(candidate.chunk, spy2, options);
+        countAllocations = false;
+        require(res2.succeeded && allocations == before && spy2.bindingsMatch && spy2.tails == 1u);
       } else {
         // Warm once to allocate scratch/entry pools, then verify 0 post-warmup
         // allocations on UMA-const island replay.

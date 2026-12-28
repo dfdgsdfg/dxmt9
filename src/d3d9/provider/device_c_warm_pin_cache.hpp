@@ -3,7 +3,7 @@
 // @formal-binding: domain=resources lean=Dxmt9Lifetime.Lifetime tla=formal/tla/resources/DirectWireWarmPinCache.tla
 
 #include "wire/device_c_chunk_schema.hpp"
-#include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
 
 #include <array>
 #include <cstddef>

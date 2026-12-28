@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit unidirectional directory layer boundaries across Unix dxmt9 domains and src/dxmt9/shader/.
+"""Audit unidirectional directory layer boundaries across Unix dxmt9 domains.
 
 Enforces:
   1. Top-level Unix domain DAG (0 upward edges, 0 cross-domain #include cycles):
@@ -13,11 +13,20 @@ Enforces:
        L4: msl/ | air/  (mutually isolated MSL and Direct AIR backends)
        L5: service/     (draw shader dispatch, translator, request, compile service)
      Plus generated/ for Lean-generated lookup tables.
-  3. Zero stray source/header files in flat src/dxmt9/shader/, zero unexpected subdirs,
-     zero .inc.hpp fragments, zero duplicate filenames across shader layers.
-  4. Zero Objective-C++ (.mm/.m) files and zero Apple/Metal/ObjC++ includes in src/dxmt9/shader/.
-  5. Zero upward #include edges, strict msl <-> air mutual isolation, and zero #include cycles
-     inside src/dxmt9/shader/.
+  3. 6-layer strictly unidirectional src/dxmt9/metal/ hierarchy:
+       L0: abi/         (pure C++ policies, adapters, ledger, error/predicate types)
+       L1: state/       (pure C++ encode state, queue, storage, binding shadow, PSO memo)
+       L2: tbdr/        (pure C++ DAG, store elision, fusion, validator clients, lowering trace)
+       L3: hal/         (Metal 4 backend, blit encoders, initializer, low-level CommandQueue)
+       L4: encoder/     (concrete MetalDirectBackendOps pass/draw/ops/prefetch/rings)
+       L5: runtime/     (encode worker, Device, anchor TU)
+     Plus generated/ for Lean-generated lookup tables.
+  4. Zero stray files, unexpected subdirs, .inc.hpp fragments, duplicate filenames,
+     upward #include edges, or #include cycles inside layered domains.
+  5. Pure-C++ enforcement:
+       - All of src/dxmt9/shader/ forbids .mm/.m and Apple/Metal/ObjC++ includes.
+       - src/dxmt9/metal/{abi,state,tbdr}/ forbid .mm/.m, Apple/Metal/ObjC++ includes,
+         and non-generated runtime Metal handle headers from metal_base/.
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
 SHADER_DIR = SRC_DIR / "dxmt9" / "shader"
+METAL_DIR = SRC_DIR / "dxmt9" / "metal"
 
 UNIX_DOMAIN_ORDER = (
     "dxmt9/util",
@@ -56,14 +66,30 @@ SHADER_LAYER_RANK = {
     "air": 4,
     "service": 5,
 }
-SHADER_LAYERS = tuple(SHADER_LAYER_RANK.keys())
-SHADER_ALLOWED_SUBDIRS = set(SHADER_LAYERS) | {"generated"}
+
+METAL_LAYER_RANK = {
+    "abi": 0,
+    "state": 1,
+    "tbdr": 2,
+    "hal": 3,
+    "encoder": 4,
+    "runtime": 5,
+}
+METAL_PURE_CPP_LAYERS = {"abi", "state", "tbdr"}
 
 SOURCE_SUFFIXES = {".hpp", ".h", ".cpp", ".mm", ".m", ".c", ".inc"}
-INC_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
-SHADER_FORBIDDEN_INCLUDE_RE = re.compile(
+INC_QUOTED_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"')
+INC_ANY_RE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]([^">]+)[">]')
+APPLE_FRAMEWORK_RE = re.compile(
     r"^(Metal|Foundation|AppKit|QuartzCore|CoreGraphics|CoreVideo|IOSurface|objc)/"
 )
+METAL_RUNTIME_BASE_HEADERS = {
+    "metal_base/dxmt9_objc_handle.hpp",
+    "metal_base/dxmt9_metal_direct.hpp",
+    "metal_base/dxmt9_metal4_recording.hpp",
+    "metal_base/dxmt9_metal_labels.hpp",
+    "metal_base/dxmt9_metal_types.hpp",
+}
 
 
 def tarjan_cycles(edges: dict[str, set[str]]) -> list[list[str]]:
@@ -119,6 +145,103 @@ def resolve_include_domain(inc: str) -> str | None:
     return None
 
 
+def audit_layered_domain(
+    label: str,
+    domain_dir: pathlib.Path,
+    layer_rank: dict[str, int],
+    *,
+    pure_cpp_layers: set[str],
+    forbid_metal_base_runtime: bool,
+    isolated_pairs: tuple[tuple[str, str], ...] = (),
+    errors: list[str],
+) -> tuple[int, dict[str, int]]:
+    layers = tuple(layer_rank.keys())
+    allowed_subdirs = set(layers) | {"generated"}
+    rel_dir = domain_dir.relative_to(REPO_ROOT).as_posix()
+
+    for entry in sorted(domain_dir.iterdir()):
+        if entry.is_file() and entry.suffix in SOURCE_SUFFIXES:
+            errors.append(
+                f"stray file in flat {rel_dir}/ (must live in a layer subdir): {entry.name}"
+            )
+        elif entry.is_dir() and entry.name not in allowed_subdirs:
+            errors.append(f"unexpected subdirectory in {rel_dir}/: {entry.name}")
+
+    file_layer: dict[str, str] = {}
+    all_files: list[tuple[str, pathlib.Path]] = []
+    for layer in layers:
+        layer_dir = domain_dir / layer
+        if not layer_dir.is_dir():
+            errors.append(f"missing {label} layer directory: {rel_dir}/{layer}")
+            continue
+        for p in sorted(layer_dir.iterdir()):
+            if not p.is_file() or p.suffix not in SOURCE_SUFFIXES:
+                continue
+            if layer in pure_cpp_layers and p.suffix in {".mm", ".m"}:
+                errors.append(
+                    f"Objective-C++ file forbidden in {rel_dir}/{layer}/: {p.name}"
+                )
+            if p.name.endswith(".inc.hpp"):
+                errors.append(
+                    f"textual .inc.hpp fragment forbidden in {rel_dir}/: {layer}/{p.name}"
+                )
+            if p.name in file_layer:
+                errors.append(
+                    f"duplicate {label} filename across layers: {p.name} "
+                    f"({file_layer[p.name]} and {layer})"
+                )
+            file_layer[p.name] = layer
+            all_files.append((layer, p))
+
+    edges: dict[str, set[str]] = {p.name: set() for _, p in all_files}
+    isolated_set = {(a, b) for a, b in isolated_pairs} | {(b, a) for a, b in isolated_pairs}
+    for src_layer, path in all_files:
+        src_rank = layer_rank[src_layer]
+        is_pure = src_layer in pure_cpp_layers
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m_any = INC_ANY_RE.match(line)
+            if m_any and is_pure:
+                inc_any = m_any.group(1)
+                if APPLE_FRAMEWORK_RE.search(inc_any):
+                    errors.append(
+                        f"forbidden Apple/Metal include in pure-C++ {rel_dir}/{src_layer}/"
+                        f"{path.name}:{lineno} -> {inc_any}"
+                    )
+                    continue
+                if forbid_metal_base_runtime and inc_any in METAL_RUNTIME_BASE_HEADERS:
+                    errors.append(
+                        f"forbidden runtime Metal handle header in pure-C++ {rel_dir}/{src_layer}/"
+                        f"{path.name}:{lineno} -> {inc_any}"
+                    )
+                    continue
+            m = INC_QUOTED_RE.match(line)
+            if not m:
+                continue
+            inc = m.group(1)
+            base = pathlib.Path(inc).name
+            if base in file_layer:
+                dst_layer = file_layer[base]
+                dst_rank = layer_rank[dst_layer]
+                edges[path.name].add(base)
+                if (src_layer, dst_layer) in isolated_set:
+                    errors.append(
+                        f"{src_layer} <-> {dst_layer} isolation violation in {rel_dir}/: "
+                        f"{src_layer}/{path.name}:{lineno} -> {dst_layer}/{base} ({inc})"
+                    )
+                elif dst_rank > src_rank:
+                    errors.append(
+                        f"upward {label} layer include: {rel_dir}/{src_layer}/{path.name}:{lineno} "
+                        f"(L{src_rank}) -> {dst_layer}/{base} (L{dst_rank})"
+                    )
+
+    for comp in tarjan_cycles(edges):
+        errors.append(f"{label} #include cycle detected: {' -> '.join(comp)}")
+
+    counts = {layer: sum(1 for la, _ in all_files if la == layer) for layer in layers}
+    return len(all_files), counts
+
+
 def main() -> int:
     errors: list[str] = []
 
@@ -136,7 +259,7 @@ def main() -> int:
             rel = path.relative_to(REPO_ROOT).as_posix()
             text = path.read_text(encoding="utf-8", errors="ignore")
             for lineno, line in enumerate(text.splitlines(), 1):
-                m = INC_RE.match(line)
+                m = INC_QUOTED_RE.match(line)
                 if not m:
                     continue
                 inc = m.group(1)
@@ -154,91 +277,41 @@ def main() -> int:
     for comp in tarjan_cycles(domain_edges):
         errors.append(f"Unix domain #include cycle detected: {' -> '.join(comp)}")
 
-    # 2. src/dxmt9/shader/ layout hygiene.
-    for entry in sorted(SHADER_DIR.iterdir()):
-        if entry.is_file() and entry.suffix in SOURCE_SUFFIXES:
-            errors.append(
-                f"stray file in flat src/dxmt9/shader/ (must live in a layer subdir): {entry.name}"
-            )
-        elif entry.is_dir() and entry.name not in SHADER_ALLOWED_SUBDIRS:
-            errors.append(f"unexpected subdirectory in src/dxmt9/shader/: {entry.name}")
+    # 2. src/dxmt9/shader/ 6-layer DAG + msl <-> air isolation + pure C++.
+    shader_total, shader_counts = audit_layered_domain(
+        "shader",
+        SHADER_DIR,
+        SHADER_LAYER_RANK,
+        pure_cpp_layers=set(SHADER_LAYER_RANK.keys()),
+        forbid_metal_base_runtime=False,
+        isolated_pairs=(("msl", "air"),),
+        errors=errors,
+    )
 
-    shader_file_layer: dict[str, str] = {}
-    all_shader_files: list[tuple[str, pathlib.Path]] = []
-    for layer in SHADER_LAYERS:
-        layer_dir = SHADER_DIR / layer
-        if not layer_dir.is_dir():
-            errors.append(f"missing shader layer directory: src/dxmt9/shader/{layer}")
-            continue
-        for p in sorted(layer_dir.iterdir()):
-            if not p.is_file() or p.suffix not in SOURCE_SUFFIXES:
-                continue
-            if p.suffix in {".mm", ".m"}:
-                errors.append(
-                    f"Objective-C++ file forbidden in src/dxmt9/shader/: {layer}/{p.name}"
-                )
-            if p.name.endswith(".inc.hpp"):
-                errors.append(
-                    f"textual .inc.hpp fragment forbidden in src/dxmt9/shader/: {layer}/{p.name}"
-                )
-            if p.name in shader_file_layer:
-                errors.append(
-                    f"duplicate shader filename across layers: {p.name} "
-                    f"({shader_file_layer[p.name]} and {layer})"
-                )
-            shader_file_layer[p.name] = layer
-            all_shader_files.append((layer, p))
-
-    # 3. Shader layer DAG, msl <-> air isolation, and Apple/Metal include ban.
-    shader_edges: dict[str, set[str]] = {p.name: set() for _, p in all_shader_files}
-    for src_layer, path in all_shader_files:
-        src_rank = SHADER_LAYER_RANK[src_layer]
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            m = INC_RE.match(line)
-            if not m:
-                continue
-            inc = m.group(1)
-            if SHADER_FORBIDDEN_INCLUDE_RE.search(inc):
-                errors.append(
-                    f"forbidden Apple/Metal include in src/dxmt9/shader/: "
-                    f"{src_layer}/{path.name}:{lineno} -> {inc}"
-                )
-                continue
-            base = pathlib.Path(inc).name
-            if base in shader_file_layer:
-                dst_layer = shader_file_layer[base]
-                dst_rank = SHADER_LAYER_RANK[dst_layer]
-                shader_edges[path.name].add(base)
-                if (src_layer == "msl" and dst_layer == "air") or (
-                    src_layer == "air" and dst_layer == "msl"
-                ):
-                    errors.append(
-                        f"msl <-> air isolation violation: {src_layer}/{path.name}:{lineno} "
-                        f"-> {dst_layer}/{base} ({inc})"
-                    )
-                elif dst_rank > src_rank:
-                    errors.append(
-                        f"upward shader layer include: {src_layer}/{path.name}:{lineno} "
-                        f"(L{src_rank}) -> {dst_layer}/{base} (L{dst_rank})"
-                    )
-
-    for comp in tarjan_cycles(shader_edges):
-        errors.append(f"shader #include cycle detected: {' -> '.join(comp)}")
+    # 3. src/dxmt9/metal/ 6-layer DAG + pure-C++ abi/state/tbdr.
+    metal_total, metal_counts = audit_layered_domain(
+        "metal",
+        METAL_DIR,
+        METAL_LAYER_RANK,
+        pure_cpp_layers=METAL_PURE_CPP_LAYERS,
+        forbid_metal_base_runtime=True,
+        errors=errors,
+    )
 
     if errors:
         for err in errors:
             print(f"audit_dxmt9_layer_boundaries: {err}", file=sys.stderr)
         return 1
 
-    counts = {layer: sum(1 for la, _ in all_shader_files if la == layer) for layer in SHADER_LAYERS}
-    summary = ", ".join(f"{layer}={counts[layer]}" for layer in SHADER_LAYERS)
     edge_count = sum(len(dsts) for dsts in domain_edges.values())
+    shader_summary = ", ".join(f"{k}={shader_counts[k]}" for k in SHADER_LAYER_RANK)
+    metal_summary = ", ".join(f"{k}={metal_counts[k]}" for k in METAL_LAYER_RANK)
     print(
         f"audit_dxmt9_layer_boundaries: OK ({len(UNIX_DOMAIN_ORDER)} Unix domains, "
         f"{edge_count} cross-domain edges, 0 upward, 0 cycles; "
-        f"{len(all_shader_files)} shader files across 6 layers: {summary}; "
-        f"0 upward edges, 0 msl<->air edges, 0 cycles)"
+        f"{shader_total} shader files across 6 layers: {shader_summary}; "
+        f"{metal_total} metal files across 6 layers: {metal_summary}; "
+        f"0 upward edges, 0 msl<->air edges, 0 pure-C++ violations, 0 cycles)"
     )
     return 0
 

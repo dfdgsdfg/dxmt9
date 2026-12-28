@@ -7,7 +7,7 @@
 #include "core_query_observer.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "core_progress_predicates.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"

@@ -82,28 +82,29 @@ dxmt9_shader_pipeline_srcs = files(
 dxmt9_shader_ssa_msl_test_src = files('shader/msl/dxmt9_shader_ssa_msl.cpp')
 
 dxmt9_runtime_srcs = files(
-  'metal/dxmt9_direct_metal_encoder_core.cpp',
-  'metal/dxmt9_direct_metal_pass.mm',
-  'metal/dxmt9_direct_metal_constants.cpp',
-  'metal/dxmt9_direct_metal_draw.mm',
-  'metal/dxmt9_direct_metal_prefetch.mm',
-  'metal/dxmt9_direct_metal_rings.mm',
-  'metal/dxmt9_direct_metal_ops.mm',
-  'metal/dxmt9_direct_metal_encoder.mm',
-  'metal/dxmt9_direct_encode_state.cpp',
-  'metal/dxmt9_tbdr_lowering_trace.cpp',
-  'metal/dxmt9_tbdr_validator_client.cpp',
-  'metal/dxmt9_cross_validator_client.cpp',
-  'metal/dxmt9_command_queue.mm',
-  'metal/dxmt9_direct_wire_storage.cpp',
-  'metal/dxmt9_direct_encode_queue.cpp',
-  'metal/dxmt9_blit_encoders.mm',
-  'metal/dxmt9_device.mm',
+  'metal/tbdr/dxmt9_direct_metal_encoder_core.cpp',
+  'metal/encoder/dxmt9_direct_metal_pass.mm',
+  'metal/encoder/dxmt9_direct_metal_constants.cpp',
+  'metal/encoder/dxmt9_direct_metal_draw.mm',
+  'metal/encoder/dxmt9_direct_metal_prefetch.mm',
+  'metal/encoder/dxmt9_direct_metal_rings.mm',
+  'metal/encoder/dxmt9_direct_metal_ops.mm',
+  'metal/encoder/dxmt9_direct_metal_encoder.mm',
+  'metal/state/dxmt9_direct_encode_state.cpp',
+  'metal/tbdr/dxmt9_tbdr_lowering_trace.cpp',
+  'metal/tbdr/dxmt9_tbdr_validator_client.cpp',
+  'metal/tbdr/dxmt9_cross_validator_client.cpp',
+  'metal/hal/dxmt9_command_queue.mm',
+  'metal/runtime/dxmt9_direct_encode_worker.mm',
+  'metal/state/dxmt9_direct_wire_storage.cpp',
+  'metal/state/dxmt9_direct_encode_queue.cpp',
+  'metal/hal/dxmt9_blit_encoders.mm',
+  'metal/runtime/dxmt9_device.mm',
   'metal_base/dxmt9_format_convert.cpp',
-  'metal/dxmt9_metal4_backend.mm',
+  'metal/hal/dxmt9_metal4_backend.mm',
   'resources/dxmt9_heap_manager.mm',
   'resources/dxmt9_residency_set.mm',
-  'metal/dxmt9_resource_initializer.mm',
+  'metal/hal/dxmt9_resource_initializer.mm',
   'resources/dxmt9_resource_pool.mm',
   'resources/dxmt9_resource_pool_buffer.mm',
   'resources/dxmt9_resource_pool_texture.mm',
@@ -128,12 +129,12 @@ dxmt9_runtime_srcs = files(
   'perf/dxmt9_upload_arena_lock_diag.cpp',
 ) + dxmt9_shader_pipeline_srcs
 
-dxmt9_direct_encode_state_src = files('metal/dxmt9_direct_encode_state.cpp')
-dxmt9_direct_wire_storage_src = files('metal/dxmt9_direct_wire_storage.cpp')
-dxmt9_direct_encode_queue_src = files('metal/dxmt9_direct_encode_queue.cpp')
-dxmt9_direct_metal_encoder_core_src = files('metal/dxmt9_direct_metal_encoder_core.cpp')
+dxmt9_direct_encode_state_src = files('metal/state/dxmt9_direct_encode_state.cpp')
+dxmt9_direct_wire_storage_src = files('metal/state/dxmt9_direct_wire_storage.cpp')
+dxmt9_direct_encode_queue_src = files('metal/state/dxmt9_direct_encode_queue.cpp')
+dxmt9_direct_metal_encoder_core_src = files('metal/tbdr/dxmt9_direct_metal_encoder_core.cpp')
 dxmt9_tbdr_validator_client_src = files(
-  'metal/dxmt9_tbdr_validator_client.cpp',
+  'metal/tbdr/dxmt9_tbdr_validator_client.cpp',
   'util/dxmt9_lean_validator_process.cpp',
 )
 dxmt9_direct_wire_cpu_srcs = dxmt9_direct_metal_encoder_core_src + dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src + dxmt9_direct_encode_queue_src

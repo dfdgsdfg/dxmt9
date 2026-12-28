@@ -1,4 +1,4 @@
-#include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/state/dxmt9_direct_encode_state.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
 
 #include <algorithm>

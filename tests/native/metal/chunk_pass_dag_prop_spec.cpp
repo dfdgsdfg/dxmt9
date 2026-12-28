@@ -1,7 +1,7 @@
-#include "metal/dxmt9_chunk_pass_dag.hpp"
-#include "metal/dxmt9_direct_encode_state.hpp"
-#include "metal/dxmt9_direct_metal_encoder.hpp"
-#include "metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/tbdr/dxmt9_chunk_pass_dag.hpp"
+#include "metal/state/dxmt9_direct_encode_state.hpp"
+#include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
+#include "metal/state/dxmt9_direct_wire_storage.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 
 #include <algorithm>

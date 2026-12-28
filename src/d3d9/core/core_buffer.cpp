@@ -1,6 +1,6 @@
 #include "dxmt9/core.hpp"
 #include "wire/d3d9_lock_flags.hpp"
-#include "metal/dxmt9_device.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "config/config.hpp"
 

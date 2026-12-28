@@ -5,9 +5,9 @@
 
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/device_c.h"
-#include "metal/dxmt9_command_queue.hpp"
-#include "metal/dxmt9_device.hpp"
-#include "metal/dxmt9_direct_metal_encoder.hpp"
+#include "metal/hal/dxmt9_command_queue.hpp"
+#include "metal/runtime/dxmt9_device.hpp"
+#include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "provider/device_c_common.hpp"
