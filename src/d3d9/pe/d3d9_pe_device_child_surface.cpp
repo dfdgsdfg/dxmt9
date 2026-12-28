@@ -320,15 +320,14 @@ public:
       if (textureContainer_) D3D9PeAcquirePrivateTexture(textureContainer_);
       return;
     }
-    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
+    lifetime_.acquirePrivate();
   }
   void releasePrivateRef() noexcept {
     if (delegatesRefcountToContainer_) {
       if (textureContainer_) D3D9PeReleasePrivateTexture(textureContainer_);
       return;
     }
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate);
-    if (step.destroy) delete this;
+    if (lifetime_.releasePrivate()) delete this;
   }
 
   void acquireCacheCredit() noexcept { acquirePrivateRef(); }

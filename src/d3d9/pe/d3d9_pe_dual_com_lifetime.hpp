@@ -1,6 +1,7 @@
 #pragma once
 
 // @formal-binding: domain=pe lean=Dxmt9Semantics.ComOwnershipVramSemantics tla=formal/tla/pe/ComContainerLifetime.tla
+// @formal-binding: domain=pe lean=Dxmt9Semantics.ComOwnershipVramSemantics tla=formal/tla/pe/DualComIndicatorSum.tla
 
 #include "dxmt9/assert.hpp"
 
@@ -40,6 +41,7 @@ struct DualComTransition {
 };
 
 inline constexpr std::uint32_t kDualComRefMax = 0xFFFFFFFFu;
+inline constexpr std::uint32_t kDualComPrivateRefMax = 0xFFFFFFFEu;
 
 [[nodiscard]] inline constexpr std::uint64_t packDualComState(std::uint32_t publicRefs,
                                                               std::uint32_t privateRefs) noexcept {
@@ -101,151 +103,218 @@ inline constexpr std::uint32_t kDualComRefMax = 0xFFFFFFFFu;
   return result;
 }
 
+// Two-word 32-bit Indicator-Sum implementation (proved in
+// Dxmt9Semantics.ComOwnershipVramSemantics and DualComIndicatorSum.tla):
+//
+//   totalRefs_ = I(publicRefs_ > 0) + edgeCredit + privateRefs
+//
+// Eliminates 64-bit std::atomic<uint64_t> / `lock cmpxchg8b` on 32-bit x86 / FEX:
+//   - acquirePrivate / releasePrivate touch ONLY `totalRefs_` (single `lock xaddl`).
+//   - acquirePublic (>=1) / releasePublic (>=2) touch ONLY `publicRefs_` (32-bit CAS).
+//   - Only public 0->1 and 1->0 parent-edge transitions serialize on `parentEdgeLock_`.
 class DualComLifetime final {
 public:
   constexpr explicit DualComLifetime(std::uint32_t initialPublic = 1u,
                                      std::uint32_t initialPrivate = 0u) noexcept
-      : state_(packDualComState(initialPublic, initialPrivate)) {}
+      : publicRefs_(initialPublic),
+        totalRefs_((initialPublic > 0u ? 1u : 0u) + initialPrivate) {}
 
-  DualComTransition transition(DualComAction action) noexcept {
-    auto packed = state_.load(std::memory_order_acquire);
-    for (;;) {
-      const auto planned =
-          planDualComTransition(unpackDualPublic(packed), unpackDualPrivate(packed), action);
-      if (!planned.valid) std::abort();
-      const auto nextPacked = packDualComState(planned.nextPublic, planned.nextPrivate);
-      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
-        return planned;
-      }
-    }
+  void acquirePrivate() noexcept {
+    const auto prev = totalRefs_.fetch_add(1u, std::memory_order_acq_rel);
+    if (__builtin_expect(prev == 0u || prev == kDualComRefMax, 0)) std::abort();
+  }
+
+  [[nodiscard]] bool releasePrivate() noexcept {
+    const auto prev = totalRefs_.fetch_sub(1u, std::memory_order_acq_rel);
+    if (__builtin_expect(prev == 0u, 0)) std::abort();
+    return prev == 1u;
   }
 
   // Hot-path non-destroying private release: succeeds iff decrementing
-  // privateRefs does not reach terminal (0, 0). Returns false only when this
-  // private ref is the final owner (publicRefs == 0 && privateRefs == 1),
-  // leaving state intact so the caller can invoke the cold concrete destructor.
-  bool tryReleasePrivateNonTerminal() noexcept {
-    auto packed = state_.load(std::memory_order_acquire);
+  // totalRefs_ does not reach terminal 0. Returns false only when this private
+  // ref is the final owner (totalRefs_ == 1), leaving state intact so the
+  // caller can invoke the cold concrete destructor.
+  [[nodiscard]] bool tryReleasePrivateNonTerminal() noexcept {
+    auto total = totalRefs_.load(std::memory_order_acquire);
     for (;;) {
-      const auto planned = planDualComTransition(
-          unpackDualPublic(packed), unpackDualPrivate(packed), DualComAction::ReleasePrivate);
-      if (!planned.valid) std::abort();
-      if (planned.destroy) return false;
-      const auto nextPacked = packDualComState(planned.nextPublic, planned.nextPrivate);
-      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
+      if (__builtin_expect(total == 0u, 0)) std::abort();
+      if (total == 1u) return false;
+      if (totalRefs_.compare_exchange_weak(total, total - 1u, std::memory_order_acq_rel,
+                                           std::memory_order_acquire)) {
         return true;
       }
     }
   }
 
+  DualComTransition transition(DualComAction action) noexcept {
+    lockParentEdge();
+    const auto pub = publicRefs_.load(std::memory_order_acquire);
+    const auto total = totalRefs_.load(std::memory_order_acquire);
+    const auto credit = pub > 0u ? 1u : 0u;
+    if (__builtin_expect(total < credit, 0)) {
+      unlockParentEdge();
+      std::abort();
+    }
+    const auto priv = total - credit;
+    const auto planned = planDualComTransition(pub, priv, action);
+    if (__builtin_expect(!planned.valid, 0)) {
+      unlockParentEdge();
+      std::abort();
+    }
+    switch (action) {
+      case DualComAction::AcquirePublic:
+        if (pub == 0u) {
+          if (__builtin_expect(total == kDualComRefMax, 0)) {
+            unlockParentEdge();
+            std::abort();
+          }
+          totalRefs_.fetch_add(1u, std::memory_order_acq_rel);
+        }
+        publicRefs_.store(planned.nextPublic, std::memory_order_release);
+        break;
+      case DualComAction::ReleasePublic:
+        if (pub == 1u) {
+          publicRefs_.store(0u, std::memory_order_release);
+          (void)totalRefs_.fetch_sub(1u, std::memory_order_acq_rel);
+        } else if (pub >= 2u) {
+          publicRefs_.store(planned.nextPublic, std::memory_order_release);
+        }
+        break;
+      case DualComAction::AcquirePrivate:
+        if (__builtin_expect(total == kDualComRefMax, 0)) {
+          unlockParentEdge();
+          std::abort();
+        }
+        totalRefs_.fetch_add(1u, std::memory_order_acq_rel);
+        break;
+      case DualComAction::ReleasePrivate:
+        (void)totalRefs_.fetch_sub(1u, std::memory_order_acq_rel);
+        break;
+    }
+    unlockParentEdge();
+    return planned;
+  }
+
   // Serializes public 0->1 parent acquisition against concurrent 1->0 parent
-  // release while keeping >=1 -> >=2 increments completely lock-free.
+  // release while keeping >=1 -> >=2 increments completely lock-free on a
+  // single 32-bit word (`publicRefs_`).
   template <typename AcquireParentsFn>
   std::uint32_t acquirePublicWithParents(AcquireParentsFn&& acquireParents) noexcept {
-    auto packed = state_.load(std::memory_order_acquire);
+    auto pub = publicRefs_.load(std::memory_order_acquire);
     for (;;) {
-      const auto pub = unpackDualPublic(packed);
       if (pub == 0u || pub == kDualComRefMax) {
         break;
       }
-      const auto nextPacked = packDualComState(pub + 1u, unpackDualPrivate(packed));
-      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
+      if (publicRefs_.compare_exchange_weak(pub, pub + 1u, std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
         return pub + 1u;
       }
     }
     lockParentEdge();
-    const bool firstPublic = publicRefs() == 0u;
-    if (firstPublic) {
-      transition(DualComAction::AcquirePrivate);
+    pub = publicRefs_.load(std::memory_order_acquire);
+    for (;;) {
+      if (pub == kDualComRefMax) {
+        unlockParentEdge();
+        std::abort();
+      }
+      if (pub > 0u) {
+        if (publicRefs_.compare_exchange_weak(pub, pub + 1u, std::memory_order_acq_rel,
+                                              std::memory_order_acquire)) {
+          unlockParentEdge();
+          return pub + 1u;
+        }
+        continue;
+      }
+      auto total = totalRefs_.load(std::memory_order_acquire);
+      for (;;) {
+        if (__builtin_expect(total == 0u || total == kDualComRefMax, 0)) {
+          unlockParentEdge();
+          std::abort();
+        }
+        if (totalRefs_.compare_exchange_weak(total, total + 1u, std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
+          break;
+        }
+      }
       acquireParents();
+      publicRefs_.store(1u, std::memory_order_release);
+      unlockParentEdge();
+      return 1u;
     }
-    const auto step = transition(DualComAction::AcquirePublic);
-    DXMT9_ASSERT(step.acquireParents == firstPublic);
-    if (firstPublic) {
-      transition(DualComAction::ReleasePrivate);
-    }
-    unlockParentEdge();
-    return step.nextPublic;
   }
 
   // Serializes public 1->0 parent release against concurrent 0->1 parent
-  // acquisition while keeping >=2 -> >=1 decrements completely lock-free.
-  // When privateRefs > 0 on the 1->0 edge, a temporary private ref prevents
-  // reentrant destruction while parentEdgeLock_ is still held.
+  // acquisition while keeping >=2 -> >=1 decrements completely lock-free on a
+  // single 32-bit word (`publicRefs_`).
   template <typename ReleaseParentsFn, typename DestroyFn>
   std::uint32_t releasePublicWithParents(ReleaseParentsFn&& releaseParents,
                                          DestroyFn&& destroy) noexcept {
-    auto packed = state_.load(std::memory_order_acquire);
+    auto pub = publicRefs_.load(std::memory_order_acquire);
     for (;;) {
-      const auto pub = unpackDualPublic(packed);
       if (pub <= 1u) {
         break;
       }
-      const auto nextPacked = packDualComState(pub - 1u, unpackDualPrivate(packed));
-      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
+      if (publicRefs_.compare_exchange_weak(pub, pub - 1u, std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
         return pub - 1u;
       }
     }
     lockParentEdge();
-    packed = state_.load(std::memory_order_acquire);
+    pub = publicRefs_.load(std::memory_order_acquire);
     for (;;) {
-      const auto pub = unpackDualPublic(packed);
-      const auto priv = unpackDualPrivate(packed);
       if (pub == 0u) {
+        const auto total = totalRefs_.load(std::memory_order_acquire);
         unlockParentEdge();
-        if (priv == 0u) {
+        if (__builtin_expect(total == 0u, 0)) {
           std::abort();
         }
         return 0u;
       }
       if (pub >= 2u) {
-        const auto nextPacked = packDualComState(pub - 1u, priv);
-        if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
-                                         std::memory_order_acquire)) {
+        if (publicRefs_.compare_exchange_weak(pub, pub - 1u, std::memory_order_acq_rel,
+                                              std::memory_order_acquire)) {
           unlockParentEdge();
           return pub - 1u;
         }
         continue;
       }
-      if (priv == 0u) {
-        if (state_.compare_exchange_weak(packed, 0ull, std::memory_order_acq_rel,
-                                         std::memory_order_acquire)) {
-          unlockParentEdge();
-          destroy();
-          releaseParents();
-          return 0u;
-        }
+      // pub == 1: atomically zero publicRefs_ while holding the collective
+      // indicator credit in totalRefs_.
+      if (!publicRefs_.compare_exchange_weak(pub, 0u, std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
         continue;
       }
-      const bool pinnedTemp = priv < kDualComRefMax;
-      const auto nextPriv = pinnedTemp ? (priv + 1u) : priv;
-      const auto nextPacked = packDualComState(0u, nextPriv);
-      if (state_.compare_exchange_weak(packed, nextPacked, std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
-        releaseParents();
+      std::uint32_t expectedOne = 1u;
+      if (totalRefs_.compare_exchange_strong(expectedOne, 0u, std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
         unlockParentEdge();
-        if (pinnedTemp) {
-          const auto drop = transition(DualComAction::ReleasePrivate);
-          if (drop.destroy) {
-            destroy();
-          }
-        }
+        destroy();
+        releaseParents();
         return 0u;
       }
+      releaseParents();
+      const auto prevTotal = totalRefs_.fetch_sub(1u, std::memory_order_acq_rel);
+      unlockParentEdge();
+      if (prevTotal == 1u) {
+        destroy();
+      }
+      return 0u;
     }
   }
 
-  std::uint32_t publicRefs() const noexcept {
-    return unpackDualPublic(state_.load(std::memory_order_acquire));
-  }
+  std::uint32_t publicRefs() const noexcept { return publicRefs_.load(std::memory_order_acquire); }
   std::uint32_t privateRefs() const noexcept {
-    return unpackDualPrivate(state_.load(std::memory_order_acquire));
+    const auto pub = publicRefs_.load(std::memory_order_acquire);
+    const auto total = totalRefs_.load(std::memory_order_acquire);
+    const auto credit = pub > 0u ? 1u : 0u;
+    return total >= credit ? total - credit : 0u;
   }
-  std::uint64_t packed() const noexcept { return state_.load(std::memory_order_acquire); }
+  std::uint64_t packed() const noexcept {
+    const auto pub = publicRefs_.load(std::memory_order_acquire);
+    const auto total = totalRefs_.load(std::memory_order_acquire);
+    const auto credit = pub > 0u ? 1u : 0u;
+    return packDualComState(pub, total >= credit ? total - credit : 0u);
+  }
 
 private:
   void lockParentEdge() noexcept {
@@ -261,7 +330,8 @@ private:
   }
   void unlockParentEdge() noexcept { parentEdgeLock_.store(0u, std::memory_order_release); }
 
-  std::atomic<std::uint64_t> state_{packDualComState(1u, 0u)};
+  std::atomic<std::uint32_t> publicRefs_{1u};
+  std::atomic<std::uint32_t> totalRefs_{1u};
   std::atomic<std::uint8_t> parentEdgeLock_{0u};
 };
 

@@ -137,4 +137,19 @@ theorem bridge_accepted_returns_idle :
     stepPeChunkCommit .Sealed .BridgeAccepted = { valid := true, next := .Idle } := by
   decide
 
+/-- Axis 3 (`pePerfElapsedNs`): 64-bit Euclidean split avoiding 80-bit x87 `long double`
+    on `i686` computes the exact same integer quotient as `(delta * nsPerSec) / freq`. -/
+theorem pe_perf_elapsed_ns_split_exact (delta freq nsPerSec : Nat) (hFreq : 0 < freq) :
+    (delta / freq) * nsPerSec + ((delta % freq) * nsPerSec) / freq =
+      (delta * nsPerSec) / freq := by
+  have hSplit : delta * nsPerSec = (delta % freq) * nsPerSec + freq * ((delta / freq) * nsPerSec) := by
+    have h := Nat.div_add_mod delta freq
+    calc
+      delta * nsPerSec = (freq * (delta / freq) + delta % freq) * nsPerSec := by rw [h]
+      _ = freq * (delta / freq) * nsPerSec + (delta % freq) * nsPerSec := Nat.add_mul ..
+      _ = (delta % freq) * nsPerSec + freq * ((delta / freq) * nsPerSec) := by
+        rw [Nat.add_comm, Nat.mul_assoc]
+  rw [hSplit, Nat.add_mul_div_left _ _ hFreq]
+  exact Nat.add_comm _ _
+
 end Dxmt9Semantics.PeRecorder

@@ -477,6 +477,10 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.ComOwnershipVram.dual_slot_binding_acyclic_device_reaches_zero
 #print axioms Dxmt9Semantics.ComOwnershipVram.fvf_cache_private_entry_zero_device_leak
 #print axioms Dxmt9Semantics.ComOwnershipVram.buggy_borrowed_vdecl_uaf_refuted
+#print axioms Dxmt9Semantics.ComOwnershipVram.indicator_dual_bijection
+#print axioms Dxmt9Semantics.ComOwnershipVram.indicator_dual_step_refines_abstract
+#print axioms Dxmt9Semantics.ComOwnershipVram.indicator_dual_fast_paths_single_word
+#print axioms Dxmt9Semantics.ComOwnershipVram.buggy_indicator_drop_credit_before_pub_zero_refuted
 
 -- F-BACK-5.1: Shared-Ring Flat Opcode Codec Round-Trip, OP_WRAP & WoW64 Framing
 #print axioms Dxmt9Semantics.FlatOpcodeCodec.align_up_8_multiple_bounded_idempotent
@@ -684,6 +688,7 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PeRecorder.bridge_effect_unknown_always_poisons
 #print axioms Dxmt9Semantics.PeRecorder.bridge_pre_failed_is_retryable_not_poisoned
 #print axioms Dxmt9Semantics.PeRecorder.bridge_accepted_returns_idle
+#print axioms Dxmt9Semantics.PeRecorder.pe_perf_elapsed_ns_split_exact
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_poisoned_never_saves
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_bounded_at_two
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.compacted_base_requires_active_and_coverage

@@ -121,6 +121,10 @@ test('dxmt9-pe-device-abi-audit-negative-spec', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_audit_d3d9_pe_abi_codegen.py')],
      env: dxmt9_native_test_env,
      suite: ['pe', 'audits', 'scripts'])
+test('dxmt9-pe-i686-fex-codegen-audit-spec', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_audit_pe_i686_fex_codegen.py')],
+     env: dxmt9_native_test_env,
+     suite: ['pe', 'audits', 'scripts'])
 
 verify_tla_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_tla.sh')
 test('dxmt9-verify-tla-inventory', bash, args: [verify_tla_script, '--inventory-only'],

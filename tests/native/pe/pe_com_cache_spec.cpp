@@ -2,12 +2,15 @@
 #include "pe/d3d9_pe_cached_com_lifetime.hpp"
 #include "pe/d3d9_pe_dual_com_lifetime.hpp"
 
+#include <atomic>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 struct TestFailure : std::runtime_error {
@@ -620,6 +623,68 @@ void testDualSlotBindingAcyclicityFvfCacheAndVdeclNonUaf() {
   fvfDecl->releasePrivate();
   check(fvfDestroyed, "teardown frees cached FVF declaration cleanly");
 }
+
+void testDualComIndicatorSumMultithreadedStress() {
+  struct StressState {
+    DualComLifetime lifetime{1u, 0u};
+    std::atomic<std::int64_t> parentHolds{1};
+    std::atomic<std::uint32_t> destroyCount{0u};
+    std::atomic<bool> stop{false};
+  };
+
+  StressState st;
+  // Hold a guard private ref so threads can race 0<->1 public edges and
+  // concurrent private acquire/release without hitting terminal 0 mid-test.
+  st.lifetime.acquirePrivate();
+
+  auto parentAcq = [&]() noexcept { st.parentHolds.fetch_add(1, std::memory_order_acq_rel); };
+  auto parentRel = [&]() noexcept { st.parentHolds.fetch_sub(1, std::memory_order_acq_rel); };
+  auto destroyFn = [&]() noexcept { st.destroyCount.fetch_add(1u, std::memory_order_acq_rel); };
+
+  std::vector<std::thread> threads;
+  // 2 threads racing acquirePublicWithParents / releasePublicWithParents (0<->1 and >=1).
+  for (int t = 0; t < 2; ++t) {
+    threads.emplace_back([&]() {
+      for (int i = 0; i < 10000; ++i) {
+        st.lifetime.acquirePublicWithParents(parentAcq);
+        st.lifetime.acquirePublicWithParents(parentAcq);
+        st.lifetime.releasePublicWithParents(parentRel, destroyFn);
+        st.lifetime.releasePublicWithParents(parentRel, destroyFn);
+      }
+    });
+  }
+  // 2 threads racing acquirePrivate / tryReleasePrivateNonTerminal / releasePrivate.
+  for (int t = 0; t < 2; ++t) {
+    threads.emplace_back([&]() {
+      for (int i = 0; i < 20000; ++i) {
+        st.lifetime.acquirePrivate();
+        if ((i & 1) == 0) {
+          if (!st.lifetime.tryReleasePrivateNonTerminal()) {
+            check(false, "unexpected terminal while guard private ref is held");
+          }
+        } else {
+          if (st.lifetime.releasePrivate()) {
+            check(false, "unexpected destroy while guard private ref is held");
+          }
+        }
+      }
+    });
+  }
+  for (auto& th : threads) th.join();
+
+  check(st.destroyCount.load() == 0u, "zero premature destroys under stress");
+  check(st.lifetime.publicRefs() == 1u, "publicRefs conserved under stress");
+  check(st.lifetime.privateRefs() == 1u, "privateRefs conserved under stress");
+  check(st.parentHolds.load() == 1, "parent holds conserved under stress");
+
+  st.lifetime.releasePublicWithParents(parentRel, destroyFn);
+  check(st.parentHolds.load() == 0, "parent hold dropped on 1->0");
+  check(st.destroyCount.load() == 0u, "guard private ref prevents destroy on 1->0");
+  check(!st.lifetime.tryReleasePrivateNonTerminal(), "terminal (0,1) blocks non-terminal drop");
+  check(st.lifetime.releasePrivate(), "final private release triggers destroy exactly once");
+  destroyFn();
+  check(st.destroyCount.load() == 1u, "exactly one destroy");
+}
 }  // namespace
 
 int main() {
@@ -635,6 +700,7 @@ int main() {
     testStrongCacheParentCycleCounterexample();
     testDualComLifetimeAndSwapchainBackbufferPinning();
     testDualSlotBindingAcyclicityFvfCacheAndVdeclNonUaf();
+    testDualComIndicatorSumMultithreadedStress();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_com_cache_spec failed: " << failure.what() << '\n';
     return EXIT_FAILURE;

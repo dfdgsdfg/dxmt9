@@ -867,12 +867,9 @@ public:
     dxmt9c_swapchain_release(sc_);
   }
 
-  void acquireCacheCredit() noexcept {
-    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
-  }
+  void acquireCacheCredit() noexcept { lifetime_.acquirePrivate(); }
   void releaseCacheCredit() noexcept {
-    const auto step = lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate);
-    if (step.destroy) delete this;
+    if (lifetime_.releasePrivate()) delete this;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {

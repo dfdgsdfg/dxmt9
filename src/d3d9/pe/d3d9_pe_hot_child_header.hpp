@@ -55,9 +55,12 @@ struct PeHotChildHeader {
     return lifetime.releasePublicWithParents(std::forward<ReleaseParentsFn>(releaseParents),
                                              std::forward<DestroyFn>(destroy));
   }
-  void acquirePrivate() noexcept { (void)lifetime.transition(DualComAction::AcquirePrivate); }
+  void acquirePrivate() noexcept { lifetime.acquirePrivate(); }
   DualComTransition releasePrivate() noexcept {
-    return lifetime.transition(DualComAction::ReleasePrivate);
+    DualComTransition out{};
+    out.destroy = lifetime.releasePrivate();
+    out.valid = true;
+    return out;
   }
   bool tryReleasePrivateNonTerminal() noexcept { return lifetime.tryReleasePrivateNonTerminal(); }
 

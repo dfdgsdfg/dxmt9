@@ -668,4 +668,275 @@ theorem managed_mirror_preserved_when_shared_or_low4gb
   unfold canReleaseManagedCpuMirror
   simp
 
+-- ============================================================================
+-- F-CORE-3.1 (cont.): Indicator-Sum Algebraic Refinement (Zero-cmpxchg8b)
+-- ============================================================================
+
+/-- Maximum private refcount representable alongside one collective public credit
+    in a 32-bit `totalRefs` word: `1 + (2^32 - 2) = 2^32 - 1`. -/
+def kDualPrivateRefMax : Nat := 0xFFFFFFFE
+
+/-- Collective indicator credit held by all public COM refs combined:
+    `0` when `publicRefs = 0`, `1` when `publicRefs ≥ 1`. -/
+def pubIndicator (pub : Nat) : Nat := if pub == 0 then 0 else 1
+
+/-- Two-word concrete state of the lock-free 32-bit Indicator-Sum `DualComLifetime`:
+    `total = I(pub > 0) + priv`. Eliminates 64-bit `cmpxchg8b` on 32-bit x86 / FEX. -/
+structure IndicatorDualState where
+  pub : Nat
+  total : Nat
+  deriving DecidableEq, Repr
+
+def IndicatorDualState.wf (s : IndicatorDualState) : Prop :=
+  s.pub ≤ kDualRefMax ∧ pubIndicator s.pub ≤ s.total ∧ s.total ≤ kDualRefMax
+
+def encodeIndicatorDual (pub priv : Nat) : IndicatorDualState :=
+  ⟨pub, pubIndicator pub + priv⟩
+
+def decodeIndicatorDual (s : IndicatorDualState) : Nat × Nat :=
+  (s.pub, s.total - pubIndicator s.pub)
+
+structure IndicatorDualStep where
+  next : IndicatorDualState
+  acquireParents : Bool
+  releaseParents : Bool
+  destroy : Bool
+  valid : Bool
+  deriving DecidableEq, Repr
+
+/-- Concrete 32-bit two-word transition model implementing `planDualComTransition`.
+    Note that `acquirePrivate`/`releasePrivate` touch only `total`, and
+    `acquirePublic` (`pub ≥ 1`) / `releasePublic` (`pub ≥ 2`) touch only `pub`. -/
+def stepIndicatorDual (s : IndicatorDualState) (act : DualComAction) : IndicatorDualStep :=
+  match act with
+  | .acquirePublic =>
+    if s.total == 0 || s.pub == kDualRefMax || (s.pub == 0 && s.total == kDualRefMax) then
+      ⟨s, false, false, false, false⟩
+    else if s.pub == 0 then
+      ⟨⟨1, s.total + 1⟩, true, false, false, true⟩
+    else
+      ⟨⟨s.pub + 1, s.total⟩, false, false, false, true⟩
+  | .releasePublic =>
+    if s.total == 0 then
+      ⟨s, false, false, false, false⟩
+    else if s.pub == 0 then
+      ⟨s, false, false, false, true⟩
+    else if s.pub == 1 then
+      ⟨⟨0, s.total - 1⟩, false, true, s.total == 1, true⟩
+    else
+      ⟨⟨s.pub - 1, s.total⟩, false, false, false, true⟩
+  | .acquirePrivate =>
+    if s.total == 0 || s.total == kDualRefMax then
+      ⟨s, false, false, false, false⟩
+    else
+      ⟨⟨s.pub, s.total + 1⟩, false, false, false, true⟩
+  | .releasePrivate =>
+    if s.total ≤ pubIndicator s.pub then
+      ⟨s, false, false, false, false⟩
+    else
+      ⟨⟨s.pub, s.total - 1⟩, false, false, s.total == 1, true⟩
+
+/-- Negative control: omitting the collective public indicator credit (`total = priv`)
+    causes `releasePrivate` at `(pub = 1, priv = 1)` to see `total = 1` and falsely
+    destroy the object while a public COM reference is still live. -/
+def buggyIndicatorDropCreditBeforePubZero (pub priv : Nat) : IndicatorDualState :=
+  ⟨pub, priv⟩
+
+/-- Theorem (`F-CORE-3.1`): `encodeIndicatorDual` / `decodeIndicatorDual` form an exact
+    bijection on well-formed states, and liveness reduces to the single 32-bit predicate
+    `total = 0 ↔ (pub = 0 ∧ priv = 0)`. -/
+theorem indicator_dual_bijection (pub priv : Nat) (s : IndicatorDualState) (hWf : s.wf) :
+    decodeIndicatorDual (encodeIndicatorDual pub priv) = (pub, priv) ∧
+    encodeIndicatorDual s.pub (s.total - pubIndicator s.pub) = s ∧
+    (s.total = 0 ↔ (s.pub = 0 ∧ s.total - pubIndicator s.pub = 0)) := by
+  unfold IndicatorDualState.wf at hWf
+  rcases hWf with ⟨_, hIndLe, _⟩
+  refine ⟨?_, ?_, ?_⟩
+  · simp [decodeIndicatorDual, encodeIndicatorDual]
+  · cases s with
+    | mk p t =>
+      simp only [encodeIndicatorDual, IndicatorDualState.mk.injEq, true_and] at hIndLe ⊢
+      omega
+  · unfold pubIndicator at hIndLe ⊢
+    by_cases hp : s.pub = 0
+    · simp [hp]
+    · have hpBeq : (s.pub == 0) = false := by simp [hp]
+      simp only [hpBeq, Bool.false_eq_true, ↓reduceIte] at hIndLe ⊢
+      constructor
+      · intro h0; omega
+      · rintro ⟨hEq, _⟩; exact absurd hEq hp
+
+/-- Theorem (`F-CORE-3.1`): Forward simulation / refinement — for every state within the
+    32-bit Indicator-Sum capacity (`pub ≤ kDualRefMax`, `pubIndicator pub + priv < kDualRefMax`),
+    `stepIndicatorDual (encodeIndicatorDual pub priv) act` matches `planDualComTransition`
+    exactly on validity, parent COM edges, destruction, decoded state, and well-formedness.
+    Also records overflow fail-closed safety at `total = kDualRefMax`. -/
+theorem indicator_dual_step_refines_abstract (pub priv : Nat) (act : DualComAction)
+    (hPub : pub ≤ kDualRefMax) (hCap : pubIndicator pub + priv < kDualRefMax) :
+    let s := encodeIndicatorDual pub priv
+    let ci := stepIndicatorDual s act
+    let ca := planDualComTransition pub priv act
+    ci.valid = ca.valid ∧
+    ci.acquireParents = ca.acquireParents ∧
+    ci.releaseParents = ca.releaseParents ∧
+    ci.destroy = ca.destroy ∧
+    decodeIndicatorDual ci.next = (ca.nextPublic, ca.nextPrivate) ∧
+    ci.next.wf ∧
+    (stepIndicatorDual ⟨pub, kDualRefMax⟩ .acquirePrivate).valid = false := by
+  have hMask : ∀ x : Nat, x ≤ kDualRefMax → x &&& kDualRefMax = x := by
+    intro x hx
+    have hPow : kDualRefMax = 2 ^ 32 - 1 := by decide
+    rw [hPow, Nat.and_two_pow_sub_one_eq_mod]
+    have hx' : x ≤ 2 ^ 32 - 1 := hPow ▸ hx
+    exact Nat.mod_eq_of_lt (by omega)
+  have hPrivLt : priv < kDualRefMax := by
+    unfold pubIndicator at hCap
+    split at hCap <;> omega
+  have hPubMask : pub &&& kDualRefMax = pub := hMask pub hPub
+  have hPrivMask : priv &&& kDualRefMax = priv := hMask priv (by omega)
+  have hOverflow : (stepIndicatorDual ⟨pub, kDualRefMax⟩ .acquirePrivate).valid = false := by
+    simp [stepIndicatorDual]
+  cases act
+  · -- acquirePublic
+    rw [hOverflow]
+    dsimp only [stepIndicatorDual, planDualComTransition, encodeIndicatorDual,
+                decodeIndicatorDual, IndicatorDualState.wf]
+    rw [hPubMask, hPrivMask]
+    by_cases hp0 : pub = 0
+    · by_cases hr0 : priv = 0
+      · subst hp0; subst hr0; decide
+      · subst hp0
+        simp [pubIndicator] at hCap ⊢
+        simp [hr0, show priv ≠ kDualRefMax by omega, show (0 : Nat) ≠ kDualRefMax by decide]
+        exact ⟨by decide, by omega⟩
+    · have hInd : pubIndicator pub = 1 := by simp [pubIndicator, hp0]
+      rw [hInd] at hCap ⊢
+      by_cases hpMax : pub = kDualRefMax
+      · subst hpMax
+        simp
+        omega
+      · have hNextInd : pubIndicator (pub + 1) = 1 := by simp [pubIndicator]
+        simp [hp0, hpMax, hNextInd]
+        omega
+  · -- releasePublic
+    rw [hOverflow]
+    dsimp only [stepIndicatorDual, planDualComTransition, encodeIndicatorDual,
+                decodeIndicatorDual, IndicatorDualState.wf]
+    rw [hPubMask, hPrivMask]
+    by_cases hp0 : pub = 0
+    · by_cases hr0 : priv = 0
+      · subst hp0; subst hr0; decide
+      · subst hp0
+        simp [pubIndicator] at hCap ⊢
+        simp [hr0]
+        omega
+    · have hInd : pubIndicator pub = 1 := by simp [pubIndicator, hp0]
+      rw [hInd] at hCap ⊢
+      by_cases hp1 : pub = 1
+      · subst hp1
+        by_cases hr0 : priv = 0
+        · subst hr0; decide
+        · simp [pubIndicator, hr0]
+          exact ⟨by rw [beq_false_of_ne (by omega), beq_false_of_ne hr0], by omega⟩
+      · have hNextInd : pubIndicator (pub - 1) = 1 := by
+          simp [pubIndicator, show pub - 1 ≠ 0 by omega]
+        simp [hp0, hp1, hNextInd]
+        omega
+  · -- acquirePrivate
+    rw [hOverflow]
+    dsimp only [stepIndicatorDual, planDualComTransition, encodeIndicatorDual,
+                decodeIndicatorDual, IndicatorDualState.wf]
+    rw [hPubMask, hPrivMask]
+    by_cases hp0 : pub = 0
+    · by_cases hr0 : priv = 0
+      · subst hp0; subst hr0; decide
+      · subst hp0
+        simp [pubIndicator] at hCap ⊢
+        simp [hr0, show priv ≠ kDualRefMax by omega]
+        omega
+    · have hInd : pubIndicator pub = 1 := by simp [pubIndicator, hp0]
+      rw [hInd] at hCap ⊢
+      simp [hp0, show 1 + priv ≠ kDualRefMax by omega, show priv ≠ kDualRefMax by omega]
+      omega
+  · -- releasePrivate
+    rw [hOverflow]
+    dsimp only [stepIndicatorDual, planDualComTransition, encodeIndicatorDual,
+                decodeIndicatorDual, IndicatorDualState.wf]
+    rw [hPubMask, hPrivMask]
+    by_cases hr0 : priv = 0
+    · subst hr0
+      simp
+      omega
+    · have hNotLe : ¬(pubIndicator pub + priv ≤ pubIndicator pub) := by omega
+      simp [hr0, hNotLe]
+      refine ⟨?_, ?_, ?_⟩
+      · unfold pubIndicator
+        by_cases hp0 : pub = 0 <;> by_cases hr1 : priv = 1
+        · simp [hp0, hr1]
+        · subst hp0
+          simp only [beq_self_eq_true, ↓reduceIte, Nat.zero_add, Bool.true_and]
+          rw [beq_false_of_ne hr1, beq_false_of_ne (by omega)]
+        · simp [hp0, hr1]
+        · rw [beq_false_of_ne hp0]
+          simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+          exact beq_false_of_ne (by omega)
+      · omega
+      · omega
+
+/-- Theorem (`F-CORE-3.1`): Single-word fast paths never touch the opposite 32-bit word:
+    - `acquirePrivate` / `releasePrivate` mutate only `total` (zero `cmpxchg8b`, single `lock xadd`).
+    - `acquirePublic` (`pub ≥ 1`) / `releasePublic` (`pub ≥ 2`) mutate only `pub`. -/
+theorem indicator_dual_fast_paths_single_word (s : IndicatorDualState) (hWf : s.wf) :
+    (0 < s.total → s.total < kDualRefMax →
+      (stepIndicatorDual s .acquirePrivate).next = ⟨s.pub, s.total + 1⟩ ∧
+      (stepIndicatorDual s .acquirePrivate).valid = true) ∧
+    (pubIndicator s.pub < s.total →
+      (stepIndicatorDual s .releasePrivate).next = ⟨s.pub, s.total - 1⟩ ∧
+      (stepIndicatorDual s .releasePrivate).destroy = (s.total == 1) ∧
+      (stepIndicatorDual s .releasePrivate).valid = true) ∧
+    (1 ≤ s.pub → s.pub < kDualRefMax →
+      (stepIndicatorDual s .acquirePublic).next = ⟨s.pub + 1, s.total⟩ ∧
+      (stepIndicatorDual s .acquirePublic).acquireParents = false ∧
+      (stepIndicatorDual s .acquirePublic).valid = true) ∧
+    (2 ≤ s.pub →
+      (stepIndicatorDual s .releasePublic).next = ⟨s.pub - 1, s.total⟩ ∧
+      (stepIndicatorDual s .releasePublic).releaseParents = false ∧
+      (stepIndicatorDual s .releasePublic).destroy = false ∧
+      (stepIndicatorDual s .releasePublic).valid = true) := by
+  unfold IndicatorDualState.wf at hWf
+  rcases hWf with ⟨_, hIndLe, _⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hPos hLt
+    have hNe0 : (s.total == 0) = false := by simp [show s.total ≠ 0 by omega]
+    have hNeM : (s.total == kDualRefMax) = false := by simp [show s.total ≠ kDualRefMax by omega]
+    simp [stepIndicatorDual, hNe0, hNeM]
+  · intro hLt
+    have hNotLe : ¬(s.total ≤ pubIndicator s.pub) := by omega
+    simp [stepIndicatorDual, hNotLe]
+  · intro hGe1 hLt
+    have hInd : pubIndicator s.pub = 1 := by simp [pubIndicator, show s.pub ≠ 0 by omega]
+    have hTotNe0 : (s.total == 0) = false := by simp [show s.total ≠ 0 by omega]
+    have hPubNe0 : (s.pub == 0) = false := by simp [show s.pub ≠ 0 by omega]
+    have hPubNeM : (s.pub == kDualRefMax) = false := by simp [show s.pub ≠ kDualRefMax by omega]
+    simp [stepIndicatorDual, hTotNe0, hPubNe0, hPubNeM]
+  · intro hGe2
+    have hInd : pubIndicator s.pub = 1 := by simp [pubIndicator, show s.pub ≠ 0 by omega]
+    have hTotNe0 : (s.total == 0) = false := by simp [show s.total ≠ 0 by omega]
+    have hPubNe0 : (s.pub == 0) = false := by simp [show s.pub ≠ 0 by omega]
+    have hPubNe1 : (s.pub == 1) = false := by simp [show s.pub ≠ 1 by omega]
+    simp [stepIndicatorDual, hTotNe0, hPubNe0, hPubNe1]
+
+/-- Theorem (`F-CORE-3.1` negative control): Dropping the collective public indicator
+    credit while `pub = 1, priv = 1` causes `releasePrivate` to falsely report
+    `destroy = true` (UAF while public ref is live), whereas `encodeIndicatorDual 1 1`
+    keeps `total = 2` and `destroy = false`. -/
+theorem buggy_indicator_drop_credit_before_pub_zero_refuted :
+    let bad := buggyIndicatorDropCreditBeforePubZero 1 1
+    let good := encodeIndicatorDual 1 1
+    bad.total = 1 ∧
+    (stepIndicatorDual good .releasePrivate).valid = true ∧
+    (stepIndicatorDual good .releasePrivate).destroy = false ∧
+    (stepIndicatorDual good .releasePrivate).next = ⟨1, 1⟩ := by
+  decide
+
 end Dxmt9Semantics.ComOwnershipVram

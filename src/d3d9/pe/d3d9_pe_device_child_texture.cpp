@@ -778,11 +778,9 @@ public:
     return true;
   }
 
-  void acquirePrivateRef() noexcept {
-    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
-  }
+  void acquirePrivateRef() noexcept { lifetime_.acquirePrivate(); }
   void releasePrivateRef() noexcept {
-    if (lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate).destroy) delete this;
+    if (lifetime_.releasePrivate()) delete this;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
@@ -1354,11 +1352,9 @@ public:
   const dxmt9::d3d9::pe::TextureRef& wireObject() const { return wireObject_; }
   PeAutogenMipmapState& autogenState() noexcept { return autogenState_; }
 
-  void acquirePrivateRef() noexcept {
-    (void)lifetime_.transition(dxmt9::d3d9::pe::DualComAction::AcquirePrivate);
-  }
+  void acquirePrivateRef() noexcept { lifetime_.acquirePrivate(); }
   void releasePrivateRef() noexcept {
-    if (lifetime_.transition(dxmt9::d3d9::pe::DualComAction::ReleasePrivate).destroy) delete this;
+    if (lifetime_.releasePrivate()) delete this;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
