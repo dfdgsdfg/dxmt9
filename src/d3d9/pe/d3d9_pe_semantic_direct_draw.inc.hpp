@@ -1,10 +1,12 @@
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics
 // Included inside class PeSemanticBatchOwner in d3d9_pe_semantic_owner.hpp.
 // Zero-delta fast path for DrawPrimitive / DrawIndexedPrimitive when no hot
 // states, constants, streams, or (for indexed draws) index buffer need
 // emitting in the destination chunk. Emits an exact zero-section
 // D9CCommandChunkWireDrawHeader record without materializing
 // PeSemanticProductionCompactPreparedRecord or identity witnesses.
-bool tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind producer, std::uint32_t recordType,
+DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind producer, std::uint32_t recordType,
                                   const D9CCommandChunkWireDrawHeader& drawHeader,
                                   std::uint64_t sourceOrdinal,
                                   std::uint64_t recordOrdinal) noexcept {
@@ -328,7 +330,7 @@ static void clearUmaConstDirtyBatch(
 }
 
 // wireRecords in one pass.
-bool tryAppendDirectSparseDrawRecord(
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecord(
     PeSemanticProducerKind producer, std::uint32_t recordType,
     const D9CCommandChunkWireDrawHeader& drawHeader, PeHotStateShadow& shadow,
     PeConstShadowBlock& constants, const PeBindingView& bindings, bool inlineConstDelta,
@@ -905,7 +907,7 @@ bool tryAppendDirectSparseDrawRecord(
 // Outlined slow path for handle-bearing or cold-state draws so the hot
 // no-handle path avoids allocating the 1,840 B `localHandles`/`StateCheckpoint`
 // stack frame on every draw.
-[[gnu::noinline]] bool tryAppendDirectSparseDrawRecordSlow(
+[[gnu::noinline]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool tryAppendDirectSparseDrawRecordSlow(
     const DirectDrawSlowParams& p, PeDirectSparseDrawReceipt& outReceipt) noexcept {
   PeHotStateShadow& shadow = *p.shadow;
   PeConstShadowBlock& constants = *p.constants;
@@ -1776,3 +1778,4 @@ bool tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subr
   lastRecordOrdinal_ = recordOrdinal;
   return true;
 }
+DXMT9_PE_EFFECT_RING_PAYLOAD_END

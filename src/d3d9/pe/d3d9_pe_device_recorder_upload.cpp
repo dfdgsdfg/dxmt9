@@ -142,8 +142,6 @@ HRESULT D3D9DeviceImpl::submitDeferredOcclusionLocked() noexcept {
 }
 
 bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!semanticRecorderState_) return false;
   ensureSharedCommandRingInitializedLocked();
   auto* sr = semanticRecorderState_.get();
@@ -340,8 +338,6 @@ bool D3D9DeviceImpl::CanUseStagedDynamicUploadForChild(std::uint32_t size) noexc
   if (size == 0u || size > kPeStagedMaxSingleRange || !semanticRecorderState_) {
     return false;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!dev_) {
     return false;
   }
@@ -368,8 +364,6 @@ bool D3D9DeviceImpl::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
       !semanticRecorderState_) {
     return false;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!dev_) {
     return false;
   }
@@ -481,8 +475,6 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
       !semanticRecorderState_) {
     return false;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!dev_) {
     return false;
   }
@@ -553,8 +545,6 @@ HRESULT D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
   if (!semanticRecorderState_) {
     return D3DERR_DEVICELOST;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
   if (!state.sharedUploadRingActive) {
     return D3DERR_DEVICELOST;
@@ -604,7 +594,6 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   if (!semanticRecorderState_ || !dev_) {
     return false;
   }
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
   ensureSharedCommandRingInitializedLocked();
   ensureSharedUploadRingInitializedLocked();
@@ -626,7 +615,6 @@ HRESULT D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::Bu
   if (!semanticRecorderState_ || !buffer.valid() || slabIndex >= D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
     return D3DERR_DEVICELOST;
   }
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
   if (!state.peStagedUploadRanges.empty()) {
     auto& last = state.peStagedUploadRanges.back();
@@ -659,8 +647,6 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   if (!outPtr || byteSize == 0u || byteSize > kMaxUmaTexUploadBytes || !semanticRecorderState_) {
     return false;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto* const semanticOwner = semanticBatchOwner();
   if (!semanticOwner || !dev_ || recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
@@ -741,8 +727,6 @@ HRESULT D3D9DeviceImpl::CommitPeTextureUmaUploadForChild(const dxmt9::d3d9::pe::
   if (!semanticRecorderState_) {
     return D3DERR_INVALIDCALL;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
   if (state.peStagedActiveLocks > 0u) {
     --state.peStagedActiveLocks;
@@ -831,8 +815,6 @@ HRESULT D3D9DeviceImpl::CommitPeTextureUmaUploadForChild(const dxmt9::d3d9::pe::
 
 void D3D9DeviceImpl::AbortPeTextureUmaUploadForChild() noexcept {
   if (!semanticRecorderState_) return;
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
   if (state.peStagedActiveLocks > 0u) {
     --state.peStagedActiveLocks;
@@ -863,8 +845,6 @@ std::uint64_t D3D9DeviceImpl::CompletedSharedCommandSeqForChild() const noexcept
 }
 
 HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!semanticRecorderState_) {
     return S_OK;
   }

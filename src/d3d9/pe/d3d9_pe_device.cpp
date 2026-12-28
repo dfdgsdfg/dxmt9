@@ -1231,7 +1231,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::PresentEx(const RECT* src, const RECT* dst, HWND wnd,
                                                     const RGNDATA* dirty, DWORD flags) noexcept {
-  return presentRecordedChunk(src, dst, wnd, dirty, flags);
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  return presentRecordedChunkLocked(src, dst, wnd, dirty, flags);
 }
 
 void D3D9DeviceImpl::initGammaRampIdentity() noexcept {
@@ -1934,8 +1936,6 @@ HRESULT D3D9DeviceImpl::FlushPeRecorderForBufferHazardForChild(
   if (!buffer.valid()) {
     return S_OK;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const auto* const owner = semanticBatchOwner();
   const bool referenced = owner && owner->referencesBuffer(buffer);
   if (!referenced) {
@@ -1958,8 +1958,6 @@ HRESULT D3D9DeviceImpl::FlushPeRecorderForTextureHazardForChild(
   if (!texture.valid()) {
     return S_OK;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const auto* const owner = semanticBatchOwner();
   if (!owner || owner->size() == 0u) {
     return S_OK;
@@ -1982,8 +1980,6 @@ HRESULT D3D9DeviceImpl::FlushPeRecorderForSurfaceHazardForChild(
   if (!surface.valid() && !ownerTexture.valid()) {
     return S_OK;
   }
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const auto* const owner = semanticBatchOwner();
   if (!owner || owner->size() == 0u) {
     return S_OK;

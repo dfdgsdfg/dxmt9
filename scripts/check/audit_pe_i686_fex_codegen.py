@@ -29,6 +29,8 @@ from pathlib import Path
 
 _CMPXCHG8B_RE = re.compile(r"\bcmpxchg8b\b", re.IGNORECASE)
 _FORBIDDEN_CRT_ROUND_RE = re.compile(r"\bcalll?\b.*<_(?:ceilf|floorf|truncf)>", re.IGNORECASE)
+_INST_ADDR_RE = re.compile(r"^\s*([0-9a-fA-F]+):")
+_JMPTBL_REF_RE = re.compile(r"\bjmpl?\s+\*0x([0-9a-fA-F]+)\(")
 
 _HOT_SYMBOL_PATTERNS = (
     re.compile(r"D3D9DeviceImpl::"),
@@ -105,6 +107,8 @@ def audit_disassembly_text(
     current_fn = "<unknown>"
     current_is_hot = False
     current_is_hot_cx8 = False
+    jump_table_starts: set[int] = set()
+    in_jump_table = False
 
     for raw_line in disasm.splitlines():
         if raw_line and not raw_line[0].isspace() and raw_line.endswith(":"):
@@ -113,6 +117,8 @@ def audit_disassembly_text(
                 current_fn = m.group(1)
                 current_is_hot = _is_hot_symbol(current_fn)
                 current_is_hot_cx8 = _is_hot_cmpxchg8b_symbol(current_fn)
+                jump_table_starts.clear()
+                in_jump_table = False
             continue
         if "\t" not in raw_line:
             continue
@@ -125,6 +131,18 @@ def audit_disassembly_text(
         toks = inst.split()
         mnem = toks[1] if toks[0] == "lock" and len(toks) > 1 else toks[0]
         mnem_low = mnem.lower()
+
+        addr_match = _INST_ADDR_RE.match(raw_line)
+        addr = int(addr_match.group(1), 16) if addr_match else None
+        if addr is not None and addr in jump_table_starts:
+            in_jump_table = True
+        if in_jump_table:
+            if mnem_low == "int3":
+                in_jump_table = False
+            continue
+        jt_match = _JMPTBL_REF_RE.search(inst)
+        if jt_match:
+            jump_table_starts.add(int(jt_match.group(1), 16))
 
         if _CMPXCHG8B_RE.search(inst):
             site = f"{current_fn}: {inst}"

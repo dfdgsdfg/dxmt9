@@ -373,4 +373,116 @@ theorem buggy_internal_core_reacquire_deadlocks_nonrecursive_refuted :
     legacyGuardSatisfied sBad = false := by
   decide
 
+/-! ## F-REC-1.5: `appendDrawRecordFast` `RingPayload` vs. `Commit` Separation
+
+Separates non-volatile UMA/UP staging and draw-record serialization
+(`eff ⊑ ringPayload`, placed in `.textnv`) from atomic ring observation and
+`__ATOMIC_RELEASE` cursor publication (`Commit`, kept in `.text`), ensuring
+failed admissions roll back `writeCursor` without advancing
+`publishedCursor`. -/
+
+inductive DrawFastPhase where
+  | idle
+  | stagedUma
+  | payloadSerialized
+  | committed
+  | rolledBack
+  deriving DecidableEq, Repr
+
+structure DrawFastSplitState where
+  phase : DrawFastPhase
+  savedUmaCursor : Nat
+  writeCursor : Nat
+  publishedCursor : Nat
+  umaPayloadWritten : Bool
+  recordPayloadWritten : Bool
+  recordAdmitted : Bool
+  chunkRecords : Nat
+  maxEffectInTextNv : PeMemoryEffect
+  deriving DecidableEq, Repr
+
+def initDrawFastSplit (baseCursor records : Nat) : DrawFastSplitState :=
+  { phase := .idle
+    savedUmaCursor := baseCursor
+    writeCursor := baseCursor
+    publishedCursor := baseCursor
+    umaPayloadWritten := false
+    recordPayloadWritten := false
+    recordAdmitted := false
+    chunkRecords := records
+    maxEffectInTextNv := .pure }
+
+def stepDrawStageUmaPayload (s : DrawFastSplitState) (bytes : Nat) : DrawFastSplitState :=
+  { s with
+      phase := .stagedUma
+      writeCursor := s.writeCursor + bytes
+      umaPayloadWritten := true
+      maxEffectInTextNv := effectJoin s.maxEffectInTextNv .ringPayload }
+
+def stepDrawSerializePayload (s : DrawFastSplitState) (admitOk : Bool) : DrawFastSplitState :=
+  { s with
+      phase := .payloadSerialized
+      recordPayloadWritten := admitOk
+      recordAdmitted := admitOk
+      maxEffectInTextNv := effectJoin s.maxEffectInTextNv .ringPayload }
+
+def stepDrawCommitRelease (s : DrawFastSplitState) : DrawFastSplitState :=
+  if s.recordAdmitted then
+    { s with
+        phase := .committed
+        publishedCursor := s.writeCursor
+        chunkRecords := s.chunkRecords + 1 }
+  else
+    { s with
+        phase := .rolledBack
+        writeCursor := s.savedUmaCursor }
+
+def buggyDrawPublishBeforeAdmit (s : DrawFastSplitState) : DrawFastSplitState :=
+  { s with publishedCursor := s.writeCursor }
+
+theorem draw_fast_ring_payload_admits_textnv (baseCursor bytes records : Nat) (admitOk : Bool) :
+    let s0 := initDrawFastSplit baseCursor records
+    let s1 := stepDrawStageUmaPayload s0 bytes
+    let s2 := stepDrawSerializePayload s1 admitOk
+    effectAllowsTextNv s1.maxEffectInTextNv = true ∧
+    effectAllowsTextNv s2.maxEffectInTextNv = true ∧
+    s1.publishedCursor = baseCursor ∧
+    s2.publishedCursor = baseCursor := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem draw_fast_commit_release_bracket_sound (baseCursor bytes records : Nat) :
+    let s0 := initDrawFastSplit baseCursor records
+    let s1 := stepDrawStageUmaPayload s0 bytes
+    let s2 := stepDrawSerializePayload s1 true
+    let s3 := stepDrawCommitRelease s2
+    s3.phase = .committed ∧
+    s3.publishedCursor = baseCursor + bytes ∧
+    baseCursor ≤ s3.publishedCursor ∧
+    s3.umaPayloadWritten = true ∧
+    s3.recordPayloadWritten = true ∧
+    s3.recordAdmitted = true ∧
+    s3.chunkRecords = records + 1 := by
+  exact ⟨rfl, rfl, Nat.le_add_right baseCursor bytes, rfl, rfl, rfl, rfl⟩
+
+theorem draw_fast_rollback_preserves_published_cursor (baseCursor bytes records : Nat) :
+    let s0 := initDrawFastSplit baseCursor records
+    let s1 := stepDrawStageUmaPayload s0 bytes
+    let s2 := stepDrawSerializePayload s1 false
+    let s3 := stepDrawCommitRelease s2
+    s3.phase = .rolledBack ∧
+    s3.writeCursor = baseCursor ∧
+    s3.publishedCursor = baseCursor ∧
+    s3.chunkRecords = records := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem buggy_draw_publish_before_admit_refuted :
+    let s0 := initDrawFastSplit 16 2
+    let s1 := stepDrawStageUmaPayload s0 64
+    let sBad := buggyDrawPublishBeforeAdmit s1
+    let sGood := stepDrawCommitRelease (stepDrawSerializePayload s1 false)
+    sBad.publishedCursor = 80 ∧
+    sBad.recordAdmitted = false ∧
+    sGood.publishedCursor = 16 := by
+  decide
+
 end Dxmt9Semantics.PeRecorder

@@ -343,10 +343,7 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
       if (heldAccess != nullptr) {
         return resolveRebase(*heldAccess);
       }
-      PeRecorderGuard planGuard(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-      return planGuard.withCapability(recorderState_.recorderOwnership,
-                                      recorderState_.stateBlockTransaction.capabilityEpoch(),
-                                      resolveRebase);
+      return withHeldRecorderCapability(resolveRebase);
     } else {
       preparation.setDestination(type, source, record);
       if (stagedInput.producer != dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitive &&
@@ -496,15 +493,12 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
             D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal(), recordOrdinal(),
             [&]() noexcept { return commitSemanticRecord(heldAccess); });
       }
-      PeRecorderGuard planGuard(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-      return planGuard.withCapability(
-          recorderState_.recorderOwnership, recorderState_.stateBlockTransaction.capabilityEpoch(),
-          [&](const auto& access) noexcept {
-            return semanticOwner->tryAppendSparseStatePlan(
-                access, *preparation.plan, preparation.producer, type,
-                D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal(), recordOrdinal(),
-                [&]() noexcept { return commitSemanticRecord(&access); });
-          });
+      return withHeldRecorderCapability([&](const auto& access) noexcept {
+        return semanticOwner->tryAppendSparseStatePlan(
+            access, *preparation.plan, preparation.producer, type,
+            D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal(), recordOrdinal(),
+            [&]() noexcept { return commitSemanticRecord(&access); });
+      });
     } else {
       return semanticOwner->tryAppendOwnedRecord(
           preparation.inputView, [&]() noexcept { return commitSemanticRecord(nullptr); });
@@ -912,8 +906,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
 
 HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
                                                  PeRecorderFlushDisposition disposition) {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const bool producerFrameSampling = dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling;
   const auto flushAction =
       planPeRecorderFlush(disposition, recorderState_.stateBlockTransaction.isPoisoned());
@@ -1372,8 +1364,6 @@ HRESULT D3D9DeviceImpl::flushPendingConsts() {
 }
 
 HRESULT D3D9DeviceImpl::chunkBarrierFlush() {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT constHr = flushPendingConsts();
   if (FAILED(constHr)) return constHr;
   if (!hasPendingHotState()) {
@@ -1382,11 +1372,9 @@ HRESULT D3D9DeviceImpl::chunkBarrierFlush() {
   dxmt9::d3d9::pe::PeDrawParams applyParams{};
   applyParams.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
-  const bool builtPlan = recorderLock.withCapability(
-      recorderState_.recorderOwnership, recorderState_.stateBlockTransaction.capabilityEpoch(),
-      [&](const auto& access) noexcept {
-        return buildSparseStatePlanForRecord(access, applyParams, false);
-      });
+  const bool builtPlan = withHeldRecorderCapability([&](const auto& access) noexcept {
+    return buildSparseStatePlanForRecord(access, applyParams, false);
+  });
   if (builtPlan) {
     armSemanticSparsePlan(dxmt9::d3d9::pe::PeSemanticProducerKind::ApplyState,
                           D9C_COMMAND_RECORD_APPLY_STATE);

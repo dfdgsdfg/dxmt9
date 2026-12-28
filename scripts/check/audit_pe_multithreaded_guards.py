@@ -22,8 +22,6 @@ CORE_OBJECTS = REPO_ROOT / "include" / "dxmt9" / "core_objects.hpp"
 # or guarded sibling COM entry point.
 VERIFIED_DELEGATES: dict[str, tuple[str, str]] = {
     "D3D9DeviceImpl::DrawPrimitive": ("drawPrimitiveCore(", "src/d3d9/pe/d3d9_pe_device.cpp"),
-    "D3D9DeviceImpl::PresentEx": ("presentRecordedChunk(", "src/d3d9/pe/d3d9_pe_device.cpp"),
-    "Present": ("presentRecordedChunk(", "src/d3d9/pe/d3d9_pe_device_impl.hpp"),
     "D3D9DeviceImpl::CreateRenderTargetEx": (
         "CreateRenderTarget(",
         "src/d3d9/pe/d3d9_pe_device_com_resources.cpp",
@@ -126,7 +124,6 @@ def verify_buffer_helpers(errors: list[str]) -> None:
         (PE_DIR / "d3d9_pe_device_child_buffer.cpp", "lockPeBuffer("),
         (PE_DIR / "d3d9_pe_device_child_buffer.cpp", "unlockPeBuffer("),
         (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT drawPrimitiveCore("),
-        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT presentRecordedChunk("),
     ]
     for path, signature in checks:
         text = path.read_text(encoding="utf-8")
@@ -139,6 +136,43 @@ def verify_buffer_helpers(errors: list[str]) -> None:
         if not any(tok in body for tok in GUARD_TOKENS):
             errors.append(
                 f"helper {signature!r} in {path.relative_to(REPO_ROOT)} lacks recorder guard"
+            )
+
+
+def verify_f_rec_1_4_no_nested_core_guards(errors: list[str]) -> None:
+    checks = [
+        (PE_DIR / "d3d9_pe_device_recorder_draw.cpp", "D3D9DeviceImpl::appendDrawRecordFast("),
+        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT appendRecord("),
+        (PE_DIR / "d3d9_pe_device_impl.hpp", "HRESULT presentRecordedChunkLocked("),
+        (PE_DIR / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::flushPendingCommandChunk("),
+        (PE_DIR / "d3d9_pe_device_recorder.cpp", "D3D9DeviceImpl::chunkBarrierFlush("),
+        (PE_DIR / "d3d9_pe_device_com_cold.cpp", "D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild("),
+        (PE_DIR / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForBufferHazardForChild("),
+        (PE_DIR / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForTextureHazardForChild("),
+        (PE_DIR / "d3d9_pe_device.cpp", "D3D9DeviceImpl::FlushPeRecorderForSurfaceHazardForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::RequestSharedRingFlushForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CanUseStagedDynamicUploadForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryUploadStagedDynamicForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryAcquireStagedDynamicForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitStagedDynamicForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitDirectSlabSwitchForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::CommitPeTextureUmaUploadForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::AbortPeTextureUmaUploadForChild("),
+        (PE_DIR / "d3d9_pe_device_recorder_upload.cpp", "D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild("),
+    ]
+    for path, signature in checks:
+        text = path.read_text(encoding="utf-8")
+        idx = text.find(signature)
+        if idx == -1:
+            errors.append(f"missing core helper {signature!r} in {path.relative_to(REPO_ROOT)}")
+            continue
+        brace = text.find("{", idx)
+        body = extract_body(text, brace + 1)
+        if "PeRecorderGuard" in body:
+            errors.append(
+                f"core helper {signature!r} in {path.relative_to(REPO_ROOT)} contains nested PeRecorderGuard (F-REC-1.4)"
             )
 
 
@@ -157,6 +191,7 @@ def main() -> int:
     exempt_count = 0
 
     verify_buffer_helpers(errors)
+    verify_f_rec_1_4_no_nested_core_guards(errors)
     verify_core_device_registry(errors)
 
     target_files = sorted(PE_DIR.glob("d3d9_pe_device*.cpp")) + [

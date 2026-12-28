@@ -1426,28 +1426,34 @@ Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`,
      verify that every non-exempt PE device and child COM entry point holds a
      recorder guard.
 
-### Single Top-Level ST/MT Synchronization Boundary (`F-REC-1.4`, spec-proved)
+### Single Top-Level ST/MT Synchronization Boundary (`F-REC-1.4`, implemented)
 
 Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`, `F-REC-1.3`,
 `formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
-`formal/tla/pe/PeTopLevelSyncBoundary.tla`.
+`formal/tla/pe/PeTopLevelSyncBoundary.tla`,
+`src/d3d9/pe/d3d9_pe_recorder_lock.hpp`,
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`,
+`scripts/check/audit_pe_multithreaded_guards.py`.
 
 - **F-REC-1.4 (`ST`/`MT` Single Top-Level Synchronization Boundary)**:
-  This requirement is formalized **spec-first** (Lean 4 + TLA+ only; no C++
-  guard refactoring in this stage) as a refinement target over `F-REC-1.3`.
+  This requirement refines `F-REC-1.3` in production code.
   Instead of repeating lock acquisition checks inside nested internal helpers,
-  all public PE device, `Create*`, and child COM entry points MUST pass
-  through exactly one top-level synchronization boundary that dispatches on
-  the immutable device mode (`ST` vs `MT`), while internal core bodies execute
-  lock-free relative to the recorder mutex (retaining `resourceRegistryMutex_`
-  solely as a leaf lock beneath the boundary when mutating `CoreDevice` maps):
+  all public PE device, `Create*`, and child COM entry points (plus device and
+  child destructors) MUST pass through exactly one top-level synchronization
+  boundary that dispatches on the immutable device mode (`ST` vs `MT`), while
+  internal core bodies (`appendDrawRecordFast`, `appendRecord`,
+  `presentRecordedChunkLocked`, `flushPendingCommandChunk`, `chunkBarrierFlush`,
+  and child callback helpers) execute lock-free relative to the recorder mutex
+  (retaining `resourceRegistryMutex_` solely as a leaf lock beneath the
+  boundary when mutating `CoreDevice` maps), verified statically by
+  `dxmt9-pe-multithreaded-guard-audit`:
   1. **ST zero-lock refinement**: In single-threaded mode, the top-level
      boundary acquires zero mutexes (`lockDepth = 0`) and permits zero nested
      re-entry (`reentryCount = 0`).
   2. **MT exact single-depth refinement**: In `D3DCREATE_MULTITHREADED` mode,
-     the top-level boundary acquires the non-recursive recorder mutex exactly
-     once (`lockDepth = 1`) for the duration of the public call, with zero
-     nested re-acquisition (`reentryCount = 0`).
+     the top-level boundary acquires the recorder mutex once (`lockDepth = 1`)
+     for the duration of the public call, with zero nested re-acquisition inside
+     internal core helpers (`reentryCount = 0`).
   3. **Core-guard equivalence (`legacyGuardSatisfied`)**: Both modes preserve
      the `F-REC-1.3` safety obligations (`NoConcurrentCoreAccess`,
      `NoInternalReacquire`, `LockHierarchyPreserved`, `StZeroLockOverhead`,
@@ -1462,3 +1468,40 @@ Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`, `F-REC-1.3`,
      invariants, and the Lean 4 counterexample theorem
      `buggy_internal_core_reacquire_deadlocks_nonrecursive_refuted` MUST
      refute nested internal re-acquisition on a non-recursive lock.
+
+### Draw Fast-Path RingPayload vs. Commit Separation (`F-REC-1.5`, implemented)
+
+Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`,
+`formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
+`formal/tla/pe/PeDrawRingPayloadCommit.tla`,
+`src/d3d9/pe/d3d9_pe_device_recorder_draw.cpp`,
+`src/d3d9/pe/d3d9_pe_semantic_direct_draw.inc.hpp`,
+`scripts/tools/stamp_volatile_metadata.py`.
+
+- **F-REC-1.5 (`appendDrawRecordFast` `RingPayload` vs. `Commit` Separation)**:
+  Under the single top-level synchronization boundary (`F-REC-1.4`) and PE
+  memory-order effect lattice (`PeMemoryEffect`), the draw fast path MUST
+  separate pure non-volatile payload staging/serialization (`.textnv`) from
+  atomic ring observation and release-publication (`Commit`, `.text`):
+  1. **`.textnv` effect bound**: Pure `RingPayload` staging/serialization
+     helpers (`writeUmaFlatBankPayload`, `writeUmaSubbankPayload`,
+     `writeUmaUpSlicePayload`, `computePendingConstBytesPayload`,
+     `tryAppendZeroDeltaDrawRecord`, `tryAppendDirectSparseDrawRecord`,
+     `tryAppendDirectSparseDrawRecordSlow`) MUST execute with effect
+     `⊑ RingPayload` inside `.textnv`, performing zero atomic loads, stores,
+     fences, or cursor publications.
+  2. **Release-publish bracket (`PublishedImpliesAdmitted`)**: The `.text`
+     `Commit` orchestrator (`appendDrawRecordFast`) MUST publish
+     `sharedConstRingHeader->producerCursor` (`__ATOMIC_RELEASE`) strictly
+     after `.textnv` payload copy and record admission succeed.
+  3. **Atomic rollback (`RollbackRestoresCursor`)**: Any failed admission or
+     capacity retry MUST restore `sharedConstRingAlloc.writeCursor` to
+     `savedUmaCursor` without advancing `producerCursor`.
+  4. **Negative controls**: Publishing before record admission
+     (`.publish-before-admit.counterexample`), skipping UMA cursor rollback on
+     failure (`.skip-uma-rollback.counterexample`), and emitting an atomic op
+     inside `.textnv` (`.atomic-in-textnv.counterexample`) MUST fail their
+     respective TLC invariants; Lean 4
+     `buggy_draw_publish_before_admit_refuted` MUST refute pre-admission
+     publication; and `stamp_volatile_metadata.py --check` MUST verify zero
+     forbidden synchronization instructions in `.textnv`.

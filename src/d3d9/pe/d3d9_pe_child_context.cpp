@@ -236,13 +236,14 @@ D3D9PeSurfaceTextureContext* D3D9PePresentationContext::surfaceTextureContextFor
 HRESULT D3D9PePresentationContext::PresentPrimarySwapChainForChild(const RECT* src, const RECT* dst,
                                                                    HWND wnd, const RGNDATA* dirty,
                                                                    DWORD flags) noexcept {
-  return device ? device->presentRecordedChunk(src, dst, wnd, dirty, flags) : E_FAIL;
+  return device ? device->presentRecordedChunkLocked(src, dst, wnd, dirty, flags) : E_FAIL;
 }
 HRESULT D3D9PePresentationContext::PresentSwapChainForChild(IDirect3DSurface9* backBuffer,
                                                             const RECT* src, const RECT* dst,
                                                             HWND wnd, const RGNDATA* dirty,
                                                             DWORD flags) noexcept {
-  return device ? device->presentRecordedChunk(src, dst, wnd, dirty, flags, backBuffer) : E_FAIL;
+  return device ? device->presentRecordedChunkLocked(src, dst, wnd, dirty, flags, backBuffer)
+                : E_FAIL;
 }
 void D3D9PePresentationContext::QueryPrimaryPresentStatsForChild(UINT& countOut,
                                                                  LARGE_INTEGER& qpcOut) noexcept {

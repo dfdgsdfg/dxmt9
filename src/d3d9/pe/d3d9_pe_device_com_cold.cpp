@@ -161,8 +161,11 @@ D3D9DeviceImpl::~D3D9DeviceImpl() {
   // Teardown is terminal by definition: consume the probe for matrix
   // accounting, but never turn destruction into a recoverable operation.
   (void)dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Teardown, teardownFaultHr);
-  (void)flushPeRecorder(PeRecorderFlushReason::Destructor,
-                        PeRecorderFlushDisposition::DiscardForRecovery);
+  {
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    (void)flushPeRecorder(PeRecorderFlushReason::Destructor,
+                          PeRecorderFlushDisposition::DiscardForRecovery);
+  }
   dxmt9DeviceInfoLog(
       "command chunk totals selected=canonical chunks=%llu records=%llu bytes=%llu "
       "identity_getter_calls=%llu",
@@ -790,8 +793,6 @@ HRESULT D3D9DeviceImpl::resolveImplicitDeclForFvf(DWORD fvf,
 
 HRESULT D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild(
     const D3D9StateBlockShadow& shadow) noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) {
     return D3DERR_DEVICELOST;
   }

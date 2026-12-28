@@ -141,6 +141,20 @@ class AuditPeI686FexCodegenTests(unittest.TestCase):
         self.assertFalse(report["ok"], msg=report)
         self.assertGreaterEqual(report["hot_x87_violations"], 1)
 
+    def test_jump_table_data_bytes_ignored(self) -> None:
+        disasm = (
+            CLEAN_DISASM
+            + "\n1003e8b0 <D3D9PePendingCommandRetainer::release(D3D9PePendingCommandRetainer::Entry const&)>:\n"
+            + "1003e8c2: ff 24 8d 54 e9 03 10\tjmpl\t*0x1003e954(,%ecx,4)\n"
+            + "1003e950: c3\tretl\n"
+            + "1003e954: c9\tleave\n"
+            + "1003e964: de e8\tfsubrp\t%st, %st(0)\n"
+            + "1003e96c: cc\tint3\n"
+        )
+        report = AUDIT.audit_disassembly_text(disasm, require_sse41=True)
+        self.assertTrue(report["ok"], msg=report)
+        self.assertEqual(report["hot_x87_violations"], 0)
+
     def test_d3d8_missing_roundss_rejected(self) -> None:
         no_roundss = (
             "10001000 <dxmt9::d3d8::D3D8Device::SetViewport(_D3DVIEWPORT8 const*)>:\n"

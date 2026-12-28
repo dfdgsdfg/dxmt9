@@ -1001,6 +1001,7 @@ public:
   }
   ~D3D9VertexBufferImpl() {
     if (context_) {
+      D3D9PeChildOperationGuard operation(context_);
       if (lockState_.lockCount > 0u &&
           lockState_.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic) {
         lockState_.lockCount = 0u;
@@ -1310,6 +1311,7 @@ public:
   }
   ~D3D9IndexBufferImpl() {
     if (context_) {
+      D3D9PeChildOperationGuard operation(context_);
       if (lockState_.lockCount > 0u &&
           lockState_.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic) {
         lockState_.lockCount = 0u;

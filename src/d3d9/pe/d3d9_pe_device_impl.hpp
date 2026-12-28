@@ -1066,10 +1066,16 @@ private:
   static constexpr std::size_t kStableUpdateSurfaceCadenceBytes = 64u;
   static constexpr std::size_t kStableUpdateTextureCadenceBytes = 24u;
 
+  template <typename Fn>
+  bool withHeldRecorderCapability(Fn&& fn) noexcept {
+    return PeRecorderGuard::withHeldCapability(
+        recorderState_.recorderLockRequired, recorderState_.recorderOwnership,
+        recorderState_.stateBlockTransaction.capabilityEpoch(), std::forward<Fn>(fn));
+  }
+
   HRESULT appendRecord(uint32_t type, size_t sizeHint) {
     const size_t bytes = sizeHint;
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    // F-REC-1.4: caller holds the single top-level synchronization boundary.
     // The common append boundary owns the fail-stop gate so child writers
     // such as Query::Issue cannot bypass the setter-specific checks. This
     // precedes negotiation, capacity accounting, and either flush edge;
@@ -1441,10 +1447,9 @@ public:
 
   HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pPP) noexcept override;
 
-  HRESULT presentRecordedChunk(const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty,
-                               DWORD flags, IDirect3DSurface9* explicitSource = nullptr) noexcept {
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  HRESULT presentRecordedChunkLocked(const RECT* src, const RECT* dst, HWND wnd,
+                                     const RGNDATA* dirty, DWORD flags,
+                                     IDirect3DSurface9* explicitSource = nullptr) noexcept {
     if (deviceNotReset_) {
       return D3DERR_DEVICELOST;
     }
@@ -1549,7 +1554,9 @@ public:
 
   HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst, HWND wnd,
                                     const RGNDATA* dirty) noexcept override {
-    return presentRecordedChunk(src, dst, wnd, dirty, 0u);
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    return presentRecordedChunkLocked(src, dst, wnd, dirty, 0u);
   }
 
   HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT sc, UINT idx, D3DBACKBUFFER_TYPE type,

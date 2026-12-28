@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics tla=formal/tla/pe/PeTopLevelSyncBoundary.tla
+
 #include <cstdint>
 #include <mutex>
 #include <type_traits>
@@ -225,6 +227,25 @@ public:
     const auto lane = planRecorderAccess({
         .lockRequired = required_,
         .lockHeld = ownsLock(),
+        .ownerThread = owner.ownedByCurrentThread(),
+    });
+    if (lane == RecorderAccessLane::Denied) return false;
+    const RecorderLockCapability access(lane, owner, epoch);
+    return std::forward<Fn>(fn)(access);
+  }
+
+  // F-REC-1.4: Mint a call-local RecorderLockCapability inside a core helper
+  // whose caller already holds the single top-level synchronization boundary
+  // (PeRecorderGuard or D3D9PeChildOperationGuard), avoiding nested lock
+  // acquisition.
+  template <typename Fn>
+    requires(std::is_nothrow_invocable_v<Fn&&, const RecorderLockCapability&> &&
+             std::is_same_v<std::invoke_result_t<Fn&&, const RecorderLockCapability&>, bool>)
+  static bool withHeldCapability(bool lockRequired, const dxmt9::core::ThreadOwnershipToken& owner,
+                                 const std::uint64_t& epoch, Fn&& fn) noexcept {
+    const auto lane = planRecorderAccess({
+        .lockRequired = lockRequired,
+        .lockHeld = lockRequired,
         .ownerThread = owner.ownedByCurrentThread(),
     });
     if (lane == RecorderAccessLane::Denied) return false;

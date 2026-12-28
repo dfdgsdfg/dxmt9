@@ -273,9 +273,11 @@ public:
     const bool hadDcLock = dcHoldsLock_;
     destroyDc();
     if (hadDcLock) {
+      D3D9PeChildOperationGuard operation(context_);
       (void)unlockRectInternal(/*fromReleaseDc=*/true);
     }
     if (lockSlot_ == &localLockSlot_ && localLockSlot_.isUmaLocked() && context_) {
+      D3D9PeChildOperationGuard operation(context_);
       localLockSlot_.transitionToIdle();
       context_->AbortPeTextureUmaUploadForChild();
     }

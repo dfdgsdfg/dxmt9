@@ -232,6 +232,7 @@ public:
   ~D3D9TextureImpl() {
     subresourceLocks_.abortActiveUmaLocks([&]() noexcept {
       if (context_) {
+        D3D9PeChildOperationGuard operation(context_);
         context_->AbortPeTextureUmaUploadForChild();
       }
     });
@@ -751,6 +752,7 @@ public:
   ~D3D9CubeTextureImpl() {
     subresourceLocks_.abortActiveUmaLocks([&]() noexcept {
       if (context_) {
+        D3D9PeChildOperationGuard operation(context_);
         context_->AbortPeTextureUmaUploadForChild();
       }
     });

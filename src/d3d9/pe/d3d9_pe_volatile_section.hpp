@@ -22,9 +22,11 @@
 #if defined(_WIN32) && defined(__clang__) && (defined(__i386__) || defined(__x86_64__))
 #define DXMT9_PE_NON_VOLATILE_SECTION_BEGIN _Pragma("clang section text=\".textnv\"")
 #define DXMT9_PE_NON_VOLATILE_SECTION_END _Pragma("clang section text=\"\"")
+#define DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR __attribute__((section(".textnv")))
 #else
 #define DXMT9_PE_NON_VOLATILE_SECTION_BEGIN
 #define DXMT9_PE_NON_VOLATILE_SECTION_END
+#define DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR
 #endif
 
 // Effect Lattice section aliases (both satisfy `eff ⊑ RingPayload`).
