@@ -10,11 +10,11 @@
 
 #include "dxmt9/core.hpp"
 #include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_ffp_ir_lower.hpp"
-#include "shader/dxmt9_shader_air_emitter.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
-#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/ir/dxmt9_ffp_ir_lower.hpp"
+#include "shader/air/dxmt9_shader_air_emitter.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 
 #include <array>
 #include <cstdint>

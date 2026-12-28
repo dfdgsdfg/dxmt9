@@ -1,8 +1,8 @@
 #include "semantics_lean_diff_common.hpp"
-#include "shader/dxmt9_ffp_ir_lower.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
-#include "shader/dxmt9_shader_runtime_abi.hpp"
-#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/ir/dxmt9_ffp_ir_lower.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
+#include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
+#include "shader/msl/dxmt9_shader_sources.hpp"
 
 #include <algorithm>
 #include <cmath>

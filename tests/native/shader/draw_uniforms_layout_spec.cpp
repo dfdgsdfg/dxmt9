@@ -5,8 +5,8 @@
 // emits a matching MSL declaration for each struct.
 
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_draw_state.hpp"
-#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/abi/dxmt9_draw_state.hpp"
+#include "shader/msl/dxmt9_shader_sources.hpp"
 
 #include <cstddef>
 #include <cstdlib>

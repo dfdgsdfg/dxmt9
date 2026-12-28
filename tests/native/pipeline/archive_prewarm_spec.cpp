@@ -10,7 +10,7 @@
 #include "pipeline/dxmt9_archive_coordinator.hpp"
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "pipeline/dxmt9_metal_async_compile.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 #include <array>
 #include <cstdint>

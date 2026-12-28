@@ -2,7 +2,7 @@
 #include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "wire/generated/d3d9_stateblock_tables.generated.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 namespace dxmt9::semantics_diff {
 

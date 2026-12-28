@@ -28,6 +28,10 @@ test('dxmt9-pe-layer-boundaries-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_pe_layer_boundaries.py')],
      suite: ['pe', 'audits', 'scripts'])
 
+test('dxmt9-dxmt9-layer-boundaries-audit', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/check/audit_dxmt9_layer_boundaries.py')],
+     suite: ['dxmt9', 'audits', 'scripts'])
+
 test('dxmt9-code-style-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_code_style.py')],
      suite: ['audits', 'scripts'])

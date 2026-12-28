@@ -35,7 +35,7 @@
 
 #include "core_spec_fixtures.hpp"
 
-#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/msl/dxmt9_shader_sources.hpp"
 
 #include <array>
 #include <cmath>

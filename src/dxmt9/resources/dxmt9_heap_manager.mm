@@ -5,7 +5,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>

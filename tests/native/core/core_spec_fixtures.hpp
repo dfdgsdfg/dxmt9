@@ -20,9 +20,9 @@
 #include "dxmt9/winemetal.h"
 #include "provider/device_c_common.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_draw_state.hpp"
-#include "shader/dxmt9_shader_translator.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/abi/dxmt9_draw_state.hpp"
+#include "shader/service/dxmt9_shader_translator.hpp"
 
 // All helpers are placed in dxmt9::core::spec; nested name lookup resolves
 // types from dxmt9::core automatically. Spec files should bring fixture

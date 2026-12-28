@@ -7,10 +7,10 @@
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_direct_metal_backend_internal.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
-#include "shader/dxmt9_vertex_descriptor.hpp"
+#include "shader/abi/dxmt9_vertex_descriptor.hpp"
 
 #include <algorithm>
 #include <array>

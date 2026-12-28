@@ -12,10 +12,10 @@
 
 #include "dxmt9_tbdr_ps_coord_proof.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
-#include "shader/dxmt9_shader_translator.hpp"
-#include "shader/dxmt9_shader_varying_linkage.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/service/dxmt9_shader_translator.hpp"
+#include "shader/abi/dxmt9_shader_varying_linkage.hpp"
 
 #include <algorithm>
 #include <array>

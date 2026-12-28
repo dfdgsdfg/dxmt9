@@ -12,7 +12,7 @@
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_queue.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_texture_upload_outcome.hpp"
 #include "config/config.hpp"
 #include "util_dynamic_symbol.hpp"

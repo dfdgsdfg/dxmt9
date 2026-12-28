@@ -1433,7 +1433,7 @@ def emitTbdrPassTablesHeader : String :=
     ]
 
 -- ============================================================================
--- Target 2c: `src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp`
+-- Target 2c: `src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp`
 -- ============================================================================
 
 def emitPipelinePolicyTablesHeader : String :=

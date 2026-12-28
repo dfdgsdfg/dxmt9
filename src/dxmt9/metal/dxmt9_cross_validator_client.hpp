@@ -3,7 +3,7 @@
 // @formal-binding: domain=pass_lowering lean=Dxmt9CrossValidator.TileEquivProof
 
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
 #include "util/dxmt9_lean_validator_process.hpp"
 
 #include <array>

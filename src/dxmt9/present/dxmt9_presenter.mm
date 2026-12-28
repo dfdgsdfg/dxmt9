@@ -14,7 +14,7 @@
 
 #include "dxmt9_presenter.hpp"
 #include "generated/d3d9_present_params_tables.generated.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9_version.generated.h"
 #include "metal_base/dxmt9_metal_direct.hpp"

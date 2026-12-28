@@ -18,9 +18,9 @@
 #include "metal/dxmt9_tbdr_subpass_fusion.hpp"
 #include "metal/dxmt9_tbdr_validator_client.hpp"
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 
 #include <algorithm>

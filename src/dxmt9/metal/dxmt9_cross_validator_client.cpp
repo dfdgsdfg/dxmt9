@@ -6,13 +6,13 @@
 #include "dxmt9_tbdr_shader_usage.hpp"
 #include "dxmt9_tbdr_validator_client.hpp"
 #include "log/log.hpp"
-#include "shader/dxmt9_shader_air_emitter.hpp"
-#include "shader/dxmt9_shader_d3dbc_trace.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
-#include "shader/dxmt9_shader_msl_trace.hpp"
-#include "shader/dxmt9_shader_runtime_abi.hpp"
-#include "shader/dxmt9_shader_runtime_msl.hpp"
-#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/air/dxmt9_shader_air_emitter.hpp"
+#include "shader/ir/dxmt9_shader_d3dbc_trace.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/runtime_abi/dxmt9_shader_msl_trace.hpp"
+#include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
+#include "shader/msl/dxmt9_shader_runtime_msl.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 
 #include <algorithm>
 #include <atomic>

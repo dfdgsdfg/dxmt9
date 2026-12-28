@@ -13,8 +13,8 @@
 #include "dxmt9/core.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "provider/device_c_common.hpp"
-#include "shader/dxmt9_shader_varying_linkage.hpp"
-#include "shader/dxmt9_vertex_descriptor.hpp"
+#include "shader/abi/dxmt9_shader_varying_linkage.hpp"
+#include "shader/abi/dxmt9_vertex_descriptor.hpp"
 
 #include <algorithm>
 #include <array>

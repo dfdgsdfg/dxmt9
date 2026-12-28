@@ -7,14 +7,14 @@
 // mutations verifying fail-closed `REJECT`.
 
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_shader_air_emitter.hpp"
-#include "shader/dxmt9_shader_air_validator_client.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
-#include "shader/dxmt9_shader_runtime_abi.hpp"
-#include "shader/dxmt9_shader_ssa_ir.hpp"
-#include "shader/dxmt9_shader_translator.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/air/dxmt9_shader_air_emitter.hpp"
+#include "shader/air/dxmt9_shader_air_validator_client.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
+#include "shader/service/dxmt9_shader_translator.hpp"
 
 #include <algorithm>
 #include <array>

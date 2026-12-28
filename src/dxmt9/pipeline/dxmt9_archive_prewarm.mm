@@ -5,7 +5,7 @@
 #include "dxmt9/thread_safety.hpp"
 #include "dxmt9_archive_coordinator.hpp"
 #include "dxmt9_archive_prewarm.hpp"
-#include "generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 #include "dxmt9_metal_async_compile.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"

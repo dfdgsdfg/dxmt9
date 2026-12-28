@@ -1,7 +1,7 @@
 #pragma once
 
 #include "metal_base/dxmt9_objc_handle.hpp"
-#include "shader/dxmt9_vertex_descriptor.hpp"
+#include "shader/abi/dxmt9_vertex_descriptor.hpp"
 
 #include <cstdint>
 #include <expected>

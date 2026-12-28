@@ -1,4 +1,4 @@
-#include "shader/dxmt9_shader_service.hpp"
+#include "shader/service/dxmt9_shader_service.hpp"
 #include "dxmt9_provider_service_abi.h"
 #include "util_buffer.hpp"
 

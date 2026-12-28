@@ -6,8 +6,8 @@
 #include "dxmt9_direct_encode_state.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "metal_base/generated/dxmt9_state_tables.generated.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 
 #include <array>

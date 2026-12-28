@@ -9,7 +9,7 @@
 #include "dxmt9/core_snapshots.hpp"
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "d3d9_present_pacing_policy.hpp"
 
 #include <algorithm>

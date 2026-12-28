@@ -4,8 +4,8 @@
 
 #include "dxmt9_direct_pso_memo.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_shader_varying_linkage.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/abi/dxmt9_shader_varying_linkage.hpp"
 
 #include <array>
 #include <bit>

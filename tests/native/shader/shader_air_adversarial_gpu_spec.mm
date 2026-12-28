@@ -3,10 +3,10 @@
 
 #include "dxmt9_shader_test_helpers.hpp"
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_shader_air_emitter.hpp"
-#include "shader/dxmt9_shader_ssa_ir.hpp"
-#include "shader/dxmt9_shader_translator.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/air/dxmt9_shader_air_emitter.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
+#include "shader/service/dxmt9_shader_translator.hpp"
 
 #include <algorithm>
 #include <array>

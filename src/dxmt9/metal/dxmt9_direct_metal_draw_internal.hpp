@@ -4,8 +4,8 @@
 
 #include "dxmt9_direct_encode_state.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
-#include "shader/dxmt9_draw_state.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/abi/dxmt9_draw_state.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
 
 #include <array>
 #include <cstddef>

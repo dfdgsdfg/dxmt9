@@ -1,11 +1,12 @@
 #include "dxmt9_shader_test_helpers.hpp"
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_draw_state.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
-#include "shader/dxmt9_shader_translator.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/abi/dxmt9_draw_state.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
+#include "shader/msl/dxmt9_shader_sources.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/service/dxmt9_shader_translator.hpp"
 
 #include <array>
 #include <cstdlib>

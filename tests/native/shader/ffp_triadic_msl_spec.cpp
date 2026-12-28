@@ -28,9 +28,9 @@
 
 #include "core_state_fixture.hpp"
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_ffp_ir_lower.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/ir/dxmt9_ffp_ir_lower.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

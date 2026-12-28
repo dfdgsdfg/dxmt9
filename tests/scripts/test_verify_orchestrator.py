@@ -134,7 +134,7 @@ class VerifyOrchestratorTests(unittest.TestCase):
         plan = compute_impact(
             [
                 "src/d3d9/wire/generated/d3d9_lock_flags_tables.generated.hpp",
-                "src/dxmt9/shader/dxmt9_shader_varying_linkage.hpp",
+                "src/dxmt9/shader/abi/dxmt9_shader_varying_linkage.hpp",
             ],
             ROOT,
         )

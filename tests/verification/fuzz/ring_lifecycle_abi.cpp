@@ -17,7 +17,7 @@
 #include "present/dxmt9_async_present_ring.hpp"
 #include "provider/device_c_low4gb_pool.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
-#include "shader/dxmt9_vs_const_banks.hpp"
+#include "shader/abi/dxmt9_vs_const_banks.hpp"
 
 #include <algorithm>
 #include <array>

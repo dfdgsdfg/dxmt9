@@ -1,9 +1,9 @@
 #pragma once
 
 #include "core_state_fixture.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_shader_translator.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/service/dxmt9_shader_translator.hpp"
 
 namespace dxmt9::drawshader {
 

@@ -2,7 +2,7 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "generated/d3d9_resource_copy_tables.generated.hpp"
 

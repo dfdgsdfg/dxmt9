@@ -288,12 +288,15 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
             f"{rel}: scattered (__bridge ...) cast must be centralized in src/dxmt9/metal_base/dxmt9_metal_direct.hpp"
         )
 
+    parts = rel.split("/")
+    src_domain = parts[2] if len(parts) >= 3 else ""
     for match in QUOTED_INCLUDE_RE.finditer(text):
         inc = match.group(1)
         if rel.startswith("src/") and inc.endswith("_internal.hpp") and "/" in inc:
-            errors.append(
-                f"{rel}: cross-domain include of internal header '{inc}' (internal headers are domain-private)"
-            )
+            if not (src_domain and inc.startswith(f"{src_domain}/")):
+                errors.append(
+                    f"{rel}: cross-domain include of internal header '{inc}' (internal headers are domain-private)"
+                )
         if inc.startswith(("dxmt9/", "d3d9/", "util/", "winemetal/")):
             if (REPO_ROOT / "src" / inc).exists() and not (REPO_ROOT / "include" / inc).exists():
                 errors.append(

@@ -1,6 +1,6 @@
 #include "dxmt9_shader_test_helpers.hpp"
-#include "shader/dxmt9_draw_state.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/abi/dxmt9_draw_state.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 
 #include <algorithm>
 

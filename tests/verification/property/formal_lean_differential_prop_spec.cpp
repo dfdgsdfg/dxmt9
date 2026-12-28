@@ -15,8 +15,8 @@
 #include "provider/device_c_chunk_validate.hpp"
 #include "resources/dxmt9_mark_reclaim_predicates.hpp"
 #include "resources/dxmt9_replay_waterline.hpp"
-#include "shader/dxmt9_shader_air_cache_axes.hpp"
-#include "shader/dxmt9_vs_const_banks.hpp"
+#include "shader/abi/dxmt9_shader_air_cache_axes.hpp"
+#include "shader/abi/dxmt9_vs_const_banks.hpp"
 #include "wire/generated/d3d9_chunk_layout_tables.generated.hpp"
 
 #include <sys/wait.h>

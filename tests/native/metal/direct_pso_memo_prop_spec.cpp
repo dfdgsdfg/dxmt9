@@ -4,7 +4,7 @@
 #include "metal/dxmt9_direct_pso_memo.hpp"
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "shader/dxmt9_shader_air_cache_axes.hpp"
+#include "shader/abi/dxmt9_shader_air_cache_axes.hpp"
 
 #include <array>
 #include <cstdio>

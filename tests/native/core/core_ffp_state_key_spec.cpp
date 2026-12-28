@@ -1,8 +1,8 @@
 #include "core_spec_fixtures.hpp"
 #include "core_state_fixture.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "shader/dxmt9_draw_state.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/abi/dxmt9_draw_state.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
 
 #include <cstddef>
 #include <memory>

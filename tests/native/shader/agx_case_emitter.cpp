@@ -1,13 +1,13 @@
 #include "dxmt9_shader_test_helpers.hpp"
 #include "dxmt9/core.hpp"
-#include "shader/dxmt9_d3d9_bytecode.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_ffp_ir_lower.hpp"
-#include "shader/dxmt9_ffp_shaders.hpp"
-#include "shader/dxmt9_shader_air_emitter.hpp"
-#include "shader/dxmt9_shader_decoder.hpp"
-#include "shader/dxmt9_shader_runtime_abi.hpp"
-#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/abi/dxmt9_d3d9_bytecode.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/ir/dxmt9_ffp_ir_lower.hpp"
+#include "shader/msl/dxmt9_ffp_shaders.hpp"
+#include "shader/air/dxmt9_shader_air_emitter.hpp"
+#include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 
 #include <cstdint>
 #include <cstdio>

@@ -42,7 +42,7 @@ dxmt9_trace_dep = declare_dependency(
   dependencies: dependency('appleframeworks', modules: ['Foundation', 'IOSurface', 'Metal']),
 )
 
-dxmt9_shader_service_core_srcs = files('shader/dxmt9_shader_service.cpp')
+dxmt9_shader_service_core_srcs = files('shader/service/dxmt9_shader_service.cpp')
 
 # Shader-source-generation pipeline — used by both the GPU runtime (encoders
 # + pipeline cache) AND the ELF winemetal_dxmt9.so unix module (for the shader
@@ -51,32 +51,35 @@ dxmt9_shader_service_core_srcs = files('shader/dxmt9_shader_service.cpp')
 # winemetal_dxmt9.so resolves shader_service::compile without dragging the GPU
 # runtime in.
 dxmt9_shader_pipeline_srcs = files(
-  'shader/dxmt9_air_bitcode_writer.cpp',
-  'shader/dxmt9_draw_shader.cpp',
-  'shader/dxmt9_ffp_ir_lower.cpp',
-  'shader/dxmt9_ffp_shaders.cpp',
-  'shader/dxmt9_shader_air_builder.cpp',
-  'shader/dxmt9_shader_air_emitter.cpp',
-  'shader/dxmt9_shader_air_ops.cpp',
-  'shader/dxmt9_shader_air_trace.cpp',
-  'shader/dxmt9_shader_air_validator_client.cpp',
-  'shader/dxmt9_shader_d3dbc_trace.cpp',
-  'shader/dxmt9_shader_d3dbc_validator_client.cpp',
-  'shader/dxmt9_shader_decoder.cpp',
-  'shader/dxmt9_shader_msl_trace.cpp',
-  'shader/dxmt9_shader_msl_validator_client.cpp',
-  'shader/dxmt9_shader_request.cpp',
-  'shader/dxmt9_shader_runtime_abi.cpp',
-  'shader/dxmt9_shader_runtime_msl.cpp',
-  'shader/dxmt9_shader_sources.cpp',
-  'shader/dxmt9_shader_ssa_ir.cpp',
-  'shader/dxmt9_shader_ssa_lower.cpp',
-  'shader/dxmt9_shader_ssa_opt.cpp',
-  'shader/dxmt9_shader_translator.cpp',
+  'shader/abi/dxmt9_ffp_vertex_layout.cpp',
+  'shader/abi/dxmt9_shader_vsout_layout.cpp',
+  'shader/d3dbc/dxmt9_shader_decoder.cpp',
+  'shader/ir/dxmt9_ffp_ir_lower.cpp',
+  'shader/ir/dxmt9_shader_d3dbc_trace.cpp',
+  'shader/ir/dxmt9_shader_d3dbc_validator_client.cpp',
+  'shader/ir/dxmt9_shader_ir_trace.cpp',
+  'shader/ir/dxmt9_shader_ssa_ir.cpp',
+  'shader/ir/dxmt9_shader_ssa_lower.cpp',
+  'shader/ir/dxmt9_shader_ssa_opt.cpp',
+  'shader/runtime_abi/dxmt9_shader_msl_trace.cpp',
+  'shader/runtime_abi/dxmt9_shader_msl_validator_client.cpp',
+  'shader/runtime_abi/dxmt9_shader_runtime_abi.cpp',
+  'shader/msl/dxmt9_ffp_shaders.cpp',
+  'shader/msl/dxmt9_shader_runtime_msl.cpp',
+  'shader/msl/dxmt9_shader_sources.cpp',
+  'shader/air/dxmt9_air_bitcode_writer.cpp',
+  'shader/air/dxmt9_shader_air_builder.cpp',
+  'shader/air/dxmt9_shader_air_emitter.cpp',
+  'shader/air/dxmt9_shader_air_ops.cpp',
+  'shader/air/dxmt9_shader_air_trace.cpp',
+  'shader/air/dxmt9_shader_air_validator_client.cpp',
+  'shader/service/dxmt9_draw_shader.cpp',
+  'shader/service/dxmt9_shader_request.cpp',
+  'shader/service/dxmt9_shader_translator.cpp',
   'util/dxmt9_lean_validator_process.cpp',
 )
 
-dxmt9_shader_ssa_msl_test_src = files('shader/dxmt9_shader_ssa_msl.cpp')
+dxmt9_shader_ssa_msl_test_src = files('shader/msl/dxmt9_shader_ssa_msl.cpp')
 
 dxmt9_runtime_srcs = files(
   'metal/dxmt9_direct_metal_encoder_core.cpp',
@@ -106,7 +109,7 @@ dxmt9_runtime_srcs = files(
   'resources/dxmt9_resource_pool_texture.mm',
   'pipeline/dxmt9_archive_coordinator.mm',
   'pipeline/dxmt9_archive_prewarm.mm',
-  'shader/dxmt9_draw_state.cpp',
+  'shader/abi/dxmt9_draw_state.cpp',
   'pipeline/dxmt9_metal_async_compile.mm',
   'pipeline/dxmt9_pipeline_cache.mm',
   'pipeline/dxmt9_pipeline_key.cpp',
@@ -143,23 +146,26 @@ dxmt9_perf_cpu_srcs = files(
   'perf/dxmt9_queue_trace.cpp',
 )
 dxmt9_ephyra_shader_msl_srcs = files(
-  'shader/dxmt9_draw_shader.cpp',
-  'shader/dxmt9_ffp_ir_lower.cpp',
-  'shader/dxmt9_ffp_shaders.cpp',
-  'shader/dxmt9_shader_d3dbc_trace.cpp',
-  'shader/dxmt9_shader_d3dbc_validator_client.cpp',
-  'shader/dxmt9_shader_decoder.cpp',
-  'shader/dxmt9_shader_msl_trace.cpp',
-  'shader/dxmt9_shader_msl_validator_client.cpp',
-  'shader/dxmt9_shader_request.cpp',
-  'shader/dxmt9_shader_runtime_abi.cpp',
-  'shader/dxmt9_shader_runtime_msl.cpp',
-  'shader/dxmt9_shader_sources.cpp',
-  'shader/dxmt9_shader_ssa_ir.cpp',
-  'shader/dxmt9_shader_ssa_lower.cpp',
-  'shader/dxmt9_shader_ssa_msl.cpp',
-  'shader/dxmt9_shader_ssa_opt.cpp',
-  'shader/dxmt9_shader_translator.cpp',
+  'shader/abi/dxmt9_ffp_vertex_layout.cpp',
+  'shader/abi/dxmt9_shader_vsout_layout.cpp',
+  'shader/d3dbc/dxmt9_shader_decoder.cpp',
+  'shader/ir/dxmt9_ffp_ir_lower.cpp',
+  'shader/ir/dxmt9_shader_d3dbc_trace.cpp',
+  'shader/ir/dxmt9_shader_d3dbc_validator_client.cpp',
+  'shader/ir/dxmt9_shader_ir_trace.cpp',
+  'shader/ir/dxmt9_shader_ssa_ir.cpp',
+  'shader/ir/dxmt9_shader_ssa_lower.cpp',
+  'shader/ir/dxmt9_shader_ssa_opt.cpp',
+  'shader/runtime_abi/dxmt9_shader_msl_trace.cpp',
+  'shader/runtime_abi/dxmt9_shader_msl_validator_client.cpp',
+  'shader/runtime_abi/dxmt9_shader_runtime_abi.cpp',
+  'shader/msl/dxmt9_ffp_shaders.cpp',
+  'shader/msl/dxmt9_shader_runtime_msl.cpp',
+  'shader/msl/dxmt9_shader_sources.cpp',
+  'shader/msl/dxmt9_shader_ssa_msl.cpp',
+  'shader/service/dxmt9_draw_shader.cpp',
+  'shader/service/dxmt9_shader_request.cpp',
+  'shader/service/dxmt9_shader_translator.cpp',
   'util/dxmt9_lean_validator_process.cpp',
 )
 

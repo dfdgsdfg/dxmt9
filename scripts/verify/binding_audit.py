@@ -547,9 +547,10 @@ _LITERAL_ARG_RE = re.compile(
 )
 _CAST_WRAPPER_RE = re.compile(r"^(?:static_cast|reinterpret_cast|const_cast|bit_cast)\s*<[^>]+>\s*\((.+)\)$")
 _PHASE_POLICY_FNS = frozenset({"queryCooperativeLevel", "queryCheckDeviceState"})
-# Pure constant-slot index resolvers where all-literal arguments are intentional
-# compile-time slot lookups rather than bypassed runtime policy checks.
-_EXCLUDED_CONST_CALL_FNS = frozenset({"canonicalBufferSlot"})
+# Pure constant-slot index resolvers and value/lattice constructors where
+# all-literal arguments are intentional compile-time encodings rather than
+# bypassed runtime policy checks.
+_EXCLUDED_CONST_CALL_FNS = frozenset({"canonicalBufferSlot", "mkVlk"})
 # Explicit tiny allowlist for pre-existing constant-literal decision calls pending
 # Wave 2 DeviceHealth unification or living inside preserved files.
 _CONST_LITERAL_CALL_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({

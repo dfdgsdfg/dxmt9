@@ -2,11 +2,11 @@
 #import <Metal/Metal.h>
 
 #include "metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
-#include "shader/dxmt9_shader_air_emitter.hpp"
-#include "shader/dxmt9_shader_runtime_abi.hpp"
-#include "shader/dxmt9_shader_runtime_msl.hpp"
-#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
+#include "shader/air/dxmt9_shader_air_emitter.hpp"
+#include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
+#include "shader/msl/dxmt9_shader_runtime_msl.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 

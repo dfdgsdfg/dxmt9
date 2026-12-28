@@ -12,7 +12,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9/thread_safety.hpp"
-#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/service/dxmt9_draw_shader.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>

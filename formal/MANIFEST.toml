@@ -620,7 +620,7 @@ requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2
 
 [[generated_header]]
 key = "pipeline_policy_tables"
-target = "src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+target = "src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 domain = "pipeline"
 lean_module = "Dxmt9Semantics.PsoCacheNonInterferenceSemantics"
 requirements = ["F-BACK-3.1", "F-BACK-3.3", "F-BACK-3.4", "F-BACK-4.1", "F-BACK-4.2", "F-REC-1.1"]
@@ -1076,7 +1076,7 @@ lean_modules = [
   "Dxmt9Semantics.PsoCacheNonInterferenceSemantics",
 ]
 tla_domain = "pipeline"
-generated_headers = ["src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp"]
+generated_headers = ["src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"]
 bound_sources = [
   "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
   "src/dxmt9/metal/dxmt9_direct_pso_memo.hpp",
@@ -1235,25 +1235,26 @@ generated_headers = [
   "src/dxmt9/shader/generated/dxmt9_opt_tables.generated.hpp",
 ]
 bound_sources = [
-  "src/dxmt9/shader/dxmt9_shader_varying_linkage.hpp",
-  "src/dxmt9/shader/dxmt9_shader_air_cache_axes.hpp",
-  "src/dxmt9/shader/dxmt9_shader_decoder.cpp",
-  "src/dxmt9/shader/dxmt9_shader_ssa_lower.cpp",
-  "src/dxmt9/shader/dxmt9_shader_ssa_opt.cpp",
-  "src/dxmt9/shader/dxmt9_ffp_shaders.hpp",
-  "src/dxmt9/shader/dxmt9_ffp_shaders.cpp",
-  "src/dxmt9/shader/dxmt9_shader_air_emitter.cpp",
-  "src/dxmt9/shader/dxmt9_air_bitcode_writer.cpp",
-  "src/dxmt9/shader/dxmt9_shader_air_builder.cpp",
-  "src/dxmt9/shader/dxmt9_shader_air_ops.cpp",
-  "src/dxmt9/shader/dxmt9_shader_air_trace.cpp",
-  "src/dxmt9/shader/dxmt9_shader_air_validator_client.cpp",
-  "src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp",
-  "src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp",
-  "src/dxmt9/shader/dxmt9_shader_msl_trace.cpp",
-  "src/dxmt9/shader/dxmt9_shader_msl_validator_client.cpp",
-  "src/dxmt9/shader/dxmt9_shader_d3dbc_trace.cpp",
-  "src/dxmt9/shader/dxmt9_shader_d3dbc_validator_client.cpp",
+  "src/dxmt9/shader/abi/dxmt9_shader_varying_linkage.hpp",
+  "src/dxmt9/shader/abi/dxmt9_shader_air_cache_axes.hpp",
+  "src/dxmt9/shader/abi/dxmt9_ffp_vertex_layout.hpp",
+  "src/dxmt9/shader/abi/dxmt9_ffp_vertex_layout.cpp",
+  "src/dxmt9/shader/d3dbc/dxmt9_shader_decoder.cpp",
+  "src/dxmt9/shader/ir/dxmt9_shader_ssa_lower.cpp",
+  "src/dxmt9/shader/ir/dxmt9_shader_ssa_opt.cpp",
+  "src/dxmt9/shader/ir/dxmt9_shader_ir_trace.cpp",
+  "src/dxmt9/shader/ir/dxmt9_shader_d3dbc_trace.cpp",
+  "src/dxmt9/shader/ir/dxmt9_shader_d3dbc_validator_client.cpp",
+  "src/dxmt9/shader/runtime_abi/dxmt9_shader_runtime_abi.cpp",
+  "src/dxmt9/shader/runtime_abi/dxmt9_shader_msl_trace.cpp",
+  "src/dxmt9/shader/runtime_abi/dxmt9_shader_msl_validator_client.cpp",
+  "src/dxmt9/shader/msl/dxmt9_shader_runtime_msl.cpp",
+  "src/dxmt9/shader/air/dxmt9_shader_air_emitter.cpp",
+  "src/dxmt9/shader/air/dxmt9_air_bitcode_writer.cpp",
+  "src/dxmt9/shader/air/dxmt9_shader_air_builder.cpp",
+  "src/dxmt9/shader/air/dxmt9_shader_air_ops.cpp",
+  "src/dxmt9/shader/air/dxmt9_shader_air_trace.cpp",
+  "src/dxmt9/shader/air/dxmt9_shader_air_validator_client.cpp",
   "src/d3d9/provider/device_c_shader_dump.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec", "dxmt9-shader-air-certified-validation-spec", "dxmt9-shader-msl-certified-validation-spec", "dxmt9-shader-d3dbc-certified-validation-spec"]

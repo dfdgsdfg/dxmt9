@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "ssa_opt_diff_abi.h"
 
-#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 
 #include <algorithm>
 #include <array>
