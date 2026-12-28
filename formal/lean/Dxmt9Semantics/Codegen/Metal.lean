@@ -1594,6 +1594,7 @@ def emitPipelinePolicyTablesHeader : String :=
         (candidateBytes : "std::uint64_t", existingBaseBytes : "std::uint64_t",
          maxExistingDeltaBytes : "std::uint64_t",
          minRetentionPercent : "std::uint64_t") -> "bool"
+        using (Dxmt9Semantics.PsoCacheNonInterference.compactedBaseMinBytes => "compactedBaseMinBytes")
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldMilestoneSave
         as "shouldMilestoneSave"
