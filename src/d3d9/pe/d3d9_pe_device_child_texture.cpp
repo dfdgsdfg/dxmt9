@@ -3,7 +3,86 @@
  * (and the inner IDirect3DVolume9 helper). */
 
 #include "d3d9_pe_device_child_surface_internal.hpp"
+#include "d3d9_pe_nv_plane.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+
+namespace {
+// F-REC-1.7 Plane 1 (.textnv, eff <= RingPayload): non-volatile Texture2D
+// LockRect validation, FSM planning, UserMemory immediate lock, and UMA upload
+// layout calculation. Zero atomics, fences, or Unix/ring calls; zero mutation
+// on NeedsFallback.
+DXMT9_PE_NV_PLANE_BEGIN
+
+[[nodiscard]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    dxmt9::d3d9::pe::PeNvTextureLockOutcome
+    tryPrepareTexture2dLockFastNv(UINT level, UINT levelCount, bool level0DescValid,
+                                  const D9CSurfaceDesc& level0Desc, bool isExtendedDevice,
+                                  bool hasWireObject, bool allowUmaFastPath,
+                                  bool writableInitialManagedLock, bool umaUploadCompleted,
+                                  void* userMemory, std::int32_t userMemoryPitch,
+                                  dxmt9::d3d9::pe::PeSubresourceLockSlot* lockSlot,
+                                  bool hasPendingUmaUpload, D3DLOCKED_RECT* pLR, const RECT* pRect,
+                                  DWORD flags) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvTextureLockOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvTextureLockCommitIntent;
+  using Fallback = dxmt9::d3d9::pe::PeNvTextureLockFallback;
+  if (!pLR || level >= levelCount || !lockSlot || lockSlot->isBusy()) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  if (!level0DescValid) {
+    return Outcome::needsFallback(Fallback::NeedsBridgeLock);
+  }
+  D9CSurfaceDesc desc{};
+  if (!deriveTextureLevelDesc(true, level0Desc, levelCount, level, &desc)) {
+    return Outcome::needsFallback(Fallback::NeedsBridgeLock);
+  }
+  if (!rectWithinExtents(pRect, desc.width, desc.height)) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  const bool isRtOrDs = (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
+  const bool isFullExtent = isFullExtentRect(pRect, desc.width, desc.height);
+  const bool defaultPoolAllowed = defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice);
+  DWORD sanitizedFlags = flags;
+  const bool sanitizeOk =
+      sanitizeSurfaceLockFlags(sanitizedFlags, desc.pool, desc.usage, isFullExtent);
+  const bool hasUserMemory = userMemory != nullptr && level == 0u;
+
+  const auto plan = dxmt9::d3d9::generated::planPeSubresourceLock(
+      dxmt9::d3d9::generated::PeSubresourceKind::Texture2D, lockSlot->state, hasUserMemory,
+      hasWireObject, /*haveDesc=*/true, isRtOrDs, desc.pool, desc.usage, isFullExtent,
+      static_cast<std::uint32_t>(sanitizedFlags), sanitizeOk, defaultPoolAllowed, lockSlot->written,
+      allowUmaFastPath, writableInitialManagedLock, hasPendingUmaUpload, umaUploadCompleted);
+  if (plan.rejectInvalidCall) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  if (plan.route == dxmt9::d3d9::generated::PeSubresourceLockRoute::UserMemory) {
+    lockSlot->transitionTo(dxmt9::d3d9::generated::SubresourceLockTag::UserMemoryLocked,
+                           plan.effectiveFlags, userMemory);
+    pLR->Pitch = userMemoryPitch;
+    pLR->pBits = userMemory;
+    return Outcome::committedLocal();
+  }
+  if (plan.route == dxmt9::d3d9::generated::PeSubresourceLockRoute::TryUmaFastPath) {
+    std::uint32_t rowPitch = 0u;
+    std::uint32_t byteSize = 0u;
+    bool needsX8 = false;
+    if (computeDirectUmaUploadLayout(static_cast<D3DFORMAT>(desc.format), desc.width, desc.height,
+                                     rowPitch, byteSize, needsX8)) {
+      return Outcome::needsCommit(Commit{
+          .effectiveFlags = plan.effectiveFlags,
+          .rowPitch = rowPitch,
+          .byteSize = byteSize,
+          .width = desc.width,
+          .height = desc.height,
+          .needsX8AlphaFill = needsX8,
+      });
+    }
+  }
+  return Outcome::needsFallback(Fallback::NeedsBridgeLock);
+}
+
+DXMT9_PE_NV_PLANE_END
+}  // namespace
 
 static std::atomic<bool> anyPeAutogenTextureCreated{false};
 
@@ -475,16 +554,9 @@ public:
                         *ppS);
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE LockRect(UINT level, D3DLOCKED_RECT* pLR, const RECT* pRect,
-                                     DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+  DXMT9_PE_SYNC_COLD_ATTR HRESULT lockRectBridgeSlow(UINT level, D3DLOCKED_RECT* pLR,
+                                                     const RECT* pRect, DWORD flags) noexcept {
     if (!pLR) return D3DERR_INVALIDCALL;
-    // Wine d3d9 conformance (test_resource_lock_error_policy /
-    // check_texture_lock_policy): reject an out-of-range level, an
-    // out-of-bounds / inverted rect, and a D3DLOCK_DISCARD on a
-    // non-D3DUSAGE_DYNAMIC texture before reaching the recorder
-    // flush. The C-side double-lock check (lockedLevels) remains
-    // authoritative for the in-flight state.
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
     auto* const lockSlot = subresourceLocks_.slot(level);
     if (!lockSlot || lockSlot->isBusy()) {
@@ -605,6 +677,49 @@ public:
       }
     }
     return hr;
+  }
+
+  HRESULT STDMETHODCALLTYPE LockRect(UINT level, D3DLOCKED_RECT* pLR, const RECT* pRect,
+                                     DWORD flags) noexcept override {
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+    auto* const lockSlot = (level < levelCount_) ? subresourceLocks_.slot(level) : nullptr;
+    const bool umaUploadCompleted =
+        subresourceLocks_.umaSync.hasPendingUmaUpload &&
+        subresourceLocks_.umaSync.lastUmaUploadSeq != 0u && context_ &&
+        context_->CompletedSharedCommandSeqForChild() >= subresourceLocks_.umaSync.lastUmaUploadSeq;
+    const auto nvOutcome = tryPrepareTexture2dLockFastNv(
+        level, levelCount_, level0DescValid_, level0Desc_, isExtendedDevice_, wireObject_.valid(),
+        context_ != nullptr,
+        context_ != nullptr && dxmt9::d3d9::pe::peHotKnobs.writableInitialManagedLock,
+        umaUploadCompleted, userMemory_, userMemoryPitch_, lockSlot,
+        subresourceLocks_.umaSync.hasPendingUmaUpload, pLR, pRect, flags);
+    if (__builtin_expect(nvOutcome.isCommittedLocal(), 0)) {
+      return S_OK;
+    }
+    if (__builtin_expect(nvOutcome.isNeedsCommit(), 1)) {
+      void* ringPtr = nullptr;
+      std::uint32_t ringOffset = 0u;
+      if (context_ && context_->TryAcquirePeTextureUmaUploadForChild(nvOutcome.commit.byteSize,
+                                                                     &ringPtr, ringOffset)) {
+        lockSlot->umaSlot = PeUmaTexLockSlot{
+            .ringPtr = ringPtr,
+            .ringOffset = ringOffset,
+            .byteSize = nvOutcome.commit.byteSize,
+            .rowPitch = nvOutcome.commit.rowPitch,
+            .width = nvOutcome.commit.width,
+            .height = nvOutcome.commit.height,
+            .needsX8AlphaFill = nvOutcome.commit.needsX8AlphaFill,
+        };
+        lockSlot->transitionTo(dxmt9::d3d9::generated::SubresourceLockTag::UmaLocked,
+                               nvOutcome.commit.effectiveFlags, ringPtr);
+        pLR->Pitch = static_cast<INT>(nvOutcome.commit.rowPitch);
+        pLR->pBits = ringPtr;
+        return S_OK;
+      }
+    } else if (nvOutcome.fallback == dxmt9::d3d9::pe::PeNvTextureLockFallback::InvalidArgs) {
+      return D3DERR_INVALIDCALL;
+    }
+    return lockRectBridgeSlow(level, pLR, pRect, flags);
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(UINT level) noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);

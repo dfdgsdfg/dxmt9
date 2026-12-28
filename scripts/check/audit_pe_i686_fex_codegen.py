@@ -45,6 +45,7 @@ _REQUIRED_D3D9_NV_PLANE_SYMBOLS = (
     "stageDrawPrimitiveUpHeaderNv",
     "stageDrawIndexedPrimitiveUpHeaderNv",
     "applyStateBlockPodCategoriesNv",
+    "tryPrepareTexture2dLockFastNv",
 )
 
 _HOT_SYMBOL_PATTERNS = (
@@ -273,7 +274,7 @@ def main() -> int:
     parser.add_argument("--dll", type=Path, required=True, help="Path to 32-bit i686 DLL")
     parser.add_argument(
         "--profile",
-        choices=("d3d9", "d3d8"),
+        choices=("d3d9", "d3d8", "winemetal"),
         default="d3d9",
         help="Target DLL profile (default: d3d9).",
     )
@@ -295,7 +296,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.max_cold_cmpxchg8b is None:
-        max_cold_cmpxchg8b = 0 if args.profile == "d3d8" else 25
+        max_cold_cmpxchg8b = 0 if args.profile in ("d3d8", "winemetal") else 25
     else:
         max_cold_cmpxchg8b = args.max_cold_cmpxchg8b
     # d3d8.dll no longer pulls in std::unordered_map (whose libc++ bucket resize

@@ -86,13 +86,16 @@ struct BridgeState {
 };
 
 #if DXMT9_BRIDGE_PERF_COUNTERS
+// Plain 64-bit counters serialized under a single cold SRWLOCK so 32-bit i686
+// PE builds emit zero `cmpxchg8b` / inline `lock` loops in winemetal_dxmt9.dll.
 struct BridgePerfBucket {
-  std::atomic<std::uint64_t> calls{0};
-  std::atomic<std::uint64_t> ns{0};
-  std::atomic<std::uint64_t> maxNs{0};
+  std::uint64_t calls = 0;
+  std::uint64_t ns = 0;
+  std::uint64_t maxNs = 0;
 };
 
 struct BridgePerfCounters {
+  SRWLOCK lock = SRWLOCK_INIT;
   BridgePerfBucket total{};
   std::array<BridgePerfBucket, static_cast<std::size_t>(BridgeClass::Count)> classes{};
   std::array<BridgePerfBucket, static_cast<std::size_t>(BridgeDetail::Count)> details{};
@@ -176,17 +179,12 @@ const char* bridgeDetailName(BridgeDetail detail) {
   return "unknown";
 }
 
-void updateMax(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
-  auto current = counter.load(std::memory_order_relaxed);
-  while (current < value &&
-         !counter.compare_exchange_weak(current, value, std::memory_order_relaxed)) {
+void addBridgePerfLocked(BridgePerfBucket& bucket, std::uint64_t nanoseconds) noexcept {
+  bucket.calls += 1u;
+  bucket.ns += nanoseconds;
+  if (nanoseconds > bucket.maxNs) {
+    bucket.maxNs = nanoseconds;
   }
-}
-
-void addBridgePerf(BridgePerfBucket& bucket, std::uint64_t nanoseconds) {
-  bucket.calls.fetch_add(1, std::memory_order_relaxed);
-  bucket.ns.fetch_add(nanoseconds, std::memory_order_relaxed);
-  updateMax(bucket.maxNs, nanoseconds);
 }
 
 void reportBridgePerfCounters() {
@@ -194,23 +192,21 @@ void reportBridgePerfCounters() {
     return;
   }
 
-  const auto load = [](const std::atomic<std::uint64_t>& value) {
-    return value.load(std::memory_order_relaxed);
-  };
+  BridgePerfCounters& counters = bridgePerfCounters();
+  AcquireSRWLockExclusive(&counters.lock);
   const auto printBucket = [&](const char* name, const BridgePerfBucket& bucket) {
     std::fprintf(stderr, " bridge_%s=%llu bridge_%s_ms=%.3f bridge_%s_max_ms=%.3f", name,
-                 static_cast<unsigned long long>(load(bucket.calls)), name,
-                 static_cast<double>(load(bucket.ns)) / 1000000.0, name,
-                 static_cast<double>(load(bucket.maxNs)) / 1000000.0);
+                 static_cast<unsigned long long>(bucket.calls), name,
+                 static_cast<double>(bucket.ns) / 1000000.0, name,
+                 static_cast<double>(bucket.maxNs) / 1000000.0);
   };
 
-  const BridgePerfCounters& counters = bridgePerfCounters();
   std::fprintf(stderr,
                "[dxmt9-bridge-perf] bridge_total=%llu bridge_total_ms=%.3f "
                "bridge_total_max_ms=%.3f",
-               static_cast<unsigned long long>(load(counters.total.calls)),
-               static_cast<double>(load(counters.total.ns)) / 1000000.0,
-               static_cast<double>(load(counters.total.maxNs)) / 1000000.0);
+               static_cast<unsigned long long>(counters.total.calls),
+               static_cast<double>(counters.total.ns) / 1000000.0,
+               static_cast<double>(counters.total.maxNs) / 1000000.0);
 
   for (std::size_t i = 0; i < static_cast<std::size_t>(BridgeClass::Count); ++i) {
     printBucket(bridgeClassName(static_cast<BridgeClass>(i)), counters.classes[i]);
@@ -227,12 +223,12 @@ void reportBridgePerfCounters() {
   std::array<std::size_t, kTopOpcodes> top{};
   std::size_t topCount = 0;
   for (std::size_t code = 0; code < counters.opcodes.size(); ++code) {
-    const std::uint64_t ns = load(counters.opcodes[code].ns);
+    const std::uint64_t ns = counters.opcodes[code].ns;
     if (ns == 0) {
       continue;
     }
     std::size_t insert = topCount < kTopOpcodes ? topCount : kTopOpcodes;
-    while (insert > 0 && load(counters.opcodes[top[insert - 1]].ns) < ns) {
+    while (insert > 0 && counters.opcodes[top[insert - 1]].ns < ns) {
       if (insert < kTopOpcodes) {
         top[insert] = top[insert - 1];
       }
@@ -250,10 +246,11 @@ void reportBridgePerfCounters() {
     const std::size_t code = top[i];
     std::fprintf(stderr, " %s=%llu/%.3fms",
                  dxmt9::bridge::bridgeOpcodeName(static_cast<unsigned int>(code)),
-                 static_cast<unsigned long long>(load(counters.opcodes[code].calls)),
-                 static_cast<double>(load(counters.opcodes[code].ns)) / 1000000.0);
+                 static_cast<unsigned long long>(counters.opcodes[code].calls),
+                 static_cast<double>(counters.opcodes[code].ns) / 1000000.0);
   }
   std::fprintf(stderr, "\n");
+  ReleaseSRWLockExclusive(&counters.lock);
 }
 
 void ensureBridgePerfRegistered() {
@@ -266,25 +263,28 @@ void ensureBridgePerfRegistered() {
   (void)registered;
 }
 
-void recordBridgePerf(unsigned int code, std::uint64_t nanoseconds) {
+__attribute__((noinline, cold)) void recordBridgePerf(unsigned int code,
+                                                      std::uint64_t nanoseconds) {
   ensureBridgePerfRegistered();
   if (!bridgePerfEnabledFlag()) {
     return;
   }
 
   BridgePerfCounters& counters = bridgePerfCounters();
-  addBridgePerf(counters.total, nanoseconds);
+  AcquireSRWLockExclusive(&counters.lock);
+  addBridgePerfLocked(counters.total, nanoseconds);
 
   const BridgeClass klass = dxmt9::bridge::classifyBridgeOpcodeClass(code);
-  addBridgePerf(counters.classes[static_cast<std::size_t>(klass)], nanoseconds);
+  addBridgePerfLocked(counters.classes[static_cast<std::size_t>(klass)], nanoseconds);
 
   const BridgeDetail detail = dxmt9::bridge::classifyBridgeOpcodeDetail(code);
   if (detail != BridgeDetail::None) {
-    addBridgePerf(counters.details[static_cast<std::size_t>(detail)], nanoseconds);
+    addBridgePerfLocked(counters.details[static_cast<std::size_t>(detail)], nanoseconds);
   }
   if (code < static_cast<unsigned int>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count)) {
-    addBridgePerf(counters.opcodes[code], nanoseconds);
+    addBridgePerfLocked(counters.opcodes[code], nanoseconds);
   }
+  ReleaseSRWLockExclusive(&counters.lock);
 }
 #endif  // DXMT9_BRIDGE_PERF_COUNTERS
 
@@ -463,10 +463,8 @@ NTSTATUS ensureBridgeReady(BridgeState& state, void (*initializer)()) {
   return state.status;
 }
 
-}  // namespace
-
-extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
-  auto& state = winemetalUnixBridgeState();
+__attribute__((noinline, cold)) NTSTATUS winemetalUnixCallSlow(BridgeState& state,
+                                                               unsigned int code, void* args) {
   const NTSTATUS status = ensureBridgeReady(state, initializeWinemetalUnixBridge);
   if (status != DXMT9_STATUS_SUCCESS) {
     bridgeDebugLog("dxmt9_winemetal_unix_call: bridge not ready status=0x%08lx",
@@ -497,4 +495,28 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
                    static_cast<unsigned long>(call_status));
   }
   return call_status;
+}
+
+}  // namespace
+
+extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
+  auto& state = winemetalUnixBridgeState();
+#if DXMT9_BRIDGE_PERF_COUNTERS
+  const bool fast_eligible = state.ready.load(std::memory_order_acquire) &&
+                             state.status == DXMT9_STATUS_SUCCESS && !state.trace_enabled &&
+                             !state.record_perf;
+#else
+  const bool fast_eligible = state.ready.load(std::memory_order_acquire) &&
+                             state.status == DXMT9_STATUS_SUCCESS && !state.trace_enabled;
+#endif
+  if (fast_eligible) [[likely]] {
+    const NTSTATUS call_status = state.dispatcher(state.handle, code, args);
+    if (call_status == DXMT9_STATUS_SUCCESS) [[likely]] {
+      return DXMT9_STATUS_SUCCESS;
+    }
+    bridgeDebugLog("dxmt9_winemetal_unix_call: code=%u args=%p status=0x%08lx", code, args,
+                   static_cast<unsigned long>(call_status));
+    return call_status;
+  }
+  return winemetalUnixCallSlow(state, code, args);
 }

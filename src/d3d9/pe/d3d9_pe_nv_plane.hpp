@@ -158,4 +158,23 @@ struct PeNvStateBlockApplyCommitIntent {
 using PeNvStateBlockApplyOutcome =
     PeNvOutcome<PeNvStateBlockApplyCommitIntent, PeNvStateBlockApplyFallback>;
 
+// --- Domain 5: Texture2D Subresource Lock ---
+
+enum class PeNvTextureLockFallback : std::uint8_t {
+  None = 0,
+  InvalidArgs = 1,
+  NeedsBridgeLock = 2,
+};
+
+struct PeNvTextureLockCommitIntent {
+  std::uint32_t effectiveFlags = 0u;
+  std::uint32_t rowPitch = 0u;
+  std::uint32_t byteSize = 0u;
+  std::uint32_t width = 0u;
+  std::uint32_t height = 0u;
+  bool needsX8AlphaFill = false;
+};
+
+using PeNvTextureLockOutcome = PeNvOutcome<PeNvTextureLockCommitIntent, PeNvTextureLockFallback>;
+
 }  // namespace dxmt9::d3d9::pe
