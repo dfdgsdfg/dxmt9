@@ -291,7 +291,30 @@ inductive PeBufferLockMode where
   | directRing
   | stagedDynamic
   | syncBackend
+  | dynamicMirror
   deriving Repr, DecidableEq, BEq
+
+structure PeDynamicMirrorLockPlan where
+  useMirror : Bool := false
+  writable : Bool := false
+  uploadOnUnlock : Bool := false
+  fullRenameOnUnlock : Bool := false
+  deriving Repr, DecidableEq, BEq
+
+def planPeDynamicMirrorLock (alreadyMirrored : Bool) (pool usage : Nat)
+    (sizeOk sharedUploadReady : Bool) (sanitizedLockFlags : Nat) : PeDynamicMirrorLockPlan :=
+  let eligible :=
+    pool == kD3DPoolDefault && (usage &&& kD3DUsageDynamic) != 0 && sizeOk && sharedUploadReady
+  let isReadOnly := (sanitizedLockFlags &&& kD3DLockReadOnly) != 0
+  let isNoOverwrite := !isReadOnly && (sanitizedLockFlags &&& kD3DLockNoOverwrite) != 0
+  let isDiscard := !isReadOnly && !isNoOverwrite && (sanitizedLockFlags &&& kD3DLockDiscard) != 0
+  let isSyncWrite := !isReadOnly && !isNoOverwrite && !isDiscard
+  let useMirror := eligible && (alreadyMirrored || isSyncWrite)
+  let writable := useMirror && !isReadOnly
+  { useMirror := useMirror
+  , writable := writable
+  , uploadOnUnlock := writable
+  , fullRenameOnUnlock := writable && !isNoOverwrite }
 
 inductive ProviderBufferLockMode where
   | none
@@ -454,5 +477,53 @@ theorem subresourceDecode_cube_mip_in_bounds (level levels : Nat) (hPos : levels
     subresourceMipForLevel true level levels < levels := by
   unfold subresourceMipForLevel
   simp [hPos, Nat.mod_lt _ hPos]
+
+theorem peDynamicMirrorLock_preserves_fast_paths_when_not_mirrored
+    (pool usage : Nat) (sizeOk sharedUploadReady : Bool) (sanitizedLockFlags : Nat)
+    (hFast : (sanitizedLockFlags &&& kD3DLockReadOnly) ≠ 0 ∨
+             (sanitizedLockFlags &&& kD3DLockNoOverwrite) ≠ 0 ∨
+             (sanitizedLockFlags &&& kD3DLockDiscard) ≠ 0) :
+    (planPeDynamicMirrorLock false pool usage sizeOk sharedUploadReady
+      sanitizedLockFlags).useMirror = false := by
+  unfold planPeDynamicMirrorLock
+  rcases hFast with hRo | hNo | hDis
+  · have hRoT : ((sanitizedLockFlags &&& kD3DLockReadOnly) != 0) = true := bne_iff_ne.mpr hRo
+    simp [hRoT]
+  · have hNoT : ((sanitizedLockFlags &&& kD3DLockNoOverwrite) != 0) = true := bne_iff_ne.mpr hNo
+    by_cases hRo : (sanitizedLockFlags &&& kD3DLockReadOnly) = 0
+    · simp [hRo, hNoT]
+    · have hRoT : ((sanitizedLockFlags &&& kD3DLockReadOnly) != 0) = true := bne_iff_ne.mpr hRo
+      simp [hRoT]
+  · have hDisT : ((sanitizedLockFlags &&& kD3DLockDiscard) != 0) = true := bne_iff_ne.mpr hDis
+    by_cases hRo : (sanitizedLockFlags &&& kD3DLockReadOnly) = 0
+    · by_cases hNo : (sanitizedLockFlags &&& kD3DLockNoOverwrite) = 0
+      · simp [hRo, hNo, hDisT]
+      · have hNoT : ((sanitizedLockFlags &&& kD3DLockNoOverwrite) != 0) = true := bne_iff_ne.mpr hNo
+        simp [hRo, hNoT]
+    · have hRoT : ((sanitizedLockFlags &&& kD3DLockReadOnly) != 0) = true := bne_iff_ne.mpr hRo
+      simp [hRoT]
+
+theorem peDynamicMirrorLock_syncWrite_uses_full_rename
+    (alreadyMirrored : Bool) (usage : Nat) (sanitizedLockFlags : Nat)
+    (hDyn : (usage &&& kD3DUsageDynamic) ≠ 0)
+    (hNotRo : (sanitizedLockFlags &&& kD3DLockReadOnly) = 0)
+    (hNotNo : (sanitizedLockFlags &&& kD3DLockNoOverwrite) = 0)
+    (hNotDis : (sanitizedLockFlags &&& kD3DLockDiscard) = 0) :
+    let p := planPeDynamicMirrorLock alreadyMirrored kD3DPoolDefault usage true true
+      sanitizedLockFlags
+    p.useMirror = true ∧ p.writable = true ∧
+    p.uploadOnUnlock = true ∧ p.fullRenameOnUnlock = true := by
+  have hDynT : ((usage &&& kD3DUsageDynamic) != 0) = true := bne_iff_ne.mpr hDyn
+  simp [planPeDynamicMirrorLock, hDynT, hNotRo, hNotNo, hNotDis]
+
+theorem peDynamicMirrorLock_readonly_never_uploads
+    (alreadyMirrored : Bool) (pool usage : Nat) (sizeOk sharedUploadReady : Bool)
+    (sanitizedLockFlags : Nat)
+    (hRo : (sanitizedLockFlags &&& kD3DLockReadOnly) ≠ 0) :
+    let p := planPeDynamicMirrorLock alreadyMirrored pool usage sizeOk sharedUploadReady
+      sanitizedLockFlags
+    p.writable = false ∧ p.uploadOnUnlock = false ∧ p.fullRenameOnUnlock = false := by
+  have hRoT : ((sanitizedLockFlags &&& kD3DLockReadOnly) != 0) = true := bne_iff_ne.mpr hRo
+  simp [planPeDynamicMirrorLock, hRoT]
 
 end Dxmt9Semantics.SubresourceLockFsm

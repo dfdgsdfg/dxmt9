@@ -216,6 +216,14 @@ def emitLockFlagsHeader : String :=
     , "  DirectRing = 2u,"
     , "  StagedDynamic = 3u,"
     , "  SyncBackend = 4u,"
+    , "  DynamicMirror = 5u,"
+    , "};"
+    , ""
+    , "struct PeDynamicMirrorLockPlan {"
+    , "  bool useMirror = false;"
+    , "  bool writable = false;"
+    , "  bool uploadOnUnlock = false;"
+    , "  bool fullRenameOnUnlock = false;"
     , "};"
     , ""
     , "enum class ProviderBufferLockMode : std::uint8_t {"
@@ -359,6 +367,15 @@ def emitLockFlagsHeader : String :=
                Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.directUmaManaged => "ProviderBufferLockMode::DirectUmaManaged",
                Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.managedPartialPatch => "ProviderBufferLockMode::ManagedPartialPatch",
                Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.coreBacked => "ProviderBufferLockMode::CoreBacked")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
+        as "planPeDynamicMirrorLock"
+        (alreadyMirrored : "bool", pool : "std::uint32_t", usage : "std::uint32_t",
+         sizeOk : "bool", sharedUploadReady : "bool",
+         sanitizedLockFlags : "std::uint32_t") -> "PeDynamicMirrorLockPlan"
+        structs (Dxmt9Semantics.SubresourceLockFsm.PeDynamicMirrorLockPlan.mk => "PeDynamicMirrorLockPlan"
+                   ["bool", "bool", "bool", "bool"])
+        default "PeDynamicMirrorLockPlan{}"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
         as "planProviderBufferReadSource"

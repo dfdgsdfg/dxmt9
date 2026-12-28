@@ -183,6 +183,8 @@ struct D3D9PeBufferLockState {
   bool stagedIsDiscard = false;
   bool descValid = false;
   bool mappingWritable = false;
+  bool everWritten = false;
+  bool dynamicMirrorValid = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
   void* data = nullptr;
@@ -192,6 +194,7 @@ struct D3D9PeBufferLockState {
   UINT offset = 0;
   UINT size = 0;
   std::uint32_t stagedSrcOffset = 0;
+  std::vector<std::byte> dynamicMirror{};
   std::vector<D3D9PeNestedBufferLock> nestedLocks{};
   D3D9PeBufferReadonlyCache readonlyCache{};
   D3D9PeBufferDirectRingState directRing{};
@@ -284,6 +287,16 @@ struct D3D9PeBufferLockState {
               if (FAILED(seedHr)) return seedHr;
             }
             break;
+          case dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror:
+            if (state.dynamicMirrorValid && off <= state.dynamicMirror.size() &&
+                effectiveSize <= state.dynamicMirror.size() - off) {
+              std::memcpy(entry.storage.data(), state.dynamicMirror.data() + off, effectiveSize);
+            } else {
+              const HRESULT seedHr = hr32(
+                  dxmt9c_buffer_read_subrange(buffer, off, effectiveSize, entry.storage.data()));
+              if (FAILED(seedHr)) return seedHr;
+            }
+            break;
           case dxmt9::d3d9::generated::PeBufferLockMode::None:
           case dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic:
           case dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend: {
@@ -355,6 +368,78 @@ struct D3D9PeBufferLockState {
   const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   const UINT actualSize = effectiveSize;
 
+  constexpr UINT kPeDynamicMirrorMaxBytes = 4u * 1024u * 1024u;
+  const bool mirrorSizeOk = descValid && desc.size > 0u && desc.size <= kPeDynamicMirrorMaxBytes &&
+                            actualSize > 0u && off <= desc.size && actualSize <= desc.size - off;
+  const bool mirrorCandidates =
+      mirrorSizeOk && recorder != nullptr && wireObject.valid() &&
+      (state.dynamicMirrorValid || lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite);
+  const bool mirrorSharedUploadReady =
+      mirrorCandidates ? recorder->CanUseStagedDynamicUploadForChild(desc.size) : false;
+  const auto mirrorPlan = dxmt9::d3d9::generated::planPeDynamicMirrorLock(
+      state.dynamicMirrorValid, descValid ? desc.pool : 0u, descValid ? desc.usage : 0u,
+      mirrorSizeOk, mirrorSharedUploadReady, static_cast<std::uint32_t>(flags));
+  if (mirrorPlan.useMirror && recorder != nullptr && wireObject.valid()) {
+    bool mirrorReady = state.dynamicMirrorValid && state.dynamicMirror.size() == desc.size;
+    if (!mirrorReady) {
+      try {
+        state.dynamicMirror.assign(desc.size, std::byte{0});
+      } catch (...) {
+        state.dynamicMirror.clear();
+        mirrorReady = false;
+      }
+      if (state.dynamicMirror.size() == desc.size) {
+        bool seedOk = true;
+        if (state.everWritten) {
+          if (state.directRing.active && state.directRing.activeSlab < state.directRing.slabCount &&
+              state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
+              state.directRing.slabSize >= desc.size) {
+            std::memcpy(state.dynamicMirror.data(),
+                        state.directRing.slabPtrs[state.directRing.activeSlab], desc.size);
+          } else {
+            const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
+            if (FAILED(stagedFlushHr) ||
+                FAILED(hr32(dxmt9c_buffer_read_subrange(buffer, 0u, desc.size,
+                                                        state.dynamicMirror.data())))) {
+              seedOk = false;
+            }
+          }
+        }
+        if (seedOk) {
+          state.directRing.enabled = false;
+          state.directRing.active = false;
+          state.dynamicMirrorValid = true;
+          mirrorReady = true;
+        } else {
+          state.dynamicMirror.clear();
+          state.dynamicMirrorValid = false;
+        }
+      }
+    }
+    if (mirrorReady) {
+      void* const basePtr = state.dynamicMirror.data();
+      void* const lockPtr = static_cast<std::byte*>(basePtr) + off;
+      *pp = lockPtr;
+      state.lockCount = 1u;
+      state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror;
+      state.directRingSwitchPending = false;
+      state.stagedIsDiscard = mirrorPlan.fullRenameOnUnlock;
+      state.descValid = descValid;
+      state.desc = desc;
+      state.flags = flags;
+      state.data = lockPtr;
+      state.mappedPtr = basePtr;
+      state.mappedOffset = 0u;
+      state.mappedSize = desc.size;
+      state.mappingWritable = mirrorPlan.writable;
+      state.offset = off;
+      state.size = actualSize;
+      state.stagedSrcOffset = 0u;
+      if (mirrorPlan.writable) state.everWritten = true;
+      return S_OK;
+    }
+  }
+
   bool exhaustedSlabs = false;
   // Direct-mapped multi-slab GPU-visible UMA ring for DEFAULT+DYNAMIC buffers.
   // Adaptive packing admits sub-256 B buffers and 2..16 slots under pressure.
@@ -409,6 +494,8 @@ struct D3D9PeBufferLockState {
             state.offset = off;
             state.size = actualSize;
             state.stagedSrcOffset = 0u;
+            state.everWritten = true;
+            state.dynamicMirrorValid = false;
             return S_OK;
           }
           if (isDiscard) {
@@ -440,6 +527,8 @@ struct D3D9PeBufferLockState {
               state.offset = off;
               state.size = actualSize;
               state.stagedSrcOffset = 0u;
+              state.everWritten = true;
+              state.dynamicMirrorValid = false;
               return S_OK;
             }
             // All direct slabs are still in flight. Keep the old binding until
@@ -471,6 +560,8 @@ struct D3D9PeBufferLockState {
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
+      state.everWritten = true;
+      state.dynamicMirrorValid = false;
       return S_OK;
     }
   }
@@ -503,6 +594,8 @@ struct D3D9PeBufferLockState {
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
+      state.everWritten = true;
+      state.dynamicMirrorValid = false;
       return S_OK;
     }
   }
@@ -550,6 +643,10 @@ struct D3D9PeBufferLockState {
     state.mappedOffset = backendOff;
     state.mappedSize = backendEffectiveSize;
     state.mappingWritable = (flags & D3DLOCK_READONLY) == 0u;
+    if (state.mappingWritable) {
+      state.everWritten = true;
+      state.dynamicMirrorValid = false;
+    }
     if (widenFullLock && *pp) *pp = static_cast<std::byte*>(*pp) + off;
     state.data = *pp;
     state.offset = off;
@@ -595,7 +692,8 @@ struct D3D9PeBufferLockState {
     }
   } restoreGuard{state.nestedLocks, pendingNested, outerSucceeded};
   const bool outerWasStaged =
-      state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic;
+      state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic ||
+      state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror;
   auto clearState = [&]() noexcept {
     state.lockCount = 0u;
     state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::None;
@@ -624,6 +722,7 @@ struct D3D9PeBufferLockState {
     }
     if (!anyWritable) return S_OK;
     state.readonlyCache.invalidate();
+    state.dynamicMirrorValid = false;
     if (outerWasStaged && recorder) {
       const HRESULT stagedHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
       if (FAILED(stagedHr)) return stagedHr;
@@ -675,6 +774,47 @@ struct D3D9PeBufferLockState {
       const HRESULT hr = recorder->CommitStagedDynamicForChild(
           wireObject, state.offset, state.stagedSrcOffset, state.size, state.stagedIsDiscard);
       if (FAILED(hr)) return hr;
+      clearState();
+      outerSucceeded = true;
+      return commitPendingNested();
+    }
+    case dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror: {
+      if (!recorder) return D3DERR_DEVICELOST;
+      if (state.mappingWritable) {
+        const bool fullRename = state.stagedIsDiscard;
+        const UINT uploadOff = fullRename ? 0u : state.offset;
+        const UINT uploadSize = fullRename ? state.desc.size : state.size;
+        if (uploadSize > 0u) {
+          void* stagedPtr = nullptr;
+          std::uint32_t stagedSrcOffset = 0u;
+          if (recorder->TryAcquireStagedDynamicForChild(wireObject, uploadOff, uploadSize,
+                                                        fullRename, &stagedPtr, stagedSrcOffset)) {
+            std::memcpy(stagedPtr, state.dynamicMirror.data() + uploadOff, uploadSize);
+            const HRESULT commitHr = recorder->CommitStagedDynamicForChild(
+                wireObject, uploadOff, stagedSrcOffset, uploadSize, fullRename);
+            if (FAILED(commitHr)) {
+              recorder->AbortStagedDynamicForChild();
+              return commitHr;
+            }
+          } else {
+            const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
+            if (FAILED(stagedFlushHr)) return stagedFlushHr;
+            const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, 0u);
+            if (FAILED(flushHr)) return flushHr;
+            void* dstPtr = nullptr;
+            const HRESULT lockHr =
+                hr32(dxmt9c_buffer_lock(buffer, 0u, state.desc.size, &dstPtr, 0u));
+            if (FAILED(lockHr)) return lockHr;
+            if (!dstPtr) {
+              (void)dxmt9c_buffer_unlock(buffer);
+              return D3DERR_INVALIDCALL;
+            }
+            std::memcpy(dstPtr, state.dynamicMirror.data(), state.desc.size);
+            const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
+            if (FAILED(unlockHr)) return unlockHr;
+          }
+        }
+      }
       clearState();
       outerSucceeded = true;
       return commitPendingNested();
@@ -767,40 +907,55 @@ public:
     if (size == 0u) return S_OK;
     if (!dst || !b_) return D3DERR_INVALIDCALL;
     auto& state = lockState_;
-    if (context_) {
-      const HRESULT stagedHr = context_->FlushStagedBufferUploadsIfPendingForChild();
-      if (FAILED(stagedHr)) return stagedHr;
-    }
-    if (state.lockCount > 0u) {
-      switch (state.lockMode) {
-        case dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache:
-          if (state.readonlyCache.dataFor(offset) && offset <= state.mappedSize &&
-              size <= state.mappedSize - offset) {
-            std::memcpy(dst, state.readonlyCache.dataFor(offset), size);
-          } else {
-            const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
-            if (FAILED(seedHr)) return seedHr;
-          }
-          break;
-        case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
-          if (state.mappedPtr && offset <= state.mappedSize && size <= state.mappedSize - offset) {
-            std::memcpy(dst, static_cast<const std::byte*>(state.mappedPtr) + offset, size);
-          } else {
-            const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
-            if (FAILED(seedHr)) return seedHr;
-          }
-          break;
-        case dxmt9::d3d9::generated::PeBufferLockMode::None:
-        case dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic:
-        case dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend: {
-          const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
-          if (FAILED(seedHr)) return seedHr;
-          break;
-        }
-      }
+    if (state.dynamicMirrorValid && offset <= state.dynamicMirror.size() &&
+        size <= state.dynamicMirror.size() - offset) {
+      std::memcpy(dst, state.dynamicMirror.data() + offset, size);
     } else {
-      const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
-      if (FAILED(seedHr)) return seedHr;
+      if (context_) {
+        const HRESULT stagedHr = context_->FlushStagedBufferUploadsIfPendingForChild();
+        if (FAILED(stagedHr)) return stagedHr;
+      }
+      if (state.lockCount > 0u) {
+        switch (state.lockMode) {
+          case dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache:
+            if (state.readonlyCache.dataFor(offset) && offset <= state.mappedSize &&
+                size <= state.mappedSize - offset) {
+              std::memcpy(dst, state.readonlyCache.dataFor(offset), size);
+            } else {
+              const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+              if (FAILED(seedHr)) return seedHr;
+            }
+            break;
+          case dxmt9::d3d9::generated::PeBufferLockMode::DirectRing:
+            if (state.mappedPtr && offset <= state.mappedSize &&
+                size <= state.mappedSize - offset) {
+              std::memcpy(dst, static_cast<const std::byte*>(state.mappedPtr) + offset, size);
+            } else {
+              const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+              if (FAILED(seedHr)) return seedHr;
+            }
+            break;
+          case dxmt9::d3d9::generated::PeBufferLockMode::DynamicMirror:
+            if (state.dynamicMirrorValid && offset <= state.dynamicMirror.size() &&
+                size <= state.dynamicMirror.size() - offset) {
+              std::memcpy(dst, state.dynamicMirror.data() + offset, size);
+            } else {
+              const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+              if (FAILED(seedHr)) return seedHr;
+            }
+            break;
+          case dxmt9::d3d9::generated::PeBufferLockMode::None:
+          case dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic:
+          case dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend: {
+            const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+            if (FAILED(seedHr)) return seedHr;
+            break;
+          }
+        }
+      } else {
+        const HRESULT seedHr = hr32(dxmt9c_buffer_read_subrange(b_, offset, size, dst));
+        if (FAILED(seedHr)) return seedHr;
+      }
     }
     if (state.lockCount > 0u) {
       auto overlayRange = [&](UINT srcOff, UINT srcSize, const std::byte* srcBuf,

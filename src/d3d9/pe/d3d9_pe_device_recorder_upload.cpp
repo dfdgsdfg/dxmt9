@@ -331,6 +331,30 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
   return hr;
 }
 
+bool D3D9DeviceImpl::CanUseStagedDynamicUploadForChild(std::uint32_t size) noexcept {
+  if (size == 0u || size > kPeStagedMaxSingleRange || !semanticRecorderState_) {
+    return false;
+  }
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!dev_) {
+    return false;
+  }
+  auto& state = *semanticRecorderState_;
+  ensureSharedUploadRingInitializedLocked();
+  if (!state.sharedUploadRingActive) {
+    return false;
+  }
+  const std::uint32_t allocSize = (size + 15u) & ~15u;
+  if (allocSize < size || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
+    return false;
+  }
+  auto* hdr = state.sharedUploadRingHeader;
+  const auto* sp = state.sharedQueueProgress;
+  return (!hdr || __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) &&
+         (!sp || !dxmt9::d3d9::loadDeviceHealthWord(sp).failStopOrLost());
+}
+
 bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                                      std::uint32_t dstOffset, std::uint32_t size,
                                                      bool isDiscard, void** outPtr,

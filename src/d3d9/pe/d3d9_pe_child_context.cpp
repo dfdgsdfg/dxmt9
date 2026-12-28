@@ -55,6 +55,9 @@ HRESULT D3D9PeBufferContext::FlushPeRecorderForBufferHazardForChild(
     const dxmt9::d3d9::pe::BufferRef& buffer) noexcept {
   return device ? device->FlushPeRecorderForBufferHazardForChild(buffer) : S_OK;
 }
+bool D3D9PeBufferContext::CanUseStagedDynamicUploadForChild(std::uint32_t size) noexcept {
+  return device && device->CanUseStagedDynamicUploadForChild(size);
+}
 bool D3D9PeBufferContext::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                                           std::uint32_t dstOffset,
                                                           std::uint32_t size, bool isDiscard,

@@ -338,6 +338,14 @@ enum class PeBufferLockMode : std::uint8_t {
   DirectRing = 2u,
   StagedDynamic = 3u,
   SyncBackend = 4u,
+  DynamicMirror = 5u,
+};
+
+struct PeDynamicMirrorLockPlan {
+  bool useMirror = false;
+  bool writable = false;
+  bool uploadOnUnlock = false;
+  bool fullRenameOnUnlock = false;
 };
 
 enum class ProviderBufferLockMode : std::uint8_t {
@@ -586,6 +594,18 @@ enum class ProviderBufferReadSource : std::uint8_t {
     default:
       return false;
   }
+}
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
+[[nodiscard]] inline constexpr PeDynamicMirrorLockPlan planPeDynamicMirrorLock(bool alreadyMirrored, std::uint32_t pool, std::uint32_t usage, bool sizeOk, bool sharedUploadReady, std::uint32_t sanitizedLockFlags) noexcept {
+  const auto eligible_0 = ((((((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))) && (sizeOk))) && (sharedUploadReady));
+  const auto isReadOnly_1 = ((((sanitizedLockFlags) & (16u))) != (0u));
+  const auto isNoOverwrite_2 = (((!(isReadOnly_1))) && (((((sanitizedLockFlags) & (4096u))) != (0u))));
+  const auto isDiscard_3 = (((((!(isReadOnly_1))) && ((!(isNoOverwrite_2))))) && (((((sanitizedLockFlags) & (8192u))) != (0u))));
+  const auto isSyncWrite_4 = (((((!(isReadOnly_1))) && ((!(isNoOverwrite_2))))) && ((!(isDiscard_3))));
+  const auto useMirror_5 = ((eligible_0) && (((alreadyMirrored) || (isSyncWrite_4))));
+  const auto writable_6 = ((useMirror_5) && ((!(isReadOnly_1))));
+  return PeDynamicMirrorLockPlan{static_cast<bool>(useMirror_5), static_cast<bool>(writable_6), static_cast<bool>(writable_6), static_cast<bool>(((writable_6) && ((!(isNoOverwrite_2)))))};
 }
 
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource

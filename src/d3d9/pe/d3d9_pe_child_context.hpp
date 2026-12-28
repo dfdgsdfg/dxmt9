@@ -36,6 +36,7 @@ struct D3D9PeBufferContext {
   void UnlockRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForBufferHazardForChild(const dxmt9::d3d9::pe::BufferRef&) noexcept;
+  bool CanUseStagedDynamicUploadForChild(std::uint32_t size) noexcept;
   bool TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                        std::uint32_t dstOffset, std::uint32_t size, bool isDiscard,
                                        void** outPtr, std::uint32_t& outSrcOffset) noexcept;

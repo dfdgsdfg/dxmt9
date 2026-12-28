@@ -1,4 +1,5 @@
 #include "pe/d3d9_pe_buffer_hazard.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -169,6 +170,63 @@ void testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal() {
   }
 }
 
+void testDynamicMirrorLockPlanPolicy() {
+  using dxmt9::d3d9::generated::planPeDynamicMirrorLock;
+  constexpr std::uint32_t kPoolDefault = 0u;
+  constexpr std::uint32_t kPoolManaged = 1u;
+  constexpr std::uint32_t kUsageDynamic = 0x200u;
+  constexpr std::uint32_t kUsageWriteOnly = 0x8u;
+  constexpr std::uint32_t kReadOnly = 0x10u;
+  constexpr std::uint32_t kNoOverwrite = 0x1000u;
+  constexpr std::uint32_t kDiscard = 0x2000u;
+
+  // Non-mirrored fast paths remain on DirectRing / StagedDynamic / SyncBackend.
+  for (std::uint32_t flags : {kDiscard, kNoOverwrite, kReadOnly, kDiscard | kNoOverwrite,
+                              kDiscard | kReadOnly, kDiscard | kNoOverwrite | kReadOnly}) {
+    const auto p =
+        planPeDynamicMirrorLock(false, kPoolDefault, kUsageDynamic, true, true, flags);
+    check(!p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock,
+          "non-mirrored fast-path flags must not promote to DynamicMirror");
+  }
+
+  // Non-mirrored plain write (flags=0) promotes to DynamicMirror with full rename.
+  {
+    const auto p = planPeDynamicMirrorLock(false, kPoolDefault, kUsageDynamic, true, true, 0u);
+    check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock,
+          "non-mirrored flags=0 promotes to DynamicMirror with full rename");
+  }
+
+  // Already-mirrored behavior across all lock intents.
+  for (std::uint32_t flags : {0u, kDiscard}) {
+    const auto p =
+        planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
+    check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock,
+          "mirrored SyncWrite/DISCARD uses full rename upload");
+  }
+  for (std::uint32_t flags : {kNoOverwrite, kDiscard | kNoOverwrite}) {
+    const auto p =
+        planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
+    check(p.useMirror && p.writable && p.uploadOnUnlock && !p.fullRenameOnUnlock,
+          "mirrored NOOVERWRITE uses range upload without full rename");
+  }
+  for (std::uint32_t flags : {kReadOnly, kDiscard | kReadOnly, kNoOverwrite | kReadOnly}) {
+    const auto p =
+        planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
+    check(p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock,
+          "mirrored READONLY reads mirror without uploading");
+  }
+
+  // Ineligible pool, usage, size, or shared-upload state never uses DynamicMirror.
+  check(!planPeDynamicMirrorLock(true, kPoolManaged, kUsageDynamic, true, true, 0u).useMirror,
+        "MANAGED buffer never uses DynamicMirror");
+  check(!planPeDynamicMirrorLock(true, kPoolDefault, kUsageWriteOnly, true, true, 0u).useMirror,
+        "non-DYNAMIC buffer never uses DynamicMirror");
+  check(!planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, false, true, 0u).useMirror,
+        "size-ineligible buffer never uses DynamicMirror");
+  check(!planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, false, 0u).useMirror,
+        "unavailable shared upload ring disables DynamicMirror");
+}
+
 }  // namespace
 
 int main() {
@@ -178,6 +236,7 @@ int main() {
     testDynamicDefaultFlagsZeroSealsWithoutDiscard();
     testManagedWritableSealsBeforeUnlockUploadRename();
     testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal();
+    testDynamicMirrorLockPlanPolicy();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;
