@@ -858,6 +858,10 @@ private:
                                 std::uint64_t recordOrdinal) noexcept;
   HRESULT appendSemanticRecord(std::uint32_t type, std::size_t bytes);
   template <typename Preparation>
+  dxmt9::d3d9::pe::PeNvSemanticAppendOutcome tryAppendSemanticConstantInChunkFastNv(
+      std::uint32_t type, std::size_t bytes, std::size_t maxRecords, std::size_t maxBytes,
+      PeProductionSemanticBatchOwner* semanticOwner, Preparation& preparation) noexcept;
+  template <typename Preparation>
   HRESULT appendSemanticRecordPrepared(
       std::uint32_t type, std::size_t bytes, PeProductionSemanticBatchOwner* semanticOwner,
       Preparation& preparation,

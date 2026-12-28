@@ -7,6 +7,7 @@
 
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
+#include "d3d9_pe_nv_plane.hpp"
 #include "d3d9_pe_trace.hpp"
 #include "wire/d3d9_present_pacing_policy.hpp"
 #include "wire/d3d9_shared_command_ring_policy.hpp"
@@ -262,6 +263,79 @@ HRESULT D3D9DeviceImpl::appendSemanticRecord(std::uint32_t type, std::size_t byt
       });
 }
 
+// F-REC-1.7 Plane 1 (.textnv, eff <= RingPayload): hot in-chunk constant
+// semantic admission without chunk flush, ring slot attachment, logging, or
+// poison. On NeedsFallback, both semanticOwner and recorderState_ remain
+// completely restored to their pre-call frontier so Plane 2 can run
+// CapacityPre / retry / fail-stop cleanly.
+template <typename Preparation>
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    dxmt9::d3d9::pe::PeNvSemanticAppendOutcome
+    D3D9DeviceImpl::tryAppendSemanticConstantInChunkFastNv(
+        std::uint32_t type, std::size_t bytes, std::size_t maxRecords, std::size_t maxBytes,
+        PeProductionSemanticBatchOwner* semanticOwner, Preparation& preparation) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvSemanticAppendOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvSemanticAppendCommitIntent;
+  using Fallback = dxmt9::d3d9::pe::PeNvSemanticAppendFallback;
+
+  const auto recordCountBefore = semanticOwner->size();
+  const auto payloadBytesBefore = semanticRecorderState_->cadenceBytes;
+  if (recordCountBefore == 0u || recordCountBefore >= maxRecords ||
+      payloadBytesBefore + bytes > maxBytes || !semanticRecorderState_->inputValid) {
+    return Outcome::needsFallback(Fallback::PreFlushRequired);
+  }
+  const auto source = semanticRecorderState_->sourceOrdinalHint != 0u
+                          ? semanticRecorderState_->sourceOrdinalHint
+                          : semanticOwner->nextSourceOrdinal();
+  const auto record = semanticOwner->nextRecordOrdinal();
+  if (source == 0u || record == 0u) {
+    return Outcome::needsFallback(Fallback::RebaseFailed);
+  }
+  std::size_t priorHandles = 0u;
+  std::size_t priorPayload = 0u;
+  if (!dxmt9::d3d9::pe::resolvePeSemanticCadenceFrontier(*semanticOwner, priorHandles,
+                                                         priorPayload)) {
+    priorHandles = priorPayload = 0u;
+  }
+  if (!recorderState_.prepareChunkRecord(type, bytes, false, recordCountBefore, priorHandles,
+                                         priorPayload, semanticOwner->retainedCount())) {
+    return Outcome::needsFallback(Fallback::SettlementFailed);
+  }
+  preparation.setDestination(type, source, record);
+  dxmt9::d3d9::pe::PeSemanticConstantSettlement settlement(
+      recorderState_.peConsts, recorderState_.peState,
+      recorderState_.chunkTransaction.pendingTicket());
+  const auto ownerOutcome =
+      semanticOwner->tryAppendConstantRecordFastNv(*preparation.input, settlement);
+  if (!ownerOutcome.isCommittedLocal()) {
+    (void)recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                               priorPayload, semanticOwner->retainedCount());
+    return ownerOutcome;
+  }
+  dxmt9::d3d9::pe::PeSemanticEmissionFrontier frontier{};
+  if (!semanticOwner->emissionFrontier(frontier) ||
+      !recorderState_.settleSemanticEmitter(true, semanticOwner->size(), frontier.handleCount,
+                                            frontier.payloadBytes,
+                                            semanticOwner->retainedCount())) {
+    (void)recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                               priorPayload, semanticOwner->retainedCount());
+    return Outcome::needsFallback(Fallback::SettlementFailed);
+  }
+  clearSemanticRecordInput();
+  const std::uint32_t appendedRecordCount = static_cast<std::uint32_t>(recordCountBefore + 1u);
+  const std::size_t appendedPayloadBytes = payloadBytesBefore + bytes;
+  semanticRecorderState_->cadenceBytes = appendedPayloadBytes;
+  if (appendedRecordCount >= maxRecords || appendedPayloadBytes >= maxBytes) {
+    return Outcome::needsCommit(Commit{
+        .appendedRecords = appendedRecordCount,
+        .appendedBytes = static_cast<std::uint32_t>(appendedPayloadBytes),
+        .requiresFlushAfter = true,
+        .requiresCapacityRetry = false,
+    });
+  }
+  return Outcome::committedLocal();
+}
+
 template <typename Preparation>
 HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
     std::uint32_t type, std::size_t bytes, PeProductionSemanticBatchOwner* semanticOwner,
@@ -271,9 +345,20 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
   constexpr bool sparsePlanFamily =
       dxmt9::d3d9::pe::isPeSemanticSparseAppendPreparation<Preparation>;
 
-  auto& stagedInput = semanticRecorderState_->stagedInput;
   const auto maxRecords = maxPendingCommandRecords();
   const auto maxBytes = maxPendingCommandBytes();
+  if constexpr (constantFamily) {
+    const auto nvOutcome = tryAppendSemanticConstantInChunkFastNv(
+        type, bytes, maxRecords, maxBytes, semanticOwner, preparation);
+    if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
+      return S_OK;
+    }
+    if (nvOutcome.isNeedsCommit() && nvOutcome.commit.requiresFlushAfter) {
+      return flushPendingCommandChunk(PeRecorderFlushReason::CapacityPost);
+    }
+  }
+
+  auto& stagedInput = semanticRecorderState_->stagedInput;
   const auto recordCountBefore = semanticOwner->size();
   const auto payloadBytesBefore = semanticRecorderState_->cadenceBytes;
   // This is the only destination-context rebuild. The normal path borrows

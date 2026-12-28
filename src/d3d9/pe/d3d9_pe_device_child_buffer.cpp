@@ -1,6 +1,7 @@
 /* src/d3d9/pe/d3d9_pe_device_child_buffer.cpp — PE-side child COM wrappers
  * for IDirect3DVertexBuffer9 and IDirect3DIndexBuffer9. */
 // @formal-binding: domain=pe tla=formal/tla/pe/PeDynamicMirrorAndCoalesce.tla
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics tla=formal/tla/pe/PeNonVolatilePlaneBoundary.tla
 
 #include "d3d9_pe_child_factories.hpp"
 #include "d3d9_pe_hresult.hpp"
@@ -8,6 +9,7 @@
 #include "d3d9_pe_child_validation.hpp"
 #include "d3d9_pe_hot_child_header.hpp"
 #include "d3d9_pe_hot_knobs.hpp"
+#include "d3d9_pe_nv_plane.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 #include "d3d9_pe_volatile_section.hpp"
 
@@ -246,13 +248,175 @@ struct D3D9PeBufferLockState {
   return S_OK;
 }
 
-[[nodiscard]] static HRESULT lockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
-                                          const D9CBufferDesc& cachedDesc, bool cachedDescValid,
-                                          const dxmt9::d3d9::pe::BufferRef& wireObject,
-                                          D3D9PeBufferLockState& state, UINT off, UINT size,
-                                          void** pp, DWORD flags,
-                                          bool takeRecorderLock = true) noexcept {
-  D3D9PeChildOperationGuard operation(takeRecorderLock ? recorder : nullptr);
+// F-REC-1.7 Plane 1 (.textnv, eff <= RingPayload): non-volatile fast paths for
+// ReadonlyCache and active-slab DirectRing (ReadOnly / NoOverwrite) Lock, plus
+// lock-free / DirectRing Unlock. Zero atomics, zero fences, zero host escapes,
+// zero heap allocation, and zero state mutation on NeedsFallback.
+DXMT9_PE_NV_PLANE_BEGIN
+
+static inline void clearBufferLockStateNv(D3D9PeBufferLockState& state) noexcept {
+  state.lockCount = 0u;
+  state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::None;
+  state.directRingSwitchPending = false;
+  state.directRingSwitchSlab = 0u;
+  state.stagedIsDiscard = false;
+  state.descValid = false;
+  state.mappingWritable = false;
+  state.desc = {};
+  state.flags = 0;
+  state.data = nullptr;
+  state.mappedPtr = nullptr;
+  state.mappedOffset = 0u;
+  state.mappedSize = 0u;
+  state.offset = 0;
+  state.size = 0;
+  state.stagedSrcOffset = 0;
+}
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    [[nodiscard]] static dxmt9::d3d9::pe::PeNvBufferLockOutcome
+    tryLockPeBufferFastNv(const D9CBufferDesc& cachedDesc, bool cachedDescValid,
+                          D3D9PeBufferLockState& state, UINT off, UINT size, DWORD flags, void** pp,
+                          bool ignoreLockBounds, bool allowDiscard) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvBufferLockOutcome;
+  using Fallback = dxmt9::d3d9::pe::PeNvBufferLockFallback;
+  if (!pp || !cachedDescValid) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  const UINT bufSize = cachedDesc.size;
+  if (off > bufSize || (!ignoreLockBounds && size != 0u && size > bufSize - off)) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  if (state.lockCount > 0u) {
+    return Outcome::needsFallback(Fallback::NestedLock);
+  }
+  const DWORD sanitizedFlags = static_cast<DWORD>(dxmt9::d3d9::sanitizeD3d9BufferLockFlags(
+      static_cast<std::uint32_t>(flags), cachedDesc.pool == D3DPOOL_DEFAULT,
+      (cachedDesc.usage & D3DUSAGE_DYNAMIC) != 0u, allowDiscard));
+  const UINT effectiveSize =
+      dxmt9::util::generated::effectiveBufferLockSize(bufSize, off, size, ignoreLockBounds);
+
+  if (cachedDesc.pool == D3DPOOL_MANAGED && (sanitizedFlags & D3DLOCK_READONLY) != 0u &&
+      state.readonlyCache.canServe(off, effectiveSize, bufSize)) {
+    *pp = state.readonlyCache.dataFor(off);
+    state.lockCount = 1u;
+    state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache;
+    state.mappingWritable = false;
+    state.descValid = true;
+    state.desc = cachedDesc;
+    state.flags = sanitizedFlags;
+    state.data = *pp;
+    state.mappedPtr = state.readonlyCache.dataFor(0u);
+    state.mappedOffset = 0u;
+    state.mappedSize = bufSize;
+    state.offset = off;
+    state.size = effectiveSize;
+    state.stagedSrcOffset = 0u;
+    return Outcome::committedLocal();
+  }
+
+  constexpr UINT kPeDirectAndMirrorMaxBytes = 4u * 1024u * 1024u;
+  const bool dynamicSizeOk = cachedDesc.pool == D3DPOOL_DEFAULT &&
+                             (cachedDesc.usage & D3DUSAGE_DYNAMIC) != 0u && bufSize > 0u &&
+                             bufSize <= kPeDirectAndMirrorMaxBytes && effectiveSize > 0u &&
+                             off <= bufSize && effectiveSize <= bufSize - off;
+  if (!dynamicSizeOk || !state.directRing.enabled || !state.directRing.active) {
+    return Outcome::needsFallback(Fallback::NeedsProbeOrSlowPath);
+  }
+
+  const auto directAction = dxmt9::d3d9::generated::planPeDirectRingLock(
+      cachedDesc.pool, cachedDesc.usage, true, true, true,
+      static_cast<std::uint32_t>(sanitizedFlags));
+  if (directAction != dxmt9::d3d9::generated::PeDirectRingLockAction::ReadActiveSlab &&
+      directAction != dxmt9::d3d9::generated::PeDirectRingLockAction::WriteActiveSlabNoOverwrite) {
+    return Outcome::needsFallback(Fallback::NeedsProbeOrSlowPath);
+  }
+  if (state.directRing.activeSlab >= state.directRing.slabCount ||
+      state.directRing.slabPtrs[state.directRing.activeSlab] == nullptr ||
+      state.directRing.slabSize < bufSize) {
+    return Outcome::needsFallback(Fallback::NeedsProbeOrSlowPath);
+  }
+
+  const bool writable =
+      directAction == dxmt9::d3d9::generated::PeDirectRingLockAction::WriteActiveSlabNoOverwrite;
+  void* const basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
+  void* const directPtr = static_cast<std::byte*>(basePtr) + off;
+  *pp = directPtr;
+  state.lockCount = 1u;
+  state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::DirectRing;
+  state.directRingSwitchPending = false;
+  state.stagedIsDiscard = false;
+  state.descValid = true;
+  state.desc = cachedDesc;
+  state.flags = sanitizedFlags;
+  state.data = directPtr;
+  state.mappedPtr = basePtr;
+  state.mappedOffset = 0u;
+  state.mappedSize = bufSize;
+  state.mappingWritable = writable;
+  state.offset = off;
+  state.size = effectiveSize;
+  state.stagedSrcOffset = 0u;
+  if (writable) {
+    state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
+        state.validEnd, off, effectiveSize, bufSize, /*isDiscard=*/false);
+    state.dynamicMirrorValid = false;
+  }
+  return Outcome::committedLocal();
+}
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    [[nodiscard]] static dxmt9::d3d9::pe::PeNvBufferUnlockOutcome
+    tryUnlockPeBufferFastNv(D3D9PeBufferLockState& state) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvBufferUnlockOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvBufferUnlockCommitIntent;
+  using Fallback = dxmt9::d3d9::pe::PeNvBufferUnlockFallback;
+  if (state.lockCount == 0u) {
+    return Outcome::committedLocal();
+  }
+  if (state.lockCount > 1u) {
+    --state.lockCount;
+    return Outcome::committedLocal();
+  }
+  if (!state.nestedLocks.empty()) {
+    return Outcome::needsFallback(Fallback::HasNestedLocks);
+  }
+  if (state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::ReadonlyCache) {
+    clearBufferLockStateNv(state);
+    return Outcome::committedLocal();
+  }
+  if (state.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::DirectRing) {
+    if (state.directRingSwitchPending) {
+      // Preserve lock state until Plane 2 commits the slab switch cleanly.
+      return Outcome::needsCommit(Commit{
+          .switchSlab = state.directRingSwitchSlab,
+          .requiresReleaseFence = state.mappingWritable,
+          .requiresSlabSwitchCommit = true,
+      });
+    }
+    const bool needsRelease = state.mappingWritable;
+    clearBufferLockStateNv(state);
+    if (needsRelease) {
+      return Outcome::needsCommit(Commit{
+          .switchSlab = 0u,
+          .requiresReleaseFence = true,
+          .requiresSlabSwitchCommit = false,
+      });
+    }
+    return Outcome::committedLocal();
+  }
+  return Outcome::needsFallback(Fallback::NonDirectMode);
+}
+
+DXMT9_PE_NV_PLANE_END
+
+// F-REC-1.7 Plane 2 (.text, SyncWrite | HostEscape): cold slow path for nested
+// locks, DirectRing probe/slab-rotation, DynamicMirror, StagedDynamic, and
+// SyncBackend. Caller already holds the top-level recorder guard (F-REC-1.4).
+DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
+    D9CBuffer* buffer, D3D9PeBufferContext* recorder, const D9CBufferDesc& cachedDesc,
+    bool cachedDescValid, const dxmt9::d3d9::pe::BufferRef& wireObject,
+    D3D9PeBufferLockState& state, UINT off, UINT size, void** pp, DWORD flags) noexcept {
   const auto& rtCfg = dxmt9::util::runtimeConfig();
   D9CBufferDesc desc{};
   bool descValid = false;
@@ -809,11 +973,38 @@ struct D3D9PeBufferLockState {
   return lockHr;
 }
 
-[[nodiscard]] static HRESULT unlockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
-                                            const dxmt9::d3d9::pe::BufferRef& wireObject,
-                                            D3D9PeBufferLockState& state,
-                                            bool takeRecorderLock = true) noexcept {
+[[nodiscard]] static HRESULT lockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
+                                          const D9CBufferDesc& cachedDesc, bool cachedDescValid,
+                                          const dxmt9::d3d9::pe::BufferRef& wireObject,
+                                          D3D9PeBufferLockState& state, UINT off, UINT size,
+                                          void** pp, DWORD flags, bool takeRecorderLock = true,
+                                          bool ignoreLockBounds = false,
+                                          bool allowDiscard = true) noexcept {
   D3D9PeChildOperationGuard operation(takeRecorderLock ? recorder : nullptr);
+  const auto nvOutcome = tryLockPeBufferFastNv(cachedDesc, cachedDescValid, state, off, size, flags,
+                                               pp, ignoreLockBounds, allowDiscard);
+  if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
+    return S_OK;
+  }
+  return lockPeBufferSlow(buffer, recorder, cachedDesc, cachedDescValid, wireObject, state, off,
+                          size, pp, flags);
+}
+
+DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT commitUnlockPeBufferDirectSlabSwitchSync(
+    D3D9PeBufferContext* recorder, const dxmt9::d3d9::pe::BufferRef& wireObject,
+    D3D9PeBufferLockState& state, std::uint32_t switchSlab) noexcept {
+  if (!recorder) return D3DERR_DEVICELOST;
+  const HRESULT hr = recorder->CommitDirectSlabSwitchForChild(wireObject, switchSlab);
+  if (FAILED(hr)) return hr;
+  state.directRing.activeSlab = switchSlab;
+  state.directRing.active = true;
+  clearBufferLockStateNv(state);
+  return S_OK;
+}
+
+DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT unlockPeBufferSlow(
+    D9CBuffer* buffer, D3D9PeBufferContext* recorder, const dxmt9::d3d9::pe::BufferRef& wireObject,
+    D3D9PeBufferLockState& state) noexcept {
   if (state.lockCount == 0u) return D3D_OK;
   if (state.lockCount > 1u) {
     --state.lockCount;
@@ -973,6 +1164,28 @@ struct D3D9PeBufferLockState {
   return unlockHr;
 }
 
+[[nodiscard]] static HRESULT unlockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
+                                            const dxmt9::d3d9::pe::BufferRef& wireObject,
+                                            D3D9PeBufferLockState& state,
+                                            bool takeRecorderLock = true) noexcept {
+  D3D9PeChildOperationGuard operation(takeRecorderLock ? recorder : nullptr);
+  const auto nvOutcome = tryUnlockPeBufferFastNv(state);
+  if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
+    return D3D_OK;
+  }
+  if (__builtin_expect(nvOutcome.isNeedsCommit(), 1)) {
+    if (nvOutcome.commit.requiresReleaseFence) {
+      __atomic_thread_fence(__ATOMIC_RELEASE);
+    }
+    if (__builtin_expect(nvOutcome.commit.requiresSlabSwitchCommit, 0)) {
+      return commitUnlockPeBufferDirectSlabSwitchSync(recorder, wireObject, state,
+                                                      nvOutcome.commit.switchSlab);
+    }
+    return D3D_OK;
+  }
+  return unlockPeBufferSlow(buffer, recorder, wireObject, state);
+}
+
 /* ── VertexBuffer ───────────────────────────────────────────────────────────
  */
 
@@ -982,6 +1195,8 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
   const bool recorderLockRequired_;
+  const bool ignoreLockBounds_;
+  const bool allowDiscard_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool tracksDefaultPool_ = false;
@@ -998,7 +1213,9 @@ public:
       : b_(b),
         device_(device),
         context_(recorder),
-        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()) {
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
+        ignoreLockBounds_(dxmt9::util::runtimeConfig().ignoreLockBounds),
+        allowDiscard_(dxmt9::util::runtimeConfig().allowDiscard) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
@@ -1182,8 +1399,9 @@ public:
       return S_OK;
     }
     void* dstPtr = nullptr;
-    const HRESULT lockHr = lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_,
-                                        offset, size, &dstPtr, 0u, /*takeRecorderLock=*/false);
+    const HRESULT lockHr =
+        lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, offset, size,
+                     &dstPtr, 0u, /*takeRecorderLock=*/false, ignoreLockBounds_, allowDiscard_);
     if (FAILED(lockHr) || !dstPtr) {
       return FAILED(lockHr) ? lockHr : D3DERR_INVALIDCALL;
     }
@@ -1266,7 +1484,7 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VERTEXBUFFER; }
   HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
     return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
-                        flags, recorderLockRequired_);
+                        flags, recorderLockRequired_, ignoreLockBounds_, allowDiscard_);
   }
   HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
     return unlockPeBuffer(b_, context_, wireObject_, lockState_, recorderLockRequired_);
@@ -1295,6 +1513,8 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
   const bool recorderLockRequired_;
+  const bool ignoreLockBounds_;
+  const bool allowDiscard_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool tracksDefaultPool_ = false;
@@ -1311,7 +1531,9 @@ public:
       : b_(b),
         device_(device),
         context_(recorder),
-        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()) {
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
+        ignoreLockBounds_(dxmt9::util::runtimeConfig().ignoreLockBounds),
+        allowDiscard_(dxmt9::util::runtimeConfig().allowDiscard) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DIndexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
@@ -1427,7 +1649,7 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_INDEXBUFFER; }
   HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
     return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
-                        flags, recorderLockRequired_);
+                        flags, recorderLockRequired_, ignoreLockBounds_, allowDiscard_);
   }
   HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
     return unlockPeBuffer(b_, context_, wireObject_, lockState_, recorderLockRequired_);

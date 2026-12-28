@@ -1,5 +1,6 @@
 #pragma once
 
+#include "d3d9_pe_nv_plane.hpp"
 #include "d3d9_pe_semantic_types.hpp"
 #include "d3d9_pe_volatile_section.hpp"
 #include "wire/d3d9_uma_const_ring.hpp"
@@ -829,13 +830,48 @@ public:
     return tryAppendOwnedRecordImpl(input, std::forward<Commit>(commit));
   }
 
+  // F-REC-1.7 Plane 1 (.textnv, eff <= RingPayload): constant records retain
+  // zero COM pins and touch zero atomics/fences, so the full admission +
+  // RingPayload copy executes cleanly inside `.textnv`.
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR PeNvSemanticAppendOutcome
+  tryAppendConstantRecordFastNv(const PeSemanticConstantRecordInput& input,
+                                PeSemanticConstantSettlement& settlement) noexcept {
+    PeSemanticPreparedConstantRecord prepared;
+    switch (prepareAdmission(input, prepared)) {
+      case PeSemanticAdmissionOutcome::Admissible:
+        break;
+      case PeSemanticAdmissionOutcome::Unavailable:
+        lastAdmissionFailure_ = AdmissionFailure::Unavailable;
+        return PeNvSemanticAppendOutcome::needsFallback(
+            PeNvSemanticAppendFallback::SettlementFailed);
+      case PeSemanticAdmissionOutcome::Malformed:
+        lastAdmissionFailure_ = AdmissionFailure::Malformed;
+        return PeNvSemanticAppendOutcome::needsFallback(PeNvSemanticAppendFallback::RebaseFailed);
+      case PeSemanticAdmissionOutcome::Capacity:
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return PeNvSemanticAppendOutcome::needsFallback(
+            PeNvSemanticAppendFallback::CapacityExhausted);
+    }
+    const bool accepted = appendPreparedRecord<true>(input, prepared, [&]() noexcept {
+      return settlement.settle(input.producer, input.setConst, input.constantBytes);
+    });
+    if (accepted) {
+      return PeNvSemanticAppendOutcome::committedLocal();
+    }
+    if (lastAdmissionFailure_ == AdmissionFailure::Capacity) {
+      return PeNvSemanticAppendOutcome::needsFallback(
+          PeNvSemanticAppendFallback::CapacityExhausted);
+    }
+    return PeNvSemanticAppendOutcome::needsFallback(PeNvSemanticAppendFallback::SettlementFailed);
+  }
+
   // The concrete operation can only validate the pending ticket and clear one
   // constant shadow. It has no owner or callback access, so it can checkpoint
   // only constant admission effects. Arbitrary callbacks still enter
   // tryAppendOwnedRecord() and retain the full checkpoint.
   bool tryAppendConstantRecord(const PeSemanticConstantRecordInput& input,
                                PeSemanticConstantSettlement& settlement) noexcept {
-    return tryAppendConstantRecordImpl(input, settlement);
+    return tryAppendConstantRecordFastNv(input, settlement).isCommittedLocal();
   }
 
 #include "d3d9_pe_semantic_direct_draw.inc.hpp"
@@ -886,28 +922,6 @@ private:
         return false;
     }
     return appendPreparedRecord<false>(input, prepared, std::forward<Commit>(commit));
-  }
-
-  __attribute__((noinline)) bool tryAppendConstantRecordImpl(
-      const PeSemanticConstantRecordInput& input,
-      PeSemanticConstantSettlement& settlement) noexcept {
-    PeSemanticPreparedConstantRecord prepared;
-    switch (prepareAdmission(input, prepared)) {
-      case PeSemanticAdmissionOutcome::Admissible:
-        break;
-      case PeSemanticAdmissionOutcome::Unavailable:
-        lastAdmissionFailure_ = AdmissionFailure::Unavailable;
-        return false;
-      case PeSemanticAdmissionOutcome::Malformed:
-        lastAdmissionFailure_ = AdmissionFailure::Malformed;
-        return false;
-      case PeSemanticAdmissionOutcome::Capacity:
-        lastAdmissionFailure_ = AdmissionFailure::Capacity;
-        return false;
-    }
-    return appendPreparedRecord<true>(input, prepared, [&]() noexcept {
-      return settlement.settle(input.producer, input.setConst, input.constantBytes);
-    });
   }
 
 public:
