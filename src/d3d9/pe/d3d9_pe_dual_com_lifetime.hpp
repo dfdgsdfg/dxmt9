@@ -202,16 +202,55 @@ public:
   std::uint32_t acquirePublicWithParents(AcquireParentsFn&& acquireParents) noexcept {
     auto pub = publicRefs_.load(std::memory_order_acquire);
     for (;;) {
-      if (pub == 0u || pub == kDualComRefMax) {
-        break;
+      if (__builtin_expect(pub == 0u || pub == kDualComRefMax, 0)) {
+        return acquirePublicSlowEdge(std::forward<AcquireParentsFn>(acquireParents));
       }
       if (publicRefs_.compare_exchange_weak(pub, pub + 1u, std::memory_order_acq_rel,
                                             std::memory_order_acquire)) {
         return pub + 1u;
       }
     }
+  }
+
+  // Serializes public 1->0 parent release against concurrent 0->1 parent
+  // acquisition while keeping >=2 -> >=1 decrements completely lock-free on a
+  // single 32-bit word (`publicRefs_`).
+  template <typename ReleaseParentsFn, typename DestroyFn>
+  std::uint32_t releasePublicWithParents(ReleaseParentsFn&& releaseParents,
+                                         DestroyFn&& destroy) noexcept {
+    auto pub = publicRefs_.load(std::memory_order_acquire);
+    for (;;) {
+      if (__builtin_expect(pub <= 1u, 0)) {
+        return releasePublicSlowEdge(std::forward<ReleaseParentsFn>(releaseParents),
+                                     std::forward<DestroyFn>(destroy));
+      }
+      if (publicRefs_.compare_exchange_weak(pub, pub - 1u, std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+        return pub - 1u;
+      }
+    }
+  }
+
+  std::uint32_t publicRefs() const noexcept { return publicRefs_.load(std::memory_order_acquire); }
+  std::uint32_t privateRefs() const noexcept {
+    const auto pub = publicRefs_.load(std::memory_order_acquire);
+    const auto total = totalRefs_.load(std::memory_order_acquire);
+    const auto credit = pub > 0u ? 1u : 0u;
+    return total >= credit ? total - credit : 0u;
+  }
+  std::uint64_t packed() const noexcept {
+    const auto pub = publicRefs_.load(std::memory_order_acquire);
+    const auto total = totalRefs_.load(std::memory_order_acquire);
+    const auto credit = pub > 0u ? 1u : 0u;
+    return packDualComState(pub, total >= credit ? total - credit : 0u);
+  }
+
+private:
+  template <typename AcquireParentsFn>
+  [[gnu::cold]] [[gnu::noinline]] std::uint32_t acquirePublicSlowEdge(
+      AcquireParentsFn&& acquireParents) noexcept {
     lockParentEdge();
-    pub = publicRefs_.load(std::memory_order_acquire);
+    auto pub = publicRefs_.load(std::memory_order_acquire);
     for (;;) {
       if (pub == kDualComRefMax) {
         unlockParentEdge();
@@ -243,24 +282,11 @@ public:
     }
   }
 
-  // Serializes public 1->0 parent release against concurrent 0->1 parent
-  // acquisition while keeping >=2 -> >=1 decrements completely lock-free on a
-  // single 32-bit word (`publicRefs_`).
   template <typename ReleaseParentsFn, typename DestroyFn>
-  std::uint32_t releasePublicWithParents(ReleaseParentsFn&& releaseParents,
-                                         DestroyFn&& destroy) noexcept {
-    auto pub = publicRefs_.load(std::memory_order_acquire);
-    for (;;) {
-      if (pub <= 1u) {
-        break;
-      }
-      if (publicRefs_.compare_exchange_weak(pub, pub - 1u, std::memory_order_acq_rel,
-                                            std::memory_order_acquire)) {
-        return pub - 1u;
-      }
-    }
+  [[gnu::cold]] [[gnu::noinline]] std::uint32_t releasePublicSlowEdge(
+      ReleaseParentsFn&& releaseParents, DestroyFn&& destroy) noexcept {
     lockParentEdge();
-    pub = publicRefs_.load(std::memory_order_acquire);
+    auto pub = publicRefs_.load(std::memory_order_acquire);
     for (;;) {
       if (pub == 0u) {
         const auto total = totalRefs_.load(std::memory_order_acquire);
@@ -302,21 +328,6 @@ public:
     }
   }
 
-  std::uint32_t publicRefs() const noexcept { return publicRefs_.load(std::memory_order_acquire); }
-  std::uint32_t privateRefs() const noexcept {
-    const auto pub = publicRefs_.load(std::memory_order_acquire);
-    const auto total = totalRefs_.load(std::memory_order_acquire);
-    const auto credit = pub > 0u ? 1u : 0u;
-    return total >= credit ? total - credit : 0u;
-  }
-  std::uint64_t packed() const noexcept {
-    const auto pub = publicRefs_.load(std::memory_order_acquire);
-    const auto total = totalRefs_.load(std::memory_order_acquire);
-    const auto credit = pub > 0u ? 1u : 0u;
-    return packDualComState(pub, total >= credit ? total - credit : 0u);
-  }
-
-private:
   void lockParentEdge() noexcept {
     while (parentEdgeLock_.exchange(1u, std::memory_order_acquire) != 0u) {
       while (parentEdgeLock_.load(std::memory_order_relaxed) != 0u) {

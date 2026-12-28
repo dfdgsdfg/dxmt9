@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d9_pe_transition_algebra.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 
 #include "dxmt9/device_c.h"
 
@@ -884,6 +885,26 @@ inline __attribute__((always_inline)) void ValidatedConstWrite<ElemSize>::applyN
     shadow.dirtyStart = std::min(shadow.dirtyStart, changedStart);
     shadow.dirtyEnd = std::max(shadow.dirtyEnd, changedEnd);
   }
+}
+
+// Portable non-volatile status returned by `.textnv` constant fast setters.
+enum class ConstWriteNvStatus : std::uint8_t {
+  Ok = 0u,
+  InvalidCall = 1u,
+};
+
+template <std::size_t ElemSize, std::uint32_t MaxRegisters>
+[[gnu::noinline]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR inline ConstWriteNvStatus
+applyConstShadowLiveNonVolatile(ConstShadow& live, std::uint32_t start, std::uint32_t count,
+                                const void* data) noexcept {
+  return ValidatedConstWrite<ElemSize>::template withCheckedRange<MaxRegisters>(
+      start, count, data,
+      [&](const auto& write) __attribute__((always_inline)) noexcept -> ConstWriteNvStatus {
+        write.applyLive(live);
+        return ConstWriteNvStatus::Ok;
+      },
+      []() noexcept -> ConstWriteNvStatus { return ConstWriteNvStatus::Ok; },
+      []() noexcept -> ConstWriteNvStatus { return ConstWriteNvStatus::InvalidCall; });
 }
 
 // Checked generic/native entry retains its original null/empty/overflow

@@ -964,6 +964,7 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
   D9CBuffer* b_;
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
+  const bool recorderLockRequired_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool tracksDefaultPool_ = false;
@@ -977,7 +978,10 @@ public:
                        D3D9PeBufferContext* recorder = nullptr,
                        const D9CBufferDesc* seededDesc = nullptr,
                        const D9CWireObjectIdentity* seededIdentity = nullptr)
-      : b_(b), device_(device), context_(recorder) {
+      : b_(b),
+        device_(device),
+        context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
@@ -1001,7 +1005,7 @@ public:
   }
   ~D3D9VertexBufferImpl() {
     if (context_) {
-      D3D9PeChildOperationGuard operation(context_);
+      D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
       if (lockState_.lockCount > 0u &&
           lockState_.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic) {
         lockState_.lockCount = 0u;
@@ -1246,10 +1250,10 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VERTEXBUFFER; }
   HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
     return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
-                        flags);
+                        flags, recorderLockRequired_);
   }
   HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
-    return unlockPeBuffer(b_, context_, wireObject_, lockState_);
+    return unlockPeBuffer(b_, context_, wireObject_, lockState_, recorderLockRequired_);
   }
   HRESULT STDMETHODCALLTYPE GetDesc(D3DVERTEXBUFFER_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;
@@ -1274,6 +1278,7 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
   D9CBuffer* b_;
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
+  const bool recorderLockRequired_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool tracksDefaultPool_ = false;
@@ -1287,7 +1292,10 @@ public:
                       D3D9PeBufferContext* recorder = nullptr,
                       const D9CBufferDesc* seededDesc = nullptr,
                       const D9CWireObjectIdentity* seededIdentity = nullptr)
-      : b_(b), device_(device), context_(recorder) {
+      : b_(b),
+        device_(device),
+        context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DIndexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
@@ -1311,7 +1319,7 @@ public:
   }
   ~D3D9IndexBufferImpl() {
     if (context_) {
-      D3D9PeChildOperationGuard operation(context_);
+      D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
       if (lockState_.lockCount > 0u &&
           lockState_.lockMode == dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic) {
         lockState_.lockCount = 0u;
@@ -1404,10 +1412,10 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_INDEXBUFFER; }
   HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
     return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
-                        flags);
+                        flags, recorderLockRequired_);
   }
   HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
-    return unlockPeBuffer(b_, context_, wireObject_, lockState_);
+    return unlockPeBuffer(b_, context_, wireObject_, lockState_, recorderLockRequired_);
   }
   HRESULT STDMETHODCALLTYPE GetDesc(D3DINDEXBUFFER_DESC* pDesc) noexcept override {
     if (!pDesc) return D3DERR_INVALIDCALL;

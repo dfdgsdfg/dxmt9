@@ -1449,7 +1449,10 @@ Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`, `F-REC-1.3`,
   `dxmt9-pe-multithreaded-guard-audit`:
   1. **ST zero-lock refinement**: In single-threaded mode, the top-level
      boundary acquires zero mutexes (`lockDepth = 0`) and permits zero nested
-     re-entry (`reentryCount = 0`).
+     re-entry (`reentryCount = 0`). Child COM wrappers cache the immutable
+     `recorderLockRequired_` flag so ST mode skips out-of-line
+     `LockRecorderForChild`/`UnlockRecorderForChild` dispatch
+     (`child_cached_lock_mode_sound`).
   2. **MT exact single-depth refinement**: In `D3DCREATE_MULTITHREADED` mode,
      the top-level boundary acquires the recorder mutex once (`lockDepth = 1`)
      for the duration of the public call, with zero nested re-acquisition inside
@@ -1487,7 +1490,10 @@ Traceability: `R-CORE-REC-5.1`, `R-BACK-45.16`,
      helpers (`writeUmaFlatBankPayload`, `writeUmaSubbankPayload`,
      `writeUmaUpSlicePayload`, `computePendingConstBytesPayload`,
      `tryAppendZeroDeltaDrawRecord`, `tryAppendDirectSparseDrawRecord`,
-     `tryAppendDirectSparseDrawRecordSlow`) MUST execute with effect
+     `tryAppendDirectSparseDrawRecordSlow`, `writeRecordPayload`, and 0-lock
+     constant/state fast setters `applyConstShadowLiveNonVolatile`,
+     `setRenderStateFastNv`, `setTextureStageStateFastNv`,
+     `setSamplerStateFastNv`, `setTransformFastNv`) MUST execute with effect
      `⊑ RingPayload` inside `.textnv`, performing zero atomic loads, stores,
      fences, or cursor publications.
   2. **Release-publish bracket (`PublishedImpliesAdmitted`)**: The `.text`

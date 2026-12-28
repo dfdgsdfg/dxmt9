@@ -16,6 +16,7 @@ struct D3D9PeStateBlockContext {
   D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
   bool IsStateBlockRecordingForChild() const noexcept;
+  bool RecorderLockRequiredForChild() const noexcept;
   void LockRecorderForChild() noexcept;
   void UnlockRecorderForChild() noexcept;
   bool IsStateBlockRecorderPoisonedForChild() const noexcept;
@@ -32,6 +33,7 @@ struct D3D9PeStateBlockContext {
 
 struct D3D9PeBufferContext {
   D3D9DeviceImpl* device = nullptr;
+  bool RecorderLockRequiredForChild() const noexcept;
   void LockRecorderForChild() noexcept;
   void UnlockRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForChild() noexcept;
@@ -59,6 +61,7 @@ struct D3D9PeBufferContext {
 
 struct D3D9PeSurfaceTextureContext {
   D3D9DeviceImpl* device = nullptr;
+  bool RecorderLockRequiredForChild() const noexcept;
   void LockRecorderForChild() noexcept;
   void UnlockRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForChild() noexcept;
@@ -101,6 +104,7 @@ struct D3D9PeQueryContext {
 struct D3D9PePresentationContext {
   D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
+  bool RecorderLockRequiredForChild() const noexcept;
   void LockRecorderForChild() noexcept;
   void UnlockRecorderForChild() noexcept;
   D3D9PeSurfaceTextureContext* surfaceTextureContextForChild() noexcept;

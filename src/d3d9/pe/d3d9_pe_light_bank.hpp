@@ -2,6 +2,7 @@
 
 // @formal-binding: domain=pe lean=Dxmt9Semantics.FfpLightingSemantics
 
+#include "d3d9_pe_volatile_section.hpp"
 #include "dxmt9/device_c.h"
 
 #include <array>
@@ -64,7 +65,8 @@ public:
     return std::nullopt;
   }
 
-  SetLightResult setLight(std::uint32_t logicalIdx, const D9CLight& light) noexcept {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR SetLightResult setLight(std::uint32_t logicalIdx,
+                                                            const D9CLight& light) noexcept {
     auto it = lights_.find(logicalIdx);
     const bool unchanged =
         (it != lights_.end() && std::memcmp(&it->second, &light, sizeof(D9CLight)) == 0);
@@ -78,7 +80,8 @@ public:
     return SetLightResult{};
   }
 
-  LightEnableResult setLightEnable(std::uint32_t logicalIdx, bool enable) noexcept {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR LightEnableResult setLightEnable(std::uint32_t logicalIdx,
+                                                                     bool enable) noexcept {
     auto it = lights_.find(logicalIdx);
     if (it == lights_.end()) {
       it = lights_.emplace(logicalIdx, defaultLight()).first;

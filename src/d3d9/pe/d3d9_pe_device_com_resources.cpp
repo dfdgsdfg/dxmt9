@@ -623,7 +623,7 @@ HRESULT D3D9DeviceImpl::executeResetTransaction(D3DPRESENT_PARAMETERS* pPP,
       releaseRecordedStateBlockRefs();
     }
     setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
-    recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
+    recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockPrivateRef);
     deviceNotReset_ = false;
     inScene_ = false;
     resetCursorState();

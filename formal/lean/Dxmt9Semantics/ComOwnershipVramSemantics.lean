@@ -939,4 +939,59 @@ theorem buggy_indicator_drop_credit_before_pub_zero_refuted :
     (stepIndicatorDual good .releasePrivate).next = ⟨1, 1⟩ := by
   decide
 
+-- ============================================================================
+-- F-REC-1.4 / StateBlock private-ref staging & adoptPrivateRef conservation
+-- ============================================================================
+
+theorem dual_com_private_stage_adopt_conserves_refs
+    (pub priv : Nat) (hPub : 1 ≤ pub) (hPubBound : pub ≤ kDualRefMax)
+    (hPrivBound : priv < kDualRefMax) :
+    let t := planDualComTransition pub priv .acquirePrivate
+    t.valid = true ∧
+    t.nextPublic = pub ∧
+    t.nextPrivate = priv + 1 ∧
+    t.acquireParents = false ∧
+    t.releaseParents = false ∧
+    t.destroy = false := by
+  have hPubAnd : (pub &&& kDualRefMax) = pub :=
+    (Nat.and_two_pow_sub_one_eq_mod pub 32).trans
+      (Nat.mod_eq_of_lt (by unfold kDualRefMax at hPubBound; omega))
+  have hPrivAnd : (priv &&& kDualRefMax) = priv :=
+    (Nat.and_two_pow_sub_one_eq_mod priv 32).trans
+      (Nat.mod_eq_of_lt (by unfold kDualRefMax at hPrivBound; omega))
+  have hPubNe0 : pub ≠ 0 := by omega
+  have hPrivNeMax : priv ≠ kDualRefMax := Nat.ne_of_lt hPrivBound
+  simp only [planDualComTransition, hPubAnd, hPrivAnd,
+    beq_false_of_ne hPubNe0, beq_false_of_ne hPrivNeMax, Bool.false_and, Bool.false_or,
+    Bool.false_eq_true, ↓reduceIte]
+  exact ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
+
+theorem dual_com_private_stage_discard_conserves_refs
+    (pub priv : Nat) (hPub : 1 ≤ pub) (hPubBound : pub ≤ kDualRefMax)
+    (hPrivBound : priv < kDualRefMax) :
+    let t1 := planDualComTransition pub priv .acquirePrivate
+    let t2 := planDualComTransition t1.nextPublic t1.nextPrivate .releasePrivate
+    t2.valid = true ∧
+    t2.nextPublic = pub ∧
+    t2.nextPrivate = priv ∧
+    t2.acquireParents = false ∧
+    t2.releaseParents = false ∧
+    t2.destroy = false := by
+  have hStage := dual_com_private_stage_adopt_conserves_refs pub priv hPub hPubBound hPrivBound
+  dsimp only at hStage ⊢
+  rcases hStage with ⟨_, hNextPub, hNextPriv, _, _, _⟩
+  rw [hNextPub, hNextPriv]
+  have hPubAnd : (pub &&& kDualRefMax) = pub :=
+    (Nat.and_two_pow_sub_one_eq_mod pub 32).trans
+      (Nat.mod_eq_of_lt (by unfold kDualRefMax at hPubBound; omega))
+  have hPriv1And : ((priv + 1) &&& kDualRefMax) = priv + 1 :=
+    (Nat.and_two_pow_sub_one_eq_mod (priv + 1) 32).trans
+      (Nat.mod_eq_of_lt (by unfold kDualRefMax at hPrivBound; omega))
+  have hPubNe0 : pub ≠ 0 := by omega
+  have hPriv1Ne0 : priv + 1 ≠ 0 := Nat.succ_ne_zero priv
+  simp only [planDualComTransition, hPubAnd, hPriv1And,
+    beq_false_of_ne hPubNe0, beq_false_of_ne hPriv1Ne0, Bool.false_and, Bool.false_eq_true,
+    ↓reduceIte]
+  exact ⟨trivial, trivial, Nat.add_sub_cancel priv 1, trivial, trivial, trivial⟩
+
 end Dxmt9Semantics.ComOwnershipVram

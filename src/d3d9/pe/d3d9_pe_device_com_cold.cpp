@@ -173,7 +173,8 @@ D3D9DeviceImpl::~D3D9DeviceImpl() {
       static_cast<unsigned long long>(recorderState_.commandChunkRecords),
       static_cast<unsigned long long>(recorderState_.commandChunkBytes),
       static_cast<unsigned long long>(dxmt9::d3d9::pe::wireIdentityGetterCallCount()));
-  recorderState_.stateBlockTransaction.discardAll(d3d9PeReleaseStateBlockRef);
+  recorderState_.stateBlockTransaction.discardAll(d3d9PeReleaseStateBlockRef,
+                                                  d3d9PeReleaseStateBlockPrivateRef);
   dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, implicitWsiBinding_);
   releaseAllBound();
   drainAllDeferredUnixReleasesLocked();
@@ -905,49 +906,49 @@ HRESULT D3D9DeviceImpl::PrepareStateBlockApplyForChild(
         if constexpr (role == StateBlockApplyCategoryRole::StagedTexture) {
           values.forEach([&](std::size_t slot, auto value) {
             if (!recorderState_.stateBlockTransaction.stageTexture(
-                    stateBlockTextureSlotKey(slot), value, d3d9PeRetainStateBlockRef)) {
+                    stateBlockTextureSlotKey(slot), value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
         } else if constexpr (role == StateBlockApplyCategoryRole::StagedStreamSource) {
           values.forEach([&](std::size_t slot, const auto& value) {
             if (!recorderState_.stateBlockTransaction.stageStream(
-                    stateBlockStreamSlotKey(slot), value, d3d9PeRetainStateBlockRef)) {
+                    stateBlockStreamSlotKey(slot), value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
         } else if constexpr (role == StateBlockApplyCategoryRole::StagedVertexShader) {
           values.forEach([&](std::size_t, auto value) {
             if (!recorderState_.stateBlockTransaction.stageVertexShader(
-                    value, d3d9PeRetainStateBlockRef)) {
+                    value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
         } else if constexpr (role == StateBlockApplyCategoryRole::StagedPixelShader) {
           values.forEach([&](std::size_t, auto value) {
-            if (!recorderState_.stateBlockTransaction.stagePixelShader(value,
-                                                                       d3d9PeRetainStateBlockRef)) {
+            if (!recorderState_.stateBlockTransaction.stagePixelShader(
+                    value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
         } else if constexpr (role == StateBlockApplyCategoryRole::StagedIndexBuffer) {
           values.forEach([&](std::size_t, auto value) {
-            if (!recorderState_.stateBlockTransaction.stageIndexBuffer(value,
-                                                                       d3d9PeRetainStateBlockRef)) {
+            if (!recorderState_.stateBlockTransaction.stageIndexBuffer(
+                    value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
         } else if constexpr (role == StateBlockApplyCategoryRole::StagedRenderTarget) {
           values.forEach([&](std::size_t slot, auto value) {
             if (!recorderState_.stateBlockTransaction.stageRenderTarget(
-                    stateBlockRenderTargetSlotKey(slot), value, d3d9PeRetainStateBlockRef)) {
+                    stateBlockRenderTargetSlotKey(slot), value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
         } else if constexpr (role == StateBlockApplyCategoryRole::StagedDepthStencil) {
           values.forEach([&](std::size_t, auto value) {
             if (!recorderState_.stateBlockTransaction.stageDepthStencil(
-                    value, d3d9PeRetainStateBlockRef)) {
+                    value, d3d9PeRetainStateBlockPrivateRef)) {
               categoryHr = D3DERR_INVALIDCALL;
             }
           });
@@ -975,7 +976,7 @@ HRESULT D3D9DeviceImpl::PrepareStateBlockApplyForChild(
         }
       });
   if (FAILED(categoryHr)) {
-    recorderState_.stateBlockTransaction.discardPrepared(d3d9PeReleaseStateBlockRef);
+    recorderState_.stateBlockTransaction.discardPrepared(d3d9PeReleaseStateBlockPrivateRef);
     return categoryHr;
   }
   recorderState_.stateBlockTransaction.markApplyPrepared();
@@ -1158,7 +1159,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         auto* const taken =
             recorderState_.stateBlockTransaction.takeTexture(stateBlockTextureSlotKey(slot)).raw();
         if (textures_[slot] == taken) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (!replayThroughPe) {
             recorderState_.peState.maintenance().pendingTextureMask() &= ~(1u << slot);
           }
@@ -1166,8 +1167,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         }
         boundAutogenTextureSlots_.publish(slot, false);
         clearFastTextureTrust(slot);
-        setRef(textures_[slot], taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(textures_[slot], taken);
         D3D9PeValidatedTexture validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateTexture(textures_[slot], static_cast<IDirect3DDevice9*>(this),
@@ -1189,7 +1189,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         auto* const taken = staged.buffer.raw();
         auto& curBinding = recorderState_.peBindingView.streams[slot];
         if (streamSrc_[slot] == taken) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (curBinding.offset == staged.offset && curBinding.stride == staged.stride) {
             if (!replayThroughPe) {
               recorderState_.peState.maintenance().pendingStreamMask() &= ~(1u << slot);
@@ -1206,8 +1206,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
           return;
         }
         clearFastStreamTrust(slot);
-        setRef(streamSrc_[slot], taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(streamSrc_[slot], taken);
         D3D9PeValidatedVertexBuffer validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexBuffer(streamSrc_[slot],
@@ -1248,15 +1247,14 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       values.forEach([&](std::size_t, auto) {
         auto* const taken = recorderState_.stateBlockTransaction.takeVertexShader().raw();
         if (vs_ == taken) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (!replayThroughPe) {
             recorderState_.peState.maintenance().pendingVs() = false;
           }
           return;
         }
         clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotVs);
-        setRef(vs_, taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(vs_, taken);
         D3D9PeValidatedVertexShader validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateVertexShader(vs_, static_cast<IDirect3DDevice9*>(this),
@@ -1273,15 +1271,14 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       values.forEach([&](std::size_t, auto) {
         auto* const taken = recorderState_.stateBlockTransaction.takePixelShader().raw();
         if (ps_ == taken) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (!replayThroughPe) {
             recorderState_.peState.maintenance().pendingPs() = false;
           }
           return;
         }
         clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotPs);
-        setRef(ps_, taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(ps_, taken);
         D3D9PeValidatedPixelShader validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidatePixelShader(ps_, static_cast<IDirect3DDevice9*>(this),
@@ -1357,15 +1354,14 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       values.forEach([&](std::size_t, auto) {
         auto* const taken = recorderState_.stateBlockTransaction.takeIndexBuffer().raw();
         if (indexBuf_ == taken) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (!replayThroughPe) {
             recorderState_.peState.maintenance().pendingIb() = false;
           }
           return;
         }
         clearFastSingleTrust(PeProductionSemanticRecorderState::kFastSingleSlotIb);
-        setRef(indexBuf_, taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(indexBuf_, taken);
         D3D9PeValidatedIndexBuffer validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateIndexBuffer(indexBuf_, static_cast<IDirect3DDevice9*>(this),
@@ -1384,14 +1380,13 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
                                 .takeRenderTarget(stateBlockRenderTargetSlotKey(slot))
                                 .raw();
         if (rtSlots_[slot] == taken && rtSlotExplicit_[slot]) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (!replayThroughPe) {
             recorderState_.peState.maintenance().pendingRtMask() &= ~(1u << slot);
           }
           return;
         }
-        setRef(rtSlots_[slot], taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(rtSlots_[slot], taken);
         updateBoundAutogenRtSlot(static_cast<std::uint32_t>(slot), rtSlots_[slot]);
         D3D9PeValidatedSurface validated{};
         if (!validateForCommit([&] {
@@ -1412,14 +1407,13 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
       values.forEach([&](std::size_t, auto) {
         auto* const taken = recorderState_.stateBlockTransaction.takeDepthStencil().raw();
         if (dsSurface_ == taken && dsSurfaceExplicit_) {
-          if (taken) taken->Release();
+          if (taken) d3d9PeReleasePrivateRef(taken);
           if (!replayThroughPe) {
             recorderState_.peState.maintenance().pendingDs() = false;
           }
           return;
         }
-        setRef(dsSurface_, taken);
-        if (taken) taken->Release();
+        adoptPrivateRef(dsSurface_, taken);
         D3D9PeValidatedSurface validated{};
         if (!validateForCommit([&] {
               return D3D9PeValidateSurface(dsSurface_, static_cast<IDirect3DDevice9*>(this),

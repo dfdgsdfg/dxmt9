@@ -2,9 +2,12 @@
 #include "pe/d3d9_pe_cached_com_lifetime.hpp"
 #include "pe/d3d9_pe_dual_com_lifetime.hpp"
 #include "pe/d3d9_pe_volatile_section.hpp"
+#include "wire/d3d9_vertex_decl_codec.hpp"
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -704,6 +707,70 @@ void testImmutableOncePtrContract() {
   check(dxmt9::d3d9::pe::loadImmutableOncePtr(slot) == &kVtableA,
         "repeated publish is idempotent and does not overwrite");
 }
+
+void testDualComPrivateStageAdoptAndDiscard() {
+  dxmt9::d3d9::pe::DualComLifetime obj(1u, 0u);
+  int parentAcquires = 0;
+  int parentReleases = 0;
+  int destroys = 0;
+  // Stage a private ref for StateBlock apply without touching publicRefs or parent edges.
+  obj.acquirePrivate();
+  check(obj.publicRefs() == 1u && obj.privateRefs() == 1u,
+        "private stage adds private ref without perturbing publicRefs");
+  // Public 1->0 releases parent hold while private staged ref keeps object alive.
+  obj.releasePublicWithParents([&]() noexcept { ++parentReleases; },
+                               [&]() noexcept { ++destroys; });
+  check(obj.publicRefs() == 0u && obj.privateRefs() == 1u,
+        "staged private ref keeps wrapper alive after public 1->0");
+  check(parentReleases == 1 && destroys == 0, "parent released once, no premature destroy");
+  // Adopt into live slot (ownership transferred without AddRef/Release), then drop on slot clear.
+  check(!obj.tryReleasePrivateNonTerminal(), "final adopted private ref is terminal");
+  check(obj.releasePrivate(), "final private release destroys once");
+  ++destroys;
+  check(destroys == 1 && parentAcquires == 0, "exact conservation on stage/adopt/drop");
+
+  // Stage + discard path restores (pub, priv) identically.
+  dxmt9::d3d9::pe::DualComLifetime discardObj(2u, 1u);
+  discardObj.acquirePrivate();
+  check(discardObj.publicRefs() == 2u && discardObj.privateRefs() == 2u,
+        "stage increments privateRefs");
+  check(discardObj.tryReleasePrivateNonTerminal(), "discard of staged ref is non-terminal");
+  check(discardObj.publicRefs() == 2u && discardObj.privateRefs() == 1u,
+        "discard restores exact (pub, priv)");
+}
+
+void testVertexHalfToFloatExhaustive() {
+  auto refHalfToFloat = [](std::uint16_t value) noexcept -> float {
+    const std::uint32_t sign = value & 0x8000u;
+    const std::uint32_t exp = (value >> 10u) & 0x1fu;
+    const std::uint32_t mant = value & 0x3ffu;
+    float result = 0.0f;
+    if (exp == 0u) {
+      result = std::ldexp(static_cast<float>(mant), -24);
+    } else if (exp == 0x1fu) {
+      result = mant == 0u ? std::numeric_limits<float>::infinity()
+                          : std::numeric_limits<float>::quiet_NaN();
+    } else {
+      result = std::ldexp(static_cast<float>(1024u + mant), static_cast<int>(exp) - 25);
+    }
+    return sign ? -result : result;
+  };
+  for (std::uint32_t i = 0u; i <= 0xffffu; ++i) {
+    const auto h = static_cast<std::uint16_t>(i);
+    const float got = dxmt9::d3d9::vertexHalfToFloat(h);
+    const float expected = refHalfToFloat(h);
+    std::uint32_t gotBits = 0u;
+    std::uint32_t expBits = 0u;
+    std::memcpy(&gotBits, &got, sizeof(gotBits));
+    std::memcpy(&expBits, &expected, sizeof(expBits));
+    if (std::isnan(expected)) {
+      check(std::isnan(got) && ((gotBits & 0x80000000u) == (expBits & 0x80000000u)),
+            "vertexHalfToFloat NaN sign and class match reference");
+    } else {
+      check(gotBits == expBits, "vertexHalfToFloat bit-exact match against std::ldexp");
+    }
+  }
+}
 }  // namespace
 
 int main() {
@@ -721,6 +788,8 @@ int main() {
     testDualSlotBindingAcyclicityFvfCacheAndVdeclNonUaf();
     testDualComIndicatorSumMultithreadedStress();
     testImmutableOncePtrContract();
+    testDualComPrivateStageAdoptAndDiscard();
+    testVertexHalfToFloatExhaustive();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_com_cache_spec failed: " << failure.what() << '\n';
     return EXIT_FAILURE;

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -103,19 +104,25 @@ inline void vertexUnpackD3DColor(std::uint32_t color, float out[4]) noexcept {
 }
 
 [[nodiscard]] inline float vertexHalfToFloat(std::uint16_t value) noexcept {
-  const std::uint32_t sign = value & 0x8000u;
-  const std::uint32_t exponent = (value >> 10u) & 0x1fu;
-  const std::uint32_t mantissa = value & 0x3ffu;
-  float result = 0.0f;
-  if (exponent == 0u) {
-    result = std::ldexp(static_cast<float>(mantissa), -24);
-  } else if (exponent == 0x1fu) {
-    result = mantissa == 0u ? std::numeric_limits<float>::infinity()
-                            : std::numeric_limits<float>::quiet_NaN();
+  const std::uint32_t sign = (static_cast<std::uint32_t>(value) & 0x8000u) << 16u;
+  const std::uint32_t exp5 = (static_cast<std::uint32_t>(value) >> 10u) & 0x1fu;
+  const std::uint32_t mant10 = static_cast<std::uint32_t>(value) & 0x3ffu;
+  std::uint32_t bits = sign;
+  if (exp5 == 0u) {
+    if (mant10 != 0u) {
+      const std::uint32_t shift = static_cast<std::uint32_t>(std::countl_zero(mant10)) - 21u;
+      const std::uint32_t normMant = (mant10 << shift) & 0x3ffu;
+      const std::uint32_t exp32 = 113u - shift;
+      bits |= (exp32 << 23u) | (normMant << 13u);
+    }
+  } else if (exp5 == 0x1fu) {
+    bits |= 0x7f800000u | (mant10 == 0u ? 0u : 0x00400000u);
   } else {
-    result = std::ldexp(static_cast<float>(1024u + mantissa), static_cast<int>(exponent) - 25);
+    bits |= ((exp5 + 112u) << 23u) | (mant10 << 13u);
   }
-  return sign ? -result : result;
+  float result = 0.0f;
+  std::memcpy(&result, &bits, sizeof(result));
+  return result;
 }
 
 [[nodiscard]] inline std::uint16_t vertexFloatToHalf(float value) noexcept {

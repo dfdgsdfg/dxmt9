@@ -485,4 +485,56 @@ theorem buggy_draw_publish_before_admit_refuted :
     sGood.publishedCursor = 16 := by
   decide
 
+/-! ## Cached Child Lock Mode & IEEE-754 Half-to-Float Bit Conversion
+
+Proves that caching the immutable `recorderLockRequired_` flag on child COM
+wrappers preserves ST zero-lock / MT single-depth semantics (`F-REC-1.4`), and
+that pure bit-manipulation binary16→binary32 exponent mapping produces exact
+IEEE-754 ranges without `std::ldexp` / x87 instructions. -/
+
+def halfToFloatExp32 (exp5 mant10 clzMant : Nat) : Nat :=
+  if exp5 == 0 then
+    if mant10 == 0 then 0 else 113 - (clzMant - 21)
+  else if exp5 == 31 then
+    255
+  else
+    exp5 + 112
+
+theorem child_cached_lock_mode_sound (mode : SyncBoundaryMode) :
+    let lockRequired := mode == .mt
+    let s0 := initSyncBoundary mode
+    let s1 := stepSyncEnter s0 .childOp
+    let s2 := stepSyncLeave s1
+    legacyGuardSatisfied s0 = true ∧
+    legacyGuardSatisfied s1 = true ∧
+    legacyGuardSatisfied s2 = true ∧
+    (lockRequired = false → s1.lockDepth = 0 ∧ s1.reentryCount = 0) ∧
+    (lockRequired = true → s1.lockDepth = 1 ∧ s1.reentryCount = 0) := by
+  cases mode <;> simp [initSyncBoundary, stepSyncEnter, stepSyncLeave, legacyGuardSatisfied]
+
+theorem vertex_half_to_float_ieee_bits_sound
+    (exp5 mant10 clzMant : Nat) :
+    (exp5 = 0 ∧ mant10 = 0 → halfToFloatExp32 exp5 mant10 clzMant = 0) ∧
+    (exp5 = 0 ∧ 1 ≤ mant10 ∧ 22 ≤ clzMant ∧ clzMant ≤ 31 →
+      103 ≤ halfToFloatExp32 exp5 mant10 clzMant ∧
+      halfToFloatExp32 exp5 mant10 clzMant ≤ 112) ∧
+    (1 ≤ exp5 ∧ exp5 ≤ 30 →
+      113 ≤ halfToFloatExp32 exp5 mant10 clzMant ∧
+      halfToFloatExp32 exp5 mant10 clzMant ≤ 142) ∧
+    (exp5 = 31 → halfToFloatExp32 exp5 mant10 clzMant = 255) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rintro ⟨rfl, rfl⟩; rfl
+  · rintro ⟨rfl, hMant, hLo, hHi⟩
+    have hNe : mant10 ≠ 0 := by omega
+    simp only [halfToFloatExp32, beq_self_eq_true, ↓reduceIte, beq_false_of_ne hNe,
+      Bool.false_eq_true]
+    omega
+  · rintro ⟨hLo, hHi⟩
+    have hNe0 : exp5 ≠ 0 := by omega
+    have hNe31 : exp5 ≠ 31 := by omega
+    simp only [halfToFloatExp32, beq_false_of_ne hNe0, beq_false_of_ne hNe31,
+      Bool.false_eq_true, ↓reduceIte]
+    omega
+  · rintro rfl; rfl
+
 end Dxmt9Semantics.PeRecorder

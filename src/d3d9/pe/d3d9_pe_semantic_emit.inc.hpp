@@ -1151,9 +1151,11 @@ bool writeConstantPayload(std::span<const std::byte> source, const auto& slot,
 }
 
 template <PeSemanticRecordInputLike Input>
-bool writeRecordPayload(const Input& input, const PeSemanticRecordSlot& slot,
-                        std::span<std::byte> payload, std::size_t globalFirst,
-                        const auto& prepared) const noexcept {
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool writeRecordPayload(const Input& input,
+                                                          const PeSemanticRecordSlot& slot,
+                                                          std::span<std::byte> payload,
+                                                          std::size_t globalFirst,
+                                                          const auto& prepared) const noexcept {
   const auto& staged = stagedPeSemanticInput(input);
   std::size_t cursor = 0u;
   switch (slot.producer) {
@@ -1277,9 +1279,9 @@ bool writeRecordPayload(const Input& input, const PeSemanticRecordSlot& slot,
   return false;
 }
 
-bool writeRecordPayload(const PeSemanticSparsePlanRecordInput& input,
-                        const PeSemanticSparsePlanRecordStaging& slot, std::span<std::byte> payload,
-                        std::size_t globalFirst, const auto& prepared) noexcept {
+DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool writeRecordPayload(
+    const PeSemanticSparsePlanRecordInput& input, const PeSemanticSparsePlanRecordStaging& slot,
+    std::span<std::byte> payload, std::size_t globalFirst, const auto& prepared) noexcept {
   return writeSparsePlanPayload(input, slot, payload, globalFirst, prepared);
 }
 

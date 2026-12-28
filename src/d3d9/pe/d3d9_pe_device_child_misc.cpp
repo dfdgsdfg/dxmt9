@@ -584,6 +584,7 @@ class D3D9StateBlockImpl final : public IDirect3DStateBlock9 {
   std::atomic<ULONG> refs_{1};
   IDirect3DDevice9* device_;
   D3D9PeStateBlockContext* context_;
+  const bool recorderLockRequired_;
   StateBlockCaptureDisposition captureDisposition_ = StateBlockCaptureDisposition::All;
   // PE-side snapshot of transforms / shader constants / vdecl populated by
   // CaptureStateBlockShadowForChild on End/Capture and replayed by Apply.
@@ -594,7 +595,10 @@ class D3D9StateBlockImpl final : public IDirect3DStateBlock9 {
 public:
   D3D9StateBlockImpl(IDirect3DDevice9* device, D3D9PeStateBlockContext* recorder = nullptr,
                      StateBlockCaptureDisposition disposition = StateBlockCaptureDisposition::All)
-      : device_(device), context_(recorder), captureDisposition_(disposition) {
+      : device_(device),
+        context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
+        captureDisposition_(disposition) {
     // Snapshot the device's current PE shadow at construction so a
     // CreateStateBlock(D3DSBT_ALL) / EndStateBlock-produced block holds the
     // transforms / constants / vdecl the upstream tests check on Apply.
@@ -646,7 +650,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE Capture() noexcept override {
     dxmt9DeviceDebugLog("stateblock_capture sb=%p", this);
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (isChildStateBlockRecording(context_)) {
       return D3DERR_INVALIDCALL;
     }
@@ -709,7 +713,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE Apply() noexcept override {
     dxmt9DeviceDebugLog("stateblock_apply sb=%p", this);
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (isChildStateBlockRecording(context_)) {
       return D3DERR_INVALIDCALL;
     }
@@ -778,6 +782,7 @@ class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
   D9CSwapChain* sc_;
   IDirect3DDevice9* device_;
   D3D9PePresentationContext* context_;
+  const bool recorderLockRequired_;
   bool extended_ = false;
   bool isPrimary_ = false;
   bool tracksResetPoolDefault_ = false;
@@ -835,6 +840,7 @@ public:
       : sc_(sc),
         device_(device),
         context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
         extended_(extended),
         isPrimary_(isPrimary),
         tracksResetPoolDefault_(
@@ -921,7 +927,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst, HWND wnd,
                                     const RGNDATA* dirty, DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     dxmt9DeviceDebugLog("swapchain_present sc=%p wnd=%p flags=0x%x src=%s dst=%s dirty=%p", this,
                         wnd, (unsigned)flags, src ? "<custom>" : "<full>",
                         dst ? "<custom>" : "<full>", dirty);
@@ -966,7 +972,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* destination) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!destination || !device_) return D3DERR_INVALIDCALL;
 
     D3DSURFACE_DESC destinationDesc{};
@@ -1096,7 +1102,7 @@ public:
   // IDirect3DDevice9::GetBackBuffer call must match the prior
   // swapchain-level call).
   IDirect3DSurface9* acquireCachedBackBuffer(UINT idx) {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (auto it = cachedBackBuffers_.find(idx); it != cachedBackBuffers_.end()) {
       it->second->AddRef();
       return it->second;
@@ -1124,7 +1130,7 @@ public:
   HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT idx, D3DBACKBUFFER_TYPE,
                                           IDirect3DSurface9** ppS) noexcept override {
     if (!ppS) return D3DERR_INVALIDCALL;
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     dxmt9DeviceDebugLog("swapchain_get_back_buffer sc=%p idx=%u", this, idx);
     // Wine d3d9 test_swapchain_parameters: GetBackBuffer with an index
     // >= BackBufferCount returns D3DERR_INVALIDCALL and must NOT
@@ -1162,7 +1168,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetRasterStatus(D3DRASTER_STATUS* p) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!p) return S_OK;
     // Synthesize a monotonically-advancing ScanLine so apps that VBlank-poll do
     // not spin forever. dxmt9 has no real per-line vblank signal from Metal;
@@ -1181,7 +1187,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetDisplayMode(D3DDISPLAYMODE* p) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!p) return D3DERR_INVALIDCALL;
     dxmt9DeviceDebugLog("swapchain_get_display_mode sc=%p", this);
     D9CPresentParams cpp{};
@@ -1214,7 +1220,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPP) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!pPP) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp{};
     HRESULT hr = getPresentParamsCached(cpp);
@@ -1238,7 +1244,7 @@ public:
   }
 
   HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* pLastPresentCount) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!pLastPresentCount) return D3DERR_INVALIDCALL;
     UINT count = 0u;
     LARGE_INTEGER qpc{};
@@ -1249,7 +1255,7 @@ public:
 
   HRESULT STDMETHODCALLTYPE
   GetPresentStats(D3DPRESENTSTATS* pPresentationStatistics) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!pPresentationStatistics) return D3DERR_INVALIDCALL;
     UINT count = 0u;
     LARGE_INTEGER qpc{};
@@ -1265,7 +1271,7 @@ public:
 
   HRESULT STDMETHODCALLTYPE GetDisplayModeEx(D3DDISPLAYMODEEX* pMode,
                                              D3DDISPLAYROTATION* pRotation) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!pMode) return D3DERR_INVALIDCALL;
     if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
     D3DDISPLAYMODE mode{};

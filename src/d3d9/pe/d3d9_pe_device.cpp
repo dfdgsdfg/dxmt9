@@ -5,8 +5,56 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_sparse_iteration.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
+
+// F-REC-1.5: Pure 0-lock state fast-set helpers (`eff ⊑ RingPayload`) placed in
+// `.textnv` so high-frequency SetRenderState / SetTextureStageState /
+// SetSamplerState / SetTransform calls skip FEX software-TSO barriers.
+DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
+namespace {
+
+[[gnu::noinline]] SplitStateFastSetStatus setRenderStateFastNv(PeHotStateShadow& peState,
+                                                               RenderStateSlot key,
+                                                               DWORD value) noexcept {
+  return peState.transition().trySetRenderStateFast(key, value, D9C_DRAW_PACKET_MAX_RENDER_STATES);
+}
+
+[[gnu::noinline]] SplitStateFastSetStatus setTextureStageStateFastNv(PeHotStateShadow& peState,
+                                                                     TextureStageIndex stage,
+                                                                     TextureStageStateType type,
+                                                                     DWORD value) noexcept {
+  return peState.transition().trySetTextureStageStateFast(stage, type, value,
+                                                          D9C_DRAW_PACKET_MAX_TSS);
+}
+
+[[gnu::noinline]] SplitStateFastSetStatus setSamplerStateFastNv(PeHotStateShadow& peState,
+                                                                SamplerIndex sampler,
+                                                                SamplerStateType type,
+                                                                DWORD value) noexcept {
+  return peState.transition().trySetSamplerStateFast(sampler, type, value,
+                                                     D9C_DRAW_PACKET_MAX_SAMPLER);
+}
+
+[[gnu::noinline]] SplitStateFastSetStatus setTransformFastNv(PeHotStateShadow& peState,
+                                                             TransformState key,
+                                                             const D9CMatrix& wireM) noexcept {
+  D9CMatrix liveValue{};
+  const bool liveContains = peState.transformShadowTyped().get(key, liveValue);
+  if (liveContains && std::memcmp(&liveValue, &wireM, sizeof(D9CMatrix)) == 0) {
+    return SplitStateFastSetStatus::Unchanged;
+  }
+  if (!peState.pendingTransformsTyped().contains(key) &&
+      peState.pendingTransformsTyped().size() >= D9C_DRAW_PACKET_MAX_TRANSFORMS) {
+    return SplitStateFastSetStatus::NeedBarrier;
+  }
+  peState.transition().setTransform(key, wireM);
+  return SplitStateFastSetStatus::Applied;
+}
+
+}  // namespace
+DXMT9_PE_EFFECT_RING_PAYLOAD_END
 
 // QueryInterface is the key function, so the retained inline hot entries
 // (including D3D9DeviceImpl::Present) and the vtable are emitted by this TU.
@@ -111,8 +159,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderState(D3DRENDERSTATETYPE stat
       return requestReszDepthResolve();
     }
     const RenderStateSlot renderKey = renderStateSlotKey(static_cast<DWORD>(state));
-    const auto status = recorderState_.peState.transition().trySetRenderStateFast(
-        renderKey, value, D9C_DRAW_PACKET_MAX_RENDER_STATES);
+    const auto status = setRenderStateFastNv(recorderState_.peState, renderKey, value);
     if (__builtin_expect(status != SplitStateFastSetStatus::NeedBarrier, 1)) {
       return S_OK;
     }
@@ -155,8 +202,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
   const TextureStageIndex stageKey = textureStageIndexKey(stage);
   const TextureStageStateType typeKey = textureStageStateTypeKey(static_cast<uint32_t>(type));
   if (__builtin_expect(isIdlePhase || !recorderState_.stateBlockTransaction.isRecording(), 1)) {
-    const auto status = recorderState_.peState.transition().trySetTextureStageStateFast(
-        stageKey, typeKey, value, D9C_DRAW_PACKET_MAX_TSS);
+    const auto status =
+        setTextureStageStateFastNv(recorderState_.peState, stageKey, typeKey, value);
     if (__builtin_expect(status != SplitStateFastSetStatus::NeedBarrier, 1)) {
       return S_OK;
     }
@@ -222,8 +269,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler, D3DSAMP
     return S_OK;
   }
   if (__builtin_expect(isIdlePhase || !recorderState_.stateBlockTransaction.isRecording(), 1)) {
-    const auto status = recorderState_.peState.transition().trySetSamplerStateFast(
-        samplerIndexKeyVal, stateTypeKeyVal, value, D9C_DRAW_PACKET_MAX_SAMPLER);
+    const auto status = setSamplerStateFastNv(recorderState_.peState, samplerIndexKeyVal,
+                                              stateTypeKeyVal, value);
     if (__builtin_expect(status != SplitStateFastSetStatus::NeedBarrier, 1)) {
       return S_OK;
     }
@@ -1323,9 +1370,9 @@ StateBlockDepthStencilRef D3D9DeviceImpl::stateBlockDepthStencilRef(
 
 void D3D9DeviceImpl::discardPreparedStateBlockApply() noexcept {
   if (recorderState_.stateBlockTransaction.isApplyPrepared()) {
-    recorderState_.stateBlockTransaction.failPreparedApply(d3d9PeReleaseStateBlockRef);
+    recorderState_.stateBlockTransaction.failPreparedApply(d3d9PeReleaseStateBlockPrivateRef);
   } else {
-    recorderState_.stateBlockTransaction.discardPrepared(d3d9PeReleaseStateBlockRef);
+    recorderState_.stateBlockTransaction.discardPrepared(d3d9PeReleaseStateBlockPrivateRef);
   }
 }
 
@@ -1343,7 +1390,8 @@ __attribute__((noinline)) HRESULT D3D9DeviceImpl::failRecorder(HRESULT hr,
                                                                bool enterNotReset) noexcept {
   clearSemanticRecordInput();
   (void)recorderState_.chunkTransaction.poison();
-  recorderState_.stateBlockTransaction.poison(d3d9PeReleaseStateBlockRef);
+  recorderState_.stateBlockTransaction.poison(d3d9PeReleaseStateBlockRef,
+                                              d3d9PeReleaseStateBlockPrivateRef);
   if (enterNotReset && dxmt9::d3d9::generated::resetFailureEntersNotReset(extended_)) {
     deviceNotReset_ = true;
   }
@@ -2583,6 +2631,16 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
   }
 
   const TransformState key = transformStateKey(stateKey);
+  if (__builtin_expect(recorderState_.stateBlockTransaction.isIdle(), 1)) {
+    const auto status = setTransformFastNv(recorderState_.peState, key, wireM);
+    if (__builtin_expect(status != SplitStateFastSetStatus::NeedBarrier, 1)) {
+      return S_OK;
+    }
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+    recorderState_.peState.transition().setTransform(key, wireM);
+    return S_OK;
+  }
   D9CMatrix liveValue{};
   const bool liveContains = recorderState_.peState.transformShadowTyped().get(key, liveValue);
   const bool liveEquals = liveContains && matrixEquals(liveValue, wireM);

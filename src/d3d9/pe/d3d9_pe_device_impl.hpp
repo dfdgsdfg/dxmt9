@@ -665,6 +665,34 @@ private:
     if (prev) d3d9PeReleasePrivateRef(prev);
   }
 
+  template <typename T>
+  static void adoptPrivateRef(T*& slot, T* ownedPrivateRef) noexcept {
+    if (slot == ownedPrivateRef) {
+      if (ownedPrivateRef) d3d9PeReleasePrivateRef(ownedPrivateRef);
+      return;
+    }
+    T* const prev = slot;
+    slot = ownedPrivateRef;
+    if (prev) d3d9PeReleasePrivateRef(prev);
+  }
+
+  struct RetainStateBlockPrivateRef {
+    template <typename Ref>
+    void operator()(Ref value) const noexcept {
+      if (auto* object = value.raw()) d3d9PeAcquirePrivateRef(object);
+    }
+  };
+
+  struct ReleaseStateBlockPrivateRef {
+    template <typename Ref>
+    void operator()(Ref value) const noexcept {
+      if (auto* object = value.raw()) d3d9PeReleasePrivateRef(object);
+    }
+  };
+
+  static constexpr RetainStateBlockPrivateRef d3d9PeRetainStateBlockPrivateRef{};
+  static constexpr ReleaseStateBlockPrivateRef d3d9PeReleaseStateBlockPrivateRef{};
+
   void clearFastTextureTrust(std::size_t slot) noexcept {
     if (semanticRecorderState_) {
       semanticRecorderState_->fastTextureSlotMask &= ~(std::uint32_t{1u} << slot);
@@ -1226,14 +1254,9 @@ private:
       ConstShadow& live, StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
       std::uint32_t start, std::uint32_t count, const void* data) noexcept {
     if (__builtin_expect(recorderState_.stateBlockTransaction.isIdle(), 1)) {
-      return ValidatedConstWrite<ElemSize>::template withCheckedRange<MaxRegisters>(
-          start, count, data,
-          [&](const auto& write) __attribute__((always_inline)) noexcept -> HRESULT {
-            write.applyLive(live);
-            return S_OK;
-          },
-          []() noexcept -> HRESULT { return S_OK; },
-          []() noexcept -> HRESULT { return D3DERR_INVALIDCALL; });
+      const auto status =
+          applyConstShadowLiveNonVolatile<ElemSize, MaxRegisters>(live, start, count, data);
+      return __builtin_expect(status == ConstWriteNvStatus::Ok, 1) ? S_OK : D3DERR_INVALIDCALL;
     }
     if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
     return ValidatedConstWrite<ElemSize>::template withCheckedRange<MaxRegisters>(

@@ -36,11 +36,11 @@ struct PeAutogenMipmapState {
   }
 };
 
-static DWORD setTextureLod(D3D9PeSurfaceTextureContext* context,
+static DWORD setTextureLod(D3D9PeSurfaceTextureContext* context, bool lockRequired,
                            const dxmt9::d3d9::pe::TextureRef& wireObject, D9CTexture* texture,
                            const D9CSurfaceDesc& level0Desc, bool level0DescValid, DWORD levelCount,
                            DWORD& lod, DWORD value) {
-  D3D9PeChildOperationGuard operation(context);
+  D3D9PeChildOperationGuard operation(lockRequired ? context : nullptr);
   const bool managedTexture =
       level0DescValid ? level0Desc.pool == D3DPOOL_MANAGED : textureIsManaged(texture);
   if (!managedTexture) {
@@ -155,6 +155,7 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
+  const bool recorderLockRequired_;
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool tracksDefaultPool_ = false;
@@ -196,6 +197,7 @@ public:
       : t_(t),
         device_(device),
         context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
         vidmemChargedBytes_(vidmemChargedBytes),
         localKmtResource_(localKmtResource),
         destroyKmtResource_(destroyKmtResource),
@@ -232,7 +234,7 @@ public:
   ~D3D9TextureImpl() {
     subresourceLocks_.abortActiveUmaLocks([&]() noexcept {
       if (context_) {
-        D3D9PeChildOperationGuard operation(context_);
+        D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
         context_->AbortPeTextureUmaUploadForChild();
       }
     });
@@ -336,25 +338,25 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_TEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
-    return setTextureLod(context_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
                          lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return levelCount_; }
   HRESULT STDMETHODCALLTYPE SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return setAutoGenFilter(autoGenFilter_, filter);
   }
   D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE GetAutoGenFilterType() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     // Why: Wine oracle dlls/d3d9/texture.c::d3d9_texture_2d_GenerateMipSubLevels
     // -> d3d9_texture_gen_auto_mipmap only regenerates mips when the texture
     // carries D3DUSAGE_AUTOGENMIPMAP (gated via D3D9_TEXTURE_MIPMAP_DIRTY,
@@ -392,7 +394,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetSurfaceLevel(UINT level, IDirect3DSurface9** ppS) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!ppS) return D3DERR_INVALIDCALL;
     *ppS = nullptr;
     dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u", this, level);
@@ -482,7 +484,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockRect(UINT level, D3DLOCKED_RECT* pLR, const RECT* pRect,
                                      DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!pLR) return D3DERR_INVALIDCALL;
     // Wine d3d9 conformance (test_resource_lock_error_policy /
     // check_texture_lock_policy): reject an out-of-range level, an
@@ -612,7 +614,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(UINT level) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     // Wine d3d9 conformance: Unlock-with-invalid-level returns
     // INVALIDCALL before reaching the recorder flush.
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
@@ -705,6 +707,7 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
+  const bool recorderLockRequired_;
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool tracksDefaultPool_ = false;
@@ -731,6 +734,7 @@ public:
       : t_(t),
         device_(device),
         context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
         level0Desc_(seededDesc ? *seededDesc : D9CSurfaceDesc{}),
         level0DescValid_(
             t_ && (seededDesc != nullptr || SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_)))),
@@ -752,7 +756,7 @@ public:
   ~D3D9CubeTextureImpl() {
     subresourceLocks_.abortActiveUmaLocks([&]() noexcept {
       if (context_) {
-        D3D9PeChildOperationGuard operation(context_);
+        D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
         context_->AbortPeTextureUmaUploadForChild();
       }
     });
@@ -855,25 +859,25 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_CUBETEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
-    return setTextureLod(context_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
                          lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return levelCount_; }
   HRESULT STDMETHODCALLTYPE SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return setAutoGenFilter(autoGenFilter_, filter);
   }
   D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE GetAutoGenFilterType() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     // Why: Wine oracle dlls/d3d9/texture.c::d3d9_texture_cube_GenerateMipSubLevels
     // shares d3d9_texture_gen_auto_mipmap with the 2D path; the dirty-flag
     // gating only fires for D3DUSAGE_AUTOGENMIPMAP textures. Mirror that
@@ -910,7 +914,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT level,
                                               IDirect3DSurface9** ppS) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!ppS) return D3DERR_INVALIDCALL;
     *ppS = nullptr;
     dxmt9DeviceDebugLog("cube_get_surface_level this=%p face=%u level=%u", this,
@@ -1001,7 +1005,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT* pLR,
                                      const RECT* pRect, DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!pLR) return D3DERR_INVALIDCALL;
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx)) return D3DERR_INVALIDCALL;
@@ -1110,7 +1114,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(D3DCUBEMAP_FACES face, UINT level) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx)) return D3DERR_INVALIDCALL;
     auto* const lockSlot = subresourceLocks_.slot(idx);
@@ -1186,6 +1190,7 @@ class D3D9VolumeImpl final : public IDirect3DVolume9 {
   IDirect3DDevice9* device_;
   IUnknown* container_;
   D3D9PeSurfaceTextureContext* context_;
+  const bool recorderLockRequired_;
   UINT level_;
   bool isExtendedDevice_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
@@ -1202,6 +1207,7 @@ public:
         device_(device),
         container_(container),
         context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
         level_(level),
         wireObject_(ownerWireObject) {
     if (device_) {
@@ -1267,7 +1273,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockBox(D3DLOCKED_BOX* locked, const D3DBOX* box,
                                     DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!locked) return D3DERR_INVALIDCALL;
     D9CSurfaceDesc desc{};
     if (SUCCEEDED(textureLevelDesc(t_, level_, &desc))) {
@@ -1286,7 +1292,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     const HRESULT hr = unlockTextureBox(t_, level_, wireObject_, context_);
 
     return hr;
@@ -1301,6 +1307,7 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
+  const bool recorderLockRequired_;
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool tracksDefaultPool_ = false;
@@ -1322,6 +1329,7 @@ public:
       : t_(t),
         device_(device),
         context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
         level0Desc_(seededDesc ? *seededDesc : D9CSurfaceDesc{}),
         level0DescValid_(
             t_ && (seededDesc != nullptr || SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_)))),
@@ -1429,25 +1437,25 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VOLUMETEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
-    return setTextureLod(context_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
+    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
                          lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override { return levelCount_; }
   HRESULT STDMETHODCALLTYPE SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return setAutoGenFilter(autoGenFilter_, filter);
   }
   D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE GetAutoGenFilterType() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     return autoGenFilter_;
   }
   void STDMETHODCALLTYPE GenerateMipSubLevels() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     // Why: Wine oracle dlls/d3d9/texture.c::d3d9_texture_volume_GenerateMipSubLevels
     // shares the same d3d9_texture_gen_auto_mipmap path as the 2D and cube
     // variants. Volume textures honour the D3DUSAGE_AUTOGENMIPMAP gate
@@ -1479,7 +1487,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE GetVolumeLevel(UINT level,
                                            IDirect3DVolume9** ppVolume) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!ppVolume) return D3DERR_INVALIDCALL;
     *ppVolume = nullptr;
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
@@ -1497,7 +1505,7 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockBox(UINT level, D3DLOCKED_BOX* locked, const D3DBOX* box,
                                     DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (!locked) return D3DERR_INVALIDCALL;
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
     // Wine d3d9 conformance:
@@ -1527,7 +1535,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
     const HRESULT hr = unlockTextureBox(t_, level, wireObject_, context_);
     if (SUCCEEDED(hr) && level == 0u) autogenState_.markDirty();

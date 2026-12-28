@@ -38,6 +38,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   IDirect3DDevice9* device_;
   IUnknown* container_;
   D3D9PeSurfaceTextureContext* context_;
+  const bool recorderLockRequired_;
   D9CSurfaceDesc desc_{};
   bool descValid_ = false;
   HDC dc_ = nullptr;
@@ -171,6 +172,7 @@ public:
         device_(device),
         container_(container),
         context_(recorder),
+        recorderLockRequired_(recorder && recorder->RecorderLockRequiredForChild()),
         lockSlot_(sharedLockSlot ? sharedLockSlot : &localLockSlot_),
         umaSync_(sharedUmaSync ? sharedUmaSync : &localUmaSync_),
         parentTextureWire_(parentTexture ? *parentTexture : dxmt9::d3d9::pe::TextureRef{}),
@@ -273,11 +275,11 @@ public:
     const bool hadDcLock = dcHoldsLock_;
     destroyDc();
     if (hadDcLock) {
-      D3D9PeChildOperationGuard operation(context_);
+      D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
       (void)unlockRectInternal(/*fromReleaseDc=*/true);
     }
     if (lockSlot_ == &localLockSlot_ && localLockSlot_.isUmaLocked() && context_) {
-      D3D9PeChildOperationGuard operation(context_);
+      D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
       localLockSlot_.transitionToIdle();
       context_->AbortPeTextureUmaUploadForChild();
     }
@@ -654,17 +656,17 @@ public:
   }
   HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* pLR, const RECT* pRect,
                                      DWORD flags) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (dc_ || lockSlot_->isDcActive()) return D3DERR_INVALIDCALL;
     return lockRectInternal(pLR, pRect, flags, /*allowUmaFastPath=*/true);
   }
   HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     if (dc_ || lockSlot_->isDcActive()) return D3DERR_INVALIDCALL;
     return unlockRectInternal(/*fromReleaseDc=*/false);
   }
   HRESULT STDMETHODCALLTYPE GetDC(HDC* phdc) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     dxmt9DeviceDebugLog("surface_get_dc surface=%p phdc=%p", this, phdc);
     if (!phdc) return D3DERR_INVALIDCALL;
     // nonlockable_backbuffer_getdc_policy: GetDC on a non-lockable
@@ -805,7 +807,7 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE ReleaseDC(HDC hdc) noexcept override {
-    D3D9PeChildOperationGuard operation(context_);
+    D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
     dxmt9DeviceDebugLog("surface_release_dc surface=%p hdc=%p", this, hdc);
     if (!dc_ || hdc != dc_) return D3DERR_INVALIDCALL;
     if (dcHoldsLock_) {

@@ -388,15 +388,24 @@ public:
     phase_ = plan.next();
   }
 
-  template <typename Release>
-    requires PeStateBlockNothrowRelease<Release>
-  void poison(Release&& release) noexcept {
+  template <typename ReleaseRecorded, typename ReleaseStaged>
+    requires(PeStateBlockNothrowRelease<ReleaseRecorded> &&
+             PeStateBlockNothrowRelease<ReleaseStaged>)
+  void poison(ReleaseRecorded&& releaseRecorded, ReleaseStaged&& releaseStaged) noexcept {
     const auto plan = transition(PeStateBlockEvent::PoisonRequested);
     if (!plan.valid()) return;
     (void)invalidateRecorderCapabilities();
-    if (plan.candidateEffect() == PeStateBlockCandidateEffect::Discard) discardRecorded(release);
-    if (plan.stagedRefEffect() == PeStateBlockStagedRefEffect::Release) discardPrepared(release);
+    if (plan.candidateEffect() == PeStateBlockCandidateEffect::Discard)
+      discardRecorded(releaseRecorded);
+    if (plan.stagedRefEffect() == PeStateBlockStagedRefEffect::Release)
+      discardPrepared(releaseStaged);
     phase_ = plan.next();
+  }
+
+  template <typename Release>
+    requires PeStateBlockNothrowRelease<Release>
+  void poison(Release&& release) noexcept {
+    poison(release, release);
   }
 
   void markApplyPrepared() noexcept {
@@ -436,15 +445,24 @@ public:
 
   void resetFailed() noexcept { phase_ = transition(PeStateBlockEvent::ResetFailed).next(); }
 
-  template <typename Release>
-    requires PeStateBlockNothrowRelease<Release>
-  void discardAll(Release&& release) noexcept {
+  template <typename ReleaseRecorded, typename ReleaseStaged>
+    requires(PeStateBlockNothrowRelease<ReleaseRecorded> &&
+             PeStateBlockNothrowRelease<ReleaseStaged>)
+  void discardAll(ReleaseRecorded&& releaseRecorded, ReleaseStaged&& releaseStaged) noexcept {
     const auto plan = transition(PeStateBlockEvent::Teardown);
     if (!plan.valid()) return;
     (void)invalidateRecorderCapabilities();
-    if (plan.candidateEffect() == PeStateBlockCandidateEffect::Discard) discardRecorded(release);
-    if (plan.stagedRefEffect() == PeStateBlockStagedRefEffect::Release) discardPrepared(release);
+    if (plan.candidateEffect() == PeStateBlockCandidateEffect::Discard)
+      discardRecorded(releaseRecorded);
+    if (plan.stagedRefEffect() == PeStateBlockStagedRefEffect::Release)
+      discardPrepared(releaseStaged);
     phase_ = plan.next();
+  }
+
+  template <typename Release>
+    requires PeStateBlockNothrowRelease<Release>
+  void discardAll(Release&& release) noexcept {
+    discardAll(release, release);
   }
 
   template <typename Retain>
