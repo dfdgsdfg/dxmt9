@@ -5,6 +5,7 @@
 #include "d3d9_pe_device_impl.hpp"
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_internal_fast_iface.hpp"
+#include "d3d9_pe_nv_plane.hpp"
 #include "d3d9_pe_sparse_iteration.hpp"
 #include "d3d9_pe_volatile_section.hpp"
 #include "wire/generated/d3d9_format_layout_tables.generated.hpp"
@@ -1870,35 +1871,123 @@ bool D3D9DeviceImpl::pendingChunkReferencesBuffer(const dxmt9::d3d9::pe::BufferR
   return owner && owner->referencesBuffer(buffer);
 }
 
-HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT count,
-                                                    const void* data, UINT stride) {
-  if (stride == 0u) return D3DERR_INVALIDCALL;
-  std::uint32_t vertexBytes = 0;
-  if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), stride, vertexBytes) ||
-      (vertexBytes != 0 && !data)) {
-    return D3DERR_INVALIDCALL;
+namespace {
+// F-REC-1.7 Plane 1 (.textnv, eff <= RingPayload): non-volatile argument
+// validation, byte-count sizing, and wire-header/payload staging for DrawUP.
+DXMT9_PE_NV_PLANE_BEGIN
+
+[[nodiscard]] static inline bool checkedUpByteCountNv(std::optional<std::uint32_t> count,
+                                                      std::uint32_t stride,
+                                                      std::uint32_t& bytes) noexcept {
+  if (!count) return false;
+  const std::uint64_t total = static_cast<std::uint64_t>(*count) * stride;
+  if (total > 0xffffffffull) return false;
+  bytes = static_cast<std::uint32_t>(total);
+  return true;
+}
+
+[[nodiscard]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    dxmt9::d3d9::pe::PeNvDrawUpOutcome
+    stageDrawPrimitiveUpHeaderNv(D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride,
+                                 D9CCommandChunkWireDrawHeader& outHeader,
+                                 dxmt9::d3d9::pe::PeDrawPayloads& outPayloads) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvDrawUpOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvDrawUpCommitIntent;
+  using Fallback = dxmt9::d3d9::pe::PeNvDrawUpFallback;
+  if (stride == 0u) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
   }
-  D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
-  zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
-  zeroDeltaHeader.primitiveCount = count;
-  zeroDeltaHeader.stride = stride;
-  const dxmt9::d3d9::pe::PeDrawPayloads payloads{
+  std::uint32_t vertexBytes = 0u;
+  if (!checkedUpByteCountNv(dxmt9::d3d9::generated::checkedPrimitiveVertexCount(
+                                static_cast<std::uint32_t>(type), count),
+                            stride, vertexBytes) ||
+      (vertexBytes != 0u && !data)) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  outHeader = {};
+  outHeader.primitiveType = static_cast<std::uint32_t>(type);
+  outHeader.primitiveCount = count;
+  outHeader.stride = stride;
+  outPayloads = {
       .upVertex = std::span<const std::byte>(static_cast<const std::byte*>(data), vertexBytes),
   };
+  return Outcome::needsCommit(Commit{
+      .payloadBytes = vertexBytes,
+      .requiresReleasePublish = true,
+      .requiresFlushAfter = false,
+  });
+}
+
+[[nodiscard]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    dxmt9::d3d9::pe::PeNvDrawUpOutcome
+    stageDrawIndexedPrimitiveUpHeaderNv(D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices,
+                                        UINT count, const void* indexData, D3DFORMAT indexFormat,
+                                        const void* vertexData, UINT stride,
+                                        D9CCommandChunkWireDrawHeader& outHeader,
+                                        dxmt9::d3d9::pe::PeDrawPayloads& outPayloads) noexcept {
+  using Outcome = dxmt9::d3d9::pe::PeNvDrawUpOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvDrawUpCommitIntent;
+  using Fallback = dxmt9::d3d9::pe::PeNvDrawUpFallback;
+  if (stride == 0u || numVertices == 0u || !indexData ||
+      (indexFormat != D3DFMT_INDEX16 && indexFormat != D3DFMT_INDEX32) ||
+      minVertex > 0xffffffffu - numVertices) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  const UINT indexSize = indexFormat == D3DFMT_INDEX32 ? 4u : 2u;
+  std::uint32_t indexBytes = 0u;
+  std::uint32_t vertexBytes = 0u;
+  if (!checkedUpByteCountNv(dxmt9::d3d9::generated::checkedPrimitiveVertexCount(
+                                static_cast<std::uint32_t>(type), count),
+                            indexSize, indexBytes) ||
+      !checkedUpByteCountNv(minVertex + numVertices, stride, vertexBytes) ||
+      (indexBytes != 0u && !indexData) || (vertexBytes != 0u && !vertexData)) {
+    return Outcome::needsFallback(Fallback::InvalidArgs);
+  }
+  outHeader = {};
+  outHeader.primitiveType = static_cast<std::uint32_t>(type);
+  outHeader.minVertex = minVertex;
+  outHeader.numVertices = numVertices;
+  outHeader.primitiveCount = count;
+  outHeader.stride = stride;
+  outHeader.indexFormat = static_cast<std::uint32_t>(indexFormat);
+  outPayloads = {
+      .upIndex = std::span<const std::byte>(static_cast<const std::byte*>(indexData), indexBytes),
+      .upVertex =
+          std::span<const std::byte>(static_cast<const std::byte*>(vertexData), vertexBytes),
+  };
+  return Outcome::needsCommit(Commit{
+      .payloadBytes = indexBytes + vertexBytes,
+      .requiresReleasePublish = true,
+      .requiresFlushAfter = false,
+  });
+}
+
+DXMT9_PE_NV_PLANE_END
+}  // namespace
+
+HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT count,
+                                                    const void* data, UINT stride) {
+  D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
+  dxmt9::d3d9::pe::PeDrawPayloads payloads{};
+  const auto nvOutcome =
+      stageDrawPrimitiveUpHeaderNv(type, count, data, stride, zeroDeltaHeader, payloads);
+  if (__builtin_expect(nvOutcome.isNeedsFallback(), 0)) {
+    return D3DERR_INVALIDCALL;
+  }
   const HRESULT fastHr = appendDrawRecordFast(
       dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitiveUp,
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, kStableDrawPrimitiveUPCadenceBytes + vertexBytes,
-      zeroDeltaHeader, payloads);
+      D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+      kStableDrawPrimitiveUPCadenceBytes + nvOutcome.commit.payloadBytes, zeroDeltaHeader,
+      payloads);
   if (fastHr != S_FALSE) {
     return fastHr;
   }
   return appendDrawPrimitiveUPRecordWithFvf(type, count, data, stride, false, 0);
 }
 
-HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type, UINT count,
-                                                           const void* data, UINT stride,
-                                                           bool overrideFvf, DWORD packetFvf,
-                                                           bool overrideVertexShaderNull) {
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(
+    D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride, bool overrideFvf,
+    DWORD packetFvf, bool overrideVertexShaderNull) {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT queryHr = prepareQuerySubmissionForDrawLocked();
@@ -1998,38 +2087,19 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
                                                            const void* indexData,
                                                            D3DFORMAT indexFormat,
                                                            const void* vertexData, UINT stride) {
-  if (stride == 0u || numVertices == 0u || !indexData ||
-      (indexFormat != D3DFMT_INDEX16 && indexFormat != D3DFMT_INDEX32)) {
-    return D3DERR_INVALIDCALL;
-  }
-  const UINT indexSize = indexFormat == D3DFMT_INDEX32 ? 4u : 2u;
-  std::uint32_t indexBytes = 0;
-  std::uint32_t vertexBytes = 0;
-  if (minVertex > 0xffffffffu - numVertices) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (!checkedByteCount(checkedPrimitiveVertexCountOpt(type, count), indexSize, indexBytes) ||
-      !checkedByteCount(minVertex + numVertices, stride, vertexBytes) ||
-      (indexBytes != 0 && !indexData) || (vertexBytes != 0 && !vertexData)) {
-    return D3DERR_INVALIDCALL;
-  }
   D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
-  zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
-  zeroDeltaHeader.minVertex = minVertex;
-  zeroDeltaHeader.numVertices = numVertices;
-  zeroDeltaHeader.primitiveCount = count;
-  zeroDeltaHeader.stride = stride;
-  zeroDeltaHeader.indexFormat = static_cast<std::uint32_t>(indexFormat);
-  const dxmt9::d3d9::pe::PeDrawPayloads payloads{
-      .upIndex = std::span<const std::byte>(static_cast<const std::byte*>(indexData), indexBytes),
-      .upVertex =
-          std::span<const std::byte>(static_cast<const std::byte*>(vertexData), vertexBytes),
-  };
-  const HRESULT fastHr =
-      appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitiveUp,
-                           D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
-                           kStableDrawIndexedPrimitiveUPCadenceBytes + indexBytes + vertexBytes,
-                           zeroDeltaHeader, payloads);
+  dxmt9::d3d9::pe::PeDrawPayloads payloads{};
+  const auto nvOutcome = stageDrawIndexedPrimitiveUpHeaderNv(
+      type, minVertex, numVertices, count, indexData, indexFormat, vertexData, stride,
+      zeroDeltaHeader, payloads);
+  if (__builtin_expect(nvOutcome.isNeedsFallback(), 0)) {
+    return D3DERR_INVALIDCALL;
+  }
+  const HRESULT fastHr = appendDrawRecordFast(
+      dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitiveUp,
+      D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
+      kStableDrawIndexedPrimitiveUPCadenceBytes + nvOutcome.commit.payloadBytes, zeroDeltaHeader,
+      payloads);
   if (fastHr != S_FALSE) {
     return fastHr;
   }
@@ -2037,7 +2107,7 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
                                                    indexFormat, vertexData, stride, false, 0);
 }
 
-HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
+DXMT9_PE_SYNC_COLD_ATTR HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
     D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* indexData,
     D3DFORMAT indexFormat, const void* vertexData, UINT stride, bool overrideFvf, DWORD packetFvf,
     bool overrideVertexShaderNull) {

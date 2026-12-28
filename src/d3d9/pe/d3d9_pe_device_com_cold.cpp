@@ -20,6 +20,7 @@
  * unchanged. */
 
 #include "d3d9_pe_device_impl.hpp"
+#include "d3d9_pe_nv_plane.hpp"
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 #include "d3d9_pe_stateblock_fault.hpp"
 #include "d3d9_pe_volatile_section.hpp"
@@ -150,6 +151,122 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
     } else {
       pendingTransform.erase(key);
     }
+  });
+}
+
+// F-REC-1.7 Plane 1 (.textnv, eff <= RingPayload): apply all pure POD
+// StateBlock categories (streamFrequencies, viewport, scissor, material,
+// clipPlanes, lights, lightEnables) without touching COM refcounts or atomics,
+// and return CommittedLocal when no COM-slot swaps are present so Plane 2 can
+// bypass the COM refcount loop entirely.
+template <typename StateMaint>
+[[nodiscard]] DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
+    dxmt9::d3d9::pe::PeNvStateBlockApplyOutcome
+    applyStateBlockPodCategoriesNv(D3D9StateBlockShadow::Snapshot snapshot, StateMaint maint,
+                                   dxmt9::d3d9::pe::PeBindingView& bindingView,
+                                   dxmt9::d3d9::pe::PeLightBank* lightBank,
+                                   bool replayThroughPe) noexcept {
+  using Category = StateBlockRecorded::Category;
+  using Outcome = dxmt9::d3d9::pe::PeNvStateBlockApplyOutcome;
+  using Commit = dxmt9::d3d9::pe::PeNvStateBlockApplyCommitIntent;
+
+  std::uint32_t comSlotMask = 0u;
+
+  snapshot.categories().forEachTypedCategory([&]<Category category>(const auto& values) {
+    if constexpr (category == Category::streamFrequencies) {
+      values.forEach([&](std::size_t slot, std::uint32_t value) {
+        if (bindingView.streamFrequencies[slot] == value) {
+          return;
+        }
+        bindingView.streamFrequencies[slot] = value;
+        if (replayThroughPe) {
+          maint.pendingStreamMask() |= 1u << slot;
+        }
+      });
+    } else if constexpr (category == Category::viewport) {
+      values.forEach([&](std::size_t, const D9CViewport& value) {
+        maint.viewportShadow() = value;
+        maint.pendingViewport() = replayThroughPe;
+      });
+    } else if constexpr (category == Category::scissor) {
+      values.forEach([&](std::size_t, const D9CRect& value) {
+        maint.scissorShadow() = value;
+        maint.pendingScissor() = replayThroughPe;
+      });
+    } else if constexpr (category == Category::material) {
+      values.forEach([&](std::size_t, const D9CMaterial& value) {
+        maint.materialShadow() = value;
+        maint.pendingMaterial() = replayThroughPe;
+      });
+    } else if constexpr (category == Category::clipPlanes) {
+      values.forEach([&](std::size_t idx, const auto& value) {
+        std::memcpy(maint.clipPlaneShadow() + idx * 4u, value.data(), sizeof(value));
+        if (replayThroughPe) {
+          maint.pendingClipPlaneMask() |= 1u << idx;
+        } else {
+          maint.pendingClipPlaneMask() &= ~(1u << idx);
+        }
+      });
+    } else if constexpr (category == Category::lights) {
+      if (lightBank != nullptr) {
+        values.forEach([&](std::size_t idx, const D9CLight& value) {
+          const auto res = lightBank->setLight(static_cast<std::uint32_t>(idx), value);
+          if (res.hwDirty) {
+            maint.lightShadow()[res.hwSlot] = value;
+            if (replayThroughPe) {
+              maint.pendingLightSlotMask() |= 1u << res.hwSlot;
+            } else {
+              maint.pendingLightSlotMask() &= ~(1u << res.hwSlot);
+            }
+          }
+        });
+      }
+    } else if constexpr (category == Category::lightEnables) {
+      if (lightBank != nullptr) {
+        values.forEach([&](std::size_t idx, std::uint32_t value) {
+          const auto res = lightBank->setLightEnable(static_cast<std::uint32_t>(idx), value != 0u);
+          if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::BindSlot) {
+            const std::uint32_t bit = 1u << res.hwSlot;
+            maint.lightShadow()[res.hwSlot] = res.light;
+            maint.lightEnableShadow() |= bit;
+            if (replayThroughPe) {
+              maint.pendingLightSlotMask() |= bit;
+              maint.pendingLightEnableValidMask() |= bit;
+              maint.pendingLightEnableMask() |= bit;
+            } else {
+              maint.pendingLightSlotMask() &= ~bit;
+              maint.pendingLightEnableValidMask() &= ~bit;
+              maint.pendingLightEnableMask() &= ~bit;
+            }
+          } else if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::UnbindSlot) {
+            const std::uint32_t bit = 1u << res.hwSlot;
+            maint.lightEnableShadow() &= ~bit;
+            if (replayThroughPe) {
+              maint.pendingLightEnableValidMask() |= bit;
+              maint.pendingLightEnableMask() &= ~bit;
+            } else {
+              maint.pendingLightEnableValidMask() &= ~bit;
+              maint.pendingLightEnableMask() &= ~bit;
+            }
+          }
+        });
+      }
+    } else {
+      if (!values.empty()) {
+        comSlotMask |= (std::uint32_t{1} << static_cast<std::uint32_t>(category));
+      }
+    }
+  });
+
+  if (snapshot.hasVdecl()) {
+    comSlotMask |= (std::uint32_t{1} << static_cast<std::uint32_t>(Category::vertexDeclaration));
+  }
+  if (comSlotMask == 0u) {
+    return Outcome::committedLocal();
+  }
+  return Outcome::needsCommit(Commit{
+      .comSlotMask = comSlotMask,
+      .hasComRefSwaps = true,
   });
 }
 
@@ -1159,6 +1276,10 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
                                stateMaint.pendingTransformsTyped(), replayThroughPe,
                                autoDsForApply);
 
+  const auto podOutcome = applyStateBlockPodCategoriesNv(
+      snapshot, stateMaint, recorderState_.peBindingView,
+      semanticRecorderState_ ? &semanticRecorderState_->lightBank_ : nullptr, replayThroughPe);
+
   // This visitor is deliberately compile-time-only binding for the
   // manually specialized keyed/constant commit code surrounding the
   // generated fixed-category visitor below. A new physical row must be
@@ -1197,7 +1318,8 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     if (FAILED(hr)) commitPublicationValid = false;
     return SUCCEEDED(hr);
   };
-  snapshot.categories().forEachTypedCategory([&]<Category category>(const auto& values) {
+  if (podOutcome.isNeedsCommit()) {
+    snapshot.categories().forEachTypedCategory([&]<Category category>(const auto& values) {
     if constexpr (category == Category::textures) {
       values.forEach([&](std::size_t slot, auto) {
         auto* const taken =
@@ -1278,15 +1400,8 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         }
       });
     } else if constexpr (category == Category::streamFrequencies) {
-      values.forEach([&](std::size_t slot, std::uint32_t value) {
-        if (recorderState_.peBindingView.streamFrequencies[slot] == value) {
-          return;
-        }
-        recorderState_.peBindingView.streamFrequencies[slot] = value;
-        if (replayThroughPe) {
-          recorderState_.peState.maintenance().pendingStreamMask() |= 1u << slot;
-        }
-      });
+      // Handled in Plane 1 (.textnv) by applyStateBlockPodCategoriesNv.
+      (void)values;
     } else if constexpr (category == Category::vertexShader) {
       values.forEach([&](std::size_t, auto) {
         auto* const taken = recorderState_.stateBlockTransaction.takeVertexShader().raw();
@@ -1468,73 +1583,11 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
         dsSurfaceExplicit_ = true;
         recorderState_.peState.maintenance().pendingDs() = replayThroughPe;
       });
-    } else if constexpr (category == Category::viewport) {
-      values.forEach([&](std::size_t, const D9CViewport& value) {
-        recorderState_.peState.maintenance().viewportShadow() = value;
-        recorderState_.peState.maintenance().pendingViewport() = replayThroughPe;
-      });
-    } else if constexpr (category == Category::scissor) {
-      values.forEach([&](std::size_t, const D9CRect& value) {
-        recorderState_.peState.maintenance().scissorShadow() = value;
-        recorderState_.peState.maintenance().pendingScissor() = replayThroughPe;
-      });
-    } else if constexpr (category == Category::material) {
-      values.forEach([&](std::size_t, const D9CMaterial& value) {
-        recorderState_.peState.maintenance().materialShadow() = value;
-        recorderState_.peState.maintenance().pendingMaterial() = replayThroughPe;
-      });
-    } else if constexpr (category == Category::clipPlanes) {
-      values.forEach([&](std::size_t idx, const auto& value) {
-        std::memcpy(recorderState_.peState.maintenance().clipPlaneShadow() + idx * 4u, value.data(),
-                    sizeof(value));
-        if (replayThroughPe) {
-          recorderState_.peState.maintenance().pendingClipPlaneMask() |= 1u << idx;
-        } else {
-          recorderState_.peState.maintenance().pendingClipPlaneMask() &= ~(1u << idx);
-        }
-      });
-    } else if constexpr (category == Category::lights) {
-      values.forEach([&](std::size_t idx, const D9CLight& value) {
-        const auto res =
-            semanticRecorderState_->lightBank_.setLight(static_cast<std::uint32_t>(idx), value);
-        if (res.hwDirty) {
-          recorderState_.peState.maintenance().lightShadow()[res.hwSlot] = value;
-          if (replayThroughPe) {
-            recorderState_.peState.maintenance().pendingLightSlotMask() |= 1u << res.hwSlot;
-          } else {
-            recorderState_.peState.maintenance().pendingLightSlotMask() &= ~(1u << res.hwSlot);
-          }
-        }
-      });
-    } else if constexpr (category == Category::lightEnables) {
-      values.forEach([&](std::size_t idx, std::uint32_t value) {
-        const auto res = semanticRecorderState_->lightBank_.setLightEnable(
-            static_cast<std::uint32_t>(idx), value != 0u);
-        if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::BindSlot) {
-          const std::uint32_t bit = 1u << res.hwSlot;
-          recorderState_.peState.maintenance().lightShadow()[res.hwSlot] = res.light;
-          recorderState_.peState.maintenance().lightEnableShadow() |= bit;
-          if (replayThroughPe) {
-            recorderState_.peState.maintenance().pendingLightSlotMask() |= bit;
-            recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
-            recorderState_.peState.maintenance().pendingLightEnableMask() |= bit;
-          } else {
-            recorderState_.peState.maintenance().pendingLightSlotMask() &= ~bit;
-            recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
-            recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
-          }
-        } else if (res.op == dxmt9::d3d9::pe::PeLightBank::LightEnableOp::UnbindSlot) {
-          const std::uint32_t bit = 1u << res.hwSlot;
-          recorderState_.peState.maintenance().lightEnableShadow() &= ~bit;
-          if (replayThroughPe) {
-            recorderState_.peState.maintenance().pendingLightEnableValidMask() |= bit;
-            recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
-          } else {
-            recorderState_.peState.maintenance().pendingLightEnableValidMask() &= ~bit;
-            recorderState_.peState.maintenance().pendingLightEnableMask() &= ~bit;
-          }
-        }
-      });
+    } else if constexpr (category == Category::viewport || category == Category::scissor ||
+                         category == Category::material || category == Category::clipPlanes ||
+                         category == Category::lights || category == Category::lightEnables) {
+      // Handled in Plane 1 (.textnv) by applyStateBlockPodCategoriesNv.
+      (void)values;
     } else {
       []<bool handled = false>() {
         static_assert(handled, "StateBlock Commit category omitted");
@@ -1564,6 +1617,7 @@ HRESULT D3D9DeviceImpl::CommitStateBlockApplyForChild(
     recorderState_.peBindingView.vdecl = validated.wire();
     recorderState_.peState.maintenance().pendingVdecl() = replayThroughPe;
     recorderState_.peState.maintenance().pendingFvf() = false;
+  }
   }
   if (semanticRecorderState_) {
     for (const auto& [state, mat] : snapshot.coldTransforms()) {

@@ -29,8 +29,23 @@ from pathlib import Path
 
 _CMPXCHG8B_RE = re.compile(r"\bcmpxchg8b\b", re.IGNORECASE)
 _FORBIDDEN_CRT_ROUND_RE = re.compile(r"\bcalll?\b.*<_(?:ceilf|floorf|truncf)>", re.IGNORECASE)
+_FORBIDDEN_TEXTNV_SYNC_RE = re.compile(
+    r"\b(?:lock|xchg\w*|cmpxchg8b|mfence|sfence|lfence|pause)\b", re.IGNORECASE
+)
+_SECTION_RE = re.compile(r"^Disassembly of section ([^:]+):")
 _INST_ADDR_RE = re.compile(r"^\s*([0-9a-fA-F]+):")
 _JMPTBL_REF_RE = re.compile(r"\bjmpl?\s+\*0x([0-9a-fA-F]+)\(")
+
+# F-REC-1.7 Plane 1 symbols required to reside inside `.textnv` for d3d9.dll.
+_REQUIRED_D3D9_NV_PLANE_SYMBOLS = (
+    "tryLockPeBufferFastNv",
+    "tryUnlockPeBufferFastNv",
+    "tryAppendConstantRecordFastNv",
+    "tryAppendSemanticConstantInChunkFastNv",
+    "stageDrawPrimitiveUpHeaderNv",
+    "stageDrawIndexedPrimitiveUpHeaderNv",
+    "applyStateBlockPodCategoriesNv",
+)
 
 _HOT_SYMBOL_PATTERNS = (
     re.compile(r"D3D9DeviceImpl::"),
@@ -100,14 +115,18 @@ def audit_disassembly_text(
     require_sse41: bool = True,
     require_pextrd: bool = True,
     max_cold_cmpxchg8b: int = 25,
+    require_nv_plane_symbols: bool = False,
 ) -> dict:
     cmpxchg8b_sites: list[str] = []
     hot_cmpxchg8b_sites: list[str] = []
     forbidden_crt_calls: list[str] = []
     hot_x87_violations: list[str] = []
+    textnv_sync_violations: list[str] = []
+    found_nv_plane_symbols: set[str] = set()
     roundss_count = 0
     pextrd_count = 0
 
+    current_section = ""
     current_fn = "<unknown>"
     current_is_hot = False
     current_is_hot_cx8 = False
@@ -115,6 +134,10 @@ def audit_disassembly_text(
     in_jump_table = False
 
     for raw_line in disasm.splitlines():
+        sec_match = _SECTION_RE.match(raw_line)
+        if sec_match:
+            current_section = sec_match.group(1)
+            continue
         if raw_line and not raw_line[0].isspace() and raw_line.endswith(":"):
             m = re.search(r"<(.+)>:", raw_line)
             if m:
@@ -123,6 +146,10 @@ def audit_disassembly_text(
                 current_is_hot_cx8 = _is_hot_cmpxchg8b_symbol(current_fn)
                 jump_table_starts.clear()
                 in_jump_table = False
+                if current_section == ".textnv":
+                    for req in _REQUIRED_D3D9_NV_PLANE_SYMBOLS:
+                        if req in current_fn:
+                            found_nv_plane_symbols.add(req)
             continue
         if "\t" not in raw_line:
             continue
@@ -157,6 +184,8 @@ def audit_disassembly_text(
             forbidden_crt_calls.append(f"{current_fn}: {inst}")
         if current_is_hot and _REAL_X87_MNEM_RE.match(mnem_low):
             hot_x87_violations.append(f"{current_fn}: {inst}")
+        if current_section == ".textnv" and _FORBIDDEN_TEXTNV_SYNC_RE.search(inst):
+            textnv_sync_violations.append(f"{current_fn}: {inst}")
         if mnem_low == "roundss":
             roundss_count += 1
         elif mnem_low == "pextrd":
@@ -183,6 +212,20 @@ def audit_disassembly_text(
             f"found {len(hot_x87_violations)} real x87 instruction(s) in hot PE symbols; "
             f"sample: {hot_x87_violations[0]}"
         )
+    if textnv_sync_violations:
+        errors.append(
+            f"found {len(textnv_sync_violations)} forbidden sync instruction(s) in .textnv; "
+            f"sample: {textnv_sync_violations[0]}"
+        )
+    missing_nv_plane_symbols = (
+        sorted(set(_REQUIRED_D3D9_NV_PLANE_SYMBOLS) - found_nv_plane_symbols)
+        if require_nv_plane_symbols
+        else []
+    )
+    if missing_nv_plane_symbols:
+        errors.append(
+            f"missing F-REC-1.7 Plane 1 symbol(s) in .textnv: {', '.join(missing_nv_plane_symbols)}"
+        )
     if require_sse41:
         if roundss_count == 0:
             errors.append("missing SSE4.1 roundss instructions")
@@ -196,6 +239,8 @@ def audit_disassembly_text(
         "max_cold_cmpxchg8b": max_cold_cmpxchg8b,
         "forbidden_crt_round_calls": len(forbidden_crt_calls),
         "hot_x87_violations": len(hot_x87_violations),
+        "textnv_sync_violations": len(textnv_sync_violations),
+        "missing_nv_plane_symbols": missing_nv_plane_symbols,
         "roundss_count": roundss_count,
         "pextrd_count": pextrd_count,
         "errors": errors,
@@ -278,6 +323,7 @@ def main() -> int:
         require_sse41=require_sse41,
         require_pextrd=require_pextrd,
         max_cold_cmpxchg8b=max_cold_cmpxchg8b,
+        require_nv_plane_symbols=(args.profile == "d3d9"),
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["ok"] else 1

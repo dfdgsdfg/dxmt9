@@ -1553,7 +1553,7 @@ Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `R-BACK-45.16`, `F-REC-1.4`, `
      respectively, and Lean 4 `buggy_st_vtable_under_mt_mode_refuted` MUST
      refute ST-vtable dispatch under MT mode.
 
-### Unified Non-Volatile Fast Plane (`F-REC-1.7`, formal boundary contract)
+### Unified Non-Volatile Fast Plane (`F-REC-1.7`, implemented)
 
 Traceability: `R-CORE-REC-5.1`, `R-CORE-REC-5.2`, `R-BACK-45.16`, `F-REC-1.4`, `F-REC-1.5`, `F-REC-1.6`,
 `formal/lean/Dxmt9Semantics/PeRecorderSemantics.lean`,
