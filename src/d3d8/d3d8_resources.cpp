@@ -3,10 +3,13 @@
 // @formal-binding: domain=d3d8 lean=Dxmt9D3d8.WrapperCacheSemantics tla=formal/tla/d3d8/D3d8WrapperCacheLifetime.tla
 
 #include "d3d8_internal.hpp"
+#include "pe/d3d9_pe_volatile_section.hpp"
 
 #include <new>
 
 namespace dxmt9::d3d8 {
+
+namespace d3d9 = ::d3d9;
 
 namespace {
 
@@ -17,9 +20,7 @@ std::atomic<const void*> volumeTexture8Vtable{nullptr};
 template <typename Interface>
 void publishD3d8Vtable(std::atomic<const void*>& slot, Interface* iface) noexcept {
   if (!iface) return;
-  if (slot.load(std::memory_order_relaxed) == nullptr) {
-    slot.store(*reinterpret_cast<const void* const*>(iface), std::memory_order_release);
-  }
+  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, *reinterpret_cast<const void* const*>(iface));
 }
 
 template <typename WrapperT, typename InnerT>
@@ -883,21 +884,25 @@ IDirect3DSwapChain8* createSwapChainWrapper(D3D8Device* device, d3d9::IDirect3DS
   return new (std::nothrow) D3D8SwapChain(device, inner9);
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 d3d9::IDirect3DSurface9* unwrapSurface(IDirect3DSurface8* surf8) {
   return surf8 ? static_cast<D3D8Surface*>(surf8)->inner9() : nullptr;
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 d3d9::IDirect3DBaseTexture9* unwrapBaseTexture(IDirect3DBaseTexture8* tex8) {
   if (!tex8) return nullptr;
   const void* const vptr = *reinterpret_cast<const void* const*>(tex8);
   if (vptr) {
-    if (vptr == texture8Vtable.load(std::memory_order_acquire)) {
+    if (vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture8Vtable)) {
       return static_cast<D3D8Texture*>(tex8)->inner9();
     }
-    if (vptr == cubeTexture8Vtable.load(std::memory_order_acquire)) {
+    if (vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTexture8Vtable)) {
       return static_cast<D3D8CubeTexture*>(tex8)->inner9();
     }
-    if (vptr == volumeTexture8Vtable.load(std::memory_order_acquire)) {
+    if (vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTexture8Vtable)) {
       return static_cast<D3D8VolumeTexture*>(tex8)->inner9();
     }
   }
@@ -913,6 +918,8 @@ d3d9::IDirect3DBaseTexture9* unwrapBaseTexture(IDirect3DBaseTexture8* tex8) {
   }
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 d3d9::IDirect3DVertexBuffer9* unwrapVertexBuffer(IDirect3DVertexBuffer8* vb8) {
   return vb8 ? static_cast<D3D8VertexBuffer*>(vb8)->inner9() : nullptr;
 }
@@ -920,5 +927,7 @@ d3d9::IDirect3DVertexBuffer9* unwrapVertexBuffer(IDirect3DVertexBuffer8* vb8) {
 d3d9::IDirect3DIndexBuffer9* unwrapIndexBuffer(IDirect3DIndexBuffer8* ib8) {
   return ib8 ? static_cast<D3D8IndexBuffer*>(ib8)->inner9() : nullptr;
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 }  // namespace dxmt9::d3d8

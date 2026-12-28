@@ -182,8 +182,10 @@ jobs:
           scripts/run_python.sh scripts/tools/stamp_volatile_metadata.py --check \
             build-win32-x64/src/win32/d3d9.dll \
             build-win32-x86/src/win32/d3d9.dll \
+            build-win32-x86/src/d3d8/d3d8.dll \
             build-win32-x64-builtin/src/win32/d3d9.dll \
-            build-win32-x86-builtin/src/win32/d3d9.dll
+            build-win32-x86-builtin/src/win32/d3d9.dll \
+            build-win32-x86-builtin/src/d3d8/d3d8.dll
 
       - name: Build x86_64 unix provider
         run: |

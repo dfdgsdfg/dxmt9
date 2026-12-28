@@ -99,6 +99,59 @@ class AuditPeI686FexCodegenTests(unittest.TestCase):
         self.assertEqual(report["pextrd_count"], 0)
         self.assertTrue(AUDIT.audit_disassembly_text(no_sse41, require_sse41=False)["ok"])
 
+    def test_d3d8_clean_disasm_without_pextrd_passes(self) -> None:
+        d3d8_disasm = """\
+10001000 <dxmt9::d3d8::D3D8Device::SetRenderState(unsigned int, unsigned int)>:
+10001000: 66 0f 3a 0a c0 0a\troundss\t$0xa, %xmm0, %xmm0
+10001006: c2 0c 00\tretl\t$0xc
+"""
+        report = AUDIT.audit_disassembly_text(
+            d3d8_disasm, require_sse41=True, require_pextrd=False, max_cold_cmpxchg8b=0
+        )
+        self.assertTrue(report["ok"], msg=report)
+        self.assertEqual(report["pextrd_count"], 0)
+        self.assertEqual(report["roundss_count"], 1)
+
+    def test_d3d8_hot_cmpxchg8b_rejected(self) -> None:
+        for sym in (
+            "dxmt9::d3d8::D3D8Texture::Release()",
+            "__ZN5dxmt94d3d810D3D8Device15SetVertexShaderEm@8",
+        ):
+            bad = (
+                "10001000 <dxmt9::d3d8::D3D8Device::SetRenderState(unsigned int, unsigned int)>:\n"
+                "10001000: 66 0f 3a 0a c0 0a\troundss\t$0xa, %xmm0, %xmm0\n"
+                f"10002000 <{sym}>:\n"
+                "10002000: f0 0f c7 0e\tlock cmpxchg8b\t(%esi)\n"
+            )
+            report = AUDIT.audit_disassembly_text(
+                bad, require_sse41=True, require_pextrd=False, max_cold_cmpxchg8b=0
+            )
+            self.assertFalse(report["ok"], msg=f"expected failure for {sym}")
+            self.assertEqual(report["hot_cmpxchg8b_violations"], 1)
+
+    def test_d3d8_hot_x87_rejected(self) -> None:
+        bad = (
+            "10001000 <dxmt9::d3d8::D3D8Device::SetViewport(_D3DVIEWPORT8 const*)>:\n"
+            "10001000: 66 0f 3a 0a c0 0a\troundss\t$0xa, %xmm0, %xmm0\n"
+            "10001006: d9 5c 24 10\tfstps\t0x10(%esp)\n"
+        )
+        report = AUDIT.audit_disassembly_text(
+            bad, require_sse41=True, require_pextrd=False, max_cold_cmpxchg8b=0
+        )
+        self.assertFalse(report["ok"], msg=report)
+        self.assertGreaterEqual(report["hot_x87_violations"], 1)
+
+    def test_d3d8_missing_roundss_rejected(self) -> None:
+        no_roundss = (
+            "10001000 <dxmt9::d3d8::D3D8Device::SetViewport(_D3DVIEWPORT8 const*)>:\n"
+            "10001000: c2 08 00\tretl\t$0x8\n"
+        )
+        report = AUDIT.audit_disassembly_text(
+            no_roundss, require_sse41=True, require_pextrd=False, max_cold_cmpxchg8b=0
+        )
+        self.assertFalse(report["ok"], msg=report)
+        self.assertEqual(report["roundss_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

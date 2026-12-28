@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Audit 32-bit i686 PE d3d9.dll disassembly for FEX-friendly codegen invariants.
+"""Audit 32-bit i686 PE d3d9.dll / d3d8.dll disassembly for FEX-friendly codegen invariants.
 
 Enforces Axis 1 & Axis 3 binary invariants from the algebraic refinement cycle:
   1. Zero `cmpxchg8b` instructions inside `DualComLifetime` and hot COM/draw/
      bind/StateBlock symbols (DualComLifetime uses 32-bit Indicator-Sum atomics:
      `total = I(pub > 0) + priv`). Cold 64-bit VRAM/trace/ID/constructor atomics
-     are capped by `--max-cold-cmpxchg8b` (default 25).
+     are capped by `--max-cold-cmpxchg8b` (profile default: 25 for `d3d9`, 0 for `d3d8`).
   2. Zero CRT float rounding calls (`_ceilf`, `_floorf`, `_truncf`) globally
      (`-msse4.1` lowers them to inline `roundss`).
   3. Zero real x87 instructions inside hot PE symbols (exempting the COM ABI
      `GetNPatchMode` `fldz` return and ignoring jump-table data artifacts
      decoded as `filds`/`fidivrl`/`fimull`).
-  4. When `--require-sse41` is active (default), confirms `roundss` and
-     `pextrd` appear in the linked DLL.
+  4. When `--require-sse41` is active (default), confirms `roundss` appears in
+     the linked DLL, and `pextrd` appears for the `d3d9` profile.
 """
 
 from __future__ import annotations
@@ -39,6 +39,12 @@ _HOT_SYMBOL_PATTERNS = (
     re.compile(r"D3D9\w*Impl::(?:AddRef|Release)\("),
     re.compile(r"ZN\d+D3D9\w*Impl(?:6AddRef|7Release)Ev"),
     re.compile(r"std::__\d+::__hash_table"),
+    re.compile(r"D3D8Device::"),
+    re.compile(r"ZN5dxmt94d3d810D3D8Device"),
+    re.compile(r"D3D8\w+::(?:AddRef|Release)\("),
+    re.compile(r"ZN5dxmt94d3d8\d+D3D8\w+(?:6AddRef|7Release)Ev"),
+    re.compile(r"dxmt9::d3d8::"),
+    re.compile(r"ZN5dxmt94d3d8"),
 )
 
 _HOT_CMPXCHG8B_PATTERNS = (
@@ -58,6 +64,10 @@ _HOT_CMPXCHG8B_PATTERNS = (
         r"DrawPrimitive|DrawIndexedPrimitive|Present|BeginScene|EndScene|Clear)"
     ),
     re.compile(r"pePerfElapsedNs"),
+    re.compile(r"D3D8Device::"),
+    re.compile(r"ZN5dxmt94d3d810D3D8Device"),
+    re.compile(r"D3D8\w+::(?:AddRef|Release)\("),
+    re.compile(r"ZN5dxmt94d3d8\d+D3D8\w+(?:6AddRef|7Release)Ev"),
 )
 
 _EXEMPT_SYMBOL_RE = re.compile(r"GetNPatchMode")
@@ -79,7 +89,11 @@ def _is_hot_cmpxchg8b_symbol(symbol: str) -> bool:
 
 
 def audit_disassembly_text(
-    disasm: str, *, require_sse41: bool = True, max_cold_cmpxchg8b: int = 25
+    disasm: str,
+    *,
+    require_sse41: bool = True,
+    require_pextrd: bool = True,
+    max_cold_cmpxchg8b: int = 25,
 ) -> dict:
     cmpxchg8b_sites: list[str] = []
     hot_cmpxchg8b_sites: list[str] = []
@@ -150,7 +164,7 @@ def audit_disassembly_text(
     if require_sse41:
         if roundss_count == 0:
             errors.append("missing SSE4.1 roundss instructions")
-        if pextrd_count == 0:
+        if require_pextrd and pextrd_count == 0:
             errors.append("missing SSE4.1 pextrd instructions")
 
     return {
@@ -184,15 +198,27 @@ def _find_llvm_objdump(explicit: Path | None) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Audit 32-bit i686 PE d3d9.dll disassembly for FEX-friendly codegen invariants."
+        description=(
+            "Audit 32-bit i686 PE d3d9.dll / d3d8.dll disassembly for "
+            "FEX-friendly codegen invariants."
+        )
     )
-    parser.add_argument("--dll", type=Path, required=True, help="Path to 32-bit i686 d3d9.dll")
+    parser.add_argument("--dll", type=Path, required=True, help="Path to 32-bit i686 DLL")
+    parser.add_argument(
+        "--profile",
+        choices=("d3d9", "d3d8"),
+        default="d3d9",
+        help="Target DLL profile (default: d3d9).",
+    )
     parser.add_argument("--llvm-objdump", type=Path, default=None, help="Explicit llvm-objdump path")
     parser.add_argument(
         "--max-cold-cmpxchg8b",
         type=int,
-        default=25,
-        help="Maximum allowed cold non-DualCom cmpxchg8b instructions across the DLL.",
+        default=None,
+        help=(
+            "Maximum allowed cold non-DualCom cmpxchg8b instructions across the DLL "
+            "(defaults to 25 for d3d9, 0 for d3d8)."
+        ),
     )
     parser.add_argument(
         "--no-require-sse41",
@@ -200,6 +226,12 @@ def main() -> int:
         help="Do not require SSE4.1 roundss/pextrd presence.",
     )
     args = parser.parse_args()
+
+    if args.max_cold_cmpxchg8b is None:
+        max_cold_cmpxchg8b = 0 if args.profile == "d3d8" else 25
+    else:
+        max_cold_cmpxchg8b = args.max_cold_cmpxchg8b
+    require_pextrd = args.profile == "d3d9"
 
     if not args.dll.is_file():
         print(f"error: DLL not found: {args.dll}", file=sys.stderr)
@@ -218,7 +250,8 @@ def main() -> int:
     report = audit_disassembly_text(
         res.stdout,
         require_sse41=not args.no_require_sse41,
-        max_cold_cmpxchg8b=args.max_cold_cmpxchg8b,
+        require_pextrd=require_pextrd,
+        max_cold_cmpxchg8b=max_cold_cmpxchg8b,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["ok"] else 1

@@ -3,12 +3,15 @@
 // @formal-binding: domain=d3d8 lean=Dxmt9D3d8.HandleStateBlockSemantics tla=formal/tla/d3d8/D3d8HandleStateBlockProtocol.tla
 
 #include "d3d8_internal.hpp"
+#include "pe/d3d9_pe_volatile_section.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
 
 namespace dxmt9::d3d8 {
+
+namespace d3d9 = ::d3d9;
 
 namespace {
 
@@ -549,6 +552,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetDepthStencilSurface(IDirect3DSurface8**
   return *ppDS ? S_OK : E_OUTOFMEMORY;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::BeginScene() noexcept {
   return dev9_->BeginScene();
 }
@@ -616,6 +621,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetClipPlane(DWORD index, const float* pPl
 HRESULT STDMETHODCALLTYPE D3D8Device::GetClipPlane(DWORD index, float* pPlane) noexcept {
   return dev9_->GetClipPlane(index, pPlane);
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept {
   switch (classifyD3d8RenderState(static_cast<std::uint32_t>(state))) {
@@ -868,6 +875,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetTexture(DWORD stage, IDirect3DBaseTextu
   return dev9_->SetTexture(stage, unwrapBaseTexture(pTex));
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::GetTextureStageState(DWORD stage,
                                                            D3DTEXTURESTAGESTATETYPE type,
                                                            DWORD* pValue) noexcept {
@@ -919,6 +928,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DrawPrimitive(D3DPRIMITIVETYPE primType, U
   return dev9_->DrawPrimitive(static_cast<d3d9::D3DPRIMITIVETYPE>(primType), startVtx, primCount);
 }
 
+DXMT9_PE_EFFECT_PURE_END
+
 HRESULT STDMETHODCALLTYPE D3D8Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE primType, UINT minIndex,
                                                            UINT numVerts, UINT startIndex,
                                                            UINT primCount) noexcept {
@@ -933,6 +944,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE prim
   return dev9_->DrawIndexedPrimitive(static_cast<d3d9::D3DPRIMITIVETYPE>(primType), baseVtx,
                                      minIndex, numVerts, startIndex, primCount);
 }
+
+DXMT9_PE_EFFECT_PURE_BEGIN
 
 HRESULT STDMETHODCALLTYPE D3D8Device::DrawPrimitiveUP(D3DPRIMITIVETYPE primType, UINT primCount,
                                                       const void* pData, UINT stride) noexcept {
@@ -956,6 +969,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::ProcessVertices(UINT srcStart, UINT dstIdx
   return dev9_->ProcessVertices(srcStart, dstIdx, vtxCount, unwrapVertexBuffer(pDstBuf), nullptr,
                                 flags);
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Device::CreateVertexShader(const DWORD* pDecl, const DWORD* pFunc,
                                                          DWORD* pHandle, DWORD) noexcept {
@@ -1184,6 +1199,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DeleteVertexShader(DWORD handle) noexcept 
   return D3D_OK;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::SetVertexShaderConstant(DWORD reg, const void* pData,
                                                               DWORD count) noexcept {
   if (!pData) return D3DERR_INVALIDCALL;
@@ -1194,6 +1211,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderConstant(DWORD reg, void* p
   if (!pData) return D3DERR_INVALIDCALL;
   return dev9_->GetVertexShaderConstantF(reg, static_cast<float*>(pData), count);
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderDeclaration(DWORD handle, void* pData,
                                                                  DWORD* pSize) noexcept {
@@ -1236,10 +1255,14 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderFunction(DWORD handle, void
   return D3D_OK;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::SetStreamSource(UINT stream, IDirect3DVertexBuffer8* pVB,
                                                       UINT stride) noexcept {
   return dev9_->SetStreamSource(stream, unwrapVertexBuffer(pVB), 0u, stride);
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Device::GetStreamSource(UINT stream, IDirect3DVertexBuffer8** ppVB,
                                                       UINT* pStride) noexcept {
@@ -1400,6 +1423,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DeletePixelShader(DWORD handle) noexcept {
   return D3D_OK;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::SetPixelShaderConstant(DWORD reg, const void* pData,
                                                              DWORD count) noexcept {
   if (!pData) return D3DERR_INVALIDCALL;
@@ -1410,6 +1435,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderConstant(DWORD reg, void* pD
   if (!pData) return D3DERR_INVALIDCALL;
   return dev9_->GetPixelShaderConstantF(reg, static_cast<float*>(pData), count);
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderFunction(DWORD handle, void* pData,
                                                              DWORD* pSize) noexcept {
@@ -1430,6 +1457,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderFunction(DWORD handle, void*
   return D3D_OK;
 }
 
+DXMT9_PE_EFFECT_PURE_BEGIN
+
 HRESULT STDMETHODCALLTYPE D3D8Device::DrawRectPatch(UINT, const float*, const D3DRECTPATCH_INFO*) noexcept {
   return D3D_OK;
 }
@@ -1441,5 +1470,7 @@ HRESULT STDMETHODCALLTYPE D3D8Device::DrawTriPatch(UINT, const float*, const D3D
 HRESULT STDMETHODCALLTYPE D3D8Device::DeletePatch(UINT) noexcept {
   return D3DERR_INVALIDCALL;
 }
+
+DXMT9_PE_EFFECT_PURE_END
 
 }  // namespace dxmt9::d3d8
