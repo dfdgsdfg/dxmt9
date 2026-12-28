@@ -204,6 +204,26 @@ class HadronRuntimeTests(unittest.TestCase):
         result = json.loads((self.root / suite.SFIV / "result.json").read_text())
         self.assertEqual(result["launcher_env"]["FEX_X87REDUCEDPRECISION"], "0")
 
+    def test_arm64_skip_stage_without_staged_builtins_preserves_native_override(self):
+        code, stage, env = self.run_mocked("--skip-stage")
+        self.assertEqual(code, 0)
+        stage.assert_not_called()
+        overrides = env["DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"]
+        self.assertTrue(overrides.startswith("mscoree,mshtml,winemenubuilder.exe=;"))
+        self.assertIn("d3d9,winemetal_dxmt9=n,b", overrides)
+        self.assertNotIn("d3d9,winemetal_dxmt9=b", overrides)
+        self.assertNotIn("DXMT9_WINEMETAL_SO", env)
+
+    def test_arm64_skip_stage_with_staged_builtins_uses_builtin_override(self):
+        for rel in runner.staged_artifacts(True):
+            path = self.wine.path / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"stub")
+        code, stage, env = self.run_mocked("--skip-stage")
+        self.assertEqual(code, 0)
+        stage.assert_not_called()
+        self.assertIn("d3d9,winemetal_dxmt9=b", env["DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"])
+
     def test_mismatched_guest_or_loader_is_rejected_before_staging(self):
         for case in ("loader", "guest"):
             if case == "guest":
@@ -270,10 +290,15 @@ class BenchmarkEvidenceTests(unittest.TestCase):
 
     def test_05_error_dialog_and_zero_exit_are_not_a_benchmark(self):
         self.log.write_text("[3dmark05] args=-gt1 -nojit scene.3dr\n")
-        env = {"DXMT9_EXPERIMENT_WINE_HOST_ARCH": "arm64",
-               "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES": "d3d9,winemetal_dxmt9=b"}
-        self.assertTrue(benchmark_conditions(suite.MARK05, self.log, env, {"missing_requested": True})["errors"])
-        self.assertFalse(benchmark_conditions(suite.MARK05, self.log, env, {"missing_requested": False})["errors"])
+        for override in ("d3d9,winemetal_dxmt9=b", "d3d9,winemetal_dxmt9=n,b"):
+            with self.subTest(override=override):
+                env = {"DXMT9_EXPERIMENT_WINE_HOST_ARCH": "arm64",
+                       "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES": override}
+                self.assertTrue(benchmark_conditions(suite.MARK05, self.log, env, {"missing_requested": True})["errors"])
+                self.assertFalse(benchmark_conditions(suite.MARK05, self.log, env, {"missing_requested": False})["errors"])
+        dxvk_env = {"DXMT9_EXPERIMENT_WINE_HOST_ARCH": "arm64",
+                    "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES": "d3d9=n"}
+        self.assertFalse(benchmark_conditions(suite.MARK05, self.log, dxvk_env, {"missing_requested": True})["errors"])
 
     def test_autorun_timeout_without_display_start_or_save_fails(self):
         env = {"DXMT9_3DMARK06_AUTORUN": "1"}

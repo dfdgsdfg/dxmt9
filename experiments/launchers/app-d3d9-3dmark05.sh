@@ -122,15 +122,31 @@ append_result_file_app-d3d9-3dmark05() {
   fi
 }
 
+resolve_auto_enter_app-d3d9-3dmark05() {
+  if [[ -n "${DXMT9_3DMARK05_AUTO_ENTER:-}" ]]; then
+    printf '%s\n' "$DXMT9_3DMARK05_AUTO_ENTER"
+  elif [[ -n "${DXMT9_3DMARK05_RESULT_FILE:-}" ]]; then
+    printf '0\n'
+  else
+    printf '1\n'
+  fi
+}
+
 focus_app-d3d9-3dmark05() {
   osascript \
-    -e 'tell application "System Events" to set frontmost of first process whose name contains "3DMark05" to true'
+    -e 'tell application "System Events"' \
+    -e '  set matched to (every process whose name contains "3DMark05")' \
+    -e '  if (count of matched) is 0 then' \
+    -e '    set matched to (every process whose (name of every window) contains "3DMark05")' \
+    -e '  end if' \
+    -e '  if (count of matched) is 0 then error "3DMark05 window not found"' \
+    -e '  set frontmost of item 1 of matched to true' \
+    -e 'end tell'
 }
 
 send_enter_app-d3d9-3dmark05() {
-  osascript \
-    -e 'tell application "System Events" to set frontmost of first process whose name contains "3DMark05" to true' \
-    -e 'tell application "System Events" to key code 36'
+  focus_app-d3d9-3dmark05 && \
+    osascript -e 'tell application "System Events" to key code 36'
 }
 
 require_unlocked_session_app-d3d9-3dmark05() {
@@ -177,7 +193,7 @@ schedule_app-d3d9-3dmark05_enter() {
     local remaining=${DXMT9_3DMARK05_FOCUS_KEEPALIVE_SEC:-$default_focus_keepalive}
     while [[ "$remaining" =~ ^[0-9]+$ ]] && (( remaining > 0 )); do
       sleep 1
-      focus_app-d3d9-3dmark05 || true
+      focus_app-d3d9-3dmark05 >/dev/null 2>&1 || true
       remaining=$((remaining - 1))
     done
   ) &
@@ -300,7 +316,7 @@ if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
 
   require_unlocked_session_app-d3d9-3dmark05
 
-  if [[ "${DXMT9_3DMARK05_AUTO_ENTER:-1}" != "0" ]]; then
+  if [[ "$(resolve_auto_enter_app-d3d9-3dmark05)" != "0" ]]; then
     schedule_app-d3d9-3dmark05_enter 0
   fi
 
@@ -333,7 +349,20 @@ DXMT9_EXPERIMENT_WORKDIR="${DXMT9_3DMARK05_WORKDIR:-$(dirname -- "$DXMT9_EXPERIM
 
 require_unlocked_session_app-d3d9-3dmark05
 
-if [[ "${DXMT9_3DMARK05_AUTO_ENTER:-1}" != "0" ]]; then
+cleanup_app_d3d9_3dmark05() {
+  local status=${1:-$?}
+  trap - EXIT INT TERM
+  if [[ -n "${dxmt_3dmark05_auto_enter_pid:-}" ]]; then
+    kill "$dxmt_3dmark05_auto_enter_pid" >/dev/null 2>&1 || true
+  fi
+  exit "$status"
+}
+
+trap 'cleanup_app_d3d9_3dmark05 $?' EXIT
+trap 'cleanup_app_d3d9_3dmark05 130' INT
+trap 'cleanup_app_d3d9_3dmark05 143' TERM
+
+if [[ "$(resolve_auto_enter_app-d3d9-3dmark05)" != "0" ]]; then
   schedule_app-d3d9-3dmark05_enter 120
 fi
 

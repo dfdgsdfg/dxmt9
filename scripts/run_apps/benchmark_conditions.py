@@ -94,9 +94,18 @@ def benchmark_conditions(
     if not nojit:
         errors.append("expected one launch with exactly one -nojit argument")
     # A Futuremark startup error can leave a non-black dialog and exit 0.
+    dll_overrides = env.get("DXMT9_EXPERIMENT_WINE_DLLOVERRIDES", "")
+    dxmt9_override = any(
+        token in dll_overrides
+        for token in (
+            "d3d9,winemetal_dxmt9=b",
+            "d3d9,winemetal_dxmt9=n,b",
+            "d3d9,winemetal_dxmt9=n",
+        )
+    )
     if (title == "3dmark05" and env.get("DXMT9_EXPERIMENT_WINE_HOST_ARCH") == "arm64"
             and env.get("DXMT9_PERF_COUNTERS", "1") == "1"
-            and "d3d9,winemetal_dxmt9=b" in env.get("DXMT9_EXPERIMENT_WINE_DLLOVERRIDES", "")
+            and dxmt9_override
             and not sizes and (artifacts or {}).get("missing_requested")):
         errors.append("3DMark05 produced neither a visible frame nor the requested result")
     if title == "stkcop":

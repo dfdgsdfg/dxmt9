@@ -748,6 +748,13 @@ def staged_artifacts(arm64: bool) -> tuple[str, ...]:
     )
 
 
+def has_staged_arm64_builtins(wine_root: Path | None) -> bool:
+    """Return True when wine_root carries all staged ARM64 dxmt9 builtins."""
+    if wine_root is None:
+        return False
+    return all((wine_root / rel).is_file() for rel in staged_artifacts(True))
+
+
 def resolve_build_dirs(args: argparse.Namespace, arm64: bool) -> dict[str, Path]:
     defaults = {
         "unix": ARM64_UNIX_BUILD_DIR if arm64 else DEFAULT_UNIX_BUILD_DIR,
@@ -1656,12 +1663,24 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             env.setdefault("DXMT9_EXPERIMENT_WINE_DLLOVERRIDES", app.wine_dll_overrides)
         if arm64:
             dll_key = "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"
-            # Use the staged Wine builtin pair while retaining app-specific
-            # native D3DX selections. Explicit alternate backends own this
-            # setting when the operator supplies --skip-stage.
+            # Use the staged Wine builtin pair only when staging ran or the
+            # Wine root actually carries staged dxmt9 builtins. Read-only
+            # ARM64 runtimes (e.g. CrossOver Preview with --skip-stage and
+            # prefix-local native drop-ins) must keep `d3d9,winemetal_dxmt9=n,b`
+            # instead of forcing `=b` (which silently falls back to stock wined3d).
+            # Explicit caller overrides still win verbatim under --skip-stage.
             if not (skip_stage and dll_key in os.environ):
-                overrides = env.get(dll_key, "d3d9,winemetal_dxmt9=b")
-                overrides = overrides.replace("d3d9,winemetal_dxmt9=n,b", "d3d9,winemetal_dxmt9=b")
+                use_staged_builtins = not skip_stage or has_staged_arm64_builtins(wine_root)
+                default_override = (
+                    "d3d9,winemetal_dxmt9=b"
+                    if use_staged_builtins
+                    else "d3d9,winemetal_dxmt9=n,b"
+                )
+                overrides = env.get(dll_key, default_override)
+                if use_staged_builtins:
+                    overrides = overrides.replace(
+                        "d3d9,winemetal_dxmt9=n,b", "d3d9,winemetal_dxmt9=b"
+                    )
                 env[dll_key] = "mscoree,mshtml,winemenubuilder.exe=;" + overrides
             if not skip_stage:
                 env["DXMT9_WINEMETAL_SO"] = str(manifest_entry.unix_dir / "winemetal_dxmt9.so")

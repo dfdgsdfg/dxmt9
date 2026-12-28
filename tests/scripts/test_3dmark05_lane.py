@@ -157,6 +157,27 @@ class ThreeDMark05LaneTests(unittest.TestCase):
         self.assertEqual(args_line.count("-nojit"), 1, args_line)
         self.assertLess(args_line.index("-nojit"), args_line.index("current.3dr"))
 
+    def test_auto_enter_defaults_off_when_result_file_is_set(self) -> None:
+        result = self.run_direct(
+            DXMT9_3DMARK05_AUTO_ENTER="",
+            DXMT9_3DMARK05_RESULT_FILE="current.3dr",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("[3dmark05-auto-enter]", result.stdout)
+
+    def test_auto_enter_can_be_opted_in_with_result_file(self) -> None:
+        result = self.run_direct(
+            DXMT9_3DMARK05_AUTO_ENTER="1",
+            DXMT9_3DMARK05_RESULT_FILE="current.3dr",
+            DXMT9_3DMARK05_ENTER_DELAY_SEC="0",
+            DXMT9_3DMARK05_ENTER_COUNT="0",
+            DXMT9_3DMARK05_FOCUS_KEEPALIVE_SEC="0",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[3dmark05-auto-enter]", result.stdout)
+
     def test_invalid_named_preset_fails_before_launch(self) -> None:
         result = self.run_direct(DXMT9_3DMARK05_LANE="hdr1")
 
