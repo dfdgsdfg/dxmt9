@@ -6,8 +6,8 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
   cat <<'EOF'
 Usage:
-  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--wine-prefix <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
-  ./install.sh --crossover <bottle> [--crossover-app <path>] [--overlay-root <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--backup] [--uninstall]
+  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--d3d8 auto|on|off] [--wine-prefix <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
+  ./install.sh --crossover <bottle> [--crossover-app <path>] [--overlay-root <dir>] [--d3d8 auto|on|off] [--retina-mode off|on] [--fex-x87 auto|on|off] [--backup] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -15,6 +15,7 @@ Options:
                         Target PE architecture (default: auto, inspects .exe PE headers)
   --wine-arch auto|x86_64|arm64
                         Target Wine host architecture (default: auto)
+  --d3d8 auto|on|off    Control 32-bit Direct3D 8.1 shim (d3d8.dll) installation for x86 games and CrossOver i386-windows overlays (default: auto; installs when present in bundle)
   --wine-prefix <dir>   Configure Wine Mac Driver RetinaMode in <dir> (default: off -> N, or reads dxmt9.retinaMode from <game-dir>/dxmt9.conf)
   --retina-mode off|on  Override RetinaMode when used with --wine-prefix or --crossover (default: off)
   --fex-x87 auto|on|off Control FEX_X87REDUCEDPRECISION=1 setup with --wine-prefix or --crossover (default: auto; sets only for libwow64fex.dll or FEX-backed xtajit.dll prefixes/overlays if unset)
@@ -422,9 +423,16 @@ handle_legacy_unqualified_artifacts() {
   done
 }
 
+is_dxmt9_d3d8() {
+  artifact="$1"
+  [ -f "$artifact" ] || return 1
+  LC_ALL=C grep -aqE 'N5dxmt94d3d8|DXMT9_PE_FORCE_RECORDER_LOCK|dxmt9-d3d8' "$artifact" 2>/dev/null
+}
+
 GAME_DIR=""
 ARCH="auto"
 WINE_ARCH="auto"
+D3D8_MODE="auto"
 WINE_PREFIX=""
 RETINA_MODE=""
 FEX_X87=""
@@ -782,6 +790,10 @@ install_crossover_overlay() {
   if [ -d "$cx_root/lib/wine/i386-windows" ]; then
     [ -f "$x86_builtin/d3d9.dll" ] || { printf 'error: missing %s/d3d9.dll (package with --include-crossover-builtin)\n' "$x86_builtin" >&2; exit 1; }
     [ -f "$x86_builtin/winemetal_dxmt9.dll" ] || { printf 'error: missing %s/winemetal_dxmt9.dll (package with --include-crossover-builtin)\n' "$x86_builtin" >&2; exit 1; }
+    if [ "$D3D8_MODE" = "on" ] && [ ! -f "$x86_builtin/d3d8.dll" ]; then
+      printf 'error: missing %s/d3d8.dll (requested --d3d8 on; package with --require-d3d8)\n' "$x86_builtin" >&2
+      exit 1
+    fi
   fi
   [ -n "$unix_so" ] && [ -f "$unix_so" ] || { printf 'error: missing unix/%s/winemetal_dxmt9.so (or unix/universal/winemetal_dxmt9.so)\n' "$cx_host_unix" >&2; exit 1; }
 
@@ -907,17 +919,25 @@ install_crossover_overlay() {
       aarch64-windows|x86_64-windows|i386-windows)
         bdir="$SCRIPT_DIR/builtin/$name"
         if [ -f "$bdir/d3d9.dll" ] && [ -f "$bdir/winemetal_dxmt9.dll" ]; then
+          overlay_d3d8=0
+          if [ "$name" = "i386-windows" ] && [ "$D3D8_MODE" != "off" ] && [ -f "$bdir/d3d8.dll" ]; then
+            overlay_d3d8=1
+          fi
           mkdir -p "$overlay_dir/lib/wine/$name"
           for pitem in "$item"/*; do
             [ -e "$pitem" ] || [ -L "$pitem" ] || continue
             pname=$(basename "$pitem")
             case "$pname" in
               d3d9.dll|winemetal_dxmt9.dll) continue ;;
+              d3d8.dll) [ "$overlay_d3d8" -eq 1 ] && continue ;;
             esac
             ln -s "$pitem" "$overlay_dir/lib/wine/$name/$pname"
           done
           cp -f -- "$bdir/d3d9.dll" "$overlay_dir/lib/wine/$name/d3d9.dll"
           cp -f -- "$bdir/winemetal_dxmt9.dll" "$overlay_dir/lib/wine/$name/winemetal_dxmt9.dll"
+          if [ "$overlay_d3d8" -eq 1 ]; then
+            cp -f -- "$bdir/d3d8.dll" "$overlay_dir/lib/wine/$name/d3d8.dll"
+          fi
         else
           ln -s "$item" "$overlay_dir/lib/wine/$name"
         fi
@@ -934,15 +954,26 @@ install_crossover_overlay() {
       [ -e "$item" ] || [ -L "$item" ] || continue
       name=$(basename "$item")
       overlaid_d3d9="$overlay_dir/lib/wine/$name/d3d9.dll"
+      overlaid_d3d8="$overlay_dir/lib/wine/$name/d3d8.dll"
+      has_overlaid_d3d8=0
+      if [ "$name" = "i386-windows" ] && [ -f "$overlaid_d3d8" ] && [ ! -L "$overlaid_d3d8" ] && [ -e "$item/d3d8.dll" ]; then
+        has_overlaid_d3d8=1
+      fi
       if [ -d "$item" ] && [ -f "$overlaid_d3d9" ] && [ ! -L "$overlaid_d3d9" ]; then
         mkdir -p "$overlay_dir/lib/dxvk/$name"
         for ditem in "$item"/*; do
           [ -e "$ditem" ] || [ -L "$ditem" ] || continue
           dname=$(basename "$ditem")
-          [ "$dname" = "d3d9.dll" ] && continue
+          case "$dname" in
+            d3d9.dll) continue ;;
+            d3d8.dll) [ "$has_overlaid_d3d8" -eq 1 ] && continue ;;
+          esac
           ln -s "$ditem" "$overlay_dir/lib/dxvk/$name/$dname"
         done
         ln -s "$overlaid_d3d9" "$overlay_dir/lib/dxvk/$name/d3d9.dll"
+        if [ "$has_overlaid_d3d8" -eq 1 ]; then
+          ln -s "$overlaid_d3d8" "$overlay_dir/lib/dxvk/$name/d3d8.dll"
+        fi
       else
         ln -s "$item" "$overlay_dir/lib/dxvk/$name"
       fi
@@ -1082,6 +1113,11 @@ while [ $# -gt 0 ]; do
       WINE_ARCH="$2"
       shift 2
       ;;
+    --d3d8)
+      [ $# -ge 2 ] || { printf 'error: --d3d8 requires an argument\n' >&2; exit 2; }
+      D3D8_MODE="$2"
+      shift 2
+      ;;
     --wine-prefix)
       [ $# -ge 2 ] || { printf 'error: --wine-prefix requires an argument\n' >&2; exit 2; }
       WINE_PREFIX="$2"
@@ -1163,6 +1199,16 @@ if [ "$CLEAR_CACHE" -eq 1 ]; then
   exit 0
 fi
 
+D3D8_MODE=$(normalize_bool_token "$D3D8_MODE")
+case "$D3D8_MODE" in
+  auto|on|off)
+    ;;
+  *)
+    printf 'error: invalid --d3d8 %s (expected auto, on, or off)\n' "$D3D8_MODE" >&2
+    exit 2
+    ;;
+esac
+
 if [ -n "$FEX_X87" ]; then
   if [ -z "$WINE_PREFIX" ] && [ -z "$CROSSOVER_BOTTLE" ]; then
     printf 'error: --fex-x87 requires --wine-prefix <dir> or --crossover <bottle>\n' >&2
@@ -1215,6 +1261,18 @@ if [ "$UNINSTALL" -eq 1 ]; then
       mv -- "$backup" "$target"
     fi
   done
+  d3d8_target="$GAME_DIR/d3d8.dll"
+  d3d8_backup="$d3d8_target.dxmt9-bak"
+  if [ -e "$d3d8_backup" ]; then
+    [ -e "$d3d8_target" ] && rm -f -- "$d3d8_target"
+    mv -- "$d3d8_backup" "$d3d8_target"
+  elif [ -e "$d3d8_target" ]; then
+    if is_dxmt9_d3d8 "$d3d8_target"; then
+      rm -f -- "$d3d8_target"
+    else
+      printf 'note: preserving non-dxmt9 %s\n' "$d3d8_target" >&2
+    fi
+  fi
   printf 'Uninstalled dxmt9 app-local files from %s\n' "$GAME_DIR"
   exit 0
 fi
@@ -1243,14 +1301,31 @@ esac
 PE_DIR="$SCRIPT_DIR/pe/$ARCH"
 UNIX_SO=$(select_unix_so "$ARCH" "$WINE_ARCH")
 
+INSTALL_D3D8=0
+if [ "$D3D8_MODE" = "on" ] && [ "$ARCH" != "x86" ]; then
+  printf 'error: --d3d8 on is only supported for 32-bit x86 games (resolved --arch %s)\n' "$ARCH" >&2
+  exit 2
+fi
+if [ "$ARCH" = "x86" ] && [ "$D3D8_MODE" != "off" ]; then
+  if [ -f "$PE_DIR/d3d8.dll" ]; then
+    INSTALL_D3D8=1
+  elif [ "$D3D8_MODE" = "on" ]; then
+    printf 'error: missing %s/d3d8.dll (requested --d3d8 on)\n' "$PE_DIR" >&2
+    exit 1
+  fi
+fi
+
 [ -f "$PE_DIR/d3d9.dll" ] || { printf 'error: missing %s/d3d9.dll\n' "$PE_DIR" >&2; exit 1; }
 [ -f "$PE_DIR/winemetal_dxmt9.dll" ] || { printf 'error: missing %s/winemetal_dxmt9.dll\n' "$PE_DIR" >&2; exit 1; }
 [ -f "$UNIX_SO" ] || { printf 'error: missing %s\n' "$UNIX_SO" >&2; exit 1; }
 
 # Pre-flight overwrite check before modifying anything.
-for name in d3d9.dll winemetal_dxmt9.dll winemetal_dxmt9.so libc++.dll libunwind.dll; do
+for name in d3d9.dll winemetal_dxmt9.dll winemetal_dxmt9.so libc++.dll libunwind.dll d3d8.dll; do
   if [ "$name" = "winemetal_dxmt9.so" ]; then
     src="$UNIX_SO"
+  elif [ "$name" = "d3d8.dll" ]; then
+    [ "$INSTALL_D3D8" -eq 1 ] || continue
+    src="$PE_DIR/d3d8.dll"
   else
     src="$PE_DIR/$name"
     [ -f "$src" ] || continue
@@ -1272,6 +1347,9 @@ install_one() {
 }
 
 install_one "$PE_DIR/d3d9.dll" "$GAME_DIR/d3d9.dll"
+if [ "$INSTALL_D3D8" -eq 1 ]; then
+  install_one "$PE_DIR/d3d8.dll" "$GAME_DIR/d3d8.dll"
+fi
 install_one "$PE_DIR/winemetal_dxmt9.dll" "$GAME_DIR/winemetal_dxmt9.dll"
 for dep in libc++.dll libunwind.dll; do
   if [ -f "$PE_DIR/$dep" ]; then

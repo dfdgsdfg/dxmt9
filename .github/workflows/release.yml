@@ -174,6 +174,7 @@ jobs:
             build-win32-x64-builtin/src/winemetal/winemetal_dxmt9.dll \
             build-win32-x86-builtin/src/win32/d3d9.dll \
             build-win32-x86-builtin/src/winemetal/winemetal_dxmt9.dll \
+            build-win32-x86-builtin/src/d3d8/d3d8.dll \
             build-win32-arm64x-builtin/src/win32/d3d9.dll \
             build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll
 
@@ -232,6 +233,7 @@ jobs:
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch all \
             --include-crossover-builtin \
+            --require-d3d8 \
             --aarch64-builtin-pe-build-dir build-win32-arm64x-builtin/src \
             --arm64ec-pe-build-dir build-win32-arm64ec/src \
             --arm64x-pe-build-dir build-win32-arm64x/src \
@@ -245,6 +247,7 @@ jobs:
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch both \
             --include-crossover-builtin \
+            --require-d3d8 \
             --unix-build-dir build-x86_64-builtin/src \
             --unix-arch x86_64-unix \
             --version "$ver" \
@@ -254,6 +257,7 @@ jobs:
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
             --arch all \
             --include-crossover-builtin \
+            --require-d3d8 \
             --aarch64-builtin-pe-build-dir build-win32-arm64x-builtin/src \
             --arm64-unix-build-dir build-arm64-builtin/src \
             --arm64ec-pe-build-dir build-win32-arm64ec/src \

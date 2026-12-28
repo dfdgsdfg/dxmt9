@@ -237,35 +237,42 @@ Extract the archive and run the bundled installer:
 ```
 
 For 64-bit games on native ARM64 Wine, pass `--wine-arch arm64` to install
-the ARM64X / ARM64EC PE DLLs.
+the ARM64X / ARM64EC PE DLLs. For 32-bit games, `pe/x86/d3d8.dll` (the native
+Direct3D 8.1 shim delegating to `d3d9.dll`) is installed automatically
+alongside `d3d9.dll`; pass `--d3d8 off` to keep an existing third-party
+`d3d8.dll` wrapper or mod.
 
-Or copy manually (for example, a 32-bit game on ARM64 Wine):
+Or copy manually (for example, a 32-bit D3D8/D3D9 game on ARM64 Wine):
 
 ```sh
 GAME_DIR="/path/to/game"
-cp pe/x86/d3d9.dll pe/x86/winemetal_dxmt9.dll pe/x86/libc++.dll pe/x86/libunwind.dll "$GAME_DIR/"
+cp pe/x86/d3d8.dll pe/x86/d3d9.dll pe/x86/winemetal_dxmt9.dll pe/x86/libc++.dll pe/x86/libunwind.dll "$GAME_DIR/"
 cp unix/aarch64-unix/winemetal_dxmt9.so "$GAME_DIR/"
 ```
 
-(On x86_64 Wine, copy `unix/x86_64-unix/winemetal_dxmt9.so` and either
-`pe/x86/` for 32-bit games or `pe/x64/` for 64-bit games.)
+(Omit `d3d8.dll` for D3D9-only installs. On x86_64 Wine, copy
+`unix/x86_64-unix/winemetal_dxmt9.so` and either `pe/x86/` for 32-bit games or
+`pe/x64/` for 64-bit games.)
 
 Then run the game through Wine as usual. Wine's default DLL search loads
-the `d3d9.dll` next to the executable; if your launcher forces an
+`d3d8.dll` / `d3d9.dll` next to the executable; if your launcher forces an
 override, use native-first:
 
 ```sh
-WINEDLLOVERRIDES="d3d9=n,b"
+WINEDLLOVERRIDES="d3d8,d3d9=n,b"
 ```
 
-Do not use `d3d9=b` — it bypasses the app-local DLLs entirely.
+(Or `WINEDLLOVERRIDES="d3d9=n,b"` for D3D9-only games.) Do not use `d3d8=b` or
+`d3d9=b` — it bypasses the app-local DLLs entirely.
 
 ### CrossOver (stable / 26.x) bottle overlay
 
 Unmodified CrossOver 26.x rejects app-local `MemoryWineLoadUnixLibByName`,
 so `install.sh` provides a non-destructive bottle overlay (inspired by
 [Mullion](https://github.com/dttdrv/mullion)) that leaves `CrossOver.app`
-untouched and sets `"CX_ROOT"` in the bottle's `cxbottle.conf`:
+untouched and sets `"CX_ROOT"` in the bottle's `cxbottle.conf` (builtin
+`i386-windows/d3d8.dll` is overlaid automatically when present; pass
+`--d3d8 off` to skip it):
 
 ```sh
 ./install.sh --crossover "<BottleName>"
@@ -288,9 +295,23 @@ MTL_HUD_ENABLED=1 DXMT9_LOG_LEVEL=Info
 
 ### Uninstalling (app-local)
 
-Remove `d3d9.dll`, `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`, `libc++.dll`,
-and `libunwind.dll` from `$GAME_DIR` (and remove any `WINEDLLOVERRIDES` you
-added) to restore the Wine prefix's previous D3D9 behavior.
+Run `./install.sh "/path/to/game" --uninstall` to remove dxmt9-owned files
+(`d3d9.dll`, `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`, `libc++.dll`,
+`libunwind.dll`, and dxmt9-owned `d3d8.dll`) and restore any `.dxmt9-bak`
+backups. Foreign/third-party `d3d8.dll` files without a backup are preserved.
+
+## Configuration & Troubleshooting
+
+- **Configuration**: Copy `dxmt9.conf` next to the game executable or pass
+  `DXMT9_CONFIG="d3d9.presentInterval=0; d3d9.maxFrameRate=60"`; 32-bit
+  Direct3D 8.1 titles read the exact same knobs via `d3d9.dll`. See
+  [docs/configuration.md](docs/configuration.md).
+- **Shader cache cleanup**: Run `./install.sh --clear-cache` (or launch once
+  with `DXMT9_CLEAR_SHADER_CACHE=1`).
+- **Troubleshooting**: Covers WineD3D fallback, Gatekeeper quarantine, ARM64
+  FEX tuning, `dxwrapper` conflicts, missing `libc++.dll`/`dsound.dll`, and
+  CrossOver Preview ARM64 D3D8 runtime caveats. See
+  [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Building from source
 

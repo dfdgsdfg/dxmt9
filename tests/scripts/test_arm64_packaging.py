@@ -434,6 +434,97 @@ class Arm64PackagingTests(unittest.TestCase):
                 require_builtin=True,
             )
 
+    def test_d3d8_packaging_and_require_flag(self) -> None:
+        env = _darwin_env_without_mingw()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unix_dir = root / "unix-x64" / "src"
+            (unix_dir / "winemetal" / "unix").mkdir(parents=True)
+            (unix_dir / "winemetal" / "unix" / "winemetal_dxmt9.so").write_bytes(b"so-x64")
+            (unix_dir.parent / "dxmt9_bridge_ops.generated.h").write_text("abi-v1\n", encoding="utf-8")
+
+            def make_pe_dir(name: str, *, with_d3d8: bool = False) -> Path:
+                bdir = root / name / "src"
+                (bdir / "win32").mkdir(parents=True)
+                (bdir / "winemetal").mkdir(parents=True)
+                (bdir / "win32" / "d3d9.dll").write_bytes(b"d3d9-" + name.encode())
+                (bdir / "winemetal" / "winemetal_dxmt9.dll").write_bytes(b"wm-" + name.encode())
+                if with_d3d8:
+                    (bdir / "d3d8").mkdir(parents=True)
+                    (bdir / "d3d8" / "d3d8.dll").write_bytes(b"d3d8-" + name.encode())
+                (bdir.parent / "dxmt9_bridge_ops.generated.h").write_text("abi-v1\n", encoding="utf-8")
+                return bdir
+
+            x86_app_no_d3d8 = make_pe_dir("pe-x86-nod8", with_d3d8=False)
+            x86_builtin_no_d3d8 = make_pe_dir("builtin-x86-nod8", with_d3d8=False)
+            x86_app = make_pe_dir("pe-x86", with_d3d8=True)
+            x86_builtin = make_pe_dir("builtin-x86", with_d3d8=True)
+
+            # Without --require-d3d8, missing d3d8.dll succeeds and omits d3d8_shim.
+            m_no = package_app_local.build_manifest(
+                output_dir=root / "dist-no",
+                lanes=[package_app_local.PeLane("x86", "i386-windows", "x86", x86_app_no_d3d8, root / "missing", True)],
+                unix_build_dir=unix_dir,
+                unix_arch="x86_64-unix",
+                builtin_lanes=[("i386-windows", x86_builtin_no_d3d8)],
+            )
+            self.assertNotIn("d3d8_shim", m_no)
+
+            # With --require-d3d8, missing d3d8.dll fails closed for both app-local and builtin lanes.
+            with self.assertRaises(FileNotFoundError):
+                package_app_local.build_manifest(
+                    output_dir=root / "dist-fail-app",
+                    lanes=[package_app_local.PeLane("x86", "i386-windows", "x86", x86_app_no_d3d8, root / "missing", True)],
+                    unix_build_dir=unix_dir,
+                    unix_arch="x86_64-unix",
+                    require_d3d8=True,
+                )
+            with self.assertRaises(FileNotFoundError):
+                package_app_local.build_manifest(
+                    output_dir=root / "dist-fail-builtin",
+                    lanes=[package_app_local.PeLane("x86", "i386-windows", "x86", x86_app, root / "missing", True)],
+                    unix_build_dir=unix_dir,
+                    unix_arch="x86_64-unix",
+                    builtin_lanes=[("i386-windows", x86_builtin_no_d3d8)],
+                    require_d3d8=True,
+                )
+
+            # When present, CLI --require-d3d8 packages both pe/x86/d3d8.dll and builtin/i386-windows/d3d8.dll.
+            out_ok = root / "dist-ok"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "scripts/tools/package_app_local.py"),
+                    "--clean",
+                    "--arch",
+                    "x86",
+                    "--require-d3d8",
+                    "--x86-pe-build-dir",
+                    str(x86_app),
+                    "--x86-builtin-pe-build-dir",
+                    str(x86_builtin),
+                    "--unix-build-dir",
+                    str(unix_dir),
+                    "--unix-arch",
+                    "x86_64-unix",
+                    "--output-dir",
+                    str(out_ok),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            manifest = json.loads((out_ok / "dxmt9-deploy.json").read_text(encoding="utf-8"))
+            self.assertTrue(manifest.get("d3d8_shim"))
+            self.assertEqual((out_ok / "pe/x86/d3d8.dll").read_bytes(), b"d3d8-pe-x86")
+            self.assertEqual((out_ok / "builtin/i386-windows/d3d8.dll").read_bytes(), b"d3d8-builtin-x86")
+            variant_paths = {a["path"] for a in manifest["variants"][0]["artifacts"]}
+            self.assertIn("pe/x86/d3d8.dll", variant_paths)
+            builtin_paths = {a["path"] for a in manifest["crossover_builtin"]["i386-windows"]}
+            self.assertIn("builtin/i386-windows/d3d8.dll", builtin_paths)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,9 @@
 # Configuration
 
-User-facing runtime configuration options for `dxmt9`.
+User-facing runtime configuration options for `dxmt9` (Direct3D 9 and 32-bit
+Direct3D 8.1 via `d3d8.dll`, which delegates to in-process `d3d9.dll` and
+shares all `dxmt9.conf`, `DXMT9_CONFIG`, `[Game.exe]`, `[profile:<id>]`, and
+`DXMT9_*` settings).
 
 `DXMT9_*` is the canonical user-facing environment variable prefix. Values are
 read once at process startup — changing them after `dxmt9` has loaded has no
@@ -27,7 +30,7 @@ d3d9.maxAvailableMemory = 1024
 Precedence from highest to lowest:
 1. Individual `DXMT9_*` environment variable
 2. `DXMT9_CONFIG="key=value; ..."`
-3. `DXMT9_CONFIG_FILE` or app-local `dxmt9.conf` (`[Game.exe]` section, then global)
+3. `DXMT9_CONFIG_FILE` or app-local `dxmt9.conf` (`[Game.exe]` section, then `[profile:<id>]` section, then global)
 4. Built-in per-application profile
 5. Hardcoded defaults
 
@@ -77,7 +80,7 @@ To clear cached shader archives offline from a release bundle:
 ./install.sh --clear-cache
 ```
 
-## Adapter & Legacy D3D9 Compatibility Overrides
+## Adapter & Legacy D3D9/D3D8 Compatibility Overrides
 
 By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x06c0`) and a
 `2048` MiB texture-memory ceiling.
@@ -93,8 +96,34 @@ By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x06c0`) and a
 | `d3d9.shaderModel` | `0..3` | `3` | Caps reported D3D9 shader model in `D3DCAPS9`. |
 | `d3d9.forceAspectRatio` | `""` or `"W:H"` (`"16:9"`, `"4:3"`) | `""` | Filters enumerated display modes to the target aspect ratio. |
 | `d3d9.dpiAware` | `True` / `False` | `True` | Opts the process into Windows DPI awareness during `Direct3DCreate9`. |
+| `d3d9.supportDFFormats` | `True` / `False` | `True` | Advertises ATI `DF16`/`DF24` depth-as-texture formats on non-NVIDIA adapters (`False` avoids broken DF24 paths). |
+| `dxmt9.appProfile` / `DXMT9_APP_PROFILE` | `auto` / `none` / `<id>` | `auto` | Selects or disables a built-in per-application compatibility profile (also supports `[profile:<id>]` INI sections). |
 | `dxmt9.borderless` (`DXMT9_BORDERLESS`) | `True` / `False` | `True` | Strips titlebar and frame borders from top-level D3D9 device windows (`borderless` macOS presentation). |
 | `dxmt9.retinaMode` (`DXMT9_RETINA_MODE` / `DXMT9_WINE_RETINA_MODE`) | `True` / `False` | `False` | Opt-in Wine Mac Driver `RetinaMode=Y` (`False` configures `RetinaMode=N` via prefix bootstrap / `install.sh --wine-prefix` so windows keep 1x macOS point sizing). |
+
+### DXVK-Compatible Workaround Flags
+
+Opt-in and DXVK-aligned compatibility flags (defaults match `runtime_config.hpp`):
+
+| Key / Variable | Values / Format | Default | Purpose |
+|---|---|---|---|
+| `d3d9.floatEmulation` / `DXMT9_FLOAT_EMULATION` | `auto` / `strict` / `false` | `auto` | Shader floating-point emulation (`strict` enforces D3D9 `0 * Inf/NaN = 0` and disables fast-math). |
+| `d3d9.supportX4R4G4B4` | `True` / `False` | `True` | Exposes legacy `X4R4G4B4` texture/surface format support. |
+| `d3d9.ignoreLockBounds` / `DXMT9_IGNORE_LOCK_BOUNDS` | `True` / `False` | `False` | Expands valid vertex/index `Lock(offset, size)` windows to `[offset, desc.size)`. |
+| `d3d9.drawTimeUpload` / `DXMT9_DRAW_TIME_UPLOAD` | `True` / `False` | `False` | Keeps non-dynamic `WRITEONLY` buffers persistently backed and uploads dirty writes before draw/submit. |
+| `d3d9.aliasSameSizeDepth` / `DXMT9_ALIAS_SAME_SIZE_DEPTH` | `True` / `False` | `False` | Aliases non-MSAA single-mip same-size depth surfaces and `INTZ` depth textures. |
+| `d3d9.queryEventImmediate` / `DXMT9_QUERY_EVENT_IMMEDIATE` | `True` / `False` | `False` | Returns `S_OK` immediately for issued `D3DQUERYTYPE_EVENT` queries. |
+| `d3d9.queryFlushImmediate` / `DXMT9_QUERY_FLUSH_IMMEDIATE` | `True` / `False` | `False` | Flushes immediately for issued event queries. |
+| `d3d9.maxDisplayResolutions` / `DXMT9_MAX_DISPLAY_RESOLUTIONS` | integer (`0` = off, `1..1024`) | `0` | Caps enumerated display modes per format. |
+| `d3d9.modeCountCompatibility` / `DXMT9_MODE_COUNT_COMPATIBILITY` | `True` / `False` | `False` | Caps enumerated display modes to `32` when `d3d9.maxDisplayResolutions` is `0`. |
+| `d3d9.lenientClear` / `DXMT9_LENIENT_CLEAR` | `True` / `False` | `False` | Allows up to 8 px viewport alignment slack for fast load-action clears. |
+| `d3d9.countLosableResources` / `DXMT9_COUNT_LOSABLE_RESOURCES` | `True` / `False` | `True` | Rejects base D3D9 `Reset()` while user `POOL_DEFAULT` resources remain alive. |
+| `d3d9.deviceLossOnFocusLoss` / `DXMT9_DEVICE_LOSS_ON_FOCUS_LOSS` | `True` / `False` | `False` | Transitions base D3D9 `Present()` to `D3DERR_DEVICELOST` on exclusive-fullscreen focus loss. |
+| `d3d9.allowDiscard` / `DXMT9_ALLOW_DISCARD` | `True` / `False` | `True` | Honors `D3DLOCK_DISCARD` on buffer locks (`False` strips `DISCARD`). |
+| `d3d9.allowDirectBufferMapping` / `DXMT9_ALLOW_DIRECT_BUFFER_MAPPING` | `True` / `False` | `True` | Uses zero-copy UMA direct mapping for `D3DPOOL_MANAGED` buffers (`False` forces staged copy). |
+| `d3d9.textureMemory` / `DXMT9_TEXTURE_MEMORY` | integer MiB (`-1` = unset, `0..4095`) | `-1` | Overrides reported texture-memory ceiling when set. |
+| `d3d9.extraFrontbuffer` / `DXMT9_EXTRA_FRONTBUFFER` | `True` / `False` | `False` | Requests one extra swapchain backbuffer (clamped to `<= 3`). |
+| `d3d9.memoryTrackTest` / `disableA8RT` / `cachedWriteOnlyBuffers` / `forceSamplerTypeSpecConstants` | `True` / `False` | `False` | Additional DXVK profile-compatibility flags (shadowed on Apple Silicon UMA). |
 
 ## Logging & Metal HUD
 

@@ -11,6 +11,10 @@ Requirements:
 Quick Install (app-local):
   ./install.sh "/path/to/game" --arch auto --backup
 
+  For 32-bit x86 games, `install.sh` also installs the native Direct3D 8.1
+  shim (`pe/x86/d3d8.dll` -> `d3d9.dll`) automatically when present in the
+  bundle. Pass `--d3d8 off` to keep a third-party `d3d8.dll` wrapper/mod.
+
   Pass `--wine-prefix <prefix>` to set `RetinaMode=N` and (for FEX WoW64
   prefixes using `libwow64fex.dll` or FEX-backed `xtajit.dll`)
   `FEX_X87REDUCEDPRECISION=1` unless already configured (`--fex-x87 off`
@@ -34,7 +38,8 @@ CrossOver Bottle Overlay (non-destructive, keeps CrossOver.app unmodified):
    cxbottle.conf `CX_ROOT` to a symlink overlay under
    `~/Library/Application Support/dxmt9/CrossOverBottles/`, anchors `wineloader`,
    `wine` / `wine.app`, and `ntdll.so`, overlays builtin `d3d9.dll` +
-   `winemetal_dxmt9.{dll,so}`, and stages `winemetal_dxmt9.dll` plus required
+   `winemetal_dxmt9.{dll,so}`, overlays `i386-windows/d3d8.dll` when present
+   (skip with `--d3d8 off`), and stages `winemetal_dxmt9.dll` plus required
    MinGW runtime DLLs into `system32`/`syswow64`.)
 
 Clear Compiled Shader Cache:
@@ -42,10 +47,14 @@ Clear Compiled Shader Cache:
 
 Verify dxmt9 Loaded:
   MTL_HUD_ENABLED=1 DXMT9_LOG_LEVEL=Info wine Game.exe
+  (If your launcher forces overrides, use `WINEDLLOVERRIDES="d3d8,d3d9=n,b"`
+   for D3D8 titles or `WINEDLLOVERRIDES="d3d9=n,b"` for D3D9 titles.)
 
-Optional Configuration:
+Optional Configuration & Troubleshooting:
   Copy `dxmt9.conf` next to Game.exe and uncomment desired options, or pass
   `DXMT9_CONFIG="d3d9.maxFrameRate=60; d3d9.presentInterval=0"`.
+  32-bit D3D8.1 games read the same `dxmt9.conf` / `DXMT9_*` knobs.
+  Full guides: docs/configuration.md and docs/troubleshooting.md.
 
 If macOS Gatekeeper blocks downloaded files:
   xattr -dr com.apple.quarantine .

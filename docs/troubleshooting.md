@@ -1,7 +1,7 @@
 # Troubleshooting dxmt9
 
 Common setup, compatibility, shader-cache, and log-collection checks for
-running Direct3D 9 games with `dxmt9`.
+running Direct3D 9 and 32-bit Direct3D 8.1 (`d3d8.dll`) games with `dxmt9`.
 
 ## 1. Confirm `dxmt9` Actually Loaded (vs. WineD3D Fallback)
 
@@ -216,7 +216,9 @@ WINEDLLOVERRIDES="d3d9=b" WINEDEBUG=err+all wine Game.exe > /tmp/wined3d.log 2>&
   (`Wow64PrepareForException` stack overflow), `libwow64fex.so`,
   `libarm64ecfex.dll`, or `xtajit.dll`, it is a Wine/FEX runtime issue rather
   than a `dxmt9` bug (for example, observed on CrossOver Preview 20261223 with
-  *Street Fighter IV* and *S.T.A.L.K.E.R.: Call of Pripyat*).
+  *Street Fighter IV*, *S.T.A.L.K.E.R.: Call of Pripyat*, *UT2003 Demo*, and
+  *Final Fantasy XI Benchmark 3*, as well as `SHW32.DLL` `.sdata` unaligned
+  mapping `c000007b` in *Codecreatures Benchmark Pro*).
 - To work around or isolate such runtime faults:
   1. Toggle FEX overrides (`FEX_X87REDUCEDPRECISION=0`, `FEX_DISKCACHE=0`,
      `FEX_DYNAMICL1CACHE=0`) to see whether the fault shifts or disappears.
@@ -225,7 +227,51 @@ WINEDLLOVERRIDES="d3d9=b" WINEDEBUG=err+all wine Game.exe > /tmp/wined3d.log 2>&
   3. Cross-check on an `x86_64` Rosetta 2 engine (Sikarugir) to separate FEX
      bugs from application or `dxmt9` issues.
 
-## 11. Collecting Logs and Filing a Bug Report
+## 11. Direct3D 8.1 (`d3d8.dll`) Troubleshooting
+
+`dxmt9`'s native `d3d8.dll` shim is **32-bit x86 only** and delegates lazily
+at runtime via `LoadLibraryW(L"d3d9.dll")` + `GetProcAddress("Direct3DCreate9")`.
+
+1. **Architecture and sibling files:** Keep `d3d8.dll`, `d3d9.dll`,
+   `winemetal_dxmt9.dll`, `libc++.dll`, `libunwind.dll`, and the host
+   `winemetal_dxmt9.so` together in the game executable directory. On ARM64
+   Wine, pair `pe/x86/` with `unix/aarch64-unix/winemetal_dxmt9.so`; on
+   x86_64 Wine, pair `pe/x86/` with `unix/x86_64-unix/winemetal_dxmt9.so`.
+2. **DLL overrides and `dxwrapper` / `d3d8to9` conflicts:** Use native-first
+   overrides when a launcher sets them:
+   ```sh
+   WINEDLLOVERRIDES="d3d8,d3d9=n,b"
+   ```
+   Do **not** use `d3d8=b` or `d3d9=b`. Remove or back up competing
+   `dxwrapper.dll` / `dxwrapper.ini` / `d3d8to9` wrappers from the game folder
+   (or pass `--d3d8 off` to `./install.sh` if you intentionally want to keep a
+   third-party `d3d8.dll` mod or wrapper).
+3. **Startup `rc=53` (`STATUS_DLL_NOT_FOUND`):** `d3d8.dll` imports
+   `libc++.dll` and `libunwind.dll`, and some older games also require
+   `dsound.dll` (or `winedxca.dll` when paired with DXCA-staged `dsound.dll`
+   builds such as Sikarugir 11.0). Diagnose the exact missing module with:
+   ```sh
+   WINEDEBUG=err+module wine Game.exe 2>&1 | grep -E "import_dll|not found"
+   ```
+4. **Known CrossOver Preview 20261223 ARM64 runtime faults:** On stock
+   CrossOver Preview 20261223 ARM64, *UT2003 Demo* and *FFXI Benchmark 3* hit
+   the `wow64.dll+0x1c2d4` stack overflow, and *Codecreatures Benchmark Pro*
+   exits `53` because `SHW32.DLL`'s `.sdata` section fails unaligned shared
+   mapping (`c000007b`). Prefer **Hadron 0.4.1** (ARM64 + FEX) or an `x86_64`
+   Rosetta 2 runtime for affected titles.
+5. **High-FPS timer bugs and internal frame pacers:** Legacy D3D8 games can
+   divide by zero when `dt_ms == 0` at high frame rates (for example,
+   *X2: The Threat Rolling Demo* on Sikarugir 11.0 at `X2-Demo.exe+0xa398b`).
+   Cap frame rate in `dxmt9.conf` (`d3d9.maxFrameRate = 120` or `60`). Other
+   titles enforce their own internal 60 FPS `Sleep` / `NtDelayExecution` pacer
+   (for example, *FFXI Benchmark 3*).
+6. **A/B isolation against WineD3D:** Compare directly with Wine's builtin
+   D3D8/D3D9 stack:
+   ```sh
+   WINEDLLOVERRIDES="d3d8=b;d3d9=b" WINEDEBUG=err+all wine Game.exe > /tmp/wined3d-d3d8.log 2>&1
+   ```
+
+## 12. Collecting Logs and Filing a Bug Report
 
 Reproduce the issue with `Info`-level logging and Metal HUD enabled, and attach
 both logs to a report using

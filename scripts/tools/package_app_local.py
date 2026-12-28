@@ -92,9 +92,15 @@ def artifact_record(output_dir: Path, path: Path) -> dict[str, str]:
     }
 
 
-def package_pe_lane(output_dir: Path, lane: PeLane) -> tuple[list[dict[str, str]], list[str]]:
+def package_pe_lane(
+    output_dir: Path,
+    lane: PeLane,
+    *,
+    require_d3d8: bool = False,
+) -> tuple[list[dict[str, str]], list[str], bool]:
     pe_dir = output_dir / "pe" / lane.package_subdir
     artifacts: list[dict[str, str]] = []
+    has_d3d8 = False
 
     artifacts.append(copy_required_binary(
         output_dir,
@@ -106,6 +112,13 @@ def package_pe_lane(output_dir: Path, lane: PeLane) -> tuple[list[dict[str, str]
         lane.build_dir / "winemetal" / "winemetal_dxmt9.dll",
         pe_dir / "winemetal_dxmt9.dll",
     ))
+    if lane.name == "x86":
+        d3d8_src = lane.build_dir / "d3d8" / "d3d8.dll"
+        if d3d8_src.is_file():
+            artifacts.append(copy_required_binary(output_dir, d3d8_src, pe_dir / "d3d8.dll"))
+            has_d3d8 = True
+        elif require_d3d8:
+            raise FileNotFoundError(f"required artifact not found: {d3d8_src}")
 
     pe_dependencies: list[str] = []
     if lane.copy_mingw_runtime:
@@ -116,7 +129,7 @@ def package_pe_lane(output_dir: Path, lane: PeLane) -> tuple[list[dict[str, str]
                 pe_dependencies.append(name)
                 artifacts.append(record)
 
-    return artifacts, pe_dependencies
+    return artifacts, pe_dependencies, has_d3d8
 
 
 def package_unix_provider(output_dir: Path, unix_build_dir: Path, unix_arch: str) -> dict[str, str]:
@@ -182,9 +195,12 @@ def package_builtin_pe_lane(
     output_dir: Path,
     pe_arch: str,
     build_dir: Path,
-) -> list[dict[str, str]]:
+    *,
+    require_d3d8: bool = False,
+) -> tuple[list[dict[str, str]], bool]:
     dest_dir = output_dir / "builtin" / pe_arch
-    return [
+    has_d3d8 = False
+    artifacts = [
         copy_required_binary(
             output_dir,
             build_dir / "win32" / "d3d9.dll",
@@ -196,6 +212,14 @@ def package_builtin_pe_lane(
             dest_dir / "winemetal_dxmt9.dll",
         ),
     ]
+    if pe_arch == "i386-windows":
+        d3d8_src = build_dir / "d3d8" / "d3d8.dll"
+        if d3d8_src.is_file():
+            artifacts.append(copy_required_binary(output_dir, d3d8_src, dest_dir / "d3d8.dll"))
+            has_d3d8 = True
+        elif require_d3d8:
+            raise FileNotFoundError(f"required artifact not found: {d3d8_src}")
+    return artifacts, has_d3d8
 
 
 def build_manifest(
@@ -208,6 +232,7 @@ def build_manifest(
     universal_unix: bool = False,
     metal_surface_protocol: str = "wine-surface-unixcall-v1",
     builtin_lanes: list[tuple[str, Path]] | None = None,
+    require_d3d8: bool = False,
 ) -> dict[str, Any]:
     validated_protocol = validate_metal_surface_protocol(metal_surface_protocol)
     unix_providers: list[tuple[str, Path]] = [(unix_arch, unix_build_dir)]
@@ -238,9 +263,16 @@ def build_manifest(
     if universal_unix:
         universal_artifact = create_universal_unix_provider(output_dir, packaged_unix_paths)
 
-    packaged_pe_lanes: list[tuple[PeLane, list[dict[str, str]], list[str]]] = [
-        (lane, *package_pe_lane(output_dir, lane)) for lane in lanes
-    ]
+    packaged_pe_lanes: list[tuple[PeLane, list[dict[str, str]], list[str]]] = []
+    has_d3d8 = False
+    for lane in lanes:
+        pe_artifacts, pe_dependencies, lane_has_d3d8 = package_pe_lane(
+            output_dir,
+            lane,
+            require_d3d8=require_d3d8,
+        )
+        packaged_pe_lanes.append((lane, pe_artifacts, pe_dependencies))
+        has_d3d8 = has_d3d8 or lane_has_d3d8
 
     variants: list[dict[str, Any]] = []
     for lane, pe_artifacts, pe_dependencies in packaged_pe_lanes:
@@ -281,8 +313,17 @@ def build_manifest(
     if builtin_lanes:
         crossover_builtin: dict[str, list[dict[str, str]]] = {}
         for pe_arch, builtin_dir in builtin_lanes:
-            crossover_builtin[pe_arch] = package_builtin_pe_lane(output_dir, pe_arch, builtin_dir)
+            builtin_artifacts, builtin_has_d3d8 = package_builtin_pe_lane(
+                output_dir,
+                pe_arch,
+                builtin_dir,
+                require_d3d8=require_d3d8,
+            )
+            crossover_builtin[pe_arch] = builtin_artifacts
+            has_d3d8 = has_d3d8 or builtin_has_d3d8
         manifest["crossover_builtin"] = crossover_builtin
+    if has_d3d8:
+        manifest["d3d8_shim"] = True
     return manifest
 
 
@@ -336,6 +377,11 @@ def parse_args() -> argparse.Namespace:
             "(wine-surface-unixcall-v1, extescape-v1, legacy-macdrv-symbols:<runtime-id>, "
             "or winehq-owned-layer:<runtime-id>)."
         ),
+    )
+    parser.add_argument(
+        "--require-d3d8",
+        action="store_true",
+        help="Fail packaging if 32-bit x86/i386-windows d3d8.dll is missing from its build directory.",
     )
     parser.add_argument("--clean", action="store_true", help="Remove output directory first.")
     return parser.parse_args()
@@ -417,6 +463,7 @@ def main() -> int:
         universal_unix=args.universal_unix,
         metal_surface_protocol=args.metal_surface_protocol,
         builtin_lanes=builtin_lanes,
+        require_d3d8=args.require_d3d8,
     )
     packaging_dir = REPO_ROOT / "packaging"
     for bundle_name in ("dxmt9.conf", "README.txt", "install.sh"):

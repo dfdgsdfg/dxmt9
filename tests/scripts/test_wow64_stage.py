@@ -220,6 +220,82 @@ class Wow64StageTests(unittest.TestCase):
         self.assertIn("incompatible prefix", result.stderr)
         self.assertFalse((self.wine / "lib/wine/aarch64-unix/winemetal_dxmt9.so").exists())
 
+    def test_stages_optional_d3d8_and_rejects_non_x86_d3d8(self) -> None:
+        d3d8_dir = self.root / "pe-d3d8"
+        d3d8_dir.mkdir()
+        make_x86_pe(d3d8_dir / "d3d8.dll")
+        runtime_i386 = self.wine / "lib/wine/i386-windows"
+        prefix_syswow64 = self.prefix / "drive_c/windows/syswow64"
+        (runtime_i386 / "d3d8.dll").write_bytes(b"orig-d3d8")
+        (prefix_syswow64 / "d3d8.dll").write_bytes(b"prefix-d3d8")
+
+        res = subprocess.run(
+            [
+                "bash",
+                str(INSTALLER),
+                "--wow64-only",
+                "--prefix",
+                str(self.prefix),
+                "--wine-root",
+                str(self.wine),
+                "--arch",
+                "arm64",
+                "--wow64-pe-build-dir",
+                str(self.pe),
+                "--wow64-d3d8-pe-build-dir",
+                str(d3d8_dir),
+                "--wow64-runtime-pe-build-dir",
+                str(self.runtime_pe),
+                "--unix-build-dir",
+                str(self.unix),
+                "--wow64-mingw-bin-dir",
+                str(self.mingw),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertEqual((runtime_i386 / "d3d8.dll").read_bytes(), (d3d8_dir / "d3d8.dll").read_bytes())
+        self.assertEqual((prefix_syswow64 / "d3d8.dll").read_bytes(), (d3d8_dir / "d3d8.dll").read_bytes())
+        self.assertEqual((runtime_i386 / "d3d8.dll.dxmt9-backup").read_bytes(), b"orig-d3d8")
+        self.assertEqual((prefix_syswow64 / "d3d8.dll.dxmt9-backup").read_bytes(), b"prefix-d3d8")
+
+        # Non-x86 d3d8.dll must fail before staging anything.
+        bad_dir = self.root / "bad-d3d8"
+        bad_dir.mkdir()
+        (bad_dir / "d3d8.dll").write_bytes(b"not-an-x86-pe")
+        (runtime_i386 / "d3d8.dll").unlink()
+        bad = subprocess.run(
+            [
+                "bash",
+                str(INSTALLER),
+                "--wow64-only",
+                "--prefix",
+                str(self.prefix),
+                "--wine-root",
+                str(self.wine),
+                "--arch",
+                "arm64",
+                "--wow64-pe-build-dir",
+                str(self.pe),
+                "--wow64-d3d8-pe-build-dir",
+                str(bad_dir),
+                "--wow64-runtime-pe-build-dir",
+                str(self.runtime_pe),
+                "--unix-build-dir",
+                str(self.unix),
+                "--wow64-mingw-bin-dir",
+                str(self.mingw),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("expected an x86 PE DLL", bad.stderr)
+        self.assertFalse((runtime_i386 / "d3d8.dll").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

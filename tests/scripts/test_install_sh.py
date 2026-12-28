@@ -32,6 +32,7 @@ def build_bundle(
     include_arm64: bool = False,
     include_universal: bool = False,
     include_crossover_builtin: bool = False,
+    include_d3d8: bool = False,
 ) -> Path:
     bundle = root / "bundle"
     pe_arches = ("x64", "x86", "arm64ec", "arm64x") if include_arm64 else ("x64", "x86")
@@ -40,6 +41,8 @@ def build_bundle(
         pe_dir.mkdir(parents=True, exist_ok=True)
         (pe_dir / "d3d9.dll").write_text(f"dxmt9-d3d9-{arch}", encoding="utf-8")
         (pe_dir / "winemetal_dxmt9.dll").write_text(f"dxmt9-wm-{arch}", encoding="utf-8")
+        if include_d3d8 and arch == "x86":
+            (pe_dir / "d3d8.dll").write_text("dxmt9-d3d8-x86", encoding="utf-8")
         if arch != "arm64x":
             (pe_dir / "libc++.dll").write_text(f"dxmt9-libcxx-{arch}", encoding="utf-8")
             (pe_dir / "libunwind.dll").write_text(f"dxmt9-unwind-{arch}", encoding="utf-8")
@@ -50,6 +53,8 @@ def build_bundle(
             bdir.mkdir(parents=True, exist_ok=True)
             (bdir / "d3d9.dll").write_text(f"dxmt9-builtin-d3d9-{wine_arch}", encoding="utf-8")
             (bdir / "winemetal_dxmt9.dll").write_text(f"dxmt9-builtin-wm-{wine_arch}", encoding="utf-8")
+            if include_d3d8 and wine_arch == "i386-windows":
+                (bdir / "d3d8.dll").write_text("dxmt9-builtin-d3d8-i386-windows", encoding="utf-8")
     unix_dir = bundle / "unix" / "x86_64-unix"
     unix_dir.mkdir(parents=True, exist_ok=True)
     (unix_dir / "winemetal_dxmt9.so").write_text("dxmt9-unix-x86_64", encoding="utf-8")
@@ -885,6 +890,165 @@ class InstallShTests(unittest.TestCase):
                 (cx_root / "lib/wine/x86_64-windows/winemetal_dxmt9.dll").read_text(encoding="utf-8"),
                 "orig-cx-wm-x86_64-windows",
             )
+
+    def test_d3d8_app_local_modes_backup_and_foreign_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_d3d8=True)
+            game = root / "GameD3D8"
+            game.mkdir()
+            make_synthetic_pe(game / "Game.exe", is_64bit=False)
+            (game / "d3d8.dll").write_text("third-party-d3d8to9", encoding="utf-8")
+
+            # Auto mode refuses to overwrite existing d3d8.dll without --backup.
+            fail_res = subprocess.run(
+                [str(bundle / "install.sh"), str(game)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(fail_res.returncode, 0)
+            self.assertEqual((game / "d3d8.dll").read_text(encoding="utf-8"), "third-party-d3d8to9")
+
+            # --d3d8 off skips installing d3d8.dll and preserves foreign d3d8.dll on uninstall.
+            off_res = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--d3d8", "off"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(off_res.returncode, 0, msg=off_res.stderr)
+            self.assertEqual((game / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-x86")
+            self.assertEqual((game / "d3d8.dll").read_text(encoding="utf-8"), "third-party-d3d8to9")
+            self.assertFalse((game / "d3d8.dll.dxmt9-bak").exists())
+
+            un_off = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--uninstall"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(un_off.returncode, 0, msg=un_off.stderr)
+            self.assertEqual((game / "d3d8.dll").read_text(encoding="utf-8"), "third-party-d3d8to9")
+            self.assertIn("preserving non-dxmt9", un_off.stderr)
+
+            # With --backup, auto mode installs dxmt9 d3d8.dll and restores backup on uninstall.
+            on_res = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--backup"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(on_res.returncode, 0, msg=on_res.stderr)
+            self.assertEqual((game / "d3d8.dll").read_text(encoding="utf-8"), "dxmt9-d3d8-x86")
+            self.assertEqual((game / "d3d8.dll.dxmt9-bak").read_text(encoding="utf-8"), "third-party-d3d8to9")
+
+            un_on = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--uninstall"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(un_on.returncode, 0, msg=un_on.stderr)
+            self.assertEqual((game / "d3d8.dll").read_text(encoding="utf-8"), "third-party-d3d8to9")
+            self.assertFalse((game / "d3d8.dll.dxmt9-bak").exists())
+
+            # Fresh install removes dxmt9-owned d3d8.dll cleanly on uninstall even without backup.
+            (game / "d3d8.dll").unlink()
+            fresh_res = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--d3d8", "on"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(fresh_res.returncode, 0, msg=fresh_res.stderr)
+            self.assertEqual((game / "d3d8.dll").read_text(encoding="utf-8"), "dxmt9-d3d8-x86")
+            un_fresh = subprocess.run(
+                [str(bundle / "install.sh"), str(game), "--uninstall"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(un_fresh.returncode, 0, msg=un_fresh.stderr)
+            self.assertFalse((game / "d3d8.dll").exists())
+
+            # --d3d8 on rejects non-x86 game directories and missing bundle d3d8.dll.
+            game64 = root / "Game64"
+            game64.mkdir()
+            make_synthetic_pe(game64 / "Game64.exe", is_64bit=True)
+            bad64 = subprocess.run(
+                [str(bundle / "install.sh"), str(game64), "--d3d8", "on"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad64.returncode, 0)
+            self.assertIn("only supported for 32-bit x86", bad64.stderr)
+
+            bundle_no_d8 = root / "bundle_no_d8"
+            shutil.copytree(bundle, bundle_no_d8)
+            (bundle_no_d8 / "pe/x86/d3d8.dll").unlink()
+            bad_missing = subprocess.run(
+                [str(bundle_no_d8 / "install.sh"), str(game), "--d3d8", "on"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_missing.returncode, 0)
+            self.assertIn("missing", bad_missing.stderr)
+
+    def test_crossover_overlay_d3d8_auto_and_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_crossover_builtin=True, include_d3d8=True)
+            overlay_root = root / "ov_d8"
+
+            cx_root = root / "CrossOver.app" / "Contents" / "SharedSupport" / "CrossOver"
+            (cx_root / "bin").mkdir(parents=True)
+            (cx_root / "bin" / "wineloader").write_text("cx-wineloader", encoding="utf-8")
+            unix_dir = cx_root / "lib" / "wine" / "x86_64-unix"
+            unix_dir.mkdir(parents=True)
+            (unix_dir / "ntdll.so").write_text("cx-ntdll", encoding="utf-8")
+            (unix_dir / "wine").write_text("cx-wine", encoding="utf-8")
+            for pe_arch in ("x86_64-windows", "i386-windows"):
+                wdir = cx_root / "lib" / "wine" / pe_arch
+                wdir.mkdir(parents=True)
+                (wdir / "d3d9.dll").write_text(f"cx-d3d9-{pe_arch}", encoding="utf-8")
+                if pe_arch == "i386-windows":
+                    (wdir / "d3d8.dll").write_text("cx-orig-d3d8", encoding="utf-8")
+                    ddir = cx_root / "lib" / "dxvk" / pe_arch
+                    ddir.mkdir(parents=True)
+                    (ddir / "d3d9.dll").write_text("cx-dxvk-d3d9", encoding="utf-8")
+                    (ddir / "d3d8.dll").write_text("cx-dxvk-d3d8", encoding="utf-8")
+
+            bottle = root / "BottleD8"
+            (bottle / "drive_c" / "windows" / "system32").mkdir(parents=True)
+            (bottle / "drive_c" / "windows" / "syswow64").mkdir(parents=True)
+            (bottle / "cxbottle.conf").write_text('[Bottle]\n"WineArch" = "win64"\n', encoding="utf-8")
+
+            cmd = [
+                str(bundle / "install.sh"),
+                "--crossover",
+                str(bottle),
+                "--crossover-app",
+                str(root / "CrossOver.app"),
+                "--overlay-root",
+                str(overlay_root),
+            ]
+            r_auto = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(r_auto.returncode, 0, msg=r_auto.stderr)
+            ov = next(p for p in overlay_root.iterdir() if p.is_dir())
+            ov_d8 = ov / "lib/wine/i386-windows/d3d8.dll"
+            self.assertTrue(ov_d8.is_file() and not ov_d8.is_symlink())
+            self.assertEqual(ov_d8.read_text(encoding="utf-8"), "dxmt9-builtin-d3d8-i386-windows")
+            self.assertEqual((ov / "lib/dxvk/i386-windows/d3d8.dll").resolve(), ov_d8.resolve())
+            self.assertEqual((cx_root / "lib/wine/i386-windows/d3d8.dll").read_text(encoding="utf-8"), "cx-orig-d3d8")
+
+            r_off = subprocess.run(cmd + ["--d3d8", "off"], capture_output=True, text=True, check=False)
+            self.assertEqual(r_off.returncode, 0, msg=r_off.stderr)
+            self.assertTrue((ov / "lib/wine/i386-windows/d3d8.dll").is_symlink())
+            self.assertEqual((ov / "lib/wine/i386-windows/d3d8.dll").read_text(encoding="utf-8"), "cx-orig-d3d8")
+            self.assertEqual((ov / "lib/dxvk/i386-windows/d3d8.dll").read_text(encoding="utf-8"), "cx-dxvk-d3d8")
 
 
 if __name__ == "__main__":

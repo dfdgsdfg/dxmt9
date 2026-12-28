@@ -243,11 +243,11 @@ scripts/run_python.sh scripts/tools/link_arm64x.py \
 
 Outputs:
 
-| Arch | D3D9 DLL | Bridge DLL |
-|---|---|---|
-| x64 | `build-win32-x64-builtin/src/win32/d3d9.dll` | `build-win32-x64-builtin/src/winemetal/winemetal_dxmt9.dll` |
-| x86 | `build-win32-x86-builtin/src/win32/d3d9.dll` | `build-win32-x86-builtin/src/winemetal/winemetal_dxmt9.dll` |
-| arm64x | `build-win32-arm64x-builtin/src/win32/d3d9.dll` | `build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll` |
+| Arch | D3D9 DLL | Bridge DLL | D3D8.1 Shim (x86 only) |
+|---|---|---|---|
+| x64 | `build-win32-x64-builtin/src/win32/d3d9.dll` | `build-win32-x64-builtin/src/winemetal/winemetal_dxmt9.dll` | — |
+| x86 | `build-win32-x86-builtin/src/win32/d3d9.dll` | `build-win32-x86-builtin/src/winemetal/winemetal_dxmt9.dll` | `build-win32-x86-builtin/src/d3d8/d3d8.dll` |
+| arm64x | `build-win32-arm64x-builtin/src/win32/d3d9.dll` | `build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll` | — |
 
 ### Lane 2: Native App-Local
 
@@ -297,6 +297,9 @@ Create a full multi-arch app-local package (including Universal `winemetal_dxmt9
 scripts/run_python.sh scripts/tools/package_app_local.py \
   --clean \
   --arch all \
+  --include-crossover-builtin \
+  --require-d3d8 \
+  --aarch64-builtin-pe-build-dir build-win32-arm64x-builtin/src \
   --arm64-unix-build-dir build-arm64-builtin/src \
   --arm64ec-pe-build-dir build-win32-arm64ec/src \
   --arm64x-pe-build-dir build-win32-arm64x/src \
@@ -312,8 +315,11 @@ dist/dxmt9-app-local/
   dxmt9.conf
   README.txt
   install.sh
+  builtin/x86_64-windows/{d3d9.dll,winemetal_dxmt9.dll}
+  builtin/i386-windows/{d3d8.dll,d3d9.dll,winemetal_dxmt9.dll}
+  builtin/aarch64-windows/{d3d9.dll,winemetal_dxmt9.dll}
   pe/x64/{d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
-  pe/x86/{d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
+  pe/x86/{d3d8.dll,d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
   pe/arm64ec/{d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
   pe/arm64x/{d3d9.dll,winemetal_dxmt9.dll}
   unix/x86_64-unix/winemetal_dxmt9.so
@@ -330,6 +336,7 @@ This is the same package the release workflow
 
 | Binary | Kind | Role |
 |---|---|---|
+| `d3d8.dll` | PE DLL (optional, x86 only) | Native 32-bit D3D8.1 compatibility shim; lazily delegates to in-process `d3d9.dll` (zero `winemetal`/Metal imports) |
 | `d3d9.dll` | PE DLL | User-facing D3D9 entry points loaded by the app |
 | `winemetal_dxmt9.dll` | PE DLL | PE bridge that dispatches `dxmt9c_*` and shader/provider calls into `winemetal_dxmt9.so` |
 | `winemetal_dxmt9.so` | Wine unixlib provider | Single unix-side root for generated dispatch, provider/runtime code, and shader-service handlers |
@@ -384,9 +391,10 @@ Known unsupported host:
 
 ### Install Lane 1: Wine Runtime Builtin
 
-For a compatible `WINE_ROOT` (such as Sikarugir `sikarugir-cx-24.0.7` or
-self-built Wine with the macdrv symbol-export patch — note that Heroic / Gcenx
-Wine builds strip `winemac.so` and are unsupported per
+For a compatible `WINE_ROOT` with writable `lib/wine/` (such as Hadron,
+Sikarugir, or self-built Wine with the macdrv symbol-export patch — note that
+stripped Heroic / Gcenx builds work via the app-local `winehq-owned-layer`
+fallback without patching `lib/wine/`, per
 [README.md](../README.md#requirements)), use the installer helper:
 
 ```sh
@@ -396,8 +404,9 @@ bash scripts/install/install_heroic_wine.sh \
 ```
 
 The script installs x64 artifacts by default and automatically installs the
-WoW64 x86 lane when `build-win32-x86-builtin` exists. It creates one-time
-`.dxmt9-backup` copies before overwriting existing files.
+WoW64 x86 lane (including `d3d8.dll` when present) when
+`build-win32-x86-builtin` exists. It creates one-time `.dxmt9-backup` copies
+before overwriting existing files.
 
 Manual install layout:
 
@@ -407,6 +416,7 @@ Manual install layout:
 | x64 | `build-win32-x64-builtin/src/winemetal/winemetal_dxmt9.dll` | `$WINE_ROOT/lib/wine/x86_64-windows/winemetal_dxmt9.dll` |
 | x64 | `~/llvm-mingw/x86_64-w64-mingw32/bin/libc++.dll` | `$WINEPREFIX/drive_c/windows/system32/libc++.dll` |
 | x64 | `~/llvm-mingw/x86_64-w64-mingw32/bin/libunwind.dll` | `$WINEPREFIX/drive_c/windows/system32/libunwind.dll` |
+| x86 | `build-win32-x86-builtin/src/d3d8/d3d8.dll` | `$WINE_ROOT/lib/wine/i386-windows/d3d8.dll` |
 | x86 | `build-win32-x86-builtin/src/win32/d3d9.dll` | `$WINE_ROOT/lib/wine/i386-windows/d3d9.dll` |
 | x86 | `build-win32-x86-builtin/src/winemetal/winemetal_dxmt9.dll` | `$WINE_ROOT/lib/wine/i386-windows/winemetal_dxmt9.dll` |
 | x86 | `~/llvm-mingw/i686-w64-mingw32/bin/libc++.dll` | `$WINEPREFIX/drive_c/windows/syswow64/libc++.dll` |
@@ -417,15 +427,15 @@ The helper also mirrors the PE DLLs into prefix `system32` and `syswow64`
 because some launcher workflows inspect prefix DLLs before applying builtin
 overrides.
 
-Run with builtin override:
+Run with builtin override (omit `d3d8` if not using the D3D8.1 shim):
 
 ```sh
 WINEPREFIX="$WINEPREFIX" \
-WINEDLLOVERRIDES="d3d9=b" \
+WINEDLLOVERRIDES="d3d8,d3d9=b" \
 "$WINE_ROOT/bin/wine" game.exe
 ```
 
-Running 32-bit D3D9 games requires a WoW64-enabled Wine runtime and prefix.
+Running 32-bit D3D8/D3D9 games requires a WoW64-enabled Wine runtime and prefix.
 
 ### Install Lane 2: Native App-Local
 
@@ -443,10 +453,11 @@ cp dist/dxmt9-app-local/pe/x64/libunwind.dll "$GAME_DIR/"
 cp dist/dxmt9-app-local/unix/x86_64-unix/winemetal_dxmt9.so "$GAME_DIR/"
 ```
 
-For a 32-bit game:
+For a 32-bit game (omit `d3d8.dll` for D3D9-only games):
 
 ```sh
 GAME_DIR="/path/to/game"
+cp dist/dxmt9-app-local/pe/x86/d3d8.dll "$GAME_DIR/"
 cp dist/dxmt9-app-local/pe/x86/d3d9.dll "$GAME_DIR/"
 cp dist/dxmt9-app-local/pe/x86/winemetal_dxmt9.dll "$GAME_DIR/"
 cp dist/dxmt9-app-local/pe/x86/libc++.dll "$GAME_DIR/"
@@ -464,11 +475,11 @@ WINEPREFIX="$WINEPREFIX" \
 If the launcher needs an explicit override, use native-first:
 
 ```sh
-WINEDLLOVERRIDES="d3d9=n,b"
+WINEDLLOVERRIDES="d3d8,d3d9=n,b"
 ```
 
-Do not use `WINEDLLOVERRIDES="d3d9=b"` for app-local mode; it bypasses the
-`d3d9.dll` next to the game.
+Do not use `WINEDLLOVERRIDES="d3d8=b"` or `WINEDLLOVERRIDES="d3d9=b"` for
+app-local mode; it bypasses the DLLs next to the game.
 
 ## Verify TLA+ Specs
 

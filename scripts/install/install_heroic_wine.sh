@@ -26,6 +26,12 @@ Options:
   --wow64-pe-build-dir <path>
                           Directory containing 32-bit d3d9.dll
                           for <prefix>/syswow64.
+  --wow64-d3d8-pe-build-dir <path>
+                          Directory containing optional 32-bit builtin d3d8.dll
+                          for <prefix>/syswow64 and
+                          <wine-root>/lib/wine/i386-windows.
+                          Auto-detected from sibling d3d8/ or
+                          build-win32-x86-builtin/src/d3d8 when present.
   --wow64-runtime-pe-build-dir <path>
                           Directory containing builtin 32-bit winemetal_dxmt9.dll for
                           <prefix>/syswow64 and
@@ -56,6 +62,8 @@ runtime and prefix:
   Optional WoW64 32-bit lane:
   - d3d9.dll      -> <prefix>/drive_c/windows/syswow64
   - d3d9.dll      -> <wine-root>/lib/wine/i386-windows
+  - d3d8.dll      -> <prefix>/drive_c/windows/syswow64 (when present)
+  - d3d8.dll      -> <wine-root>/lib/wine/i386-windows (when present)
   - winemetal_dxmt9.dll -> <prefix>/drive_c/windows/syswow64
   - winemetal_dxmt9.dll -> <wine-root>/lib/wine/i386-windows
   - libc++.dll    -> <prefix>/drive_c/windows/syswow64
@@ -266,6 +274,8 @@ arch="auto"
 pe_build_dir=""
 runtime_pe_build_dir=""
 wow64_pe_build_dir=""
+wow64_d3d8_pe_build_dir=""
+wow64_d3d8_explicit=0
 wow64_runtime_pe_build_dir=""
 unix_build_dir=""
 mingw_bin_dir=""
@@ -297,6 +307,11 @@ while [[ $# -gt 0 ]]; do
       ;;
     --wow64-pe-build-dir)
       wow64_pe_build_dir=${2:-}
+      shift 2
+      ;;
+    --wow64-d3d8-pe-build-dir)
+      wow64_d3d8_pe_build_dir=${2:-}
+      wow64_d3d8_explicit=1
       shift 2
       ;;
     --wow64-runtime-pe-build-dir)
@@ -428,14 +443,37 @@ validate_wow64_only_inputs() {
       exit 1
     fi
   done
+
+  if [[ -n "$wow64_d3d8_pe_build_dir" ]]; then
+    local d3d8_path="$wow64_d3d8_pe_build_dir/d3d8.dll"
+    if [[ ! -f "$d3d8_path" || -L "$d3d8_path" ]]; then
+      printf 'error: required regular input file not found: %s\n' "$d3d8_path" >&2
+      exit 1
+    fi
+    description=$(file -b "$d3d8_path")
+    if [[ "$description" != *PE32* || "$description" != *Intel\ 80386* && "$description" != *i386* ]]; then
+      printf 'error: expected an x86 PE DLL, got: %s (%s)\n' "$d3d8_path" "$description" >&2
+      exit 1
+    fi
+  fi
 }
 
 if [[ "$wow64_only" == "1" ]]; then
+  if [[ -z "$wow64_d3d8_pe_build_dir" && -n "$wow64_pe_build_dir" ]]; then
+    sibling_d3d8_dir="$(dirname -- "$wow64_pe_build_dir")/d3d8"
+    if [[ -f "$sibling_d3d8_dir/d3d8.dll" ]]; then
+      wow64_d3d8_pe_build_dir="$sibling_d3d8_dir"
+    fi
+  fi
   validate_wow64_only_inputs
   audit_winemetal_unix_install_names "$unix_build_dir/winemetal/unix/winemetal_dxmt9.so"
   install_file "$unix_build_dir/winemetal/unix/winemetal_dxmt9.so" "$wine_root/lib/wine/aarch64-unix/winemetal_dxmt9.so"
   install_file "$wow64_pe_build_dir/d3d9.dll" "$prefix/drive_c/windows/syswow64/d3d9.dll"
   install_file "$wow64_pe_build_dir/d3d9.dll" "$wine_root/lib/wine/i386-windows/d3d9.dll"
+  if [[ -n "$wow64_d3d8_pe_build_dir" ]]; then
+    install_file "$wow64_d3d8_pe_build_dir/d3d8.dll" "$prefix/drive_c/windows/syswow64/d3d8.dll"
+    install_file "$wow64_d3d8_pe_build_dir/d3d8.dll" "$wine_root/lib/wine/i386-windows/d3d8.dll"
+  fi
   install_file "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll" "$prefix/drive_c/windows/syswow64/winemetal_dxmt9.dll"
   install_file "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll" "$wine_root/lib/wine/i386-windows/winemetal_dxmt9.dll"
   install_file "$wow64_mingw_bin_dir/libc++.dll" "$prefix/drive_c/windows/syswow64/libc++.dll"
@@ -518,10 +556,31 @@ if [[ -n "$wow64_runtime_pe_build_dir" ]]; then
   fi
 fi
 
+if [[ -z "$wow64_d3d8_pe_build_dir" && "$wow64_d3d8_explicit" == "0" ]]; then
+  if [[ -n "$wow64_pe_build_dir" && -f "$(dirname -- "$wow64_pe_build_dir")/d3d8/d3d8.dll" ]]; then
+    wow64_d3d8_pe_build_dir="$(dirname -- "$wow64_pe_build_dir")/d3d8"
+  elif [[ -f "$repo_root/build-win32-x86-builtin/src/d3d8/d3d8.dll" ]]; then
+    wow64_d3d8_pe_build_dir="$repo_root/build-win32-x86-builtin/src/d3d8"
+  fi
+fi
+
+if [[ "$wow64_d3d8_explicit" == "1" && ( -z "$wow64_d3d8_pe_build_dir" || ! -f "$wow64_d3d8_pe_build_dir/d3d8.dll" ) ]]; then
+  printf 'error: could not locate 32-bit d3d8.dll in D3D8 PE build dir: %s\n' "$wow64_d3d8_pe_build_dir" >&2
+  exit 1
+fi
+
+if [[ -n "$wow64_d3d8_pe_build_dir" && ! -d "$i386_windows_runtime_dir" ]]; then
+  printf 'error: missing Heroic WoW64 runtime dir: %s\n' "$i386_windows_runtime_dir" >&2
+  exit 1
+fi
+
 ensure_meson_postprocess "$pe_build_dir/d3d9.dll"
 ensure_meson_postprocess "$runtime_pe_build_dir/winemetal_dxmt9.dll"
 if [[ -n "$wow64_pe_build_dir" ]]; then
   ensure_meson_postprocess "$wow64_pe_build_dir/d3d9.dll"
+fi
+if [[ -n "$wow64_d3d8_pe_build_dir" ]]; then
+  ensure_meson_postprocess "$wow64_d3d8_pe_build_dir/d3d8.dll"
 fi
 if [[ -n "$wow64_runtime_pe_build_dir" ]]; then
   ensure_meson_postprocess "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll"
@@ -573,6 +632,11 @@ if [[ -n "$wow64_pe_build_dir" ]]; then
   install_file "$wow64_mingw_bin_dir/libunwind.dll" "$syswow64_dir/libunwind.dll"
 fi
 
+if [[ -n "$wow64_d3d8_pe_build_dir" ]]; then
+  install_file "$wow64_d3d8_pe_build_dir/d3d8.dll" "$syswow64_dir/d3d8.dll"
+  install_file "$wow64_d3d8_pe_build_dir/d3d8.dll" "$i386_windows_runtime_dir/d3d8.dll"
+fi
+
 if [[ -n "$wow64_runtime_pe_build_dir" ]]; then
   install_file "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll" "$syswow64_dir/winemetal_dxmt9.dll"
   install_file "$wow64_runtime_pe_build_dir/winemetal_dxmt9.dll" "$i386_windows_runtime_dir/winemetal_dxmt9.dll"
@@ -581,6 +645,11 @@ fi
 wine_bin="$wine_root/bin/wine"
 if [[ ! -x "$wine_bin" && -x "$wine_root/bin/wine64" ]]; then
   wine_bin="$wine_root/bin/wine64"
+fi
+
+override_hint="d3d9,winemetal_dxmt9=n,b"
+if [[ -n "$wow64_d3d8_pe_build_dir" ]]; then
+  override_hint="d3d8,d3d9,winemetal_dxmt9=n,b"
 fi
 
 cat <<EOF
@@ -594,5 +663,5 @@ Wine runtime:
   $wine_root
 
 Run with:
-  WINEPREFIX="$prefix" WINEDLLOVERRIDES="d3d9,winemetal_dxmt9=n,b" "$wine_bin" game.exe
+  WINEPREFIX="$prefix" WINEDLLOVERRIDES="$override_hint" "$wine_bin" game.exe
 EOF
