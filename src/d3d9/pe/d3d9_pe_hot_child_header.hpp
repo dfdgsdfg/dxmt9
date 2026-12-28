@@ -11,11 +11,12 @@
 //   - `hot_.refs` is the wrapper's sole COM reference count (`AddRef`/`Release`
 //     mutate `hot_.refs` directly).
 //   - A caller may ONLY read `PeHotChildHeader` from an arbitrary COM pointer
-//     after proving `*(const void* const*)ptr == expectedVtable.load(acquire)`.
+//     after proving `*(const void* const*)ptr == loadImmutableOncePtr(expectedVtable)`.
 //     Foreign COM objects, Cube/Volume textures, or unrecognized pointers miss
 //     the vtable equality check and fall back to out-of-line `D3D9PeValidate*`.
 
 #include "d3d9_pe_dual_com_lifetime.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 #include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_shader_const_meta.hpp"
 #include "dxmt9/assert.hpp"
@@ -93,9 +94,7 @@ inline std::atomic<const void*> peVertexDeclVtable{nullptr};
 
 inline void publishHotChildVtable(std::atomic<const void*>& slot, const void* comObj) noexcept {
   if (!comObj) return;
-  if (__builtin_expect(slot.load(std::memory_order_relaxed) == nullptr, 0)) {
-    slot.store(*reinterpret_cast<const void* const*>(comObj), std::memory_order_release);
-  }
+  publishImmutableOncePtr(slot, *reinterpret_cast<const void* const*>(comObj));
 }
 
 inline void verifyHotChildLayout(const void* self, const PeHotChildHeader* hotPtr) noexcept {
@@ -107,7 +106,7 @@ inline void verifyHotChildLayout(const void* self, const PeHotChildHeader* hotPt
 inline __attribute__((always_inline)) PeHotChildHeader* tryHotChildHeader(
     void* comObj, const std::atomic<const void*>& expectedVtable) noexcept {
   if (!comObj) return nullptr;
-  const void* const vt = expectedVtable.load(std::memory_order_acquire);
+  const void* const vt = loadImmutableOncePtr(expectedVtable);
   if (__builtin_expect(vt == nullptr || *reinterpret_cast<const void* const*>(comObj) != vt, 0)) {
     return nullptr;
   }

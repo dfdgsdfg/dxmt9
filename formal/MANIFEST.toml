@@ -1102,6 +1102,8 @@ bound_sources = [
   "src/d3d9/pe/d3d9_pe_light_bank.hpp",
   "src/d3d9/pe/d3d9_pe_recorder_transaction.hpp",
   "src/d3d9/pe/d3d9_pe_commit_transition.hpp",
+  "src/d3d9/pe/d3d9_pe_volatile_section.hpp",
+  "src/d3d9/pe/d3d9_pe_producer.cpp",
   "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp",
   "src/d3d9/pe/d3d9_pe_device_recorder_upload.cpp",
   "src/d3d9/core/core_texture.cpp",

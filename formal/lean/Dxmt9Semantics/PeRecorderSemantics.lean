@@ -152,4 +152,119 @@ theorem pe_perf_elapsed_ns_split_exact (delta freq nsPerSec : Nat) (hFreq : 0 < 
   rw [hSplit, Nat.add_mul_div_left _ _ hFreq]
   exact Nat.add_comm _ _
 
+-- ============================================================================
+-- PE Memory-Order & Effect Lattice (`Pure ⊑ RingPayload ⊑ ImmutableOnce ⊑ ReleasePublish ⊑ ConcurrentRmw`)
+-- ============================================================================
+
+inductive PeMemoryEffect where
+  | pure
+  | ringPayload
+  | immutableOnce
+  | releasePublish
+  | concurrentRmw
+  deriving DecidableEq, Repr
+
+def effectRank : PeMemoryEffect → Nat
+  | .pure => 0
+  | .ringPayload => 1
+  | .immutableOnce => 2
+  | .releasePublish => 3
+  | .concurrentRmw => 4
+
+def effectLe (a b : PeMemoryEffect) : Bool :=
+  decide (effectRank a ≤ effectRank b)
+
+def effectJoin (a b : PeMemoryEffect) : PeMemoryEffect :=
+  if effectRank a ≤ effectRank b then b else a
+
+def effectAllowsTextNv (e : PeMemoryEffect) : Bool :=
+  effectLe e .ringPayload
+
+inductive ImmutableOnceSlot where
+  | unpub
+  | pub (addr : Nat)
+  deriving DecidableEq, Repr
+
+def publishOnce (s : ImmutableOnceSlot) (addr : Nat) : ImmutableOnceSlot :=
+  match s with
+  | .unpub => if addr == 0 then .unpub else .pub addr
+  | .pub existing => .pub existing
+
+def loadRelaxed : ImmutableOnceSlot → Option Nat
+  | .unpub => none
+  | .pub a => some a
+
+structure SpscRingVisibility where
+  head : Nat
+  tail : Nat
+  reservedTail : Nat
+  payloadValid : Bool
+  deriving DecidableEq, Repr
+
+def stepRingPayloadWrite (s : SpscRingVisibility) : SpscRingVisibility :=
+  { s with payloadValid := true }
+
+def stepReleasePublish (s : SpscRingVisibility) : SpscRingVisibility :=
+  { s with tail := s.reservedTail }
+
+def buggyPublishBeforePayload (s : SpscRingVisibility) : SpscRingVisibility :=
+  { s with tail := s.reservedTail, payloadValid := false }
+
+theorem pe_effect_semilattice_laws (a b c : PeMemoryEffect) :
+    effectJoin (effectJoin a b) c = effectJoin a (effectJoin b c) ∧
+    effectJoin a b = effectJoin b a ∧
+    effectJoin a a = a ∧
+    effectJoin .pure a = a ∧
+    effectLe a a = true ∧
+    (effectLe a b = true → effectLe b a = true → a = b) ∧
+    (effectLe a b = true → effectLe b c = true → effectLe a c = true) ∧
+    effectLe a (effectJoin a b) = true ∧
+    (effectLe a c = true → effectLe b c = true → effectLe (effectJoin a b) c = true) := by
+  cases a <;> cases b <;> cases c <;> decide
+
+theorem pe_effect_textnv_downward_closed (a b : PeMemoryEffect) :
+    (effectAllowsTextNv a = true ∧ effectAllowsTextNv b = true ↔
+      effectAllowsTextNv (effectJoin a b) = true) ∧
+    (effectLe a b = true → effectAllowsTextNv b = true → effectAllowsTextNv a = true) ∧
+    effectAllowsTextNv .immutableOnce = false ∧
+    effectAllowsTextNv .releasePublish = false ∧
+    effectAllowsTextNv .concurrentRmw = false := by
+  cases a <;> cases b <;> decide
+
+theorem immutable_once_relaxed_load_sound (c : Nat) (hNe : c ≠ 0) :
+    let s1 := publishOnce .unpub c
+    let s2 := publishOnce s1 c
+    s2 = s1 ∧
+    loadRelaxed s1 = some c ∧
+    loadRelaxed .unpub = none ∧
+    (∀ v, loadRelaxed s1 = some v → v = c) := by
+  have hBeq : (c == 0) = false := beq_false_of_ne hNe
+  simp only [publishOnce, loadRelaxed, hBeq, Bool.false_eq_true, ↓reduceIte]
+  exact ⟨trivial, trivial, trivial, fun _ hv => Option.some.inj hv.symm⟩
+
+theorem ring_payload_release_bracket_sound (head tail reservedTail : Nat)
+    (hLe1 : head ≤ tail) (hLe2 : tail ≤ reservedTail) :
+    let s0 : SpscRingVisibility := ⟨head, tail, reservedTail, false⟩
+    let s1 := stepRingPayloadWrite s0
+    let s2 := stepReleasePublish s1
+    s1.head = head ∧
+    s1.tail = tail ∧
+    s2.head ≤ s2.tail ∧
+    s2.tail = reservedTail ∧
+    s2.payloadValid = true := by
+  dsimp only [stepRingPayloadWrite, stepReleasePublish]
+  exact ⟨rfl, rfl, Nat.le_trans hLe1 hLe2, rfl, rfl⟩
+
+theorem buggy_ring_publish_before_payload_refuted :
+    let s0 : SpscRingVisibility := ⟨0, 4, 8, false⟩
+    (buggyPublishBeforePayload s0).tail = 8 ∧
+    (buggyPublishBeforePayload s0).payloadValid = false ∧
+    (stepReleasePublish (stepRingPayloadWrite s0)).payloadValid = true := by
+  decide
+
+theorem buggy_textnv_admits_concurrent_rmw_refuted :
+    effectAllowsTextNv (effectJoin .pure .concurrentRmw) = false ∧
+    effectAllowsTextNv (effectJoin .ringPayload .releasePublish) = false := by
+  decide
+
 end Dxmt9Semantics.PeRecorder

@@ -830,7 +830,7 @@ namespace {
 D3D9SurfaceImpl* validatedPeSurfaceImpl(IDirect3DSurface9* surface) noexcept {
   if (!surface) return nullptr;
   const void* vptr = *reinterpret_cast<const void* const*>(surface);
-  const void* expected = surfaceVtable.load(std::memory_order_acquire);
+  const void* expected = dxmt9::d3d9::pe::loadImmutableOncePtr(surfaceVtable);
   auto* impl = (vptr && vptr == expected) ? static_cast<D3D9SurfaceImpl*>(surface)
                                           : dynamic_cast<D3D9SurfaceImpl*>(surface);
   return impl && static_cast<IDirect3DSurface9*>(impl) == surface ? impl : nullptr;

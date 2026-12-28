@@ -1576,7 +1576,7 @@ template <typename Impl>
 Impl* validatedPeTextureImpl(IDirect3DBaseTexture9* texture,
                              const std::atomic<const void*>& cachedVtable) noexcept {
   const void* vptr = *reinterpret_cast<const void* const*>(texture);
-  const void* expected = cachedVtable.load(std::memory_order_acquire);
+  const void* expected = dxmt9::d3d9::pe::loadImmutableOncePtr(cachedVtable);
   Impl* impl =
       (vptr && vptr == expected) ? static_cast<Impl*>(texture) : dynamic_cast<Impl*>(texture);
   return impl && static_cast<IDirect3DBaseTexture9*>(impl) == texture ? impl : nullptr;
@@ -1586,15 +1586,15 @@ template <typename Fn>
 bool withPeAutogenTexture(IDirect3DBaseTexture9* texture, Fn&& fn) noexcept {
   if (!texture) return false;
   const void* vptr = *reinterpret_cast<const void* const*>(texture);
-  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
     fn(*static_cast<D3D9TextureImpl*>(texture));
     return true;
   }
-  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
     fn(*static_cast<D3D9CubeTextureImpl*>(texture));
     return true;
   }
-  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
     fn(*static_cast<D3D9VolumeTextureImpl*>(texture));
     return true;
   }
@@ -1659,11 +1659,11 @@ bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9* surface) noexcept {
 void D3D9PeMarkTextureExternallyWritten(IDirect3DBaseTexture9* texture) noexcept {
   if (!texture) return;
   const void* vptr = *reinterpret_cast<const void* const*>(texture);
-  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
     static_cast<D3D9TextureImpl*>(texture)->markExternallyWritten();
     return;
   }
-  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
     static_cast<D3D9CubeTextureImpl*>(texture)->markExternallyWritten();
     return;
   }
@@ -1734,16 +1734,16 @@ HRESULT D3D9PeValidateTexture(IDirect3DBaseTexture9* object, const void* expecte
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
     return validateTextureImpl(static_cast<D3D9TextureImpl*>(object), object, expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::Texture2D, out);
   }
-  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
     return validateTextureImpl(static_cast<D3D9CubeTextureImpl*>(object), object,
                                expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::CubeTexture, out);
   }
-  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
     return validateTextureImpl(static_cast<D3D9VolumeTextureImpl*>(object), object,
                                expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::VolumeTexture, out);
@@ -1766,15 +1766,15 @@ HRESULT D3D9PeValidateTexture(IDirect3DBaseTexture9* object, const void* expecte
 void D3D9PeAcquirePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
     static_cast<D3D9TextureImpl*>(object)->acquirePrivateRef();
     return;
   }
-  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
     static_cast<D3D9CubeTextureImpl*>(object)->acquirePrivateRef();
     return;
   }
-  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
     static_cast<D3D9VolumeTextureImpl*>(object)->acquirePrivateRef();
     return;
   }
@@ -1792,15 +1792,15 @@ void D3D9PeAcquirePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
 void D3D9PeReleasePrivateTexture(IDirect3DBaseTexture9* object) noexcept {
   if (!object) return;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(texture2dVtable)) {
     static_cast<D3D9TextureImpl*>(object)->releasePrivateRef();
     return;
   }
-  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(cubeTextureVtable)) {
     static_cast<D3D9CubeTextureImpl*>(object)->releasePrivateRef();
     return;
   }
-  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == dxmt9::d3d9::pe::loadImmutableOncePtr(volumeTextureVtable)) {
     static_cast<D3D9VolumeTextureImpl*>(object)->releasePrivateRef();
     return;
   }

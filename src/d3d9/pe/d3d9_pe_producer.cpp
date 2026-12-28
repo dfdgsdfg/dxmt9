@@ -1,6 +1,9 @@
+// @formal-binding: domain=pe lean=Dxmt9Semantics.PeRecorderSemantics
+
 #include "d3d9_pe_producer.hpp"
 
 #include "d3d9_pe_sparse_iteration.hpp"
+#include "d3d9_pe_volatile_section.hpp"
 #include "d3d9_pe_wire_handle.hpp"
 #include "dxmt9/assert.hpp"
 #include "log/log.hpp"
@@ -11,6 +14,44 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+
+namespace dxmt9::d3d9::pe {
+
+namespace {
+
+// Cold one-shot diagnostic helpers carry `std::atomic<bool>` (`ConcurrentRmw`
+// effect) and MUST remain in normal `.text`, marked `noinline` so ThinLTO
+// cannot fold their atomic `exchange` into the `.textnv` `RingPayload` body.
+[[gnu::noinline]] void reportUnusableRefOnceCold(const char* section) noexcept {
+  static std::atomic<bool> reported{false};
+  if (reported.exchange(true, std::memory_order_relaxed)) {
+    return;
+  }
+  dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-pe",
+                    "buildSparseState: %s section carries a bound object "
+                    "with an unusable wire identity; appendHandle will reject "
+                    "the record and the caller will see a bare "
+                    "D3DERR_INVALIDCALL. The binding view was filled without "
+                    "identity.",
+                    section);
+}
+
+[[gnu::noinline]] void reportZeroRecordTypeOnceCold(const char* where) noexcept {
+  static std::atomic<bool> reported{false};
+  if (!reported.exchange(true, std::memory_order_relaxed)) {
+    dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-pe",
+                      "%s: params.recordType is 0. The caller did not stamp it, "
+                      "so the index-buffer section would be suppressed and every "
+                      "indexed draw would replay against a stale index buffer.",
+                      where);
+  }
+}
+
+}  // namespace
+
+}  // namespace dxmt9::d3d9::pe
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
 
 namespace dxmt9::d3d9::pe {
 
@@ -650,19 +691,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   // out of precisely the configuration where this bug class manifests --
   // Public binding setters live in the TU no native test can compile. Logged once
   // per process so a hot path cannot flood the log.
-  const auto reportUnusableRef = [](const char* section) {
-    static std::atomic<bool> reported{false};
-    if (reported.exchange(true, std::memory_order_relaxed)) {
-      return;
-    }
-    dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-pe",
-                      "buildSparseState: %s section carries a bound object "
-                      "with an unusable wire identity; appendHandle will reject "
-                      "the record and the caller will see a bare "
-                      "D3DERR_INVALIDCALL. The binding view was filled without "
-                      "identity.",
-                      section);
-  };
+  const auto reportUnusableRef = [](const char* section) { reportUnusableRefOnceCold(section); };
   const auto checkUsableRefs = [&](auto sections, std::uint32_t kind, const char* section) {
     for (const auto& entry : sections) {
       if (entry.object.object != nullptr && !entry.object.valid(kind)) {
@@ -917,14 +946,7 @@ bool validRecordType(const PeDrawParams& params, const char* where) noexcept {
   if (params.recordType != 0u) {
     return true;
   }
-  static std::atomic<bool> reported{false};
-  if (!reported.exchange(true, std::memory_order_relaxed)) {
-    dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-pe",
-                      "%s: params.recordType is 0. The caller did not stamp it, "
-                      "so the index-buffer section would be suppressed and every "
-                      "indexed draw would replay against a stale index buffer.",
-                      where);
-  }
+  reportZeroRecordTypeOnceCold(where);
   return false;
 }
 
@@ -994,3 +1016,5 @@ bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow
 }
 
 }  // namespace dxmt9::d3d9::pe
+
+DXMT9_PE_EFFECT_RING_PAYLOAD_END

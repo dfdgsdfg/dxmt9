@@ -1,6 +1,7 @@
 #include "pe/d3d9_pe_com_cache.hpp"
 #include "pe/d3d9_pe_cached_com_lifetime.hpp"
 #include "pe/d3d9_pe_dual_com_lifetime.hpp"
+#include "pe/d3d9_pe_volatile_section.hpp"
 
 #include <atomic>
 #include <cstdlib>
@@ -685,6 +686,24 @@ void testDualComIndicatorSumMultithreadedStress() {
   destroyFn();
   check(st.destroyCount.load() == 1u, "exactly one destroy");
 }
+
+void testImmutableOncePtrContract() {
+  std::atomic<const void*> slot{nullptr};
+  static constexpr int kVtableA = 1;
+  static constexpr int kVtableB = 2;
+
+  check(dxmt9::d3d9::pe::loadImmutableOncePtr(slot) == nullptr,
+        "ImmutableOnce slot starts unpublished (nullptr)");
+  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, nullptr);
+  check(dxmt9::d3d9::pe::loadImmutableOncePtr(slot) == nullptr,
+        "publishing nullptr leaves ImmutableOnce slot unpublished");
+  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, &kVtableA);
+  check(dxmt9::d3d9::pe::loadImmutableOncePtr(slot) == &kVtableA,
+        "first non-null publish becomes visible via relaxed load");
+  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, &kVtableB);
+  check(dxmt9::d3d9::pe::loadImmutableOncePtr(slot) == &kVtableA,
+        "repeated publish is idempotent and does not overwrite");
+}
 }  // namespace
 
 int main() {
@@ -701,6 +720,7 @@ int main() {
     testDualComLifetimeAndSwapchainBackbufferPinning();
     testDualSlotBindingAcyclicityFvfCacheAndVdeclNonUaf();
     testDualComIndicatorSumMultithreadedStress();
+    testImmutableOncePtrContract();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_com_cache_spec failed: " << failure.what() << '\n';
     return EXIT_FAILURE;

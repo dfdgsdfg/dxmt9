@@ -43,9 +43,7 @@ T* peNewNoexcept(Args&&... args) noexcept {
 
 inline void publishVtable(std::atomic<const void*>& slot, const void* iface) noexcept {
   if (!iface) return;
-  if (slot.load(std::memory_order_relaxed) == nullptr) {
-    slot.store(*reinterpret_cast<const void* const*>(iface), std::memory_order_release);
-  }
+  dxmt9::d3d9::pe::publishImmutableOncePtr(slot, *reinterpret_cast<const void* const*>(iface));
 }
 
 inline void publishTextureVtable(std::atomic<const void*>& slot,
