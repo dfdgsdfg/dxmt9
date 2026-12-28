@@ -1,9 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "provider/device_c_common.hpp"
+#include "provider/wire/device_c_common.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
-#include "provider/device_c_direct_queue.hpp"
+#include "provider/ingress/device_c_direct_queue.hpp"
 #include "tracing/dxmt9_trace.hpp"
 #include "tracing/config.hpp"
 

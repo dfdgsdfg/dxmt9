@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "resource_lifetime_reclaim_abi.h"
 
-#include "provider/device_c_low4gb_pool.hpp"
-#include "resources/dxmt9_mark_reclaim_predicates.hpp"
-#include "resources/dxmt9_resource_lifetime.hpp"
+#include "provider/wire/device_c_low4gb_pool.hpp"
+#include "resources/policy/dxmt9_mark_reclaim_predicates.hpp"
+#include "resources/policy/dxmt9_resource_lifetime.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 
 #include <array>

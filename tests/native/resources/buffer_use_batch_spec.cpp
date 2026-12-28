@@ -2,8 +2,8 @@
 // synthetic Metal handles because the pool's arena and rename-ring policy are
 // the subject under test; no Metal device is required.
 
-#include "resources/dxmt9_buffer_use_batch.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/policy/dxmt9_buffer_use_batch.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 #include "metal_base/dxmt9_metal_types.hpp"
 
 #include <array>

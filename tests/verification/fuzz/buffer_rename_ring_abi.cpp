@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "buffer_rename_ring_abi.h"
-#include "resources/dxmt9_buffer_rename_ring.hpp"
+#include "resources/policy/dxmt9_buffer_rename_ring.hpp"
 
 #include <array>
 #include <cstddef>

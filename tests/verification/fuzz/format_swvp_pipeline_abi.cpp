@@ -11,8 +11,8 @@
 #include "core/core_format_utils.hpp"
 #include "d3d9_vertex_decl_codec.hpp"
 #include "dxmt9/core.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "provider/device_c_common.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
+#include "provider/wire/device_c_common.hpp"
 #include "shader/abi/dxmt9_shader_varying_linkage.hpp"
 #include "shader/abi/dxmt9_vertex_descriptor.hpp"
 

@@ -30,7 +30,7 @@
 
 #include "dxmt9/core.hpp"
 #include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
-#include "resources/dxmt9_heap_manager.hpp"
+#include "resources/heap/dxmt9_heap_manager.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
 
 namespace {

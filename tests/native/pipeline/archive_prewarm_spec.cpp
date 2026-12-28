@@ -7,9 +7,9 @@
 // None of these functions touch a Metal device or the filesystem, so
 // this spec runs without a GPU.
 
-#include "pipeline/dxmt9_archive_coordinator.hpp"
-#include "pipeline/dxmt9_archive_prewarm.hpp"
-#include "pipeline/dxmt9_metal_async_compile.hpp"
+#include "pipeline/archive/dxmt9_archive_coordinator.hpp"
+#include "pipeline/archive/dxmt9_archive_prewarm.hpp"
+#include "pipeline/archive/dxmt9_metal_async_compile.hpp"
 #include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
 #include <array>

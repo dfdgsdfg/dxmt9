@@ -7,8 +7,8 @@
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal/abi/dxmt9_query_policy.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
-#include "resources/dxmt9_texture_upload_outcome.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
+#include "resources/policy/dxmt9_texture_upload_outcome.hpp"
 
 #include <algorithm>
 #include <array>

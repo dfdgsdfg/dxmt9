@@ -9,9 +9,9 @@
 #include "metal/runtime/dxmt9_device.hpp"
 #include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "provider/device_c_chunk_validate.hpp"
-#include "provider/device_c_common.hpp"
-#include "provider/device_c_direct_queue.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_common.hpp"
+#include "provider/ingress/device_c_direct_queue.hpp"
 
 #include <mach/mach_time.h>
 #include <pthread.h>

@@ -1,18 +1,18 @@
-#include "provider/device_c_direct_queue.hpp"
+#include "provider/ingress/device_c_direct_queue.hpp"
 #import <Metal/Metal.h>
 
-#include "provider/device_c_chunk_validate.hpp"
-#include "provider/device_c_common.hpp"
-#include "provider/device_c_direct_wire_ingress.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_common.hpp"
+#include "provider/ingress/device_c_direct_wire_ingress.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
 #include "metal/encoder/dxmt9_direct_metal_backend_internal.hpp"
 #include "metal/hal/dxmt9_metal4_backend.hpp"
-#include "pipeline/dxmt9_metal_async_compile.hpp"
+#include "pipeline/archive/dxmt9_metal_async_compile.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
-#include "present/dxmt9_presenter.hpp"
+#include "present/wsi/dxmt9_presenter.hpp"
 #include "metal/hal/dxmt9_resource_initializer.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 #include "tracing/dxmt9_trace.hpp"
 
 #include <algorithm>

@@ -1,5 +1,5 @@
 #include "core_spec_fixtures.hpp"
-#include "provider/device_c_common.hpp"
+#include "provider/wire/device_c_common.hpp"
 #include "pe/resources/d3d9_pe_buffer_readonly_cache.hpp"
 #include "pe/state/d3d9_pe_const_shadow.hpp"
 #include "pe/abi/d3d9_pe_shader_bytecode_scan.hpp"

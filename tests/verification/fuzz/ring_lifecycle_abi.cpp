@@ -14,9 +14,9 @@
 #include "metal/state/dxmt9_direct_wire_storage.hpp"
 #include "metal/hal/dxmt9_metal4_backend.hpp"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
-#include "present/dxmt9_async_present_ring.hpp"
-#include "provider/device_c_low4gb_pool.hpp"
-#include "resources/dxmt9_buffer_rename_ring.hpp"
+#include "present/policy/dxmt9_async_present_ring.hpp"
+#include "provider/wire/device_c_low4gb_pool.hpp"
+#include "resources/policy/dxmt9_buffer_rename_ring.hpp"
 #include "shader/abi/dxmt9_vs_const_banks.hpp"
 
 #include <algorithm>

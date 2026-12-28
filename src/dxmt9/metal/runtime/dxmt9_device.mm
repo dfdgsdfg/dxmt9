@@ -3,7 +3,7 @@
 #include "metal/runtime/dxmt9_device.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
-#include "pipeline/dxmt9_archive_prewarm.hpp"
+#include "pipeline/archive/dxmt9_archive_prewarm.hpp"
 #include "metal/hal/dxmt9_blit_encoders.hpp"
 #include "perf/dxmt9_flight_recorder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"

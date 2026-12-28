@@ -8,7 +8,7 @@
 
 #include "pe/lifetime/d3d9_pe_dual_com_lifetime.hpp"
 #include "pe/resources/d3d9_pe_level_surface_cache.hpp"
-#include "resources/dxmt9_segmented_slot_table.hpp"
+#include "resources/policy/dxmt9_segmented_slot_table.hpp"
 
 #include <array>
 #include <atomic>

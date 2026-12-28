@@ -11,30 +11,31 @@ dxmt9_frontend_core_srcs = files(
   'core/core_texture.cpp',
 )
 
-dxmt9_chunk_validate_src = files('provider/device_c_chunk_validate.cpp')
-dxmt9_device_c_trace_src = files('provider/device_c_trace.cpp')
+dxmt9_chunk_validate_src = files('provider/wire/device_c_chunk_validate.cpp')
+dxmt9_device_c_trace_src = files('provider/wire/device_c_trace.cpp')
 dxmt9_pe_producer_src = files('pe/recorder/d3d9_pe_producer.cpp')
 
 dxmt9_frontend_provider_srcs = files(
-  'provider/device_c_direct_queue.cpp',
-  'provider/device_c_direct_wire_ingress.cpp',
-  'provider/device_c_chunk_registry.cpp',
-  'provider/device_c_chunk_validate.cpp',
-  'provider/device_c_present_surface.cpp',
-  'provider/device_c_factory.cpp',
-  'provider/device_c_format_utils.cpp',
-  'provider/device_c_marshal.cpp',
-  'provider/device_c_resources.cpp',
-  'provider/device_c_resources_buffer.cpp',
-  'provider/device_c_resources_texture.cpp',
-  'provider/device_c_shader_dump.cpp',
-  'provider/device_c_shader_vdecl.cpp',
-  'provider/device_c_state.cpp',
-  'provider/device_c_swapchain_query_stateblock.cpp',
+  'provider/ingress/device_c_direct_queue.cpp',
+  'provider/ingress/device_c_direct_wire_ingress.cpp',
+  'provider/wire/device_c_chunk_registry.cpp',
+  'provider/wire/device_c_chunk_validate.cpp',
+  'provider/api/device_c_present_surface.cpp',
+  'provider/api/device_c_factory.cpp',
+  'provider/api/device_c_format_utils.cpp',
+  'provider/api/device_c_marshal.cpp',
+  'provider/api/device_c_resources.cpp',
+  'provider/api/device_c_resources_buffer.cpp',
+  'provider/api/device_c_resources_texture.cpp',
+  'provider/api/device_c_shader_dump.cpp',
+  'provider/api/device_c_shader_vdecl.cpp',
+  'provider/api/device_c_state.cpp',
+  'provider/api/device_c_swapchain_query_stateblock.cpp',
+  'provider/api/device_c_wire_identity.cpp',
 )
 
 if host_machine.system() == 'darwin'
-  dxmt9_frontend_provider_srcs += files('provider/device_c_trace.cpp')
+  dxmt9_frontend_provider_srcs += files('provider/wire/device_c_trace.cpp')
 endif
 
 dxmt9_pe_core_srcs = files(

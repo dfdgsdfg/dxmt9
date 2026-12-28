@@ -2,7 +2,7 @@
 // declared in dxmt9_presenter.hpp (`DXMT9_PRESENT_PREACQUIRE` -> PreAcquire,
 // otherwise Sync default).
 
-#include "present/dxmt9_presenter.hpp"
+#include "present/wsi/dxmt9_presenter.hpp"
 
 #include <exception>
 #include <iostream>

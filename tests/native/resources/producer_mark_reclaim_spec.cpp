@@ -75,7 +75,7 @@
 // deterministic interleaving harness (design §5 layer 3, R-VERIF-7.3) and is
 // still open.
 
-#include "resources/dxmt9_mark_reclaim_predicates.hpp"
+#include "resources/policy/dxmt9_mark_reclaim_predicates.hpp"
 
 #include <array>
 #include <cstdint>

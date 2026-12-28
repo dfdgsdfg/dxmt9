@@ -1,32 +1,27 @@
 #!/usr/bin/env python3
-"""Audit unidirectional directory layer boundaries across Unix dxmt9 domains.
+"""Audit unidirectional directory layer boundaries across Unix dxmt9/d3d9 domains and TLA+ manifest axes.
 
 Enforces:
   1. Top-level Unix domain DAG (0 upward edges, 0 cross-domain #include cycles):
        util -> tracing -> observations -> perf -> metal_base -> resources ->
        shader -> pipeline -> present -> metal -> d3d9/core -> d3d9/provider
-  2. 6-layer strictly unidirectional src/dxmt9/shader/ hierarchy:
-       L0: abi/         (bytecode, draw state, vertex layout, varying linkage, vsout/context)
-       L1: d3dbc/       (D3D9 bytecode decoder)
-       L2: ir/          (SSA IR, lower, opt, FFP IR lower, d3dbc/opt trace & validator client)
-       L3: runtime_abi/ (runtime ABI lowering, ABI/MSL trace & validator client)
-       L4: msl/ | air/  (mutually isolated MSL and Direct AIR backends)
-       L5: service/     (draw shader dispatch, translator, request, compile service)
-     Plus generated/ for Lean-generated lookup tables.
-  3. 6-layer strictly unidirectional src/dxmt9/metal/ hierarchy:
-       L0: abi/         (pure C++ policies, adapters, ledger, error/predicate types)
-       L1: state/       (pure C++ encode state, queue, storage, binding shadow, PSO memo)
-       L2: tbdr/        (pure C++ DAG, store elision, fusion, validator clients, lowering trace)
-       L3: hal/         (Metal 4 backend, blit encoders, initializer, low-level CommandQueue)
-       L4: encoder/     (concrete MetalDirectBackendOps pass/draw/ops/prefetch/rings)
-       L5: runtime/     (encode worker, Device, anchor TU)
-     Plus generated/ for Lean-generated lookup tables.
-  4. Zero stray files, unexpected subdirs, .inc.hpp fragments, duplicate filenames,
+  2. Strictly unidirectional layer DAGs across all 6 layered Unix domains:
+       - src/dxmt9/shader/    (abi -> d3dbc -> ir -> runtime_abi -> {msl | air} -> service)
+       - src/dxmt9/metal/     (abi -> state -> tbdr -> hal -> encoder -> runtime)
+       - src/dxmt9/resources/ (policy -> heap -> pool)
+       - src/dxmt9/pipeline/  (policy -> archive -> cache)
+       - src/dxmt9/present/   (policy -> wsi)
+       - src/d3d9/provider/   (wire -> ingress -> api)
+  3. Zero stray files, unexpected subdirs, .inc.hpp fragments, duplicate filenames,
      upward #include edges, or #include cycles inside layered domains.
-  5. Pure-C++ enforcement:
-       - All of src/dxmt9/shader/ forbids .mm/.m and Apple/Metal/ObjC++ includes.
-       - src/dxmt9/metal/{abi,state,tbdr}/ forbid .mm/.m, Apple/Metal/ObjC++ includes,
-         and non-generated runtime Metal handle headers from metal_base/.
+  4. Pure-C++ enforcement:
+       - All of src/dxmt9/shader/ and src/d3d9/provider/ forbid .mm/.m and Apple/Metal includes.
+       - src/dxmt9/metal/{abi,state,tbdr}/, src/dxmt9/resources/policy/, and
+         src/dxmt9/present/policy/ forbid .mm/.m, Apple/Metal/ObjC++ includes, and
+         non-generated runtime Metal handle headers from metal_base/.
+  5. Every non-PE model in formal/tla/MANIFEST.toml (all 8 remaining domains) declares a
+     valid domain-registered `axis`, non-empty `scope`, and acyclic same-domain same-axis
+     `refines` chain.
 """
 
 from __future__ import annotations
@@ -34,11 +29,11 @@ from __future__ import annotations
 import pathlib
 import re
 import sys
+import tomllib
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
-SHADER_DIR = SRC_DIR / "dxmt9" / "shader"
-METAL_DIR = SRC_DIR / "dxmt9" / "metal"
+TLA_MANIFEST = REPO_ROOT / "formal" / "tla" / "MANIFEST.toml"
 
 UNIX_DOMAIN_ORDER = (
     "dxmt9/util",
@@ -57,25 +52,67 @@ UNIX_DOMAIN_ORDER = (
 UNIX_DOMAIN_RANK = {name: idx for idx, name in enumerate(UNIX_DOMAIN_ORDER)}
 UNIX_DOMAIN_PATHS = {name: SRC_DIR / name for name in UNIX_DOMAIN_ORDER}
 
-SHADER_LAYER_RANK = {
-    "abi": 0,
-    "d3dbc": 1,
-    "ir": 2,
-    "runtime_abi": 3,
-    "msl": 4,
-    "air": 4,
-    "service": 5,
-}
+LAYERED_DOMAINS: tuple[dict[str, object], ...] = (
+    {
+        "label": "shader",
+        "dir": SRC_DIR / "dxmt9" / "shader",
+        "ranks": {"abi": 0, "d3dbc": 1, "ir": 2, "runtime_abi": 3, "msl": 4, "air": 4, "service": 5},
+        "pure_cpp": {"abi", "d3dbc", "ir", "runtime_abi", "msl", "air", "service"},
+        "forbid_metal_base_runtime": False,
+        "isolated_pairs": (("msl", "air"),),
+    },
+    {
+        "label": "metal",
+        "dir": SRC_DIR / "dxmt9" / "metal",
+        "ranks": {"abi": 0, "state": 1, "tbdr": 2, "hal": 3, "encoder": 4, "runtime": 5},
+        "pure_cpp": {"abi", "state", "tbdr"},
+        "forbid_metal_base_runtime": True,
+        "isolated_pairs": (),
+    },
+    {
+        "label": "resources",
+        "dir": SRC_DIR / "dxmt9" / "resources",
+        "ranks": {"policy": 0, "heap": 1, "pool": 2},
+        "pure_cpp": {"policy"},
+        "forbid_metal_base_runtime": True,
+        "isolated_pairs": (),
+    },
+    {
+        "label": "pipeline",
+        "dir": SRC_DIR / "dxmt9" / "pipeline",
+        "ranks": {"policy": 0, "archive": 1, "cache": 2},
+        "pure_cpp": set(),
+        "forbid_metal_base_runtime": False,
+        "isolated_pairs": (),
+    },
+    {
+        "label": "present",
+        "dir": SRC_DIR / "dxmt9" / "present",
+        "ranks": {"policy": 0, "wsi": 1},
+        "pure_cpp": {"policy"},
+        "forbid_metal_base_runtime": True,
+        "isolated_pairs": (),
+    },
+    {
+        "label": "provider",
+        "dir": SRC_DIR / "d3d9" / "provider",
+        "ranks": {"wire": 0, "ingress": 1, "api": 2},
+        "pure_cpp": {"wire", "ingress", "api"},
+        "forbid_metal_base_runtime": True,
+        "isolated_pairs": (),
+    },
+)
 
-METAL_LAYER_RANK = {
-    "abi": 0,
-    "state": 1,
-    "tbdr": 2,
-    "hal": 3,
-    "encoder": 4,
-    "runtime": 5,
+NON_PE_TLA_AXES: dict[str, set[str]] = {
+    "d3d8": {"wrapper", "stateblock"},
+    "direct_wire": {"lifecycle", "state", "pass_dag", "tbdr_opt", "sync_fence"},
+    "pipeline": {"pso_key", "shader_backend", "archive", "metal4_exec"},
+    "present": {"pacing", "wsi_lifecycle"},
+    "queries": {"fence", "occlusion", "transport"},
+    "resources": {"lifetime", "buffer_lock", "texture_heap", "registry"},
+    "rings": {"queue", "command_ring", "upload_ring", "const_ring"},
+    "tracing": {"lifecycle", "transport"},
 }
-METAL_PURE_CPP_LAYERS = {"abi", "state", "tbdr"}
 
 SOURCE_SUFFIXES = {".hpp", ".h", ".cpp", ".mm", ".m", ".c", ".inc"}
 INC_QUOTED_RE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"')
@@ -242,6 +279,71 @@ def audit_layered_domain(
     return len(all_files), counts
 
 
+def audit_non_pe_tla_manifest(errors: list[str]) -> tuple[int, dict[str, int]]:
+    tla_data = tomllib.loads(TLA_MANIFEST.read_text(encoding="utf-8"))
+    models = tla_data.get("model", [])
+    by_domain: dict[str, dict[str, dict[str, object]]] = {}
+    non_pe_count = 0
+    domain_counts: dict[str, int] = {d: 0 for d in NON_PE_TLA_AXES}
+
+    for m in models:
+        dom = m.get("domain", "")
+        if dom == "pe":
+            continue
+        non_pe_count += 1
+        name = m["name"]
+        if dom not in NON_PE_TLA_AXES:
+            errors.append(
+                f"TLA+ model '{name}' has unregistered non-PE domain '{dom}' "
+                f"(add axis table in audit_dxmt9_layer_boundaries.py)"
+            )
+            continue
+        domain_counts[dom] += 1
+        by_domain.setdefault(dom, {})[name] = m
+        axis = m.get("axis", "")
+        scope = m.get("scope", "")
+        if axis not in NON_PE_TLA_AXES[dom]:
+            errors.append(
+                f"TLA+ model '{name}' (domain={dom}) has missing or invalid axis '{axis}' "
+                f"(expected one of {sorted(NON_PE_TLA_AXES[dom])})"
+            )
+        if not isinstance(scope, str) or not scope.strip():
+            errors.append(
+                f"TLA+ model '{name}' (domain={dom}) is missing a non-empty scope in formal/tla/MANIFEST.toml"
+            )
+
+    for dom, dom_models in by_domain.items():
+        for name, m in dom_models.items():
+            refines = m.get("refines")
+            if refines is None:
+                continue
+            if refines not in dom_models:
+                errors.append(
+                    f"TLA+ model '{name}' (domain={dom}) refines unknown or cross-domain model '{refines}'"
+                )
+            elif refines == name:
+                errors.append(f"TLA+ model '{name}' (domain={dom}) refines itself")
+            elif dom_models[refines].get("axis") != m.get("axis"):
+                errors.append(
+                    f"TLA+ model '{name}' (domain={dom}, axis={m.get('axis')}) refines "
+                    f"'{refines}' on different axis ({dom_models[refines].get('axis')})"
+                )
+        for name in dom_models:
+            seen: set[str] = set()
+            cur: str | None = name
+            while cur is not None and cur in dom_models:
+                if cur in seen:
+                    errors.append(
+                        f"TLA+ refines cycle detected in domain={dom} involving '{name}'"
+                    )
+                    break
+                seen.add(cur)
+                nxt = dom_models[cur].get("refines")
+                cur = nxt if isinstance(nxt, str) else None
+
+    return non_pe_count, domain_counts
+
+
 def main() -> int:
     errors: list[str] = []
 
@@ -277,26 +379,26 @@ def main() -> int:
     for comp in tarjan_cycles(domain_edges):
         errors.append(f"Unix domain #include cycle detected: {' -> '.join(comp)}")
 
-    # 2. src/dxmt9/shader/ 6-layer DAG + msl <-> air isolation + pure C++.
-    shader_total, shader_counts = audit_layered_domain(
-        "shader",
-        SHADER_DIR,
-        SHADER_LAYER_RANK,
-        pure_cpp_layers=set(SHADER_LAYER_RANK.keys()),
-        forbid_metal_base_runtime=False,
-        isolated_pairs=(("msl", "air"),),
-        errors=errors,
-    )
+    # 2. All 6 layered Unix domains.
+    domain_summaries: list[str] = []
+    for cfg in LAYERED_DOMAINS:
+        label = str(cfg["label"])
+        ranks = cfg["ranks"]
+        assert isinstance(ranks, dict)
+        total, counts = audit_layered_domain(
+            label,
+            cfg["dir"],  # type: ignore[arg-type]
+            ranks,
+            pure_cpp_layers=cfg["pure_cpp"],  # type: ignore[arg-type]
+            forbid_metal_base_runtime=bool(cfg["forbid_metal_base_runtime"]),
+            isolated_pairs=cfg["isolated_pairs"],  # type: ignore[arg-type]
+            errors=errors,
+        )
+        per_layer = ", ".join(f"{k}={counts[k]}" for k in ranks)
+        domain_summaries.append(f"{label}({total}: {per_layer})")
 
-    # 3. src/dxmt9/metal/ 6-layer DAG + pure-C++ abi/state/tbdr.
-    metal_total, metal_counts = audit_layered_domain(
-        "metal",
-        METAL_DIR,
-        METAL_LAYER_RANK,
-        pure_cpp_layers=METAL_PURE_CPP_LAYERS,
-        forbid_metal_base_runtime=True,
-        errors=errors,
-    )
+    # 3. Non-PE TLA+ manifest axes, scopes, and acyclic same-axis refines.
+    tla_total, tla_counts = audit_non_pe_tla_manifest(errors)
 
     if errors:
         for err in errors:
@@ -304,14 +406,13 @@ def main() -> int:
         return 1
 
     edge_count = sum(len(dsts) for dsts in domain_edges.values())
-    shader_summary = ", ".join(f"{k}={shader_counts[k]}" for k in SHADER_LAYER_RANK)
-    metal_summary = ", ".join(f"{k}={metal_counts[k]}" for k in METAL_LAYER_RANK)
+    tla_summary = ", ".join(f"{d}={tla_counts[d]}" for d in sorted(NON_PE_TLA_AXES))
     print(
         f"audit_dxmt9_layer_boundaries: OK ({len(UNIX_DOMAIN_ORDER)} Unix domains, "
         f"{edge_count} cross-domain edges, 0 upward, 0 cycles; "
-        f"{shader_total} shader files across 6 layers: {shader_summary}; "
-        f"{metal_total} metal files across 6 layers: {metal_summary}; "
-        f"0 upward edges, 0 msl<->air edges, 0 pure-C++ violations, 0 cycles)"
+        f"{'; '.join(domain_summaries)}; "
+        f"0 upward edges, 0 msl<->air edges, 0 pure-C++ violations, 0 cycles; "
+        f"{tla_total} non-PE TLA+ models across {len(NON_PE_TLA_AXES)} domains: {tla_summary})"
     )
     return 0
 

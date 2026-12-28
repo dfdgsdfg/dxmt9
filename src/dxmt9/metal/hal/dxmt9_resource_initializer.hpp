@@ -9,8 +9,8 @@
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9/core.hpp"
-#include "resources/dxmt9_query_upload_tracker.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/policy/dxmt9_query_upload_tracker.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 
 #include <array>
 #include <atomic>

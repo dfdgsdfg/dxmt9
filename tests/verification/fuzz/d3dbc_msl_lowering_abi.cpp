@@ -5,8 +5,8 @@
 #include "dxmt9/core.hpp"
 #include "shader/abi/dxmt9_d3d9_bytecode.hpp"
 #include "shader/service/dxmt9_draw_shader.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "resources/dxmt9_segmented_slot_table.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
+#include "resources/policy/dxmt9_segmented_slot_table.hpp"
 #include "shader/service/dxmt9_shader_translator.hpp"
 
 #include <array>

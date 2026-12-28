@@ -1,7 +1,7 @@
-#include "resources/dxmt9_texture_upload_outcome.hpp"
+#include "resources/policy/dxmt9_texture_upload_outcome.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/hal/dxmt9_resource_initializer.hpp"
-#include "resources/dxmt9_query_upload_tracker.hpp"
+#include "resources/policy/dxmt9_query_upload_tracker.hpp"
 
 #include <array>
 #include <cstdint>

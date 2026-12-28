@@ -939,7 +939,7 @@ lean_modules = [
 tla_domain = "rings"
 generated_headers = []
 bound_sources = [
-  "src/d3d9/provider/device_c_dense_table.hpp",
+  "src/d3d9/provider/wire/device_c_dense_table.hpp",
   "src/d3d9/wire/d3d9_shared_command_ring_policy.hpp",
   "src/d3d9/wire/d3d9_shared_upload_ring.hpp",
   "src/d3d9/wire/d3d9_uma_const_ring.hpp",
@@ -977,8 +977,8 @@ bound_sources = [
   "src/dxmt9/metal/abi/dxmt9_progress_ledger.hpp",
   "src/dxmt9/metal/state/dxmt9_direct_encode_state.hpp",
   "src/dxmt9/metal/state/dxmt9_direct_encode_state.cpp",
-  "src/d3d9/provider/device_c_chunk_validate.cpp",
-  "src/d3d9/provider/device_c_state.cpp",
+  "src/d3d9/provider/wire/device_c_chunk_validate.cpp",
+  "src/d3d9/provider/api/device_c_state.cpp",
   "src/dxmt9/metal/hal/dxmt9_command_queue.mm",
   "src/dxmt9/metal/runtime/dxmt9_direct_encode_worker.mm",
   "src/dxmt9/metal/state/dxmt9_direct_encode_queue.cpp",
@@ -1057,10 +1057,10 @@ generated_headers = [
 bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
   "src/d3d9/pe/resources/d3d9_pe_subresource_lock.hpp",
-  "src/d3d9/provider/device_c_warm_pin_cache.hpp",
-  "src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp",
-  "src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp",
-  "src/dxmt9/resources/dxmt9_resource_pool_texture.mm",
+  "src/d3d9/provider/wire/device_c_warm_pin_cache.hpp",
+  "src/dxmt9/resources/policy/dxmt9_mark_reclaim_predicates.hpp",
+  "src/dxmt9/resources/policy/dxmt9_buffer_rename_ring.hpp",
+  "src/dxmt9/resources/pool/dxmt9_resource_pool_texture.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]
@@ -1079,13 +1079,13 @@ lean_modules = [
 tla_domain = "pipeline"
 generated_headers = ["src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"]
 bound_sources = [
-  "src/dxmt9/pipeline/dxmt9_async_pso_prefetch.hpp",
+  "src/dxmt9/pipeline/policy/dxmt9_async_pso_prefetch.hpp",
   "src/dxmt9/metal/state/dxmt9_direct_pso_memo.hpp",
   "src/dxmt9/metal/state/dxmt9_direct_draw_variant.hpp",
   "src/dxmt9/metal/encoder/dxmt9_direct_metal_constants.cpp",
-  "src/dxmt9/pipeline/dxmt9_archive_coordinator.hpp",
-  "src/dxmt9/pipeline/dxmt9_archive_prewarm.mm",
-  "src/dxmt9/pipeline/dxmt9_shader_archive.mm",
+  "src/dxmt9/pipeline/archive/dxmt9_archive_coordinator.hpp",
+  "src/dxmt9/pipeline/archive/dxmt9_archive_prewarm.mm",
+  "src/dxmt9/pipeline/archive/dxmt9_shader_archive.mm",
 ]
 verification_tests = ["dxmt9-state-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec"]
@@ -1153,11 +1153,11 @@ lean_modules = [
 tla_domain = "present"
 generated_headers = ["src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp"]
 bound_sources = [
-  "src/dxmt9/present/dxmt9_present_policy.hpp",
-  "src/dxmt9/present/dxmt9_async_present_ring.hpp",
-  "src/dxmt9/present/dxmt9_presenter.mm",
-  "src/dxmt9/present/dxmt9_presenter_macdrv.mm",
-  "src/dxmt9/present/dxmt9_hud.mm",
+  "src/dxmt9/present/policy/dxmt9_present_policy.hpp",
+  "src/dxmt9/present/policy/dxmt9_async_present_ring.hpp",
+  "src/dxmt9/present/wsi/dxmt9_presenter.mm",
+  "src/dxmt9/present/wsi/dxmt9_presenter_macdrv.mm",
+  "src/dxmt9/present/wsi/dxmt9_hud.mm",
   "src/d3d9/core/core_resources.cpp",
   "src/d3d9/pe/resources/d3d9_pe_device_child_misc.cpp",
 ]
@@ -1256,7 +1256,7 @@ bound_sources = [
   "src/dxmt9/shader/air/dxmt9_shader_air_ops.cpp",
   "src/dxmt9/shader/air/dxmt9_shader_air_trace.cpp",
   "src/dxmt9/shader/air/dxmt9_shader_air_validator_client.cpp",
-  "src/d3d9/provider/device_c_shader_dump.cpp",
+  "src/d3d9/provider/api/device_c_shader_dump.cpp",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec", "dxmt9-shader-air-certified-validation-spec", "dxmt9-shader-msl-certified-validation-spec", "dxmt9-shader-d3dbc-certified-validation-spec"]
 gpu_oracles = ["dxmt9-semantics-metal-gpu-oracle-spec", "dxmt9-shader-corpus-air-diff", "dxmt9-shader-agx-audit"]

@@ -5,7 +5,7 @@
 #include "dxmt9/core.hpp"
 #include "shader/abi/dxmt9_d3d9_bytecode.hpp"
 #include "shader/service/dxmt9_draw_shader.hpp"
-#include "pipeline/dxmt9_shader_archive.hpp"
+#include "pipeline/archive/dxmt9_shader_archive.hpp"
 #include "shader/air/dxmt9_shader_air_emitter.hpp"
 #include "shader/msl/dxmt9_shader_sources.hpp"
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"

@@ -6,12 +6,12 @@
 //   2. Conservative strictly disables all TBDR elisions/hoisting/Memoryless (all counters == 0),
 //   3. GPU readback pixels match bit-for-bit across every scene.
 
-#include "provider/device_c_direct_queue.hpp"
+#include "provider/ingress/device_c_direct_queue.hpp"
 #import <Metal/Metal.h>
 
-#include "provider/device_c_chunk_validate.hpp"
-#include "provider/device_c_common.hpp"
-#include "provider/device_c_direct_wire_ingress.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_common.hpp"
+#include "provider/ingress/device_c_direct_wire_ingress.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
 #include "metal/tbdr/dxmt9_cross_validator_client.hpp"

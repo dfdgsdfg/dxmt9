@@ -2,8 +2,8 @@
 #include "pe/recorder/d3d9_pe_producer.hpp"
 #include "pe/recorder/d3d9_pe_semantic_owner.hpp"
 #include "pe/state/d3d9_pe_stateblock_transaction.hpp"
-#include "provider/device_c_chunk_validate.hpp"
-#include "provider/device_c_warm_pin_cache.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_warm_pin_cache.hpp"
 
 #include <algorithm>
 #include <array>

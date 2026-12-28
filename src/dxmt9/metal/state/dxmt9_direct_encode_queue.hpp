@@ -2,7 +2,7 @@
 
 #include "metal/abi/dxmt9_direct_wire_predicates.hpp"
 #include "metal/state/dxmt9_direct_wire_storage.hpp"
-#include "resources/dxmt9_managed_mutation_lease.hpp"
+#include "resources/policy/dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9/device_c.h"
 #include "dxmt9/thread_safety.hpp"
 

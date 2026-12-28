@@ -1,4 +1,4 @@
-#include "pipeline/dxmt9_archive_prewarm.hpp"
+#include "pipeline/archive/dxmt9_archive_prewarm.hpp"
 
 #include <fcntl.h>
 #include <sys/file.h>

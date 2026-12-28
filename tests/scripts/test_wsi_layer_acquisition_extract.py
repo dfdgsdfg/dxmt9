@@ -170,7 +170,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
 
     def test_pe_only_hdc_capability_stays_out_of_wire(self):
         source = (
-            REPO_ROOT / "src" / "d3d9" / "pe" / "d3d9_pe_wsi.cpp"
+            REPO_ROOT / "src" / "d3d9" / "pe" / "resources" / "d3d9_pe_wsi.cpp"
         ).read_text(encoding="utf-8")
         acquire = source[
             source.index("D3D9PeWsiBinding dxmt9PeAcquireWsiBinding") :
@@ -284,7 +284,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         self.assertIn("std::lock_guard wsiLock(wsiMutex_)", cancel_mirror)
 
         legacy = (
-            REPO_ROOT / "src" / "dxmt9" / "present" / "dxmt9_presenter_macdrv.mm"
+            REPO_ROOT / "src" / "dxmt9" / "present" / "wsi" / "dxmt9_presenter_macdrv.mm"
         ).read_text(encoding="utf-8")
         self.assertIn("LegacyHostViewClaimRegistry", legacy)
         self.assertIn("releaseLegacyHostViewClaim", legacy)
@@ -312,6 +312,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
             / "src"
             / "d3d9"
             / "provider"
+            / "api"
             / "device_c_swapchain_query_stateblock.cpp"
         ).read_text(encoding="utf-8")
         adopt = boundary[
@@ -322,7 +323,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         self.assertIn("catch (...)", adopt)
 
         queue = (
-            REPO_ROOT / "src" / "dxmt9" / "metal" / "dxmt9_command_queue.mm"
+            REPO_ROOT / "src" / "dxmt9" / "metal" / "hal" / "dxmt9_command_queue.mm"
         ).read_text(encoding="utf-8")
         registration = queue[
             queue.index("CommandQueue::registerPresenter") :

@@ -244,7 +244,7 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         for lineno, line in enumerate(lines, start=1):
             code = line.split("//", 1)[0]
             if (
-                rel == "src/dxmt9/present/dxmt9_presenter_macdrv.mm"
+                rel == "src/dxmt9/present/wsi/dxmt9_presenter_macdrv.mm"
                 and code.strip() in {"[(id)obj retain];", "[(id)obj release];"}
             ):
                 continue

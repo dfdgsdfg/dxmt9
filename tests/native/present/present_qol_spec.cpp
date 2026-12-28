@@ -1,6 +1,6 @@
-#include "present/dxmt9_async_present_ring.hpp"
-#include "present/dxmt9_hud.hpp"
-#include "present/dxmt9_present_policy.hpp"
+#include "present/policy/dxmt9_async_present_ring.hpp"
+#include "present/wsi/dxmt9_hud.hpp"
+#include "present/policy/dxmt9_present_policy.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 

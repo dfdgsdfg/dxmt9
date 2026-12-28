@@ -3,7 +3,7 @@
 
 #include "dxmt9/device_c.h"
 #include "pe/recorder/d3d9_pe_semantic_recorder_state.hpp"
-#include "pipeline/dxmt9_archive_prewarm.hpp"
+#include "pipeline/archive/dxmt9_archive_prewarm.hpp"
 #include "metal/tbdr/dxmt9_chunk_pass_dag.hpp"
 #include "metal/state/dxmt9_direct_encode_state.hpp"
 #include "metal/encoder/dxmt9_direct_metal_backend_internal.hpp"
@@ -12,7 +12,7 @@
 #include "shader/service/dxmt9_draw_shader.hpp"
 #include "metal/hal/dxmt9_metal4_backend.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
 #include "shader/air/dxmt9_shader_air_emitter.hpp"
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"

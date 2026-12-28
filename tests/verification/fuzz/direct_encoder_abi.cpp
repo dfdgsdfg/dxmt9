@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "direct_encoder_abi.h"
 #include "direct_wire_reference.hpp"
-#include "provider/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
 
 #include <cstdlib>
 #include <new>

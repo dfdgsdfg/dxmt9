@@ -13,14 +13,14 @@
 #include <utility>
 #include <vector>
 
-#include "provider/device_c_common.hpp"
+#include "provider/wire/device_c_common.hpp"
 #include "com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/device_c.h"
 #include "metal/runtime/dxmt9_device.hpp"
-#include "present/dxmt9_presenter.hpp"
+#include "present/wsi/dxmt9_presenter.hpp"
 #include "perf/dxmt9_queue.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 
 namespace {
 

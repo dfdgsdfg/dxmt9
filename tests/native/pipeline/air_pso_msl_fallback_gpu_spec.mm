@@ -3,8 +3,8 @@
 
 #include "dxmt9/core.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "pipeline/dxmt9_shader_archive.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
+#include "pipeline/archive/dxmt9_shader_archive.hpp"
 #include "shader/abi/dxmt9_d3d9_bytecode.hpp"
 #include "shader/service/dxmt9_draw_shader.hpp"
 #include "shader/ir/dxmt9_ffp_ir_lower.hpp"

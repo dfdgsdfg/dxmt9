@@ -1,5 +1,5 @@
 #include "metal/runtime/dxmt9_device.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 
 #include <algorithm>
 #include <array>

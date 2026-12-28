@@ -3,16 +3,16 @@
 
 #include "dxmt9/device_c.h"
 #include "wire/d3d9_shared_upload_ring.hpp"
-#include "provider/device_c_chunk_validate.hpp"
-#include "provider/device_c_common.hpp"
-#include "provider/device_c_direct_queue.hpp"
-#include "provider/device_c_direct_wire_ingress.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_common.hpp"
+#include "provider/ingress/device_c_direct_queue.hpp"
+#include "provider/ingress/device_c_direct_wire_ingress.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
-#include "resources/dxmt9_buffer_rename_ring.hpp"
-#include "resources/dxmt9_buffer_upload_types.hpp"
-#include "resources/dxmt9_replay_waterline.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/policy/dxmt9_buffer_rename_ring.hpp"
+#include "resources/policy/dxmt9_buffer_upload_types.hpp"
+#include "resources/policy/dxmt9_replay_waterline.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 
 #include <algorithm>
 #include <array>

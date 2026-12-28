@@ -10,9 +10,9 @@
 #include "metal/abi/dxmt9_bump_ring_policy.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
-#include "provider/device_c_common.hpp"
-#include "provider/device_c_direct_wire_ingress.hpp"
-#include "resources/dxmt9_buffer_rename_ring.hpp"
+#include "provider/wire/device_c_common.hpp"
+#include "provider/ingress/device_c_direct_wire_ingress.hpp"
+#include "resources/policy/dxmt9_buffer_rename_ring.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 
 #include <sys/wait.h>

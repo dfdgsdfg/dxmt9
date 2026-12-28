@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "v2_validator_abi.h"
-#include "provider/device_c_chunk_validate.hpp"
+#include "provider/wire/device_c_chunk_validate.hpp"
 
 extern "C" Dxmt9EphyraResult dxmt9_ephyra_v2_validator(const uint8_t* bytes, size_t size,
                                                        uint32_t version, uint32_t record_count,

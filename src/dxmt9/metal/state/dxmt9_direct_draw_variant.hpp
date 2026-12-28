@@ -3,7 +3,7 @@
 // @formal-binding: domain=pipeline lean=Dxmt9State.PsoMemo
 
 #include "metal/state/dxmt9_direct_pso_memo.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
 #include "shader/service/dxmt9_draw_shader.hpp"
 #include "shader/abi/dxmt9_shader_varying_linkage.hpp"
 

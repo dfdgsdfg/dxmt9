@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "present_wsi_tokens_abi.h"
 
-#include "present/dxmt9_present_policy.hpp"
+#include "present/policy/dxmt9_present_policy.hpp"
 
 #include <algorithm>
 #include <array>

@@ -3,7 +3,7 @@
 // Pure C++ helpers shared across dxmt9_direct_metal_{draw,rings,prefetch,constants}.{cpp,mm}.
 
 #include "metal/state/dxmt9_direct_encode_state.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 #include "shader/abi/dxmt9_draw_state.hpp"
 #include "shader/msl/dxmt9_ffp_shaders.hpp"
 

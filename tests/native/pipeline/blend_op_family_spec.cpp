@@ -20,8 +20,8 @@
 #include "core_state_fixture.hpp"
 #include "dxmt9/core.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
-#include "pipeline/dxmt9_pipeline_cache_internal.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache_internal.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

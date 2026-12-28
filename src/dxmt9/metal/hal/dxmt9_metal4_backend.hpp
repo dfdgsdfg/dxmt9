@@ -2,8 +2,8 @@
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
-#include "resources/dxmt9_replay_waterline.hpp"
-#include "resources/dxmt9_residency_set.hpp"
+#include "resources/policy/dxmt9_replay_waterline.hpp"
+#include "resources/heap/dxmt9_residency_set.hpp"
 
 #include <algorithm>
 #include <array>

@@ -8,7 +8,7 @@
 #include "d3d9_uma_const_ring.hpp"
 #include "dxmt9/device_c.h"
 #include "metal/abi/dxmt9_bump_ring_policy.hpp"
-#include "resources/dxmt9_buffer_rename_ring.hpp"
+#include "resources/policy/dxmt9_buffer_rename_ring.hpp"
 
 #include <algorithm>
 #include <array>

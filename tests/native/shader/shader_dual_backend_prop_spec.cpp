@@ -1,6 +1,6 @@
 #include "dxmt9_shader_test_helpers.hpp"
 #include "shader/abi/dxmt9_d3d9_bytecode.hpp"
-#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "pipeline/cache/dxmt9_pipeline_cache.hpp"
 #include "shader/air/dxmt9_shader_air_emitter.hpp"
 #include "shader/abi/dxmt9_shader_air_cache_axes.hpp"
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"

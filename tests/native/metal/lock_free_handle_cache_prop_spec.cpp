@@ -1,7 +1,7 @@
 #include "pe/state/d3d9_pe_const_shadow.hpp"
 #include "pe/state/d3d9_pe_state_shadow.hpp"
 #include "metal/state/dxmt9_direct_binding_shadow.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 
 #include <array>
 #include <atomic>

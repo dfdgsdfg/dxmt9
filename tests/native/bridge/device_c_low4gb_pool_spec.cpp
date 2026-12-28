@@ -6,7 +6,7 @@
 // host-testable here; the wiring into `acquireLow4GB`/`releaseLow4GB` is
 // covered by `dxmt9-core-device-com-spec` and the wild-run counters.
 
-#include "provider/device_c_low4gb_pool.hpp"
+#include "provider/wire/device_c_low4gb_pool.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 
 #include <array>

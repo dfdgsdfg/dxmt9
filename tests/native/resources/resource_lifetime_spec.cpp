@@ -1,5 +1,5 @@
-#include "resources/dxmt9_resource_lifetime.hpp"
-#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/policy/dxmt9_resource_lifetime.hpp"
+#include "resources/pool/dxmt9_resource_pool.hpp"
 
 #include <cstddef>
 #include <cstdint>

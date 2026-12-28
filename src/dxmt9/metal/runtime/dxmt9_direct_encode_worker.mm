@@ -17,7 +17,7 @@
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_flight_recorder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "resources/dxmt9_buffer_use_batch.hpp"
+#include "resources/policy/dxmt9_buffer_use_batch.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 
 #include <algorithm>
