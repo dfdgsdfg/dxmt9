@@ -622,8 +622,15 @@ availability and vsync pacing are handled by the presenter/encode path. The
 application-facing wait is governed by frame-latency tokens, not by synchronous
 drawable acquisition in the device object.
 
-**R-BACK-6.2** A present command with `D3DPRESENT_INTERVAL_IMMEDIATE` must not wait
-for vsync. `CAMetalLayer.displaySyncEnabled` must be `NO` for this mode.
+**R-BACK-6.2** A present command with `D3DPRESENT_INTERVAL_IMMEDIATE` MUST NOT
+block the producer or Metal 4 command queue on vsync.
+`CAMetalLayer.displaySyncEnabled` MUST be `NO` on synchronous Immediate paths
+(`dxmt9.asyncPresent = False` or async-ineligible presents) and unsynced async
+paths (`dxmt9.asyncPresentDisplaySync = False`). When Fast Sync / Mailbox is
+active (`dxmt9.asyncPresent = True` and `dxmt9.asyncPresentDisplaySync = True`,
+`R-BACK-6.17`), `CAMetalLayer.displaySyncEnabled` MUST be `YES` strictly on the
+decoupled async presenter's layer (`resolvePresentLayerDisplaySync`) while
+keeping producer submission unlocked.
 
 **R-BACK-6.3** After `present()` returns, the back buffer contents are undefined
 (consistent with `D3DSWAPEFFECT_DISCARD`). The next render pass targeting the back
@@ -1173,20 +1180,29 @@ Traceability: `R-BACK-3.3`, `R-BACK-3.11`–`3.12`, `R-BACK-3.15`, `R-BACK-13.3`
   runs can never pollute clean production keys. *Exclusions:* Metal driver
   binary archive internal hashing and disk I/O errors remain in native/GPU tests.
 
-### 15.7 Decoupled Latest-Frame Async Presenter & Low-Latency JIT Pacer (`F-BACK-6`, HedgehogWSI-inspired opt-in)
+### 15.7 Decoupled Latest-Frame Async Presenter & Deadline/JIT Pacers (`F-BACK-6`, HedgehogWSI-inspired)
 
 Traceability: `R-BACK-6.17`–`6.18`,
-`formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean` (4 additional core-only theorems),
+`formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean`,
 `formal/tla/present/AsyncLatestFrameRing.tla` (safety + weak-fair liveness + 3 named negative controls),
-`src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp`,
-`src/dxmt9/present/dxmt9_async_present_ring.hpp`,
-`src/dxmt9/present/dxmt9_presenter.mm`.
+`src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp`,
+`src/dxmt9/present/policy/dxmt9_async_present_ring.hpp`,
+`src/dxmt9/present/policy/dxmt9_present_pacer.hpp`,
+`src/dxmt9/present/async/dxmt9_async_presenter.{hpp,mm}`,
+`src/dxmt9/present/wsi/dxmt9_presenter.mm`.
 
-- **F-BACK-6.1 (Async Eligibility & JIT Pacer Bounds — Lean 4)**:
+- **F-BACK-6.1 (Async Eligibility, Display-Sync & Deadline/JIT Pacer Bounds — Lean 4)**:
   `asyncPresentEligible` MUST prove that async latest-frame presentation can
   never activate unless `asyncEnabled == true` (default `True`; opt-out via
   `dxmt9.asyncPresent = False` / `DXMT9_ASYNC_PRESENT=0`), `ImmediateUnlocked`,
   uncapped, non-clock-paced, non-headless, uncaptured, and unmirrored.
+  `resolvePresentLayerDisplaySync` MUST prove that async display-sync never
+  leaks onto synchronous or offscreen layers. The `presentedTime` deadline
+  controller functions (`computeAsyncPresentTargetVsyncNs`,
+  `computeAsyncPresentSleepNs`, `stepAsyncPresentLeadNs`,
+  `refineAsyncPresentPeriodNs`) MUST prove strictly-after-floor targets when
+  anchored, sleep bounded by one display period, bounded lead clamping, and
+  outlier rejection during period refinement.
   `stepJitPacerDelayNs` MUST prove bounded delay (`<= maxDelayNs`), immediate
   zeroing on reset/drop/non-FIFO, and bounded per-frame step-up
   (`<= curDelayNs + maxStepUpNs`).
@@ -1199,12 +1215,18 @@ Traceability: `R-BACK-6.17`–`6.18`,
   (`.recycle-while-presenting`, `.stale-serial-overwrite`,
   `.present-stale-generation`).
 - **F-BACK-6.3 (Zero-Drift Reflection & Hardware Grounding)**:
-  `asyncPresentEligible` and `stepJitPacerDelayNs` are reflected into
-  `dxmt9_pipeline_policy_tables.generated.hpp` with byte-exact `--check`
-  verification and bound in `dxmt9_async_present_ring.hpp` +
-  `dxmt9_presenter.mm`. *Exclusions:* Wine `winemac.drv` raw mouse input
-  coalescing, WindowServer scanout jitter, and physical photodiode latency
-  remain outside scope.
+  `asyncPresentEligible`, `resolvePresentLayerDisplaySync`,
+  `computeAsyncPresentTargetVsyncNs`, `computeAsyncPresentSleepNs`,
+  `stepAsyncPresentLeadNs`, `refineAsyncPresentPeriodNs`, and
+  `stepJitPacerDelayNs` are reflected into
+  `src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp`
+  with byte-exact `--check` verification and bound in
+  `src/dxmt9/present/policy/dxmt9_async_present_ring.hpp`,
+  `src/dxmt9/present/policy/dxmt9_present_pacer.hpp`,
+  `src/dxmt9/present/async/dxmt9_async_presenter.{hpp,mm}`, and
+  `src/dxmt9/present/wsi/dxmt9_presenter.mm`. *Exclusions:* Wine `winemac.drv`
+  raw mouse input coalescing, WindowServer scanout jitter, and physical
+  photodiode latency remain outside scope.
 - **F-BACK-6.4–6.5 (Frame Interpolation Anchor-Pair Ring & Half-Refresh Pacer)**:
   See [`frame-interpolation/requirements.md`](frame-interpolation/requirements.md)
   for Lean 4 half-refresh/dual-tick proofs (`F-BACK-6.4`) and TLA+/TLC

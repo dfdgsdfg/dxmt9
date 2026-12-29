@@ -49,6 +49,36 @@ DXMT9_CLEAR_SHADER_CACHE=1 wine Game.exe
 
 ## Presentation & Frame Pacing
 
+### Presentation Modes
+
+`dxmt9` exposes four presentation modes combining D3D9 VSync semantics with a
+decoupled latest-frame presenter for uncapped workloads:
+
+| Mode | Config / Trigger | Metal HUD `Present` | Game / Render FPS | Display Cadence & Tearing | Latency & Power | Best For |
+|---|---|---|---|---|---|---|
+| **Fast Sync (`Async+DSync`, default for VSync OFF)** | `SyncInterval = 0` (or `d3d9.presentInterval = 0` / `DXMT9_DISABLE_VSYNC=1`), `dxmt9.asyncPresent = True`, `dxmt9.asyncPresentDisplaySync = True`, uncapped, no capture/mirror | `Async+DSync <Hz>Hz` | Unlocked (`Actual FPS` runs freely) | Tear-free, flat display-refresh cadence (60 / 120 ProMotion / 144+ Hz) | Low latency (queue depth 1 via `presentedTime` deadline); GPU power matches VSync OFF | Default low-latency gaming and benchmarks |
+| **Async (`Async Unsynced`)** | Same as Fast Sync, with `dxmt9.asyncPresentDisplaySync = False` (`DXMT9_ASYNC_PRESENT_DISPLAY_SYNC=0`) | `Async Unsynced` | Unlocked | Unsynced blits; scanout beat jitter and blit-queue contention | Minimal software wait; slightly lower FPS on GPU-bound scenes due to contention; VSync OFF power | Opt-out diagnostics comparing against Fast Sync |
+| **Sync (`Immediate`, opt-out / fallback)** | `SyncInterval = 0` with `dxmt9.asyncPresent = False` (`DXMT9_ASYNC_PRESENT=0`), or any frame cap / clock / capture / mirror / headless override | `Sync` (or `Cap <N>`, `Clock <Hz>Hz`) | Unlocked (or capped) | Direct drawable acquire; subject to WindowServer 3-drawable pool stalls | Effective latency `1` (`R-BACK-6.10`), but stalls 15–31 ms on macOS `Composited` pool | GPU capture, frame-cap/clock pacing, opt-out baseline |
+| **VSync (`FIFO`)** | `SyncInterval >= 1` (`d3d9.presentInterval = 1..4` or app-requested VSync) | `VSync Paced` (or `VSync`, `Clock <Hz>Hz`) | Locked to `refreshHz / interval` | Tear-free smooth display cadence | Higher queued latency (2–3 drawables, ~16.7–50 ms); lowest GPU power and thermals | Battery/thermal savings, physics-locked 60 FPS titles |
+
+Timing, phase scheduling, and frame limiting are **independent layers** on top
+of the delivery mode:
+
+- **`AsyncPresentDeadlineController` (automatic on Fast Sync):** Tracks
+  `CAMetalDrawable.presentedTime` to wake just before VSync (`V_next - leadNs`)
+  and late-latch the freshest completed frame, keeping Core Animation queue
+  depth at `1` with zero added sleep when rendering below refresh rate.
+- **`dxmt9.lowLatencyPacer` (opt-in on synchronous paths):** `vsync_jit`
+  shifts residual VSync blocking wait before drawable acquire; `ema` paces CPU
+  ahead of GPU execution.
+- **`d3d9.maxFrameRate` / `dxmt9.presentClockHz` (synchronous override):**
+  Enforcing a frame cap or ProMotion `presentAtTime:` clock disables the async
+  ring and uses the synchronous presenter (`metal`, `cpu`, or `clock` pacing).
+
+See [Presentation Modes & Pacing Spec](../specs/backend/present/spec.md) for
+mode resolution rules, the 4-layer architecture, and formal verification
+mapping.
+
 | Key / Variable | Values / Format | Default | Purpose |
 |---|---|---|---|
 | `d3d9.presentInterval` / `DXMT9_DISABLE_VSYNC` | `-1` (app), `0` (off), `1..4` (vsync) | `-1` | Overrides presentation VSync interval. `DXMT9_DISABLE_VSYNC=1` forces `0` (VSync OFF). |

@@ -80,7 +80,8 @@ an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
     to compile-only on contention), never while `SerializerGate` or
     `MTL4Compiler` holds active references.
 - **Presenter pacing, MetalFX & Metal HUD (`R-BACK-6.13`–`6.16`):**
-  `src/dxmt9/present/dxmt9_presenter.mm` and `dxmt9_present_policy.hpp` own
+  `src/dxmt9/present/wsi/dxmt9_presenter.mm` and
+  `src/dxmt9/present/policy/dxmt9_present_policy.hpp` own
   frame-rate limiting (`auto` / `metal` / `cpu`), unified `d3d9.presentInterval`
   / `d3d9.maxFrameLatency` overrides, Metal 4 MetalFX Spatial swapchain
   upscaling (isolated to `Presenter` with `ResidencySetTracker` membership and
@@ -90,6 +91,9 @@ an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
   both `minimal` and `full` modes, `CounterSnapshot` + `MTL4CommitFeedback`
   metrics in `full` mode without requiring a Perfetto SDK build).
 - **Decoupled latest-frame presenter & low-latency pacer (`R-BACK-6.17`–`6.18`):**
+  See [present/spec](present/spec.md) for the four presentation modes
+  (`VSync`, `Sync`, `Async Unsynced`, and `Fast Sync / Async+DSync`) and
+  orthogonal timing controllers.
   4-layer unidirectional DAG (`policy -> {async | hud} -> wsi`):
   `present/policy/dxmt9_present_policy.hpp` (shared `PresentFramePlan` SSOT),
   `present/policy/dxmt9_present_pacer.hpp` (`PresentClockScheduler`,
@@ -110,6 +114,10 @@ an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
   `LowLatencyFramePacer` with half-refresh JIT pacing plus dual-tick cadence
   for future Presenter-side GPU Optical Flow + `MTL4FXFrameInterpolator` 2x
   frame generation.
+
+The diagram below depicts the synchronous presentation path (`VSync` / `Sync`);
+see [present/spec](present/spec.md) for all four presentation modes (`VSync`,
+`Sync`, `Async Unsynced`, and `Fast Sync / Async+DSync`).
 
 ```mermaid
 sequenceDiagram
@@ -155,6 +163,9 @@ sequenceDiagram
 - [Memory & lifetime spec](memory-lifetime/spec.md): Apple Silicon UMA storage
   matrix, shared UMA `SharedUploadRing`, sub-allocation dynamic rename, dense
   generation-tagged slot tables, and sequence-ID dual reclamation (`R-BACK-48.1`–`48.9`).
+- [Presentation modes & pacing](present/spec.md): `VSync`, `Sync`, `Async Unsynced`,
+  and `Fast Sync` (`Async+DSync`) modes, orthogonal schedulers, and 4-layer
+  presenter architecture (`R-BACK-6.1`–`6.18`).
 - [Surface operations](surface-ops/spec.md): copy/fill/scale/readback semantics.
 - [Lock-scope refinement](lock-scope/spec.md): bounded synchronization
   contract ([requirements](lock-scope/requirements.md)) for texture/surface upload and lock scopes.

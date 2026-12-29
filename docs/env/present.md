@@ -8,13 +8,18 @@ the index for global notes.
 ## Present policy
 
 Drawable acquire policy (`Sync` vs opt-in `PreAcquire`) and vsync/latency
-overrides control presentation behavior on the Metal 4 Present CB.
+overrides control presentation behavior on the Metal 4 Present CB. See
+[docs/configuration.md](../configuration.md#presentation-modes) for a user-facing
+comparison of the four modes (`Fast Sync / Async+DSync`, `Async Unsynced`,
+`Sync`, and `VSync`) and
+[specs/backend/present/spec.md](../../specs/backend/present/spec.md) for the
+normative architecture.
 
 | Var | Purpose | Default |
 |---|---|---|
 | `DXMT9_PRESENT_PREACQUIRE` | Pre-acquire drawable before encode via background thread (opt-in; `Sync` remains default to avoid Wine `CAMetalLayer` deadlock) | `0` |
 | `DXMT9_PRESENT_REFRESH_HZ` | Override refresh rate (numeric Hz). When unset, derived from the active display mode via `CGDisplayCopyDisplayMode` (falling back to `60` Hz if reported 0). | derived |
-| `DXMT9_DISABLE_VSYNC` | Runtime "vsync off" override. When set non-zero, the presenter forces both `CAMetalLayer.displaySyncEnabled = NO` and the software `minimumPresentDuration = 0` regardless of the D3D9 PresentationInterval the app requested. Resolver: `resolveDisableVsync()` in `src/dxmt9/present/dxmt9_presenter.hpp`. Tested by `dxmt9-present-disable-vsync-spec`. | `0` |
+| `DXMT9_DISABLE_VSYNC` | Runtime "vsync off" override. When set non-zero, the presenter forces both `CAMetalLayer.displaySyncEnabled = NO` and the software `minimumPresentDuration = 0` regardless of the D3D9 PresentationInterval the app requested. Resolver: `resolveDisableVsync()` in `src/dxmt9/present/wsi/dxmt9_presenter.hpp`. Tested by `dxmt9-present-disable-vsync-spec`. | `0` |
 | `DXMT9_MAX_FRAME_LATENCY` | Override max frame latency (numeric). When unset and an Immediate present carries the engine-default maximum of `4`, the scheduler applies the R-BACK-6.10 effective boundary of `1` without changing the public maximum. Explicit non-default values remain authoritative; synchronized presents retain the normal default. | unset |
 | `DXMT9_PRESENT_CLOCK_HZ` | Override target ProMotion `presentAtTime:` clock rate in Hz (`0` = off, `24..480`). Ignored when VSync is `IMMEDIATE` / `DXMT9_DISABLE_VSYNC=1`. Config key: `dxmt9.presentClockHz`. | `0` |
 | `DXMT9_HDR` | Enable HDR/EDR presentation (`RGBA16Float`, `kCGColorSpaceExtendedLinearSRGB`, `CAEDRMetadata`) on EDR-capable displays; falls back to SDR otherwise. Config key: `dxmt9.hdr`. | `0` |

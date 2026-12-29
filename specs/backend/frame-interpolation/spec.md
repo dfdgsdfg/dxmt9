@@ -16,8 +16,10 @@ This specification defines the architecture and verified primitives satisfying
 ## 1. Architecture Overview
 
 The frame interpolation path layers onto `dxmt9`'s existing HedgehogWSI-inspired
-decoupled latest-frame presenter (`src/dxmt9/present/dxmt9_async_present_ring.hpp`
-and `src/dxmt9/present/dxmt9_presenter.mm`):
+decoupled latest-frame presenter
+(`src/dxmt9/present/policy/dxmt9_async_present_ring.hpp`,
+`src/dxmt9/present/async/dxmt9_async_presenter.mm`, and
+`src/dxmt9/present/wsi/dxmt9_presenter.mm`; see [present/spec](../present/spec.md)):
 
 1. **Two-slot anchor-pair ring (`R-BACK-6.19`)**: Extends
    `AsyncLatestFrameRingState` with a single pinned `PrevAnchor` state so the
