@@ -9,7 +9,11 @@
 #include "config/runtime_config.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+#include "perf/dxmt9_flight_recorder.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -204,7 +208,25 @@ void AsyncPresenter::runLoop() {
   if (!ring) {
     return;
   }
-  while (ring->waitUntilReadyOrStop()) {
+  std::uint64_t prevPsoBuilds = perf::readColdPipelineBuildCount();
+  perf::CounterSnapshot prevSnap = perf::snapshot();
+  std::uint64_t lastSeenGen = ring->generation();
+  std::uint64_t lastDrawableNilRecordNs = 0u;
+  const std::uint64_t traceOwner = tracing::owner_id(this);
+  for (;;) {
+    const std::uint64_t waitStartNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
+    if (!ring->waitUntilReadyOrStop()) {
+      break;
+    }
+    const std::uint64_t waitEndNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
+    const std::uint64_t waitReadyNs = waitEndNs > waitStartNs ? (waitEndNs - waitStartNs) : 0u;
+    const std::uint64_t curGen = ring->generation();
+    if (curGen != lastSeenGen) {
+      lastSeenGen = curGen;
+      prevPsoBuilds = perf::readColdPipelineBuildCount();
+      prevSnap = perf::snapshot();
+      lastDrawableNilRecordNs = 0u;
+    }
     @autoreleasepool {
       CAMetalLayer* mtlLayer = metal_direct::mtlLayer(layer_);
       if (!mtlLayer) {
@@ -229,6 +251,26 @@ void AsyncPresenter::runLoop() {
       }
       id<CAMetalDrawable> drawable = [mtlLayer nextDrawable];
       if (!drawable) {
+        if (displaySynced && deadline && deadline->lastPresentedNs() > 0u) {
+          const std::uint64_t nilNowNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
+          const std::uint64_t throttleNs =
+              std::max<std::uint64_t>(deadline->effectivePeriodNs(), 100'000'000ull);
+          if (lastDrawableNilRecordNs == 0u ||
+              (nilNowNs >= lastDrawableNilRecordNs &&
+               (nilNowNs - lastDrawableNilRecordNs) >= throttleNs)) {
+            lastDrawableNilRecordNs = nilNowNs;
+            const auto cause = AsyncPresentHitchCause::DrawableNil;
+            perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), waitReadyNs);
+            flight::record(flight::EventKind::PresentHitch,
+                           packHitchPairU32(0u, waitReadyNs / 1000u), 0u, 0u,
+                           static_cast<std::int32_t>(cause));
+            if (tracing::enabled()) {
+              tracing::observe(tracing::Category::Completion, tracing::EventId::PresentHitch,
+                               traceOwner, 0u, static_cast<std::uint64_t>(cause),
+                               tracing::Phase::Instant);
+            }
+          }
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         continue;
       }
@@ -236,7 +278,8 @@ void AsyncPresenter::runLoop() {
       // acquiring the drawable so frame age stays minimal (R-BACK-6.17).
       std::uint64_t serial = 0u;
       std::uint64_t gen = 0u;
-      const auto slotOpt = ring->claimFreshestReady(serial, gen);
+      std::uint64_t gpuExecNs = 0u;
+      const auto slotOpt = ring->claimFreshestReady(serial, gen, &gpuExecNs);
       if (!slotOpt) {
         continue;
       }
@@ -280,10 +323,53 @@ void AsyncPresenter::runLoop() {
       const std::uint64_t submitNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
       const std::uint64_t targetVsyncNs = deadlinePlan.targetVsyncNs;
       if (displaySynced && deadline) {
+        const std::uint64_t curPsoBuilds = perf::readColdPipelineBuildCount();
+        const std::uint64_t psoBuildDelta =
+            curPsoBuilds >= prevPsoBuilds ? (curPsoBuilds - prevPsoBuilds) : 0u;
+        prevPsoBuilds = curPsoBuilds;
+        const perf::CounterSnapshot curSnap = perf::snapshot();
+        const std::uint64_t drawDelta =
+            curSnap.drawCalls >= prevSnap.drawCalls ? (curSnap.drawCalls - prevSnap.drawCalls) : 0u;
+        const std::uint64_t passDelta = curSnap.renderPassBegin >= prevSnap.renderPassBegin
+                                            ? (curSnap.renderPassBegin - prevSnap.renderPassBegin)
+                                            : 0u;
+        prevSnap = curSnap;
+        const std::uint64_t sleepNs = deadlinePlan.sleepNs;
         [drawable addPresentedHandler:^(id<MTLDrawable> presentedDrawable) {
           const CFTimeInterval pt = [presentedDrawable presentedTime];
           if (pt > 0.0) {
-            deadline->observePresented(static_cast<std::uint64_t>(pt * 1.0e9), targetVsyncNs);
+            const auto obs =
+                deadline->observePresented(static_cast<std::uint64_t>(pt * 1.0e9), targetVsyncNs);
+            if (obs.hadAnchor) {
+              const AsyncPresentHitchSample sample{
+                  .periodNs = obs.periodNs,
+                  .presentedDeltaNs = obs.presentedDeltaNs,
+                  .waitReadyNs = waitReadyNs,
+                  .sleepNs = sleepNs,
+                  .gpuExecNs = gpuExecNs,
+                  .blitNs = obs.blitNs,
+                  .psoBuildDelta = psoBuildDelta,
+                  .missedDeadline = obs.missedDeadline,
+                  .drawableNil = false,
+              };
+              const auto cause = classifyAsyncPresentHitch(sample);
+              if (cause != AsyncPresentHitchCause::None) {
+                const std::uint64_t intervalNs =
+                    obs.presentedDeltaNs > waitReadyNs ? obs.presentedDeltaNs : waitReadyNs;
+                perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), intervalNs);
+                flight::record(
+                    flight::EventKind::PresentHitch,
+                    packHitchPairU32(obs.presentedDeltaNs / 1000u, waitReadyNs / 1000u),
+                    packHitchPairU32(gpuExecNs / 1000u, obs.blitNs / 1000u),
+                    packHitchWorkload(drawDelta, passDelta, psoBuildDelta),
+                    static_cast<std::int32_t>(cause));
+                if (tracing::enabled()) {
+                  tracing::observe(tracing::Category::Completion, tracing::EventId::PresentHitch,
+                                   traceOwner, serial, static_cast<std::uint64_t>(cause),
+                                   tracing::Phase::Instant);
+                }
+              }
+            }
           }
         }];
         [cb addCompletedHandler:^(id<MTLCommandBuffer>) {

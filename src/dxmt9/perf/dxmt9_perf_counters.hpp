@@ -462,6 +462,8 @@ void countPresentPreAcquireHit();
 void countPresentPreAcquireMiss();
 void countPresentPreAcquireWait(std::uint64_t nanoseconds);
 void countPresentSetPropsWait(std::uint64_t nanoseconds);
+void countAsyncPresentHitch(std::uint8_t causeCode, std::uint64_t intervalNs) noexcept;
+std::uint64_t readColdPipelineBuildCount() noexcept;
 
 // Per-frame snapshot mode (opt-in via DXMT9_PERF_FRAME_SAMPLING=1).
 //

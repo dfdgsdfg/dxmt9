@@ -48,6 +48,11 @@ std::atomic<bool>& hudMetricsFlag() noexcept {
   return value;
 }
 
+std::atomic<std::uint64_t>& coldPipelineBuilds() noexcept {
+  static std::atomic<std::uint64_t> value{0};
+  return value;
+}
+
 bool psoCacheDiagnosticsFlag() {
   static const bool value = util::getenvFlag("DXMT9_PERF_PSO_CACHE_DIAGNOSTICS");
   return value;
@@ -323,6 +328,7 @@ void countMetalBuffer(std::size_t bytes) {
   add(counters().metalBufferBytes, static_cast<std::uint64_t>(bytes));
 }
 void countPipelineBuild() {
+  coldPipelineBuilds().fetch_add(1u, std::memory_order_relaxed);
   add(counters().pipelineBuilds);
 }
 
@@ -1278,6 +1284,35 @@ void countPresentSetPropsWait(std::uint64_t nanoseconds) {
   add(counters().presentSetPropsWaits);
   add(counters().presentSetPropsWaitNs, nanoseconds);
   recordRing(counters().presentSetPropsWaitRing, nanoseconds);
+}
+
+void countAsyncPresentHitch(std::uint8_t causeCode, std::uint64_t intervalNs) noexcept {
+  auto& c = counters();
+  add(c.asyncPresentHitches);
+  switch (causeCode) {
+    case 1u:
+      add(c.asyncPresentHitchPsoCompile);
+      break;
+    case 2u:
+      add(c.asyncPresentHitchGpuBound);
+      break;
+    case 3u:
+      add(c.asyncPresentHitchCpuStarved);
+      break;
+    case 4u:
+      add(c.asyncPresentHitchCompositorMiss);
+      break;
+    case 5u:
+      add(c.asyncPresentHitchDrawableNil);
+      break;
+    default:
+      break;
+  }
+  updateMax(c.asyncPresentHitchMaxIntervalNs, intervalNs);
+}
+
+std::uint64_t readColdPipelineBuildCount() noexcept {
+  return coldPipelineBuilds().load(std::memory_order_relaxed);
 }
 
 std::array<std::uint64_t, 2> readUniformUploadBytes() noexcept {

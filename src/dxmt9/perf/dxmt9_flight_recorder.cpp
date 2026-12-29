@@ -372,6 +372,8 @@ const char* eventKindName(EventKind kind) noexcept {
       return "CrashSignal";
     case EventKind::Marker:
       return "Marker";
+    case EventKind::PresentHitch:
+      return "PresentHitch";
   }
   return "Unknown";
 }

@@ -993,8 +993,11 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   const std::uint64_t asyncGeneration = p->asyncPresentGeneration;
   MetalDirectBackendOps* owner = p->owner;
   owner->releaseCbCompletionPayload(p);
+  const std::uint64_t cbGpuExecNs =
+      (ok && gpuEnd > gpuStart) ? static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9) : 0u;
   if (asyncRing) {
-    asyncRing->completeSubmitted(asyncSlot, asyncSerial, asyncGeneration, ok && prefixLatchOk);
+    asyncRing->completeSubmitted(asyncSlot, asyncSerial, asyncGeneration, ok && prefixLatchOk,
+                                 cbGpuExecNs);
   }
   if (gpuTraceGeneration != 0u) {
     tracing::end_gpu_command_buffer(gpuTraceGeneration, queueOwner, seq, cbTraceId, gpuStart,

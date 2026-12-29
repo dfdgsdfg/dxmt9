@@ -212,12 +212,21 @@ public:
     std::uint64_t sleepNs = 0u;
   };
 
+  struct PresentedObservation {
+    std::uint64_t periodNs = 0u;
+    std::uint64_t presentedDeltaNs = 0u;
+    std::uint64_t blitNs = 0u;
+    bool hadAnchor = false;
+    bool missedDeadline = false;
+  };
+
   void reset() noexcept {
     std::lock_guard lock(mutex_);
     effectivePeriodNs_ = nomPeriodNs_;
     lastPresentedNs_ = 0u;
     lastScheduledVsyncNs_ = 0u;
     emaBlitNs_ = 0u;
+    lastBlitNs_ = 0u;
     leadNs_ = 0u;
   }
 
@@ -258,18 +267,25 @@ public:
     std::lock_guard lock(mutex_);
     const std::uint64_t period = effectivePeriodNs_ > 0u ? effectivePeriodNs_ : nomPeriodNs_;
     const std::uint64_t clamped = std::min(blitDurationNs, period);
+    lastBlitNs_ = clamped;
     emaBlitNs_ = emaBlitNs_ == 0u ? clamped : (emaBlitNs_ * 7u + clamped) / 8u;
     leadNs_ = pipeline::generated::stepAsyncPresentLeadNs(leadNs_, emaBlitNs_, period, false);
   }
 
-  void observePresented(std::uint64_t presentedTimeNs, std::uint64_t targetVsyncNs) noexcept {
+  PresentedObservation observePresented(std::uint64_t presentedTimeNs,
+                                        std::uint64_t targetVsyncNs) noexcept {
+    PresentedObservation obs{};
     if (presentedTimeNs == 0u) {
-      return;
+      return obs;
     }
     std::lock_guard lock(mutex_);
-    if (lastPresentedNs_ > 0u && presentedTimeNs > lastPresentedNs_) {
+    const bool hadAnchor = lastPresentedNs_ > 0u;
+    const std::uint64_t presentedDeltaNs =
+        (hadAnchor && presentedTimeNs > lastPresentedNs_) ? (presentedTimeNs - lastPresentedNs_)
+                                                          : 0u;
+    if (presentedDeltaNs > 0u) {
       effectivePeriodNs_ = pipeline::generated::refineAsyncPresentPeriodNs(
-          effectivePeriodNs_, nomPeriodNs_, presentedTimeNs - lastPresentedNs_);
+          effectivePeriodNs_, nomPeriodNs_, presentedDeltaNs);
     }
     if (presentedTimeNs > lastPresentedNs_) {
       lastPresentedNs_ = presentedTimeNs;
@@ -280,6 +296,12 @@ public:
       ++missedDeadlineCount_;
     }
     leadNs_ = pipeline::generated::stepAsyncPresentLeadNs(leadNs_, emaBlitNs_, period, missed);
+    obs.periodNs = period;
+    obs.presentedDeltaNs = presentedDeltaNs;
+    obs.blitNs = lastBlitNs_;
+    obs.hadAnchor = hadAnchor;
+    obs.missedDeadline = missed;
+    return obs;
   }
 
   std::uint64_t effectivePeriodNs() const noexcept {
@@ -306,8 +328,93 @@ private:
   std::uint64_t lastPresentedNs_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t lastScheduledVsyncNs_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t emaBlitNs_ DXMT9_GUARDED_BY(mutex_) = 0u;
+  std::uint64_t lastBlitNs_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t leadNs_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t missedDeadlineCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
 };
+
+// Pure C++23 refresh-rate-agnostic Fast Sync below-refresh / hitch classifier
+// (zero Metal/ObjC dependencies). Classifies only when presentedDeltaNs skips
+// a refresh, frame arrival exceeds one period, deadline misses, or
+// nextDrawable() returns nil.
+enum class AsyncPresentHitchCause : std::uint8_t {
+  None = 0,
+  PsoCompile = 1,
+  GpuBound = 2,
+  CpuStarved = 3,
+  CompositorMiss = 4,
+  DrawableNil = 5,
+};
+
+inline constexpr const char* asyncPresentHitchCauseName(AsyncPresentHitchCause cause) noexcept {
+  switch (cause) {
+    case AsyncPresentHitchCause::None:
+      return "none";
+    case AsyncPresentHitchCause::PsoCompile:
+      return "pso_compile";
+    case AsyncPresentHitchCause::GpuBound:
+      return "gpu_bound";
+    case AsyncPresentHitchCause::CpuStarved:
+      return "cpu_starved";
+    case AsyncPresentHitchCause::CompositorMiss:
+      return "compositor_miss";
+    case AsyncPresentHitchCause::DrawableNil:
+      return "drawable_nil";
+  }
+  return "none";
+}
+
+struct AsyncPresentHitchSample {
+  std::uint64_t periodNs = 0u;
+  std::uint64_t presentedDeltaNs = 0u;
+  std::uint64_t waitReadyNs = 0u;
+  std::uint64_t sleepNs = 0u;
+  std::uint64_t gpuExecNs = 0u;
+  std::uint64_t blitNs = 0u;
+  std::uint64_t psoBuildDelta = 0u;
+  bool missedDeadline = false;
+  bool drawableNil = false;
+};
+
+[[nodiscard]] inline constexpr AsyncPresentHitchCause classifyAsyncPresentHitch(
+    const AsyncPresentHitchSample& s) noexcept {
+  if (s.drawableNil) {
+    return AsyncPresentHitchCause::DrawableNil;
+  }
+  if (s.periodNs == 0u) {
+    return AsyncPresentHitchCause::None;
+  }
+  const bool skippedRefresh = (s.presentedDeltaNs > 0u) && (s.presentedDeltaNs > (s.periodNs * 3u) / 2u);
+  const bool slowArrival = (s.waitReadyNs >= s.periodNs);
+  if (!skippedRefresh && !slowArrival && !s.missedDeadline) {
+    return AsyncPresentHitchCause::None;
+  }
+  if (s.psoBuildDelta > 0u) {
+    return AsyncPresentHitchCause::PsoCompile;
+  }
+  if (s.gpuExecNs >= s.periodNs) {
+    return AsyncPresentHitchCause::GpuBound;
+  }
+  if (slowArrival || (skippedRefresh && s.sleepNs == 0u)) {
+    return AsyncPresentHitchCause::CpuStarved;
+  }
+  return AsyncPresentHitchCause::CompositorMiss;
+}
+
+[[nodiscard]] inline constexpr std::uint64_t packHitchPairU32(std::uint64_t hi,
+                                                              std::uint64_t lo) noexcept {
+  const std::uint64_t cHi = hi > 0xFFFFFFFFull ? 0xFFFFFFFFull : hi;
+  const std::uint64_t cLo = lo > 0xFFFFFFFFull ? 0xFFFFFFFFull : lo;
+  return (cHi << 32u) | cLo;
+}
+
+[[nodiscard]] inline constexpr std::uint64_t packHitchWorkload(std::uint64_t draws,
+                                                               std::uint64_t passes,
+                                                               std::uint64_t psoBuilds) noexcept {
+  const std::uint64_t cDraws = draws > 0xFFFFFFFFull ? 0xFFFFFFFFull : draws;
+  const std::uint64_t cPasses = passes > 0xFFFFull ? 0xFFFFull : passes;
+  const std::uint64_t cPso = psoBuilds > 0xFFFFull ? 0xFFFFull : psoBuilds;
+  return (cDraws << 32u) | (cPasses << 16u) | cPso;
+}
 
 }  // namespace dxmt9

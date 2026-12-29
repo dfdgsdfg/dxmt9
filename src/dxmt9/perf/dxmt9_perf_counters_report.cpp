@@ -419,6 +419,13 @@ constexpr CounterEntry kCounterTable[] = {
     {"present_set_props_wait_p50_ms", CounterEntry::PercentileMs{&Counters::presentSetPropsWaitRing, 0.5}},
     {"present_set_props_wait_p95_ms", CounterEntry::PercentileMs{&Counters::presentSetPropsWaitRing, 0.95}},
     {"present_set_props_wait_p99_ms", CounterEntry::PercentileMs{&Counters::presentSetPropsWaitRing, 0.99}},
+    {"async_present_hitches", CounterEntry::UnsignedCount{&Counters::asyncPresentHitches}},
+    {"async_present_hitch_pso_compile", CounterEntry::UnsignedCount{&Counters::asyncPresentHitchPsoCompile}},
+    {"async_present_hitch_gpu_bound", CounterEntry::UnsignedCount{&Counters::asyncPresentHitchGpuBound}},
+    {"async_present_hitch_cpu_starved", CounterEntry::UnsignedCount{&Counters::asyncPresentHitchCpuStarved}},
+    {"async_present_hitch_compositor_miss", CounterEntry::UnsignedCount{&Counters::asyncPresentHitchCompositorMiss}},
+    {"async_present_hitch_drawable_nil", CounterEntry::UnsignedCount{&Counters::asyncPresentHitchDrawableNil}},
+    {"async_present_hitch_max_interval_ms", CounterEntry::Milliseconds{&Counters::asyncPresentHitchMaxIntervalNs}},
     // R-BACK-39.2 (Task B11, L1) — frame-graph observe-path counters.
 };
 // clang-format on

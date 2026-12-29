@@ -80,6 +80,7 @@ enum class EventId : uint16_t {
   PresentTokenWaitEnd = 55,
   OffscreenAcquireWaitBegin = 56,
   OffscreenAcquireWaitEnd = 57,
+  PresentHitch = 58,
 };
 
 enum class Phase : uint8_t { Instant, Begin, End, Counter };

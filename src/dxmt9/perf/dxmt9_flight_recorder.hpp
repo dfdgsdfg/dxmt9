@@ -23,6 +23,7 @@ enum class EventKind : std::uint16_t {
   ArchiveEvent = 13,
   CrashSignal = 14,
   Marker = 15,
+  PresentHitch = 16,
 };
 
 enum class DumpReason : std::uint16_t {

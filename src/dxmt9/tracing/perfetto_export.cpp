@@ -179,6 +179,8 @@ const char* event_name(uint16_t event) {
       return "offscreen_acquire_wait_begin";
     case EventId::OffscreenAcquireWaitEnd:
       return "offscreen_acquire_wait_end";
+    case EventId::PresentHitch:
+      return "present_hitch";
   }
   return "engine_event";
 }

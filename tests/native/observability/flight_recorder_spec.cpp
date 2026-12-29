@@ -93,6 +93,8 @@ void testBasicRecordingAndManualDump() {
 
   dxmt9::flight::record(dxmt9::flight::EventKind::DeviceInit, 3u, 1u, 0u);
   dxmt9::flight::record(dxmt9::flight::EventKind::CommitSubmit, 0x10u, 2u, 1u, -7);
+  dxmt9::flight::record(dxmt9::flight::EventKind::PresentHitch, 0x200030ull, 0x400050ull,
+                        0x600070ull, 3);
   check(dxmt9::flight::dump(dxmt9::flight::DumpReason::Manual, "unit-check"),
         "manual dump must succeed");
 
@@ -105,13 +107,17 @@ void testBasicRecordingAndManualDump() {
   check(content.find("detail=unit-check\n") != std::string::npos, "missing detail header");
 
   const auto events = parseEvents(content);
-  check(events.size() == 2u, "expected 2 recorded events");
+  check(events.size() == 3u, "expected 3 recorded events");
   check(events[0].seq == 1u && events[0].kind == "DeviceInit" && events[0].arg0 == 3u &&
             events[0].arg1 == 1u,
         "first event mismatch");
   check(events[1].seq == 2u && events[1].kind == "CommitSubmit" && events[1].code == -7 &&
             events[1].arg0 == 0x10u && events[1].arg1 == 2u && events[1].arg2 == 1u,
         "second event mismatch");
+  check(events[2].seq == 3u && events[2].kind == "PresentHitch" && events[2].code == 3 &&
+            events[2].arg0 == 0x200030ull && events[2].arg1 == 0x400050ull &&
+            events[2].arg2 == 0x600070ull,
+        "third event (PresentHitch) mismatch");
 }
 
 void testRingWraparound() {

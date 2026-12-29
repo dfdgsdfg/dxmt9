@@ -924,6 +924,144 @@ void testAsyncPresentDeadlineController() {
   }
 }
 
+void testAsyncPresentHitchClassification() {
+  using dxmt9::AsyncLatestFrameRingState;
+  using dxmt9::AsyncPresentDeadlineController;
+  using dxmt9::AsyncPresentHitchCause;
+  using dxmt9::AsyncPresentHitchSample;
+  using dxmt9::classifyAsyncPresentHitch;
+  using dxmt9::packHitchPairU32;
+  using dxmt9::packHitchWorkload;
+
+  constexpr std::uint64_t kPeriod60 = 16'666'666ull;
+  constexpr std::uint64_t kPeriod120 = 8'333'333ull;
+
+  // Normal on-time frames at 60 Hz and 120 Hz must report None.
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .presentedDeltaNs = kPeriod60,
+            .waitReadyNs = 4'000'000ull,
+            .sleepNs = 6'000'000ull,
+            .gpuExecNs = 5'000'000ull,
+        }) == AsyncPresentHitchCause::None,
+        "on-time 60 Hz frame must classify as None");
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod120,
+            .presentedDeltaNs = kPeriod120,
+            .waitReadyNs = 2'000'000ull,
+            .sleepNs = 3'000'000ull,
+            .gpuExecNs = 3'000'000ull,
+        }) == AsyncPresentHitchCause::None,
+        "on-time 120 Hz frame must classify as None");
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = 0u,
+            .presentedDeltaNs = 40'000'000ull,
+        }) == AsyncPresentHitchCause::None,
+        "zero period must classify as None");
+
+  // DrawableNil takes highest priority.
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .psoBuildDelta = 2u,
+            .drawableNil = true,
+        }) == AsyncPresentHitchCause::DrawableNil,
+        "drawableNil must classify as DrawableNil");
+
+  // PsoCompile takes precedence over GpuBound / CpuStarved.
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .presentedDeltaNs = kPeriod60 * 2u,
+            .waitReadyNs = 25'000'000ull,
+            .gpuExecNs = 22'000'000ull,
+            .psoBuildDelta = 1u,
+        }) == AsyncPresentHitchCause::PsoCompile,
+        "psoBuildDelta > 0 on hitch must classify as PsoCompile");
+
+  // GpuBound at both 60 Hz and 120 Hz.
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .presentedDeltaNs = kPeriod60 * 2u,
+            .waitReadyNs = 20'000'000ull,
+            .gpuExecNs = 18'000'000ull,
+        }) == AsyncPresentHitchCause::GpuBound,
+        "gpuExecNs >= 60 Hz period must classify as GpuBound");
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod120,
+            .presentedDeltaNs = kPeriod120 * 2u,
+            .waitReadyNs = 10'000'000ull,
+            .gpuExecNs = 9'000'000ull,
+        }) == AsyncPresentHitchCause::GpuBound,
+        "gpuExecNs >= 120 Hz period must classify as GpuBound");
+
+  // CpuStarved when arrival exceeds period or refresh skipped with sleepNs == 0.
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .presentedDeltaNs = kPeriod60 * 2u,
+            .waitReadyNs = 19'000'000ull,
+            .sleepNs = 0u,
+            .gpuExecNs = 4'000'000ull,
+        }) == AsyncPresentHitchCause::CpuStarved,
+        "slow CPU arrival must classify as CpuStarved");
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .presentedDeltaNs = kPeriod60 * 2u,
+            .waitReadyNs = 5'000'000ull,
+            .sleepNs = 0u,
+            .gpuExecNs = 4'000'000ull,
+        }) == AsyncPresentHitchCause::CpuStarved,
+        "skipped refresh with zero deadline sleep must classify as CpuStarved");
+
+  // CompositorMiss when frame arrived in time with sleep > 0 yet missed VSync.
+  check(classifyAsyncPresentHitch(AsyncPresentHitchSample{
+            .periodNs = kPeriod60,
+            .presentedDeltaNs = kPeriod60 * 2u,
+            .waitReadyNs = 2'000'000ull,
+            .sleepNs = 5'000'000ull,
+            .gpuExecNs = 4'000'000ull,
+            .missedDeadline = true,
+        }) == AsyncPresentHitchCause::CompositorMiss,
+        "late presentation after on-time deadline sleep must classify as CompositorMiss");
+
+  // PresentedObservation returns anchor flag, delta, blitNs, and missedDeadline.
+  AsyncPresentDeadlineController ctrl;
+  ctrl.updateRefreshHz(60.0);
+  ctrl.observeBlitCompleted(1'250'000ull);
+  const auto firstObs = ctrl.observePresented(1'000'000'000ull, 1'000'000'000ull);
+  check(!firstObs.hadAnchor && firstObs.presentedDeltaNs == 0u &&
+            firstObs.blitNs == 1'250'000ull && !firstObs.missedDeadline,
+        "first observePresented must report hadAnchor=false and capture lastBlitNs");
+  const auto secondObs = ctrl.observePresented(1'033'333'332ull, 1'016'666'666ull);
+  check(secondObs.hadAnchor && secondObs.presentedDeltaNs == 33'333'332ull &&
+            secondObs.missedDeadline && secondObs.periodNs == kPeriod60,
+        "second observePresented must report delta and missedDeadline");
+
+  // AsyncLatestFrameRingState propagates gpuExecNs through ReadyLatest -> Presenting.
+  AsyncLatestFrameRingState ring;
+  std::uint64_t serial = 0u;
+  std::uint64_t gen = 0u;
+  const auto slot = ring.acquireFreeSlot(serial, gen);
+  check(slot.has_value(), "acquireFreeSlot must succeed");
+  ring.markSubmitted(*slot);
+  ring.completeSubmitted(*slot, serial, gen, true, 12'345'678ull);
+  std::uint64_t outSerial = 0u;
+  std::uint64_t outGen = 0u;
+  std::uint64_t outGpuNs = 0u;
+  const auto claimed = ring.claimFreshestReady(outSerial, outGen, &outGpuNs);
+  check(claimed.has_value() && outGpuNs == 12'345'678ull,
+        "claimFreshestReady must propagate gpuExecNs");
+  ring.finishPresenting(*claimed);
+
+  // Bit-packing helpers clamp overflow safely.
+  check(packHitchPairU32(0x1234ull, 0x5678ull) == 0x0000123400005678ull,
+        "packHitchPairU32 mismatch");
+  check(packHitchPairU32(0x1'0000'0005ull, 0x1'0000'0009ull) == 0xFFFFFFFFFFFFFFFFull,
+        "packHitchPairU32 must clamp values > u32 max");
+  check(packHitchWorkload(500u, 12u, 3u) == ((500ull << 32u) | (12ull << 16u) | 3ull),
+        "packHitchWorkload mismatch");
+  check(packHitchWorkload(0x1'0000'0000ull, 0x20000ull, 0x30000ull) == 0xFFFFFFFFFFFFFFFFull,
+        "packHitchWorkload must clamp field overflows");
+}
+
 }  // namespace
 
 int main() {
@@ -937,6 +1075,7 @@ int main() {
     testPresentBlitAsyncVsSyncFbOnly();
     testAsyncRingZeroSkipsUnderGpuInFlightCap();
     testAsyncPresentDeadlineController();
+    testAsyncPresentHitchClassification();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

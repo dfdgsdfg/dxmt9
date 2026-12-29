@@ -243,6 +243,29 @@ sequenceDiagram
   Completion handlers retain `std::shared_ptr<AsyncLatestFrameRingState>` so
   late callbacks remain memory-safe across concurrent teardown.
 
+### 5.3 Below-Refresh Hitch Diagnostics
+
+When `Fast Sync` (`Async+DSync`) is active, `AsyncPresenter::runLoop()`
+classifies only below-refresh / hitch frames via pure
+`classifyAsyncPresentHitch()` (`src/dxmt9/present/policy/dxmt9_present_pacer.hpp`)
+with zero hot-path overhead on on-time refreshes:
+
+- **Triggers:** `presentedDeltaNs > 1.5 * effectivePeriodNs`,
+  `waitReadyNs >= effectivePeriodNs`, `missedDeadline`, or
+  `[CAMetalLayer nextDrawable]` returning `nil` (throttled to at most once per
+  `max(effectivePeriodNs, 100 ms)` so occluded/minimized windows never flood
+  the ring).
+- **Precedence:** `DrawableNil` > `PsoCompile` (`psoBuildDelta > 0`) >
+  `GpuBound` (`gpuExecNs >= effectivePeriodNs`, propagated from
+  `MTL4CommitFeedback` through `AsyncLatestFrameRingState`) > `CpuStarved`
+  (`waitReadyNs >= effectivePeriodNs`, or skipped refresh with `sleepNs == 0`)
+  > `CompositorMiss`.
+- **Sinks:** Records `flight::EventKind::PresentHitch` (packed
+  `presentedDeltaUs | waitReadyUs`, `gpuUs | blitUs`,
+  `draws | passes | psoBuilds`, `code = cause`), emits an Instant
+  `tracing::EventId::PresentHitch` when `tracing::enabled()`, and updates
+  `async_present_hitch*` counters in `[dxmt9-perf]`.
+
 ---
 
 ## 6. Trade-offs / Pros & Cons
@@ -276,4 +299,4 @@ sequenceDiagram
 |---|---|---|---|
 | `R-BACK-6.1`–`6.12`, `F-BACK-3.3` | `formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean` (`resolvePresentPacingModeOrd`, `presentOrdinalBoundaryTarget`, `shouldSplitPresentCommandBuffer`, `workerGpuInFlightPresentTarget`); `formal/tla/present/{PresentFrameLatency.tla, PresentIdAba.tla, PresentCbSplit.tla, WsiPresenterReplacement.tla}` | `dxmt9-present-disable-vsync-spec`, `dxmt9-present-qol-spec`, `dxmt9-semantics-lean-differential-spec` | AppKit / Quartz / WindowServer compositor callback ordering outside formal scope. |
 | `R-BACK-6.13`–`6.16` | `TexturePolicyPresentSemantics.lean` (`advanceClockTickNs`, `resolvePresentHdrActive`, `resolvePresentLayerPixelFormat`, `hudActualFpsCenti`, `shouldRefreshHudNs`, `hudSaturatingDelta`) | `dxmt9-present-qol-spec`, live `MTL_HUD_ENABLED=1` visual captures | Private `_CADeveloperHUDProperties` SPI stability on future macOS releases; MetalFX driver internals. |
-| `R-BACK-6.17`–`6.18`, `F-BACK-6.1`–`6.3` | `TexturePolicyPresentSemantics.lean` (`asyncPresentEligible`, `resolvePresentLayerDisplaySync`, `computeAsyncPresentTargetVsyncNs`, `computeAsyncPresentSleepNs`, `stepAsyncPresentLeadNs`, `refineAsyncPresentPeriodNs`, `stepJitPacerDelayNs`); `formal/tla/present/AsyncLatestFrameRing.tla` (+ 3 negative controls); `src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp` | `dxmt9-present-qol-spec`, `dxmt9-semantics-lean-differential-spec`, `dxmt9-dxmt9-layer-boundaries-audit`, `dxmt9-verify-lean-semantics` | Raw mouse input coalescing (`winemac.drv`), WindowServer scanout jitter, OS thread-wake slack, and physical photodiode latency. |
+| `R-BACK-6.17`–`6.18`, `F-BACK-6.1`–`6.3` | `TexturePolicyPresentSemantics.lean` (`asyncPresentEligible`, `resolvePresentLayerDisplaySync`, `computeAsyncPresentTargetVsyncNs`, `computeAsyncPresentSleepNs`, `stepAsyncPresentLeadNs`, `refineAsyncPresentPeriodNs`, `stepJitPacerDelayNs`); `formal/tla/present/AsyncLatestFrameRing.tla` (+ 3 negative controls); `src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp` | `dxmt9-present-qol-spec`, `dxmt9-flight-recorder-spec`, `dxmt9-semantics-lean-differential-spec`, `dxmt9-dxmt9-layer-boundaries-audit`, `dxmt9-verify-lean-semantics` | Raw mouse input coalescing (`winemac.drv`), WindowServer scanout jitter, OS thread-wake slack, and physical photodiode latency. |

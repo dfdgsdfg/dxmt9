@@ -490,6 +490,13 @@ struct Counters {
   std::atomic<std::uint64_t> presentPreAcquireWaitMaxNs{0};
   std::atomic<std::uint64_t> presentSetPropsWaits{0};
   std::atomic<std::uint64_t> presentSetPropsWaitNs{0};
+  std::atomic<std::uint64_t> asyncPresentHitches{0};
+  std::atomic<std::uint64_t> asyncPresentHitchPsoCompile{0};
+  std::atomic<std::uint64_t> asyncPresentHitchGpuBound{0};
+  std::atomic<std::uint64_t> asyncPresentHitchCpuStarved{0};
+  std::atomic<std::uint64_t> asyncPresentHitchCompositorMiss{0};
+  std::atomic<std::uint64_t> asyncPresentHitchDrawableNil{0};
+  std::atomic<std::uint64_t> asyncPresentHitchMaxIntervalNs{0};
   // Sliding rings (R-BENCH-1.2): 64-sample percentile windows paired with the
   // *_max_ms counters above. Used to emit P50/P95/P99 in the shutdown report
   // so regression detection isn't outlier-driven by a single GC pause.

@@ -41,6 +41,7 @@ public:
     std::size_t readySlot = kInvalidSlot;
     std::uint64_t readySerial = 0u;
     std::uint64_t readyGen = 0u;
+    std::uint64_t readyGpuExecNs = 0u;
     std::size_t prevAnchorSlot = kInvalidSlot;
     std::uint64_t prevAnchorSerial = 0u;
   };
@@ -90,6 +91,7 @@ public:
         slots_[i].state = SlotState::Acquired;
         slots_[i].serial = serial;
         slots_[i].generation = currentGen_;
+        slots_[i].gpuExecNs = 0u;
         outSerial = serial;
         outGen = currentGen_;
         return i;
@@ -122,8 +124,8 @@ public:
   // Enforces strictly monotone latestPublishedSerial_ (TLC-caught invariant:
   // late completion of an older frame must never overwrite even an empty
   // readySlot_ after a newer frame has already latched).
-  void completeSubmitted(std::size_t slot, std::uint64_t serial, std::uint64_t gen,
-                         bool ok) noexcept {
+  void completeSubmitted(std::size_t slot, std::uint64_t serial, std::uint64_t gen, bool ok,
+                         std::uint64_t gpuExecNs = 0u) noexcept {
     std::lock_guard lock(mutex_);
     if (slot >= kSlotCount || slots_[slot].state != SlotState::Submitted ||
         slots_[slot].serial != serial || slots_[slot].generation != gen) {
@@ -144,6 +146,7 @@ public:
       ++supersededCount_;
     }
     slots_[slot].state = SlotState::ReadyLatest;
+    slots_[slot].gpuExecNs = gpuExecNs;
     readySlot_ = slot;
     latestPublishedSerial_ = serial;
     DXMT9_ASSERT(slots_[readySlot_].serial >= latestPublishedSerial_ && "LatestSerialMonotone");
@@ -197,6 +200,7 @@ public:
         .readySlot = slot,
         .readySerial = slots_[slot].serial,
         .readyGen = slots_[slot].generation,
+        .readyGpuExecNs = slots_[slot].gpuExecNs,
     };
     if (anchorPinningEnabled_ && prevAnchorSlot_ != kInvalidSlot) {
       if (slots_[prevAnchorSlot_].generation != currentGen_ ||
@@ -214,14 +218,17 @@ public:
 
   // Post-nextDrawable late-latch: claims the freshest completed slot matching
   // the active generation, transitioning ReadyLatest -> Presenting.
-  std::optional<std::size_t> claimFreshestReady(std::uint64_t& outSerial,
-                                                std::uint64_t& outGen) noexcept {
+  std::optional<std::size_t> claimFreshestReady(std::uint64_t& outSerial, std::uint64_t& outGen,
+                                                std::uint64_t* outGpuExecNs = nullptr) noexcept {
     const auto pair = claimFreshestReadyWithAnchor();
     if (!pair) {
       return std::nullopt;
     }
     outSerial = pair->readySerial;
     outGen = pair->readyGen;
+    if (outGpuExecNs) {
+      *outGpuExecNs = pair->readyGpuExecNs;
+    }
     return pair->readySlot;
   }
 
@@ -318,6 +325,7 @@ private:
     SlotState state = SlotState::Free;
     std::uint64_t serial = 0u;
     std::uint64_t generation = 1u;
+    std::uint64_t gpuExecNs = 0u;
   };
 
   mutable std::mutex mutex_{};
