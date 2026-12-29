@@ -199,35 +199,55 @@ def isPpBoundaryCast (p : IrPayload) : Option Nat :=
   | .unaryOp .castF16ToF32 src => some src
   | _ => none
 
-/-- True iff `postOpId` maps directly to `preOpId`, or is a live boundary cast
-    whose source maps directly to `preOpId`. -/
-def ppOperandMapsTo (postToPre : Array (Option Nat)) (postIr : IrModule)
+/-- True iff pre-IR instruction `id` is a live `castF32ToF16` whose source is
+    narrowed to `float16` by `w`, making the cast redundant and elidable. -/
+def isElidedPreCast (preIr : IrModule) (w : PpWitness) (id : Nat) : Bool :=
+  match preIr.insts[id]? with
+  | some inst =>
+    if inst.dead then false
+    else match inst.payload with
+      | .unaryOp .castF32ToF16 src => w.narrowedPre.getD src false
+      | _ => false
+  | none => false
+
+/-- True iff `postOpId` maps directly to `preOpId` (or to the narrowed source
+    of an elided pre-IR `castF32ToF16`), or is a live boundary cast whose
+    source maps directly to `preOpId`. -/
+def ppOperandMapsTo (preIr : IrModule) (w : PpWitness) (postIr : IrModule)
     (preOpId postOpId : Nat) : Bool :=
-  match postToPre[postOpId]? with
-  | some (some p) => p == preOpId
+  match w.postToPreVal[postOpId]? with
+  | some (some p) =>
+    p == preOpId ||
+    (match preIr.insts[preOpId]? with
+     | some inst =>
+       !inst.dead &&
+       (match inst.payload with
+        | .unaryOp .castF32ToF16 src => w.narrowedPre.getD src false && p == src
+        | _ => false)
+     | none => false)
   | some none =>
     match postIr.insts[postOpId]? with
     | some inst =>
       if inst.dead then false
       else match isPpBoundaryCast inst.payload with
-        | some src => postToPre[src]? == some (some preOpId)
+        | some src => w.postToPreVal[src]? == some (some preOpId)
         | none => false
     | none => false
   | none => false
 
-private def ppOptOperandMapsTo (postToPre : Array (Option Nat)) (postIr : IrModule)
+private def ppOptOperandMapsTo (preIr : IrModule) (w : PpWitness) (postIr : IrModule)
     (preOpt postOpt : Option Nat) : Bool :=
   match preOpt, postOpt with
   | none, none => true
-  | some a, some b => ppOperandMapsTo postToPre postIr a b
+  | some a, some b => ppOperandMapsTo preIr w postIr a b
   | _, _ => false
 
 /-- Checks that `postP` has the exact same opcode and metadata as `preP`, with
     every operand mapped via `ppOperandMapsTo`. -/
-def ppPayloadShapeMatches (postToPre : Array (Option Nat)) (postIr : IrModule)
+def ppPayloadShapeMatches (preIr : IrModule) (w : PpWitness) (postIr : IrModule)
     (preP postP : IrPayload) : Bool :=
-  let opEq := ppOperandMapsTo postToPre postIr
-  let optEq := ppOptOperandMapsTo postToPre postIr
+  let opEq := ppOperandMapsTo preIr w postIr
+  let optEq := ppOptOperandMapsTo preIr w postIr
   match preP, postP with
   | .constFloat b1, .constFloat b2 => b1 == b2
   | .constFloat4 x1 y1 z1 w1, .constFloat4 x2 y2 z2 w2 =>
@@ -294,11 +314,11 @@ private def checkBlockMatch (preIr postIr : IrModule) (w : PpWitness) (b : Nat) 
         | .ret, .ret => true
         | .br t1, .br t2 => t1 == t2
         | .condBr c1 t1 e1, .condBr c2 t2 e2 =>
-          t1 == t2 && e1 == e2 && ppOperandMapsTo w.postToPreVal postIr c1 c2
+          t1 == t2 && e1 == e2 && ppOperandMapsTo preIr w postIr c1 c2
         | _, _ => false
       if !termOk then false
       else
-        let preLive := liveInstIds preIr preBb.insts
+        let preLive := (liveInstIds preIr preBb.insts).filter fun id => !isElidedPreCast preIr w id
         let postLive := liveInstIds postIr postBb.insts
         match nonCastPreIds w.postToPreVal postLive with
         | some mapped => mapped == preLive
@@ -315,9 +335,10 @@ private def checkPostInstEntry (preIr postIr : IrModule) (w : PpWitness) (j : Na
         match preIr.insts[p]? with
         | some preInst =>
           !preInst.dead &&
+          !isElidedPreCast preIr w p &&
           postInst.ty.lanes == preInst.ty.lanes &&
           postInst.ty.scalar == (if w.narrowedPre.getD p false then .float16 else preInst.ty.scalar) &&
-          ppPayloadShapeMatches w.postToPreVal postIr preInst.payload postInst.payload
+          ppPayloadShapeMatches preIr w postIr preInst.payload postInst.payload
         | none => false
       | some none =>
         match isPpBoundaryCast postInst.payload with
@@ -431,9 +452,10 @@ theorem validatePpNarrow_sound (mode : MathMode) (preIr postIr : IrModule) (w : 
       match w.postToPreVal[j]? with
       | some (some p) =>
         ∃ preInst, preIr.insts[p]? = some preInst ∧ preInst.dead = false ∧
+          isElidedPreCast preIr w p = false ∧
           inst.ty.lanes = preInst.ty.lanes ∧
           inst.ty.scalar = (if w.narrowedPre.getD p false then .float16 else preInst.ty.scalar) ∧
-          ppPayloadShapeMatches w.postToPreVal postIr preInst.payload inst.payload = true
+          ppPayloadShapeMatches preIr w postIr preInst.payload inst.payload = true
       | some none =>
         ∃ src, isPpBoundaryCast inst.payload = some src ∧
           ∃ p, w.postToPreVal[src]? = some (some p)
@@ -597,9 +619,9 @@ theorem validatePpNarrow_sound (mode : MathMode) (preIr postIr : IrModule) (w : 
         | none => simp [hp] at hEntry
         | some preInst =>
           simp only [hp, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hEntry
-          rcases hEntry with ⟨⟨⟨hPreLive, hLanes⟩, hSc⟩, hShape⟩
+          rcases hEntry with ⟨⟨⟨⟨hPreLive, hNotElided⟩, hLanes⟩, hSc⟩, hShape⟩
           have scalar_eq_of_beq : ∀ {a b : ScalarType}, (a == b) = true → a = b := by
             intro a b he; cases a <;> cases b <;> first | rfl | cases he
-          exact ⟨preInst, hp, hPreLive, hLanes, scalar_eq_of_beq hSc, hShape⟩
+          exact ⟨preInst, hp, hPreLive, hNotElided, hLanes, scalar_eq_of_beq hSc, hShape⟩
 
 end Dxmt9MslValidator

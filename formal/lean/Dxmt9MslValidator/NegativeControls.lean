@@ -1162,4 +1162,61 @@ theorem buggy_pp_rcp_unbounded_consumer_narrowed_rejected :
     validatePpNarrow .fastMath preIr postIr w = false := by
   decide
 
+-- 46. PP narrowing positive control: redundant `castF32ToF16` on a narrowed
+-- `_pp` value feeding a `float16` output may be elided directly.
+theorem valid_pp_elided_cast_f32_to_f16_accepted :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float16, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .mul 1 0 },
+        { result := 3, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 2 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 0 },
+        { result := 2, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 1 1 },
+        { result := 3, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .mul 2 1 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, true, true, false, false]
+      narrowedPre := #[false, true, true, false, false]
+      postToPreVal := #[some 0, none, some 1, some 2, some 4] }
+    validatePpNarrow .fastMath preIr postIr w = true := by
+  decide
+
+-- 47. PP narrowing negative control: eliding `castF32ToF16` whose source was
+-- NOT narrowed must be rejected.
+theorem buggy_pp_elided_cast_non_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float16, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 0 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, false]
+      narrowedPre := #[false, false, false]
+      postToPreVal := #[some 0, some 2] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
 end Dxmt9MslValidator

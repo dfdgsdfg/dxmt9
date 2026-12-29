@@ -2894,6 +2894,44 @@ void runPartialPrecisionFp16UnitTests() {
             "exclusive exact-f16 const cluster (compAlu=2 == compCasts=2) should narrow");
     }
   }
+
+  // 9) Regression: redundant pre-existing `CastF32ToF16` on a narrowed `_pp` output
+  // (`halfColorOutputMask`) must be elided instead of emitting `half -> float -> half`.
+  {
+    IrModule mod = makePsBase();
+    mod.abiContract->halfColorOutputMask = 1u;
+    mod.outputs[0].type = ValueType::f16Ty(4u);
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                             PrecisionHint::Full);
+    const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, x});
+    const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, x});
+    const ValueId outCast = pushPp(mod, b0, ValueType::f16Ty(4u),
+                                   UnaryOp{UnaryKind::CastF32ToF16, p2}, PrecisionHint::Full);
+    const ValueId st = pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, outCast},
+                              PrecisionHint::Full);
+    mod.blocks = {std::move(b0)};
+    mod.structuredBody = {BlockNode{BlockId{0u}}};
+    check(verifyIr(mod).has_value(), "hint1 elide preIr verify failed");
+    PpTranslationTrace ppTrace{};
+    const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true, &ppTrace);
+    check(res.changed && mod.instructions[p2.id].type.scalar == ScalarType::Float16,
+          "hint1 elide: expected _pp tail to narrow");
+    check(mod.instructions[outCast.id].dead,
+          "hint1 elide: redundant CastF32ToF16 should be marked dead");
+    check(std::get<StoreOutput>(mod.instructions[st.id].payload).value == p2,
+          "hint1 elide: StoreOutput should read narrowed p2 directly");
+    for (const auto& inst : mod.instructions) {
+      if (inst.dead) continue;
+      if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+        check(!(u->op == UnaryKind::CastF16ToF32 && u->src == p2),
+              "hint1 elide: unexpected CastF16ToF32 round-trip on narrowed p2");
+      }
+    }
+    check(verifyIr(mod).has_value(), "hint1 elide postIr verify failed");
+    check(tryEmitRuntimeMslWithTrace(mod, /*fastMath=*/true).has_value(),
+          "hint1 elide: tryEmitRuntimeMslWithTrace failed");
+  }
 }
 
 }  // namespace

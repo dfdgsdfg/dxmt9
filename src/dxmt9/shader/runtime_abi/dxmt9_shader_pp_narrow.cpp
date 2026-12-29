@@ -621,6 +621,11 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
             mod.outputs[so->output.id].type.scalar == ScalarType::Float16) {
           continue;
         }
+        if (const auto* u = std::get_if<UnaryOp>(&inst.payload);
+            u != nullptr && u->op == UnaryKind::CastF32ToF16 && u->src.valid() &&
+            isAcceptedNonConst(u->src.id)) {
+          continue;
+        }
         forEachPayloadOperand(inst.payload, [&](ValueId op) {
           if (op.valid() && isAcceptedNonConst(op.id)) {
             addOutgoingCast(uf.find(op.id), op.id);
@@ -708,6 +713,25 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     }
   }
 
+  // Elide redundant pre-existing `CastF32ToF16` whose source is now `Float16`.
+  std::vector<u8> elidedCast(preN, 0u);
+  for (u32 i = 0u; i < preN; ++i) {
+    auto& inst = mod.instructions[i];
+    if (inst.dead) continue;
+    if (const auto* u = std::get_if<UnaryOp>(&inst.payload);
+        u != nullptr && u->op == UnaryKind::CastF32ToF16 && u->src.valid() && u->src.id < preN &&
+        narrowedPre[u->src.id] != 0u) {
+      elidedCast[i] = 1u;
+      inst.dead = true;
+    }
+  }
+  auto resolveElided = [&](ValueId v) noexcept -> ValueId {
+    if (v.valid() && v.id < preN && elidedCast[v.id] != 0u) {
+      return std::get<UnaryOp>(preIr.instructions[v.id].payload).src;
+    }
+    return v;
+  };
+
   // Memoized boundary casts keyed by original `preId` (never chained).
   // Newly created casts are staged in `newCasts` so `mod.instructions` never
   // reallocates while the rewrite loop holds references into `inst.payload`.
@@ -789,6 +813,7 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     std::visit(
         Overloaded{
             [&](UnaryOp& u) {
+              u.src = resolveElided(u.src);
               if (u.op == UnaryKind::CastF32ToF16) {
                 u.src = getOrMakeCast(u.src, ScalarType::Float32);
               } else if (isFp16SafeUnary(u.op)) {
@@ -799,6 +824,8 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
               }
             },
             [&](BinaryOp& b) {
+              b.lhs = resolveElided(b.lhs);
+              b.rhs = resolveElided(b.rhs);
               if (isCmpBinary(b.op)) {
                 const ScalarType ls = mod.instructions[b.lhs.id].type.scalar;
                 const ScalarType rs = mod.instructions[b.rhs.id].type.scalar;
@@ -820,6 +847,9 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
               }
             },
             [&](TernaryOp& t) {
+              t.a = resolveElided(t.a);
+              t.b = resolveElided(t.b);
+              t.c = resolveElided(t.c);
               if (t.op == TernaryKind::Select) {
                 t.b = getOrMakeCast(t.b, selfScalar);
                 t.c = getOrMakeCast(t.c, selfScalar);
@@ -830,16 +860,21 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
               }
             },
             [&](Swizzle& sw) {
+              sw.src = resolveElided(sw.src);
               if (mod.instructions[sw.src.id].type.isFloat()) {
                 sw.src = getOrMakeCast(sw.src, selfScalar);
               }
             },
             [&](ExtractLane& ex) {
+              ex.src = resolveElided(ex.src);
               if (mod.instructions[ex.src.id].type.isFloat()) {
                 ex.src = getOrMakeCast(ex.src, selfScalar);
               }
             },
             [&](ConstructVec& cv) {
+              for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
+                cv.elems[k] = resolveElided(cv.elems[k]);
+              }
               if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
                 for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
                   cv.elems[k] = getOrMakeCast(cv.elems[k], selfScalar);
@@ -847,10 +882,13 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
               }
             },
             [&](WriteMaskMerge& wm) {
+              wm.base = resolveElided(wm.base);
+              wm.value = resolveElided(wm.value);
               wm.base = getOrMakeCast(wm.base, selfScalar);
               wm.value = getOrMakeCast(wm.value, selfScalar);
             },
             [&](StoreOutput& so) {
+              so.value = resolveElided(so.value);
               if (so.output.valid() && so.output.id < mod.outputs.size()) {
                 const ScalarType outScalar = mod.outputs[so.output.id].type.scalar;
                 if (outScalar == ScalarType::Float16 || outScalar == ScalarType::Float32) {
@@ -862,7 +900,13 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
               if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
                 for (auto& [bb, v] : p.incoming) {
                   (void)bb;
+                  v = resolveElided(v);
                   v = getOrMakeCast(v, selfScalar);
+                }
+              } else {
+                for (auto& [bb, v] : p.incoming) {
+                  (void)bb;
+                  v = resolveElided(v);
                 }
               }
             },
@@ -880,13 +924,14 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
   }
 
   // Materialize inserted boundary casts in each block immediately after their
-  // defining instruction (or after all leading Phis of the defining block).
+  // defining instruction (or after all leading Phis of the defining block) and
+  // remove dead elided pre-existing `CastF32ToF16` entries from `instIndices`.
   for (u32 b = 0u; b < mod.blocks.size(); ++b) {
     auto& origList = mod.blocks[b].instIndices;
     if (castsAfterBlockPhis[b].empty()) {
       bool anyInBlock = false;
       for (u32 id : origList) {
-        if (id < preN && !castsAfterInst[id].empty()) {
+        if (id < preN && (!castsAfterInst[id].empty() || elidedCast[id] != 0u)) {
           anyInBlock = true;
           break;
         }
@@ -906,6 +951,7 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     }
     for (; pos < origList.size(); ++pos) {
       const u32 id = origList[pos];
+      if (id < preN && elidedCast[id] != 0u) continue;
       rebuilt.push_back(id);
       if (id < preN) {
         for (u32 cid : castsAfterInst[id]) {
