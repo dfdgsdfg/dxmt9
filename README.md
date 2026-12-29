@@ -84,19 +84,23 @@ for full ARM64 Wine (FEX) tables and provenance, and
 
 | Workload | API | dxmt9 (CrossOver Preview ARM64) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
 | --- | --- | ---: | ---: | ---: |
-| 3DMark05 GT3 (`1024×768`) | D3D9 | `275.42` FPS | `192.87` FPS | `114.73` FPS |
-| 3DMark06 HDR1 (`1280×800`) | D3D9 | `178.26` FPS | `160.77` FPS | `40.88` FPS |
-| S.T.A.L.K.E.R.: CoP Rain (`1280×720`) | D3D9 | — | `164.47` avg FPS | `103.96` avg FPS |
+| 3DMark05 GT3 (`1024×768`) | D3D9 | `320.46` FPS | `214.68` FPS | `114.73` FPS |
+| 3DMark06 HDR1 (`1280×800`) | D3D9 | `209.16` FPS | `160.77` FPS | `40.88` FPS |
+| S.T.A.L.K.E.R.: CoP Rain (`1280×720`) | D3D9 | — | `172.62` avg FPS | `103.96` avg FPS |
 | Unigine Heaven 4.0 High (`1280×720`) | D3D9 | — | `86.70` FPS | `45.87` FPS |
-| UT2003 Demo Antalus (`800×600`) | D3D8.1 | — | `413.18` FPS | `194.17` FPS |
-| Codecreatures Pro (`1440×900` / `1024×768`\*) | D3D8.1 | — | `178.1` avg FPS | `122.3` avg FPS |
-| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | `194.54` HUD FPS | `193.55` HUD FPS | `182.52` HUD FPS |
+| UT2003 Demo Antalus (`800×600`) | D3D8.1 | — | `546.64` FPS | `194.17` FPS |
+| Codecreatures Pro (`1440×900` / `1024×768`\*) | D3D8.1 | — | `179.3` avg FPS | `122.3` avg FPS |
+| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | `115.82` pres/s† | `523.54` Actual FPS | `182.52` HUD FPS |
 
 \* Codecreatures rendered at `1440×900` on `dxmt9` and `1024×768` on
 `DXVK / KosmicKrisp`.
 
-All 17 ARM64 scenes, CrossOver Preview MoltenVK/FEX caveats (`—` cells), and
-full provenance are recorded in
+† On CrossOver Preview ARM64, `X2` stalled at the static quote screen after
+`20,340` presents (`0.27 ms` median GPU; see
+[docs/performance_arm64.md](docs/performance_arm64.md)).
+
+All 17 ARM64 scenes (25 populated `dxmt9` cells), CrossOver Preview
+MoltenVK/FEX caveats (`—` cells), and full provenance are recorded in
 [docs/performance_arm64.md](docs/performance_arm64.md), and Rosetta 2 x86_64
 results (CrossOver 26.3 and Gcenx Wine 11.16) are in
 [docs/performance_x86_64.md](docs/performance_x86_64.md).
