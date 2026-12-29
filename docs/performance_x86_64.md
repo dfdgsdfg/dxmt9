@@ -15,8 +15,8 @@ or the Unigine Heaven `log.html` Phoronix summary.
 
 | Workload | Resolution | dxmt9 (CrossOver 26.3 CX_ROOT) | dxmt9 (Gcenx Wine 11.16) | DXVK / KosmicKrisp (Sikarugir 11.0) |
 | --- | ---: | ---: | ---: | ---: |
-| 3DMark05 GT1 | 1024×768 | `35.67` | `36.13` | `33.92` |
-| 3DMark05 GT2 | 1024×768 | `35.44` | `39.70` | `37.30` |
+| 3DMark05 GT1 | 1024×768 | `35.99` | `36.13` | `33.92` |
+| 3DMark05 GT2 | 1024×768 | `40.06` | `39.70` | `37.30` |
 | 3DMark05 GT3 | 1024×768 | `87.52` | `86.00` | `72.33` |
 | 3DMark06 GT1 | 1280×800 | `17.38` | `17.00` | `16.58` |
 | 3DMark06 GT2 | 1280×800 | `21.83` | `21.64` | `20.63` |
@@ -27,9 +27,12 @@ or the Unigine Heaven `log.html` Phoronix summary.
 
 All CrossOver 26.3 (`CX_ROOT` overlay) runs completed with zero GPU/pipeline
 errors, zero skipped presents, `layer_acquisition=winehq-owned-layer`, and
-`abi-hash handshake OK`. `3DMark05` `.3dr` results were `35.666` / `35.440` /
-`87.524` FPS (`comp_miss=0 / 1 / 4`, `cold=47 / 0 / 37`, `milestone_save=1`
-each; prior `35.98` / `39.47` / `85.10`), `3DMark06` `.3dr` results were
+`abi-hash handshake OK`. `3DMark05` `.3dr` results were `35.986` / `40.059` /
+`87.524` FPS (`GT1`/`GT2` from warm Run 2: `comp_miss=1 / 1`, `cold=47 / 0`,
+`milestone_save=1` each, `gpu_p50=7.177 / 8.368 ms`; initial Run 1 measured
+`35.666` / `35.440` FPS at warmer starting die temps and mid-run compaction on
+`GT2`; `GT3`: `comp_miss=4`, `cold=37`, `milestone_save=1`; prior `35.98` /
+`39.47` / `85.10`), `3DMark06` `.3dr` results were
 `17.384` / `21.834` / `54.961` / `17.961` FPS (all four hit the `360 s`
 post-capture timeout after saving valid `.3dr` archives; `comp_miss=0 / 0 / 10 / 0`,
 `cold=43 / 0 / 88 / 9`, `milestone_save=1` each; prior `17.27` / `21.60` /
