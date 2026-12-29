@@ -857,6 +857,7 @@ Presenter::PreparedMetal4Present Presenter::prepareCommandsMetal4(
     metal4::Metal4LayerResidencyTarget& m4ctx, const EncodeParams& params) {
   PreparedMetal4Present prepared{};
   prepared.params = params;
+  prepared.prepareAttempted = true;
   if (!layer_ && !output_) {
     prepared.earlyReturn = true;
     return prepared;
@@ -1727,11 +1728,9 @@ bool encodePreparedPresentMetal4(metal4::Metal4ActiveRecording& rec,
     prepared.cancelUnusedAsyncSlot();
     outPresent.skipped = prepared.result.skipped;
     perf::countPresentSkipped();
-    if (!prepared.result.acquired) {
-      if (present.notifyPresentationStatus) present.notifyPresentationStatus(true);
-      return false;
+    if (prepared.prepareAttempted && present.notifyPresentationStatus) {
+      present.notifyPresentationStatus(!prepared.result.acquired);
     }
-    if (present.notifyPresentationStatus) present.notifyPresentationStatus(false);
     return false;
   }
   const auto presentResult =

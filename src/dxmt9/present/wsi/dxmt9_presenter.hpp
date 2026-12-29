@@ -286,6 +286,7 @@ public:
     metal_base::MtlDrawableHandle prefetchedDrawable{};
     metal_base::MtlDrawableRef drawable{};
     EncodeResult result{};
+    bool prepareAttempted = false;
     bool earlyReturn = false;
     bool hasPendingMirror = false;
 
