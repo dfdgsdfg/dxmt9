@@ -80,12 +80,14 @@ jobs:
             export PATH="$LLVM_MINGW_ROOT/bin:$PATH"
             meson setup build-win32-x64 --cross-file cross/x86_64-windows.ini -Dwine_builtin_dll=false
             meson compile -C build-win32-x64
+            meson setup build-win32-x86 --cross-file cross/i686-windows.ini -Dwine_builtin_dll=false
+            meson compile -C build-win32-x86
           )
           if [[ "$BASE_SHA" =~ ^0+$ ]]; then
             BASE_SHA="$(git hash-object -t tree /dev/null)"
           fi
           scripts/run_python.sh scripts/check/run_clang_tidy_diff.py --use-after-move \
-            --base "$BASE_SHA" --pe-build build-win32-x64
+            --base "$BASE_SHA" --pe-build build-win32-x64 --pe-x86-build build-win32-x86
 
       - name: Test
         run: meson test -C build --no-suite gpu --print-errorlogs

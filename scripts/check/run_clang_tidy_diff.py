@@ -24,6 +24,10 @@ MOVE_OPTIONS = ["--extra-arg=-Wno-error", f"--checks=-*,{MOVE_CHECK}",
                 f"--warnings-as-errors={MOVE_CHECK}"]
 
 
+def is_pe_x86_only(rel: str) -> bool:
+    return rel.startswith("src/d3d8/") and Path(rel).suffix in {".c", ".cpp"}
+
+
 def is_pe_only(rel: str) -> bool:
     if rel.startswith("src/d3d9/pe/") and rel.endswith(".cpp"):
         return True
@@ -192,6 +196,11 @@ def main() -> int:
         help="Windows PE Meson build directory (default: build-win32-x64-builtin).",
     )
     parser.add_argument(
+        "--pe-x86-build",
+        default=None,
+        help="Optional 32-bit Windows PE Meson build directory for x86-only sources (e.g. build-win32-x86).",
+    )
+    parser.add_argument(
         "--use-after-move",
         action="store_true",
         help="Run only bugprone-use-after-move, fail on diagnostics and uncovered runtime files.",
@@ -219,20 +228,29 @@ def main() -> int:
 
     darwin_dir = (REPO_ROOT / args.darwin_build).resolve()
     pe_dir = (REPO_ROOT / args.pe_build).resolve()
+    pe_x86_dir = (REPO_ROOT / args.pe_x86_build).resolve() if args.pe_x86_build else None
     darwin_db = load_compile_db_files(darwin_dir)
     pe_db = load_compile_db_files(pe_dir)
+    pe_x86_db = load_compile_db_files(pe_x86_dir) if pe_x86_dir else set()
 
     headers = {p for p in candidates if Path(p).suffix in HEADERS}
     native_users = header_users(darwin_dir, headers)
     pe_users = header_users(pe_dir, headers)
-    missing = headers - native_users.keys() - pe_users.keys()
+    pe_x86_users = header_users(pe_x86_dir, headers) if pe_x86_dir else {}
+    missing = headers - native_users.keys() - pe_users.keys() - pe_x86_users.keys()
     darwin_files = sorted(set().union(*native_users.values()))
     pe_files = sorted(set().union(*pe_users.values()))
+    pe_x86_files = sorted(set().union(*pe_x86_users.values()))
     for rel in candidates:
         if rel in headers:
             continue
         abs_path = (REPO_ROOT / rel).resolve()
-        if is_pe_only(rel):
+        if pe_x86_dir and is_pe_x86_only(rel):
+            if abs_path in pe_x86_db:
+                pe_x86_files.append(rel)
+            else:
+                missing.add(rel)
+        elif is_pe_only(rel):
             if abs_path in pe_db:
                 pe_files.append(rel)
             else:
@@ -242,6 +260,8 @@ def main() -> int:
                 darwin_files.append(rel)
             elif abs_path in pe_db:
                 pe_files.append(rel)
+            elif pe_x86_dir and abs_path in pe_x86_db:
+                pe_x86_files.append(rel)
             else:
                 missing.add(rel)
 
@@ -251,6 +271,7 @@ def main() -> int:
         return 1
     darwin_files = sorted(set(darwin_files))
     pe_files = sorted(set(pe_files))
+    pe_x86_files = sorted(set(pe_x86_files))
 
     exit_code = 0
     if darwin_files:
@@ -269,7 +290,7 @@ def main() -> int:
                 if rc != 0:
                     exit_code = rc
 
-    if pe_files:
+    if pe_files or pe_x86_files:
         mingw_tool, mingw_root = find_mingw_clang_tidy()
         if not mingw_tool or not mingw_root:
             print(
@@ -277,23 +298,42 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        sysroot = mingw_root / "x86_64-w64-mingw32"
-        options = diagnostic_options(pe_dir, candidates, args)
-        for rel in pe_files:
-            cmd = [
-                mingw_tool,
-                "-p",
-                str(pe_dir),
-                "--extra-arg-before=--target=x86_64-w64-mingw32",
-                f"--extra-arg-before=--sysroot={sysroot}",
-            ]
-            if Path(rel).suffix == ".cpp":
-                cmd.append("--extra-arg=-stdlib=libc++")
-            cmd.extend(options)
-            cmd.append(rel)
-            rc = run_tidy(cmd, args.dry_run)
-            if rc != 0:
-                exit_code = rc
+        if pe_files:
+            sysroot = mingw_root / "x86_64-w64-mingw32"
+            options = diagnostic_options(pe_dir, candidates, args)
+            for rel in pe_files:
+                cmd = [
+                    mingw_tool,
+                    "-p",
+                    str(pe_dir),
+                    "--extra-arg-before=--target=x86_64-w64-mingw32",
+                    f"--extra-arg-before=--sysroot={sysroot}",
+                ]
+                if Path(rel).suffix == ".cpp":
+                    cmd.append("--extra-arg=-stdlib=libc++")
+                cmd.extend(options)
+                cmd.append(rel)
+                rc = run_tidy(cmd, args.dry_run)
+                if rc != 0:
+                    exit_code = rc
+        if pe_x86_files and pe_x86_dir is not None:
+            sysroot = mingw_root / "i686-w64-mingw32"
+            options = diagnostic_options(pe_x86_dir, candidates, args)
+            for rel in pe_x86_files:
+                cmd = [
+                    mingw_tool,
+                    "-p",
+                    str(pe_x86_dir),
+                    "--extra-arg-before=--target=i686-w64-mingw32",
+                    f"--extra-arg-before=--sysroot={sysroot}",
+                ]
+                if Path(rel).suffix == ".cpp":
+                    cmd.append("--extra-arg=-stdlib=libc++")
+                cmd.extend(options)
+                cmd.append(rel)
+                rc = run_tidy(cmd, args.dry_run)
+                if rc != 0:
+                    exit_code = rc
 
     return exit_code
 
