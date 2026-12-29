@@ -7,4 +7,5 @@ import Dxmt9MslValidator.MslLang
 import Dxmt9MslValidator.MslValidator
 import Dxmt9MslValidator.NegativeControls
 import Dxmt9MslValidator.Parser
+import Dxmt9MslValidator.PpNarrowValidator
 import Dxmt9MslValidator.SplitCondBlock

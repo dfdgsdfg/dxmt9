@@ -14,6 +14,7 @@
 #include "shader/generated/dxmt9_opt_tables.generated.hpp"
 
 #include <array>
+#include <bit>
 #include <compare>
 #include <cstdint>
 #include <expected>
@@ -105,7 +106,7 @@ struct ValueType {
 
 enum class PrecisionHint : u8 {
   Full,
-  Partial,  // D3DSPDM_PARTIALPRECISION (_pp); metadata only — all shader ALU executes in FP32
+  Partial,  // D3DSPDM_PARTIALPRECISION (_pp); drives certified selective FP16 ALU cluster lowering
 };
 
 enum class UnaryKind : u8 {
@@ -747,6 +748,83 @@ bool isProvenUnit01(const IrModule& mod, ValueId v, u8 laneMask) noexcept;
 
 // True iff every demanded lane in `laneMask` (bit k for lane k) is proven non-NaN.
 bool isProvenNoNaN(const IrModule& mod, ValueId v, u8 laneMask) noexcept;
+
+// Bit-exact IEEE-754 round-to-nearest-even FP32 <-> FP16 conversion matching
+// `formal/lean/Dxmt9AirValidator/Oracle.lean` (`f32BitsToF16Bits`,
+// `f16BitsToF32Bits`, `isExactF16F32Bits`).
+[[nodiscard]] inline u16 floatToHalfBits(u32 b) noexcept {
+  const u32 sign = (b >> 16u) & 0x8000u;
+  const u32 exp = (b >> 23u) & 0xffu;
+  const u32 mant = b & 0x7fffffu;
+  if (exp == 0xffu) {
+    return static_cast<u16>(sign | 0x7c00u | (mant != 0u ? 0x0200u : 0u));
+  }
+  if (exp == 0u) {
+    return static_cast<u16>(sign);
+  }
+  if (exp >= 143u) {
+    return static_cast<u16>(sign | 0x7c00u);
+  }
+  if (exp >= 113u) {
+    const u32 hExp = (exp - 112u) << 10u;
+    const u32 roundBit = (mant >> 12u) & 1u;
+    const u32 sticky = (mant & 0xfffu) != 0u ? 1u : 0u;
+    const u32 hMant = mant >> 13u;
+    const u32 lsb = hMant & 1u;
+    const u32 inc = (roundBit == 1u && (sticky == 1u || lsb == 1u)) ? 1u : 0u;
+    return static_cast<u16>(sign | (hExp + hMant + inc));
+  }
+  if (exp >= 102u) {
+    const u32 fullMant = 0x800000u | mant;
+    const u32 shift = 126u - exp;
+    const u32 halfBit = 1u << (shift - 1u);
+    const u32 remMask = (1u << shift) - 1u;
+    const u32 rem = fullMant & remMask;
+    const u32 hMant = fullMant >> shift;
+    const u32 lsb = hMant & 1u;
+    const u32 inc = (rem > halfBit || (rem == halfBit && lsb == 1u)) ? 1u : 0u;
+    return static_cast<u16>(sign | (hMant + inc));
+  }
+  return static_cast<u16>(sign);
+}
+
+[[nodiscard]] inline u32 halfBitsToFloatBits(u16 h) noexcept {
+  const u32 hn = h;
+  const u32 sign = (hn >> 15u) << 31u;
+  const u32 exp = (hn >> 10u) & 0x1fu;
+  const u32 mant = hn & 0x3ffu;
+  if (exp == 0x1fu) {
+    return sign | 0x7f800000u | (mant != 0u ? ((mant << 13u) | 0x400000u) : 0u);
+  }
+  if (exp == 0u) {
+    if (mant == 0u) return sign;
+    u32 e = 113u;
+    u32 m = mant;
+    while ((m & 0x400u) == 0u) {
+      --e;
+      m <<= 1u;
+    }
+    return sign | (e << 23u) | ((m & 0x3ffu) << 13u);
+  }
+  return sign | ((exp + 112u) << 23u) | (mant << 13u);
+}
+
+[[nodiscard]] inline bool isExactHalfFloatBits(u32 b) noexcept {
+  if ((b & 0x7f800000u) == 0x7f800000u) return false;
+  return halfBitsToFloatBits(floatToHalfBits(b)) == b;
+}
+
+[[nodiscard]] inline u16 floatToHalfBits(float f) noexcept {
+  return floatToHalfBits(std::bit_cast<u32>(f));
+}
+
+[[nodiscard]] inline float halfBitsToFloat(u16 h) noexcept {
+  return std::bit_cast<float>(halfBitsToFloatBits(h));
+}
+
+[[nodiscard]] inline bool isExactHalfFloat(float f) noexcept {
+  return isExactHalfFloatBits(std::bit_cast<u32>(f));
+}
 
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});

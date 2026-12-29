@@ -66,41 +66,69 @@ def runtimeUniformFieldScalar : RuntimeUniformField → ScalarType
 def instPayloadTypeOk (m : IrModule) (inst : IrInst) : Bool :=
   let t := inst.ty.scalar
   match inst.payload with
-  | .constFloat _ | .constFloat4 .. | .loadConstFloat .. | .loadScratch ..
-  | .loadInput _ | .loadVertexStream .. => t == .float32
+  | .constFloat _ | .constFloat4 .. => t == .float32 || t == .float16
+  | .loadConstFloat .. | .loadScratch .. | .loadInput _ | .loadVertexStream .. => t == .float32
   | .constInt _ | .constUInt _ | .loadConstInt _ | .loadFunctionConstant _ =>
     t == .int32 || t == .uint32
   | .constBool _ | .loadConstBool _ => t == .bool
-  | .unaryOp op _ =>
+  | .unaryOp op src =>
+    let st := irScalarOf m src
     match op with
     | .castF32ToF16 => t == .float16
     | .floatToInt => t == .int32 || t == .uint32
     | .not => t == .bool
+    | .neg | .abs | .saturate => t == .float32 || (t == .float16 && st == .float16)
     | _ => t == .float32
   | .binaryOp op lhs rhs =>
-    let lt := postF32 (irScalarOf m lhs)
-    let rt := postF32 (irScalarOf m rhs)
+    let ls := irScalarOf m lhs
+    let rs := irScalarOf m rhs
+    let lt := postF32 ls
+    let rt := postF32 rs
     match op with
-    | .dp2 | .dp3 | .dp4 | .crs | .div | .min | .max | .pow | .slt | .sge => t == .float32
-    | .eq | .ne | .gt | .ge | .lt | .le => t == .bool && scalarCompat lt rt
-    | .add | .sub | .mul | .and | .or => scalarCompat lt rt && scalarCompat t lt
+    | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+      t == .float32 || (t == .float16 && ls == .float16 && rs == .float16)
+    | .div | .pow => t == .float32
+    | .eq | .ne | .gt | .ge | .lt | .le =>
+      t == .bool && ((ls == .float16 && rs == .float16) || scalarCompat lt rt)
+    | .add | .sub | .mul =>
+      (t == .float16 && ls == .float16 && rs == .float16) ||
+        (scalarCompat lt rt && scalarCompat t lt)
+    | .and | .or => scalarCompat lt rt && scalarCompat t lt
     | .bitAnd | .shr => t == .int32 || t == .uint32
-  | .ternaryOp op _ bId cId =>
-    let bt := postF32 (irScalarOf m bId)
-    let ct := postF32 (irScalarOf m cId)
+  | .ternaryOp op aId bId cId =>
+    let as := irScalarOf m aId
+    let bs := irScalarOf m bId
+    let cs := irScalarOf m cId
+    let bt := postF32 bs
+    let ct := postF32 cs
     match op with
-    | .dp2Add | .mad | .lrp => t == .float32
-    | .cmp | .cnd | .select => scalarCompat t bt && scalarCompat t ct
-  | .swizzle src .. => scalarCompat t (postF32 (irScalarOf m src))
-  | .extractLane src _ => scalarCompat t (postF32 (irScalarOf m src))
+    | .dp2Add | .mad | .lrp =>
+      t == .float32 || (t == .float16 && as == .float16 && bs == .float16 && cs == .float16)
+    | .cmp | .cnd =>
+      (t == .float16 && as == .float16 && bs == .float16 && cs == .float16) ||
+        (t != .float16 && scalarCompat t bt && scalarCompat t ct)
+    | .select =>
+      (t == .float16 && bs == .float16 && cs == .float16) ||
+        (t != .float16 && scalarCompat t bt && scalarCompat t ct)
+  | .swizzle src .. =>
+    if t == .float16 then irScalarOf m src == .float16
+    else scalarCompat t (postF32 (irScalarOf m src))
+  | .extractLane src _ =>
+    if t == .float16 then irScalarOf m src == .float16
+    else scalarCompat t (postF32 (irScalarOf m src))
   | .constructVec e0 e1 e2 e3 cnt =>
-    ([e0, e1, e2, e3].take cnt).all fun e => scalarCompat t (postF32 (irScalarOf m e))
+    ([e0, e1, e2, e3].take cnt).all fun e =>
+      if t == .float16 then irScalarOf m e == .float16
+      else scalarCompat t (postF32 (irScalarOf m e))
   | .writeMaskMerge baseId valId _ =>
-    scalarCompat t (postF32 (irScalarOf m baseId)) && scalarCompat t (postF32 (irScalarOf m valId))
-  | .sampleTex sid .. =>
+    if t == .float16 then irScalarOf m baseId == .float16 && irScalarOf m valId == .float16
+    else scalarCompat t (postF32 (irScalarOf m baseId)) && scalarCompat t (postF32 (irScalarOf m valId))
+  | .sampleTex sid kind .. =>
     match m.samplers[sid]? with
     | some sd =>
       if sd.fusedTileSlot.isSome then (t == .float32 || t == .float16)
+      else if sd.isHalf && !sd.isDepth && !sd.isShadow && !(kind == .fetch4 && sd.texType == .twoD) then
+        (t == .float32 || t == .float16)
       else (!sd.isDepth || !sd.isHalf) && t == .float32
     | none => t == .float32
   | .loadRuntimeUniform _ field _ => scalarCompat t (runtimeUniformFieldScalar field)
@@ -157,6 +185,21 @@ private theorem svalHasScalar_fbinS (O : ExtOracle) (op : FloatBinOp) (fm : Bool
     svalHasScalar .float32 (evalFbinS O op fm a b) := by
   cases a <;> cases b <;> simp [evalFbinS, svalHasScalar]
 
+private theorem svalHasScalar_fbin16S (O : ExtOracle) (op : FloatBinOp) (fm : Bool) (a b : SVal) :
+    svalHasScalar .float16 (evalFbin16S O op fm a b) := by
+  cases a <;> cases b <;> simp [evalFbin16S, svalHasScalar]
+
+private theorem svalHasScalar_getD_raw (m : IrModule) (vals : Nat → VecVal)
+    (hTy : irEnvWellTyped m vals) (hDom : ∀ id, m.insts[id]? = none → vals id = [])
+    (id lane : Nat) :
+    svalHasScalar (irScalarOf m id) ((vals id).getD lane .vUndef) := by
+  unfold irScalarOf
+  cases hi : m.insts[id]? with
+  | none => simp [hDom id hi, List.getD, svalHasScalar]
+  | some inst =>
+    simp only [Option.map_some, Option.getD_some]
+    exact hTy id inst hi lane
+
 private theorem svalHasScalar_getD_rdF32 (O : ExtOracle) (m : IrModule) (vals : Nat → VecVal)
     (hTy : irEnvWellTyped m vals) (hDom : ∀ id, m.insts[id]? = none → vals id = [])
     (id lane : Nat) :
@@ -173,10 +216,17 @@ private theorem svalHasScalar_getD_rdF32 (O : ExtOracle) (m : IrModule) (vals : 
 private theorem svalHasScalar_evalIrBinaryLane (O : ExtOracle) (mm : MathMode)
     (op : BinaryKind) (lhsTy rhsTy outTy : ScalarType) (a b : SVal)
     (hA : svalHasScalar (postF32 lhsTy) a) (_hB : svalHasScalar (postF32 rhsTy) b)
+    (hNotF16 : outTy ≠ .float16)
     (hOk : (match op with
-      | .dp2 | .dp3 | .dp4 | .crs | .div | .min | .max | .pow | .slt | .sge => outTy == .float32
-      | .eq | .ne | .gt | .ge | .lt | .le => outTy == .bool && scalarCompat (postF32 lhsTy) (postF32 rhsTy)
-      | .add | .sub | .mul | .and | .or => scalarCompat (postF32 lhsTy) (postF32 rhsTy) && scalarCompat outTy (postF32 lhsTy)
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        outTy == .float32 || (outTy == .float16 && lhsTy == .float16 && rhsTy == .float16)
+      | .div | .pow => outTy == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        outTy == .bool && ((lhsTy == .float16 && rhsTy == .float16) || scalarCompat (postF32 lhsTy) (postF32 rhsTy))
+      | .add | .sub | .mul =>
+        (outTy == .float16 && lhsTy == .float16 && rhsTy == .float16) ||
+          (scalarCompat (postF32 lhsTy) (postF32 rhsTy) && scalarCompat outTy (postF32 lhsTy))
+      | .and | .or => scalarCompat (postF32 lhsTy) (postF32 rhsTy) && scalarCompat outTy (postF32 lhsTy)
       | .bitAnd | .shr => outTy == .int32 || outTy == .uint32) = true) :
     svalHasScalar outTy (evalIrBinaryLane O mm op lhsTy a b) := by
   cases op with
@@ -196,10 +246,21 @@ private theorem svalHasScalar_evalIrBinaryLane (O : ExtOracle) (mm : MathMode)
         simp only [evalIrBinaryLane]
         split <;> exact trivial
       | _ => simp [evalIrBinaryLane, svalHasScalar]
-  | dp2 | dp3 | dp4 | crs | div | min | max | slt | sge =>
+  | div =>
     have hOut : outTy = .float32 := eq_of_beq hOk
     subst hOut
     cases a <;> cases b <;> simp [evalIrBinaryLane, svalHasScalar]
+  | dp2 | dp3 | dp4 | crs | min | max | slt | sge =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hOk
+    rcases hOk with hOut | ⟨⟨hOut, _⟩, _⟩
+    · subst hOut
+      have hNotF16A : ∀ x, a ≠ .vF16 x := by
+        cases lhsTy <;> cases a <;> simp [postF32, svalHasScalar] at hA ⊢
+      cases a with
+      | vF16 x => exact absurd rfl (hNotF16A x)
+      | vBool _ | vI32 _ | vF32 _ | vUndef =>
+        cases b <;> simp [evalIrBinaryLane, svalHasScalar]
+    · exact absurd hOut hNotF16
   | eq | ne | gt | ge | lt | le =>
     have hOut : outTy = .bool := eq_of_beq (Bool.and_eq_true _ _ |>.mp hOk).1
     subst hOut
@@ -207,26 +268,36 @@ private theorem svalHasScalar_evalIrBinaryLane (O : ExtOracle) (mm : MathMode)
   | bitAnd | shr =>
     have hOut : outTy = .int32 ∨ outTy = .uint32 := by
       simpa only [Bool.or_eq_true, beq_iff_eq] using hOk
-    rcases hOut with rfl | rfl <;> cases a <;> cases b <;> simp only [evalIrBinaryLane, svalHasScalar] <;> exact trivial
-  | add | sub | mul | and | or =>
+    rcases hOut with hOut | hOut <;> (subst hOut; cases a <;> cases b <;> simp only [evalIrBinaryLane, svalHasScalar] <;> exact trivial)
+  | add | sub | mul =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hOk
+    rcases hOk with ⟨⟨hOut, _⟩, _⟩ | ⟨_, hOL⟩
+    · exact absurd hOut hNotF16
+    · have ha' := svalHasScalar_compat hOL hA
+      cases a <;> cases b <;> cases outTy <;> simp only [evalIrBinaryLane, svalHasScalar] at ha' ⊢ <;>
+        first | exact trivial | contradiction
+  | and | or =>
     have ⟨_, hOL⟩ := Bool.and_eq_true _ _ |>.mp hOk
     have ha' := svalHasScalar_compat hOL hA
     cases a <;> cases b <;> cases outTy <;> simp only [evalIrBinaryLane, svalHasScalar] at ha' ⊢ <;>
       first | exact trivial | contradiction
 
 private theorem svalHasScalar_evalIrTernaryLane_f32 (O : ExtOracle) (mm : MathMode)
-    (op : TernaryKind) (hOp : op = .mad ∨ op = .lrp) (a b c : SVal) :
+    (op : TernaryKind) (hOp : op = .mad ∨ op = .lrp) (a b c : SVal)
+    (hA : ∀ x, a ≠ .vF16 x) :
     svalHasScalar .float32 (evalIrTernaryLane O mm op a b c) := by
   rcases hOp with rfl | rfl <;>
   cases a with
-  | vF32 _ =>
-    cases b with
-    | vF32 _ =>
-      cases c with
-      | vF32 _ => simp [evalIrTernaryLane, svalHasScalar]
-      | _ => simp [evalIrTernaryLane, svalHasScalar]
-    | _ => simp [evalIrTernaryLane, svalHasScalar]
-  | _ => simp [evalIrTernaryLane, svalHasScalar]
+  | vF16 x => exact absurd rfl (hA x)
+  | vBool _ | vI32 _ | vF32 _ | vUndef =>
+    cases b <;> cases c <;> simp [evalIrTernaryLane, svalHasScalar]
+
+private theorem svalHasScalar_evalIrTernaryLane_f16 (O : ExtOracle) (mm : MathMode)
+    (op : TernaryKind) (hOp : op = .mad ∨ op = .lrp) (a b c : SVal)
+    (hA : svalHasScalar .float16 a) :
+    svalHasScalar .float16 (evalIrTernaryLane O mm op a b c) := by
+  rcases hOp with rfl | rfl <;>
+  cases a <;> cases b <;> cases c <;> simp [evalIrTernaryLane, svalHasScalar] at hA ⊢
 
 private theorem svalHasScalar_zipWith3 {f : SVal → SVal → SVal → SVal} {t : ScalarType}
     (hElem : ∀ x y z, svalHasScalar t y → svalHasScalar t z → svalHasScalar t (f x y z)) :
@@ -257,6 +328,329 @@ private theorem svalHasScalar_zipWith3_any {f : SVal → SVal → SVal → SVal}
   | _ :: xr, _ :: yr, _ :: zr, k + 1 =>
     svalHasScalar_zipWith3_any hElem xr yr zr k
 
+private theorem svalHasScalar_zipWith3_of_a {f : SVal → SVal → SVal → SVal} {t : ScalarType}
+    (hElem : ∀ x y z, svalHasScalar t x → svalHasScalar t (f x y z)) :
+    ∀ (xs ys zs : VecVal) (l : Nat),
+      (∀ j, svalHasScalar t (xs.getD j .vUndef)) →
+      svalHasScalar t ((zipWith3 f xs ys zs).getD l .vUndef)
+  | [], _, _, _, _ => trivial
+  | _ :: _, [], _, _, _ => trivial
+  | _ :: _, _ :: _, [], _, _ => trivial
+  | x :: _, y :: _, z :: _, 0, hx => by
+    have hx0 := hx 0
+    simp only [zipWith3, List.getD, List.getElem?_cons_zero, Option.getD_some] at hx0 ⊢
+    exact hElem x y z hx0
+  | _ :: xr, _ :: yr, _ :: zr, k + 1, hx =>
+    svalHasScalar_zipWith3_of_a hElem xr yr zr k (fun j => hx (j + 1))
+
+private theorem svalHasScalar_zipWith3_f32_of_notF16 {f : SVal → SVal → SVal → SVal}
+    (hElem : ∀ x y z, (∀ w, x ≠ .vF16 w) → svalHasScalar .float32 (f x y z)) :
+    ∀ (xs ys zs : VecVal) (l : Nat),
+      (∀ j w, xs.getD j .vUndef ≠ .vF16 w) →
+      svalHasScalar .float32 ((zipWith3 f xs ys zs).getD l .vUndef)
+  | [], _, _, _, _ => trivial
+  | _ :: _, [], _, _, _ => trivial
+  | _ :: _, _ :: _, [], _, _ => trivial
+  | x :: _, y :: _, z :: _, 0, hx => by
+    have hx0 := hx 0
+    simp only [zipWith3, List.getD, List.getElem?_cons_zero, Option.getD_some] at hx0 ⊢
+    exact hElem x y z hx0
+  | _ :: xr, _ :: yr, _ :: zr, k + 1, hx =>
+    svalHasScalar_zipWith3_f32_of_notF16 hElem xr yr zr k (fun j => hx (j + 1))
+
+private theorem svalHasScalar_map_getD {f : SVal → SVal} {t : ScalarType} {xs : VecVal} {lane : Nat}
+    (h : ∀ s, xs[lane]? = some s → svalHasScalar t (f s)) :
+    svalHasScalar t ((xs.map f).getD lane .vUndef) := by
+  simp only [List.getD, List.getElem?_map]
+  cases hx : xs[lane]? with
+  | none => trivial
+  | some s => exact h s hx
+
+private theorem binaryKind_isCmp_iff (op : BinaryKind) :
+    (op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) = true →
+    op = .eq ∨ op = .ne ∨ op = .gt ∨ op = .ge ∨ op = .lt ∨ op = .le := by
+  cases op <;> intro h <;> first | exact Or.inl rfl | exact Or.inr (Or.inl rfl) | exact Or.inr (Or.inr (Or.inl rfl)) | exact Or.inr (Or.inr (Or.inr (Or.inl rfl))) | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl)))) | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr rfl)))) | cases h
+
+private theorem binaryPayload_f16_ok (op : BinaryKind) (ls rs : ScalarType)
+    (h : (match op with
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        ScalarType.float16 == .float32 || (ScalarType.float16 == .float16 && ls == .float16 && rs == .float16)
+      | .div | .pow => ScalarType.float16 == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        ScalarType.float16 == .bool && ((ls == .float16 && rs == .float16) || scalarCompat (postF32 ls) (postF32 rs))
+      | .add | .sub | .mul =>
+        (ScalarType.float16 == .float16 && ls == .float16 && rs == .float16) ||
+          (scalarCompat (postF32 ls) (postF32 rs) && scalarCompat .float16 (postF32 ls))
+      | .and | .or => scalarCompat (postF32 ls) (postF32 rs) && scalarCompat .float16 (postF32 ls)
+      | .bitAnd | .shr => ScalarType.float16 == .int32 || ScalarType.float16 == .uint32) = true) :
+    (op = .add ∨ op = .sub ∨ op = .mul ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge ∨
+     op = .dp2 ∨ op = .dp3 ∨ op = .dp4 ∨ op = .crs) ∧ ls = .float16 ∧ rs = .float16 := by
+  cases op <;> simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
+    show (ScalarType.float16 == .float32) = false by decide,
+    show (ScalarType.float16 == .bool) = false by decide,
+    show (ScalarType.float16 == .int32) = false by decide,
+    show (ScalarType.float16 == .uint32) = false by decide,
+    beq_self_eq_true, Bool.true_and, Bool.false_and, Bool.false_or, Bool.or_false] at h
+  all_goals first
+    | exact ⟨by simp, h.1, h.2⟩
+    | (rcases h with ⟨h1, h2⟩ | ⟨_, hOL⟩; exact ⟨by simp, h1, h2⟩; cases ls <;> cases hOL)
+    | (have hOL := h.2; cases ls <;> cases hOL)
+    | cases h
+
+private theorem binaryPayload_cmp16_bool (op : BinaryKind) (ls rs outTy : ScalarType)
+    (hCmp : (op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) = true)
+    (h : (match op with
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        outTy == .float32 || (outTy == .float16 && ls == .float16 && rs == .float16)
+      | .div | .pow => outTy == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        outTy == .bool && ((ls == .float16 && rs == .float16) || scalarCompat (postF32 ls) (postF32 rs))
+      | .add | .sub | .mul =>
+        (outTy == .float16 && ls == .float16 && rs == .float16) ||
+          (scalarCompat (postF32 ls) (postF32 rs) && scalarCompat outTy (postF32 ls))
+      | .and | .or => scalarCompat (postF32 ls) (postF32 rs) && scalarCompat outTy (postF32 ls)
+      | .bitAnd | .shr => outTy == .int32 || outTy == .uint32) = true) :
+    outTy = .bool := by
+  rcases binaryKind_isCmp_iff op hCmp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact eq_of_beq (Bool.and_eq_true _ _ |>.mp h).1
+
+private theorem binaryPayload_useF16_info (op : BinaryKind) (ls rs outTy : ScalarType)
+    (hNotSpec : op ≠ .dp2 ∧ op ≠ .dp3 ∧ op ≠ .dp4 ∧ op ≠ .crs)
+    (hU : (outTy == .float16 ||
+      ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+       (ls == .float16 && rs == .float16))) = true)
+    (hPay : (match op with
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        outTy == .float32 || (outTy == .float16 && ls == .float16 && rs == .float16)
+      | .div | .pow => outTy == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        outTy == .bool && ((ls == .float16 && rs == .float16) || scalarCompat (postF32 ls) (postF32 rs))
+      | .add | .sub | .mul =>
+        (outTy == .float16 && ls == .float16 && rs == .float16) ||
+          (scalarCompat (postF32 ls) (postF32 rs) && scalarCompat outTy (postF32 ls))
+      | .and | .or => scalarCompat (postF32 ls) (postF32 rs) && scalarCompat outTy (postF32 ls)
+      | .bitAnd | .shr => outTy == .int32 || outTy == .uint32) = true) :
+    (op = .add ∨ op = .sub ∨ op = .mul ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge ∨
+     op = .eq ∨ op = .ne ∨ op = .gt ∨ op = .ge ∨ op = .lt ∨ op = .le) ∧ ls = .float16 ∧ rs = .float16 := by
+  cases op with
+  | dp2 => exact absurd rfl hNotSpec.1
+  | dp3 => exact absurd rfl hNotSpec.2.1
+  | dp4 => exact absurd rfl hNotSpec.2.2.1
+  | crs => exact absurd rfl hNotSpec.2.2.2
+  | div | pow | bitAnd | shr =>
+    have hT : outTy = .float16 := by
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hU
+      rcases hU with h | ⟨hC, _⟩
+      · exact h
+      · rcases hC with (((((h | h) | h) | h) | h) | h) <;> cases h
+    subst hT; simp at hPay
+  | and | or =>
+    have hT : outTy = .float16 := by
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hU
+      rcases hU with h | ⟨hC, _⟩
+      · exact h
+      · rcases hC with (((((h | h) | h) | h) | h) | h) <;> cases h
+    subst hT
+    have hOL := (Bool.and_eq_true _ _ |>.mp hPay).2
+    cases ls <;> cases hOL
+  | min | max | slt | sge =>
+    have hT : outTy = .float16 := by
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hU
+      rcases hU with h | ⟨hC, _⟩
+      · exact h
+      · rcases hC with (((((h | h) | h) | h) | h) | h) <;> cases h
+    subst hT
+    simp only [show (ScalarType.float16 == .float32) = false by decide, beq_self_eq_true,
+               Bool.false_or, Bool.true_and, Bool.and_eq_true, beq_iff_eq] at hPay
+    exact ⟨by simp, hPay.1, hPay.2⟩
+  | add | sub | mul =>
+    have hT : outTy = .float16 := by
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hU
+      rcases hU with h | ⟨hC, _⟩
+      · exact h
+      · rcases hC with (((((h | h) | h) | h) | h) | h) <;> cases h
+    subst hT
+    simp only [beq_self_eq_true, Bool.true_and, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPay
+    rcases hPay with ⟨hL, hR⟩ | ⟨_, hOL⟩
+    · exact ⟨by simp, hL, hR⟩
+    · cases ls <;> cases hOL
+  | eq | ne | gt | ge | lt | le =>
+    have hT : outTy = .bool := eq_of_beq (Bool.and_eq_true _ _ |>.mp hPay).1
+    subst hT
+    simp only [show (ScalarType.bool == .float16) = false by decide, Bool.false_or,
+               Bool.and_eq_true, beq_iff_eq] at hU
+    exact ⟨by simp, hU.2.1, hU.2.2⟩
+
+private theorem binaryPayload_compat_info (op : BinaryKind) (ls rs outTy : ScalarType)
+    (hU : (outTy == .float16 ||
+      ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+       (ls == .float16 && rs == .float16))) = false)
+    (hPay : (match op with
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        outTy == .float32 || (outTy == .float16 && ls == .float16 && rs == .float16)
+      | .div | .pow => outTy == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        outTy == .bool && ((ls == .float16 && rs == .float16) || scalarCompat (postF32 ls) (postF32 rs))
+      | .add | .sub | .mul =>
+        (outTy == .float16 && ls == .float16 && rs == .float16) ||
+          (scalarCompat (postF32 ls) (postF32 rs) && scalarCompat outTy (postF32 ls))
+      | .and | .or => scalarCompat (postF32 ls) (postF32 rs) && scalarCompat outTy (postF32 ls)
+      | .bitAnd | .shr => outTy == .int32 || outTy == .uint32) = true) :
+    (op = .dp2 ∨ op = .dp3 ∨ op = .dp4 ∨ op = .crs ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge ∨ op = .div ∨ op = .pow ∨ op = .bitAnd ∨ op = .shr) ∨
+      scalarCompat (postF32 ls) (postF32 rs) = true := by
+  cases op with
+  | dp2 | dp3 | dp4 | crs | min | max | slt | sge | div | pow | bitAnd | shr =>
+    exact Or.inl (by simp)
+  | and | or =>
+    exact Or.inr (Bool.and_eq_true _ _ |>.mp hPay).1
+  | add | sub | mul =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPay
+    rcases hPay with ⟨⟨hT, _⟩, _⟩ | ⟨hLR, _⟩
+    · simp [hT] at hU
+    · exact Or.inr hLR
+  | eq | ne | gt | ge | lt | le =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPay
+    rcases hPay with ⟨_, ⟨hL, hR⟩ | hC⟩
+    · simp only [show (BinaryKind.eq == .eq) = true by decide,
+                 show (BinaryKind.ne == .ne) = true by decide,
+                 show (BinaryKind.gt == .gt) = true by decide,
+                 show (BinaryKind.ge == .ge) = true by decide,
+                 show (BinaryKind.lt == .lt) = true by decide,
+                 show (BinaryKind.le == .le) = true by decide,
+                 Bool.true_or, Bool.or_true,
+                 hL, hR, beq_self_eq_true, Bool.and_self] at hU
+      cases hU
+    · exact Or.inr hC
+
+private theorem evalIrBinaryLane_f16_hasScalar (O : ExtOracle) (mm : MathMode)
+    (op : BinaryKind) (lty : ScalarType) (a b : SVal)
+    (hOp : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge)
+    (ha : svalHasScalar .float16 a) (hb : svalHasScalar .float16 b) :
+    svalHasScalar .float16 (evalIrBinaryLane O mm op lty a b) := by
+  rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    cases a <;> cases b <;> simp [evalIrBinaryLane, svalHasScalar] at ha hb ⊢
+
+private theorem evalIrBinaryLane_cmp_hasScalar (O : ExtOracle) (mm : MathMode)
+    (op : BinaryKind) (lty : ScalarType) (a b : SVal)
+    (hOp : op = .eq ∨ op = .ne ∨ op = .gt ∨ op = .ge ∨ op = .lt ∨ op = .le) :
+    svalHasScalar .bool (evalIrBinaryLane O mm op lty a b) := by
+  rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    cases a <;> cases b <;> simp [evalIrBinaryLane, svalHasScalar]
+
+private theorem evalIrBinaryZip_hasScalar (O : ExtOracle) (mm : MathMode)
+    (m : IrModule) (vals : Nat → VecVal) (inst : IrInst)
+    (op : BinaryKind) (lhs rhs : Nat) (lane : Nat)
+    (hNotSpec : op ≠ .dp2 ∧ op ≠ .dp3 ∧ op ≠ .dp4 ∧ op ≠ .crs)
+    (hTy : irEnvWellTyped m vals) (hDom : ∀ id, m.insts[id]? = none → vals id = [])
+    (hPayOk : (match op with
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        inst.ty.scalar == .float32 || (inst.ty.scalar == .float16 && irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16)
+      | .div | .pow => inst.ty.scalar == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        inst.ty.scalar == .bool && ((irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16) || scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)))
+      | .add | .sub | .mul =>
+        (inst.ty.scalar == .float16 && irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16) ||
+          (scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)) && scalarCompat inst.ty.scalar (postF32 (irScalarOf m lhs)))
+      | .and | .or => scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)) && scalarCompat inst.ty.scalar (postF32 (irScalarOf m lhs))
+      | .bitAnd | .shr => inst.ty.scalar == .int32 || inst.ty.scalar == .uint32) = true) :
+    let lhsTy := (Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[lhs]?)).getD .float32
+    let rhsTy := (Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[rhs]?)).getD .float32
+    let isCmp := op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le
+    let useF16 := inst.ty.scalar == .float16 || (isCmp && lhsTy == .float16 && rhsTy == .float16)
+    let av := if useF16 then vals lhs else match Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[lhs]?) with | some .float16 => (vals lhs).map (toF32 O) | _ => vals lhs
+    let bv := if useF16 then vals rhs else match Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[rhs]?) with | some .float16 => (vals rhs).map (toF32 O) | _ => vals rhs
+    svalHasScalar inst.ty.scalar ((List.zipWith (evalIrBinaryLane O mm op lhsTy) av bv).getD lane .vUndef) := by
+  have hRaw := svalHasScalar_getD_raw m vals hTy hDom
+  have hRd := svalHasScalar_getD_rdF32 O m vals hTy hDom
+  dsimp only
+  have hLhsEq : (Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[lhs]?)).getD .float32 = irScalarOf m lhs := by
+    simp [irScalarOf, Option.map_map, Function.comp_def]
+  have hRhsEq : (Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[rhs]?)).getD .float32 = irScalarOf m rhs := by
+    simp [irScalarOf, Option.map_map, Function.comp_def]
+  rw [hLhsEq, hRhsEq]
+  by_cases h16 : (inst.ty.scalar == .float16) = true
+  · have h16Eq : inst.ty.scalar = .float16 := eq_of_beq h16
+    have ⟨hOpAll, hL16, hR16⟩ := binaryPayload_f16_ok op (irScalarOf m lhs) (irScalarOf m rhs) (h16Eq ▸ hPayOk)
+    have hOp7 : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge := by
+      rcases hOpAll with h | h | h | h | h | h | h | rfl | rfl | rfl | rfl
+      · exact Or.inl h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (Or.inl h))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl h)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h)))))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr h)))))
+      · exact absurd rfl hNotSpec.1
+      · exact absurd rfl hNotSpec.2.1
+      · exact absurd rfl hNotSpec.2.2.1
+      · exact absurd rfl hNotSpec.2.2.2
+    rw [h16Eq]; simp only [beq_self_eq_true, Bool.true_or, ↓reduceIte, List.getD, List.getElem?_zipWith]
+    cases hA : (vals lhs)[lane]? with
+    | none => trivial
+    | some a =>
+      cases hB : (vals rhs)[lane]? with
+      | none => trivial
+      | some b =>
+        have ha := hRaw lhs lane; simp only [List.getD, hA, Option.getD_some, hL16] at ha
+        have hb := hRaw rhs lane; simp only [List.getD, hB, Option.getD_some, hR16] at hb
+        exact evalIrBinaryLane_f16_hasScalar O mm op (irScalarOf m lhs) a b hOp7 ha hb
+  · by_cases hCmp16 : ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+        irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16) = true
+    · have hIsCmp := (Bool.and_eq_true _ _ |>.mp (Bool.and_eq_true _ _ |>.mp hCmp16).1).1
+      have hCmpOp := binaryKind_isCmp_iff op hIsCmp
+      have hOutB : inst.ty.scalar = .bool := by
+        rcases hCmpOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+          exact eq_of_beq (Bool.and_eq_true _ _ |>.mp hPayOk).1
+      rw [hOutB]
+      simp only [show (ScalarType.bool == .float16) = false by decide, hCmp16, Bool.false_or, ↓reduceIte,
+                 List.getD, List.getElem?_zipWith]
+      cases (vals lhs)[lane]? with
+      | none => trivial
+      | some a =>
+        cases (vals rhs)[lane]? with
+        | none => trivial
+        | some b => exact evalIrBinaryLane_cmp_hasScalar O mm op (irScalarOf m lhs) a b hCmpOp
+    · have hNotCmp16 := Bool.eq_false_iff.mpr hCmp16
+      have hNotF16 : inst.ty.scalar ≠ .float16 := fun h => h16 (beq_iff_eq.mpr h)
+      simp only [h16, hNotCmp16, Bool.false_or, Bool.false_eq_true, ↓reduceIte, List.getD, List.getElem?_zipWith]
+      cases hA : (match Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[lhs]?) with | some .float16 => (vals lhs).map (toF32 O) | _ => vals lhs)[lane]? with
+      | none => trivial
+      | some a =>
+        cases hB : (match Option.map ValueType.scalar (Option.map (fun x : IrInst => x.ty) m.insts[rhs]?) with | some .float16 => (vals rhs).map (toF32 O) | _ => vals rhs)[lane]? with
+        | none => trivial
+        | some b =>
+          have ha := hRd lhs lane; rw [List.getD, hA, Option.getD_some] at ha
+          have hb := hRd rhs lane; rw [List.getD, hB, Option.getD_some] at hb
+          exact svalHasScalar_evalIrBinaryLane O mm op (irScalarOf m lhs) (irScalarOf m rhs) inst.ty.scalar a b ha hb hNotF16 hPayOk
+
+private theorem svalHasScalar_fdot2_f32 (O : ExtOracle) {a0 a1 b0 b1 : SVal}
+    (h0 : ∀ x, a0 ≠ .vF16 x) : svalHasScalar .float32 (evalFdot2S O a0 a1 b0 b1) := by
+  unfold evalFdot2S; split <;> first | exact trivial | exact absurd rfl (h0 _)
+
+private theorem svalHasScalar_fdot2_f16 (O : ExtOracle) {a0 a1 b0 b1 : SVal}
+    (h0 : svalHasScalar .float16 a0) : svalHasScalar .float16 (evalFdot2S O a0 a1 b0 b1) := by
+  unfold evalFdot2S; split <;> first | exact trivial | cases h0
+
+private theorem svalHasScalar_fdot3_f32 (O : ExtOracle) {a0 a1 a2 b0 b1 b2 : SVal}
+    (h0 : ∀ x, a0 ≠ .vF16 x) : svalHasScalar .float32 (evalFdot3S O a0 a1 a2 b0 b1 b2) := by
+  unfold evalFdot3S; split <;> first | exact trivial | exact absurd rfl (h0 _)
+
+private theorem svalHasScalar_fdot3_f16 (O : ExtOracle) {a0 a1 a2 b0 b1 b2 : SVal}
+    (h0 : svalHasScalar .float16 a0) : svalHasScalar .float16 (evalFdot3S O a0 a1 a2 b0 b1 b2) := by
+  unfold evalFdot3S; split <;> first | exact trivial | cases h0
+
+private theorem svalHasScalar_fdot4_f32 (O : ExtOracle) {a0 a1 a2 a3 b0 b1 b2 b3 : SVal}
+    (h0 : ∀ x, a0 ≠ .vF16 x) : svalHasScalar .float32 (evalFdot4S O a0 a1 a2 a3 b0 b1 b2 b3) := by
+  unfold evalFdot4S; split <;> first | exact trivial | exact absurd rfl (h0 _)
+
+private theorem svalHasScalar_fdot4_f16 (O : ExtOracle) {a0 a1 a2 a3 b0 b1 b2 b3 : SVal}
+    (h0 : svalHasScalar .float16 a0) : svalHasScalar .float16 (evalFdot4S O a0 a1 a2 a3 b0 b1 b2 b3) := by
+  unfold evalFdot4S; split <;> first | exact trivial | cases h0
+
+private theorem svalHasScalar_not_vF16 {t : ScalarType} {s : SVal}
+    (h : svalHasScalar (postF32 t) s) : ∀ x, s ≠ .vF16 x := by
+  cases t <;> cases s <;> simp [postF32, svalHasScalar] at h ⊢
+
 theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
     (m : IrModule) (hTypeWf : checkIrTypeWf m = true)
     (hEnv : envWellTyped O m.toCfg env)
@@ -269,6 +663,7 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
     (∀ sid idx lane, svalHasScalar .float32 (((evalIrInst O mm m env prevBb irSt instIdx).scratches sid idx).getD lane .vUndef)) := by
   have ⟨hRuLen, hRuF32, _, _, hCfLen, hCfF32, _, hTcLen, hTcF32, hVsTy, _, _, hInTyOk, _, _, hSmpTy⟩ := hEnv
   have hRd := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
+  have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
   unfold evalIrInst
   cases hi : m.insts[instIdx]? with
   | none => exact ⟨hTy, hDom, hScF32⟩
@@ -366,12 +761,19 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
             · simp only [hSc, Bool.false_eq_true, ↓reduceIte]; exact hScF32 s' i' lane
           | _ => exact ⟨hTy, hDom, hScF32⟩
       | constFloat b =>
-        simp only [hp, instPayloadTypeOk, beq_iff_eq] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
-        apply hSetVal; intro lane; rw [hPayOk]; cases lane <;> simp [List.getD, svalHasScalar]
+        simp only [hp, instPayloadTypeOk, Bool.or_eq_true, beq_iff_eq] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
+        rcases hPayOk with h | h
+        · rw [h]; simp only [show (ScalarType.float32 == .float16) = false by decide, Bool.false_eq_true, ↓reduceIte]
+          apply hSetVal; intro lane; cases lane <;> simp [h, List.getD, svalHasScalar]
+        · rw [h]; simp only [beq_self_eq_true, ↓reduceIte]
+          apply hSetVal; intro lane; cases lane <;> simp [h, List.getD, svalHasScalar]
       | constFloat4 x y z w =>
-        simp only [hp, instPayloadTypeOk, beq_iff_eq] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
-        apply hSetVal; intro lane; rw [hPayOk]
-        match lane with | 0 | 1 | 2 | 3 | _ + 4 => simp [List.getD, svalHasScalar]
+        simp only [hp, instPayloadTypeOk, Bool.or_eq_true, beq_iff_eq] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
+        rcases hPayOk with h | h
+        · rw [h]; simp only [show (ScalarType.float32 == .float16) = false by decide, Bool.false_eq_true, ↓reduceIte]
+          apply hSetVal; intro lane; match lane with | 0 | 1 | 2 | 3 | _ + 4 => simp [h, List.getD, svalHasScalar]
+        · rw [h]; simp only [beq_self_eq_true, ↓reduceIte]
+          apply hSetVal; intro lane; match lane with | 0 | 1 | 2 | 3 | _ + 4 => simp [h, List.getD, svalHasScalar]
       | constInt w =>
         simp only [hp, instPayloadTypeOk, Bool.or_eq_true, beq_iff_eq] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         apply hSetVal; intro lane; rcases hPayOk with h | h <;> rw [h] <;> cases lane <;> simp [List.getD, svalHasScalar]
@@ -645,147 +1047,187 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
       | unaryOp op src =>
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         apply hSetVal; intro lane
-        simp only [List.getD, List.getElem?_map]
-        cases _ : ((if op == .castF16ToF32 then _ else _) : VecVal)[lane]? with
-        | none => trivial
-        | some s =>
-          cases op with
-          | castF32ToF16 =>
-            have hT : inst.ty.scalar = .float16 := eq_of_beq hPayOk
-            rw [hT]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
-          | floatToInt =>
-            have hT : inst.ty.scalar = .int32 ∨ inst.ty.scalar = .uint32 := by
-              simpa [Bool.or_eq_true, beq_iff_eq] using hPayOk
-            rcases hT with h | h <;> rw [h] <;> cases s <;> simp [evalIrUnaryLane, svalHasScalar]
-          | not =>
-            have hT : inst.ty.scalar = .bool := eq_of_beq hPayOk
-            rw [hT]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
-          | rcp =>
-            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
-            rw [hT]
+        apply svalHasScalar_map_getD
+        intro s hSv
+        cases op with
+        | castF32ToF16 =>
+          rw [eq_of_beq hPayOk]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
+        | floatToInt =>
+          rcases (by simpa [Bool.or_eq_true, beq_iff_eq] using hPayOk : inst.ty.scalar = .int32 ∨ inst.ty.scalar = .uint32) with h | h <;>
+            (rw [h]; cases s <;> simp [evalIrUnaryLane, svalHasScalar])
+        | not =>
+          rw [eq_of_beq hPayOk]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
+        | rcp | rsq | log2 =>
+          rw [eq_of_beq hPayOk]
+          cases s with
+          | vF32 _ => simp only [evalIrUnaryLane]; split <;> simp [svalHasScalar]
+          | _ => simp [evalIrUnaryLane, svalHasScalar]
+        | neg | abs | saturate =>
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
+          simp only [show (UnaryKind.neg == .castF16ToF32) = false by decide,
+                     show (UnaryKind.neg == .castF32ToF16) = false by decide,
+                     show (UnaryKind.abs == .castF16ToF32) = false by decide,
+                     show (UnaryKind.abs == .castF32ToF16) = false by decide,
+                     show (UnaryKind.saturate == .castF16ToF32) = false by decide,
+                     show (UnaryKind.saturate == .castF32ToF16) = false by decide,
+                     Bool.false_eq_true, ↓reduceIte] at hSv
+          rcases hPayOk with hT | ⟨hT, hSt⟩
+          · rw [hT] at hSv ⊢
+            simp only [show (ScalarType.float32 == .float16) = false by decide,
+                       Bool.false_eq_true, ↓reduceIte] at hSv
+            have hR : svalHasScalar (postF32 (irScalarOf m src)) s := by
+              have hRd0 := hRd src lane
+              simp only [List.getD, Option.map_map, Function.comp_def] at hSv hRd0
+              cases hM : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+              | none => simp only [hM] at hSv hRd0; rw [hSv] at hRd0; exact hRd0
+              | some st => cases st <;> (simp only [hM] at hSv hRd0; rw [hSv] at hRd0; exact hRd0)
+            have hNot := svalHasScalar_not_vF16 hR
             cases s with
-            | vF32 x =>
-              simp only [Option.map_some, Option.getD_some, evalIrUnaryLane]
-              split <;> simp [svalHasScalar]
-            | _ => simp [evalIrUnaryLane, svalHasScalar]
-          | rsq =>
-            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
-            rw [hT]
-            cases s with
-            | vF32 x =>
-              simp only [Option.map_some, Option.getD_some, evalIrUnaryLane]
-              split <;> simp [svalHasScalar]
-            | _ => simp [evalIrUnaryLane, svalHasScalar]
-          | log2 =>
-            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
-            rw [hT]
-            cases s with
-            | vF32 x =>
-              simp only [Option.map_some, Option.getD_some, evalIrUnaryLane]
-              split <;> simp [svalHasScalar]
-            | _ => simp [evalIrUnaryLane, svalHasScalar]
-          | intToFloat =>
-            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
-            rw [hT]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
-          | _ =>
-            have hT : inst.ty.scalar = .float32 := eq_of_beq hPayOk
-            rw [hT]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
+            | vF16 x => exact absurd rfl (hNot x)
+            | vBool _ | vI32 _ | vF32 _ | vUndef => simp [evalIrUnaryLane, svalHasScalar]
+          · rw [hT] at hSv ⊢
+            simp only [beq_self_eq_true, ↓reduceIte] at hSv
+            have hR := hRaw src lane; rw [List.getD, hSv, Option.getD_some, hSt] at hR
+            cases s <;> simp [evalIrUnaryLane, svalHasScalar] at hR ⊢
+        | castF16ToF32 | sqrt | exp2 | exp | frc | sin | cos | floor | round | sgn | ddx | ddy | intToFloat =>
+          rw [eq_of_beq hPayOk]; cases s <;> simp [evalIrUnaryLane, svalHasScalar]
       | binaryOp op lhs rhs =>
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         match op with
         | .dp2 =>
-          dsimp only; apply hSetVal; intro lane; simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
+          dsimp only; apply hSetVal; intro lane; simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
           cases lane with
           | zero =>
-            unfold evalFdot2S; simp only [List.getD, List.getElem?_cons_zero, Option.getD_some]
-            repeat (split <;> try exact trivial)
+            rcases hPayOk with hT | ⟨⟨hT, hL16⟩, _⟩
+            · simp only [hT, List.getD, List.getElem?_cons_zero, Option.getD_some]
+              exact svalHasScalar_fdot2_f32 O (svalHasScalar_not_vF16 (hRd lhs 0))
+            · simp only [hT, beq_self_eq_true, ↓reduceIte, List.getD, List.getElem?_cons_zero, Option.getD_some]
+              exact svalHasScalar_fdot2_f16 O (by simpa [hL16] using hRaw lhs 0)
           | succ _ => simp [List.getD, svalHasScalar]
         | .dp3 =>
-          dsimp only; apply hSetVal; intro lane; simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
+          dsimp only; apply hSetVal; intro lane; simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
           cases lane with
           | zero =>
-            unfold evalFdot3S; simp only [List.getD, List.getElem?_cons_zero, Option.getD_some]
-            repeat (split <;> try exact trivial)
+            rcases hPayOk with hT | ⟨⟨hT, hL16⟩, _⟩
+            · simp only [hT, List.getD, List.getElem?_cons_zero, Option.getD_some]
+              exact svalHasScalar_fdot3_f32 O (svalHasScalar_not_vF16 (hRd lhs 0))
+            · simp only [hT, beq_self_eq_true, ↓reduceIte, List.getD, List.getElem?_cons_zero, Option.getD_some]
+              exact svalHasScalar_fdot3_f16 O (by simpa [hL16] using hRaw lhs 0)
           | succ _ => simp [List.getD, svalHasScalar]
         | .dp4 =>
-          dsimp only; apply hSetVal; intro lane; simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
+          dsimp only; apply hSetVal; intro lane; simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
           cases lane with
           | zero =>
-            unfold evalFdot4S; simp only [List.getD, List.getElem?_cons_zero, Option.getD_some]
-            repeat (split <;> try exact trivial)
+            rcases hPayOk with hT | ⟨⟨hT, hL16⟩, _⟩
+            · simp only [hT, List.getD, List.getElem?_cons_zero, Option.getD_some]
+              exact svalHasScalar_fdot4_f32 O (svalHasScalar_not_vF16 (hRd lhs 0))
+            · simp only [hT, beq_self_eq_true, ↓reduceIte, List.getD, List.getElem?_cons_zero, Option.getD_some]
+              exact svalHasScalar_fdot4_f16 O (by simpa [hL16] using hRaw lhs 0)
           | succ _ => simp [List.getD, svalHasScalar]
         | .crs =>
-          dsimp only; apply hSetVal; intro lane; simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
-          match lane with
-          | 0 | 1 | 2 => exact svalHasScalar_fbinS O .sub _ _ _
-          | 3 | _ + 4 => simp [List.getD, svalHasScalar]
+          dsimp only; apply hSetVal; intro lane; simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
+          rcases hPayOk with hT | ⟨⟨hT, _⟩, _⟩ <;> simp only [hT, ↓reduceIte, beq_self_eq_true] <;>
+            match lane with
+            | 0 | 1 | 2 => first | exact svalHasScalar_fbinS O .sub _ _ _ | exact svalHasScalar_fbin16S O .sub _ _ _
+            | 3 | _ + 4 => simp [List.getD, svalHasScalar]
         | .div | .min | .max | .pow | .slt | .sge | .eq | .ne | .gt | .ge | .lt | .le
         | .bitAnd | .shr | .add | .sub | .mul | .and | .or =>
           dsimp only; apply hSetVal; intro lane
-          let av := match ((fun j => m.insts[j]?.map (fun x : IrInst => x.ty)) lhs).map ValueType.scalar with
-            | some .float16 => (irSt.vals lhs).map (toF32 O) | _ => irSt.vals lhs
-          let bv := match ((fun j => m.insts[j]?.map (fun x : IrInst => x.ty)) rhs).map ValueType.scalar with
-            | some .float16 => (irSt.vals rhs).map (toF32 O) | _ => irSt.vals rhs
-          change svalHasScalar inst.ty.scalar ((List.zipWith (evalIrBinaryLane O mm _ (irScalarOf m lhs)) av bv).getD lane .vUndef)
-          have hAv : ∀ l, svalHasScalar (postF32 (irScalarOf m lhs)) (av.getD l .vUndef) := hRd lhs
-          have hBv : ∀ l, svalHasScalar (postF32 (irScalarOf m rhs)) (bv.getD l .vUndef) := hRd rhs
-          simp only [List.getD, List.getElem?_zipWith]
-          cases hA : av[lane]? with
-          | none => trivial
-          | some a =>
-            cases hB : bv[lane]? with
-            | none => trivial
-            | some b =>
-              have ha := hAv lane; simp only [List.getD, hA, Option.getD_some] at ha
-              have hb := hBv lane; simp only [List.getD, hB, Option.getD_some] at hb
-              exact svalHasScalar_evalIrBinaryLane O mm _ (irScalarOf m lhs) (irScalarOf m rhs) inst.ty.scalar a b ha hb hPayOk
+          exact evalIrBinaryZip_hasScalar O mm m irSt.vals inst _ lhs rhs lane (by decide) hTy hDom hPayOk
       | ternaryOp op aId bId cId =>
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         match op with
         | .dp2Add =>
           dsimp only; apply hSetVal; intro lane
-          simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
-          match lane with | 0 => exact svalHasScalar_fbinS O .add _ _ _ | _ + 1 => simp [List.getD, svalHasScalar]
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
+          rcases hPayOk with hT | ⟨⟨⟨hT, _⟩, _⟩, _⟩ <;> simp only [hT] <;>
+            match lane with
+            | 0 => first | exact svalHasScalar_fbinS O .add _ _ _ | exact svalHasScalar_fbin16S O .add _ _ _
+            | _ + 1 => simp [List.getD, svalHasScalar]
         | .mad =>
           dsimp only; apply hSetVal; intro lane
-          simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
-          exact svalHasScalar_zipWith3_any
-            (fun x y z => svalHasScalar_evalIrTernaryLane_f32 O mm .mad (Or.inl rfl) x y z) _ _ _ lane
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
+          rcases hPayOk with hT | ⟨⟨⟨hT, hA16⟩, _⟩, _⟩
+          · rw [hT]; simp only [show (ScalarType.float32 == .float16) = false by decide, Bool.false_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3_f32_of_notF16
+              (fun x y z hx => svalHasScalar_evalIrTernaryLane_f32 O mm .mad (Or.inl rfl) x y z hx) _ _ _ lane
+              (fun j => svalHasScalar_not_vF16 (hRd aId j))
+          · rw [hT]; simp only [beq_self_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3_of_a
+              (fun x y z hx => svalHasScalar_evalIrTernaryLane_f16 O mm .mad (Or.inl rfl) x y z hx) _ _ _ lane
+              (fun j => by have h := hRaw aId j; rw [hA16] at h; exact h)
         | .lrp =>
           dsimp only; apply hSetVal; intro lane
-          simp only [beq_iff_eq] at hPayOk; rw [hPayOk]
-          exact svalHasScalar_zipWith3_any
-            (fun x y z => svalHasScalar_evalIrTernaryLane_f32 O mm .lrp (Or.inr rfl) x y z) _ _ _ lane
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hPayOk
+          rcases hPayOk with hT | ⟨⟨⟨hT, hA16⟩, _⟩, _⟩
+          · rw [hT]; simp only [show (ScalarType.float32 == .float16) = false by decide, Bool.false_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3_f32_of_notF16
+              (fun x y z hx => svalHasScalar_evalIrTernaryLane_f32 O mm .lrp (Or.inr rfl) x y z hx) _ _ _ lane
+              (fun j => svalHasScalar_not_vF16 (hRd aId j))
+          · rw [hT]; simp only [beq_self_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3_of_a
+              (fun x y z hx => svalHasScalar_evalIrTernaryLane_f16 O mm .lrp (Or.inr rfl) x y z hx) _ _ _ lane
+              (fun j => by have h := hRaw aId j; rw [hA16] at h; exact h)
         | .cmp =>
           dsimp only; apply hSetVal; intro lane
-          simp only [Bool.and_eq_true] at hPayOk
-          exact svalHasScalar_zipWith3
-            (fun x y z hy hz => by
-              cases x with
-              | vF32 xf =>
-                simp only [evalIrTernaryLane]
-                by_cases hC : O.fcmp .oge xf bitsZeroF32 = true <;> simp [hC, hy, hz]
-              | _ => simp [evalIrTernaryLane, svalHasScalar])
-            _ _ _ lane
-            (fun j => svalHasScalar_compat hPayOk.1 (hRd bId j))
-            (fun j => svalHasScalar_compat hPayOk.2 (hRd cId j))
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hPayOk
+          have hCmpElem : ∀ (t : ScalarType) (x y z : SVal), svalHasScalar t y → svalHasScalar t z →
+              svalHasScalar t (evalIrTernaryLane O mm .cmp x y z) := fun t x y z hy hz => by
+            cases x with
+            | vF16 xf => simp only [evalIrTernaryLane]; by_cases hC' : O.fcmp16 .oge xf bitsZeroF16 = true <;> simp [hC', hy, hz]
+            | vF32 xf => simp only [evalIrTernaryLane]; by_cases hC' : O.fcmp .oge xf bitsZeroF32 = true <;> simp [hC', hy, hz]
+            | _ => simp [evalIrTernaryLane, svalHasScalar]
+          rcases hPayOk with ⟨⟨⟨hT, _⟩, hB16⟩, hC16⟩ | ⟨⟨hNot16, hB⟩, hC⟩
+          · rw [hT]; simp only [beq_self_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3 (hCmpElem .float16) _ _ _ lane
+              (fun j => by have h := hRaw bId j; rw [hB16] at h; exact h)
+              (fun j => by have h := hRaw cId j; rw [hC16] at h; exact h)
+          · simp only [beq_false_of_ne hNot16, Bool.false_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3 (hCmpElem inst.ty.scalar) _ _ _ lane
+              (fun j => svalHasScalar_compat hB (hRd bId j))
+              (fun j => svalHasScalar_compat hC (hRd cId j))
         | .cnd =>
           dsimp only; apply hSetVal; intro lane
-          simp only [Bool.and_eq_true] at hPayOk
-          exact svalHasScalar_zipWith3
-            (fun x y z hy hz => by
-              cases x with
-              | vF32 xf =>
-                simp only [evalIrTernaryLane]
-                by_cases hC : O.fcmp .ogt xf bitsHalfF32 = true <;> simp [hC, hy, hz]
-              | _ => simp [evalIrTernaryLane, svalHasScalar])
-            _ _ _ lane
-            (fun j => svalHasScalar_compat hPayOk.1 (hRd bId j))
-            (fun j => svalHasScalar_compat hPayOk.2 (hRd cId j))
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hPayOk
+          have hCndElem : ∀ (t : ScalarType) (x y z : SVal), svalHasScalar t y → svalHasScalar t z →
+              svalHasScalar t (evalIrTernaryLane O mm .cnd x y z) := fun t x y z hy hz => by
+            cases x with
+            | vF16 xf => simp only [evalIrTernaryLane]; by_cases hC' : O.fcmp16 .ogt xf bitsHalfF16 = true <;> simp [hC', hy, hz]
+            | vF32 xf => simp only [evalIrTernaryLane]; by_cases hC' : O.fcmp .ogt xf bitsHalfF32 = true <;> simp [hC', hy, hz]
+            | _ => simp [evalIrTernaryLane, svalHasScalar]
+          rcases hPayOk with ⟨⟨⟨hT, _⟩, hB16⟩, hC16⟩ | ⟨⟨hNot16, hB⟩, hC⟩
+          · rw [hT]; simp only [beq_self_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3 (hCndElem .float16) _ _ _ lane
+              (fun j => by have h := hRaw bId j; rw [hB16] at h; exact h)
+              (fun j => by have h := hRaw cId j; rw [hC16] at h; exact h)
+          · simp only [beq_false_of_ne hNot16, Bool.false_eq_true, ↓reduceIte]
+            exact svalHasScalar_zipWith3 (hCndElem inst.ty.scalar) _ _ _ lane
+              (fun j => svalHasScalar_compat hB (hRd bId j))
+              (fun j => svalHasScalar_compat hC (hRd cId j))
         | .select =>
-          simp only [Bool.and_eq_true] at hPayOk
-          have hBY := fun j => svalHasScalar_compat hPayOk.1 (hRd bId j)
-          have hCZ := fun j => svalHasScalar_compat hPayOk.2 (hRd cId j)
+          simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hPayOk
+          have hBY : ∀ j, svalHasScalar inst.ty.scalar
+              ((if inst.ty.scalar == .float16 then irSt.vals bId
+                else match (m.insts[bId]?.map (·.ty)).map ValueType.scalar with
+                     | some .float16 => (irSt.vals bId).map (toF32 O)
+                     | _ => irSt.vals bId).getD j .vUndef) := by
+            intro j
+            rcases hPayOk with ⟨⟨hT, hB16⟩, _⟩ | ⟨⟨hNot16, hB⟩, _⟩
+            · rw [hT]; simp only [beq_self_eq_true, ↓reduceIte]
+              have h := hRaw bId j; rw [hB16] at h; exact h
+            · simp only [beq_false_of_ne hNot16, Bool.false_eq_true, ↓reduceIte]
+              exact svalHasScalar_compat hB (hRd bId j)
+          have hCZ : ∀ j, svalHasScalar inst.ty.scalar
+              ((if inst.ty.scalar == .float16 then irSt.vals cId
+                else match (m.insts[cId]?.map (·.ty)).map ValueType.scalar with
+                     | some .float16 => (irSt.vals cId).map (toF32 O)
+                     | _ => irSt.vals cId).getD j .vUndef) := by
+            intro j
+            rcases hPayOk with ⟨⟨hT, _⟩, hC16⟩ | ⟨⟨hNot16, _⟩, hC⟩
+            · rw [hT]; simp only [beq_self_eq_true, ↓reduceIte]
+              have h := hRaw cId j; rw [hC16] at h; exact h
+            · simp only [beq_false_of_ne hNot16, Bool.false_eq_true, ↓reduceIte]
+              exact svalHasScalar_compat hC (hRd cId j)
           dsimp only
           by_cases h1 : ((irSt.vals aId).length == 1) = true
           · simp only [h1, ↓reduceIte]
@@ -810,49 +1252,33 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
                 | _ => simp [evalIrTernaryLane, svalHasScalar])
               _ _ _ lane hBY hCZ
       | swizzle src l0 l1 l2 l3 outLanes =>
+        have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
-        simp only [Option.map_map, Function.comp_def] at hRd ⊢
-        have hSv : ∀ k, svalHasScalar inst.ty.scalar
-            ((match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
-              | some .float16 => (irSt.vals src).map (toF32 O)
-              | _ => irSt.vals src).getD k .vUndef) :=
-          fun k => svalHasScalar_compat hPayOk (hRd src k)
-        cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
-        | none =>
-          simp only [hT] at hSv ⊢
+        by_cases h16 : (inst.ty.scalar == .float16) = true
+        · have h16Eq : inst.ty.scalar = .float16 := eq_of_beq h16
+          simp only [h16Eq, beq_self_eq_true, ↓reduceIte] at hPayOk ⊢
+          have hSv : ∀ k, svalHasScalar .float16 ((irSt.vals src).getD k .vUndef) := by
+            intro k; simpa [eq_of_beq hPayOk] using hRaw src k
           by_cases h1 : ((irSt.vals src).length == 1) = true
           · simp only [h1, ↓reduceIte]
-            apply hSetVal; intro lane
-            simp only [List.getD, List.getElem?_replicate]
+            apply hSetVal; intro lane; rw [h16Eq]; simp only [List.getD, List.getElem?_replicate]
             by_cases hlt : lane < outLanes
-            · simp only [hlt, ↓reduceIte, Option.getD_some]
-              simpa only [List.getD] using hSv 0
+            · simp only [hlt, ↓reduceIte, Option.getD_some]; simpa only [List.getD] using hSv 0
             · simp only [hlt, ↓reduceIte, Option.getD_none, svalHasScalar]
           · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-            apply hSetVal; intro lane
-            simp only [List.getD, List.getElem?_map]
+            apply hSetVal; intro lane; rw [h16Eq]; simp only [List.getD, List.getElem?_map]
             cases ([l0, l1, l2, l3].take outLanes)[lane]? with
             | none => simp only [Option.map_none, Option.getD_none, svalHasScalar]
             | some k => simp only [Option.map_some, Option.getD_some]; simpa only [List.getD] using hSv k
-        | some s =>
-          cases s with
-          | float16 =>
-            simp only [hT] at hSv ⊢
-            by_cases h1 : (((irSt.vals src).map (toF32 O)).length == 1) = true
-            · simp only [h1, ↓reduceIte]
-              apply hSetVal; intro lane
-              simp only [List.getD, List.getElem?_replicate]
-              by_cases hlt : lane < outLanes
-              · simp only [hlt, ↓reduceIte, Option.getD_some]
-                simpa only [List.getD] using hSv 0
-              · simp only [hlt, ↓reduceIte, Option.getD_none, svalHasScalar]
-            · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-              apply hSetVal; intro lane
-              simp only [List.getD, List.getElem?_map]
-              cases ([l0, l1, l2, l3].take outLanes)[lane]? with
-              | none => simp only [Option.map_none, Option.getD_none, svalHasScalar]
-              | some k => simp only [Option.map_some, Option.getD_some]; simpa only [List.getD, List.getElem?_map] using hSv k
-          | float32 | int32 | uint32 | bool | void =>
+        · simp only [h16, Bool.false_eq_true, ↓reduceIte] at hPayOk ⊢
+          simp only [Option.map_map, Function.comp_def] at hRd ⊢
+          have hSv : ∀ k, svalHasScalar inst.ty.scalar
+              ((match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+                | some .float16 => (irSt.vals src).map (toF32 O)
+                | _ => irSt.vals src).getD k .vUndef) :=
+            fun k => svalHasScalar_compat hPayOk (hRd src k)
+          cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+          | none =>
             simp only [hT] at hSv ⊢
             by_cases h1 : ((irSt.vals src).length == 1) = true
             · simp only [h1, ↓reduceIte]
@@ -867,40 +1293,97 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
               simp only [List.getD, List.getElem?_map]
               cases ([l0, l1, l2, l3].take outLanes)[lane]? with
               | none => simp only [Option.map_none, Option.getD_none, svalHasScalar]
-              | some k => simp only [Option.map_some, Option.getD_some]; simpa only [List.getD, List.getElem?_map] using hSv k
+              | some k => simp only [Option.map_some, Option.getD_some]; simpa only [List.getD] using hSv k
+          | some s =>
+            cases s with
+            | float16 =>
+              simp only [hT] at hSv ⊢
+              by_cases h1 : (((irSt.vals src).map (toF32 O)).length == 1) = true
+              · simp only [h1, ↓reduceIte]
+                apply hSetVal; intro lane
+                simp only [List.getD, List.getElem?_replicate]
+                by_cases hlt : lane < outLanes
+                · simp only [hlt, ↓reduceIte, Option.getD_some]
+                  simpa only [List.getD] using hSv 0
+                · simp only [hlt, ↓reduceIte, Option.getD_none, svalHasScalar]
+              · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+                apply hSetVal; intro lane
+                simp only [List.getD, List.getElem?_map]
+                cases ([l0, l1, l2, l3].take outLanes)[lane]? with
+                | none => simp only [Option.map_none, Option.getD_none, svalHasScalar]
+                | some k => simp only [Option.map_some, Option.getD_some]; simpa only [List.getD, List.getElem?_map] using hSv k
+            | float32 | int32 | uint32 | bool | void =>
+              simp only [hT] at hSv ⊢
+              by_cases h1 : ((irSt.vals src).length == 1) = true
+              · simp only [h1, ↓reduceIte]
+                apply hSetVal; intro lane
+                simp only [List.getD, List.getElem?_replicate]
+                by_cases hlt : lane < outLanes
+                · simp only [hlt, ↓reduceIte, Option.getD_some]
+                  simpa only [List.getD] using hSv 0
+                · simp only [hlt, ↓reduceIte, Option.getD_none, svalHasScalar]
+              · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+                apply hSetVal; intro lane
+                simp only [List.getD, List.getElem?_map]
+                cases ([l0, l1, l2, l3].take outLanes)[lane]? with
+                | none => simp only [Option.map_none, Option.getD_none, svalHasScalar]
+                | some k => simp only [Option.map_some, Option.getD_some]; simpa only [List.getD, List.getElem?_map] using hSv k
       | extractLane src k =>
+        have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         apply hSetVal; intro lane
-        cases lane with
-        | zero => exact svalHasScalar_compat hPayOk (hRd src k)
-        | succ _ => simp [List.getD, svalHasScalar]
+        by_cases h16 : (inst.ty.scalar == .float16) = true
+        · have h16Eq : inst.ty.scalar = .float16 := eq_of_beq h16
+          simp only [h16Eq, beq_self_eq_true, ↓reduceIte] at hPayOk ⊢
+          cases lane with
+          | zero => simpa [eq_of_beq hPayOk] using hRaw src k
+          | succ _ => simp [List.getD, svalHasScalar]
+        · simp only [h16, Bool.false_eq_true, ↓reduceIte] at hPayOk ⊢
+          cases lane with
+          | zero => exact svalHasScalar_compat hPayOk (hRd src k)
+          | succ _ => simp [List.getD, svalHasScalar]
       | constructVec e0 e1 e2 e3 cnt =>
+        have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         apply hSetVal; intro lane
         simp only [List.getD, List.getElem?_map]
         cases hE : ([e0, e1, e2, e3].take cnt)[lane]? with
         | none => trivial
         | some e =>
-          exact svalHasScalar_compat (List.all_eq_true.mp hPayOk e (List.mem_of_getElem? hE)) (hRd e 0)
+          have hP := List.all_eq_true.mp hPayOk e (List.mem_of_getElem? hE)
+          by_cases h16 : (inst.ty.scalar == .float16) = true
+          · have h16Eq : inst.ty.scalar = .float16 := eq_of_beq h16
+            simp only [h16Eq, beq_self_eq_true, ↓reduceIte] at hP ⊢
+            simpa [eq_of_beq hP] using hRaw e 0
+          · simp only [h16, Bool.false_eq_true, ↓reduceIte] at hP ⊢
+            exact svalHasScalar_compat hP (hRd e 0)
       | writeMaskMerge baseId valId mask =>
-        simp only [hp, instPayloadTypeOk, Bool.and_eq_true] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
+        have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
+        simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]
         apply hSetVal; intro lane
-        simp only [Option.map_map, Function.comp_def] at hRd ⊢
         unfold writeMaskMergeVec
         simp only [List.getD, List.getElem?_map]
         cases (List.range 4)[lane]? with
         | none => simp only [Option.map_none, Option.getD_none, svalHasScalar]
         | some c =>
           simp only [Option.map_some, Option.getD_some]
-          by_cases hm : (mask &&& (1 <<< c) != 0) = true
-          · simp only [hm, ↓reduceIte]
-            cases hT : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
-            | none => simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.2 (hRd valId c)
-            | some s => cases s <;> simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.2 (hRd valId c)
-          · simp only [hm, Bool.false_eq_true, ↓reduceIte]
-            cases hT : m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with
-            | none => simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.1 (hRd baseId c)
-            | some s => cases s <;> simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.1 (hRd baseId c)
+          by_cases h16 : (inst.ty.scalar == .float16) = true
+          · have h16Eq : inst.ty.scalar = .float16 := eq_of_beq h16
+            simp only [h16Eq, beq_self_eq_true, ↓reduceIte, Bool.and_eq_true] at hPayOk ⊢
+            by_cases hm : (mask &&& (1 <<< c) != 0) = true
+            · simp only [hm, ↓reduceIte]; simpa [eq_of_beq hPayOk.2] using hRaw valId c
+            · simp only [hm, Bool.false_eq_true, ↓reduceIte]; simpa [eq_of_beq hPayOk.1] using hRaw baseId c
+          · simp only [h16, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hPayOk ⊢
+            simp only [Option.map_map, Function.comp_def] at hRd ⊢
+            by_cases hm : (mask &&& (1 <<< c) != 0) = true
+            · simp only [hm, ↓reduceIte]
+              cases hT : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
+              | none => simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.2 (hRd valId c)
+              | some s => cases s <;> simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.2 (hRd valId c)
+            · simp only [hm, Bool.false_eq_true, ↓reduceIte]
+              cases hT : m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with
+              | none => simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.1 (hRd baseId c)
+              | some s => cases s <;> simpa only [hT, List.getD] using svalHasScalar_compat hPayOk.1 (hRd baseId c)
       | sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D =>
         simp only [hp, instPayloadTypeOk] at hPayOk ⊢; unfold evalIrInstNonPhi; simp only [hp]; unfold evalIrSampleVal
         cases hs : m.samplers[sid]? with
@@ -923,57 +1406,82 @@ theorem evalIrInst_preserves_typeWf (O : ExtOracle) (mm : MathMode) (env : Runti
             · simp only [h16, ↓reduceIte, List.getD, List.getElem?_map]
               cases (env.tileColor slot)[lane]? with | none => trivial | some s => cases s <;> simp [toF16, svalHasScalar]
           | none =>
-            simp only [hs, hf, Option.isSome_none, Bool.false_eq_true, ↓reduceIte,
-                       Bool.and_eq_true, beq_iff_eq] at hPayOk
+            simp only [hs, hf, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hPayOk
             simp only [IrModule.toCfg, hs, hf]
-            rcases hPayOk with ⟨hNotDH, hT32⟩
-            have hSmpF32 : ∀ k, k.isHalf = false → ∀ l, svalHasScalar .float32 ((O.sampleTex k).getD l .vUndef) := by
-              intro k hk l; simpa [hk] using hSmpTy k l
-            have hMapF16 : ∀ k l, svalHasScalar .float32 (((O.sampleTex k).map (sampleHalfToF32 O)).getD l .vUndef) := by
-              intro k l; simp only [List.getD, List.getElem?_map]
-              cases (O.sampleTex k)[l]? with | none => exact trivial | some s => cases s <;> simp [sampleHalfToF32, svalHasScalar]
-            by_cases hF4 : (kind == .fetch4 && sd.texType == .twoD) = true
-            · simp only [hF4, ↓reduceIte]
-              apply hSetVal; intro lane; rw [hT32]
-              match lane with
-              | 0 | 1 | 2 | 3 =>
-                simp only [List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
-                exact hSmpF32 _ rfl _
-              | _ + 4 => simp [List.getD, svalHasScalar]
-            · simp only [hF4, Bool.false_eq_true, ↓reduceIte]
-              by_cases hSh : sd.isShadow = true
-              · simp only [hSh, ↓reduceIte]
+            by_cases hHalfColor : (sd.isHalf && !sd.isDepth && !sd.isShadow && !(kind == .fetch4 && sd.texType == .twoD)) = true
+            · simp only [hHalfColor, ↓reduceIte, Bool.or_eq_true, beq_iff_eq] at hPayOk
+              simp only [Bool.and_eq_true, Bool.not_eq_true'] at hHalfColor
+              rcases hHalfColor with ⟨⟨⟨hHfT, hDF⟩, hShF⟩, hF4⟩
+              have hSmpF16 : ∀ k, k.isHalf = true → ∀ l, svalHasScalar .float16 ((O.sampleTex k).getD l .vUndef) := by
+                intro k hk l; simpa [hk] using hSmpTy k l
+              have hMapF16 : ∀ k l, svalHasScalar .float32 (((O.sampleTex k).map (sampleHalfToF32 O)).getD l .vUndef) := by
+                intro k l; simp only [List.getD, List.getElem?_map]
+                cases (O.sampleTex k)[l]? with | none => exact trivial | some s => cases s <;> simp [sampleHalfToF32, svalHasScalar]
+              simp only [hF4, hShF, hDF, Bool.false_eq_true, ↓reduceIte]
+              by_cases hGr : (kind == .grad) = true
+              · simp only [hGr, ↓reduceIte]
+                apply hSetVal; intro lane
+                rcases hPayOk with h32 | h16
+                · rw [h32]; simp only [hHfT, show (ScalarType.float32 == .float16) = false by decide, Bool.false_eq_true, ↓reduceIte]
+                  exact hMapF16 _ lane
+                · rw [h16]; simp only [hHfT, beq_self_eq_true, ↓reduceIte]
+                  exact hSmpF16 _ rfl lane
+              · simp only [hGr, Bool.false_eq_true, ↓reduceIte]
+                apply hSetVal; intro lane
+                rcases hPayOk with h32 | h16
+                · rw [h32]; simp only [hHfT, show (ScalarType.float32 == .float16) = false by decide, Bool.false_eq_true, ↓reduceIte]
+                  exact hMapF16 _ lane
+                · rw [h16]; simp only [hHfT, beq_self_eq_true, ↓reduceIte]
+                  exact hSmpF16 _ rfl lane
+            · simp only [hHalfColor, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hPayOk
+              rcases hPayOk with ⟨hNotDH, hT32⟩
+              have hSmpF32 : ∀ k, k.isHalf = false → ∀ l, svalHasScalar .float32 ((O.sampleTex k).getD l .vUndef) := by
+                intro k hk l; simpa [hk] using hSmpTy k l
+              have hMapF16 : ∀ k l, svalHasScalar .float32 (((O.sampleTex k).map (sampleHalfToF32 O)).getD l .vUndef) := by
+                intro k l; simp only [List.getD, List.getElem?_map]
+                cases (O.sampleTex k)[l]? with | none => exact trivial | some s => cases s <;> simp [sampleHalfToF32, svalHasScalar]
+              by_cases hF4 : (kind == .fetch4 && sd.texType == .twoD) = true
+              · simp only [hF4, ↓reduceIte]
                 apply hSetVal; intro lane; rw [hT32]
-                by_cases hlt : lane < 4 <;> simp only [List.getD, List.getElem?_replicate, hlt, ↓reduceIte, Option.getD_some, Option.getD_none, svalHasScalar]
-                exact hSmpF32 _ rfl 0
-              · simp only [hSh, Bool.false_eq_true, ↓reduceIte]
-                by_cases hGr : (kind == .grad) = true
-                · simp only [hGr, ↓reduceIte]
-                  cases hD : sd.isDepth
-                  · simp only [Bool.false_eq_true, ↓reduceIte]
-                    cases hHf : sd.isHalf
+                match lane with
+                | 0 | 1 | 2 | 3 =>
+                  simp only [List.getD, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some]
+                  exact hSmpF32 _ rfl _
+                | _ + 4 => simp [List.getD, svalHasScalar]
+              · simp only [hF4, Bool.false_eq_true, ↓reduceIte]
+                by_cases hSh : sd.isShadow = true
+                · simp only [hSh, ↓reduceIte]
+                  apply hSetVal; intro lane; rw [hT32]
+                  by_cases hlt : lane < 4 <;> simp only [List.getD, List.getElem?_replicate, hlt, ↓reduceIte, Option.getD_some, Option.getD_none, svalHasScalar]
+                  exact hSmpF32 _ rfl 0
+                · simp only [hSh, Bool.false_eq_true, ↓reduceIte]
+                  by_cases hGr : (kind == .grad) = true
+                  · simp only [hGr, ↓reduceIte]
+                    cases hD : sd.isDepth
                     · simp only [Bool.false_eq_true, ↓reduceIte]
-                      apply hSetVal; intro lane; rw [hT32]; exact hSmpF32 _ rfl lane
+                      cases hHf : sd.isHalf
+                      · simp only [Bool.false_eq_true, ↓reduceIte]
+                        apply hSetVal; intro lane; rw [hT32]; exact hSmpF32 _ rfl lane
+                      · simp only [↓reduceIte]
+                        apply hSetVal; intro lane; rw [hT32, show (ScalarType.float32 == .float16) = false by decide]; exact hMapF16 _ lane
                     · simp only [↓reduceIte]
-                      apply hSetVal; intro lane; rw [hT32]; exact hMapF16 _ lane
-                  · simp only [↓reduceIte]
-                    have hHf : sd.isHalf = false := by cases h : sd.isHalf <;> simp_all
-                    apply hSetVal; intro lane; rw [hT32]
-                    by_cases hlt : lane < 4 <;> simp only [List.getD, List.getElem?_replicate, hlt, ↓reduceIte, Option.getD_some, Option.getD_none, svalHasScalar]
-                    exact hSmpF32 _ hHf 0
-                · simp only [hGr, Bool.false_eq_true, ↓reduceIte]
-                  cases hD : sd.isDepth
-                  · simp only [Bool.false_eq_true, ↓reduceIte]
-                    cases hHf : sd.isHalf
+                      have hHf : sd.isHalf = false := by cases h : sd.isHalf <;> simp_all
+                      apply hSetVal; intro lane; rw [hT32]
+                      by_cases hlt : lane < 4 <;> simp only [List.getD, List.getElem?_replicate, hlt, ↓reduceIte, Option.getD_some, Option.getD_none, svalHasScalar]
+                      exact hSmpF32 _ hHf 0
+                  · simp only [hGr, Bool.false_eq_true, ↓reduceIte]
+                    cases hD : sd.isDepth
                     · simp only [Bool.false_eq_true, ↓reduceIte]
-                      apply hSetVal; intro lane; rw [hT32]; exact hSmpF32 _ rfl lane
+                      cases hHf : sd.isHalf
+                      · simp only [Bool.false_eq_true, ↓reduceIte]
+                        apply hSetVal; intro lane; rw [hT32]; exact hSmpF32 _ rfl lane
+                      · simp only [↓reduceIte]
+                        apply hSetVal; intro lane; rw [hT32, show (ScalarType.float32 == .float16) = false by decide]; exact hMapF16 _ lane
                     · simp only [↓reduceIte]
-                      apply hSetVal; intro lane; rw [hT32]; exact hMapF16 _ lane
-                  · simp only [↓reduceIte]
-                    have hHf : sd.isHalf = false := by cases h : sd.isHalf <;> simp_all
-                    apply hSetVal; intro lane; rw [hT32]
-                    by_cases hlt : lane < 4 <;> simp only [List.getD, List.getElem?_replicate, hlt, ↓reduceIte, Option.getD_some, Option.getD_none, svalHasScalar]
-                    exact hSmpF32 _ hHf 0
+                      have hHf : sd.isHalf = false := by cases h : sd.isHalf <;> simp_all
+                      apply hSetVal; intro lane; rw [hT32]
+                      by_cases hlt : lane < 4 <;> simp only [List.getD, List.getElem?_replicate, hlt, ↓reduceIte, Option.getD_some, Option.getD_none, svalHasScalar]
+                      exact hSmpF32 _ hHf 0
 
 -- ============================================================================
 -- General List / Lookup / Well-Formedness Helpers
@@ -1139,6 +1647,32 @@ private theorem symSWf_mkFsub {maxVer : Nat} {fm : Bool} {a b : SymS}
   unfold mkFsub; split
   · exact hb
   · exact ⟨ha, hb⟩
+
+private theorem symSWf_mkFsub16 {maxVer : Nat} {fm : Bool} {a b : SymS}
+    (ha : symSWf maxVer a) (hb : symSWf maxVer b) : symSWf maxVer (mkFsub16 fm a b) := by
+  unfold mkFsub16; split
+  · exact hb
+  · exact ⟨ha, hb⟩
+
+private theorem symSWf_mkFma16 {maxVer : Nat} {mm : MathMode} {a b c : SymS}
+    (ha : symSWf maxVer a) (hb : symSWf maxVer b) (hc : symSWf maxVer c) :
+    symSWf maxVer (mkFma16 mm a b c) := by
+  unfold mkFma16
+  cases a with
+  | bin op bx cx =>
+    cases op with
+    | fbin16 fop fm =>
+      cases fop <;> try exact ⟨ha, hb, hc⟩
+      dsimp only; split
+      · exact ⟨hb, ha.1, hc⟩
+      · exact ⟨ha, hb, hc⟩
+    | _ => exact ⟨ha, hb, hc⟩
+  | un op cx =>
+    cases op <;> try exact ⟨ha, hb, hc⟩
+    dsimp only; split
+    · exact ⟨hb, trivial, hc⟩
+    · exact ⟨ha, hb, hc⟩
+  | _ => exact ⟨ha, hb, hc⟩
 
 private theorem symSWf_mkFdiv {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat} {fm : Bool}
     {a b : SymS} (ha : symSWf maxVer a) (hb : symSWf maxVer b) :
@@ -1631,6 +2165,18 @@ private theorem symVWf_zipWith3_fma {maxVer : Nat} {mm : MathMode} :
     · exact symSWf_mkFma (hx x (by simp)) (hy y (by simp)) (hz z (by simp))
     · exact symVWf_zipWith3_fma (fun t ht => hx t (by simp [ht])) (fun t ht => hy t (by simp [ht])) (fun t ht => hz t (by simp [ht])) s hrest
 
+private theorem symVWf_zipWith3_fma16 {maxVer : Nat} {mm : MathMode} :
+    ∀ {xs ys zs : SymV}, symVWf maxVer xs → symVWf maxVer ys → symVWf maxVer zs →
+      symVWf maxVer (symZipWith3 (mkFma16 mm) xs ys zs)
+  | [], _, _, _, _, _ => fun _ h => by simp [symZipWith3] at h
+  | _ :: _, [], _, _, _, _ => fun _ h => by simp [symZipWith3] at h
+  | _ :: _, _ :: _, [], _, _, _ => fun _ h => by simp [symZipWith3] at h
+  | x :: xr, y :: yr, z :: zr, hx, hy, hz => by
+    intro s hs; simp only [symZipWith3, List.mem_cons] at hs
+    rcases hs with rfl | hrest
+    · exact symSWf_mkFma16 (hx x (by simp)) (hy y (by simp)) (hz z (by simp))
+    · exact symVWf_zipWith3_fma16 (fun t ht => hx t (by simp [ht])) (fun t ht => hy t (by simp [ht])) (fun t ht => hz t (by simp [ht])) s hrest
+
 private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {vlk : Nat → Nat → Nat}
     {fnName : String} {args : List SymVal} {res : SymVal}
     (hArgs : ∀ a ∈ args, symValWf maxVer a)
@@ -1647,7 +2193,8 @@ private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {vlk : Nat �
   by_cases h : (fnName == "air.discard_fragment") = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fabs" = true
-  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
+  · simp only [h, ↓reduceIte] at hCall; split at hCall <;>
+      (simp only [Option.some.injEq] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_rsqrt" = true
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkRsqVlk (hAV 0 t ht)
@@ -1677,7 +2224,8 @@ private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {vlk : Nat �
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact symSWf_mkFround (hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.saturate" = true
-  · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
+  · simp only [h, ↓reduceIte] at hCall; split at hCall <;>
+      (simp only [Option.some.injEq] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.dfdx" = true
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
@@ -1686,24 +2234,30 @@ private theorem symValWf_symAirCall {maxVer : Nat} {mm : MathMode} {vlk : Nat �
   · simp [h] at hCall; subst hCall; intro s hs; rcases List.mem_map.mp hs with ⟨t, ht, rfl⟩; exact hAV 0 t ht
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fmin" = true
-  · simp [h] at hCall; subst hCall; exact symVWf_zipWith_fminVlk (hAV 0) (hAV 1)
+  · simp only [h, ↓reduceIte] at hCall
+    split at hCall
+    · simp only [Option.some.injEq] at hCall; subst hCall; exact symVWf_zipWith_bin (hAV 0) (hAV 1)
+    · simp only [Option.some.injEq] at hCall; subst hCall; exact symVWf_zipWith_fminVlk (hAV 0) (hAV 1)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fmax" = true
-  · simp [h] at hCall; subst hCall; exact symVWf_zipWith_bin (hAV 0) (hAV 1)
+  · simp only [h, ↓reduceIte] at hCall; simp only [Option.some.injEq] at hCall; subst hCall; exact symVWf_zipWith_bin (hAV 0) (hAV 1)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fma" = true
-  · simp [h] at hCall; subst hCall; exact symVWf_zipWith3_fma (hAV 0) (hAV 1) (hAV 2)
+  · simp only [h, ↓reduceIte] at hCall
+    split at hCall
+    · simp only [Option.some.injEq] at hCall; subst hCall; exact symVWf_zipWith3_fma16 (hAV 0) (hAV 1) (hAV 2)
+    · simp only [Option.some.injEq] at hCall; subst hCall; exact symVWf_zipWith3_fma (hAV 0) (hAV 1) (hAV 2)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v2f32") = true
+  by_cases h : (fnName == "air.dot.v2f32" || fnName == "air.dot.v2f16") = true
   · simp [h] at hCall; subst hCall; intro s hs; simp at hs; subst hs
     exact ⟨symSWf_getD (hAV 0) 0, symSWf_getD (hAV 0) 1, symSWf_getD (hAV 1) 0, symSWf_getD (hAV 1) 1⟩
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v3f32") = true
+  by_cases h : (fnName == "air.dot.v3f32" || fnName == "air.dot.v3f16") = true
   · simp [h] at hCall; subst hCall; intro s hs; simp at hs; subst hs
     exact ⟨symSWf_getD (hAV 0) 0, symSWf_getD (hAV 0) 1, symSWf_getD (hAV 0) 2,
            symSWf_getD (hAV 1) 0, symSWf_getD (hAV 1) 1, symSWf_getD (hAV 1) 2⟩
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v4f32") = true
+  by_cases h : (fnName == "air.dot.v4f32" || fnName == "air.dot.v4f16") = true
   · simp [h] at hCall; subst hCall; intro s hs; simp at hs; subst hs
     exact ⟨symSWf_getD (hAV 0) 0, symSWf_getD (hAV 0) 1, symSWf_getD (hAV 0) 2, symSWf_getD (hAV 0) 3,
            symSWf_getD (hAV 1) 0, symSWf_getD (hAV 1) 1, symSWf_getD (hAV 1) 2, symSWf_getD (hAV 1) 3⟩
@@ -1854,7 +2408,8 @@ theorem evalSymS_symWriteMaskMerge (O : ExtOracle) (mm : MathMode) (env : Runtim
 
 theorem evalSymS_symIrUnaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
-    (op : UnaryKind) (srcTy : ScalarType) (s : SymS) :
+    (op : UnaryKind) (srcTy : ScalarType) (s : SymS)
+    (hNotF16 : (op = .neg ∨ op = .abs ∨ op = .saturate) → ∀ x, evalSymS O mm env irE hist s ≠ .vF16 x) :
     evalSymS O mm env irE hist (symIrUnaryLane mm op srcTy s) =
       evalIrUnaryLane O mm op srcTy (evalSymS O mm env irE hist s) := by
   cases op with
@@ -1914,10 +2469,39 @@ theorem evalSymS_symIrUnaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Math
     rw [evalSymS_mkExp2 O hL]
     simp only [evalSymS, evalSymUnary]
     cases evalSymS O mm env irE hist s <;> rfl
+  | neg =>
+    unfold symIrUnaryLane evalIrUnaryLane
+    simp only [Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymUnary]
+    cases hs : evalSymS O mm env irE hist s with
+    | vF16 x => exact absurd hs (hNotF16 (Or.inl rfl) x)
+    | vBool _ | vI32 _ | vF32 _ | vUndef => rfl
+  | abs =>
+    unfold symIrUnaryLane evalIrUnaryLane
+    simp only [Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymUnary]
+    cases hs : evalSymS O mm env irE hist s with
+    | vF16 x => exact absurd hs (hNotF16 (Or.inr (Or.inl rfl)) x)
+    | vBool _ | vI32 _ | vF32 _ | vUndef => rfl
+  | saturate =>
+    unfold symIrUnaryLane evalIrUnaryLane
+    simp only [Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymUnary]
+    cases hs : evalSymS O mm env irE hist s with
+    | vF16 x => exact absurd hs (hNotF16 (Or.inr (Or.inr rfl)) x)
+    | vBool _ | vI32 _ | vF32 _ | vUndef => rfl
   | _ =>
     unfold symIrUnaryLane evalIrUnaryLane
     simp only [evalSymS, evalSymUnary]
     cases evalSymS O mm env irE hist s <;> rfl
+
+theorem evalSymS_symIrUnaryLane_f16 (O : ExtOracle) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : UnaryKind) (hOp : op = .neg ∨ op = .abs ∨ op = .saturate)
+    (srcTy : ScalarType) (s : SymS)
+    (hF16 : svalHasScalar .float16 (evalSymS O mm env irE hist s)) :
+    evalSymS O mm env irE hist (symIrUnaryLane mm op srcTy s true) =
+      evalIrUnaryLane O mm op srcTy (evalSymS O mm env irE hist s) := by
+  rcases hOp with rfl | rfl | rfl <;>
+    simp only [symIrUnaryLane, evalIrUnaryLane, ↓reduceIte, evalSymS, evalSymUnary] <;>
+    cases hs : evalSymS O mm env irE hist s <;> rw [hs] at hF16 <;> simp only [svalHasScalar] at hF16 <;> try contradiction <;> rfl
 
 private theorem evalSymS_symIrBinaryLane_f32 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
@@ -1988,9 +2572,30 @@ theorem evalSymS_symIrBinaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Mat
       cases hb : evalSymS O mm env irE hist b <;> rw [hb] at hB <;> simp [postF32, svalHasScalar] at hB ⊢
     cases op <;> simp [symIrBinaryLane, evalIrBinaryLane, ScalarType.isFloat, evalSymS, evalSymLeaf, evalSymBinary, haU, hbU]
 
+theorem evalSymS_symIrBinaryLane_f16 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
+    (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : BinaryKind)
+    (hOp : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge ∨
+           op = .eq ∨ op = .ne ∨ op = .gt ∨ op = .ge ∨ op = .lt ∨ op = .le)
+    (a b : SymS)
+    (hA : svalHasScalar .float16 (evalSymS O mm env irE hist a))
+    (hB : svalHasScalar .float16 (evalSymS O mm env irE hist b)) :
+    evalSymS O mm env irE hist (symIrBinaryLane mm op .float16 a b true) =
+      evalIrBinaryLane O mm op .float16
+        (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b) := by
+  have _ := hB
+  rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp only [symIrBinaryLane, evalIrBinaryLane, ↓reduceIte]
+  all_goals (try rw [evalSymS_mkFsub16 O hL])
+  all_goals (simp only [evalSymS, evalSymBinary])
+  all_goals (
+    cases ha : evalSymS O mm env irE hist a <;> cases hb : evalSymS O mm env irE hist b <;>
+    rw [ha] at hA <;> try (rw [hb] at hB) <;> simp only [svalHasScalar] at hA hB <;> first | contradiction | rfl)
+
 theorem evalSymS_symIrTernaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
-    (op : TernaryKind) (a b c : SymS) :
+    (op : TernaryKind) (a b c : SymS)
+    (hNotF16 : ∀ x, evalSymS O mm env irE hist a ≠ .vF16 x) :
     evalSymS O mm env irE hist (symIrTernaryLane mm op a b c) =
       evalIrTernaryLane O mm op
         (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b)
@@ -1998,32 +2603,85 @@ theorem evalSymS_symIrTernaryLane (O : ExtOracle) (hL : LawfulOracle O) (mm : Ma
   cases op with
   | mad =>
     unfold symIrTernaryLane evalIrTernaryLane
+    simp only [Bool.false_eq_true, ↓reduceIte]
     rw [evalSymS_mkFma O hL mm]
     simp only [evalSymS, evalSymTernary]
-    cases evalSymS O mm env irE hist a <;>
-      try (cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl)
+    cases ha : evalSymS O mm env irE hist a with
+    | vF16 x => exact absurd ha (hNotF16 x)
+    | vBool _ | vI32 _ | vF32 _ | vUndef =>
+      cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl
+  | lrp =>
+    simp only [symIrTernaryLane, evalIrTernaryLane, Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymTernary]
+    cases ha : evalSymS O mm env irE hist a with
+    | vF16 x => exact absurd ha (hNotF16 x)
+    | vBool _ | vI32 _ | vF32 _ | vUndef =>
+      cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl
   | cmp =>
     unfold symIrTernaryLane evalIrTernaryLane
+    simp only [Bool.false_eq_true, ↓reduceIte]
     by_cases hbc : (b = sF32 bitsOneF32 ∧ c = sF32 bitsZeroF32)
     · rcases hbc with ⟨rfl, rfl⟩
       simp only [decide_true, Bool.and_self, ↓reduceIte, evalSymS, evalSymLeaf, evalSymBinary,
                  ExtOracle.sgeD3d9]
-      cases evalSymS O mm env irE hist a with
+      cases ha : evalSymS O mm env irE hist a with
       | vF32 x => cases hc : O.fcmp .oge x bitsZeroF32 <;> simp [hc]
-      | _ => rfl
+      | vF16 x => exact absurd ha (hNotF16 x)
+      | vBool _ | vI32 _ | vUndef => rfl
     · have hf : (decide (b = sF32 bitsOneF32) && decide (c = sF32 bitsZeroF32)) = false := by
         cases hb : decide (b = sF32 bitsOneF32) <;> cases hc : decide (c = sF32 bitsZeroF32) <;> simp
         exact absurd ⟨of_decide_eq_true hb, of_decide_eq_true hc⟩ hbc
       simp only [hf, Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymTernary]
-      cases evalSymS O mm env irE hist a <;> rfl
+      cases ha : evalSymS O mm env irE hist a with
+      | vF16 x => exact absurd ha (hNotF16 x)
+      | vBool _ | vI32 _ | vF32 _ | vUndef => rfl
+  | cnd =>
+    simp only [symIrTernaryLane, evalIrTernaryLane, Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymTernary]
+    cases ha : evalSymS O mm env irE hist a with
+    | vF16 x => exact absurd ha (hNotF16 x)
+    | vBool _ | vI32 _ | vF32 _ | vUndef => rfl
   | select =>
     simp only [symIrTernaryLane, evalIrTernaryLane, evalSymS, evalSymTernary]
     cases evalSymS O mm env irE hist a <;> try rfl
     rename_i bv; cases bv <;> rfl
-  | _ =>
-    simp only [symIrTernaryLane, evalIrTernaryLane, evalSymS, evalSymLeaf, evalSymTernary] <;>
-    cases evalSymS O mm env irE hist a <;>
-    try (cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl)
+  | dp2Add =>
+    simp only [symIrTernaryLane, evalIrTernaryLane, evalSymS, evalSymLeaf]
+
+theorem evalSymS_symIrTernaryLane_f16 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode) (env : RuntimeEnv)
+    (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : TernaryKind) (a b c : SymS)
+    (hA : svalHasScalar .float16 (evalSymS O mm env irE hist a))
+    (hOp : op = .mad ∨ op = .lrp ∨ op = .cmp ∨ op = .cnd) :
+    evalSymS O mm env irE hist (symIrTernaryLane mm op a b c true) =
+      evalIrTernaryLane O mm op
+        (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b)
+        (evalSymS O mm env irE hist c) := by
+  rcases hOp with rfl | rfl | rfl | rfl
+  · unfold symIrTernaryLane evalIrTernaryLane
+    simp only [↓reduceIte]
+    rw [evalSymS_mkFma16 O hL mm]
+    simp only [evalSymS, evalSymTernary]
+    cases ha : evalSymS O mm env irE hist a <;> rw [ha] at hA <;> simp only [svalHasScalar] at hA <;> try contradiction
+    all_goals (cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl)
+  · simp only [symIrTernaryLane, evalIrTernaryLane, ↓reduceIte, evalSymS, evalSymTernary]
+    cases ha : evalSymS O mm env irE hist a <;> rw [ha] at hA <;> simp only [svalHasScalar] at hA <;> try contradiction
+    all_goals (cases evalSymS O mm env irE hist b <;> cases evalSymS O mm env irE hist c <;> rfl)
+  · unfold symIrTernaryLane evalIrTernaryLane
+    simp only [↓reduceIte]
+    by_cases hbc : (b = sF16 bitsOneF16 ∧ c = sF16 bitsZeroF16)
+    · rcases hbc with ⟨rfl, rfl⟩
+      simp only [decide_true, Bool.and_self, ↓reduceIte, evalSymS, evalSymLeaf, evalSymBinary,
+                 ExtOracle.sge16D3d9]
+      cases ha : evalSymS O mm env irE hist a with
+      | vF16 x => cases hc : O.fcmp16 .oge x bitsZeroF16 <;> simp [hc]
+      | vUndef => rfl
+      | vBool _ | vI32 _ | vF32 _ => rw [ha] at hA; try exact hA.elim
+    · have hf : (decide (b = sF16 bitsOneF16) && decide (c = sF16 bitsZeroF16)) = false := by
+        cases hb : decide (b = sF16 bitsOneF16) <;> cases hc : decide (c = sF16 bitsZeroF16) <;> simp
+        exact absurd ⟨of_decide_eq_true hb, of_decide_eq_true hc⟩ hbc
+      simp only [hf, Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymTernary]
+      cases ha : evalSymS O mm env irE hist a <;> rw [ha] at hA <;> simp only [svalHasScalar] at hA <;> first | contradiction | rfl
+  · simp only [symIrTernaryLane, evalIrTernaryLane, ↓reduceIte, evalSymS, evalSymTernary]
+    cases ha : evalSymS O mm env irE hist a <;> rw [ha] at hA <;> simp only [svalHasScalar] at hA <;> first | contradiction | rfl
 
 -- ============================================================================
 -- Symbolic `sampleTex` Soundness & Well-Formedness
@@ -2291,8 +2949,7 @@ private theorem evalSymV_symExecIrSample (O : ExtOracle) (mm : MathMode) (env : 
                 refine Eq.trans ?_ (h4Vec _)
                 exact List.map_congr_left (fun lane _ => by
                   simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using hM lane)
-              · simp only [hh, ↓reduceIte, evalSymV, List.map_map, Function.comp_def] at hM ⊢
-                let f16 := sampleHalfToF32 O
+              · simp only [hh, ↓reduceIte] at hM ⊢
                 let keyH : SampleKey :=
                   { samplerIdx := sd.index, kind := .grad, texType := sd.texType,
                     isDepth := false, isShadow := false, isHalf := true,
@@ -2300,21 +2957,31 @@ private theorem evalSymV_symExecIrSample (O : ExtOracle) (mm : MathMode) (env : 
                     ddx := some (((dxv.map (evalSymV O mm env irE hist)).getD []).take needLanes),
                     ddy := some (((dyv.map (evalSymV O mm env irE hist)).getD []).take needLanes),
                     shadowRef := none }
-                have hExt : ∀ lane, evalSymS O mm env irE hist
-                    (.un .fpExt (mkSampleSym sd.index .grad sd.texType false false true coordFinalS none
-                      (some ((dxv.getD []).take needLanes)) (some ((dyv.getD []).take needLanes)) lane)) =
-                    f16 ((O.sampleTex keyH).getD lane .vUndef) := by
-                  intro lane; simp only [evalSymS, evalSymUnary, hM lane, f16, sampleHalfToF32, keyH]
-                  cases (O.sampleTex keyH).getD lane .vUndef <;> rfl
-                have hRhs : (O.sampleTex keyH).map f16 =
-                    (List.range 4).map (fun lane => f16 ((O.sampleTex keyH).getD lane .vUndef)) := by
-                  rw [← h4Vec keyH, List.map_map]; rfl
-                dsimp only [keyH, coordFinalV, coord2V, baseCoordV, doProj, needLanes, evalSymV] at hRhs hExt
-                simp only [hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte] at hRhs hExt
-                simp only [Bool.false_or]
-                rw [hRhs]
-                exact List.map_congr_left (fun lane _ => by
-                  simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using hExt lane)
+                by_cases hOut : (outScalar == .float16) = true
+                · simp only [hOut, ↓reduceIte, evalSymV, List.map_map, Function.comp_def]
+                  refine Eq.trans ?_ (h4Vec _)
+                  exact List.map_congr_left (fun lane _ => by
+                    have hL := hM lane
+                    dsimp only [keyH, coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, evalSymV] at hL ⊢
+                    try simp only [hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte] at hL ⊢
+                    try exact hL)
+                · simp only [hOut, Bool.false_eq_true, ↓reduceIte, evalSymV, List.map_map, Function.comp_def]
+                  let f16 := sampleHalfToF32 O
+                  have hExt : ∀ lane, evalSymS O mm env irE hist
+                      (.un .fpExt (mkSampleSym sd.index .grad sd.texType false false true coordFinalS none
+                        (some ((dxv.getD []).take needLanes)) (some ((dyv.getD []).take needLanes)) lane)) =
+                      f16 ((O.sampleTex keyH).getD lane .vUndef) := by
+                    intro lane; simp only [evalSymS, evalSymUnary, hM lane, f16, sampleHalfToF32, keyH]
+                    cases (O.sampleTex keyH).getD lane .vUndef <;> rfl
+                  have hRhs : (O.sampleTex keyH).map f16 =
+                      (List.range 4).map (fun lane => f16 ((O.sampleTex keyH).getD lane .vUndef)) := by
+                    rw [← h4Vec keyH, List.map_map]; rfl
+                  dsimp only [keyH, coordFinalV, coord2V, baseCoordV, doProj, needLanes, evalSymV] at hRhs hExt
+                  simp only [hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte] at hRhs hExt
+                  simp only [Bool.false_or]
+                  rw [hRhs]
+                  exact List.map_congr_left (fun lane _ => by
+                    simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using hExt lane)
             · simp only [hd, ↓reduceIte, evalSymV, List.map_replicate] at hM ⊢
               simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using congrArg (List.replicate 4) (hM 0)
           · simp only [hGr, Bool.false_eq_true, ↓reduceIte]
@@ -2341,30 +3008,39 @@ private theorem evalSymV_symExecIrSample (O : ExtOracle) (mm : MathMode) (env : 
                 refine Eq.trans ?_ (h4Vec _)
                 exact List.map_congr_left (fun lane _ => by
                   simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using hM lane)
-              · simp only [hh, ↓reduceIte, evalSymV, List.map_map, Function.comp_def] at hM ⊢
-                let f16 := sampleHalfToF32 O
+              · simp only [hh, ↓reduceIte] at hM ⊢
                 let keyH : SampleKey :=
                   { samplerIdx := sd.index, kind := if kind == .lod then .lod else .plain,
                     texType := sd.texType, isDepth := false, isShadow := false, isHalf := true,
                     coord := coordFinalV,
                     biasOrLod := some (((bv.map (evalSymV O mm env irE hist)).map (fun v => v.getD 0 .vUndef)).getD (.vF32 bitsZeroF32)),
                     ddx := none, ddy := none, shadowRef := none }
-                have hExt : ∀ lane, evalSymS O mm env irE hist
-                    (.un .fpExt (mkSampleSym sd.index (if kind == .lod then .lod else .plain) sd.texType
-                      false false true coordFinalS
-                      (some ((bv.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32))) none none lane)) =
-                    f16 ((O.sampleTex keyH).getD lane .vUndef) := by
-                  intro lane; simp only [evalSymS, evalSymUnary, hM lane, f16, sampleHalfToF32, keyH]
-                  cases (O.sampleTex keyH).getD lane .vUndef <;> rfl
-                have hRhs : (O.sampleTex keyH).map f16 =
-                    (List.range 4).map (fun lane => f16 ((O.sampleTex keyH).getD lane .vUndef)) := by
-                  rw [← h4Vec keyH, List.map_map]; rfl
-                dsimp only [keyH, coordFinalV, coord2V, baseCoordV, doProj, needLanes, evalSymV] at hRhs hExt
-                simp only [hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte] at hRhs hExt
-                simp only [Bool.false_or]
-                rw [hRhs]
-                exact List.map_congr_left (fun lane _ => by
-                  simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using hExt lane)
+                by_cases hOut : (outScalar == .float16) = true
+                · simp only [hOut, ↓reduceIte, evalSymV, List.map_map, Function.comp_def]
+                  refine Eq.trans ?_ (h4Vec _)
+                  exact List.map_congr_left (fun lane _ => by
+                    have hL := hM lane
+                    dsimp only [keyH, coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, evalSymV] at hL ⊢
+                    try simp only [hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte] at hL ⊢
+                    try exact hL)
+                · simp only [hOut, Bool.false_eq_true, ↓reduceIte, evalSymV, List.map_map, Function.comp_def]
+                  let f16 := sampleHalfToF32 O
+                  have hExt : ∀ lane, evalSymS O mm env irE hist
+                      (.un .fpExt (mkSampleSym sd.index (if kind == .lod then .lod else .plain) sd.texType
+                        false false true coordFinalS
+                        (some ((bv.map (fun v => v.getD 0 sUndef)).getD (sF32 bitsZeroF32))) none none lane)) =
+                      f16 ((O.sampleTex keyH).getD lane .vUndef) := by
+                    intro lane; simp only [evalSymS, evalSymUnary, hM lane, f16, sampleHalfToF32, keyH]
+                    cases (O.sampleTex keyH).getD lane .vUndef <;> rfl
+                  have hRhs : (O.sampleTex keyH).map f16 =
+                      (List.range 4).map (fun lane => f16 ((O.sampleTex keyH).getD lane .vUndef)) := by
+                    rw [← h4Vec keyH, List.map_map]; rfl
+                  dsimp only [keyH, coordFinalV, coord2V, baseCoordV, doProj, needLanes, evalSymV] at hRhs hExt
+                  simp only [hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte] at hRhs hExt
+                  simp only [Bool.false_or]
+                  rw [hRhs]
+                  exact List.map_congr_left (fun lane _ => by
+                    simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using hExt lane)
             · simp only [hd, ↓reduceIte, evalSymV, List.map_replicate] at hM ⊢
               simpa only [coordFinalS, coordFinalV, coord2S, coord2V, baseCoordS, baseCoordV, doProj, needLanes, hShF, Bool.false_eq_true, Bool.false_or, ↓reduceIte, evalSymV] using congrArg (List.replicate 4) (hM 0)
 
@@ -2489,10 +3165,16 @@ private theorem symVWf_symExecIrSample {maxVer : Nat} {mm : MathMode} {cfg : IrM
                 rcases hs with ⟨lane, _, rfl⟩
                 simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
               · simp only [↓reduceIte]
-                intro s hs; simp only [List.mem_map, List.mem_range] at hs
-                rcases hs with ⟨lane, _, rfl⟩
-                dsimp only [symSWf]
-                simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
+                by_cases hOut : (outScalar == .float16) = true
+                · simp only [hOut, ↓reduceIte]
+                  intro s hs; simp only [List.mem_map, List.mem_range] at hs
+                  rcases hs with ⟨lane, _, rfl⟩
+                  simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
+                · simp only [hOut, Bool.false_eq_true, ↓reduceIte]
+                  intro s hs; simp only [List.mem_map, List.mem_range] at hs
+                  rcases hs with ⟨lane, _, rfl⟩
+                  dsimp only [symSWf]
+                  simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
             · simp only [↓reduceIte]
               intro s hs; simp only [List.mem_replicate] at hs; rcases hs with ⟨_, rfl⟩
               simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk 0
@@ -2511,10 +3193,16 @@ private theorem symVWf_symExecIrSample {maxVer : Nat} {mm : MathMode} {cfg : IrM
                 rcases hs with ⟨lane, _, rfl⟩
                 simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
               · simp only [↓reduceIte]
-                intro s hs; simp only [List.mem_map, List.mem_range] at hs
-                rcases hs with ⟨lane, _, rfl⟩
-                dsimp only [symSWf]
-                simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
+                by_cases hOut : (outScalar == .float16) = true
+                · simp only [hOut, ↓reduceIte]
+                  intro s hs; simp only [List.mem_map, List.mem_range] at hs
+                  rcases hs with ⟨lane, _, rfl⟩
+                  simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
+                · simp only [hOut, Bool.false_eq_true, ↓reduceIte]
+                  intro s hs; simp only [List.mem_map, List.mem_range] at hs
+                  rcases hs with ⟨lane, _, rfl⟩
+                  dsimp only [symSWf]
+                  simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, hHf, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk lane
             · simp only [↓reduceIte]
               intro s hs; simp only [List.mem_replicate] at hs; rcases hs with ⟨_, rfl⟩
               simpa only [coordFinalS, coord2S, baseCoordS, doProj, needLanes, hSh, hD, Bool.false_eq_true, Bool.false_or, ↓reduceIte] using hMk 0
@@ -2690,25 +3378,68 @@ private theorem zipWith_congr {α β γ : Type} (f : α → β → γ) {a a' : L
     (ha : a = a') (hb : b = b') : List.zipWith f a b = List.zipWith f a' b' := by
   subst ha; subst hb; rfl
 
+private theorem evalCrs16_congr (O : ExtOracle) (mm : MathMode) {a a' b b' : VecVal} (ha : a = a') (hb : b = b') :
+    [evalSymBinary O mm (.fbin16 .sub (mm == .fastMath))
+       (evalSymBinary O mm (.fbin16 .mul (mm == .fastMath)) (a.getD 1 .vUndef) (b.getD 2 .vUndef))
+       (evalSymBinary O mm (.fbin16 .mul (mm == .fastMath)) (a.getD 2 .vUndef) (b.getD 1 .vUndef)),
+     evalSymBinary O mm (.fbin16 .sub (mm == .fastMath))
+       (evalSymBinary O mm (.fbin16 .mul (mm == .fastMath)) (a.getD 2 .vUndef) (b.getD 0 .vUndef))
+       (evalSymBinary O mm (.fbin16 .mul (mm == .fastMath)) (a.getD 0 .vUndef) (b.getD 2 .vUndef)),
+     evalSymBinary O mm (.fbin16 .sub (mm == .fastMath))
+       (evalSymBinary O mm (.fbin16 .mul (mm == .fastMath)) (a.getD 0 .vUndef) (b.getD 1 .vUndef))
+       (evalSymBinary O mm (.fbin16 .mul (mm == .fastMath)) (a.getD 1 .vUndef) (b.getD 0 .vUndef)),
+     .vF16 bitsZeroF16] =
+    [evalFbin16S O .sub (mm == .fastMath) (evalFbin16S O .mul (mm == .fastMath) (a'.getD 1 .vUndef) (b'.getD 2 .vUndef)) (evalFbin16S O .mul (mm == .fastMath) (a'.getD 2 .vUndef) (b'.getD 1 .vUndef)),
+     evalFbin16S O .sub (mm == .fastMath) (evalFbin16S O .mul (mm == .fastMath) (a'.getD 2 .vUndef) (b'.getD 0 .vUndef)) (evalFbin16S O .mul (mm == .fastMath) (a'.getD 0 .vUndef) (b'.getD 2 .vUndef)),
+     evalFbin16S O .sub (mm == .fastMath) (evalFbin16S O .mul (mm == .fastMath) (a'.getD 0 .vUndef) (b'.getD 1 .vUndef)) (evalFbin16S O .mul (mm == .fastMath) (a'.getD 1 .vUndef) (b'.getD 0 .vUndef)),
+     .vF16 bitsZeroF16] := by
+  subst ha; subst hb
+  have hf : ∀ op fm x y, evalSymBinary O mm (.fbin16 op fm) x y = evalFbin16S O op fm x y := by
+    intro op fm x y; cases x <;> cases y <;> rfl
+  simp only [hf]
+
 private theorem evalSymS_symIrBinaryLane_untyped (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
     (op : BinaryKind) (lhsTy : ScalarType) (a b : SymS)
+    (hNotF16 : ∀ x, evalSymS O mm env irE hist a ≠ .vF16 x)
     (hop : op = .div ∨ op = .min ∨ op = .max ∨ op = .pow ∨ op = .slt ∨ op = .sge ∨ op = .bitAnd ∨ op = .shr) :
     evalSymS O mm env irE hist (symIrBinaryLane mm op lhsTy a b) =
       evalIrBinaryLane O mm op lhsTy (evalSymS O mm env irE hist a) (evalSymS O mm env irE hist b) := by
   rcases hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [symIrBinaryLane, evalIrBinaryLane, evalSymS, evalSymBinary] <;>
-    cases evalSymS O mm env irE hist a <;> cases evalSymS O mm env irE hist b <;> rfl
+    simp only [symIrBinaryLane, evalIrBinaryLane, Bool.false_eq_true, ↓reduceIte, evalSymS, evalSymBinary] <;>
+    (cases ha : evalSymS O mm env irE hist a with
+     | vF16 x => exact absurd ha (hNotF16 x)
+     | vBool _ | vI32 _ | vF32 _ | vUndef => cases evalSymS O mm env irE hist b <;> rfl)
 
 private theorem evalSymS_zipWith_bin_untyped (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
     (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
     (op : BinaryKind) (lhsTy : ScalarType) (xs ys : SymV)
+    (hNotF16 : ∀ x ∈ xs, ∀ w, evalSymS O mm env irE hist x ≠ .vF16 w)
     (hop : op = .div ∨ op = .min ∨ op = .max ∨ op = .pow ∨ op = .slt ∨ op = .sge ∨ op = .bitAnd ∨ op = .shr) :
     evalSymV O mm env irE hist (List.zipWith (symIrBinaryLane mm op lhsTy) xs ys) =
     List.zipWith (evalIrBinaryLane O mm op lhsTy)
-      (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) :=
-  evalSymS_zipWith_2 O mm env irE hist (symIrBinaryLane mm op lhsTy) (evalIrBinaryLane O mm op lhsTy)
-    (fun x y => evalSymS_symIrBinaryLane_untyped O mm env irE hist op lhsTy x y hop) xs ys
+      (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) := by
+  induction xs generalizing ys with
+  | nil => rfl
+  | cons x xr ih =>
+    cases ys with
+    | nil => rfl
+    | cons y yr =>
+      simp only [List.zipWith_cons_cons, evalSymV, List.map_cons]
+      rw [evalSymS_symIrBinaryLane_untyped O mm env irE hist op lhsTy x y (hNotF16 x (by simp)) hop]
+      exact congrArg (List.cons _) (ih yr (fun t ht => hNotF16 t (by simp [ht])))
+
+private theorem evalDp2Add16_congr (O : ExtOracle) (mm : MathMode) {a a' b b' c c' : VecVal}
+    (ha : a = a') (hb : b = b') (hc : c = c') :
+    [evalSymBinary O mm (.fbin16 .add (mm == .fastMath))
+       (evalFdot2S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (b.getD 0 .vUndef) (b.getD 1 .vUndef))
+       (c.getD 0 .vUndef)] =
+    [evalFbin16S O .add (mm == .fastMath)
+       (evalFdot2S O (a'.getD 0 .vUndef) (a'.getD 1 .vUndef) (b'.getD 0 .vUndef) (b'.getD 1 .vUndef))
+       (c'.getD 0 .vUndef)] := by
+  subst ha; subst hb; subst hc
+  cases (evalFdot2S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (b.getD 0 .vUndef) (b.getD 1 .vUndef)) <;>
+    cases c.getD 0 .vUndef <;> rfl
 
 private theorem evalDp2Add_congr (O : ExtOracle) (mm : MathMode) {a a' b b' c c' : VecVal}
     (ha : a = a') (hb : b = b') (hc : c = c') :
@@ -3282,6 +4013,420 @@ private theorem symExecIrInst_sound_storeScratch (O : ExtOracle) (mm : MathMode)
           | none => exact hValsEq valId v0 hV0
           | some s => cases s <;> first | exact hValsEq valId v0 hV0 | (dsimp only; rw [← hValsEq valId v0 hV0]; simp only [evalSymV, List.map_map, Function.comp_def]; apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl)
 
+private theorem symIrState_ok_true_eq (s : SymIrState) (h : s.ok = true) (v : List (Nat × SymV)) :
+    ({ s with vals := v, ok := true } : SymIrState) = { s with vals := v } := by
+  cases s; cases h; rfl
+
+private theorem symIrState_setVals_eq (s : SymIrState) (h : s.ok = true) (id : Nat) (v : SymV) :
+    ({ vals := symIrSet s.vals id v, scratchLog := s.scratchLog, outputs := s.outputs,
+       discarded := s.discarded, ok := true } : SymIrState) =
+    { s with vals := symIrSet s.vals id v } := by
+  cases s; cases h; rfl
+
+private theorem evalSymV_zipWith_f16 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : BinaryKind)
+    (hOp16 : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .min ∨ op = .max ∨ op = .slt ∨ op = .sge ∨
+      op = .eq ∨ op = .ne ∨ op = .gt ∨ op = .ge ∨ op = .lt ∨ op = .le)
+    (xs ys : SymV)
+    (hX : ∀ x ∈ xs, svalHasScalar .float16 (evalSymS O mm env irE hist x))
+    (hY : ∀ y ∈ ys, svalHasScalar .float16 (evalSymS O mm env irE hist y)) :
+    evalSymV O mm env irE hist (List.zipWith (fun x y => symIrBinaryLane mm op .float16 x y true) xs ys) =
+      List.zipWith (evalIrBinaryLane O mm op .float16) (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) := by
+  induction xs generalizing ys with
+  | nil => rfl
+  | cons x xr ih =>
+    cases ys with
+    | nil => rfl
+    | cons y yr =>
+      simp only [List.zipWith_cons_cons, evalSymV, List.map_cons]
+      rw [evalSymS_symIrBinaryLane_f16 O hL mm env irE hist op hOp16 x y (hX x (by simp)) (hY y (by simp))]
+      exact congrArg (List.cons _) (ih yr (fun t ht => hX t (by simp [ht])) (fun t ht => hY t (by simp [ht])))
+
+private theorem evalSymV_zipWith_f32 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : BinaryKind) (lhsTy : ScalarType) (xs ys : SymV)
+    (hX : ∀ x ∈ xs, svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist x))
+    (hY : ∀ y ∈ ys, svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist y)) :
+    evalSymV O mm env irE hist (List.zipWith (fun x y => symIrBinaryLane mm op lhsTy x y false) xs ys) =
+      List.zipWith (evalIrBinaryLane O mm op lhsTy) (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) := by
+  induction xs generalizing ys with
+  | nil => rfl
+  | cons x xr ih =>
+    cases ys with
+    | nil => rfl
+    | cons y yr =>
+      simp only [List.zipWith_cons_cons, evalSymV, List.map_cons]
+      rw [evalSymS_symIrBinaryLane O hL mm env irE hist op lhsTy x y (hX x (by simp)) (hY y (by simp))]
+      exact congrArg (List.cons _) (ih yr (fun t ht => hX t (by simp [ht])) (fun t ht => hY t (by simp [ht])))
+
+private theorem evalSymV_zipWith3_f16 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : TernaryKind)
+    (hOp : op = .mad ∨ op = .lrp ∨ op = .cmp ∨ op = .cnd)
+    (xs ys zs : SymV)
+    (hX : ∀ x ∈ xs, svalHasScalar .float16 (evalSymS O mm env irE hist x)) :
+    evalSymV O mm env irE hist (symZipWith3 (fun x y z => symIrTernaryLane mm op x y z true) xs ys zs) =
+      zipWith3 (evalIrTernaryLane O mm op)
+        (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) (evalSymV O mm env irE hist zs) := by
+  induction xs generalizing ys zs with
+  | nil => rfl
+  | cons x xr ih =>
+    cases ys with
+    | nil => rfl
+    | cons y yr =>
+      cases zs with
+      | nil => rfl
+      | cons z zr =>
+        simp only [symZipWith3, zipWith3, evalSymV, List.map_cons]
+        rw [evalSymS_symIrTernaryLane_f16 O hL mm env irE hist op x y z (hX x (by simp)) hOp]
+        exact congrArg (List.cons _) (ih yr zr (fun t ht => hX t (by simp [ht])))
+
+private theorem evalSymV_zipWith3_f32 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (hist : Nat → Nat → Nat → VecVal)
+    (op : TernaryKind) (xs ys zs : SymV)
+    (hX : ∀ x ∈ xs, ∀ w, evalSymS O mm env irE hist x ≠ .vF16 w) :
+    evalSymV O mm env irE hist (symZipWith3 (fun x y z => symIrTernaryLane mm op x y z false) xs ys zs) =
+      zipWith3 (evalIrTernaryLane O mm op)
+        (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) (evalSymV O mm env irE hist zs) := by
+  induction xs generalizing ys zs with
+  | nil => rfl
+  | cons x xr ih =>
+    cases ys with
+    | nil => rfl
+    | cons y yr =>
+      cases zs with
+      | nil => rfl
+      | cons z zr =>
+        simp only [symZipWith3, zipWith3, evalSymV, List.map_cons]
+        rw [evalSymS_symIrTernaryLane O hL mm env irE hist op x y z (hX x (by simp))]
+        exact congrArg (List.cons _) (ih yr zr (fun t ht => hX t (by simp [ht])))
+
+private theorem symExecIrInst_binaryZip_eq (mm : MathMode) (m : IrModule)
+    (symSt : SymIrState) (instIdx : Nat) (inst : IrInst) (op : BinaryKind) (lhs rhs : Nat)
+    (a0 b0 : SymV)
+    (hi : m.insts[instIdx]? = some inst) (hd : inst.dead = false)
+    (hSymOk : symSt.ok = true) (hp : inst.payload = .binaryOp op lhs rhs)
+    (hNotSpec : op ≠ .dp2 ∧ op ≠ .dp3 ∧ op ≠ .dp4 ∧ op ≠ .crs)
+    (hA0 : symIrLookup symSt.vals lhs = some a0) (hB0 : symIrLookup symSt.vals rhs = some b0) :
+    let useF16 := (inst.ty.scalar == .float16) ||
+      ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+       (irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16))
+    let av := match m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
+    let bv := match m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
+    symExecIrInst mm m symSt instIdx =
+      { symSt with
+        vals := symIrSet symSt.vals inst.result
+          (List.zipWith (fun x y => symIrBinaryLane mm op (irScalarOf m lhs) x y useF16)
+            (if useF16 then a0 else av) (if useF16 then b0 else bv)) } := by
+  intro useF16 av bv
+  unfold symExecIrInst
+  simp only [hi, hd, hSymOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hp,
+    Option.map_map, Function.comp_def]
+  have hUseEq : (inst.ty.scalar == .float16 ||
+      (op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+        (m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar)).getD .float32 == .float16 &&
+        (m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar)).getD .float32 == .float16) = useF16 := by
+    simp only [useF16, irScalarOf, Option.map_map, Function.comp_def, Bool.and_assoc]
+  cases op with
+  | dp2 => exact (hNotSpec.1 rfl).elim
+  | dp3 => exact (hNotSpec.2.1 rfl).elim
+  | dp4 => exact (hNotSpec.2.2.1 rfl).elim
+  | crs => exact (hNotSpec.2.2.2 rfl).elim
+  | div | min | max | pow | slt | sge | eq | ne | gt | ge | lt | le
+  | bitAnd | shr | add | sub | mul | and | or =>
+    by_cases hU : useF16 = true
+    · simp only [hUseEq, hU, ↓reduceIte, hA0, hB0, symIrState_setVals_eq symSt hSymOk,
+        irScalarOf, Option.map_map, Function.comp_def]
+    · have hUF : useF16 = false := Bool.eq_false_iff.mpr hU
+      simp only [hUseEq, hUF, Bool.false_eq_true, ↓reduceIte, hA0, hB0, Option.map_some,
+        symIrState_setVals_eq symSt hSymOk, irScalarOf, Option.map_map, Function.comp_def, av, bv]
+      cases hL : m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | none =>
+        cases hR : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+        | none => rfl | some sr => cases sr <;> rfl
+      | some sl =>
+        cases sl <;> cases hR : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+        | none => rfl | some sr => cases sr <;> rfl
+
+private theorem evalIrInst_binaryZip_eq (O : ExtOracle) (mm : MathMode) (m : IrModule)
+    (env : RuntimeEnv) (prevBb instIdx : Nat) (irSt : IrExecState)
+    (inst : IrInst) (op : BinaryKind) (lhs rhs : Nat)
+    (hi : m.insts[instIdx]? = some inst) (hd : inst.dead = false)
+    (hp : inst.payload = .binaryOp op lhs rhs)
+    (hNotSpec : op ≠ .dp2 ∧ op ≠ .dp3 ∧ op ≠ .dp4 ∧ op ≠ .crs) :
+    let useF16 := (inst.ty.scalar == .float16) ||
+      ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+       (irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16))
+    let av := match m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | some .float16 => (irSt.vals lhs).map (toF32 O) | _ => irSt.vals lhs
+    let bv := match m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | some .float16 => (irSt.vals rhs).map (toF32 O) | _ => irSt.vals rhs
+    evalIrInst O mm m env prevBb irSt instIdx =
+      { irSt with
+        vals := setVal irSt.vals inst.result
+          (List.zipWith (evalIrBinaryLane O mm op (irScalarOf m lhs))
+            (if useF16 then irSt.vals lhs else av) (if useF16 then irSt.vals rhs else bv)) } := by
+  intro useF16 av bv
+  unfold evalIrInst
+  simp only [hi, hd, Bool.false_eq_true, ↓reduceIte]
+  unfold evalIrInstNonPhi
+  simp only [hp, Option.map_map, Function.comp_def]
+  have hUseEq : (inst.ty.scalar == .float16 ||
+      (op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+        (m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar)).getD .float32 == .float16 &&
+        (m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar)).getD .float32 == .float16) = useF16 := by
+    simp only [useF16, irScalarOf, Option.map_map, Function.comp_def, Bool.and_assoc]
+  cases op with
+  | dp2 => exact (hNotSpec.1 rfl).elim
+  | dp3 => exact (hNotSpec.2.1 rfl).elim
+  | dp4 => exact (hNotSpec.2.2.1 rfl).elim
+  | crs => exact (hNotSpec.2.2.2 rfl).elim
+  | div | min | max | pow | slt | sge | eq | ne | gt | ge | lt | le
+  | bitAnd | shr | add | sub | mul | and | or =>
+    by_cases hU : useF16 = true
+    · simp only [hUseEq, hU, ↓reduceIte, irScalarOf, Option.map_map, Function.comp_def]
+    · have hUF : useF16 = false := Bool.eq_false_iff.mpr hU
+      simp only [hUseEq, hUF, Bool.false_eq_true, ↓reduceIte, irScalarOf, Option.map_map,
+        Function.comp_def, av, bv]
+      cases hL : m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | none =>
+        cases hR : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+        | none => rfl | some sr => cases sr <;> rfl
+      | some sl =>
+        cases sl <;> cases hR : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+        | none => rfl | some sr => cases sr <;> rfl
+
+private theorem binaryPayload_ok_of_inst (m : IrModule) (inst : IrInst) (op : BinaryKind)
+    (lhs rhs : Nat) :
+    inst.payload = .binaryOp op lhs rhs →
+    instPayloadTypeOk m inst = true →
+    (match op with
+      | .dp2 | .dp3 | .dp4 | .crs | .min | .max | .slt | .sge =>
+        inst.ty.scalar == .float32 || (inst.ty.scalar == .float16 && irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16)
+      | .div | .pow => inst.ty.scalar == .float32
+      | .eq | .ne | .gt | .ge | .lt | .le =>
+        inst.ty.scalar == .bool && ((irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16) || scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)))
+      | .add | .sub | .mul =>
+        (inst.ty.scalar == .float16 && irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16) ||
+          (scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)) && scalarCompat inst.ty.scalar (postF32 (irScalarOf m lhs)))
+      | .and | .or => scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)) && scalarCompat inst.ty.scalar (postF32 (irScalarOf m lhs))
+      | .bitAnd | .shr => inst.ty.scalar == .int32 || inst.ty.scalar == .uint32) = true := by
+  intro hp hP; unfold instPayloadTypeOk at hP; rw [hp] at hP; cases op <;> exact hP
+
+private theorem symExecIrInst_sound_binaryZip (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (m : IrModule) (irE : Nat → VecVal) (sc0 : Nat → Nat → VecVal)
+    (hTypeWf : checkIrTypeWf m = true)
+    (hEnv : envWellTyped O m.toCfg env)
+    (prevBb instIdx : Nat) (symSt : SymIrState) (irSt : IrExecState)
+    (inst : IrInst) (op : BinaryKind) (lhs rhs : Nat) (a0 b0 : SymV)
+    (hSim : irStateSim O mm env m irE sc0 symSt irSt)
+    (hi : m.insts[instIdx]? = some inst) (hd : inst.dead = false)
+    (hSymOk : symSt.ok = true) (hp : inst.payload = .binaryOp op lhs rhs)
+    (hNotSpec : op ≠ .dp2 ∧ op ≠ .dp3 ∧ op ≠ .dp4 ∧ op ≠ .crs)
+    (hA0 : symIrLookup symSt.vals lhs = some a0) (hB0 : symIrLookup symSt.vals rhs = some b0) :
+    irStateSim O mm env m irE sc0 (symExecIrInst mm m symSt instIdx)
+      (evalIrInst O mm m env prevBb irSt instIdx) := by
+  have hTyPres := evalIrInst_preserves_typeWf O mm env m hTypeWf hEnv prevBb instIdx irSt
+  have ⟨_, hPayOk⟩ := checkIrTypeWf_at hTypeWf hi hd
+  rcases hSim with ⟨hLogWf, hValsWf, hValsEq, hScEq, hScLen, hScF32, hTy, hDom, hOutWf, hOutEq, hDiscEq⟩
+  have ⟨hTy', hDom', _⟩ := hTyPres hTy hDom hScF32
+  let hist := (evalScratchHistory O mm env irE sc0 symSt.scratchLog).2
+  let ver := symSt.scratchLog.length
+  have hBind : ∀ (resId : Nat) (sv : SymV) (cv : VecVal),
+      symVWf ver sv → evalSymV O mm env irE hist sv = cv →
+      irEnvWellTyped m (setVal irSt.vals resId cv) →
+      (∀ id, m.insts[id]? = none → setVal irSt.vals resId cv id = []) →
+      irStateSim O mm env m irE sc0 { symSt with vals := symIrSet symSt.vals resId sv }
+        { irSt with vals := setVal irSt.vals resId cv } := by
+    intro resId sv cv hsvW hsvE hTyN hDomN
+    refine ⟨hLogWf, ?_, ?_, hScEq, hScLen, hScF32, hTyN, hDomN, hOutWf, hOutEq, hDiscEq⟩
+    · intro id v hl
+      rcases symIrLookup_set_cases symSt.vals resId id sv v hl with ⟨_, rfl⟩ | ⟨_, hOld⟩
+      · exact hsvW
+      · exact hValsWf id v hOld
+    · intro id v hl
+      rcases symIrLookup_set_cases symSt.vals resId id sv v hl with ⟨rfl, rfl⟩ | ⟨hne, hOld⟩
+      · simpa [setVal] using hsvE
+      · simp [setVal, beq_false_of_ne hne, hValsEq id v hOld]
+  have hZipWf : ∀ (is16 : Bool) (xs ys : SymV),
+      symVWf ver xs → symVWf ver ys →
+      symVWf ver (List.zipWith (fun x y => symIrBinaryLane mm op (irScalarOf m lhs) x y is16) xs ys) := by
+    intro is16 xs ys hx hy s hs
+    rcases mem_zipWith_of_mem hs with ⟨x, hxm, y, hym, rfl⟩
+    have hxw := hx x hxm; have hyw := hy y hym
+    cases op <;> simp only [symIrBinaryLane] <;>
+      repeat (first | exact ⟨hxw, hyw⟩ | exact trivial | exact symSWf_mkFmul hxw hyw
+                    | (unfold mkFsub; split <;> first | exact hyw | exact ⟨hxw, hyw⟩)
+                    | (unfold mkFsub16; split <;> first | exact hyw | exact ⟨hxw, hyw⟩)
+                    | split)
+  have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
+  have hRd' := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
+  have hElemRaw : ∀ (id : Nat) (xs : SymV),
+      evalSymV O mm env irE hist xs = irSt.vals id →
+      ∀ x ∈ xs, svalHasScalar (irScalarOf m id) (evalSymS O mm env irE hist x) := by
+    intro id xs hEv x hx
+    rcases List.getElem_of_mem hx with ⟨k, hk, rfl⟩
+    have hEqK := evalSymS_getD_map O mm env irE hist xs k
+    rw [hEv, show xs.getD k sUndef = xs[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+    rw [← hEqK]; exact hRaw id k
+  have hElem : ∀ (id : Nat) (xs : SymV),
+      evalSymV O mm env irE hist xs =
+        (match m.insts[id]?.map (fun z : IrInst => z.ty.scalar) with
+         | some .float16 => (irSt.vals id).map (toF32 O) | _ => irSt.vals id) →
+      ∀ x ∈ xs, svalHasScalar (postF32 (irScalarOf m id)) (evalSymS O mm env irE hist x) := by
+    intro id xs hEv x hx
+    rcases List.getElem_of_mem hx with ⟨k, hk, rfl⟩
+    have hEqK := evalSymS_getD_map O mm env irE hist xs k
+    rw [hEv, show xs.getD k sUndef = xs[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+    rw [← hEqK]
+    have hR := hRd' id k; simp only [Option.map_map, Function.comp_def] at hR
+    cases hT : m.insts[id]?.map (fun z : IrInst => z.ty.scalar) with
+    | none => simpa [hT] using hR
+    | some s => cases s <;> simpa [hT] using hR
+  have hPayB := binaryPayload_ok_of_inst m inst op lhs rhs hp hPayOk
+  have hSymEq := symExecIrInst_binaryZip_eq mm m symSt instIdx inst op lhs rhs a0 b0 hi hd hSymOk hp hNotSpec hA0 hB0
+  have hIrEq := evalIrInst_binaryZip_eq O mm m env prevBb instIdx irSt inst op lhs rhs hi hd hp hNotSpec
+  dsimp only at hSymEq hIrEq
+  rw [hIrEq] at hTy' hDom' ⊢
+  rw [hSymEq]
+  by_cases hU : ((inst.ty.scalar == .float16) ||
+    ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+     (irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16))) = true
+  · have ⟨hOp16, hL16, hR16⟩ := binaryPayload_useF16_info op (irScalarOf m lhs) (irScalarOf m rhs) inst.ty.scalar hNotSpec hU (by cases op <;> exact hPayB)
+    simp only [hU, ↓reduceIte] at hTy' hDom' ⊢
+    apply hBind inst.result _ _ (hZipWf true a0 b0 (hValsWf lhs a0 hA0) (hValsWf rhs b0 hB0)) _ hTy' hDom'
+    have hA16 := hElemRaw lhs a0 (hValsEq lhs a0 hA0)
+    have hB16 := hElemRaw rhs b0 (hValsEq rhs b0 hB0)
+    rw [hL16] at hA16 ⊢
+    rw [hR16] at hB16
+    exact (evalSymV_zipWith_f16 O hL mm env irE hist op hOp16 a0 b0 hA16 hB16).trans
+      (zipWith_congr _ (hValsEq lhs a0 hA0) (hValsEq rhs b0 hB0))
+  · have hUF : ((inst.ty.scalar == .float16) ||
+      ((op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le) &&
+       (irScalarOf m lhs == .float16 && irScalarOf m rhs == .float16))) = false := Bool.eq_false_iff.mpr hU
+    have hCompOr := binaryPayload_compat_info op (irScalarOf m lhs) (irScalarOf m rhs) inst.ty.scalar hUF (by cases op <;> exact hPayB)
+    simp only [hUF, Bool.false_eq_true, ↓reduceIte] at hTy' hDom' ⊢
+    let av := match m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
+    let bv := match m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
+      | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
+    have hAvW := symVWf_rdF32 m symSt.vals hValsWf lhs av (by simp [hA0, av])
+    have hBvW := symVWf_rdF32 m symSt.vals hValsWf rhs bv (by simp [hB0, bv])
+    have hAOk := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq lhs av (by simp [hA0, av])
+    have hBOk := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq rhs bv (by simp [hB0, bv])
+    apply hBind inst.result _ _ (hZipWf false av bv hAvW hBvW) _ hTy' hDom'
+    rcases hCompOr with hUnt | hComp
+    · refine (evalSymS_zipWith_bin_untyped O mm env irE hist op (irScalarOf m lhs) av bv
+        (fun x hx => svalHasScalar_not_vF16 (hElem lhs av hAOk x hx)) ?_).trans (zipWith_congr _ hAOk hBOk)
+      rcases hUnt with h | h | h | h | h | h | h | h | h | h | h | h <;>
+        first | exact (hNotSpec.1 h).elim | exact (hNotSpec.2.1 h).elim
+              | exact (hNotSpec.2.2.1 h).elim | exact (hNotSpec.2.2.2 h).elim | simp [h]
+    · have hAOk' := hElem lhs av hAOk
+      have hBOk' : ∀ y ∈ bv, svalHasScalar (postF32 (irScalarOf m lhs)) (evalSymS O mm env irE hist y) :=
+        fun y hy => svalHasScalar_compat hComp (hElem rhs bv hBOk y hy)
+      exact (evalSymV_zipWith_f32 O hL mm env irE hist op (irScalarOf m lhs) av bv hAOk' hBOk').trans
+        (zipWith_congr _ hAOk hBOk)
+
+private theorem symExecIrInst_sound_ternaryAlu (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (m : IrModule) (irE : Nat → VecVal) (sc0 : Nat → Nat → VecVal)
+    (hTypeWf : checkIrTypeWf m = true)
+    (hEnv : envWellTyped O m.toCfg env)
+    (prevBb instIdx : Nat) (symSt : SymIrState) (irSt : IrExecState)
+    (inst : IrInst) (top : TernaryKind) (aId bId cId : Nat) (a0 b0 c0 : SymV)
+    (hSim : irStateSim O mm env m irE sc0 symSt irSt)
+    (hi : m.insts[instIdx]? = some inst) (hd : inst.dead = false)
+    (hSymOk : symSt.ok = true) (hpt : inst.payload = .ternaryOp top aId bId cId)
+    (hOpT : top = .mad ∨ top = .lrp ∨ top = .cmp ∨ top = .cnd)
+    (hA0 : symIrLookup symSt.vals aId = some a0)
+    (hB0 : symIrLookup symSt.vals bId = some b0)
+    (hC0 : symIrLookup symSt.vals cId = some c0) :
+    irStateSim O mm env m irE sc0 (symExecIrInst mm m symSt instIdx)
+      (evalIrInst O mm m env prevBb irSt instIdx) := by
+  have hTyPres := evalIrInst_preserves_typeWf O mm env m hTypeWf hEnv prevBb instIdx irSt
+  have ⟨_, hPayOk⟩ := checkIrTypeWf_at hTypeWf hi hd
+  rcases hSim with ⟨hLogWf, hValsWf, hValsEq, hScEq, hScLen, hScF32, hTy, hDom, hOutWf, hOutEq, hDiscEq⟩
+  have ⟨hTyB, hDomB, _⟩ := hTyPres hTy hDom hScF32
+  let hist := (evalScratchHistory O mm env irE sc0 symSt.scratchLog).2
+  let ver := symSt.scratchLog.length
+  have hBind : ∀ (resId : Nat) (sv : SymV) (cv : VecVal),
+      symVWf ver sv → evalSymV O mm env irE hist sv = cv →
+      irEnvWellTyped m (setVal irSt.vals resId cv) →
+      (∀ id, m.insts[id]? = none → setVal irSt.vals resId cv id = []) →
+      irStateSim O mm env m irE sc0 { symSt with vals := symIrSet symSt.vals resId sv }
+        { irSt with vals := setVal irSt.vals resId cv } := by
+    intro resId sv cv hsvW hsvE hTyN hDomN
+    refine ⟨hLogWf, ?_, ?_, hScEq, hScLen, hScF32, hTyN, hDomN, hOutWf, hOutEq, hDiscEq⟩
+    · intro id v hl
+      rcases symIrLookup_set_cases symSt.vals resId id sv v hl with ⟨_, rfl⟩ | ⟨_, hOld⟩
+      · exact hsvW
+      · exact hValsWf id v hOld
+    · intro id v hl
+      rcases symIrLookup_set_cases symSt.vals resId id sv v hl with ⟨rfl, rfl⟩ | ⟨hne, hOld⟩
+      · simpa [setVal] using hsvE
+      · simp [setVal, beq_false_of_ne hne, hValsEq id v hOld]
+  have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
+  have hRd' := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
+  have hZipWfT : ∀ (is16 : Bool) (xs ys zs : SymV),
+      symVWf ver xs → symVWf ver ys → symVWf ver zs →
+      symVWf ver (symZipWith3 (fun x y z => symIrTernaryLane mm top x y z is16) xs ys zs) := by
+    intro is16 xs ys zs hx hy hz
+    exact symVWf_symZipWith3 _
+      (fun x y z hxw hyw hzw => by
+        rcases hOpT with rfl | rfl | rfl | rfl <;> unfold symIrTernaryLane <;> dsimp only <;>
+        repeat (first | exact symSWf_mkFma hxw hyw hzw | exact symSWf_mkFma16 hxw hyw hzw
+                      | exact ⟨hxw, hyw, hzw⟩ | exact ⟨hxw, trivial⟩ | exact trivial | split))
+      xs ys zs hx hy hz
+  unfold symExecIrInst
+  unfold evalIrInst at hTyB hDomB ⊢
+  simp only [hi, hd, hSymOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hTyB hDomB ⊢
+  unfold evalIrInstNonPhi at hTyB hDomB ⊢
+  simp only [hpt, Option.map_map, Function.comp_def] at hTyB hDomB ⊢
+  by_cases h16 : (inst.ty.scalar == .float16) = true
+  · have hSc16 : inst.ty.scalar = .float16 := eq_of_beq h16
+    have hA16Ty : irScalarOf m aId = .float16 := by
+      have hPT : instPayloadTypeOk m inst = true := hPayOk
+      rw [instPayloadTypeOk, hpt] at hPT
+      rcases hOpT with rfl | rfl | rfl | rfl <;>
+        exact (show (irScalarOf m aId = .float16 ∧ irScalarOf m bId = .float16) ∧
+          irScalarOf m cId = .float16 by simpa [hSc16] using hPT).1.1
+    have hA16E : ∀ x ∈ a0, svalHasScalar .float16 (evalSymS O mm env irE hist x) := by
+      intro x hx; rcases List.getElem_of_mem hx with ⟨k, hk, rfl⟩
+      have hEqK := evalSymS_getD_map O mm env irE hist a0 k
+      rw [hValsEq aId a0 hA0, show a0.getD k sUndef = a0[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+      rw [← hEqK]; have h := hRaw aId k; rw [hA16Ty] at h; exact h
+    have hEvT16 := (evalSymV_zipWith3_f16 O hL mm env irE hist top hOpT a0 b0 c0 hA16E).trans
+      (zipWith3_congr _ (hValsEq aId a0 hA0) (hValsEq bId b0 hB0) (hValsEq cId c0 hC0))
+    have hWfT16 := hZipWfT true a0 b0 c0 (hValsWf aId a0 hA0) (hValsWf bId b0 hB0) (hValsWf cId c0 hC0)
+    rcases hOpT with rfl | rfl | rfl | rfl <;>
+      (simp only [h16, ↓reduceIte, hA0, hB0, hC0] at hTyB hDomB ⊢
+       exact hBind inst.result _ _ hWfT16 hEvT16 hTyB hDomB)
+  · let av := match m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
+    let bv := match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
+    let cv := match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => c0.map (SymS.un .fpExt) | _ => c0
+    have hAvW := symVWf_rdF32 m symSt.vals hValsWf aId av (by simp [hA0, av])
+    have hBvW := symVWf_rdF32 m symSt.vals hValsWf bId bv (by simp [hB0, bv])
+    have hCvW := symVWf_rdF32 m symSt.vals hValsWf cId cv (by simp [hC0, cv])
+    have hAvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq aId av (by simp [hA0, av])
+    have hBvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq bId bv (by simp [hB0, bv])
+    have hCvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq cId cv (by simp [hC0, cv])
+    have hANot : ∀ x ∈ av, ∀ w, evalSymS O mm env irE hist x ≠ .vF16 w := by
+      intro x hx; rcases List.getElem_of_mem hx with ⟨k, hk, rfl⟩
+      have hEqK := evalSymS_getD_map O mm env irE hist av k
+      rw [hAvE, show av.getD k sUndef = av[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+      have hR := hRd' aId k; simp only [Option.map_map, Function.comp_def] at hR
+      rw [hEqK] at hR; exact svalHasScalar_not_vF16 hR
+    have hEvT32 := (evalSymV_zipWith3_f32 O hL mm env irE hist top av bv cv hANot).trans
+      (zipWith3_congr _ hAvE hBvE hCvE)
+    have hWfT32 := hZipWfT false av bv cv hAvW hBvW hCvW
+    dsimp only [av, bv, cv] at hWfT32 hEvT32
+    clear hAvW hBvW hCvW hAvE hBvE hCvE hANot hZipWfT
+    rcases hOpT with rfl | rfl | rfl | rfl <;>
+      (simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, hC0, Option.map_some] at hTyB hDomB ⊢
+       exact hBind inst.result _ _ hWfT32 hEvT32 hTyB hDomB)
+
 theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     (env : RuntimeEnv) (m : IrModule) (irE : Nat → VecVal) (sc0 : Nat → Nat → VecVal)
     (hTypeWf : checkIrTypeWf m = true)
@@ -3341,11 +4486,25 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
         | some _ => simp [hp] at hOk
       | constFloat b =>
         simp only [hp] at hOk hTy' hDom' ⊢
-        exact hBind inst.result [sF32 b] [.vF32 b] (by intro s hs; simp at hs; subst hs; trivial) rfl hTy' hDom'
+        by_cases h16 : (inst.ty.scalar == .float16) = true
+        · simp only [h16, ↓reduceIte] at hOk hTy' hDom' ⊢
+          exact hBind inst.result [sF16 (f32BitsToF16Bits b)] [.vF16 (f32BitsToF16Bits b)]
+            (by intro s hs; simp at hs; subst hs; trivial) rfl hTy' hDom'
+        · simp only [h16, Bool.false_eq_true, ↓reduceIte] at hOk hTy' hDom' ⊢
+          exact hBind inst.result [sF32 b] [.vF32 b] (by intro s hs; simp at hs; subst hs; trivial) rfl hTy' hDom'
       | constFloat4 x y z w =>
         simp only [hp] at hOk hTy' hDom' ⊢
-        exact hBind inst.result [sF32 x, sF32 y, sF32 z, sF32 w] [.vF32 x, .vF32 y, .vF32 z, .vF32 w]
-          (by intro s hs; simp at hs; rcases hs with rfl | rfl | rfl | rfl <;> trivial) rfl hTy' hDom'
+        by_cases h16 : (inst.ty.scalar == .float16) = true
+        · simp only [h16, ↓reduceIte] at hOk hTy' hDom' ⊢
+          exact hBind inst.result
+            [sF16 (f32BitsToF16Bits x), sF16 (f32BitsToF16Bits y),
+             sF16 (f32BitsToF16Bits z), sF16 (f32BitsToF16Bits w)]
+            [.vF16 (f32BitsToF16Bits x), .vF16 (f32BitsToF16Bits y),
+             .vF16 (f32BitsToF16Bits z), .vF16 (f32BitsToF16Bits w)]
+            (by intro s hs; simp at hs; rcases hs with rfl | rfl | rfl | rfl <;> trivial) rfl hTy' hDom'
+        · simp only [h16, Bool.false_eq_true, ↓reduceIte] at hOk hTy' hDom' ⊢
+          exact hBind inst.result [sF32 x, sF32 y, sF32 z, sF32 w] [.vF32 x, .vF32 y, .vF32 z, .vF32 w]
+            (by intro s hs; simp at hs; rcases hs with rfl | rfl | rfl | rfl <;> trivial) rfl hTy' hDom'
       | constInt w =>
         simp only [hp] at hOk hTy' hDom' ⊢
         exact hBind inst.result [sI32 w] [.vI32 w] (by intro s hs; simp at hs; subst hs; trivial) rfl hTy' hDom'
@@ -3569,158 +4728,162 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
       | unaryOp op src =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
         let srcTy := (m.insts[src]?.map (fun x : IrInst => x.ty.scalar)).getD .float32
+        have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
+        have hRd' := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
+        have hSymWfU : ∀ (xs : SymV) (is16 : Bool), symVWf ver xs →
+            symVWf ver (xs.map fun s => symIrUnaryLane mm op srcTy s is16) := by
+          intro xs is16 hxw s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
+          have htw := hxw t ht
+          cases op <;> unfold symIrUnaryLane <;>
+            first | exact htw | exact symSWf_mkRsq htw | exact symSWf_mkSqrt htw
+                  | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw
+                  | exact symSWf_mkFpToSi (symSWf_mkFround htw) | (cases is16 <;> exact htw)
+                  | (cases (srcTy == .uint32) <;> exact htw)
         cases hS : symIrLookup symSt.vals src with
         | none =>
-          cases hc : (op == .castF16ToF32) <;> simp [hc, hS] at hOk
+          cases hc : (op == .castF16ToF32)
+          · cases hc2 : (op == .castF32ToF16)
+            · cases hw : (inst.ty.scalar == .float16) <;> simp [hc, hc2, hw, hS] at hOk
+            · simp [hc, hc2, hS] at hOk
+          · simp [hc, hS] at hOk
         | some s0 =>
-          let sv := if op == .castF16ToF32 then
-              match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float32 => s0.map (SymS.un .fpTrunc) | _ => s0
-            else
-              match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => s0.map (SymS.un .fpExt) | _ => s0
-          have hSvW : symVWf ver sv := by
-            dsimp only [sv]; cases hc : (op == .castF16ToF32)
-            · simp only [Bool.false_eq_true, ↓reduceIte]
-              exact symVWf_rdF32 m symSt.vals hValsWf src _ (by simp [hS])
-            · simp only [↓reduceIte]
-              exact symVWf_rdF16 m symSt.vals hValsWf src _ (by simp [hS])
-          have hSvE : evalSymV O mm env irE hist sv =
-              if op == .castF16ToF32 then
-                match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float32 => (irSt.vals src).map (toF16 O) | _ => irSt.vals src
-              else
-                match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals src).map (toF32 O) | _ => irSt.vals src := by
-            dsimp only [sv]; cases hc : (op == .castF16ToF32)
-            · simp only [Bool.false_eq_true, ↓reduceIte]
-              exact evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq src _ (by simp [hS])
-            · simp only [↓reduceIte]
-              exact evalSymV_rdF16 O mm env irE hist m symSt.vals irSt.vals hValsEq src _ (by simp [hS])
+          have hE16 : evalSymV O mm env irE hist (s0.map (SymS.un .fpExt)) = (irSt.vals src).map (toF32 O) := by
+            rw [← hValsEq src s0 hS]; simp only [evalSymV, List.map_map, Function.comp_def]
+            apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl
+          have hT16 : evalSymV O mm env irE hist (s0.map (SymS.un .fpTrunc)) = (irSt.vals src).map (toF16 O) := by
+            rw [← hValsEq src s0 hS]; simp only [evalSymV, List.map_map, Function.comp_def]
+            apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl
+          have hWExt : symVWf ver (s0.map (SymS.un .fpExt)) :=
+            fun s hs => by simp at hs; rcases hs with ⟨u, hu, rfl⟩; exact hValsWf src s0 hS u hu
+          have hWTr : symVWf ver (s0.map (SymS.un .fpTrunc)) :=
+            fun s hs => by simp at hs; rcases hs with ⟨u, hu, rfl⟩; exact hValsWf src s0 hS u hu
           cases hc : (op == .castF16ToF32)
           · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hOk hTy' hDom' ⊢
-            simp only [hS, Option.map_some] at hOk ⊢
-            cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
-            | none =>
-              simp only [hT] at hTy' hDom' ⊢
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
-                have htw := hValsWf src s0 hS t ht
-                cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkRsq htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | exact symSWf_mkFpToSi (symSWf_mkFround htw) | (split <;> exact htw)
-              · unfold evalSymV; rw [List.map_map]
-                rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) s0 =
-                      List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) s0 from
-                    List.map_congr_left (fun t _ => evalSymS_symIrUnaryLane O hL mm env irE hist op _ t)]
-                rw [← List.map_map]; exact congrArg (List.map (evalIrUnaryLane O mm op _)) (hValsEq src s0 hS)
-            | some st =>
-              cases st <;> simp only [hT] at hTy' hDom' ⊢
-              all_goals (
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · intro s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
-                  have htw : symSWf ver t := by
-                    first
-                    | exact hValsWf src s0 hS t ht
-                    | (simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hValsWf src s0 hS u hu)
-                  cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkRsq htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | exact symSWf_mkFpToSi (symSWf_mkFround htw) | (split <;> exact htw)
-                · unfold evalSymV; rw [List.map_map]
-                  rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) _ =
-                        List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) _ from
-                      List.map_congr_left (fun t _ => evalSymS_symIrUnaryLane O hL mm env irE hist op _ t)]
-                  rw [← List.map_map]
-                  first
-                  | exact congrArg (List.map (evalIrUnaryLane O mm op _)) (hValsEq src s0 hS)
-                  | (apply congrArg (List.map (evalIrUnaryLane O mm op _))
-                     rw [← hValsEq src s0 hS]; simp only [evalSymV, List.map_map, Function.comp_def]
-                     apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl))
-          · simp only [hc, ↓reduceIte] at hOk hTy' hDom' ⊢
-            simp only [hS, Option.map_some] at hOk ⊢
-            cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
-            | none =>
-              simp only [hT] at hTy' hDom' ⊢
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
-                have htw := hValsWf src s0 hS t ht
-                cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkRsq htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | exact symSWf_mkFpToSi (symSWf_mkFround htw) | (split <;> exact htw)
-              · unfold evalSymV; rw [List.map_map]
-                rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) s0 =
-                      List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) s0 from
-                    List.map_congr_left (fun t _ => evalSymS_symIrUnaryLane O hL mm env irE hist op _ t)]
-                rw [← List.map_map]; exact congrArg (List.map (evalIrUnaryLane O mm op _)) (hValsEq src s0 hS)
-            | some st =>
-              cases st <;> simp only [hT] at hTy' hDom' ⊢
-              all_goals (
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · intro s hs; simp at hs; rcases hs with ⟨t, ht, rfl⟩
-                  have htw : symSWf ver t := by
-                    first
-                    | exact hValsWf src s0 hS t ht
-                    | (simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hValsWf src s0 hS u hu)
-                  cases op <;> unfold symIrUnaryLane <;> first | exact htw | exact symSWf_mkRsq htw | exact symSWf_mkSqrt htw | exact symSWf_mkExp2 htw | exact symSWf_mkFround htw | exact symSWf_mkFpToSi (symSWf_mkFround htw) | (split <;> exact htw)
-                · unfold evalSymV; rw [List.map_map]
-                  rw [show List.map (evalSymS O mm env irE hist ∘ symIrUnaryLane mm op _) _ =
-                        List.map (evalIrUnaryLane O mm op _ ∘ evalSymS O mm env irE hist) _ from
-                      List.map_congr_left (fun t _ => evalSymS_symIrUnaryLane O hL mm env irE hist op _ t)]
-                  rw [← List.map_map]
-                  first
-                  | exact congrArg (List.map (evalIrUnaryLane O mm op _)) (hValsEq src s0 hS)
-                  | (apply congrArg (List.map (evalIrUnaryLane O mm op _))
-                     rw [← hValsEq src s0 hS]; simp only [evalSymV, List.map_map, Function.comp_def]
-                     apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl))
+            cases hc2 : (op == .castF32ToF16)
+            · simp only [hc2, Bool.false_eq_true, ↓reduceIte] at hOk hTy' hDom' ⊢
+              by_cases h16 : (inst.ty.scalar == .float16) = true
+              · simp only [h16, ↓reduceIte, hS] at hOk hTy' hDom' ⊢
+                have hOp16 : (op = .neg ∨ op = .abs ∨ op = .saturate) ∧ irScalarOf m src = .float16 := by
+                  simp only [hp, instPayloadTypeOk] at hPayOk
+                  rw [eq_of_beq h16] at hPayOk
+                  cases op <;> simp only [show (ScalarType.float16 == .float32) = false by decide,
+                                          show (ScalarType.float16 == .int32) = false by decide,
+                                          show (ScalarType.float16 == .uint32) = false by decide,
+                                          show (ScalarType.float16 == .bool) = false by decide,
+                                          beq_self_eq_true, Bool.true_and, Bool.false_or,
+                                          beq_iff_eq] at hPayOk <;>
+                    try cases hPayOk
+                  · exact ⟨Or.inl rfl, hPayOk⟩
+                  · exact ⟨Or.inr (Or.inl rfl), hPayOk⟩
+                  · exact ⟨Or.inr (Or.inr rfl), hPayOk⟩
+                  · cases hc2
+                apply hBind inst.result _ _ (hSymWfU s0 true (hValsWf src s0 hS)) _ hTy' hDom'
+                unfold evalSymV; rw [List.map_map]
+                have hCongr : List.map (evalSymS O mm env irE hist ∘ fun s => symIrUnaryLane mm op srcTy s true) s0 =
+                    List.map (evalIrUnaryLane O mm op srcTy ∘ evalSymS O mm env irE hist) s0 := by
+                  apply List.map_congr_left; intro t ht
+                  rcases List.getElem_of_mem ht with ⟨k, hk, rfl⟩
+                  have hEqK := evalSymS_getD_map O mm env irE hist s0 k
+                  rw [hValsEq src s0 hS, show s0.getD k sUndef = s0[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+                  have hFk : svalHasScalar .float16 (evalSymS O mm env irE hist s0[k]) := by
+                    rw [← hEqK]; have h := hRaw src k; rw [hOp16.2] at h; exact h
+                  exact evalSymS_symIrUnaryLane_f16 O mm env irE hist op hOp16.1 srcTy s0[k] hFk
+                rw [hCongr, ← List.map_map]; exact congrArg (List.map (evalIrUnaryLane O mm op srcTy)) (hValsEq src s0 hS)
+              · simp only [h16, Bool.false_eq_true, ↓reduceIte, hS, Option.map_some] at hOk hTy' hDom' ⊢
+                let sv := match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => s0.map (SymS.un .fpExt) | _ => s0
+                have hSvW : symVWf ver sv := by
+                  dsimp only [sv]; cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+                  | none => exact hValsWf src s0 hS
+                  | some st => cases st <;> first | exact hWExt | exact hValsWf src s0 hS
+                have hSvE : evalSymV O mm env irE hist sv =
+                    match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals src).map (toF32 O) | _ => irSt.vals src := by
+                  dsimp only [sv]; cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+                  | none => exact hValsEq src s0 hS
+                  | some st => cases st <;> first | exact hE16 | exact hValsEq src s0 hS
+                apply hBind inst.result _ _ (hSymWfU sv false hSvW) _ hTy' hDom'
+                unfold evalSymV; rw [List.map_map]
+                have hCongr : List.map (evalSymS O mm env irE hist ∘ fun s => symIrUnaryLane mm op srcTy s false) sv =
+                    List.map (evalIrUnaryLane O mm op srcTy ∘ evalSymS O mm env irE hist) sv := by
+                  apply List.map_congr_left; intro t ht
+                  rcases List.getElem_of_mem ht with ⟨k, hk, rfl⟩
+                  have hEqK := evalSymS_getD_map O mm env irE hist sv k
+                  rw [hSvE, show sv.getD k sUndef = sv[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+                  have hNot := svalHasScalar_not_vF16 (by have := hRd' src k; simp only [Option.map_map, Function.comp_def] at this; rw [hEqK] at this; exact this)
+                  exact evalSymS_symIrUnaryLane O hL mm env irE hist op srcTy sv[k] (fun _ => hNot)
+                rw [hCongr, ← List.map_map]; exact congrArg (List.map (evalIrUnaryLane O mm op srcTy)) hSvE
+            · have hOpEq : op = .castF32ToF16 := by cases op <;> first | rfl | (cases hc2)
+              subst hOpEq
+              simp only [hc2, ↓reduceIte, hS, Option.map_some] at hOk hTy' hDom' ⊢
+              let sv := match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => s0.map (SymS.un .fpExt) | _ => s0
+              have hSvW : symVWf ver sv := by
+                dsimp only [sv]; cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+                | none => exact hValsWf src s0 hS
+                | some st => cases st <;> first | exact hWExt | exact hValsWf src s0 hS
+              have hSvE : evalSymV O mm env irE hist sv =
+                  match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals src).map (toF32 O) | _ => irSt.vals src := by
+                dsimp only [sv]; cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+                | none => exact hValsEq src s0 hS
+                | some st => cases st <;> first | exact hE16 | exact hValsEq src s0 hS
+              apply hBind inst.result _ _ (hSymWfU sv _ hSvW) _ hTy' hDom'
+              unfold evalSymV; rw [List.map_map]
+              have hCongr : List.map (evalSymS O mm env irE hist ∘ fun s => symIrUnaryLane mm .castF32ToF16 srcTy s (inst.ty.scalar == .float16)) sv =
+                  List.map (evalIrUnaryLane O mm .castF32ToF16 srcTy ∘ evalSymS O mm env irE hist) sv :=
+                List.map_congr_left (fun t _ => by simp only [Function.comp_def, symIrUnaryLane, evalIrUnaryLane, evalSymS, evalSymUnary]; cases evalSymS O mm env irE hist t <;> rfl)
+              rw [hCongr, ← List.map_map]; exact congrArg (List.map (evalIrUnaryLane O mm .castF32ToF16 srcTy)) hSvE
+          · have hOpEq : op = .castF16ToF32 := by cases op <;> first | rfl | (cases hc)
+            subst hOpEq
+            simp only [hc, ↓reduceIte, hS, Option.map_some] at hOk hTy' hDom' ⊢
+            let sv := match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float32 => s0.map (SymS.un .fpTrunc) | _ => s0
+            have hSvW : symVWf ver sv := by
+              dsimp only [sv]; cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+              | none => exact hValsWf src s0 hS
+              | some st => cases st <;> first | exact hWTr | exact hValsWf src s0 hS
+            have hSvE : evalSymV O mm env irE hist sv =
+                match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float32 => (irSt.vals src).map (toF16 O) | _ => irSt.vals src := by
+              dsimp only [sv]; cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+              | none => exact hValsEq src s0 hS
+              | some st => cases st <;> first | exact hT16 | exact hValsEq src s0 hS
+            apply hBind inst.result _ _ (hSymWfU sv _ hSvW) _ hTy' hDom'
+            unfold evalSymV; rw [List.map_map]
+            have hCongr : List.map (evalSymS O mm env irE hist ∘ fun s => symIrUnaryLane mm .castF16ToF32 srcTy s (inst.ty.scalar == .float16)) sv =
+                List.map (evalIrUnaryLane O mm .castF16ToF32 srcTy ∘ evalSymS O mm env irE hist) sv :=
+              List.map_congr_left (fun t _ => by simp only [Function.comp_def, symIrUnaryLane, evalIrUnaryLane, evalSymS, evalSymUnary]; cases evalSymS O mm env irE hist t <;> rfl)
+            rw [hCongr, ← List.map_map]; exact congrArg (List.map (evalIrUnaryLane O mm .castF16ToF32 srcTy)) hSvE
       | binaryOp op lhs rhs =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
+        have hRaw := svalHasScalar_getD_raw m irSt.vals hTy hDom
+        let lhsTy := irScalarOf m lhs
+        let rhsTy := irScalarOf m rhs
+        let isCmp := op == .eq || op == .ne || op == .gt || op == .ge || op == .lt || op == .le
+        let cmpF16 := isCmp && (lhsTy == .float16) && (rhsTy == .float16)
+        let useF16 := (inst.ty.scalar == .float16) || cmpF16
+        have hLhsTy : ((m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar)).getD .float32) = lhsTy := by
+          simp only [lhsTy, irScalarOf, Option.map_map, Function.comp_def]
+        have hZipWf : ∀ (bop : BinaryKind) (ty : ScalarType) (is16 : Bool) (xs ys : SymV),
+            symVWf ver xs → symVWf ver ys → symVWf ver (List.zipWith (fun x y => symIrBinaryLane mm bop ty x y is16) xs ys) := by
+          intro bop ty is16 xs ys hx hy s hs
+          rcases mem_zipWith_of_mem hs with ⟨x, hxm, y, hym, rfl⟩
+          have hxw := hx x hxm; have hyw := hy y hym
+          cases bop <;> simp only [symIrBinaryLane] <;>
+            repeat (first | exact ⟨hxw, hyw⟩ | exact trivial | exact symSWf_mkFmul hxw hyw
+                          | (unfold mkFsub; split <;> first | exact hyw | exact ⟨hxw, hyw⟩)
+                          | (unfold mkFsub16; split <;> first | exact hyw | exact ⟨hxw, hyw⟩)
+                          | split)
+        have hRd' := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
         cases hA0 : symIrLookup symSt.vals lhs with
-        | none => simp [hA0] at hOk
+        | none =>
+          cases h16 : (inst.ty.scalar == .float16) <;> cases op <;> simp [h16, hA0] at hOk
         | some a0 =>
           cases hB0 : symIrLookup symSt.vals rhs with
-          | none => simp [hA0, hB0] at hOk
+          | none =>
+            cases h16 : (inst.ty.scalar == .float16) <;> cases op <;> simp [h16, hA0, hB0] at hOk
           | some b0 =>
-            simp only [hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
             let av := match m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
             let bv := match m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
             have hAvW := symVWf_rdF32 m symSt.vals hValsWf lhs av (by simp [hA0, av])
             have hBvW := symVWf_rdF32 m symSt.vals hValsWf rhs bv (by simp [hB0, bv])
-            have hEqF32 : ∀ (id : Nat) (raw : SymV), symIrLookup symSt.vals id = some raw →
-                evalSymV O mm env irE hist
-                  (match m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => raw.map (SymS.un .fpExt) | _ => raw) =
-                match m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals id).map (toF32 O) | _ => irSt.vals id := by
-              intro id raw hRaw
-              cases hT : m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with
-              | none => exact hValsEq id raw hRaw
-              | some st =>
-                cases st <;> try exact hValsEq id raw hRaw
-                dsimp only; rw [← hValsEq id raw hRaw]; simp only [evalSymV, List.map_map, Function.comp_def]
-                apply List.map_congr_left; intro s _; simp only [evalSymS]; cases evalSymS O mm env irE hist s <;> rfl
-            have hAE := hEqF32 lhs a0 hA0
-            have hBE := hEqF32 rhs b0 hB0
-            have hAOk : evalSymV O mm env irE hist
-                (match m.insts[lhs]?.map (fun z : IrInst => z.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0) =
-                match m.insts[lhs]?.map (fun z : IrInst => z.ty.scalar) with | some .float16 => (irSt.vals lhs).map (toF32 O) | _ => irSt.vals lhs := hAE
-            have hBOk : evalSymV O mm env irE hist
-                (match m.insts[rhs]?.map (fun z : IrInst => z.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0) =
-                match m.insts[rhs]?.map (fun z : IrInst => z.ty.scalar) with | some .float16 => (irSt.vals rhs).map (toF32 O) | _ => irSt.vals rhs := hBE
-            let lhsTy := irScalarOf m lhs
-            have hLhsTy : ((m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar)).getD .float32) = lhsTy := by
-              simp only [lhsTy, irScalarOf, Option.map_map, Function.comp_def]
-            have hZipWf : ∀ (bop : BinaryKind) (ty : ScalarType) (xs ys : SymV),
-                symVWf ver xs → symVWf ver ys → symVWf ver (List.zipWith (symIrBinaryLane mm bop ty) xs ys) := by
-              intro bop ty xs ys hx hy s hs
-              rcases mem_zipWith_of_mem hs with ⟨x, hxm, y, hym, rfl⟩
-              have hxw := hx x hxm; have hyw := hy y hym
-              cases bop <;> simp only [symIrBinaryLane] <;>
-                first | exact ⟨hxw, hyw⟩ | exact trivial |
-                  (split <;> first | exact ⟨hxw, hyw⟩ | (unfold mkFsub; split <;> first | exact hyw | exact ⟨hxw, hyw⟩) | exact symSWf_mkFmul hxw hyw)
-            have hZipEq : ∀ (bop : BinaryKind) (xs ys : SymV),
-                (∀ x ∈ xs, svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist x)) →
-                (∀ y ∈ ys, svalHasScalar (postF32 lhsTy) (evalSymS O mm env irE hist y)) →
-                evalSymV O mm env irE hist (List.zipWith (symIrBinaryLane mm bop lhsTy) xs ys) =
-                List.zipWith (evalIrBinaryLane O mm bop lhsTy)
-                  (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) := by
-              intro bop xs; induction xs with
-              | nil => intro _ _ _; rfl
-              | cons x xr ih =>
-                intro ys hx hy; cases ys with
-                | nil => rfl
-                | cons y yr =>
-                  simp only [List.zipWith_cons_cons, evalSymV, List.map_cons]
-                  rw [evalSymS_symIrBinaryLane O hL mm env irE hist bop lhsTy x y (hx x (by simp)) (hy y (by simp))]
-                  exact congrArg (List.cons _) (ih yr (fun t ht => hx t (by simp [ht])) (fun t ht => hy t (by simp [ht])))
-            have hRd' := svalHasScalar_getD_rdF32 O m irSt.vals hTy hDom
+            have hAOk := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq lhs av (by simp [hA0, av])
+            have hBOk := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq rhs bv (by simp [hB0, bv])
             have hElem : ∀ (id : Nat) (xs : SymV),
                 evalSymV O mm env irE hist xs =
                   (match m.insts[id]?.map (fun z : IrInst => z.ty.scalar) with
@@ -3729,153 +4892,153 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
               intro id xs hEv x hx
               rcases List.getElem_of_mem hx with ⟨k, hk, rfl⟩
               have hEqK := evalSymS_getD_map O mm env irE hist xs k
-              rw [hEv] at hEqK
-              have hGet : xs.getD k sUndef = xs[k] := by
-                simp [List.getD, List.getElem?_eq_getElem hk]
-              rw [hGet] at hEqK
+              rw [hEv, show xs.getD k sUndef = xs[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
               rw [← hEqK]
-              have hR := hRd' id k
-              simp only [Option.map_map, Function.comp_def] at hR
+              have hR := hRd' id k; simp only [Option.map_map, Function.comp_def] at hR
               cases hT : m.insts[id]?.map (fun z : IrInst => z.ty.scalar) with
               | none => simpa [hT] using hR
               | some s => cases s <;> simpa [hT] using hR
-            match op with
-            | .dp2 =>
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp at hs; subst hs
-                exact ⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hBvW 0, symSWf_getD hBvW 1⟩
-              · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
-                rw [← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map]
-                apply evalFdot2S_congr O
-                · cases hT : m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hAOk
-                  | some s => cases s <;> simpa [hT] using hAOk
-                · cases hT : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hBOk
-                  | some s => cases s <;> simpa [hT] using hBOk
-            | .dp3 =>
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp at hs; subst hs
-                exact ⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hAvW 2,
-                       symSWf_getD hBvW 0, symSWf_getD hBvW 1, symSWf_getD hBvW 2⟩
-              · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
-                rw [← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map,
-                    ← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map]
-                apply evalFdot3S_congr O
-                · cases hT : m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hAOk
-                  | some s => cases s <;> simpa [hT] using hAOk
-                · cases hT : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hBOk
-                  | some s => cases s <;> simpa [hT] using hBOk
-            | .dp4 =>
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp at hs; subst hs
-                exact ⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hAvW 2, symSWf_getD hAvW 3,
-                       symSWf_getD hBvW 0, symSWf_getD hBvW 1, symSWf_getD hBvW 2, symSWf_getD hBvW 3⟩
-              · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
-                rw [← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map,
-                    ← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map, ← evalSymS_getD_map]
-                apply evalFdot4S_congr O
-                · cases hT : m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hAOk
-                  | some s => cases s <;> simpa [hT] using hAOk
-                · cases hT : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hBOk
-                  | some s => cases s <;> simpa [hT] using hBOk
-            | .crs =>
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp at hs; rcases hs with rfl | rfl | rfl | rfl <;>
-                  first | trivial | exact ⟨⟨symSWf_getD hAvW _, symSWf_getD hBvW _⟩, ⟨symSWf_getD hAvW _, symSWf_getD hBvW _⟩⟩
-              · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS, evalSymLeaf]
-                repeat rw [← evalSymS_getD_map]
-                apply evalCrs_congr O mm
-                · cases hT : m.insts[lhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hAOk
-                  | some s => cases s <;> simpa [hT] using hAOk
-                · cases hT : m.insts[rhs]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hBOk
-                  | some s => cases s <;> simpa [hT] using hBOk
-            | .div | .min | .max | .pow | .slt | .sge | .bitAnd | .shr =>
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · exact hZipWf _ _ _ _ hAvW hBvW
-              · refine (evalSymS_zipWith_bin_untyped O mm env irE hist _ _ _ _ ?_).trans (zipWith_congr _ ?_ ?_)
-                · simp
-                · cases hT : m.insts[lhs]?.map (fun z : IrInst => z.ty.scalar) with
-                  | none => simpa [hT] using hAOk
-                  | some s => cases s <;> simpa [hT] using hAOk
-                · cases hT : m.insts[rhs]?.map (fun z : IrInst => z.ty.scalar) with
-                  | none => simpa [hT] using hBOk
-                  | some s => cases s <;> simpa [hT] using hBOk
-            | .add | .sub | .mul | .and | .or | .eq | .ne | .gt | .ge | .lt | .le =>
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · exact hZipWf _ _ _ _ hAvW hBvW
-              · have hComp : scalarCompat (postF32 (irScalarOf m lhs)) (postF32 (irScalarOf m rhs)) = true := by
-                  simp only [hp, instPayloadTypeOk, Bool.and_eq_true] at hPayOk
-                  first | exact hPayOk.1 | exact hPayOk.2
-                rw [hLhsTy]
-                refine (hZipEq _ _ _ ?_ ?_).trans (zipWith_congr _ ?_ ?_)
-                · exact hElem lhs _ (by
-                    cases hT : m.insts[lhs]?.map (fun z : IrInst => z.ty.scalar) with
-                    | none => simpa [hT] using hAOk
-                    | some s => cases s <;> simpa [hT] using hAOk)
-                · exact fun y hy => svalHasScalar_compat hComp (hElem rhs _ (by
-                    cases hT : m.insts[rhs]?.map (fun z : IrInst => z.ty.scalar) with
-                    | none => simpa [hT] using hBOk
-                    | some s => cases s <;> simpa [hT] using hBOk) y hy)
-                · cases hT : m.insts[lhs]?.map (fun z : IrInst => z.ty.scalar) with
-                  | none => simpa [hT] using hAOk
-                  | some s => cases s <;> simpa [hT] using hAOk
-                · cases hT : m.insts[rhs]?.map (fun z : IrInst => z.ty.scalar) with
-                  | none => simpa [hT] using hBOk
-                  | some s => cases s <;> simpa [hT] using hBOk
-      | ternaryOp op aId bId cId =>
-        simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
-        match op with
-        | .dp2Add =>
-          cases hA0 : symIrLookup symSt.vals aId with
-          | none => simp [hA0] at hOk
-          | some a0 =>
-            cases hB0 : symIrLookup symSt.vals bId with
-            | none => simp [hA0, hB0] at hOk
-            | some b0 =>
-              cases hC0 : symIrLookup symSt.vals cId with
-              | none => simp [hA0, hB0, hC0] at hOk
-              | some c0 =>
-                simp only [hA0, hB0, hC0, Option.map_some] at hOk hTy' hDom' ⊢
-                let av := match m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
-                let bv := match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
-                let cv := match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => c0.map (SymS.un .fpExt) | _ => c0
-                have hAvW := symVWf_rdF32 m symSt.vals hValsWf aId av (by simp [hA0, av])
-                have hBvW := symVWf_rdF32 m symSt.vals hValsWf bId bv (by simp [hB0, bv])
-                have hCvW := symVWf_rdF32 m symSt.vals hValsWf cId cv (by simp [hC0, cv])
-                have hAvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq aId av (by simp [hA0, av])
-                have hBvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq bId bv (by simp [hB0, bv])
-                have hCvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq cId cv (by simp [hC0, cv])
-                dsimp only [av, bv, cv] at hAvW hBvW hCvW hAvE hBvE hCvE
+            have hElemRaw : ∀ (id : Nat) (xs : SymV),
+                evalSymV O mm env irE hist xs = irSt.vals id →
+                ∀ x ∈ xs, svalHasScalar (irScalarOf m id) (evalSymS O mm env irE hist x) := by
+              intro id xs hEv x hx
+              rcases List.getElem_of_mem hx with ⟨k, hk, rfl⟩
+              have hEqK := evalSymS_getD_map O mm env irE hist xs k
+              rw [hEv, show xs.getD k sUndef = xs[k] by simp [List.getD, List.getElem?_eq_getElem hk]] at hEqK
+              rw [← hEqK]; exact hRaw id k
+            have hA0W := hValsWf lhs a0 hA0
+            have hB0W := hValsWf rhs b0 hB0
+            have hA0E := hValsEq lhs a0 hA0
+            have hB0E := hValsEq rhs b0 hB0
+            if hDp2 : op = .dp2 then
+              subst hDp2
+              by_cases h16 : (inst.ty.scalar == .float16) = true
+              · simp only [h16, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
                 apply hBind inst.result _ _ _ _ hTy' hDom'
                 · intro s hs; simp at hs; subst hs
-                  exact ⟨⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hBvW 0, symSWf_getD hBvW 1⟩, symSWf_getD hCvW 0⟩
+                  exact ⟨symSWf_getD hA0W 0, symSWf_getD hA0W 1, symSWf_getD hB0W 0, symSWf_getD hB0W 1⟩
                 · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
                   repeat rw [← evalSymS_getD_map]
-                  apply evalDp2Add_congr O mm
-                  · cases hT : m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => simpa [hT] using hAvE | some s => cases s <;> simpa [hT] using hAvE
-                  · cases hT : m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => simpa [hT] using hBvE | some s => cases s <;> simpa [hT] using hBvE
-                  · cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => simpa [hT] using hCvE | some s => cases s <;> simpa [hT] using hCvE
-        | .select =>
+                  exact evalFdot2S_congr O hA0E hB0E
+              · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; subst hs
+                  exact ⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hBvW 0, symSWf_getD hBvW 1⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalFdot2S_congr O hAOk hBOk
+            else if hDp3 : op = .dp3 then
+              subst hDp3
+              by_cases h16 : (inst.ty.scalar == .float16) = true
+              · simp only [h16, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; subst hs
+                  exact ⟨symSWf_getD hA0W 0, symSWf_getD hA0W 1, symSWf_getD hA0W 2,
+                         symSWf_getD hB0W 0, symSWf_getD hB0W 1, symSWf_getD hB0W 2⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalFdot3S_congr O hA0E hB0E
+              · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; subst hs
+                  exact ⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hAvW 2,
+                         symSWf_getD hBvW 0, symSWf_getD hBvW 1, symSWf_getD hBvW 2⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalFdot3S_congr O hAOk hBOk
+            else if hDp4 : op = .dp4 then
+              subst hDp4
+              by_cases h16 : (inst.ty.scalar == .float16) = true
+              · simp only [h16, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; subst hs
+                  exact ⟨symSWf_getD hA0W 0, symSWf_getD hA0W 1, symSWf_getD hA0W 2, symSWf_getD hA0W 3,
+                         symSWf_getD hB0W 0, symSWf_getD hB0W 1, symSWf_getD hB0W 2, symSWf_getD hB0W 3⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalFdot4S_congr O hA0E hB0E
+              · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; subst hs
+                  exact ⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hAvW 2, symSWf_getD hAvW 3,
+                         symSWf_getD hBvW 0, symSWf_getD hBvW 1, symSWf_getD hBvW 2, symSWf_getD hBvW 3⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalFdot4S_congr O hAOk hBOk
+            else if hCrs : op = .crs then
+              subst hCrs
+              by_cases h16 : (inst.ty.scalar == .float16) = true
+              · simp only [h16, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; rcases hs with rfl | rfl | rfl | rfl <;>
+                    first | trivial | exact ⟨⟨symSWf_getD hA0W _, symSWf_getD hB0W _⟩, ⟨symSWf_getD hA0W _, symSWf_getD hB0W _⟩⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS, evalSymLeaf]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalCrs16_congr O mm hA0E hB0E
+              · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+                apply hBind inst.result _ _ _ _ hTy' hDom'
+                · intro s hs; simp at hs; rcases hs with rfl | rfl | rfl | rfl <;>
+                    first | trivial | exact ⟨⟨symSWf_getD hAvW _, symSWf_getD hBvW _⟩, ⟨symSWf_getD hAvW _, symSWf_getD hBvW _⟩⟩
+                · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS, evalSymLeaf]
+                  repeat rw [← evalSymS_getD_map]
+                  exact evalCrs_congr O mm hAOk hBOk
+            else
+              have hNotSpec : op ≠ .dp2 ∧ op ≠ .dp3 ∧ op ≠ .dp4 ∧ op ≠ .crs := ⟨hDp2, hDp3, hDp4, hCrs⟩
+              have hR := symExecIrInst_sound_binaryZip O hL mm env m irE sc0 hTypeWf hEnv prevBb instIdx symSt irSt
+                inst op lhs rhs a0 b0 ⟨hLogWf, hValsWf, hValsEq, hScEq, hScLen, hScF32, hTy, hDom, hOutWf, hOutEq, hDiscEq⟩
+                hi hd hSymOk hp hNotSpec hA0 hB0
+              unfold symExecIrInst evalIrInst evalIrInstNonPhi at hR
+              simpa only [hi, hd, hSymOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hp, Option.map_map, Function.comp_def, hA0, hB0] using hR
+      | ternaryOp op aId bId cId =>
+        simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
+        if hDp2A : op = .dp2Add then
+          subst hDp2A
+          cases hA0 : symIrLookup symSt.vals aId with
+          | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0] at hOk
+          | some a0 =>
+            cases hB0 : symIrLookup symSt.vals bId with
+            | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0, hB0] at hOk
+            | some b0 =>
+              cases hC0 : symIrLookup symSt.vals cId with
+              | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0, hB0, hC0] at hOk
+              | some c0 =>
+                by_cases h16 : (inst.ty.scalar == .float16) = true
+                · simp only [h16, ↓reduceIte, hA0, hB0, hC0] at hOk hTy' hDom' ⊢
+                  apply hBind inst.result _ _ _ _ hTy' hDom'
+                  · intro s hs; simp at hs; subst hs
+                    exact ⟨⟨symSWf_getD (hValsWf aId a0 hA0) 0, symSWf_getD (hValsWf aId a0 hA0) 1,
+                            symSWf_getD (hValsWf bId b0 hB0) 0, symSWf_getD (hValsWf bId b0 hB0) 1⟩,
+                           symSWf_getD (hValsWf cId c0 hC0) 0⟩
+                  · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                    repeat rw [← evalSymS_getD_map]
+                    exact evalDp2Add16_congr O mm (hValsEq aId a0 hA0) (hValsEq bId b0 hB0) (hValsEq cId c0 hC0)
+                · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, hC0, Option.map_some] at hOk hTy' hDom' ⊢
+                  let av := match m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
+                  let bv := match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
+                  let cv := match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => c0.map (SymS.un .fpExt) | _ => c0
+                  have hAvW := symVWf_rdF32 m symSt.vals hValsWf aId av (by simp [hA0, av])
+                  have hBvW := symVWf_rdF32 m symSt.vals hValsWf bId bv (by simp [hB0, bv])
+                  have hCvW := symVWf_rdF32 m symSt.vals hValsWf cId cv (by simp [hC0, cv])
+                  have hAvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq aId av (by simp [hA0, av])
+                  have hBvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq bId bv (by simp [hB0, bv])
+                  have hCvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq cId cv (by simp [hC0, cv])
+                  apply hBind inst.result _ _ _ _ hTy' hDom'
+                  · intro s hs; simp at hs; subst hs
+                    exact ⟨⟨symSWf_getD hAvW 0, symSWf_getD hAvW 1, symSWf_getD hBvW 0, symSWf_getD hBvW 1⟩, symSWf_getD hCvW 0⟩
+                  · simp only [evalSymV, List.map_cons, List.map_nil, evalSymS]
+                    repeat rw [← evalSymS_getD_map]
+                    exact evalDp2Add_congr O mm hAvE hBvE hCvE
+        else if hSelOp : op = .select then
+          subst hSelOp
           cases hA : symIrLookup symSt.vals aId with
           | none => simp [hA] at hOk
           | some cond =>
             cases hB0 : symIrLookup symSt.vals bId with
-            | none => simp [hA, hB0] at hOk
+            | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA, hB0] at hOk
             | some b0 =>
               cases hC0 : symIrLookup symSt.vals cId with
-              | none => simp [hA, hB0, hC0] at hOk
+              | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA, hB0, hC0] at hOk
               | some c0 =>
-                simp only [hA, hB0, hC0, Option.map_some] at hOk hTy' hDom' ⊢
                 have hCW := hValsWf aId cond hA; have hCE := hValsEq aId cond hA
                 change evalSymV O mm env irE hist cond = irSt.vals aId at hCE
                 have hSel : ∀ (tv fv : SymV) (tV fV : VecVal),
@@ -3961,231 +5124,194 @@ theorem symExecIrInst_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode
                                 (fun x y z => by rw [evalSymS_symSelectVal]; cases evalSymS O mm env irE hist x with | vBool b => cases b <;> rfl | _ => rfl),
                               hCE, hTE, hFE])
                       hTyS hDomS
-                refine hSel _ _ _ _ ?_ ?_ ?_ ?_ hOk hTy' hDom'
-                · cases hT : m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => exact hValsWf bId b0 hB0
-                  | some s => cases s <;> first | exact hValsWf bId b0 hB0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf bId b0 hB0 v hv)
-                · cases hT : m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => exact hValsEq bId b0 hB0
-                  | some s => cases s <;> first | exact hValsEq bId b0 hB0 | (dsimp only; rw [← hValsEq bId b0 hB0]; simp only [evalSymV, List.map_map, Function.comp_def]; apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl)
-                · cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => exact hValsWf cId c0 hC0
-                  | some s => cases s <;> first | exact hValsWf cId c0 hC0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf cId c0 hC0 v hv)
-                · cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => exact hValsEq cId c0 hC0
-                  | some s => cases s <;> first | exact hValsEq cId c0 hC0 | (dsimp only; rw [← hValsEq cId c0 hC0]; simp only [evalSymV, List.map_map, Function.comp_def]; apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl)
-        | .mad | .lrp | .cmp | .cnd =>
+                by_cases h16 : (inst.ty.scalar == .float16) = true
+                · simp only [h16, ↓reduceIte, hA, hB0, hC0] at hOk hTy' hDom' ⊢
+                  exact hSel b0 c0 (irSt.vals bId) (irSt.vals cId) (hValsWf bId b0 hB0) (hValsEq bId b0 hB0) (hValsWf cId c0 hC0) (hValsEq cId c0 hC0) hOk hTy' hDom'
+                · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA, hB0, hC0, Option.map_some] at hOk hTy' hDom' ⊢
+                  let bv := match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
+                  let cv := match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => c0.map (SymS.un .fpExt) | _ => c0
+                  let cbv := match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals bId).map (toF32 O) | _ => irSt.vals bId
+                  let ccv := match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals cId).map (toF32 O) | _ => irSt.vals cId
+                  exact hSel bv cv cbv ccv (symVWf_rdF32 m symSt.vals hValsWf bId bv (by simp [hB0, bv])) (evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq bId bv (by simp [hB0, bv]))
+                    (symVWf_rdF32 m symSt.vals hValsWf cId cv (by simp [hC0, cv])) (evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq cId cv (by simp [hC0, cv])) hOk hTy' hDom'
+        else
+          have hOpT : op = .mad ∨ op = .lrp ∨ op = .cmp ∨ op = .cnd := by
+            cases op <;> first | exact (hDp2A rfl).elim | exact (hSelOp rfl).elim | simp
           cases hA0 : symIrLookup symSt.vals aId with
-          | none => simp [hA0] at hOk
+          | none =>
+            rcases hOpT with rfl | rfl | rfl | rfl <;>
+              (cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0] at hOk)
           | some a0 =>
             cases hB0 : symIrLookup symSt.vals bId with
-            | none => simp [hA0, hB0] at hOk
+            | none =>
+              rcases hOpT with rfl | rfl | rfl | rfl <;>
+                (cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0, hB0] at hOk)
             | some b0 =>
               cases hC0 : symIrLookup symSt.vals cId with
-              | none => simp [hA0, hB0, hC0] at hOk
+              | none =>
+                rcases hOpT with rfl | rfl | rfl | rfl <;>
+                  (cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0, hB0, hC0] at hOk)
               | some c0 =>
-                simp only [hA0, hB0, hC0, Option.map_some] at hOk hTy' hDom' ⊢
-                let av := match m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
-                let bv := match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
-                let cv := match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => c0.map (SymS.un .fpExt) | _ => c0
-                have hAvW := symVWf_rdF32 m symSt.vals hValsWf aId av (by simp [hA0, av])
-                have hBvW := symVWf_rdF32 m symSt.vals hValsWf bId bv (by simp [hB0, bv])
-                have hCvW := symVWf_rdF32 m symSt.vals hValsWf cId cv (by simp [hC0, cv])
-                have hAvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq aId av (by simp [hA0, av])
-                have hBvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq bId bv (by simp [hB0, bv])
-                have hCvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq cId cv (by simp [hC0, cv])
-                dsimp only [av, bv, cv] at hAvW hBvW hCvW hAvE hBvE hCvE
-                have hAvE' : evalSymV O mm env irE hist (match m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0) =
-                    match m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals aId).map (toF32 O) | _ => irSt.vals aId := by
-                  cases hT : m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hAvE | some s => cases s <;> simpa [hT] using hAvE
-                have hBvE' : evalSymV O mm env irE hist (match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0) =
-                    match m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals bId).map (toF32 O) | _ => irSt.vals bId := by
-                  cases hT : m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hBvE | some s => cases s <;> simpa [hT] using hBvE
-                have hCvE' : evalSymV O mm env irE hist (match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => c0.map (SymS.un .fpExt) | _ => c0) =
-                    match m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals cId).map (toF32 O) | _ => irSt.vals cId := by
-                  cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
-                  | none => simpa [hT] using hCvE | some s => cases s <;> simpa [hT] using hCvE
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · exact symVWf_symZipWith3 (symIrTernaryLane mm _)
-                    (fun x y z hx hy hz => by
-                      cases op <;> unfold symIrTernaryLane <;> dsimp only <;>
-                      first
-                      | exact symSWf_mkFma hx hy hz
-                      | exact ⟨hx, hy, hz⟩
-                      | exact trivial
-                      | (split <;> first | exact ⟨hx, trivial⟩ | exact ⟨hx, hy, hz⟩)) _ _ _
-                    (by cases hT : m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with
-                        | none => exact hValsWf aId a0 hA0
-                        | some s => cases s <;> first | exact hValsWf aId a0 hA0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf aId a0 hA0 v hv))
-                    (by cases hT : m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with
-                        | none => exact hValsWf bId b0 hB0
-                        | some s => cases s <;> first | exact hValsWf bId b0 hB0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf bId b0 hB0 v hv))
-                    (by cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
-                        | none => exact hValsWf cId c0 hC0
-                        | some s => cases s <;> first | exact hValsWf cId c0 hC0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf cId c0 hC0 v hv))
-                · apply Eq.trans (evalSymS_zipWith_3 O mm env irE hist (symIrTernaryLane mm _) (evalIrTernaryLane O mm _)
-                    (evalSymS_symIrTernaryLane O hL mm env irE hist _) _ _ _)
-                  apply zipWith3_congr
-                  · cases hT : m.insts[aId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => simpa [hT] using hAvE | some s => cases s <;> simpa [hT] using hAvE
-                  · cases hT : m.insts[bId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => simpa [hT] using hBvE | some s => cases s <;> simpa [hT] using hBvE
-                  · cases hT : m.insts[cId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => simpa [hT] using hCvE | some s => cases s <;> simpa [hT] using hCvE
+                have hR := symExecIrInst_sound_ternaryAlu O hL mm env m irE sc0 hTypeWf hEnv prevBb instIdx symSt irSt
+                  inst op aId bId cId a0 b0 c0 ⟨hLogWf, hValsWf, hValsEq, hScEq, hScLen, hScF32, hTy, hDom, hOutWf, hOutEq, hDiscEq⟩
+                  hi hd hSymOk hp hOpT hA0 hB0 hC0
+                unfold symExecIrInst evalIrInst evalIrInstNonPhi at hR
+                simpa only [hi, hd, hSymOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hp, Option.map_map, Function.comp_def, hA0, hB0, hC0] using hR
       | swizzle src l0 l1 l2 l3 outLanes =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
         cases hS0 : symIrLookup symSt.vals src with
-        | none => simp [hS0] at hOk
+        | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hS0] at hOk
         | some s0 =>
-          simp only [hS0, Option.map_some] at hOk hTy' hDom' ⊢
-          have hW0 := hValsWf src s0 hS0
-          have hE0 := hValsEq src s0 hS0
-          change evalSymV O mm env irE hist s0 = irSt.vals src at hE0
-          have hE16 : evalSymV O mm env irE hist (s0.map (SymS.un .fpExt)) = (irSt.vals src).map (toF32 O) := by
-            rw [← hE0]; simp only [evalSymV, List.map_map, Function.comp_def]
-            apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl
-          have hW16 : symVWf ver (s0.map (SymS.un .fpExt)) := by
-            intro t ht; simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hW0 u hu
-          cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
-          | none =>
-            simp only [hT] at hTy' hDom' ⊢
-            by_cases h1 : (s0.length == 1) = true
-            · have hL1 : ((irSt.vals src).length == 1) = true := by rw [← hE0, evalSymV_length]; exact h1
-              simp only [h1, hL1, ↓reduceIte] at hTy' hDom' ⊢
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp only [List.mem_replicate] at hs; rcases hs with ⟨_, rfl⟩; exact symSWf_getD hW0 0
-              · unfold evalSymV; simp only [List.map_replicate, ← evalSymS_getD_map, hE0]
-            · have hL1 : ((irSt.vals src).length == 1) = false := by rw [← hE0, evalSymV_length]; exact Bool.eq_false_iff.mpr h1
-              simp only [h1, hL1, Bool.false_eq_true, ↓reduceIte] at hTy' hDom' ⊢
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp only [List.mem_map] at hs; rcases hs with ⟨l, _, rfl⟩; exact symSWf_getD hW0 l
-              · unfold evalSymV; simp only [List.map_map, Function.comp_def, ← evalSymS_getD_map, hE0]
-          | some st =>
-            cases st with
-            | float16 =>
-              simp only [hT] at hTy' hDom' ⊢
-              by_cases h1 : ((s0.map (SymS.un .fpExt)).length == 1) = true
-              · have hL1 : (((irSt.vals src).map (toF32 O)).length == 1) = true := by rw [← hE16, evalSymV_length]; exact h1
-                simp only [h1, hL1, ↓reduceIte] at hTy' hDom' ⊢
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · intro s hs; simp only [List.mem_replicate] at hs; rcases hs with ⟨_, rfl⟩; exact symSWf_getD hW16 0
-                · unfold evalSymV; simp only [List.map_replicate, ← evalSymS_getD_map, hE16]
-              · have hL1 : (((irSt.vals src).map (toF32 O)).length == 1) = false := by rw [← hE16, evalSymV_length]; exact Bool.eq_false_iff.mpr h1
-                simp only [h1, hL1, Bool.false_eq_true, ↓reduceIte] at hTy' hDom' ⊢
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · intro s hs; simp only [List.mem_map] at hs; rcases hs with ⟨l, _, rfl⟩; exact symSWf_getD hW16 l
-                · unfold evalSymV; simp only [List.map_map, Function.comp_def, ← evalSymS_getD_map, hE16]
-            | float32 | int32 | uint32 | bool | void =>
-              simp only [hT] at hTy' hDom' ⊢
-              by_cases h1 : (s0.length == 1) = true
-              · have hL1 : ((irSt.vals src).length == 1) = true := by rw [← hE0, evalSymV_length]; exact h1
-                simp only [h1, hL1, ↓reduceIte] at hTy' hDom' ⊢
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · intro s hs; simp only [List.mem_replicate] at hs; rcases hs with ⟨_, rfl⟩; exact symSWf_getD hW0 0
-                · unfold evalSymV; simp only [List.map_replicate, ← evalSymS_getD_map, hE0]
-              · have hL1 : ((irSt.vals src).length == 1) = false := by rw [← hE0, evalSymV_length]; exact Bool.eq_false_iff.mpr h1
-                simp only [h1, hL1, Bool.false_eq_true, ↓reduceIte] at hTy' hDom' ⊢
-                apply hBind inst.result _ _ _ _ hTy' hDom'
-                · intro s hs; simp only [List.mem_map] at hs; rcases hs with ⟨l, _, rfl⟩; exact symSWf_getD hW0 l
-                · unfold evalSymV; simp only [List.map_map, Function.comp_def, ← evalSymS_getD_map, hE0]
+          have hSwz : ∀ (xs : SymV) (cxs : VecVal), symVWf ver xs → evalSymV O mm env irE hist xs = cxs →
+              irEnvWellTyped m (match (if cxs.length == 1 then some (List.replicate outLanes (cxs.getD 0 .vUndef)) else some (([l0, l1, l2, l3].take outLanes).map fun l => cxs.getD l .vUndef)) with
+                | some outV => ({ irSt with vals := setVal irSt.vals inst.result outV } : IrExecState) | none => irSt).vals →
+              (∀ id, m.insts[id]? = none → (match (if cxs.length == 1 then some (List.replicate outLanes (cxs.getD 0 .vUndef)) else some (([l0, l1, l2, l3].take outLanes).map fun l => cxs.getD l .vUndef)) with
+                | some outV => ({ irSt with vals := setVal irSt.vals inst.result outV } : IrExecState) | none => irSt).vals id = []) →
+              irStateSim O mm env m irE sc0
+                (if xs.length == 1 then { symSt with vals := symIrSet symSt.vals inst.result (List.replicate outLanes (xs.getD 0 sUndef)), ok := true }
+                 else { symSt with vals := symIrSet symSt.vals inst.result (([l0, l1, l2, l3].take outLanes).map fun l => xs.getD l sUndef), ok := true })
+                (match (if cxs.length == 1 then some (List.replicate outLanes (cxs.getD 0 .vUndef)) else some (([l0, l1, l2, l3].take outLanes).map fun l => cxs.getD l .vUndef)) with
+                  | some outV => ({ irSt with vals := setVal irSt.vals inst.result outV } : IrExecState) | none => irSt) := by
+            intro xs cxs hW hE hTyS hDomS
+            by_cases h1 : (xs.length == 1) = true
+            · have hL1 : (cxs.length == 1) = true := by rw [← hE, evalSymV_length]; exact h1
+              simp only [h1, hL1, ↓reduceIte] at hTyS hDomS ⊢
+              rw [symIrState_ok_true_eq symSt hSymOk]
+              exact hBind inst.result _ _
+                (fun s hs => by simp only [List.mem_replicate] at hs; rcases hs with ⟨_, rfl⟩; exact symSWf_getD hW 0)
+                (by unfold evalSymV; simp only [List.map_replicate, ← evalSymS_getD_map, hE]) hTyS hDomS
+            · have hL1 : (cxs.length == 1) = false := by rw [← hE, evalSymV_length]; exact Bool.eq_false_iff.mpr h1
+              simp only [h1, hL1, Bool.false_eq_true, ↓reduceIte] at hTyS hDomS ⊢
+              rw [symIrState_ok_true_eq symSt hSymOk]
+              exact hBind inst.result _ _
+                (fun s hs => by simp only [List.mem_map] at hs; rcases hs with ⟨l, _, rfl⟩; exact symSWf_getD hW l)
+                (by unfold evalSymV; simp only [List.map_map, Function.comp_def, ← evalSymS_getD_map, hE]) hTyS hDomS
+          by_cases h16 : (inst.ty.scalar == .float16) = true
+          · simp only [h16, ↓reduceIte, hS0] at hOk hTy' hDom' ⊢
+            exact hSwz s0 (irSt.vals src) (hValsWf src s0 hS0) (hValsEq src s0 hS0) hTy' hDom'
+          · simp only [h16, Bool.false_eq_true, ↓reduceIte, hS0, Option.map_some] at hOk hTy' hDom' ⊢
+            let sv := match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => s0.map (SymS.un .fpExt) | _ => s0
+            let cv := match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals src).map (toF32 O) | _ => irSt.vals src
+            have hSvW : symVWf ver sv := symVWf_rdF32 m symSt.vals hValsWf src sv (by simp [hS0, sv])
+            have hSvE : evalSymV O mm env irE hist sv = cv := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq src sv (by simp [hS0, sv])
+            exact hSwz sv cv hSvW hSvE hTy' hDom'
       | extractLane src lane =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
         cases hS0 : symIrLookup symSt.vals src with
-        | none => simp [hS0] at hOk
+        | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hS0] at hOk
         | some s0 =>
-          simp only [hS0, Option.map_some] at hOk hTy' hDom' ⊢
-          have hW0 := hValsWf src s0 hS0
-          have hE0 := hValsEq src s0 hS0
-          change evalSymV O mm env irE hist s0 = irSt.vals src at hE0
-          have hE16 : evalSymV O mm env irE hist (s0.map (SymS.un .fpExt)) = (irSt.vals src).map (toF32 O) := by
-            rw [← hE0]; simp only [evalSymV, List.map_map, Function.comp_def]
-            apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl
-          have hW16 : symVWf ver (s0.map (SymS.un .fpExt)) := by
-            intro t ht; simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hW0 u hu
-          cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
-          | none =>
-            simp only [hT] at hTy' hDom' ⊢
-            apply hBind inst.result _ _ _ _ hTy' hDom'
-            · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact symSWf_getD hW0 lane
-            · unfold evalSymV; simp only [List.map_cons, List.map_nil, ← evalSymS_getD_map, hE0]
-          | some st =>
-            cases st with
-            | float16 =>
-              simp only [hT] at hTy' hDom' ⊢
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact symSWf_getD hW16 lane
-              · unfold evalSymV; simp only [List.map_cons, List.map_nil, ← evalSymS_getD_map, hE16]
-            | float32 | int32 | uint32 | bool | void =>
-              simp only [hT] at hTy' hDom' ⊢
-              apply hBind inst.result _ _ _ _ hTy' hDom'
-              · intro s hs; simp only [List.mem_singleton] at hs; subst hs; exact symSWf_getD hW0 lane
-              · unfold evalSymV; simp only [List.map_cons, List.map_nil, ← evalSymS_getD_map, hE0]
+          by_cases h16 : (inst.ty.scalar == .float16) = true
+          · simp only [h16, ↓reduceIte, hS0] at hOk hTy' hDom' ⊢
+            exact hBind inst.result [s0.getD lane sUndef] [(irSt.vals src).getD lane .vUndef]
+              (fun s hs => by simp only [List.mem_singleton] at hs; subst hs; exact symSWf_getD (hValsWf src s0 hS0) lane)
+              (by unfold evalSymV; simp only [List.map_cons, List.map_nil]; rw [← evalSymS_getD_map, hValsEq src s0 hS0]) hTy' hDom'
+          · simp only [h16, Bool.false_eq_true, ↓reduceIte, hS0, Option.map_some] at hOk hTy' hDom' ⊢
+            let sv := match m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => s0.map (SymS.un .fpExt) | _ => s0
+            have hSvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq src sv (by simp [hS0, sv])
+            dsimp only [sv] at hSvE
+            exact hBind inst.result [sv.getD lane sUndef] _
+              (fun s hs => by simp only [List.mem_singleton] at hs; subst hs; exact symSWf_getD (symVWf_rdF32 m symSt.vals hValsWf src sv (by simp [hS0, sv])) lane)
+              (by unfold evalSymV; simp only [List.map_cons, List.map_nil]
+                  rw [← evalSymS_getD_map]
+                  cases hT : m.insts[src]?.map (fun x : IrInst => x.ty.scalar) with
+                  | none => simp only [hT, sv] at hSvE ⊢; rw [hSvE]
+                  | some sc => cases sc <;> (simp only [hT, sv] at hSvE ⊢; rw [hSvE]))
+              hTy' hDom'
       | constructVec e0 e1 e2 e3 count =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
-        split at hOk
-        · rename_i hAll
-          have hIn : ∀ id ∈ [e0, e1, e2, e3].take count, ∃ v0, symIrLookup symSt.vals id = some v0 := by
-            intro id hid
-            have hSome := List.all_eq_true.mp hAll _ (List.mem_map_of_mem hid)
-            cases hL : symIrLookup symSt.vals id with
-            | none => simp [hL] at hSome
-            | some v0 => exact ⟨v0, rfl⟩
-          simp only [hAll, ↓reduceIte] at ⊢
-          apply hBind inst.result _ _ _ _ hTy' hDom'
-          · intro s hs; simp only [List.mem_map] at hs
-            rcases hs with ⟨ov, hov, rfl⟩
-            rcases hov with ⟨id, hid, rfl⟩
-            rcases hIn id hid with ⟨v0, hL⟩
-            simp only [hL, Option.map_some, Option.getD_some]
-            have hW0 := hValsWf id v0 hL
-            cases hT : m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with
-            | none => exact symSWf_getD hW0 0
-            | some st =>
-              cases st with
-              | float16 => exact symSWf_getD (fun t ht => by simp at ht; rcases ht with ⟨u, hu, rfl⟩; exact hW0 u hu) 0
-              | float32 | int32 | uint32 | bool | void => exact symSWf_getD hW0 0
-          · simp only [evalSymV, List.map_map, Function.comp_def]
-            apply List.map_congr_left
-            intro id hid
-            rcases hIn id hid with ⟨v0, hL⟩
-            simp only [hL, Option.map_some, Option.getD_some, ← evalSymS_getD_map]
-            congr 1
-            cases hT : m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with
-            | none => exact hValsEq id v0 hL
-            | some st =>
-              cases st with
-              | float16 =>
-                dsimp only; rw [← hValsEq id v0 hL]; simp only [evalSymV, List.map_map, Function.comp_def]
-                apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl
-              | float32 | int32 | uint32 | bool | void => exact hValsEq id v0 hL
-        · cases hOk
+        by_cases h16 : (inst.ty.scalar == .float16) = true
+        · simp only [h16, ↓reduceIte] at hOk hTy' hDom' ⊢
+          split at hOk
+          · rename_i hAll
+            have hIn : ∀ id ∈ [e0, e1, e2, e3].take count, ∃ v0, symIrLookup symSt.vals id = some v0 := by
+              intro id hid
+              have hSome := List.all_eq_true.mp hAll _ (List.mem_map_of_mem hid)
+              cases hL : symIrLookup symSt.vals id with | none => simp [hL] at hSome | some v0 => exact ⟨v0, rfl⟩
+            simp only [hAll, ↓reduceIte] at ⊢
+            apply hBind inst.result _ _ _ _ hTy' hDom'
+            · intro s hs; simp only [List.mem_map] at hs; rcases hs with ⟨ov, ⟨id, hid, rfl⟩, rfl⟩
+              rcases hIn id hid with ⟨v0, hL⟩; simp only [hL, Option.getD_some]; exact symSWf_getD (hValsWf id v0 hL) 0
+            · simp only [evalSymV, List.map_map, Function.comp_def]
+              apply List.map_congr_left; intro id hid
+              rcases hIn id hid with ⟨v0, hL⟩
+              rw [hL]; simp only [Option.getD_some]
+              rw [← evalSymS_getD_map, hValsEq id v0 hL]
+          · cases hOk
+        · simp only [h16, Bool.false_eq_true, ↓reduceIte] at hOk hTy' hDom' ⊢
+          split at hOk
+          · rename_i hAll
+            have hIn : ∀ id ∈ [e0, e1, e2, e3].take count, ∃ v0, symIrLookup symSt.vals id = some v0 := by
+              intro id hid
+              have hSome := List.all_eq_true.mp hAll _ (List.mem_map_of_mem hid)
+              cases hL : symIrLookup symSt.vals id with | none => simp [hL] at hSome | some v0 => exact ⟨v0, rfl⟩
+            simp only [hAll, ↓reduceIte] at ⊢
+            apply hBind inst.result _ _ _ _ hTy' hDom'
+            · intro s hs; simp only [List.mem_map] at hs; rcases hs with ⟨ov, ⟨id, hid, rfl⟩, rfl⟩
+              rcases hIn id hid with ⟨v0, hL⟩
+              let sv := match m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => v0.map (SymS.un .fpExt) | _ => v0
+              simp only [hL, Option.map_some, Option.getD_some]
+              exact symSWf_getD (symVWf_rdF32 m symSt.vals hValsWf id sv (by simp [hL, sv])) 0
+            · simp only [evalSymV, List.map_map, Function.comp_def]
+              apply List.map_congr_left; intro id hid
+              rcases hIn id hid with ⟨v0, hL⟩
+              let sv := match m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => v0.map (SymS.un .fpExt) | _ => v0
+              rw [hL]; simp only [Option.map_some, Option.getD_some]
+              have hSvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq id sv (by simp [hL, sv])
+              dsimp only [sv] at hSvE
+              rw [← evalSymS_getD_map]
+              cases hT : m.insts[id]?.map (fun x : IrInst => x.ty.scalar) with
+              | none => simp only [hT] at hSvE ⊢; rw [hSvE]
+              | some sc => cases sc <;> (simp only [hT] at hSvE ⊢; rw [hSvE])
+          · cases hOk
       | writeMaskMerge baseId valId mask =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
         cases hA0 : symIrLookup symSt.vals baseId with
-        | none => simp [hA0] at hOk
+        | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0] at hOk
         | some a0 =>
           cases hB0 : symIrLookup symSt.vals valId with
-          | none => simp [hA0, hB0] at hOk
+          | none => cases h16 : (inst.ty.scalar == .float16) <;> simp [h16, hA0, hB0] at hOk
           | some b0 =>
-            simp only [hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
-            apply hBind inst.result _ _ _ _ hTy' hDom'
-            · exact symVWf_symWriteMaskMerge
-                (by cases hT : m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => exact hValsWf baseId a0 hA0
-                    | some s => cases s <;> first | exact hValsWf baseId a0 hA0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf baseId a0 hA0 v hv))
-                (by cases hT : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
-                    | none => exact hValsWf valId b0 hB0
-                    | some s => cases s <;> first | exact hValsWf valId b0 hB0 | (intro u hu; simp at hu; rcases hu with ⟨v, hv, rfl⟩; exact hValsWf valId b0 hB0 v hv))
-            · rw [evalSymS_symWriteMaskMerge]
-              apply writeMaskMergeVec_congr mask
-              · cases hT : m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with
-                | none => exact hValsEq baseId a0 hA0
-                | some s => cases s <;> first | exact hValsEq baseId a0 hA0 | (dsimp only; rw [← hValsEq baseId a0 hA0]; simp only [evalSymV, List.map_map, Function.comp_def]; apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl)
-              · cases hT : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
-                | none => exact hValsEq valId b0 hB0
-                | some s => cases s <;> first | exact hValsEq valId b0 hB0 | (dsimp only; rw [← hValsEq valId b0 hB0]; simp only [evalSymV, List.map_map, Function.comp_def]; apply List.map_congr_left; intro u _; simp only [evalSymS]; cases evalSymS O mm env irE hist u <;> rfl)
+            by_cases h16 : (inst.ty.scalar == .float16) = true
+            · simp only [h16, ↓reduceIte, hA0, hB0] at hOk hTy' hDom' ⊢
+              exact hBind inst.result _ _
+                (symVWf_symWriteMaskMerge (hValsWf baseId a0 hA0) (hValsWf valId b0 hB0))
+                (by rw [evalSymS_symWriteMaskMerge, hValsEq baseId a0 hA0, hValsEq valId b0 hB0]) hTy' hDom'
+            · simp only [h16, Bool.false_eq_true, ↓reduceIte, hA0, hB0, Option.map_some] at hOk hTy' hDom' ⊢
+              let av := match m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0
+              let bv := match m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0
+              have hAvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq baseId av (by simp [hA0, av])
+              have hBvE := evalSymV_rdF32 O mm env irE hist m symSt.vals irSt.vals hValsEq valId bv (by simp [hB0, bv])
+              dsimp only [av] at hAvE
+              dsimp only [bv] at hBvE
+              exact hBind inst.result _ _
+                (symVWf_symWriteMaskMerge (symVWf_rdF32 m symSt.vals hValsWf baseId av (by simp [hA0, av])) (symVWf_rdF32 m symSt.vals hValsWf valId bv (by simp [hB0, bv])))
+                (by rw [evalSymS_symWriteMaskMerge]
+                    have hAEq : evalSymV O mm env irE hist (match m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => a0.map (SymS.un .fpExt) | _ => a0) =
+                        (match m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals baseId).map (toF32 O) | _ => irSt.vals baseId) := by
+                      cases hT : m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with
+                      | none => simp only [hT] at hAvE ⊢; exact hAvE
+                      | some sc => cases sc <;> (simp only [hT] at hAvE ⊢; exact hAvE)
+                    have hBEq : evalSymV O mm env irE hist (match m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => b0.map (SymS.un .fpExt) | _ => b0) =
+                        (match m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with | some .float16 => (irSt.vals valId).map (toF32 O) | _ => irSt.vals valId) := by
+                      cases hT : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
+                      | none => simp only [hT] at hBvE ⊢; exact hBvE
+                      | some sc => cases sc <;> (simp only [hT] at hBvE ⊢; exact hBvE)
+                    exact (by
+                      have h1 := hAEq
+                      have h2 := hBEq
+                      cases hT1 : m.insts[baseId]?.map (fun x : IrInst => x.ty.scalar) with
+                      | none =>
+                        simp only [hT1] at h1 ⊢
+                        cases hT2 : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
+                        | none => simp only [hT2] at h2 ⊢; rw [h1, h2]
+                        | some sc2 => cases sc2 <;> (simp only [hT2] at h2 ⊢; rw [h1, h2])
+                      | some sc1 =>
+                        cases sc1 <;> (
+                          simp only [hT1] at h1 ⊢
+                          cases hT2 : m.insts[valId]?.map (fun x : IrInst => x.ty.scalar) with
+                          | none => simp only [hT2] at h2 ⊢; rw [h1, h2]
+                          | some sc2 => cases sc2 <;> (simp only [hT2] at h2 ⊢; rw [h1, h2]))))
+                hTy' hDom'
       | sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D =>
         simp only [hp, Option.map_map, Function.comp_def] at hOk hTy' hDom' ⊢
         exact symExecIrInst_sound_sampleTex O mm env m irE sc0 symSt irSt inst
@@ -4457,7 +5583,7 @@ private theorem symValBankOk_symAirCall {mm : MathMode} {vlk : Nat → Nat → N
   unfold symAirCall at hCall
   by_cases h : (fnName == "air.discard_fragment") = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : fnName.startsWith "air.fabs" = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : fnName.startsWith "air.fabs" = true; · simp only [h, ↓reduceIte] at hCall; split at hCall <;> (simp only [Option.some.injEq] at hCall; subst hCall; trivial)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_rsqrt" = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
@@ -4477,23 +5603,23 @@ private theorem symValBankOk_symAirCall {mm : MathMode} {vlk : Nat → Nat → N
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_round" = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : fnName.startsWith "air.saturate" = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : fnName.startsWith "air.saturate" = true; · simp only [h, ↓reduceIte] at hCall; split at hCall <;> (simp only [Option.some.injEq] at hCall; subst hCall; trivial)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.dfdx" = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.dfdy" = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : fnName.startsWith "air.fast_fmin" = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : fnName.startsWith "air.fast_fmin" = true; · simp only [h, ↓reduceIte] at hCall; split at hCall <;> (simp only [Option.some.injEq] at hCall; subst hCall; trivial)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fmax" = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : fnName.startsWith "air.fma" = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : fnName.startsWith "air.fma" = true; · simp only [h, ↓reduceIte] at hCall; split at hCall <;> (simp only [Option.some.injEq] at hCall; subst hCall; trivial)
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v2f32") = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : (fnName == "air.dot.v2f32" || fnName == "air.dot.v2f16") = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v3f32") = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : (fnName == "air.dot.v3f32" || fnName == "air.dot.v3f16") = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v4f32") = true; · simp [h] at hCall; subst hCall; trivial
+  by_cases h : (fnName == "air.dot.v4f32" || fnName == "air.dot.v4f16") = true; · simp [h] at hCall; subst hCall; trivial
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.get_width_" = true
   · simp only [h, ↓reduceIte] at hCall; split at hCall <;> (simp only [Option.some.injEq] at hCall; subst hCall; trivial)
@@ -4579,17 +5705,17 @@ private theorem symAirCall_not_some_none {mm : MathMode} {vlk : Nat → Nat → 
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.dfdy" = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : fnName.startsWith "air.fast_fmin" = true; · simp [h] at hCall
+  by_cases h : fnName.startsWith "air.fast_fmin" = true; · simp only [h, ↓reduceIte] at hCall; split at hCall <;> cases hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.fast_fmax" = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : fnName.startsWith "air.fma" = true; · simp [h] at hCall
+  by_cases h : fnName.startsWith "air.fma" = true; · simp only [h, ↓reduceIte] at hCall; split at hCall <;> cases hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v2f32") = true; · simp [h] at hCall
+  by_cases h : (fnName == "air.dot.v2f32" || fnName == "air.dot.v2f16") = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v3f32") = true; · simp [h] at hCall
+  by_cases h : (fnName == "air.dot.v3f32" || fnName == "air.dot.v3f16") = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
-  by_cases h : (fnName == "air.dot.v4f32") = true; · simp [h] at hCall
+  by_cases h : (fnName == "air.dot.v4f32" || fnName == "air.dot.v4f16") = true; · simp [h] at hCall
   simp only [h, Bool.false_eq_true, ↓reduceIte] at hCall
   by_cases h : fnName.startsWith "air.get_width_" = true
   · simp only [h, ↓reduceIte] at hCall
@@ -4827,7 +5953,15 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
                             subst hr; exact ⟨haw, hbw⟩
                       | 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | _ + 13 =>
                         simp only [Option.some.injEq] at hr; subst hr; trivial
-                    · simp only [hF, ↓reduceIte] at hr; cases hr
+                    · simp only [hF, ↓reduceIte] at hr
+                      by_cases hF16 : symInferScalar inTy varTy a = some .float16 ∧ symInferScalar inTy varTy b = some .float16
+                      · simp only [hF16, and_self, ↓reduceIte] at hr
+                        match code with
+                        | 0 | 2 => simp only [Option.some.injEq] at hr; subst hr; exact ⟨haw, hbw⟩
+                        | 1 => simp only [Option.some.injEq] at hr; subst hr; exact symSWf_mkFsub16 haw hbw
+                        | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | _ + 13 =>
+                          simp only [Option.some.injEq] at hr; subst hr; trivial
+                      · simp only [hF16, ↓reduceIte] at hr; cases hr
           · trivial
           · simp only [evalSymVal, hLvE, hRvE]
             congr 1
@@ -5125,32 +6259,61 @@ private theorem symExecAirInst_sound_aux (O : ExtOracle) (hL : LawfulOracle O) (
           rw [hValsEq rhs rv h2]; cases rv with
           | vec _ | agg _ => rfl
           | ptr p => simp only [evalSymVal, SymVal.asVec]; cases evalSymPtr O mm env irE hist p <;> rfl
-        cases hFp : FcmpPred.ofCode? predCode with
-        | some fp =>
-          have hIpN := fcmp_ofCode_implies_icmp_none predCode fp hFp
-          apply hBind (.vec (List.zipWith (.bin (.fcmp fp)) lv.asVec rv.asVec)) _ _ trivial _
-          · intro s hs; rcases mem_zipWith_of_mem hs with ⟨x, hx, y, hy, rfl⟩; exact ⟨hLW x hx, hRW y hy⟩
+        let res := List.zipWith (symAirCmp2Lane inTy varTy predCode) lv.asVec rv.asVec
+        by_cases hAll : res.all Option.isSome = true
+        · dsimp only [res] at hAll
+          simp only [hAll, ↓reduceIte] at hOk ⊢
+          apply hBind (.vec (res.map (fun o => o.getD sUndef))) _ _ trivial _
+          · intro s hs; simp only [List.mem_map] at hs; rcases hs with ⟨o, ho, rfl⟩
+            have hSome := List.all_eq_true.mp hAll o ho
+            cases o with
+            | none => simp at hSome
+            | some r =>
+              rcases mem_zipWith_of_mem ho with ⟨a, ha, b, hb, hr⟩
+              have haw := hLW a ha; have hbw := hRW b hb
+              unfold symAirCmp2Lane at hr
+              by_cases hU : a = sUndef ∨ b = sUndef
+              · simp only [hU, ↓reduceIte, Option.some.injEq] at hr; subst hr; trivial
+              · simp only [hU, ↓reduceIte] at hr
+                cases hFp : FcmpPred.ofCode? predCode with
+                | some fp =>
+                  simp only [hFp] at hr
+                  split at hr
+                  · simp only [Option.some.injEq] at hr; subst hr; exact ⟨haw, hbw⟩
+                  · split at hr
+                    · simp only [Option.some.injEq] at hr; subst hr; exact ⟨haw, hbw⟩
+                    · cases hr
+                | none =>
+                  simp only [hFp] at hr
+                  cases hIp : IcmpPred.ofCode? predCode with
+                  | some ip =>
+                    simp only [hIp, Option.some.injEq] at hr; subst hr
+                    exact symSWf_symIcmp haw hbw
+                  | none => simp [hIp] at hr
           · simp only [evalSymVal, hLE, hRE]
             congr 1
-            exact evalSymS_zipWith_2 O mm env irE hist (.bin (.fcmp fp)) (evalAirCmp2 O predCode)
-              (fun x y => by
-                simp only [evalAirCmp2, hFp, hIpN, evalSymS, evalSymBinary]
-                cases evalSymS O mm env irE hist x <;> cases evalSymS O mm env irE hist y <;> rfl)
-              lv.asVec rv.asVec
-        | none =>
-          cases hIp : IcmpPred.ofCode? predCode with
-          | some ip =>
-            apply hBind (.vec (List.zipWith (symIcmp ip) lv.asVec rv.asVec)) _ _ trivial _
-            · intro s hs; rcases mem_zipWith_of_mem hs with ⟨x, hx, y, hy, rfl⟩
-              exact symSWf_symIcmp (hLW x hx) (hRW y hy)
-            · simp only [evalSymVal, hLE, hRE]
-              congr 1
-              exact evalSymS_zipWith_2 O mm env irE hist (symIcmp ip) (evalAirCmp2 O predCode)
-                (fun x y => by
-                  simp only [evalAirCmp2, hFp, hIp, evalSymS_symIcmp, evalSymBinary]
-                  cases evalSymS O mm env irE hist x <;> cases evalSymS O mm env irE hist y <;> rfl)
-                lv.asVec rv.asVec
-          | none => simp [hFp, hIp] at hOk
+            have hAux : ∀ (xs ys : SymV),
+                (List.zipWith (symAirCmp2Lane inTy varTy predCode) xs ys).all Option.isSome = true →
+                evalSymV O mm env irE hist ((List.zipWith (symAirCmp2Lane inTy varTy predCode) xs ys).map (fun o => o.getD sUndef)) =
+                List.zipWith (evalAirCmp2 O predCode)
+                  (evalSymV O mm env irE hist xs) (evalSymV O mm env irE hist ys) := by
+              intro xs; induction xs with
+              | nil => intro _ _; rfl
+              | cons x xr ih =>
+                intro ys hA; cases ys with
+                | nil => rfl
+                | cons y yr =>
+                  simp only [List.zipWith_cons_cons, List.all_cons, Bool.and_eq_true] at hA
+                  simp only [List.zipWith_cons_cons, List.map_cons, evalSymV]
+                  cases ho : symAirCmp2Lane inTy varTy predCode x y with
+                  | none => rw [ho] at hA; cases hA.1
+                  | some r =>
+                    simp only [Option.getD_some]
+                    rw [evalSymS_symAirCmp2Lane O mm env cfg irE hist inTy varTy hEnv hInTy hVarTy hScTy predCode x y r ho]
+                    exact congrArg (List.cons _) (ih yr hA.2)
+            exact hAux lv.asVec rv.asVec hAll
+        · dsimp only [res] at hAll
+          simp only [hAll, Bool.false_eq_true, ↓reduceIte] at hOk
   | vselect tv fv cv =>
     simp only [hop] at hOk ⊢
     cases hT : symAirLookup? symSt.vals tv with

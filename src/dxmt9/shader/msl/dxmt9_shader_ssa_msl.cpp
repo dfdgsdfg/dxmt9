@@ -477,15 +477,22 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
               out << indent << decl << expr << ";\n";
             },
             [&](const BinaryOp& x) {
+              const bool isCmp =
+                  x.op == BinaryKind::Eq || x.op == BinaryKind::Ne || x.op == BinaryKind::Gt ||
+                  x.op == BinaryKind::Ge || x.op == BinaryKind::Lt || x.op == BinaryKind::Le;
               const ScalarType opScalar =
                   mod.instructions[x.lhs.id].type.isFloat()
-                      ? ((dstScalar == ScalarType::Float16 &&
-                          mod.instructions[x.lhs.id].type.scalar == ScalarType::Float32 &&
-                          effScalarForInst(x.lhs.id) == ScalarType::Float16 &&
-                          effScalarForInst(x.rhs.id) == ScalarType::Float16)
+                      ? ((isCmp &&
+                          mod.instructions[x.lhs.id].type.scalar == ScalarType::Float16 &&
+                          mod.instructions[x.rhs.id].type.scalar == ScalarType::Float16)
                              ? ScalarType::Float16
-                             : (dstScalar == ScalarType::Float16 ? ScalarType::Float16
-                                                                 : ScalarType::Float32))
+                             : ((dstScalar == ScalarType::Float16 &&
+                                 mod.instructions[x.lhs.id].type.scalar == ScalarType::Float32 &&
+                                 effScalarForInst(x.lhs.id) == ScalarType::Float16 &&
+                                 effScalarForInst(x.rhs.id) == ScalarType::Float16)
+                                    ? ScalarType::Float16
+                                    : (dstScalar == ScalarType::Float16 ? ScalarType::Float16
+                                                                        : ScalarType::Float32)))
                       : mod.instructions[x.lhs.id].type.scalar;
               const std::string a = castExpr(x.lhs, opScalar), b = castExpr(x.rhs, opScalar);
               const std::string opTy = scalarTypeMslName(opScalar, inst.type.lanes);
@@ -641,7 +648,11 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                   expr = "fma(" + a + ", " + b + ", " + c + ")";
                   break;
                 case TernaryKind::Lrp:
-                  expr = "mix(" + c + ", " + b + ", " + a + ")";
+                  if (opScalar == ScalarType::Float16) {
+                    expr = "fma((" + b + ") - (" + c + "), " + a + ", " + c + ")";
+                  } else {
+                    expr = "mix(" + c + ", " + b + ", " + a + ")";
+                  }
                   break;
                 case TernaryKind::Cmp:
                   expr = "select(" + c + ", " + b + ", " + a + " >= " + zeroVal + ")";
@@ -650,7 +661,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                   expr = "select(" + c + ", " + b + ", " + a + " > " + halfVal + ")";
                   break;
                 case TernaryKind::Dp2Add:
-                  expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x";
+                  expr = "dot((" + a + ").xy, (" + b + ").xy) + " +
+                         ((mod.instructions[x.c.id].type.lanes == 1u) ? c : ("(" + c + ").x"));
                   break;
                 case TernaryKind::Select:
                   expr = "select(" + c + ", " + b + ", " + a + ")";

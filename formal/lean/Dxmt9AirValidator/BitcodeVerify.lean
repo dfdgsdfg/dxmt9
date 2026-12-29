@@ -354,6 +354,7 @@ private def checkConstEq (types : Array DecodedBcType) (bcConsts : Array Decoded
     (-2147483648 : Int) ≤ z && z ≤ 4294967295 && intToU32 z == w &&
     (if isBool then isI1Ty types tyId else isI32Ty types tyId)
   | .cFloat tyId bits, .cF32 airBits => isF32Ty types tyId && bits == airBits
+  | .cFloat tyId bits, .cF16 airBits => isF16Ty types tyId && bits == airBits.toUInt32
   | .cAgg tyId absIds, .cAgg airElemIds =>
     match types[tyId]? with
     | some td =>
@@ -361,7 +362,7 @@ private def checkConstEq (types : Array DecodedBcType) (bcConsts : Array Decoded
       match td.ops with
       | [n, elemTy] =>
         n == absIds.length && absIds.length == airElemIds.length &&
-        (isF32Ty types elemTy || isI32Ty types elemTy) &&
+        (isF32Ty types elemTy || isF16Ty types elemTy || isI32Ty types elemTy) &&
         (absIds.zip airElemIds).all fun (absId, cIdx) =>
           absId == cBase + cIdx && bcConstTypeId? bcConsts[cIdx]? == some elemTy
       | _ => false

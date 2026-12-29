@@ -325,7 +325,9 @@ void serializeAirModule(std::ostringstream& os, const AirEmitState& st) {
               const u32 isBool = (c.typeId == st.b.i1Ty) ? 1u : 0u;
               os << "INT " << word << ' ' << isBool;
             },
-            [&](const LlvmConstFloat& cf) { os << "F32 " << cf.bits; },
+            [&](const LlvmConstFloat& cf) {
+              os << ((c.typeId == st.b.f16Ty) ? "F16 " : "F32 ") << cf.bits;
+            },
             [&](const LlvmConstAggregate& ca) {
               os << "AGG " << ca.elems.size();
               for (u32 elemIdx : ca.elems) {

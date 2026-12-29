@@ -183,9 +183,16 @@ def evalMslExpr (O : ExtOracle) (mm : MathMode) (cfg : IrModuleCfg) (env : Runti
     match (st.tyOf id).map ValueType.scalar with
     | some .float32 => (st.vals id).map (toF16 O)
     | _ => st.vals id
+  let wantF16 := (ty.scalar == .float16)
+  let rdVal := fun (f16 : Bool) (id : Nat) =>
+    if f16 then st.vals id else getValF32 id
   match expr with
-  | .constFloat b => [.vF32 b]
-  | .constFloat4 x y z w => [.vF32 x, .vF32 y, .vF32 z, .vF32 w]
+  | .constFloat b => if wantF16 then [.vF16 (f32BitsToF16Bits b)] else [.vF32 b]
+  | .constFloat4 x y z w =>
+    if wantF16 then
+      [.vF16 (f32BitsToF16Bits x), .vF16 (f32BitsToF16Bits y),
+       .vF16 (f32BitsToF16Bits z), .vF16 (f32BitsToF16Bits w)]
+    else [.vF32 x, .vF32 y, .vF32 z, .vF32 w]
   | .constInt w => [.vI32 w]
   | .constUInt w => [.vI32 w]
   | .constBool b => [.vBool b]
@@ -222,41 +229,51 @@ def evalMslExpr (O : ExtOracle) (mm : MathMode) (cfg : IrModuleCfg) (env : Runti
     | _ => [.vUndef, .vUndef, .vUndef, .vUndef]
   | .unaryOp op src =>
     let srcTy := ((st.tyOf src).map ValueType.scalar).getD .float32
-    let sv := if op == .ir .castF16ToF32 then getValF16 src else getValF32 src
+    let sv :=
+      if op == .ir .castF16ToF32 then getValF16 src
+      else if op == .ir .castF32ToF16 then getValF32 src
+      else rdVal wantF16 src
     sv.map (evalMslUnaryLane O mm op srcTy)
   | .binaryOp op lhs rhs =>
     match op with
     | .ir .dp2 =>
-      let a := getValF32 lhs; let b := getValF32 rhs
+      let a := rdVal wantF16 lhs; let b := rdVal wantF16 rhs
       [evalFdot2S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (b.getD 0 .vUndef) (b.getD 1 .vUndef)]
     | .ir .dp3 =>
-      let a := getValF32 lhs; let b := getValF32 rhs
+      let a := rdVal wantF16 lhs; let b := rdVal wantF16 rhs
       [evalFdot3S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (a.getD 2 .vUndef)
                    (b.getD 0 .vUndef) (b.getD 1 .vUndef) (b.getD 2 .vUndef)]
     | .ir .dp4 =>
-      let a := getValF32 lhs; let b := getValF32 rhs
+      let a := rdVal wantF16 lhs; let b := rdVal wantF16 rhs
       [evalFdot4S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (a.getD 2 .vUndef) (a.getD 3 .vUndef)
                    (b.getD 0 .vUndef) (b.getD 1 .vUndef) (b.getD 2 .vUndef) (b.getD 3 .vUndef)]
     | .ir .crs =>
       let fm := (mm == .fastMath)
-      let a := getValF32 lhs; let b := getValF32 rhs
+      let a := rdVal wantF16 lhs; let b := rdVal wantF16 rhs
+      let fb := if wantF16 then evalFbin16S O else evalFbinS O
       let mkC := fun i j =>
-        evalFbinS O .sub fm
-          (evalFbinS O .mul fm (a.getD i .vUndef) (b.getD j .vUndef))
-          (evalFbinS O .mul fm (a.getD j .vUndef) (b.getD i .vUndef))
-      [mkC 1 2, mkC 2 0, mkC 0 1, .vF32 bitsZeroF32]
+        fb .sub fm
+          (fb .mul fm (a.getD i .vUndef) (b.getD j .vUndef))
+          (fb .mul fm (a.getD j .vUndef) (b.getD i .vUndef))
+      [mkC 1 2, mkC 2 0, mkC 0 1, if wantF16 then .vF16 bitsZeroF16 else .vF32 bitsZeroF32]
     | _ =>
       let lhsTy := ((st.tyOf lhs).map ValueType.scalar).getD .float32
-      List.zipWith (evalMslBinaryLane O mm op lhsTy) (getValF32 lhs) (getValF32 rhs)
+      let rhsTy := ((st.tyOf rhs).map ValueType.scalar).getD .float32
+      let isCmp := match op with
+        | .ir .eq | .ir .ne | .ir .gt | .ir .ge | .ir .lt | .ir .le => true
+        | _ => false
+      let useF16 := wantF16 || (isCmp && lhsTy == .float16 && rhsTy == .float16)
+      List.zipWith (evalMslBinaryLane O mm op lhsTy) (rdVal useF16 lhs) (rdVal useF16 rhs)
   | .ternaryOp op aId bId cId =>
     match op with
     | .dp2Add =>
       let fm := (mm == .fastMath)
-      let av := getValF32 aId; let bv := getValF32 bId; let cv := getValF32 cId
+      let av := rdVal wantF16 aId; let bv := rdVal wantF16 bId; let cv := rdVal wantF16 cId
       let dp := evalFdot2S O (av.getD 0 .vUndef) (av.getD 1 .vUndef) (bv.getD 0 .vUndef) (bv.getD 1 .vUndef)
-      [evalFbinS O .add fm dp (cv.getD 0 .vUndef)]
+      let fb := if wantF16 then evalFbin16S O else evalFbinS O
+      [fb .add fm dp (cv.getD 0 .vUndef)]
     | .select =>
-      let cond := st.vals aId; let tv := getValF32 bId; let fv := getValF32 cId
+      let cond := st.vals aId; let tv := rdVal wantF16 bId; let fv := rdVal wantF16 cId
       if cond.length == 1 then
         match cond.getD 0 .vUndef with
         | .vBool true => tv
@@ -265,16 +282,16 @@ def evalMslExpr (O : ExtOracle) (mm : MathMode) (cfg : IrModuleCfg) (env : Runti
       else
         zipWith3 (evalIrTernaryLane O mm .select) cond tv fv
     | _ =>
-      zipWith3 (evalIrTernaryLane O mm op) (getValF32 aId) (getValF32 bId) (getValF32 cId)
+      zipWith3 (evalIrTernaryLane O mm op) (rdVal wantF16 aId) (rdVal wantF16 bId) (rdVal wantF16 cId)
   | .swizzle src l0 l1 l2 l3 outLanes =>
-    let sv := getValF32 src
+    let sv := rdVal wantF16 src
     if sv.length == 1 then List.replicate outLanes (sv.getD 0 .vUndef)
     else ([l0, l1, l2, l3].take outLanes).map fun l => sv.getD l .vUndef
-  | .extractLane src lane => [(getValF32 src).getD lane .vUndef]
+  | .extractLane src lane => [(rdVal wantF16 src).getD lane .vUndef]
   | .constructVec e0 e1 e2 e3 count =>
-    ([e0, e1, e2, e3].take count).map fun e => (getValF32 e).getD 0 .vUndef
+    ([e0, e1, e2, e3].take count).map fun e => (rdVal wantF16 e).getD 0 .vUndef
   | .writeMaskMerge baseId valId mask =>
-    writeMaskMergeVec (getValF32 baseId) (getValF32 valId) mask
+    writeMaskMergeVec (rdVal wantF16 baseId) (rdVal wantF16 valId) mask
   | .sampleTex sid kind coordId biasOpt ddxOpt ddyOpt proj flip2D =>
     evalIrSampleVal O mm cfg env ty.scalar sid kind
       (getValF32 coordId) (biasOpt.map getValF32) (ddxOpt.map getValF32) (ddyOpt.map getValF32)

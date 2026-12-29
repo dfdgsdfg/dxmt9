@@ -478,8 +478,13 @@ def pureConstSymForIr (m : IrModule) (id : Nat) : Option SymV :=
   | none => none
   | some inst =>
     match inst.payload with
-    | .constFloat b => some [sF32 b]
-    | .constFloat4 x y z w => some [sF32 x, sF32 y, sF32 z, sF32 w]
+    | .constFloat b =>
+      if inst.ty.scalar == .float16 then some [sF16 (f32BitsToF16Bits b)] else some [sF32 b]
+    | .constFloat4 x y z w =>
+      if inst.ty.scalar == .float16 then
+        some [sF16 (f32BitsToF16Bits x), sF16 (f32BitsToF16Bits y),
+              sF16 (f32BitsToF16Bits z), sF16 (f32BitsToF16Bits w)]
+      else some [sF32 x, sF32 y, sF32 z, sF32 w]
     | .constInt w => some [sI32 w]
     | .constUInt w => some [sI32 w]
     | .constBool b => some [sBool b]
@@ -636,7 +641,7 @@ def isConstOneAt (m : IrModule) (id lane : Nat) : Bool :=
   match m.insts[id]? with
   | none => false
   | some inst =>
-    if inst.dead || !inst.ty.isFloat then false
+    if inst.dead || inst.ty.scalar != .float32 then false
     else match inst.payload with
       | .constFloat b => b == bitsOneF32
       | .constFloat4 x y z w => [x, y, z, w].getD lane 0 == bitsOneF32
@@ -648,7 +653,7 @@ def computeVlkStep (m : IrModule) (cur : Array (Array Nat)) : Array (Array Nat) 
     match m.insts[id]? with
     | none => acc
     | some inst =>
-      if inst.dead || !inst.ty.isFloat then acc
+      if inst.dead || inst.ty.scalar != .float32 then acc
       else
         let row : Array Nat := (List.range inst.ty.lanes).toArray.map fun lane =>
           match inst.payload with

@@ -157,6 +157,29 @@ u32 AirLlvmBuilder::getOrAddConstFloatVec(std::span<const float> elems) {
   return constCache_[key] = id;
 }
 
+u32 AirLlvmBuilder::getOrAddConstHalf(u16 halfBits) {
+  const std::string key = "f16:" + std::to_string(halfBits);
+  if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
+  const u32 id = static_cast<u32>(constants.size());
+  constants.push_back({f16Ty, LlvmConstFloat{static_cast<u32>(halfBits)}});
+  return constCache_[key] = id;
+}
+
+u32 AirLlvmBuilder::getOrAddConstHalfVec(std::span<const u16> elems) {
+  const u32 vecTy = getVectorTy(f16Ty, static_cast<u32>(elems.size()));
+  std::vector<u32> elemConstIds;
+  std::string key = "hv:" + std::to_string(vecTy);
+  for (u16 h : elems) {
+    const u32 cid = getOrAddConstHalf(h);
+    elemConstIds.push_back(cid);
+    key += ":" + std::to_string(cid);
+  }
+  if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
+  const u32 id = static_cast<u32>(constants.size());
+  constants.push_back({vecTy, LlvmConstAggregate{std::move(elemConstIds)}});
+  return constCache_[key] = id;
+}
+
 u32 AirLlvmBuilder::getOrAddConstIntVec(std::span<const i32> elems) {
   const u32 vecTy = getVectorTy(i32Ty, static_cast<u32>(elems.size()));
   std::vector<u32> elemConstIds;

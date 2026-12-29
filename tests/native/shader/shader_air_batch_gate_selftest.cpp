@@ -371,8 +371,8 @@ expect_msl = sys.argv[3] == "1"
 m = r["msl_certify"]
 assert m["enabled"] is expect_msl, m
 if expect_msl:
-    assert m["attempted"] == 15 and m["valid"] == 15 and m["rejected"] == 0, m
-    assert m["opt_valid"] == 5 and m["abi_valid"] == 5 and m["msl_valid"] == 5, m
+    assert m["attempted"] == 20 and m["valid"] == 20 and m["rejected"] == 0, m
+    assert m["opt_valid"] == 5 and m["abi_valid"] == 5 and m["pp_valid"] == 5 and m["msl_valid"] == 5, m
 expect_d3dbc = sys.argv[4] == "1"
 d = r["d3dbc_certify"]
 assert d["enabled"] is expect_d3dbc, d

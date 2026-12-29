@@ -124,6 +124,10 @@ struct ShaderSourceContext {
   // Bitmask of fragment samplers [0..15] backed by UNORM8/sRGB/BC1-3/FP16
   // textures that can be sampled directly via `texture*<half>` with zero loss.
   std::uint16_t halfSampleSafeMask = 0u;
+  // Certified `_pp` (`D3DSPDM_PARTIALPRECISION`) selective FP16 ALU cluster
+  // lowering (opt-in via `DXMT9_PP_FP16=1`; default OFF to match desktop D3D9
+  // FP32 semantics and avoid unnecessary boundary casts on Apple Silicon).
+  bool enablePartialPrecisionFp16 = false;
   // Packed 2-bit per-stage (0..7) D3DTTFF_PROJECTED divisor lane for PS 1.0-1.3
   // `tex` instructions: 0=none, 1=y, 2=z, 3=w.
   std::uint16_t ps1ProjectedDivisorPacked = 0u;

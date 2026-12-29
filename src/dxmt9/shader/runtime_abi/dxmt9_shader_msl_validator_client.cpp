@@ -32,6 +32,11 @@ std::atomic<std::uint64_t>& abiValidatedCounter() {
   return c;
 }
 
+std::atomic<std::uint64_t>& ppValidatedCounter() {
+  static std::atomic<std::uint64_t> c{0};
+  return c;
+}
+
 std::atomic<std::uint64_t>& mslValidatedCounter() {
   static std::atomic<std::uint64_t> c{0};
   return c;
@@ -65,6 +70,9 @@ MslValidatorVerdict runGlobalCertify(std::string_view kind, std::string_view tex
   } else if (kind == "abi") {
     verdict = client.validateAbiTrace(text);
     if (verdict.valid) abiValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else if (kind == "pp") {
+    verdict = client.validatePpTrace(text);
+    if (verdict.valid) ppValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
   } else {
     verdict = client.validateMslTrace(text);
     if (verdict.valid) mslValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
@@ -92,6 +100,11 @@ MslValidatorVerdict MslValidatorClient::validateOptTrace(std::string_view optTra
 
 MslValidatorVerdict MslValidatorClient::validateAbiTrace(std::string_view abiTraceV1Text) {
   const auto reply = process_.sendBlock("BEGIN_ABI_TRACE", "END_ABI_TRACE", abiTraceV1Text);
+  return {reply.valid, reply.reason};
+}
+
+MslValidatorVerdict MslValidatorClient::validatePpTrace(std::string_view ppTraceV1Text) {
+  const auto reply = process_.sendBlock("BEGIN_PP_TRACE", "END_PP_TRACE", ppTraceV1Text);
   return {reply.valid, reply.reason};
 }
 
@@ -131,6 +144,10 @@ MslValidatorVerdict certifyRuntimeAbiTrace(std::string_view abiTraceV1Text) {
   return runGlobalCertify("abi", abiTraceV1Text);
 }
 
+MslValidatorVerdict certifyRuntimePpTrace(std::string_view ppTraceV1Text) {
+  return runGlobalCertify("pp", ppTraceV1Text);
+}
+
 MslValidatorVerdict certifyRuntimeMslTrace(std::string_view mslTraceV1Text) {
   return runGlobalCertify("msl", mslTraceV1Text);
 }
@@ -139,6 +156,7 @@ RuntimeMslCertifyStats runtimeMslCertifyStats() noexcept {
   return RuntimeMslCertifyStats{
       .optValidated = optValidatedCounter().load(std::memory_order_relaxed),
       .abiValidated = abiValidatedCounter().load(std::memory_order_relaxed),
+      .ppValidated = ppValidatedCounter().load(std::memory_order_relaxed),
       .mslValidated = mslValidatedCounter().load(std::memory_order_relaxed),
       .rejected = rejectedCounter().load(std::memory_order_relaxed),
       .validatorErrors = errorCounter().load(std::memory_order_relaxed),
@@ -148,6 +166,7 @@ RuntimeMslCertifyStats runtimeMslCertifyStats() noexcept {
 void resetRuntimeMslCertifyStatsForTest() noexcept {
   optValidatedCounter().store(0u, std::memory_order_relaxed);
   abiValidatedCounter().store(0u, std::memory_order_relaxed);
+  ppValidatedCounter().store(0u, std::memory_order_relaxed);
   mslValidatedCounter().store(0u, std::memory_order_relaxed);
   rejectedCounter().store(0u, std::memory_order_relaxed);
   errorCounter().store(0u, std::memory_order_relaxed);

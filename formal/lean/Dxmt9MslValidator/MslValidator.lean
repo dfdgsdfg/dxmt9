@@ -148,27 +148,27 @@ def checkMslExpr (mm : MathMode) (ir : IrModule) (vlk : Nat → Nat → Nat)
   | .loadConstBool idx, .loadConstBool idx' => idx == idx'
   | .loadScratch sid idx, .loadScratch sid' idx' => sid == sid' && idx == idx'
   | .unaryOp .rcp src, .unaryOp .rcpFast src' =>
-    src == src' && mm == .fastMath &&
+    src == src' && mm == .fastMath && inst.ty.scalar != .float16 &&
     (List.range inst.ty.lanes).all (fun l => vlkLb (vlk src l) == 2) &&
     ((ir.insts[src]?.map (·.ty)).map ValueType.scalar != some .float16)
   | .unaryOp .rcp src, .unaryOp .rcpSafe src' => src == src'
   | .unaryOp .floatToInt src, .unaryOp .floatToIntRaw src' =>
-    src == src' && isAlreadyRounded ir 8 src &&
+    src == src' && isAlreadyRounded ir 8 src && inst.ty.scalar != .float16 &&
     ((ir.insts[src]?.map (·.ty)).map ValueType.scalar != some .float16)
   | .unaryOp .floatToInt src, .unaryOp .floatToIntRound src' => src == src'
   | .unaryOp op src, .unaryOp (.ir op') src' =>
     op == op' && src == src' && op != .rcp && op != .floatToInt
   | .binaryOp .pow lhs rhs, .binaryOp .powHalf lhs' rhs' =>
-    lhs == lhs' && rhs == rhs' &&
+    lhs == lhs' && rhs == rhs' && inst.ty.scalar != .float16 &&
     isConstFloatAllBits ir rhs (fun b => b == bitsHalfF32)
   | .binaryOp .pow lhs rhs, .binaryOp .powNegHalf lhs' rhs' =>
-    lhs == lhs' && rhs == rhs' &&
+    lhs == lhs' && rhs == rhs' && inst.ty.scalar != .float16 &&
     isConstFloatAllBits ir rhs (fun b => b == bitsNegHalfF32)
   | .binaryOp .pow lhs rhs, .binaryOp .powNegThreeHalves lhs' rhs' =>
-    lhs == lhs' && rhs == rhs' &&
+    lhs == lhs' && rhs == rhs' && inst.ty.scalar != .float16 &&
     isConstFloatAllBits ir rhs (fun b => b == bitsNegThreeHalvesF32)
   | .binaryOp .pow lhs rhs, .binaryOp .powNoZeroGuard lhs' rhs' =>
-    lhs == lhs' && rhs == rhs' &&
+    lhs == lhs' && rhs == rhs' && inst.ty.scalar != .float16 &&
     isConstFloatAllBits ir rhs (fun b => b != bitsZeroF32 && b != bitsNegZeroF32 && !isNaNBits b)
   | .binaryOp .pow lhs rhs, .binaryOp .powSafe lhs' rhs' =>
     lhs == lhs' && rhs == rhs'
@@ -568,7 +568,7 @@ def checkIrVlkBlock (ir : IrModule) (vlk : Nat → Nat → Nat) (b : Nat) : Bool
     let bodyOk := irBody.all fun idx =>
       match ir.insts[idx]? with
       | some inst =>
-        if inst.dead || !inst.ty.isFloat then true
+        if inst.dead || inst.ty.scalar != .float32 then true
         else (List.range inst.ty.lanes).all fun lane =>
           let req := vlk inst.result lane
           if req == 0 then true
@@ -904,10 +904,14 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
   | phi inc => exact Or.inr (Or.inr (Or.inr (Or.inr ⟨inc, rfl⟩)))
   | constFloat b =>
     cases expr <;> simp [checkMslExpr, hp] at hCheck
-    subst hCheck; left; simp [evalIrInstNonPhi, hp, evalMslExpr, setVal_self]
+    subst hCheck; left
+    cases h16 : (inst.ty.scalar == .float16) <;>
+      simp [evalIrInstNonPhi, hp, evalMslExpr, h16, setVal_self]
   | constFloat4 x0 x1 x2 x3 =>
     cases expr <;> simp [checkMslExpr, hp] at hCheck
-    rcases hCheck with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; left; simp [evalIrInstNonPhi, hp, evalMslExpr, setVal_self]
+    rcases hCheck with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; left
+    cases h16 : (inst.ty.scalar == .float16) <;>
+      simp [evalIrInstNonPhi, hp, evalMslExpr, h16, setVal_self]
   | constInt w =>
     cases expr <;> simp [checkMslExpr, hp] at hCheck
     subst hCheck; left; simp [evalIrInstNonPhi, hp, evalMslExpr, setVal_self]
@@ -993,10 +997,15 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     left
     unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
     simp only [hTy src, hVal src hs]
-    cases ((match (ir.insts[src]?.map IrInst.ty).map ValueType.scalar with
-            | some .float16 => (irSt.vals src).map (toF32 O) | _ => irSt.vals src).length == 1) <;>
-      simp only [Bool.false_eq_true, ↓reduceIte] <;>
-      (rw [setVal_self]; rfl)
+    cases (inst.ty.scalar == .float16) <;>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+    · cases ((match (ir.insts[src]?.map IrInst.ty).map ValueType.scalar with
+              | some .float16 => (irSt.vals src).map (toF32 O) | _ => irSt.vals src).length == 1) <;>
+        simp only [Bool.false_eq_true, ↓reduceIte] <;>
+        (rw [setVal_self]; rfl)
+    · cases ((irSt.vals src).length == 1) <;>
+        simp only [Bool.false_eq_true, ↓reduceIte] <;>
+        (rw [setVal_self])
   | writeMaskMerge b v m =>
     cases expr <;> simp [checkMslExpr, hp] at hCheck
     rcases hCheck with ⟨⟨rfl, rfl⟩, rfl⟩
@@ -1120,13 +1129,16 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     | rcpFast =>
       cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-      rcases hCheck with ⟨⟨⟨hSr, hMm⟩, hVlkAll⟩, hNotF16⟩
+      rcases hCheck with ⟨⟨⟨⟨hSr, hMm⟩, hInstNotF16⟩, hVlkAll⟩, hNotF16⟩
       have hmm := mathMode_eq_of_beq hMm
       subst hSr; subst hmm
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
       rw [setVal_self, hTy src, hVal src hsrc]
       rw [show (UnaryKind.rcp == UnaryKind.castF16ToF32) = false from rfl,
-          show (MslUnaryOp.rcpFast == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl]
+          show (UnaryKind.rcp == UnaryKind.castF32ToF16) = false from rfl,
+          show (MslUnaryOp.rcpFast == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl,
+          show (MslUnaryOp.rcpFast == MslUnaryOp.ir UnaryKind.castF32ToF16) = false from rfl,
+          (show (inst.ty.scalar == ScalarType.float16) = false from by simpa [bne] using hInstNotF16)]
       simp only [Bool.false_eq_true, ↓reduceIte]
       have hLen := hRcpLen src hp
       have hMapEq : ∀ (xs : List SVal) (idx : Nat),
@@ -1176,17 +1188,22 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
       rw [setVal_self, hTy src, hVal src hsrc, evalMslUnaryLane_rcpSafe_eq O hL mm]
       rw [show (UnaryKind.rcp == UnaryKind.castF16ToF32) = false from rfl,
-          show (MslUnaryOp.rcpSafe == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl]
+          show (UnaryKind.rcp == UnaryKind.castF32ToF16) = false from rfl,
+          show (MslUnaryOp.rcpSafe == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl,
+          show (MslUnaryOp.rcpSafe == MslUnaryOp.ir UnaryKind.castF32ToF16) = false from rfl]
       rfl
     | floatToIntRaw =>
       cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-      rcases hCheck with ⟨⟨hSr, hAr⟩, hNotF16⟩
+      rcases hCheck with ⟨⟨⟨hSr, hAr⟩, hInstNotF16⟩, hNotF16⟩
       subst hSr
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
       rw [setVal_self, hTy src, hVal src hsrc]
       rw [show (UnaryKind.floatToInt == UnaryKind.castF16ToF32) = false from rfl,
-          show (MslUnaryOp.floatToIntRaw == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl]
+          show (UnaryKind.floatToInt == UnaryKind.castF32ToF16) = false from rfl,
+          show (MslUnaryOp.floatToIntRaw == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl,
+          show (MslUnaryOp.floatToIntRaw == MslUnaryOp.ir UnaryKind.castF32ToF16) = false from rfl,
+          (show (inst.ty.scalar == ScalarType.float16) = false from by simpa [bne] using hInstNotF16)]
       simp only [Bool.false_eq_true, ↓reduceIte]
       have hMapEq : ∀ (xs : List SVal),
           (∀ s ∈ xs, match s with | .vF32 b => O.fround b = b | _ => True) →
@@ -1230,7 +1247,9 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
       rw [setVal_self, hTy src, hVal src hsrc, evalMslUnaryLane_f2iRound_eq O mm]
       rw [show (UnaryKind.floatToInt == UnaryKind.castF16ToF32) = false from rfl,
-          show (MslUnaryOp.floatToIntRound == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl]
+          show (UnaryKind.floatToInt == UnaryKind.castF32ToF16) = false from rfl,
+          show (MslUnaryOp.floatToIntRound == MslUnaryOp.ir UnaryKind.castF16ToF32) = false from rfl,
+          show (MslUnaryOp.floatToIntRound == MslUnaryOp.ir UnaryKind.castF32ToF16) = false from rfl]
       rfl
     | ir op' =>
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
@@ -1238,7 +1257,9 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
       have hope := unaryKind_eq_of_beq hOp
       subst hope; subst hSr
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
-      rw [setVal_self, hTy src, hVal src hsrc, mslUnaryOp_ir_beq_castF16, evalMslUnaryLane_ir_fun_eq]
+      rw [setVal_self, hTy src, hVal src hsrc, mslUnaryOp_ir_beq_castF16,
+          show (MslUnaryOp.ir op == MslUnaryOp.ir UnaryKind.castF32ToF16) = (op == UnaryKind.castF32ToF16) by cases op <;> rfl,
+          evalMslUnaryLane_ir_fun_eq]
       rfl
   | binaryOp op lhs rhs =>
     cases expr <;> simp only [checkMslExpr, hp] at hCheck <;> try cases hCheck
@@ -1251,10 +1272,10 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     | powHalf =>
       cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-      rcases hCheck with ⟨⟨rfl, rfl⟩, hHalf⟩
+      rcases hCheck with ⟨⟨⟨rfl, rfl⟩, hInstNotF16⟩, hHalf⟩
       have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hHalf
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
-      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
+      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs, (show (inst.ty.scalar == ScalarType.float16) = false from by simpa [bne] using hInstNotF16)]
       have hHalfL := hRhsConst bitsHalfF32 rhs lhs hp hHalf
       have hZip : ∀ (xs ys : List SVal),
           (∀ j, j < ys.length → ys[j]? = some (.vF32 bitsHalfF32)) →
@@ -1294,10 +1315,10 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     | powNegHalf =>
       cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-      rcases hCheck with ⟨⟨rfl, rfl⟩, hNH⟩
+      rcases hCheck with ⟨⟨⟨rfl, rfl⟩, hInstNotF16⟩, hNH⟩
       have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hNH
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
-      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
+      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs, (show (inst.ty.scalar == ScalarType.float16) = false from by simpa [bne] using hInstNotF16)]
       have hNHL := hRhsConst bitsNegHalfF32 rhs lhs hp hNH
       have hZip : ∀ (xs ys : List SVal),
           (∀ j, j < ys.length → ys[j]? = some (.vF32 bitsNegHalfF32)) →
@@ -1337,10 +1358,10 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     | powNegThreeHalves =>
       cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-      rcases hCheck with ⟨⟨rfl, rfl⟩, hNTH⟩
+      rcases hCheck with ⟨⟨⟨rfl, rfl⟩, hInstNotF16⟩, hNTH⟩
       have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hNTH
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
-      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
+      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs, (show (inst.ty.scalar == ScalarType.float16) = false from by simpa [bne] using hInstNotF16)]
       have hNTHL := hRhsConst bitsNegThreeHalvesF32 rhs lhs hp hNTH
       have hZip : ∀ (xs ys : List SVal),
           (∀ j, j < ys.length → ys[j]? = some (.vF32 bitsNegThreeHalvesF32)) →
@@ -1380,10 +1401,10 @@ theorem checkMslExpr_vals_agree (O : ExtOracle) (hL : LawfulMslOracle O) (mm : M
     | powNoZeroGuard =>
       cases op <;> try exact False.elim (Bool.false_ne_true hCheck)
       simp only [Bool.and_eq_true, beq_iff_eq] at hCheck
-      rcases hCheck with ⟨⟨rfl, rfl⟩, hNz⟩
+      rcases hCheck with ⟨⟨⟨rfl, rfl⟩, hInstNotF16⟩, hNz⟩
       have hNotF16 := isConstFloatAllBits_not_f16 ir rhs _ hNz
       unfold evalIrInstNonPhi evalMslExpr; rw [hp]; dsimp only
-      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs]
+      rw [setVal_self, hTy lhs, hTy rhs, hVal lhs hl, hVal rhs hrs, (show (inst.ty.scalar == ScalarType.float16) = false from by simpa [bne] using hInstNotF16)]
       have hNzL := hRhsNz rhs lhs hp hNz
       have hZip : ∀ (xs ys : List SVal),
           (∀ j, j < ys.length → ∃ k, ys[j]? = some (.vF32 k) ∧

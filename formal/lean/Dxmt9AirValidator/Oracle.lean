@@ -28,10 +28,73 @@ def bitsInv255F32 : F32Bits := 0x3b808081
 def bitsInv32767F32 : F32Bits := 0x38000100
 def bitsInv65535F32 : F32Bits := 0x37800080
 def bitsInv511F32 : F32Bits := 0x3b004020
+def bitsZeroF16 : F16Bits := 0x0000
+def bitsNegZeroF16 : F16Bits := 0x8000
+def bitsOneF16 : F16Bits := 0x3c00
+def bitsHalfF16 : F16Bits := 0x3800
 def bitsFetch4OfsF32 : F32Bits := 0x3eff0000 -- 0.498046875f
 
+/-- Pure total IEEE-754 round-to-nearest-even `float32 -> float16` bit conversion. -/
+def f32BitsToF16Bits (b : F32Bits) : F16Bits :=
+  let sign := (b.toNat >>> 16) &&& 0x8000
+  let exp := (b.toNat >>> 23) &&& 0xff
+  let mant := b.toNat &&& 0x7fffff
+  if exp == 0xff then
+    UInt16.ofNat (sign ||| 0x7c00 ||| (if mant != 0 then 0x0200 else 0))
+  else if exp == 0 then
+    UInt16.ofNat sign
+  else if exp >= 143 then
+    UInt16.ofNat (sign ||| 0x7c00)
+  else if exp >= 113 then
+    let hExp := (exp - 112) <<< 10
+    let roundBit := (mant >>> 12) &&& 1
+    let sticky := if (mant &&& 0xfff) != 0 then 1 else 0
+    let hMant := mant >>> 13
+    let lsb := hMant &&& 1
+    let inc := if roundBit == 1 && (sticky == 1 || lsb == 1) then 1 else 0
+    UInt16.ofNat (sign ||| (hExp + hMant + inc))
+  else if exp >= 102 then
+    let fullMant := 0x800000 ||| mant
+    let shift := 126 - exp
+    let halfBit := 1 <<< (shift - 1)
+    let remMask := (1 <<< shift) - 1
+    let rem := fullMant &&& remMask
+    let hMant := fullMant >>> shift
+    let lsb := hMant &&& 1
+    let inc := if rem > halfBit || (rem == halfBit && lsb == 1) then 1 else 0
+    UInt16.ofNat (sign ||| (hMant + inc))
+  else
+    UInt16.ofNat sign
+
+private def normSubnormF16 : Nat → Nat → Nat → Nat × Nat
+  | 0, e, m => (e, m)
+  | fuel + 1, e, m =>
+    if (m &&& 0x400) != 0 then (e, m)
+    else normSubnormF16 fuel (e - 1) (m <<< 1)
+
+/-- Pure total IEEE-754 exact `float16 -> float32` bit conversion. -/
+def f16BitsToF32Bits (h : F16Bits) : F32Bits :=
+  let hn := h.toNat
+  let sign := (hn >>> 15) <<< 31
+  let exp := (hn >>> 10) &&& 0x1f
+  let mant := hn &&& 0x3ff
+  if exp == 0x1f then
+    UInt32.ofNat (sign ||| 0x7f800000 ||| (if mant != 0 then (mant <<< 13) ||| 0x400000 else 0))
+  else if exp == 0 then
+    if mant == 0 then UInt32.ofNat sign
+    else
+      let (e, m) := normSubnormF16 11 113 mant
+      UInt32.ofNat (sign ||| (e <<< 23) ||| ((m &&& 0x3ff) <<< 13))
+  else
+    UInt32.ofNat (sign ||| ((exp + 112) <<< 23) ||| (mant <<< 13))
+
+/-- True iff `b` is a finite FP32 value exactly representable in IEEE-754 FP16. -/
 def isNaNBits (b : F32Bits) : Bool :=
   ((b &&& 0x7f800000) == 0x7f800000) && ((b &&& 0x007fffff) != 0)
+
+def isExactF16F32Bits (b : F32Bits) : Bool :=
+  (!isNaNBits b) && ((b &&& 0x7f800000) != 0x7f800000) &&
+    (f16BitsToF32Bits (f32BitsToF16Bits b) == b)
 
 def isZeroBits (b : F32Bits) : Bool :=
   b == bitsZeroF32 || b == bitsNegZeroF32
@@ -259,6 +322,17 @@ structure ExtOracle where
   fdot3 : F32Bits → F32Bits → F32Bits → F32Bits → F32Bits → F32Bits → F32Bits
   fdot4 : F32Bits → F32Bits → F32Bits → F32Bits → F32Bits → F32Bits → F32Bits → F32Bits → F32Bits
   fcmp : FcmpPred → F32Bits → F32Bits → Bool
+  fbin16 : FloatBinOp → Bool → F16Bits → F16Bits → F16Bits
+  fneg16 : F16Bits → F16Bits
+  fabs16 : F16Bits → F16Bits
+  fsat16 : F16Bits → F16Bits
+  fmin16 : F16Bits → F16Bits → F16Bits
+  fmax16 : F16Bits → F16Bits → F16Bits
+  fma16 : F16Bits → F16Bits → F16Bits → F16Bits
+  fdot2_16 : F16Bits → F16Bits → F16Bits → F16Bits → F16Bits
+  fdot3_16 : F16Bits → F16Bits → F16Bits → F16Bits → F16Bits → F16Bits → F16Bits
+  fdot4_16 : F16Bits → F16Bits → F16Bits → F16Bits → F16Bits → F16Bits → F16Bits → F16Bits → F16Bits
+  fcmp16 : FcmpPred → F16Bits → F16Bits → Bool
   fpTrunc : F32Bits → F16Bits
   fpExt : F16Bits → F32Bits
   fpToSi : F32Bits → UInt32
@@ -326,11 +400,32 @@ def ExtOracle.cndD3d9 (O : ExtOracle) (a b c : F32Bits) : F32Bits :=
 def ExtOracle.lrpD3d9 (O : ExtOracle) (fm : Bool) (a b c : F32Bits) : F32Bits :=
   O.fma (O.fbin .sub fm b c) a c
 
+/-- D3D9 FP16 `SLT(a, b) = (a < b ? 1.0h : 0.0h)`. -/
+def ExtOracle.slt16D3d9 (O : ExtOracle) (a b : F16Bits) : F16Bits :=
+  if O.fcmp16 .olt a b then bitsOneF16 else bitsZeroF16
+
+/-- D3D9 FP16 `SGE(a, b) = (a >= b ? 1.0h : 0.0h)`. -/
+def ExtOracle.sge16D3d9 (O : ExtOracle) (a b : F16Bits) : F16Bits :=
+  if O.fcmp16 .oge a b then bitsOneF16 else bitsZeroF16
+
+/-- D3D9 FP16 `CMP(a, b, c) = (a >= 0.0h ? b : c)`. -/
+def ExtOracle.cmp16D3d9 (O : ExtOracle) (a b c : F16Bits) : F16Bits :=
+  if O.fcmp16 .oge a bitsZeroF16 then b else c
+
+/-- D3D9 FP16 `CND(a, b, c) = (a > 0.5h ? b : c)`. -/
+def ExtOracle.cnd16D3d9 (O : ExtOracle) (a b c : F16Bits) : F16Bits :=
+  if O.fcmp16 .ogt a bitsHalfF16 then b else c
+
+/-- D3D9 FP16 `LRP(a, b, c) = fma16(b - c, a, c)`. -/
+def ExtOracle.lrp16D3d9 (O : ExtOracle) (fm : Bool) (a b c : F16Bits) : F16Bits :=
+  O.fma16 (O.fbin16 .sub fm b c) a c
+
 /-- Exact mathematical identities assumed of `ExtOracle` by AIR lowering.
     Nothing else is constrained (e.g., rounding, ULP, NaN payload, fast-math
     reassociation outside these identities remain fully abstract). -/
 structure LawfulOracle (O : ExtOracle) : Prop where
   fsub_negZero : ∀ fm x, O.fbin .sub fm bitsNegZeroF32 x = O.fneg x
+  fsub16_negZero : ∀ fm x, O.fbin16 .sub fm bitsNegZeroF16 x = O.fneg16 x
   exp_as_exp2 : ∀ fm x, O.fexp x = O.fexp2 (O.fbin .mul fm x bitsLog2EF32)
   pow_half : ∀ fm a, O.powD3d9 fm a bitsHalfF32 = O.fsqrt (O.fabs a)
   pow_neg_half : ∀ fm a, O.powD3d9 fm a bitsNegHalfF32 = O.frsq (O.fabs a)
@@ -459,6 +554,17 @@ def lawfulOracleWitness : ExtOracle where
   fdot3 _ _ _ _ _ _ := 0
   fdot4 _ _ _ _ _ _ _ _ := 0
   fcmp p _ b := match p with | .ogt => b == 0 | _ => false
+  fbin16 op _ _ b := match op with | .sub => b | _ => 0
+  fneg16 b := b
+  fabs16 b := b
+  fsat16 _ := 0
+  fmin16 _ _ := 0
+  fmax16 _ _ := 0
+  fma16 _ _ _ := 0
+  fdot2_16 _ _ _ _ := 0
+  fdot3_16 _ _ _ _ _ _ := 0
+  fdot4_16 _ _ _ _ _ _ _ _ := 0
+  fcmp16 p _ b := match p with | .ogt => b == 0 | _ => false
   fpTrunc _ := 0
   fpExt _ := 0
   fpToSi _ := 0
@@ -475,6 +581,7 @@ theorem lawfulOracle_inhabited : ∃ O : ExtOracle, LawfulOracle O := by
   refine ⟨lawfulOracleWitness, ?_⟩
   refine {
     fsub_negZero := fun _ _ => rfl
+    fsub16_negZero := fun _ _ => rfl
     exp_as_exp2 := fun _ _ => rfl
     pow_half := fun _ _ => rfl
     pow_neg_half := fun _ _ => rfl

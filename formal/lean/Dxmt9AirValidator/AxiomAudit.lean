@@ -138,3 +138,6 @@ Lean 4 core axioms (`propext`, `Classical.choice`, `Quot.sound`).
 #print axioms Dxmt9AirValidator.neg_unguarded_rcp_arcp_rejected
 #print axioms Dxmt9AirValidator.pos_fxc_trunc_mova_direct_fptosi_accepted
 #print axioms Dxmt9AirValidator.neg_non_trunc_mova_direct_fptosi_rejected
+#print axioms Dxmt9AirValidator.pos_f16_alu_block_accepted
+#print axioms Dxmt9AirValidator.neg_f16_const_mismatch_rejected
+#print axioms Dxmt9AirValidator.neg_f16_alu_missing_fptrunc_rejected

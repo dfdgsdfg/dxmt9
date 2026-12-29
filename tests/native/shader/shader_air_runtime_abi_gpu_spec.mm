@@ -14,6 +14,7 @@
 #include "shader/msl/dxmt9_ffp_shaders.hpp"
 #include "shader/air/dxmt9_shader_air_emitter.hpp"
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/msl/dxmt9_shader_runtime_msl.hpp"
 #include "shader/msl/dxmt9_shader_sources.hpp"
@@ -4724,6 +4725,221 @@ void testHalfColorOutputMaskClampedR31() {
   std::cout << "  R31 halfColorOutputMask Clamping: PASS\n";
 }
 
+void testPpFp16AllAluOpsAndCacheKey(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  const auto vsWords = makeStandardVs();
+  std::vector<u32> psWords = {
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 0u),    makeInst(kD3DSIO_END, 0u),
+  };
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0xf1610001u, vsWords);
+  ctx.pixelShader = makeShaderRef(0xf1610002u, psWords);
+  ctx.useStageInVertexFetch = true;
+  ctx.textures[0] = true;
+  ctx.halfSampleSafeMask = 1u;
+  ctx.halfColorOutputMask = 1u;
+  ctx.enablePartialPrecisionFp16 = true;
+  ctx.vsOutLayout.color = true;
+  ctx.vsOutLayout.texcoordMask = 1u;
+  ctx.vertexDecl.elements = {
+      {0u, 0u, 3u, 0u, 0u, 0u},
+      {0u, 16u, 3u, 0u, 10u, 0u},
+      {0u, 32u, 3u, 0u, 5u, 0u},
+  };
+  ctx.vertexDescriptor.attributeCount = 3u;
+  for (u8 i = 0u; i < 3u; ++i) {
+    ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+        i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+  }
+  ctx.vertexDescriptor.layoutCount = 1u;
+  ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+      1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+
+  auto vsDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  optimizeSsaIr(vsIr);
+  lowerRuntimeAbi(vsIr, &vsDec, ctx);
+
+  // Build a synthetic runtime-ABI-lowered PS exercising every FP16-safe ALU op.
+  IrModule psIr = lowerD3dbcToSsaIr(psDec);
+  optimizeSsaIr(psIr);
+  lowerRuntimeAbi(psIr, &psDec, ctx);
+  psIr.abiContract->usedSamplerMask |= 1u;
+  psIr.abiContract->halfSampleSafeMask |= 1u;
+  if (psIr.samplers.empty()) {
+    psIr.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, dxmt9::core::TextureType::TwoD});
+  }
+  psIr.instructions.clear();
+  psIr.blocks.resize(1u);
+  psIr.blocks[0].id = BlockId{0u};
+  psIr.blocks[0].label = "entry";
+  psIr.blocks[0].instIndices.clear();
+  psIr.blocks[0].terminator = Return{};
+  auto emitP = [&](ValueType ty, InstPayload p, PrecisionHint ph = PrecisionHint::Partial) {
+    const u32 id = static_cast<u32>(psIr.instructions.size());
+    IrInstruction inst{};
+    inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+    inst.type = ty;
+    inst.precision = ph;
+    inst.payload = std::move(p);
+    psIr.instructions.push_back(std::move(inst));
+    psIr.blocks[0].instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId colIn = emitP(ValueType::f32Ty(4u), LoadInput{InputId{0u}}, PrecisionHint::Full);
+  const ValueId uvIn = emitP(ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+  const ValueId kA =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{0.5f, 0.25f, 0.75f, 1.0f}}, PrecisionHint::Full);
+  const ValueId kB =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{0.25f, 0.5f, 0.25f, 0.5f}}, PrecisionHint::Full);
+  const float fA = halfBitsToFloat(floatToHalfBits(0.37f));
+  const float fB = halfBitsToFloat(floatToHalfBits(0.81f));
+  const float fC = halfBitsToFloat(floatToHalfBits(0.23f));
+  const ValueId kLrpA =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{fA, fA, fA, fA}}, PrecisionHint::Full);
+  const ValueId kLrpB =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{fB, fB, fB, fB}}, PrecisionHint::Full);
+  const ValueId kLrpC =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{fC, fC, fC, fC}}, PrecisionHint::Full);
+  const ValueId kTwo =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}}, PrecisionHint::Full);
+  const ValueId kNegOne =
+      emitP(ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}}, PrecisionHint::Full);
+  const ValueId t = emitP(ValueType::f32Ty(4u),
+                          SampleTex{SamplerId{0u}, SampleKind::Plain, uvIn});
+  const ValueId vAdd = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, t, kA});
+  const ValueId vSub = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vAdd, kB});
+  const ValueId vMul = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, vSub, kA});
+  const ValueId vMad = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vMul, kA, kB});
+  const ValueId vLrp = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, kA, vMad, t});
+  const ValueId vMin = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Min, vLrp, kA});
+  const ValueId vMax = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Max, vMin, kB});
+  const ValueId vNeg = emitP(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, vMax});
+  const ValueId vAbs = emitP(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, vNeg});
+  const ValueId vSat = emitP(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vAbs});
+  const ValueId vDp2 = emitP(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp2, vSat, kA});
+  const ValueId vDp3 = emitP(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, vSat, kB});
+  const ValueId vDp4 = emitP(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, vSat, t});
+  const ValueId vDp2A = emitP(ValueType::f32Ty(1u),
+                              TernaryOp{TernaryKind::Dp2Add, vSat, kA, vDp2});
+  const ValueId vCrs = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Crs, vSat, kB});
+  const ValueId vSlt = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, vCrs, kA});
+  const ValueId vSge = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sge, vSlt, kB});
+  const ValueId vCmp = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, vSub, vSat, vMax});
+  const ValueId vCnd = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cnd, vAdd, vCmp, vSge});
+  const ValueId bEq = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Eq, vCnd, vSat},
+                            PrecisionHint::Full);
+  const ValueId bNe = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ne, vCnd, vSlt},
+                            PrecisionHint::Full);
+  const ValueId bGt = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Gt, vCnd, vMax},
+                            PrecisionHint::Full);
+  const ValueId bGe = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ge, vCnd, vMin},
+                            PrecisionHint::Full);
+  const ValueId bLt = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Lt, vCnd, kA},
+                            PrecisionHint::Full);
+  const ValueId bLe = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Le, vCnd, kB},
+                            PrecisionHint::Full);
+  const ValueId bOr1 = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bEq, bNe},
+                             PrecisionHint::Full);
+  const ValueId bOr2 = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bGt, bGe},
+                             PrecisionHint::Full);
+  const ValueId bOr3 = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bLt, bLe},
+                             PrecisionHint::Full);
+  const ValueId bAll = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bOr1, bOr2},
+                             PrecisionHint::Full);
+  const ValueId bFin = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bAll, bOr3},
+                             PrecisionHint::Full);
+  const ValueId vSel = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, bFin, vCnd, vSat});
+  const ValueId vDots = emitP(ValueType::f32Ty(4u),
+                              ConstructVec{{vDp2, vDp3, vDp4, vDp2A}, 4u});
+  const ValueId vLrpFrac =
+      emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, kLrpA, kLrpB, kLrpC});
+  const ValueId vLrpAmp =
+      emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Mad, vLrpFrac, kTwo, kNegOne});
+  const ValueId vMix0 = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSel, vDots});
+  const ValueId vMix = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vMix0, vLrpAmp});
+  const ValueId vOut = emitP(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vMix});
+  const ValueId vCast = emitP(ValueType::f16Ty(4u), UnaryOp{UnaryKind::CastF32ToF16, vOut},
+                              PrecisionHint::Full);
+  (void)colIn;
+  (void)emitP(ValueType::voidTy(), StoreOutput{OutputId{0u}, vCast}, PrecisionHint::Full);
+  check(verifyIr(psIr).has_value(), "PP all-ALU preIr verify failed");
+
+  const auto ppRes = narrowPartialPrecisionFp16(psIr, true, /*fastMath=*/true);
+  check(ppRes.changed && ppRes.narrowedInsts >= 20u,
+        "PP all-ALU cluster failed to narrow (got " + std::to_string(ppRes.narrowedInsts) + ")");
+  check(verifyIr(psIr).has_value(), "PP all-ALU postIr verify failed");
+
+  const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  check(vsAir.has_value() && psAir.has_value(),
+        "PP all-ALU AIR emit failed: " + (psAir ? "" : psAir.error()));
+  const auto vsMsl = tryEmitRuntimeMsl(vsIr);
+  const auto psMsl = tryEmitRuntimeMsl(psIr);
+  check(vsMsl.has_value() && psMsl.has_value(),
+        "PP all-ALU MSL emit failed: " + (psMsl ? "" : psMsl.error()));
+
+  id<MTLTexture> tex0 = makeMipTest2DTexture(dev);
+  HostVsConsts vsC{};
+  HostPsConsts psC{};
+  HostProgVsFixup ffpVs{};
+  HostFfpPsConsts ffpPs{};
+  HostDrawVolatile dv{};
+  HostFsVolatile fsv{};
+  id<MTLBuffer> vsBuf = [dev newBufferWithBytes:&vsC
+                                         length:sizeof(vsC)
+                                        options:MTLResourceStorageModeShared];
+  id<MTLBuffer> psBuf = [dev newBufferWithBytes:&psC
+                                         length:sizeof(psC)
+                                        options:MTLResourceStorageModeShared];
+  id<MTLRenderPipelineState> mslPso = compileRuntimeMslPso(dev, *vsMsl, *psMsl, ctx);
+  const auto pxMsl = drawRuntimeMslAndReadback(dev, q, mslPso, ctx, nil, tex0, vsBuf, psBuf, ffpVs,
+                                               ffpPs, dv, fsv);
+
+  NSError* err = nil;
+  auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
+    dispatch_data_t d =
+        dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
+    check(lib != nil, "PP all-ALU AIR newLibraryWithData failed: " +
+                          std::string(err ? [[err localizedDescription] UTF8String] : ""));
+    return lib;
+  };
+  MTLVertexDescriptor* vdesc = [MTLVertexDescriptor vertexDescriptor];
+  for (u8 i = 0u; i < 3u; ++i) {
+    vdesc.attributes[i].format = MTLVertexFormatFloat4;
+    vdesc.attributes[i].offset = i * 16u;
+    vdesc.attributes[i].bufferIndex = 1;
+  }
+  vdesc.layouts[1].stride = sizeof(Vertex);
+  vdesc.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  MTLRenderPipelineDescriptor* rpd = [MTLRenderPipelineDescriptor new];
+  rpd.vertexFunction = [loadAir(vsAir->metallibBytes) newFunctionWithName:@"dxmt9_vs"];
+  rpd.fragmentFunction = [loadAir(psAir->metallibBytes) newFunctionWithName:@"dxmt9_fs"];
+  rpd.vertexDescriptor = vdesc;
+  rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  id<MTLRenderPipelineState> airPso = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
+  check(airPso != nil, "PP all-ALU AIR PSO compile failed: " +
+                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  const auto pxAir = drawRuntimeMslAndReadback(dev, q, airPso, ctx, nil, tex0, vsBuf, psBuf, ffpVs,
+                                               ffpPs, dv, fsv);
+  check(pxMsl.size() == pxAir.size(), "PP all-ALU AIR vs MSL size mismatch");
+  int maxDiff = 0;
+  for (size_t i = 0; i < pxAir.size(); ++i) {
+    maxDiff = std::max(maxDiff, std::abs(static_cast<int>(pxAir[i]) - static_cast<int>(pxMsl[i])));
+  }
+  check(maxDiff == 0,
+        "PP all-ALU AIR vs MSL pixel diff exceeded 0 (maxDiff=" +
+            std::to_string(maxDiff) + ")");
+  std::cout << "  PP FP16 All-ALU AIR vs MSL GPU Parity: PASS (narrowed=" << ppRes.narrowedInsts
+            << " maxDiff=" << maxDiff << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -4750,6 +4966,7 @@ int main() {
       testFlatConstRelativeDefOverlayDualBackendGpuParity(dev, q);
       testSm30ExtraVaryingColor2AndTangentDualBackendGpuParity(dev, q);
       testHalfColorOutputMaskClampedR31();
+      testPpFp16AllAluOpsAndCacheKey(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

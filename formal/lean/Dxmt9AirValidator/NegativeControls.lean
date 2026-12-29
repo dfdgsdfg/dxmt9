@@ -884,4 +884,70 @@ theorem neg_non_trunc_mova_direct_fptosi_rejected :
     (irSym == airSym) = false := by
   decide
 
+private def mkF16AluFixture (cBits : F16Bits) (mulOpCode : Nat) (useF32Mul : Bool := false) :
+    IrModule × AirModule × TranslationWitness :=
+  let ir0 := mkTestIr
+    #[{ result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+      { result := 1, ty := ⟨.float16, 1⟩, dead := false, payload := .unaryOp .castF32ToF16 0 },
+      { result := 2, ty := ⟨.float16, 1⟩, dead := false, payload := .constFloat bitsHalfF32 },
+      { result := 3, ty := ⟨.float16, 1⟩, dead := false, payload := .binaryOp .mul 1 2 },
+      { result := 4, ty := ⟨.float16, 1⟩, dead := false, payload := .binaryOp .add 3 2 },
+      { result := 5, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .castF16ToF32 4 },
+      { result := 6, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 5 }]
+    #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6], term := .ret }]
+    1 #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0 }]
+  let ir := { ir0 with inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 4, d3dType := none }] }
+  if !useF32Mul then
+    -- constants: 0=undefOut, 1=cF16 cBits; param: 2=in0 (scalar f32)
+    let air : AirModule :=
+      { isVs := false, numGlobals := 0, numFunctions := 0, globals := #[]
+        constants := #[.cUndef 0, .cF16 cBits]
+        params := #[.input 0 4 1 none]
+        outFieldCount := 1
+        blocks := #[[
+          { result := some 3, op := .cast 2 7 4 1 },
+          { result := some 4, op := .binop mulOpCode 3 1 31 },
+          { result := some 5, op := .binop 0 4 1 31 },
+          { result := some 6, op := .cast 5 8 5 1 },
+          { result := some 7, op := .insertVal 0 6 0 },
+          { result := none, op := .ret 7 }
+        ]] }
+    let w := mkTestWitness #[some 0] #[some 2, some 3, some 1, some 4, some 5, some 6, none]
+      #[0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1]
+    (ir, air, w)
+  else
+    -- Missing fptrunc: runs fmul/fadd in raw float32 using cF32 instead of cF16.
+    let air : AirModule :=
+      { isVs := false, numGlobals := 0, numFunctions := 0, globals := #[]
+        constants := #[.cUndef 0, .cF32 bitsHalfF32]
+        params := #[.input 0 4 1 none]
+        outFieldCount := 1
+        blocks := #[[
+          { result := some 4, op := .binop 2 2 1 31 },
+          { result := some 5, op := .binop 0 4 1 31 },
+          { result := some 6, op := .insertVal 0 5 0 },
+          { result := none, op := .ret 6 }
+        ]] }
+    let w := mkTestWitness #[some 0] #[some 2, some 2, some 1, some 4, some 5, some 5, none]
+      #[0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1]
+    (ir, air, w)
+
+/-- Opt 1 `_pp` control: native `float16` `fmul` + `fadd half` with exact `cF16` 0.5h is accepted. -/
+theorem pos_f16_alu_block_accepted :
+    let (ir, air, w) := mkF16AluFixture bitsHalfF16 2
+    (match checkBlockEquivWithReason .fastMath ir air w (computeAvailIn ir w) (fun _ _ => 0) 0 with
+     | .ok () => true | .error _ => false) = true := rfl
+
+/-- Opt 1 `_pp` control: mismatched `cF16` constant bits are rejected. -/
+theorem neg_f16_const_mismatch_rejected :
+    let (ir, air, w) := mkF16AluFixture bitsOneF16 2
+    validateIrToAir .fastMath ir ir air w = false :=
+  validateIrToAir_false_of_ret_err_computeVlk _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl rfl
+
+/-- Opt 1 `_pp` control: bypassing `fptrunc` to evaluate a `float16` IR cluster in `float32` is rejected. -/
+theorem neg_f16_alu_missing_fptrunc_rejected :
+    let (ir, air, w) := mkF16AluFixture bitsHalfF16 2 true
+    validateIrToAir .fastMath ir ir air w = false :=
+  validateIrToAir_false_of_ret_err_computeVlk _ _ _ _ _ _ (by decide) (by decide) rfl rfl rfl rfl rfl
+
 end Dxmt9AirValidator

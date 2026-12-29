@@ -1,0 +1,906 @@
+// @formal-binding: domain=shader lean=Dxmt9MslValidator.PpNarrowValidator
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
+
+#include "config/config.hpp"
+#include "shader/ir/dxmt9_shader_ir_trace.hpp"
+#include "util_overloaded.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cctype>
+#include <cstddef>
+#include <numeric>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace dxmt9::ir {
+namespace {
+
+using ::dxmt9::util::Overloaded;
+
+bool parseEnvBoolDefaultFalse(const char* name) noexcept {
+  const auto val = util::getenvOptionalString(name);
+  if (!val || val->empty()) return false;
+  std::string lower;
+  lower.reserve(val->size());
+  for (unsigned char c : *val) {
+    lower.push_back(static_cast<char>(std::tolower(c)));
+  }
+  return lower == "1" || lower == "true" || lower == "on" || lower == "yes";
+}
+
+bool isCmpBinary(BinaryKind op) noexcept {
+  switch (op) {
+    case BinaryKind::Eq:
+    case BinaryKind::Ne:
+    case BinaryKind::Gt:
+    case BinaryKind::Ge:
+    case BinaryKind::Lt:
+    case BinaryKind::Le:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isFp16SafeUnary(UnaryKind op) noexcept {
+  return op == UnaryKind::Neg || op == UnaryKind::Abs || op == UnaryKind::Saturate;
+}
+
+bool isFp16SafeBinary(BinaryKind op) noexcept {
+  switch (op) {
+    case BinaryKind::Add:
+    case BinaryKind::Sub:
+    case BinaryKind::Mul:
+    case BinaryKind::Min:
+    case BinaryKind::Max:
+    case BinaryKind::Slt:
+    case BinaryKind::Sge:
+    case BinaryKind::Dp2:
+    case BinaryKind::Dp3:
+    case BinaryKind::Dp4:
+    case BinaryKind::Crs:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isFp16SafeTernary(TernaryKind op) noexcept {
+  switch (op) {
+    case TernaryKind::Mad:
+    case TernaryKind::Lrp:
+    case TernaryKind::Cmp:
+    case TernaryKind::Cnd:
+    case TernaryKind::Dp2Add:
+    case TernaryKind::Select:
+      return true;
+  }
+  return false;
+}
+
+bool isPrecisionHazardUnary(UnaryKind op) noexcept {
+  switch (op) {
+    case UnaryKind::Rcp:
+    case UnaryKind::Rsq:
+    case UnaryKind::Sqrt:
+    case UnaryKind::Exp2:
+    case UnaryKind::Log2:
+    case UnaryKind::Exp:
+    case UnaryKind::Frc:
+    case UnaryKind::Sin:
+    case UnaryKind::Cos:
+    case UnaryKind::Floor:
+    case UnaryKind::Round:
+    case UnaryKind::Sgn:
+    case UnaryKind::Ddx:
+    case UnaryKind::Ddy:
+    case UnaryKind::IntToFloat:
+    case UnaryKind::FloatToInt:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isPrecisionHazardBinary(BinaryKind op) noexcept {
+  return op == BinaryKind::Div || op == BinaryKind::Pow;
+}
+
+bool isUnboundedProducer(const InstPayload& payload) noexcept {
+  if (const auto* u = std::get_if<UnaryOp>(&payload)) {
+    return u->op == UnaryKind::Rcp || u->op == UnaryKind::Rsq ||
+           u->op == UnaryKind::Exp2 || u->op == UnaryKind::Exp;
+  }
+  if (const auto* b = std::get_if<BinaryOp>(&payload)) {
+    return b->op == BinaryKind::Div || b->op == BinaryKind::Pow;
+  }
+  return false;
+}
+
+bool isRangeClampBarrier(const InstPayload& payload) noexcept {
+  if (const auto* u = std::get_if<UnaryOp>(&payload)) {
+    return u->op == UnaryKind::Saturate;
+  }
+  if (const auto* b = std::get_if<BinaryOp>(&payload)) {
+    return b->op == BinaryKind::Slt || b->op == BinaryKind::Sge;
+  }
+  return false;
+}
+
+bool isSampleHalfEligible(const IrModule& mod, const SampleTex& st) noexcept {
+  if (!mod.abiContract.has_value() || !st.sampler.valid() ||
+      st.sampler.id >= mod.samplers.size()) {
+    return false;
+  }
+  const auto& abi = *mod.abiContract;
+  const auto& sd = mod.samplers[st.sampler.id];
+  const u32 stage = sd.index;
+  if (abi.findFusedTileInputIndex(stage) >= 0) {
+    return true;
+  }
+  return mod.stage == d3d9bc::D3DShaderStage::Pixel && stage < 16u &&
+         ((abi.halfSampleSafeMask & (1u << stage)) != 0u) &&
+         ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
+         ((abi.shadowCompareUsedMask & (1u << stage)) == 0u) &&
+         !(st.kind == SampleKind::Fetch4 && sd.textureType == core::TextureType::TwoD);
+}
+
+bool isExactHalfConst(const IrInstruction& inst) noexcept {
+  if (const auto* cf = std::get_if<ConstFloat>(&inst.payload)) {
+    return isExactHalfFloat(cf->value);
+  }
+  if (const auto* cf4 = std::get_if<ConstFloat4>(&inst.payload)) {
+    for (u32 k = 0u; k < 4u; ++k) {
+      if (!isExactHalfFloat(cf4->value[k])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool isConstFloatInst(const IrInstruction& inst) noexcept {
+  return std::holds_alternative<ConstFloat>(inst.payload) ||
+         std::holds_alternative<ConstFloat4>(inst.payload);
+}
+
+bool isAluClusterOp(const IrInstruction& inst) noexcept {
+  return std::visit(
+      Overloaded{
+          [](const UnaryOp& u) { return isFp16SafeUnary(u.op); },
+          [](const BinaryOp& b) { return isFp16SafeBinary(b.op); },
+          [](const TernaryOp& t) { return isFp16SafeTernary(t.op); },
+          [](const auto&) { return false; },
+      },
+      inst.payload);
+}
+
+template <typename Fn>
+void forEachPayloadOperand(const InstPayload& payload, Fn&& fn) {
+  std::visit(
+      Overloaded{
+          [&](const ConstFloat&) {},
+          [&](const ConstFloat4&) {},
+          [&](const ConstInt&) {},
+          [&](const ConstUInt&) {},
+          [&](const ConstBool&) {},
+          [&](const LoadInput&) {},
+          [&](const LoadConstFloat& x) {
+            if (x.relAddr) fn(*x.relAddr);
+          },
+          [&](const LoadConstInt&) {},
+          [&](const LoadConstBool&) {},
+          [&](const LoadRuntimeUniform&) {},
+          [&](const LoadFunctionConstant&) {},
+          [&](const LoadVertexStream&) {},
+          [&](const LoadScratch& x) { fn(x.index); },
+          [&](const StoreScratch& x) {
+            fn(x.index);
+            fn(x.value);
+          },
+          [&](const UnaryOp& x) { fn(x.src); },
+          [&](const BinaryOp& x) {
+            fn(x.lhs);
+            fn(x.rhs);
+          },
+          [&](const TernaryOp& x) {
+            fn(x.a);
+            fn(x.b);
+            fn(x.c);
+          },
+          [&](const Swizzle& x) { fn(x.src); },
+          [&](const ExtractLane& x) { fn(x.src); },
+          [&](const ConstructVec& x) {
+            for (u8 i = 0u; i < x.count && i < 4u; ++i) {
+              fn(x.elems[i]);
+            }
+          },
+          [&](const WriteMaskMerge& x) {
+            fn(x.base);
+            fn(x.value);
+          },
+          [&](const SampleTex& x) {
+            fn(x.coord);
+            if (x.biasOrLod) fn(*x.biasOrLod);
+            if (x.ddx) fn(*x.ddx);
+            if (x.ddy) fn(*x.ddy);
+            if (x.ps1BumpDelta) fn(*x.ps1BumpDelta);
+          },
+          [&](const Discard& x) {
+            if (x.condition) fn(*x.condition);
+          },
+          [&](const StoreOutput& x) { fn(x.value); },
+          [&](const Phi& x) {
+            for (const auto& [bb, v] : x.incoming) {
+              (void)bb;
+              fn(v);
+            }
+          },
+      },
+      payload);
+}
+
+// Mirrors `Dxmt9MslValidator.computePpHazardMask` exactly.
+std::vector<u8> computeHazardMask(const IrModule& mod) {
+  const size_t n = mod.instructions.size();
+  std::vector<u8> hazard(n, 0u);
+  std::vector<u32> worklist;
+  auto mark = [&](ValueId v) {
+    if (v.valid() && v.id < n && hazard[v.id] == 0u) {
+      hazard[v.id] = 1u;
+      worklist.push_back(v.id);
+    }
+  };
+  for (const auto& inst : mod.instructions) {
+    if (inst.dead) continue;
+    std::visit(
+        Overloaded{
+            [&](const SampleTex& st) {
+              mark(st.coord);
+              if (st.biasOrLod) mark(*st.biasOrLod);
+              if (st.ddx) mark(*st.ddx);
+              if (st.ddy) mark(*st.ddy);
+              if (st.ps1BumpDelta) mark(*st.ps1BumpDelta);
+            },
+            [&](const StoreOutput& so) {
+              if (so.output.valid() && so.output.id < mod.outputs.size() &&
+                  mod.outputs[so.output.id].semantic == OutputSemantic::Depth) {
+                mark(so.value);
+              }
+            },
+            [&](const Discard& d) {
+              if (d.condition) mark(*d.condition);
+            },
+            [&](const LoadScratch& ls) { mark(ls.index); },
+            [&](const StoreScratch& ss) {
+              mark(ss.index);
+              mark(ss.value);
+            },
+            [&](const LoadConstFloat& lcf) {
+              if (lcf.relAddr) mark(*lcf.relAddr);
+            },
+            [&](const UnaryOp& u) {
+              if (isPrecisionHazardUnary(u.op)) mark(u.src);
+            },
+            [&](const BinaryOp& b) {
+              if (isPrecisionHazardBinary(b.op)) {
+                mark(b.lhs);
+                mark(b.rhs);
+              }
+            },
+            [](const auto&) {},
+        },
+        inst.payload);
+  }
+  for (const auto& bb : mod.blocks) {
+    if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+      mark(cbr->cond);
+    }
+  }
+  // Transitive backward closure over live instructions.
+  while (!worklist.empty()) {
+    const u32 id = worklist.back();
+    worklist.pop_back();
+    const auto& inst = mod.instructions[id];
+    if (inst.dead) continue;
+    forEachPayloadOperand(inst.payload, mark);
+  }
+  // Forward unbounded-magnitude closure from rcp/rsq/exp2/exp/div/pow stopped
+  // at range-clamping barriers (saturate/slt/sge).
+  std::vector<u8> unbounded(n, 0u);
+  for (u32 i = 0u; i < n; ++i) {
+    if (!mod.instructions[i].dead && isUnboundedProducer(mod.instructions[i].payload)) {
+      unbounded[i] = 1u;
+    }
+  }
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (u32 i = 0u; i < n; ++i) {
+      const auto& inst = mod.instructions[i];
+      if (inst.dead || unbounded[i] != 0u || isRangeClampBarrier(inst.payload)) {
+        continue;
+      }
+      bool readsUnbounded = false;
+      forEachPayloadOperand(inst.payload, [&](ValueId op) {
+        if (op.valid() && op.id < n && unbounded[op.id] != 0u) {
+          readsUnbounded = true;
+        }
+      });
+      if (readsUnbounded) {
+        unbounded[i] = 1u;
+        changed = true;
+      }
+    }
+  }
+  for (u32 i = 0u; i < n; ++i) {
+    if (unbounded[i] != 0u) {
+      hazard[i] = 1u;
+    }
+  }
+  return hazard;
+}
+
+bool isCandidateAllowed(const IrModule& mod, const std::vector<u8>& hazard,
+                        const std::vector<u8>& ppHints, u32 i) noexcept {
+  const auto& inst = mod.instructions[i];
+  if (inst.dead || inst.type.scalar != ScalarType::Float32 || hazard[i] != 0u) {
+    return false;
+  }
+  if (isConstFloatInst(inst)) {
+    return isExactHalfConst(inst);
+  }
+  if (ppHints[i] == 0u) return false;
+  return std::visit(
+      Overloaded{
+          [](const UnaryOp& u) { return isFp16SafeUnary(u.op); },
+          [](const BinaryOp& b) { return isFp16SafeBinary(b.op); },
+          [](const TernaryOp& t) { return isFp16SafeTernary(t.op); },
+          [](const Swizzle&) { return true; },
+          [](const ExtractLane&) { return true; },
+          [](const ConstructVec&) { return true; },
+          [](const WriteMaskMerge&) { return true; },
+          [](const Phi&) { return true; },
+          [&](const SampleTex& st) { return isSampleHalfEligible(mod, st); },
+          [](const auto&) { return false; },
+      },
+      inst.payload);
+}
+
+struct UnionFind {
+  std::vector<u32> parent;
+  explicit UnionFind(size_t n) : parent(n) { std::iota(parent.begin(), parent.end(), 0u); }
+  u32 find(u32 x) noexcept {
+    while (parent[x] != x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  }
+  void unite(u32 a, u32 b) noexcept {
+    a = find(a);
+    b = find(b);
+    if (a != b) parent[b] = a;
+  }
+};
+
+std::string serializePpTraceV1(bool fastMath, const IrModule& preIr, const IrModule& postIr,
+                               const std::vector<u8>& ppHints,
+                               const std::vector<u8>& narrowedPre,
+                               const std::vector<std::optional<u32>>& postToPreVal) {
+  std::ostringstream os;
+  os << "PP_TRACE_V1\n";
+  os << "MODE " << (fastMath ? "fastMath" : "strict") << '\n';
+  os << "PRE_IR\n";
+  serializeIrModuleToTrace(os, preIr, /*postAbi=*/true);
+  os << "POST_IR\n";
+  serializeIrModuleToTrace(os, postIr, /*postAbi=*/true);
+  os << "PP_WITNESS\n";
+  os << "PP_HINTS " << ppHints.size();
+  for (u8 h : ppHints) {
+    os << ' ' << (h != 0u ? 1u : 0u);
+  }
+  os << '\n';
+  os << "NARROWED_PRE " << narrowedPre.size();
+  for (u8 n : narrowedPre) {
+    os << ' ' << (n != 0u ? 1u : 0u);
+  }
+  os << '\n';
+  os << "POST_TO_PRE_VAL " << postToPreVal.size();
+  for (const auto& p : postToPreVal) {
+    if (p.has_value()) {
+      os << ' ' << *p;
+    } else {
+      os << " -";
+    }
+  }
+  os << '\n';
+  os << "END_PP_WITNESS\n";
+  return os.str();
+}
+
+void emitIdentityTrace(const IrModule& mod, bool fastMath, const std::vector<u8>& ppHints,
+                       PpTranslationTrace* outTrace) {
+  if (!outTrace) return;
+  const size_t n = mod.instructions.size();
+  std::vector<u8> narrowedPre(n, 0u);
+  std::vector<std::optional<u32>> postToPreVal(n);
+  for (size_t i = 0u; i < n; ++i) {
+    postToPreVal[i] = static_cast<u32>(i);
+  }
+  outTrace->fastMath = fastMath;
+  outTrace->ppTraceV1Text =
+      serializePpTraceV1(fastMath, mod, mod, ppHints, narrowedPre, postToPreVal);
+}
+
+}  // namespace
+
+bool partialPrecisionFp16Enabled() noexcept {
+  static const bool kEnabled = parseEnvBoolDefaultFalse("DXMT9_PP_FP16");
+  return kEnabled;
+}
+
+PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fastMath,
+                                          PpTranslationTrace* outTrace) {
+  const size_t preN = mod.instructions.size();
+  std::vector<u8> ppHints(preN, 0u);
+  for (size_t i = 0u; i < preN; ++i) {
+    if (mod.instructions[i].precision == PrecisionHint::Partial) {
+      ppHints[i] = 1u;
+    }
+  }
+
+  if (!enabled || !fastMath || preN == 0u) {
+    emitIdentityTrace(mod, fastMath, ppHints, outTrace);
+    return {};
+  }
+
+  const std::vector<u8> hazard = computeHazardMask(mod);
+  std::vector<u8> candidate(preN, 0u);
+  std::vector<u8> isConstCand(preN, 0u);
+  bool anyNonConstCand = false;
+  for (u32 i = 0u; i < preN; ++i) {
+    if (isCandidateAllowed(mod, hazard, ppHints, i)) {
+      candidate[i] = 1u;
+      if (isConstFloatInst(mod.instructions[i])) {
+        isConstCand[i] = 1u;
+      } else {
+        anyNonConstCand = true;
+      }
+    }
+  }
+  if (!anyNonConstCand) {
+    emitIdentityTrace(mod, fastMath, ppHints, outTrace);
+    return {};
+  }
+
+  // Build connected components over non-constant candidates using def-use
+  // edges (plus same-comparison operand edges for `Eq..Le` zero-cast pairing).
+  UnionFind uf(preN);
+  for (u32 i = 0u; i < preN; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (inst.dead) continue;
+    if (candidate[i] != 0u && isConstCand[i] == 0u) {
+      forEachPayloadOperand(inst.payload, [&](ValueId op) {
+        if (op.valid() && op.id < preN && candidate[op.id] != 0u && isConstCand[op.id] == 0u) {
+          uf.unite(i, op.id);
+        }
+      });
+    } else if (const auto* bin = std::get_if<BinaryOp>(&inst.payload);
+               bin != nullptr && isCmpBinary(bin->op)) {
+      if (bin->lhs.valid() && bin->lhs.id < preN && bin->rhs.valid() && bin->rhs.id < preN &&
+          candidate[bin->lhs.id] != 0u && isConstCand[bin->lhs.id] == 0u &&
+          candidate[bin->rhs.id] != 0u && isConstCand[bin->rhs.id] == 0u) {
+        uf.unite(bin->lhs.id, bin->rhs.id);
+      }
+    }
+  }
+
+  // Profit model per component: keep cluster iff `aluOps >= 2 && aluOps >= boundaryCasts`.
+  // Eligible exact-f16 constants add 0 boundary casts when all uses are narrowed,
+  // so they are excluded from boundary-cast counts here and narrowed strictly
+  // afterward when every live use belongs to an accepted cluster.
+  std::vector<u32> compAlu(preN, 0u);
+  std::vector<u32> compCasts(preN, 0u);
+  std::unordered_set<u64> seenIncomingCasts;
+  std::unordered_set<u64> seenOutgoingCasts;
+  auto addIncomingCast = [&](u32 root, u32 opId) {
+    const u64 key = (static_cast<u64>(root) << 32u) | static_cast<u64>(opId);
+    if (seenIncomingCasts.insert(key).second) {
+      ++compCasts[root];
+    }
+  };
+  auto addOutgoingCast = [&](u32 root, u32 opId) {
+    const u64 key = (static_cast<u64>(root) << 32u) | static_cast<u64>(opId);
+    if (seenOutgoingCasts.insert(key).second) {
+      ++compCasts[root];
+    }
+  };
+  for (u32 i = 0u; i < preN; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (inst.dead) continue;
+    if (candidate[i] != 0u && isConstCand[i] == 0u) {
+      const u32 root = uf.find(i);
+      if (isAluClusterOp(inst)) {
+        ++compAlu[root];
+      }
+      // Half-sample `SampleTex` candidates keep coord/bias/grad/bump in FP32
+      // with zero boundary casts; skip operand-cast penalties for them.
+      if (std::holds_alternative<SampleTex>(inst.payload)) {
+        continue;
+      }
+      // Check operand edges entering this non-const candidate from outside.
+      const bool isSelect = std::holds_alternative<TernaryOp>(inst.payload) &&
+                            std::get<TernaryOp>(inst.payload).op == TernaryKind::Select;
+      size_t opIdx = 0u;
+      forEachPayloadOperand(inst.payload, [&](ValueId op) {
+        const bool isCond = isSelect && opIdx == 0u;
+        ++opIdx;
+        if (isCond || !op.valid() || op.id >= preN) return;
+        const auto& defInst = mod.instructions[op.id];
+        if (defInst.type.scalar != ScalarType::Float32) return;
+        if (isConstCand[op.id] != 0u) return;
+        if (candidate[op.id] == 0u || uf.find(op.id) != root) {
+          addIncomingCast(root, op.id);
+        }
+      });
+    } else {
+      // Check edges leaving a non-const candidate into a non-candidate user.
+      if (const auto* bin = std::get_if<BinaryOp>(&inst.payload);
+          bin != nullptr && isCmpBinary(bin->op)) {
+        const bool lCand = bin->lhs.valid() && bin->lhs.id < preN && candidate[bin->lhs.id] != 0u &&
+                           isConstCand[bin->lhs.id] == 0u;
+        const bool rCand = bin->rhs.valid() && bin->rhs.id < preN && candidate[bin->rhs.id] != 0u &&
+                           isConstCand[bin->rhs.id] == 0u;
+        if (lCand && rCand) {
+          // Both narrowed -> 0 boundary casts.
+          continue;
+        }
+        if (lCand) addOutgoingCast(uf.find(bin->lhs.id), bin->lhs.id);
+        if (rCand) addOutgoingCast(uf.find(bin->rhs.id), bin->rhs.id);
+        continue;
+      }
+      forEachPayloadOperand(inst.payload, [&](ValueId op) {
+        if (op.valid() && op.id < preN && candidate[op.id] != 0u && isConstCand[op.id] == 0u) {
+          addOutgoingCast(uf.find(op.id), op.id);
+        }
+      });
+    }
+  }
+  for (const auto& bb : mod.blocks) {
+    if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+      if (cbr->cond.valid() && cbr->cond.id < preN && candidate[cbr->cond.id] != 0u &&
+          isConstCand[cbr->cond.id] == 0u) {
+        addOutgoingCast(uf.find(cbr->cond.id), cbr->cond.id);
+      }
+    }
+  }
+
+  std::vector<u8> narrowedPre(preN, 0u);
+  u32 narrowedCount = 0u;
+  for (u32 i = 0u; i < preN; ++i) {
+    if (candidate[i] != 0u && isConstCand[i] == 0u) {
+      const u32 root = uf.find(i);
+      if (compAlu[root] >= 2u && compAlu[root] >= compCasts[root]) {
+        narrowedPre[i] = 1u;
+        ++narrowedCount;
+      }
+    }
+  }
+  if (narrowedCount == 0u) {
+    emitIdentityTrace(mod, fastMath, ppHints, outTrace);
+    return {};
+  }
+
+  // Narrow eligible exact-f16 constants only when every live use is narrowed.
+  std::vector<u8> constHasLiveUse(preN, 0u);
+  std::vector<u8> constHasWideUse(preN, 0u);
+  for (u32 i = 0u; i < preN; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (inst.dead) continue;
+    forEachPayloadOperand(inst.payload, [&](ValueId op) {
+      if (op.valid() && op.id < preN && isConstCand[op.id] != 0u) {
+        constHasLiveUse[op.id] = 1u;
+        if (narrowedPre[i] == 0u) {
+          constHasWideUse[op.id] = 1u;
+        }
+      }
+    });
+  }
+  for (const auto& bb : mod.blocks) {
+    if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+      if (cbr->cond.valid() && cbr->cond.id < preN && isConstCand[cbr->cond.id] != 0u) {
+        constHasLiveUse[cbr->cond.id] = 1u;
+        constHasWideUse[cbr->cond.id] = 1u;
+      }
+    }
+  }
+  for (u32 i = 0u; i < preN; ++i) {
+    if (isConstCand[i] != 0u && constHasLiveUse[i] != 0u && constHasWideUse[i] == 0u) {
+      narrowedPre[i] = 1u;
+      ++narrowedCount;
+    }
+  }
+
+  // Save pre-IR snapshot for both PP_TRACE_V1 and fail-closed rollback on verifyIr failure.
+  IrModule preIr = mod;
+
+  // Locate each pre-IR instruction's defining block (and check it exists).
+  std::vector<u32> defBlock(preN, UINT32_MAX);
+  for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+    for (u32 instIdx : mod.blocks[b].instIndices) {
+      if (instIdx < preN) {
+        defBlock[instIdx] = b;
+      }
+    }
+  }
+
+  // Track blocks covered by structuredBody so boundary casts are never placed in an unemitted block.
+  std::vector<u8> structuredCovered(mod.blocks.size(), 0u);
+  auto markStructuredCovered = [&](auto& self, const std::vector<StructuredNode>& nodes) -> void {
+    for (const auto& node : nodes) {
+      std::visit(Overloaded{
+                     [&](const BlockNode& bn) {
+                       if (bn.block.valid() && bn.block.id < structuredCovered.size()) {
+                         structuredCovered[bn.block.id] = 1u;
+                       }
+                     },
+                     [&](const IfNode& ifn) {
+                       self(self, ifn.thenBody);
+                       self(self, ifn.elseBody);
+                     },
+                     [&](const LoopNode& ln) {
+                       if (ln.header.valid() && ln.header.id < structuredCovered.size()) {
+                         structuredCovered[ln.header.id] = 1u;
+                       }
+                       self(self, ln.body);
+                     },
+                     [&](const CallNode& cn) { self(self, cn.body); },
+                     [&](const BreakNode&) {},
+                     [&](const CallRetNode&) {},
+                     [&](const ReturnNode&) {},
+                 },
+                 node);
+    }
+  };
+  markStructuredCovered(markStructuredCovered, mod.structuredBody);
+
+  // Change narrowed instruction types from Float32 -> Float16.
+  for (u32 i = 0u; i < preN; ++i) {
+    if (narrowedPre[i] != 0u) {
+      mod.instructions[i].type.scalar = ScalarType::Float16;
+    }
+  }
+
+  // Memoized boundary casts keyed by original `preId` (never chained).
+  // Newly created casts are staged in `newCasts` so `mod.instructions` never
+  // reallocates while the rewrite loop holds references into `inst.payload`.
+  std::vector<u32> castToF16(preN, UINT32_MAX);
+  std::vector<u32> castToF32(preN, UINT32_MAX);
+  std::vector<IrInstruction> newCasts;
+  std::vector<std::optional<u32>> postToPreVal(preN);
+  for (u32 i = 0u; i < preN; ++i) {
+    postToPreVal[i] = i;
+  }
+  // Pending casts to insert right after each pre-IR instruction (or after
+  // leading Phis of the defining block when the def itself is a Phi).
+  std::vector<std::vector<u32>> castsAfterInst(preN);
+  std::vector<std::vector<u32>> castsAfterBlockPhis(mod.blocks.size());
+  u32 insertedCasts = 0u;
+  bool placementError = false;
+
+  auto getOrMakeCast = [&](ValueId origId, ScalarType wantScalar) -> ValueId {
+    if (!origId.valid() || origId.id >= preN) return origId;
+    const ScalarType haveScalar = mod.instructions[origId.id].type.scalar;
+    if (haveScalar == wantScalar) return origId;
+    const u8 lanes = mod.instructions[origId.id].type.lanes;
+    if (haveScalar == ScalarType::Float32 && wantScalar == ScalarType::Float16) {
+      if (castToF16[origId.id] != UINT32_MAX) return ValueId{castToF16[origId.id]};
+      const u32 b = defBlock[origId.id];
+      if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
+        placementError = true;
+        return origId;
+      }
+      const u32 cid = static_cast<u32>(preN + newCasts.size());
+      IrInstruction castInst{};
+      castInst.result = ValueId{cid};
+      castInst.type = ValueType::f16Ty(lanes);
+      castInst.precision = PrecisionHint::Partial;
+      castInst.payload = UnaryOp{UnaryKind::CastF32ToF16, origId};
+      newCasts.push_back(std::move(castInst));
+      postToPreVal.push_back(std::nullopt);
+      castToF16[origId.id] = cid;
+      if (std::holds_alternative<Phi>(mod.instructions[origId.id].payload)) {
+        castsAfterBlockPhis[b].push_back(cid);
+      } else {
+        castsAfterInst[origId.id].push_back(cid);
+      }
+      ++insertedCasts;
+      return ValueId{cid};
+    }
+    if (haveScalar == ScalarType::Float16 && wantScalar == ScalarType::Float32) {
+      if (castToF32[origId.id] != UINT32_MAX) return ValueId{castToF32[origId.id]};
+      const u32 b = defBlock[origId.id];
+      if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
+        placementError = true;
+        return origId;
+      }
+      const u32 cid = static_cast<u32>(preN + newCasts.size());
+      IrInstruction castInst{};
+      castInst.result = ValueId{cid};
+      castInst.type = ValueType::f32Ty(lanes);
+      castInst.precision = PrecisionHint::Full;
+      castInst.payload = UnaryOp{UnaryKind::CastF16ToF32, origId};
+      newCasts.push_back(std::move(castInst));
+      postToPreVal.push_back(std::nullopt);
+      castToF32[origId.id] = cid;
+      if (std::holds_alternative<Phi>(mod.instructions[origId.id].payload)) {
+        castsAfterBlockPhis[b].push_back(cid);
+      } else {
+        castsAfterInst[origId.id].push_back(cid);
+      }
+      ++insertedCasts;
+      return ValueId{cid};
+    }
+    return origId;
+  };
+
+  // Rewrite operands of pre-IR live instructions to match scalar contracts.
+  for (u32 i = 0u; i < preN; ++i) {
+    auto& inst = mod.instructions[i];
+    if (inst.dead) continue;
+    const ScalarType selfScalar = inst.type.scalar;
+    std::visit(
+        Overloaded{
+            [&](UnaryOp& u) {
+              if (u.op == UnaryKind::CastF32ToF16) {
+                u.src = getOrMakeCast(u.src, ScalarType::Float32);
+              } else if (isFp16SafeUnary(u.op)) {
+                u.src = getOrMakeCast(u.src, selfScalar);
+              } else if (u.op != UnaryKind::CastF16ToF32 &&
+                         mod.instructions[u.src.id].type.isFloat()) {
+                u.src = getOrMakeCast(u.src, ScalarType::Float32);
+              }
+            },
+            [&](BinaryOp& b) {
+              if (isCmpBinary(b.op)) {
+                const ScalarType ls = mod.instructions[b.lhs.id].type.scalar;
+                const ScalarType rs = mod.instructions[b.rhs.id].type.scalar;
+                if (ls == ScalarType::Float16 && rs == ScalarType::Float16) {
+                  return;
+                }
+                if (ls == ScalarType::Float16 || ls == ScalarType::Float32) {
+                  b.lhs = getOrMakeCast(b.lhs, ScalarType::Float32);
+                }
+                if (rs == ScalarType::Float16 || rs == ScalarType::Float32) {
+                  b.rhs = getOrMakeCast(b.rhs, ScalarType::Float32);
+                }
+              } else if (isFp16SafeBinary(b.op)) {
+                b.lhs = getOrMakeCast(b.lhs, selfScalar);
+                b.rhs = getOrMakeCast(b.rhs, selfScalar);
+              } else if (b.op == BinaryKind::Div || b.op == BinaryKind::Pow) {
+                b.lhs = getOrMakeCast(b.lhs, ScalarType::Float32);
+                b.rhs = getOrMakeCast(b.rhs, ScalarType::Float32);
+              }
+            },
+            [&](TernaryOp& t) {
+              if (t.op == TernaryKind::Select) {
+                t.b = getOrMakeCast(t.b, selfScalar);
+                t.c = getOrMakeCast(t.c, selfScalar);
+              } else {
+                t.a = getOrMakeCast(t.a, selfScalar);
+                t.b = getOrMakeCast(t.b, selfScalar);
+                t.c = getOrMakeCast(t.c, selfScalar);
+              }
+            },
+            [&](Swizzle& sw) {
+              if (mod.instructions[sw.src.id].type.isFloat()) {
+                sw.src = getOrMakeCast(sw.src, selfScalar);
+              }
+            },
+            [&](ExtractLane& ex) {
+              if (mod.instructions[ex.src.id].type.isFloat()) {
+                ex.src = getOrMakeCast(ex.src, selfScalar);
+              }
+            },
+            [&](ConstructVec& cv) {
+              if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
+                for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
+                  cv.elems[k] = getOrMakeCast(cv.elems[k], selfScalar);
+                }
+              }
+            },
+            [&](WriteMaskMerge& wm) {
+              wm.base = getOrMakeCast(wm.base, selfScalar);
+              wm.value = getOrMakeCast(wm.value, selfScalar);
+            },
+            [&](StoreOutput& so) {
+              if (so.output.valid() && so.output.id < mod.outputs.size()) {
+                const ScalarType outScalar = mod.outputs[so.output.id].type.scalar;
+                if (outScalar == ScalarType::Float16 || outScalar == ScalarType::Float32) {
+                  so.value = getOrMakeCast(so.value, outScalar);
+                }
+              }
+            },
+            [&](Phi& p) {
+              if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
+                for (auto& [bb, v] : p.incoming) {
+                  (void)bb;
+                  v = getOrMakeCast(v, selfScalar);
+                }
+              }
+            },
+            [](const auto&) {},
+        },
+        inst.payload);
+  }
+
+  // Append all newly materialized boundary casts after the rewrite loop.
+  if (!newCasts.empty()) {
+    mod.instructions.reserve(preN + newCasts.size());
+    for (auto& c : newCasts) {
+      mod.instructions.push_back(std::move(c));
+    }
+  }
+
+  // Materialize inserted boundary casts in each block immediately after their
+  // defining instruction (or after all leading Phis of the defining block).
+  for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+    auto& origList = mod.blocks[b].instIndices;
+    if (castsAfterBlockPhis[b].empty()) {
+      bool anyInBlock = false;
+      for (u32 id : origList) {
+        if (id < preN && !castsAfterInst[id].empty()) {
+          anyInBlock = true;
+          break;
+        }
+      }
+      if (!anyInBlock) continue;
+    }
+    std::vector<u32> rebuilt;
+    rebuilt.reserve(origList.size() + castsAfterBlockPhis[b].size() + 4u);
+    size_t pos = 0u;
+    while (pos < origList.size() &&
+           std::holds_alternative<Phi>(mod.instructions[origList[pos]].payload)) {
+      rebuilt.push_back(origList[pos]);
+      ++pos;
+    }
+    for (u32 cid : castsAfterBlockPhis[b]) {
+      rebuilt.push_back(cid);
+    }
+    for (; pos < origList.size(); ++pos) {
+      const u32 id = origList[pos];
+      rebuilt.push_back(id);
+      if (id < preN) {
+        for (u32 cid : castsAfterInst[id]) {
+          rebuilt.push_back(cid);
+        }
+      }
+    }
+    origList = std::move(rebuilt);
+  }
+
+  if (placementError || !verifyIr(mod)) {
+    mod = std::move(preIr);
+    emitIdentityTrace(mod, fastMath, ppHints, outTrace);
+    return {};
+  }
+
+  if (outTrace) {
+    outTrace->fastMath = fastMath;
+    outTrace->ppTraceV1Text =
+        serializePpTraceV1(fastMath, preIr, mod, ppHints, narrowedPre, postToPreVal);
+  }
+  return PpNarrowResult{
+      .narrowedInsts = narrowedCount,
+      .insertedCasts = insertedCasts,
+      .changed = true,
+  };
+}
+
+}  // namespace dxmt9::ir

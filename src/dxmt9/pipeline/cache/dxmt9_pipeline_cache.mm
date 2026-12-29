@@ -28,6 +28,7 @@
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_trace.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_validator_client.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "shader/msl/dxmt9_shader_sources.hpp"
@@ -748,6 +749,7 @@ StageAirCacheKey makeStageAirCacheKey(
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));
     }
   }
+  m(ctx.enablePartialPrecisionFp16 ? 1ull : 0ull);
   k.stageSpecificHash = h;
   return k;
 }
@@ -1179,6 +1181,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       const auto mslCertifyMode = msl::runtimeMslCertifyMode();
       if (mslCertifyMode == msl::RuntimeMslCertifyMode::Off) {
         ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource, !strictFloat);
+        ir::narrowPartialPrecisionFp16(irMod, shaderSource.enablePartialPrecisionFp16,
+                                       !strictFloat);
       } else {
         ir::AbiTranslationTrace abiTrace;
         ir::lowerRuntimeAbiWithTrace(irMod, &outIrEntry->decoded, shaderSource, abiTrace,
@@ -1188,6 +1192,18 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
           util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
                      "abi-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
                      static_cast<unsigned long long>(irMod.hash), verdict.reason.c_str());
+          if (mslCertifyMode == msl::RuntimeMslCertifyMode::Strict) {
+            std::abort();
+          }
+        }
+        ir::PpTranslationTrace ppTrace;
+        ir::narrowPartialPrecisionFp16(irMod, shaderSource.enablePartialPrecisionFp16, !strictFloat,
+                                       &ppTrace);
+        const auto ppVerdict = msl::certifyRuntimePpTrace(ppTrace.ppTraceV1Text);
+        if (!ppVerdict.valid) {
+          util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+                     "pp-certify REJECT isVertex=%u hash=0x%016llx reason=%s", isVertex ? 1u : 0u,
+                     static_cast<unsigned long long>(irMod.hash), ppVerdict.reason.c_str());
           if (mslCertifyMode == msl::RuntimeMslCertifyMode::Strict) {
             std::abort();
           }

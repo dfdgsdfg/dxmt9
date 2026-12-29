@@ -41,11 +41,20 @@ private def handleMsl (lines : List String) : String :=
     | .ok () => "VALID"
     | .error e => s!"REJECT {sanitizeReason e}"
 
+private def handlePp (lines : List String) : String :=
+  match parsePpTraceV1 lines with
+  | .error e => s!"REJECT parse: {sanitizeReason e}"
+  | .ok tr =>
+    match validatePpNarrowWithReason tr.mode tr.preIr tr.postIr tr.witness with
+    | .ok () => "VALID"
+    | .error e => s!"REJECT {sanitizeReason e}"
+
 private inductive ReadMode where
   | idle
   | opt
   | abi
   | msl
+  | pp
   deriving BEq
 
 partial def main : IO Unit := do
@@ -77,6 +86,12 @@ partial def main : IO Unit := do
         stdout.flush
         mode := .idle; buf := #[]
       else buf := buf.push trimmed
+    | .pp =>
+      if trimmed == "END_PP_TRACE" then
+        stdout.putStrLn (handlePp buf.toList)
+        stdout.flush
+        mode := .idle; buf := #[]
+      else buf := buf.push trimmed
     | .idle =>
       if trimmed.isEmpty then continue
       else if trimmed == "PING" then
@@ -89,6 +104,8 @@ partial def main : IO Unit := do
         mode := .abi; buf := #[]
       else if trimmed == "BEGIN_MSL_TRACE" then
         mode := .msl; buf := #[]
+      else if trimmed == "BEGIN_PP_TRACE" then
+        mode := .pp; buf := #[]
       else
         stdout.putStrLn s!"REJECT unknown command: {sanitizeReason trimmed}"
         stdout.flush

@@ -5,6 +5,7 @@
 #include "shader/msl/dxmt9_ffp_shaders.hpp"
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_trace.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/msl/dxmt9_shader_runtime_msl.hpp"
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
@@ -22,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -1289,6 +1291,7 @@ void runSelfDotAndTier2RsqTests() {
     b2.terminator = Return{};
     mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
     mod.structuredBody = {
+        BlockNode{BlockId{0u}},
         IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
         BlockNode{BlockId{2u}},
     };
@@ -2333,6 +2336,7 @@ void runSplitHeavyCondBlocksTests() {
     b2.terminator = Return{};
     mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
     mod.structuredBody = {
+        BlockNode{BlockId{0u}},
         IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
         BlockNode{BlockId{2u}},
     };
@@ -2381,6 +2385,7 @@ void runSplitHeavyCondBlocksTests() {
     b2.terminator = Return{};
     mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
     mod.structuredBody = {
+        BlockNode{BlockId{0u}},
         IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
         BlockNode{BlockId{2u}},
     };
@@ -2416,12 +2421,426 @@ void runSplitHeavyCondBlocksTests() {
     b2.terminator = Return{};
     mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
     mod.structuredBody = {
+        BlockNode{BlockId{0u}},
         IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
         BlockNode{BlockId{2u}},
     };
     const IrOptStats stats = optimizeSsaIr(mod);
     check(stats.heavyBranchesSplit == 0u,
           "discard_in_then_not_split: expected heavyBranchesSplit == 0");
+  }
+}
+
+void runPartialPrecisionFp16UnitTests() {
+  // 1) Bit-exact IEEE-754 RNE helpers matching `Oracle.lean`.
+  check(floatToHalfBits(0.0f) == 0x0000u, "fp16 +0");
+  check(floatToHalfBits(0x80000000u) == 0x8000u, "fp16 -0");
+  check(floatToHalfBits(1.0f) == 0x3c00u && halfBitsToFloat(0x3c00u) == 1.0f, "fp16 1.0");
+  check(floatToHalfBits(0.5f) == 0x3800u && halfBitsToFloat(0x3800u) == 0.5f, "fp16 0.5");
+  check(floatToHalfBits(65504.0f) == 0x7bffu && isExactHalfFloat(65504.0f), "fp16 max normal");
+  check(!isExactHalfFloat(1.0f / 3.0f), "fp16 1/3 is not exact");
+  check(!isExactHalfFloat(std::numeric_limits<float>::infinity()), "fp16 +inf not exact");
+  check(!isExactHalfFloat(std::numeric_limits<float>::quiet_NaN()), "fp16 NaN not exact");
+  check(floatToHalfBits(65536.0f) == 0x7c00u, "fp16 overflow to +inf");
+  // Smallest normal (2^-14) and smallest subnormal (2^-24).
+  const float minSub = std::bit_cast<float>(0x33800000u);
+  check(floatToHalfBits(minSub) == 0x0001u && halfBitsToFloatBits(0x0001u) == 0x33800000u &&
+            isExactHalfFloat(minSub),
+        "fp16 min subnormal round-trip");
+  // RNE tie-to-even: 1.0 + 2^-11 (odd mantissa? 0x3f801000 -> rounds to 0x3c00 even).
+  check(floatToHalfBits(0x3f801000u) == 0x3c00u, "fp16 RNE tie to even (0)");
+  // 1.0 + 2^-10 + 2^-11 (0x3f803000 -> rounds up to 0x3c02 even).
+  check(floatToHalfBits(0x3f803000u) == 0x3c02u, "fp16 RNE tie to even (up)");
+
+  auto makePsBase = []() {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    mod.inputs.push_back(InputDecl{.id = InputId{0u},
+                                   .registerIndex = 0u,
+                                   .locationIndex = 0u,
+                                   .semantic = InputSemantic::Texcoord,
+                                   .type = ValueType::f32Ty(4u)});
+    mod.inputs.push_back(InputDecl{.id = InputId{1u},
+                                   .registerIndex = 1u,
+                                   .locationIndex = 1u,
+                                   .semantic = InputSemantic::Color,
+                                   .type = ValueType::f32Ty(4u)});
+    mod.inputs.push_back(InputDecl{.id = InputId{2u},
+                                   .registerIndex = 2u,
+                                   .locationIndex = 2u,
+                                   .semantic = InputSemantic::Color,
+                                   .type = ValueType::f32Ty(4u)});
+    mod.outputs.push_back(OutputDecl{.id = OutputId{0u},
+                                     .registerIndex = 0u,
+                                     .locationIndex = 0u,
+                                     .semantic = OutputSemantic::Color,
+                                     .type = ValueType::f32Ty(4u)});
+    mod.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, dxmt9::core::TextureType::TwoD});
+    IrAbiContract abi{};
+    abi.halfSampleSafeMask = 1u;
+    abi.colorOutputCount = 1u;
+    mod.abiContract = abi;
+    return mod;
+  };
+  auto pushPp = [&](IrModule& mod, BasicBlock& bb, ValueType ty, InstPayload p,
+                    PrecisionHint ph = PrecisionHint::Partial) {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    IrInstruction inst{};
+    inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+    inst.type = ty;
+    inst.precision = ph;
+    inst.payload = std::move(p);
+    mod.instructions.push_back(std::move(inst));
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+
+  // 2) Profitable `_pp` cluster with half-safe sample + exact constants + both-f16 cmp.
+  {
+    IrModule mod = makePsBase();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    const ValueId uv = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}},
+                              PrecisionHint::Full);
+    const ValueId c0 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                              PrecisionHint::Full);
+    const ValueId cHalf = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                 ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}}, PrecisionHint::Full);
+    const ValueId tex = pushPp(mod, b0, ValueType::f32Ty(4u),
+                               SampleTex{SamplerId{0u}, SampleKind::Plain, uv});
+    const ValueId a1 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                              BinaryOp{BinaryKind::Mul, tex, cHalf});
+    const ValueId a2 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                              BinaryOp{BinaryKind::Add, a1, tex});
+    const ValueId a3 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                              UnaryOp{UnaryKind::Saturate, a2});
+    const ValueId cmp = pushPp(mod, b0, ValueType::boolTy(4u),
+                               BinaryOp{BinaryKind::Gt, a3, a1}, PrecisionHint::Full);
+    const ValueId sel = pushPp(mod, b0, ValueType::f32Ty(4u),
+                               TernaryOp{TernaryKind::Select, cmp, a3, a2});
+    (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, sel}, PrecisionHint::Full);
+    (void)c0;
+    mod.blocks = {std::move(b0)};
+    mod.structuredBody = {BlockNode{BlockId{0u}}};
+    check(verifyIr(mod).has_value(), "pp preIr verify failed");
+
+    IrModule strictIr = mod;
+    PpTranslationTrace strictTrace;
+    const auto strictRes = narrowPartialPrecisionFp16(strictIr, true, /*fastMath=*/false,
+                                                      &strictTrace);
+    check(!strictRes.changed && strictRes.narrowedInsts == 0u,
+          "strict mode must not narrow FP16");
+    check(strictTrace.ppTraceV1Text.find("MODE strict\n") != std::string::npos,
+          "strict trace header mismatch");
+
+    PpTranslationTrace ppTrace;
+    const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true, &ppTrace);
+    check(res.changed && res.narrowedInsts >= 5u,
+          "profitable _pp cluster should narrow (got " + std::to_string(res.narrowedInsts) + ")");
+    check(verifyIr(mod).has_value(), "pp postIr verify failed");
+    check(mod.instructions[uv.id].type.scalar == ScalarType::Float32,
+          "texture UV must stay Float32");
+    check(mod.instructions[tex.id].type.scalar == ScalarType::Float16,
+          "half-safe _pp SampleTex should narrow");
+    check(mod.instructions[cHalf.id].type.scalar == ScalarType::Float16,
+          "exact FP16 const used only by narrowed ops should narrow");
+    check(mod.instructions[a1.id].type.scalar == ScalarType::Float16 &&
+              mod.instructions[a2.id].type.scalar == ScalarType::Float16 &&
+              mod.instructions[a3.id].type.scalar == ScalarType::Float16 &&
+              mod.instructions[sel.id].type.scalar == ScalarType::Float16,
+          "cluster ALU ops should narrow to Float16");
+    check(ppTrace.ppTraceV1Text.find("PP_TRACE_V1\n") == 0u &&
+              ppTrace.ppTraceV1Text.find("END_PP_WITNESS\n") != std::string::npos,
+          "pp trace framing mismatch");
+  }
+
+  // 3) Hazard-tainted oDepth chain and 1-hop SFU operands stay Float32.
+  {
+    IrModule mod = makePsBase();
+    mod.outputs.push_back(OutputDecl{.id = OutputId{1u},
+                                     .registerIndex = 1u,
+                                     .locationIndex = 1u,
+                                     .semantic = OutputSemantic::Depth,
+                                     .type = ValueType::f32Ty(1u)});
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                             PrecisionHint::Full);
+    const ValueId d1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, x});
+    const ValueId d2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, d1, d1});
+    const ValueId d3 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, d2, d1});
+    const ValueId ds = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{d3, 0u});
+    (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{1u}, ds}, PrecisionHint::Full);
+    (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, d3}, PrecisionHint::Full);
+    mod.blocks = {std::move(b0)};
+    const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+    check(!res.changed && res.narrowedInsts == 0u, "oDepth hazard chain must stay Float32");
+  }
+
+  // 4) Unprofitable 1-op island stays Float32.
+  {
+    IrModule mod = makePsBase();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                             PrecisionHint::Full);
+    const ValueId y = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
+                             PrecisionHint::Full);
+    const ValueId solo = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, y});
+    (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, solo}, PrecisionHint::Full);
+    mod.blocks = {std::move(b0)};
+    const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+    check(!res.changed && res.narrowedInsts == 0u, "1-op _pp island must stay Float32");
+  }
+
+  // 5) Phi loop back-edge + halfColorOutputMask CastF32ToF16 consumer + mixed cmp.
+  {
+    IrModule mod = makePsBase();
+    mod.abiContract->halfColorOutputMask = 1u;
+    mod.outputs[0].type = ValueType::f16Ty(4u);
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "loop", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "exit", {}, Return{}};
+    const ValueId init = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                                PrecisionHint::Full);
+    const ValueId cndVal = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
+                                  PrecisionHint::Full);
+    const ValueId cndX = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{cndVal, 0u},
+                                PrecisionHint::Full);
+    const ValueId zero = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f},
+                                PrecisionHint::Full);
+    const ValueId brCond = pushPp(mod, b0, ValueType::boolTy(1u),
+                                  BinaryOp{BinaryKind::Gt, cndX, zero}, PrecisionHint::Full);
+    b0.terminator = CondBranch{brCond, BlockId{1u}, BlockId{2u}};
+    const ValueId step1 = pushPp(mod, b1, ValueType::f32Ty(4u),
+                                 BinaryOp{BinaryKind::Add, init, init});
+    const ValueId step2 = pushPp(mod, b1, ValueType::f32Ty(4u),
+                                 BinaryOp{BinaryKind::Mul, step1, init});
+    const ValueId step3 = pushPp(mod, b1, ValueType::f32Ty(4u),
+                                 UnaryOp{UnaryKind::Saturate, step2});
+    // Mixed comparison: narrowed step3 vs full-precision init -> must widen step3.
+    const ValueId mCmp = pushPp(mod, b1, ValueType::boolTy(4u),
+                                BinaryOp{BinaryKind::Lt, step3, init}, PrecisionHint::Full);
+    const ValueId step4 = pushPp(mod, b1, ValueType::f32Ty(4u),
+                                 TernaryOp{TernaryKind::Select, mCmp, step3, step1});
+    b1.terminator = Branch{BlockId{2u}};
+    const ValueId phi = pushPp(mod, b2, ValueType::f32Ty(4u),
+                               Phi{{{BlockId{0u}, init}, {BlockId{1u}, step4}}});
+    const ValueId outCast = pushPp(mod, b2, ValueType::f16Ty(4u),
+                                   UnaryOp{UnaryKind::CastF32ToF16, phi}, PrecisionHint::Full);
+    (void)pushPp(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, outCast},
+                 PrecisionHint::Full);
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
+    mod.structuredBody = {
+        BlockNode{BlockId{0u}},
+        IfNode{BlockId{0u}, brCond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+    check(verifyIr(mod).has_value(), "pp branch/cast preIr verify failed");
+    PpTranslationTrace tr;
+    const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true, &tr);
+    check(verifyIr(mod).has_value(), "pp branch/cast postIr verify failed");
+    check(res.changed && res.narrowedInsts >= 4u,
+          "expected _pp cluster with Phi & CastF32ToF16 consumer to narrow");
+  }
+
+  // 6) Regression: splitHeavyCondBlocks joinBb must be in structuredBody so casts of
+  // joinBb Phis are emitted before uses in then1Bb and pass runtime MSL emission.
+  {
+    IrModule mod = makePsBase();
+    BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+    BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
+    BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
+    const ValueId x4 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                              PrecisionHint::Full);
+    const ValueId c4 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
+                              PrecisionHint::Full);
+    const ValueId cx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u},
+                              PrecisionHint::Full);
+    const ValueId zero = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f},
+                                PrecisionHint::Full);
+    const ValueId cond = pushPp(mod, b0, ValueType::boolTy(1u),
+                                BinaryOp{BinaryKind::Gt, cx, zero}, PrecisionHint::Full);
+    b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
+
+    ValueId acc = x4;
+    for (u32 i = 0u; i < 150u; ++i) {
+      const ValueId s =
+          pushPp(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, acc}, PrecisionHint::Full);
+      acc = pushPp(mod, b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, s, x4},
+                   PrecisionHint::Full);
+    }
+    b1.terminator = Branch{BlockId{2u}};
+    const ValueId phi = pushPp(mod, b2, ValueType::f32Ty(4u),
+                               Phi{{{BlockId{1u}, acc}, {BlockId{0u}, x4}}}, PrecisionHint::Full);
+    (void)pushPp(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi},
+                 PrecisionHint::Full);
+    b2.terminator = Return{};
+    mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
+    mod.structuredBody = {
+        BlockNode{BlockId{0u}},
+        IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
+        BlockNode{BlockId{2u}},
+    };
+
+    const IrOptStats optStats = optimizeSsaIr(mod);
+    check(optStats.heavyBranchesSplit > 0u,
+          "pp split joinBb regression: expected heavyBranchesSplit > 0");
+    bool foundJoinBlockNode = false;
+    u32 joinBbId = 3u;
+    for (const auto& node : mod.structuredBody) {
+      if (const auto* bn = std::get_if<BlockNode>(&node)) {
+        if (bn->block.id == joinBbId) foundJoinBlockNode = true;
+      }
+    }
+    check(foundJoinBlockNode,
+          "pp split joinBb regression: BlockNode{joinBb} missing from structuredBody");
+
+    // Pick a Phi defined in joinBb (block 3) and append a profitable _pp cluster in then1Bb
+    // (block 4) consuming it so narrowPartialPrecisionFp16 places CastF32ToF16 in joinBb.
+    ValueId joinPhi{};
+    for (u32 id : mod.blocks[joinBbId].instIndices) {
+      if (!mod.instructions[id].dead &&
+          std::holds_alternative<Phi>(mod.instructions[id].payload)) {
+        joinPhi = ValueId{id};
+        break;
+      }
+    }
+    check(joinPhi.valid(), "pp split joinBb regression: expected a Phi in joinBb");
+    const u32 then1BbId = 4u;
+    const ValueId pp1 = pushPp(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
+                               BinaryOp{BinaryKind::Add, joinPhi, joinPhi});
+    const ValueId pp2 = pushPp(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
+                               BinaryOp{BinaryKind::Mul, pp1, joinPhi});
+    const ValueId pp3 = pushPp(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
+                               UnaryOp{UnaryKind::Saturate, pp2});
+    for (u32 id : mod.blocks[2u].instIndices) {
+      if (auto* mPhi = std::get_if<Phi>(&mod.instructions[id].payload)) {
+        for (auto& [pred, val] : mPhi->incoming) {
+          if (pred.id == then1BbId) val = pp3;
+        }
+      }
+    }
+    check(verifyIr(mod).has_value(), "pp split joinBb regression: pre-narrow verifyIr failed");
+
+    PpTranslationTrace ppTrace{};
+    const auto ppRes = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true, &ppTrace);
+    check(ppRes.changed && ppRes.insertedCasts > 0u,
+          "pp split joinBb regression: expected _pp narrowing with inserted boundary cast");
+    check(verifyIr(mod).has_value(), "pp split joinBb regression: post-narrow verifyIr failed");
+
+    u32 joinCastId = UINT32_MAX;
+    for (u32 id : mod.blocks[joinBbId].instIndices) {
+      const auto& inst = mod.instructions[id];
+      if (!inst.dead) {
+        if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+          if (u->op == UnaryKind::CastF32ToF16 && u->src == joinPhi) {
+            joinCastId = id;
+            break;
+          }
+        }
+      }
+    }
+    check(joinCastId != UINT32_MAX,
+          "pp split joinBb regression: expected CastF32ToF16 of joinPhi inside joinBb");
+
+    const auto mslRes = tryEmitRuntimeMsl(mod);
+    check(mslRes.has_value(),
+          "pp split joinBb regression: tryEmitRuntimeMsl failed: " +
+              (mslRes ? "" : mslRes.error()));
+    const std::string castDecl = "half4 v" + std::to_string(joinCastId) + " = half4(";
+    const std::string castUse = "v" + std::to_string(joinCastId);
+    const size_t declPos = mslRes->find(castDecl);
+    const size_t usePos = mslRes->find(castUse, declPos == std::string::npos ? 0u : declPos + 1u);
+    check(declPos != std::string::npos && usePos != std::string::npos && declPos < usePos,
+          "pp split joinBb regression: cast in joinBb not declared before use in then1Bb");
+  }
+
+  // 7) Regression: transitive backward SFU closure blocks multi-hop ExtractLane -> Exp2
+  // chains, and forward unbounded-magnitude closure blocks Rcp consumers until Saturate.
+  {
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                               PrecisionHint::Full);
+      const ValueId m1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, x, x});
+      const ValueId m2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, m1, x});
+      const ValueId m3 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, m2, m1});
+      const ValueId s = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{m3, 0u},
+                               PrecisionHint::Full);
+      const ValueId e = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s},
+                               PrecisionHint::Full);
+      const ValueId e4 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                Swizzle{e, {0u, 0u, 0u, 0u}, 4u}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, e4},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(!res.changed && res.narrowedInsts == 0u,
+            "multi-hop ExtractLane -> Exp2 hazard chain must stay Float32");
+    }
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                               PrecisionHint::Full);
+      const ValueId sx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{x, 0u},
+                                PrecisionHint::Full);
+      const ValueId r = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, sx},
+                               PrecisionHint::Full);
+      const ValueId r4 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                Swizzle{r, {0u, 0u, 0u, 0u}, 4u}, PrecisionHint::Full);
+      const ValueId k100 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                  ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}},
+                                  PrecisionHint::Full);
+      const ValueId u1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, r4, k100});
+      const ValueId u2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, u1, x});
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, u2},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(!res.changed && res.narrowedInsts == 0u,
+            "unbounded Rcp consumer chain must stay Float32");
+    }
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                               PrecisionHint::Full);
+      const ValueId sx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{x, 0u},
+                                PrecisionHint::Full);
+      const ValueId r = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, sx},
+                               PrecisionHint::Full);
+      const ValueId r4 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                Swizzle{r, {0u, 0u, 0u, 0u}, 4u}, PrecisionHint::Full);
+      const ValueId k100 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                  ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}},
+                                  PrecisionHint::Full);
+      const ValueId u1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, r4, k100});
+      const ValueId sat = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                 UnaryOp{UnaryKind::Saturate, u1});
+      const ValueId d1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, sat, sat});
+      const ValueId d2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, d1, sat});
+      const ValueId d3 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                UnaryOp{UnaryKind::Saturate, d2});
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, d3},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(res.changed && res.narrowedInsts >= 3u,
+            "post-Saturate _pp cluster should still narrow");
+      check(mod.instructions[r.id].type.scalar == ScalarType::Float32 &&
+                mod.instructions[u1.id].type.scalar == ScalarType::Float32,
+            "Rcp and pre-Saturate ops must stay Float32");
+      check(mod.instructions[sat.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[d1.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[d2.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[d3.id].type.scalar == ScalarType::Float16,
+            "Saturate barrier and downstream cluster should narrow to Float16");
+    }
   }
 }
 
@@ -2444,6 +2863,7 @@ int main() {
     runLeanExtractedKernelTests();
     runExactPow2DivAndPostAbiDeadBranchTests();
     runSplitHeavyCondBlocksTests();
+    runPartialPrecisionFp16UnitTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

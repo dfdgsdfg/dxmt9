@@ -813,15 +813,18 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   // gets its exact LLVM type and value ID before emitBody().
   computeNarrowPlans();
 
-  // All shader ALU executes in exact FP32 (spec.md §4 — matching desktop D3D9
-  // GPUs and DXVK/D9VK). Lossless format-proven FP16 applies strictly at I/O
-  // boundaries (`halfSampleSafeMask` texture fetches widened immediately to
-  // `v4f32`, and `halfColorOutputMask` `v4f16` fragment outputs).
+  // Format-proven lossless I/O FP16 (`halfSampleSafeMask` / `halfColorOutputMask`)
+  // and certified `_pp` selective FP16 ALU clusters (`DXMT9_PP_FP16`, spec.md §4).
   // Pre-scan IR instructions so every required intrinsic declaration is added
   // to `b.functions` BEFORE constants and metadata value IDs are finalized!
+  hasAnyLiveFloat16 = false;
+  for (const auto& out : mod.outputs) {
+    if (out.type.scalar == ScalarType::Float16) hasAnyLiveFloat16 = true;
+  }
   for (u32 instIdx = 0; instIdx < mod.instructions.size(); ++instIdx) {
     const auto& inst = mod.instructions[instIdx];
     if (inst.dead) continue;
+    if (inst.type.scalar == ScalarType::Float16) hasAnyLiveFloat16 = true;
     const u32 irTy = emittedLlvmTypeForInst(instIdx);
     const std::string suffix = floatSuffixForInst(instIdx);
     std::visit(
@@ -935,13 +938,25 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   break;
                 }
                 case BinaryKind::Dp2:
-                  getOrDeclareIntrinsic("air.dot.v2f32", b.f32Ty, {f32x2Ty, f32x2Ty});
+                  if (inst.type.scalar == ScalarType::Float16) {
+                    getOrDeclareIntrinsic("air.dot.v2f16", b.f16Ty, {f16x2Ty, f16x2Ty});
+                  } else {
+                    getOrDeclareIntrinsic("air.dot.v2f32", b.f32Ty, {f32x2Ty, f32x2Ty});
+                  }
                   break;
                 case BinaryKind::Dp3:
-                  getOrDeclareIntrinsic("air.dot.v3f32", b.f32Ty, {f32x3Ty, f32x3Ty});
+                  if (inst.type.scalar == ScalarType::Float16) {
+                    getOrDeclareIntrinsic("air.dot.v3f16", b.f16Ty, {f16x3Ty, f16x3Ty});
+                  } else {
+                    getOrDeclareIntrinsic("air.dot.v3f32", b.f32Ty, {f32x3Ty, f32x3Ty});
+                  }
                   break;
                 case BinaryKind::Dp4:
-                  getOrDeclareIntrinsic("air.dot.v4f32", b.f32Ty, {f32x4Ty, f32x4Ty});
+                  if (inst.type.scalar == ScalarType::Float16) {
+                    getOrDeclareIntrinsic("air.dot.v4f16", b.f16Ty, {f16x4Ty, f16x4Ty});
+                  } else {
+                    getOrDeclareIntrinsic("air.dot.v4f32", b.f32Ty, {f32x4Ty, f32x4Ty});
+                  }
                   break;
                 default:
                   break;
@@ -951,8 +966,12 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
               if (t.op == TernaryKind::Mad || t.op == TernaryKind::Lrp) {
                 getOrDeclareIntrinsic("air.fma" + suffix, irTy, {irTy, irTy, irTy});
               } else if (t.op == TernaryKind::Dp2Add) {
-                const u32 v2Ty = b.getVectorTy(b.f32Ty, 2u);
-                getOrDeclareIntrinsic("air.dot.v2f32", b.f32Ty, {v2Ty, v2Ty});
+                if (inst.type.scalar == ScalarType::Float16) {
+                  getOrDeclareIntrinsic("air.dot.v2f16", b.f16Ty, {f16x2Ty, f16x2Ty});
+                } else {
+                  const u32 v2Ty = b.getVectorTy(b.f32Ty, 2u);
+                  getOrDeclareIntrinsic("air.dot.v2f32", b.f32Ty, {v2Ty, v2Ty});
+                }
               }
             },
             [&](const SampleTex& st) {
@@ -1097,6 +1116,32 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   cUndefF32x2 = b.getOrAddConstUndef(f32x2Ty);
   cUndefF32x3 = b.getOrAddConstUndef(f32x3Ty);
   cUndefF32x4 = b.getOrAddConstUndef(f32x4Ty);
+  if (hasAnyLiveFloat16) {
+    constexpr u16 kZeroH = 0x0000u;
+    constexpr u16 kOneH = 0x3c00u;
+    constexpr u16 kHalfH = 0x3800u;
+    constexpr u16 kNegZeroH = 0x8000u;
+    cZeroF16 = b.getOrAddConstHalf(kZeroH);
+    cZeroF16x2 = b.getOrAddConstHalfVec(std::array<u16, 2>{kZeroH, kZeroH});
+    cZeroF16x3 = b.getOrAddConstHalfVec(std::array<u16, 3>{kZeroH, kZeroH, kZeroH});
+    cZeroF16x4 = b.getOrAddConstHalfVec(std::array<u16, 4>{kZeroH, kZeroH, kZeroH, kZeroH});
+    cOneF16 = b.getOrAddConstHalf(kOneH);
+    cOneF16x2 = b.getOrAddConstHalfVec(std::array<u16, 2>{kOneH, kOneH});
+    cOneF16x3 = b.getOrAddConstHalfVec(std::array<u16, 3>{kOneH, kOneH, kOneH});
+    cOneF16x4 = b.getOrAddConstHalfVec(std::array<u16, 4>{kOneH, kOneH, kOneH, kOneH});
+    cHalfF16 = b.getOrAddConstHalf(kHalfH);
+    cHalfF16x2 = b.getOrAddConstHalfVec(std::array<u16, 2>{kHalfH, kHalfH});
+    cHalfF16x3 = b.getOrAddConstHalfVec(std::array<u16, 3>{kHalfH, kHalfH, kHalfH});
+    cHalfF16x4 = b.getOrAddConstHalfVec(std::array<u16, 4>{kHalfH, kHalfH, kHalfH, kHalfH});
+    cNegZeroF16 = b.getOrAddConstHalf(kNegZeroH);
+    cNegZeroF16x2 = b.getOrAddConstHalfVec(std::array<u16, 2>{kNegZeroH, kNegZeroH});
+    cNegZeroF16x3 = b.getOrAddConstHalfVec(std::array<u16, 3>{kNegZeroH, kNegZeroH, kNegZeroH});
+    cNegZeroF16x4 =
+        b.getOrAddConstHalfVec(std::array<u16, 4>{kNegZeroH, kNegZeroH, kNegZeroH, kNegZeroH});
+    cUndefF16x2 = b.getOrAddConstUndef(f16x2Ty);
+    cUndefF16x3 = b.getOrAddConstUndef(f16x3Ty);
+    cUndefF16x4 = b.getOrAddConstUndef(f16x4Ty);
+  }
   cUndefOutStruct = b.getOrAddConstUndef(outStructTy);
   cZeroI32 = b.getOrAddConstInt(b.i32Ty, 0);
   cOneI32 = b.getOrAddConstInt(b.i32Ty, 1);
@@ -1201,14 +1246,38 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     return b.getOrAddConstFloatVec(packed);
   };
 
+  auto internHalf4ForMask = [&](const std::array<float, 4>& v, u8 mask) -> u32 {
+    const u8 cnt = laneCountForMask(mask);
+    if (cnt == 1u) {
+      return b.getOrAddConstHalf(
+          ir::floatToHalfBits(v[static_cast<size_t>(std::countr_zero(mask))]));
+    }
+    std::vector<u16> packed;
+    packed.reserve(cnt);
+    for (u8 c = 0u; c < 4u; ++c) {
+      if ((mask & (1u << c)) != 0u) {
+        packed.push_back(ir::floatToHalfBits(v[c]));
+      }
+    }
+    return b.getOrAddConstHalfVec(packed);
+  };
+
   for (u32 i = 0; i < mod.instructions.size(); ++i) {
     const auto& inst = mod.instructions[i];
     if (inst.dead) continue;
     const u8 eff = emittedMaskForInst(i);
     std::visit(
         Overloaded{
-            [&](const ConstFloat& x) { irConstToConstIdx[i] = b.getOrAddConstFloat(x.value); },
-            [&](const ConstFloat4& x) { irConstToConstIdx[i] = internFloat4ForMask(x.value, eff); },
+            [&](const ConstFloat& x) {
+              irConstToConstIdx[i] = (inst.type.scalar == ScalarType::Float16)
+                                         ? b.getOrAddConstHalf(ir::floatToHalfBits(x.value))
+                                         : b.getOrAddConstFloat(x.value);
+            },
+            [&](const ConstFloat4& x) {
+              irConstToConstIdx[i] = (inst.type.scalar == ScalarType::Float16)
+                                         ? internHalf4ForMask(x.value, eff)
+                                         : internFloat4ForMask(x.value, eff);
+            },
             [&](const ConstInt& x) { irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, x.value); },
             [&](const ConstUInt& x) {
               irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.value));
@@ -1442,7 +1511,11 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     const auto& inst = mod.instructions[i];
     if (inst.dead) continue;
     if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-      instUndefConstIdx[i] = b.getOrAddConstUndef(emittedLlvmTypeForInst(swz->src.id));
+      const u32 swzSrcTy =
+          mod.instructions[swz->src.id].type.isFloat()
+              ? llvmTypeForIr(ValueType{inst.type.scalar, emittedLanesForInst(swz->src.id)})
+              : emittedLlvmTypeForInst(swz->src.id);
+      instUndefConstIdx[i] = b.getOrAddConstUndef(swzSrcTy);
     } else if (std::holds_alternative<ConstructVec>(inst.payload)) {
       instUndefConstIdx[i] = b.getOrAddConstUndef(emittedLlvmTypeForInst(i));
     }

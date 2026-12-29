@@ -58,6 +58,8 @@ using u64 = std::uint64_t;
 // eliminates register spills in heavy pure `if` arms (e.g. Unigine Heaven SSDO).
 // v5: D3DSPDM_PARTIALPRECISION remains decoded metadata but no longer forces
 // an eager float4(half4(...)) destination conversion.
+// v5: certified `_pp` selective FP16 ALU cluster lowering (`DXMT9_PP_FP16`,
+// default OFF; opt-in via `DXMT9_PP_FP16=1`).
 // v4: depth-as-texture fragment resources use Metal depth2d declarations and
 // scalar-to-float4 sample widening (DF16/DF24/INTZ).
 // v3: H228 single-variant alpha test — the fragment alpha-test tail reads the
@@ -68,7 +70,7 @@ using u64 = std::uint64_t;
 // axes; the remaining key covers only live source-affecting env surfaces.
 inline constexpr u32 kShaderEmitterVersion = 28u;
 inline constexpr u32 kShaderSourceLayoutVersion = 6u;
-inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
+inline constexpr u32 kShaderDebugEnvSchemaVersion = 5u;
 
 struct BlendAttachmentKey {
   bool blendingEnabled = false;
@@ -275,7 +277,8 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
                                 bool disableAlphaTest, bool disableFog, bool forceTextureWhite,
                                 bool forceSampledDepthWhite, std::string_view fragmentMode,
                                 bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,
-                                bool debugFfpAlpha, bool airShaderBackend = false) noexcept;
+                                bool debugFfpAlpha, bool airShaderBackend = false,
+                                bool partialPrecisionFp16 = false) noexcept;
 
 // Reads the current process env knobs that can change emitted draw MSL.
 u64 currentShaderSourceDebugEnvKey() noexcept;

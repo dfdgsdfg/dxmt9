@@ -12,6 +12,7 @@
 #include "shader/ir/dxmt9_shader_d3dbc_validator_client.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_trace.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_validator_client.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/msl/dxmt9_shader_runtime_msl.hpp"
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
@@ -436,6 +437,7 @@ struct MslCertifyStats {
   u64 rejected = 0;
   u64 optValid = 0;
   u64 abiValid = 0;
+  u64 ppValid = 0;
   u64 mslValid = 0;
 };
 
@@ -2003,6 +2005,7 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
       << "    \"rejected\": " << rep.mslCertify.rejected << ",\n"
       << "    \"opt_valid\": " << rep.mslCertify.optValid << ",\n"
       << "    \"abi_valid\": " << rep.mslCertify.abiValid << ",\n"
+      << "    \"pp_valid\": " << rep.mslCertify.ppValid << ",\n"
       << "    \"msl_valid\": " << rep.mslCertify.mslValid << "\n"
       << "  },\n"
       << "  \"mismatches\": [\n";
@@ -2471,6 +2474,11 @@ int runBatchGate(const GateOptions& opts) {
       lowerRuntimeAbiWithTrace(abiIr, &decoded, abiCtx, abiTrace, /*fastMath=*/true);
       recordMslVerdict("abi", mslCertClient.validateAbiTrace(abiTrace.abiTraceV1Text),
                        &rep.mslCertify.abiValid);
+      PpTranslationTrace ppTrace;
+      narrowPartialPrecisionFp16(abiIr, partialPrecisionFp16Enabled(), /*fastMath=*/true,
+                                 &ppTrace);
+      recordMslVerdict("pp", mslCertClient.validatePpTrace(ppTrace.ppTraceV1Text),
+                       &rep.mslCertify.ppValid);
       auto mslWt = tryEmitRuntimeMslWithTrace(abiIr, /*fastMath=*/true);
       if (!mslWt) {
         ++rep.mslCertify.attempted;
@@ -2492,6 +2500,8 @@ int runBatchGate(const GateOptions& opts) {
                          &rep.mslCertify.mslValid);
       }
     }
+
+    narrowPartialPrecisionFp16(ir, partialPrecisionFp16Enabled(), /*fastMath=*/true);
 
     AirEmitResult standalone;
     AirEmitResult runtimeDirect;
@@ -2915,7 +2925,7 @@ int runBatchGate(const GateOptions& opts) {
     std::cout << " msl_certify_valid=" << rep.mslCertify.valid
               << " msl_certify_rejected=" << rep.mslCertify.rejected
               << " (opt=" << rep.mslCertify.optValid << " abi=" << rep.mslCertify.abiValid
-              << " msl=" << rep.mslCertify.mslValid << ")";
+              << " pp=" << rep.mslCertify.ppValid << " msl=" << rep.mslCertify.mslValid << ")";
   }
   std::cout << "\n";
 

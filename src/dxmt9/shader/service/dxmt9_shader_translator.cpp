@@ -5,6 +5,7 @@
 #include "shader/d3dbc/dxmt9_shader_decoder.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_trace.hpp"
 #include "shader/runtime_abi/dxmt9_shader_msl_validator_client.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/msl/dxmt9_shader_runtime_msl.hpp"
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
@@ -69,12 +70,17 @@ std::expected<std::string, std::string> emitPostOptWithOptionalCertify(
   const auto certifyMode = msl::runtimeMslCertifyMode();
   if (certifyMode == msl::RuntimeMslCertifyMode::Off) {
     ir::lowerRuntimeAbi(ir, &dec, context, !strictFloat);
+    ir::narrowPartialPrecisionFp16(ir, context.enablePartialPrecisionFp16, !strictFloat);
     return ir::tryEmitRuntimeMsl(ir);
   }
   ir::AbiTranslationTrace abiTrace;
   ir::lowerRuntimeAbiWithTrace(ir, &dec, context, abiTrace, !strictFloat);
   handleMslCertifyVerdict("abi", vertex, ir.hash,
                           msl::certifyRuntimeAbiTrace(abiTrace.abiTraceV1Text), certifyMode);
+  ir::PpTranslationTrace ppTrace;
+  ir::narrowPartialPrecisionFp16(ir, context.enablePartialPrecisionFp16, !strictFloat, &ppTrace);
+  handleMslCertifyVerdict("pp", vertex, ir.hash,
+                          msl::certifyRuntimePpTrace(ppTrace.ppTraceV1Text), certifyMode);
   auto mslRes = ir::tryEmitRuntimeMslWithTrace(ir, !strictFloat);
   if (!mslRes) {
     return std::unexpected(mslRes.error());

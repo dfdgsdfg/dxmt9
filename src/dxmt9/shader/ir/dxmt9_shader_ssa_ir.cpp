@@ -824,14 +824,14 @@ VerifyResult verifyIr(const IrModule& mod) {
       bool ok = std::visit(
           Overloaded{
               [&](const ConstFloat&) {
-                if (inst.type != ValueType::f32Ty(1u)) {
+                if (inst.type != ValueType::f32Ty(1u) && inst.type != ValueType::f16Ty(1u)) {
                   err = "ConstFloat type mismatch";
                   return false;
                 }
                 return true;
               },
               [&](const ConstFloat4&) {
-                if (inst.type != ValueType::f32Ty(4u)) {
+                if (inst.type != ValueType::f32Ty(4u) && inst.type != ValueType::f16Ty(4u)) {
                   err = "ConstFloat4 type mismatch";
                   return false;
                 }
@@ -1132,7 +1132,23 @@ VerifyResult verifyIr(const IrModule& mod) {
                 }
                 if (!checkOperand(p.coord)) return false;
                 const ValueType ct = mod.instructions[p.coord.id].type;
-                if (!ct.isFloat() || ct.lanes < 2u || inst.type != ValueType::f32Ty(4u)) {
+                bool resultTypeOk = (inst.type == ValueType::f32Ty(4u));
+                if (!resultTypeOk && inst.type == ValueType::f16Ty(4u) &&
+                    mod.abiContract.has_value()) {
+                  const auto& abi = *mod.abiContract;
+                  const auto& sDecl = mod.samplers[p.sampler.id];
+                  const u32 stage = sDecl.index;
+                  const bool isFusedTile = abi.findFusedTileInputIndex(stage) >= 0;
+                  const bool isHalfSample =
+                      mod.stage == d3d9bc::D3DShaderStage::Pixel && stage < 16u &&
+                      ((abi.halfSampleSafeMask & (1u << stage)) != 0u) &&
+                      ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
+                      ((abi.shadowCompareUsedMask & (1u << stage)) == 0u) &&
+                      !(p.kind == SampleKind::Fetch4 &&
+                        sDecl.textureType == core::TextureType::TwoD);
+                  resultTypeOk = isFusedTile || isHalfSample;
+                }
+                if (!ct.isFloat() || ct.lanes < 2u || !resultTypeOk) {
                   err = "SampleTex coordinate or result type mismatch";
                   return false;
                 }

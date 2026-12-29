@@ -4,6 +4,7 @@
 #include "shader/msl/dxmt9_ffp_shaders.hpp"
 #include "shader/msl/dxmt9_shader_sources.hpp"
 #include "shader/service/dxmt9_shader_translator.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/abi/dxmt9_shader_varying_linkage.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "config/config.hpp"
@@ -241,6 +242,7 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   context.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
   context.clipPlaneMask = layout.clipPlaneMask;
   context.unboundTextureFallback = true;
+  context.enablePartialPrecisionFp16 = ir::partialPrecisionFp16Enabled();
   // H224 + Early-Z gating — resolve the compile-time fog and alpha-test tail
   // gates from the same flat render state that feeds FfpPsConsts / FsVolatile
   // uploads (single-source predicates in dxmt9_draw_state), keeping emitted MSL,

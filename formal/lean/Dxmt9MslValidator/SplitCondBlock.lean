@@ -564,7 +564,11 @@ private theorem evalIrInstNonPhi_subst_ok (O : ExtOracle) (mm : MathMode)
     | none => exact ⟨hSc, hOut, hDisc, hKeep, hPhiKeep, fun _ h => by cases h⟩
     | some w => exact ⟨hSc, hOut, hDisc, (hSet w).1, (hSet w).2.1, fun _ _ => by simp [setVal]⟩
   cases pay with
-  | constFloat _ | constFloat4 _ _ _ _ | constInt _ | constUInt _ | constBool _
+  | constFloat _ | constFloat4 _ _ _ _ =>
+    unfold evalIrInstNonPhi substPayload; dsimp only
+    cases (ty.scalar == .float16) <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
+      exact ⟨hSc, hOut, hDisc, hSet _⟩
+  | constInt _ | constUInt _ | constBool _
   | loadInput _ | loadConstInt _ | loadConstBool _
   | loadFunctionConstant _ | loadVertexStream _ _ _ _ _ =>
     unfold evalIrInstNonPhi substPayload; dsimp only
@@ -653,27 +657,48 @@ private theorem evalIrInstNonPhi_subst_ok (O : ExtOracle) (mm : MathMode)
     simp only [evalIrInstNonPhi, substPayload, hv, ht]
     exact ⟨hSc, hOut, hDisc, hSet _⟩
   | constructVec e0 e1 e2 e3 cnt =>
-    have hTake :
-        List.map (fun e => (match (ty2 e).map ValueType.scalar with
-            | some .float16 => (st2.vals e).map (toF32 O) | _ => st2.vals e).getD 0 .vUndef)
-          (List.take cnt [if 0 < cnt then substValId phiMap e0 else e0,
-                          if 1 < cnt then substValId phiMap e1 else e1,
-                          if 2 < cnt then substValId phiMap e2 else e2,
-                          if 3 < cnt then substValId phiMap e3 else e3]) =
-        List.map (fun e => (match (ty1 e).map ValueType.scalar with
-            | some .float16 => (st1.vals e).map (toF32 O) | _ => st1.vals e).getD 0 .vUndef)
-          (List.take cnt [e0, e1, e2, e3]) := by
-      match cnt with
-      | 0 => rfl
-      | 1 => simp [hS e0 (by simp [instNonPhiUses])]
-      | 2 => simp [hS e0 (by simp [instNonPhiUses]), hS e1 (by simp [instNonPhiUses])]
-      | 3 => simp [hS e0 (by simp [instNonPhiUses]), hS e1 (by simp [instNonPhiUses]),
-                   hS e2 (by simp [instNonPhiUses])]
-      | n + 4 => simp [hS e0 (by simp [instNonPhiUses]), hS e1 (by simp [instNonPhiUses]),
-                       hS e2 (by simp [instNonPhiUses]), hS e3 (by simp [instNonPhiUses])]
-    unfold evalIrInstNonPhi substPayload; dsimp only
-    refine ⟨hSc, hOut, hDisc, ?_⟩
-    exact hTake ▸ hSet _
+    cases hF16 : (ty.scalar == .float16)
+    · have hTake :
+          List.map (fun e => (match (ty2 e).map ValueType.scalar with
+              | some .float16 => (st2.vals e).map (toF32 O) | _ => st2.vals e).getD 0 .vUndef)
+            (List.take cnt [if 0 < cnt then substValId phiMap e0 else e0,
+                            if 1 < cnt then substValId phiMap e1 else e1,
+                            if 2 < cnt then substValId phiMap e2 else e2,
+                            if 3 < cnt then substValId phiMap e3 else e3]) =
+          List.map (fun e => (match (ty1 e).map ValueType.scalar with
+              | some .float16 => (st1.vals e).map (toF32 O) | _ => st1.vals e).getD 0 .vUndef)
+            (List.take cnt [e0, e1, e2, e3]) := by
+        match cnt with
+        | 0 => rfl
+        | 1 => simp [hS e0 (by simp [instNonPhiUses])]
+        | 2 => simp [hS e0 (by simp [instNonPhiUses]), hS e1 (by simp [instNonPhiUses])]
+        | 3 => simp [hS e0 (by simp [instNonPhiUses]), hS e1 (by simp [instNonPhiUses]),
+                     hS e2 (by simp [instNonPhiUses])]
+        | n + 4 => simp [hS e0 (by simp [instNonPhiUses]), hS e1 (by simp [instNonPhiUses]),
+                         hS e2 (by simp [instNonPhiUses]), hS e3 (by simp [instNonPhiUses])]
+      unfold evalIrInstNonPhi substPayload; dsimp only
+      simp only [hF16, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨hSc, hOut, hDisc, ?_⟩
+      exact hTake ▸ hSet _
+    · have hTake16 :
+          List.map (fun e => (st2.vals e).getD 0 .vUndef)
+            (List.take cnt [if 0 < cnt then substValId phiMap e0 else e0,
+                            if 1 < cnt then substValId phiMap e1 else e1,
+                            if 2 < cnt then substValId phiMap e2 else e2,
+                            if 3 < cnt then substValId phiMap e3 else e3]) =
+          List.map (fun e => (st1.vals e).getD 0 .vUndef)
+            (List.take cnt [e0, e1, e2, e3]) := by
+        match cnt with
+        | 0 => rfl
+        | 1 => simp [hVal e0 (by simp)]
+        | 2 => simp [hVal e0 (by simp), hVal e1 (by simp)]
+        | 3 => simp [hVal e0 (by simp), hVal e1 (by simp), hVal e2 (by simp)]
+        | n + 4 => simp [hVal e0 (by simp), hVal e1 (by simp), hVal e2 (by simp),
+                         hVal e3 (by simp)]
+      unfold evalIrInstNonPhi substPayload; dsimp only
+      simp only [hF16, ↓reduceIte]
+      refine ⟨hSc, hOut, hDisc, ?_⟩
+      exact hTake16 ▸ hSet _
   | writeMaskMerge b val msk =>
     have hbv := hVal b (by simp)
     have hbt := hTy b (by simp)
@@ -1378,8 +1403,20 @@ private theorem evalIrBlock_zeroPrepend (O : ExtOracle) (mm : MathMode) (m' : Ir
       cases d
       · simp only [Bool.false_eq_true, ↓reduceIte] at hr hp ⊢
         cases p <;> simp [isZeroInitPayload] at hp
-        all_goals exact ⟨by simp [evalIrInstNonPhi], by simp [evalIrInstNonPhi], by simp [evalIrInstNonPhi],
-          fun id hi => by simp [evalIrInstNonPhi, setVal, show id ≠ r by omega]⟩
+        all_goals
+          have hStep : ∀ (m_ : Option VecVal),
+              let s' := match m_ with
+                | some outV => { st with vals := setVal st.vals r outV }
+                | none => st
+              s'.scratches = st.scratches ∧ s'.outputs = st.outputs ∧ s'.discarded = st.discarded ∧
+              (∀ id, id < nInst → s'.vals id = st.vals id) := by
+            intro m_; cases m_ with
+            | none => exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
+            | some outV => exact ⟨rfl, rfl, rfl, fun id hi => by simp [setVal, show id ≠ r by omega]⟩
+          unfold evalIrInstNonPhi; dsimp only
+          first
+          | exact ⟨rfl, rfl, rfl, fun id hi => by simp [setVal, show id ≠ r by omega]⟩
+          | exact hStep _
       · simp
     have hrest := ih (evalIrInst O mm m' env prevBb st z) (fun x hx => hz x (List.mem_cons_of_mem z hx))
     exact ⟨hrest.1.trans hstep.1, hrest.2.1.trans hstep.2.1, hrest.2.2.1.trans hstep.2.2.1,

@@ -5,6 +5,7 @@ import Dxmt9MslValidator.AbiValidator
 import Dxmt9MslValidator.MslAbi
 import Dxmt9MslValidator.MslLang
 import Dxmt9MslValidator.MslValidator
+import Dxmt9MslValidator.PpNarrowValidator
 
 /-!
 # Certified MSL & SSA Front-End Validator — Negative Controls (`F-SHADER-4.4`)
@@ -251,7 +252,8 @@ theorem buggy_msl_unguarded_fast_rcp_rejected :
     | zero => rfl
     | succ n =>
       unfold checkIrVlkBlock at h0
-      simp [baseEmptyIr, splitIrPhis, ValueType.isFloat, ScalarType.isFloat, hv] at h0
+      simp [baseEmptyIr, splitIrPhis, bne, hv,
+        show (ScalarType.float32 == ScalarType.float32) = true from rfl] at h0
   simp [checkMslStmtBlock, checkMslStmts, checkBlockActionsWithTerm,
     checkBlockActionsLoop, checkMslExpr, baseAbiDecl,
     MslScope.inScope, MslScope.declareLocal, mslExprReads, hv0]
@@ -912,6 +914,252 @@ theorem pos_abi_reordered_ps_depth_first_accepted :
       ] }
     let aw : AbiWitness := { midToPreVal := #[some 0, some 1, some 2, some 3, none, none], midToPreBlock := #[some 0] }
     validateAbiTransform .strict cfg preIr midIr aw = true := by
+  decide
+
+-- 37. PP narrowing positive control: exact f16 const + hinted f16 add with boundary cast to f32 color output.
+theorem pos_pp_narrow_hinted_add_accepted :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f000000 0 0x3f800000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float16, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f000000 0 0x3f800000 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, true, false]
+      narrowedPre := #[true, true, false]
+      postToPreVal := #[some 0, some 1, none, some 2] }
+    validatePpNarrow .fastMath preIr postIr w = true := by
+  decide
+
+-- 38. PP narrowing negative control: narrowing texture UV coordinate is rejected.
+theorem buggy_pp_uv_coord_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 4, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      samplers := #[{ index := 0, texType := .twoD, isDepth := false, isShadow := false, isHalf := true, fusedTileSlot := none }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      insts := #[
+        { result := 0, ty := ⟨.float16, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .sampleTex 0 .plain 0 none none none false false },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[true, false, false]
+      narrowedPre := #[true, false, false]
+      postToPreVal := #[some 0, some 1, some 2] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
+-- 39. PP narrowing negative control: narrowing direct input to `rsq` is rejected.
+theorem buggy_pp_rsq_input_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f800000 0x3f800000 0x3f800000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .rsq 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      insts := #[
+        { result := 0, ty := ⟨.float16, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f800000 0x3f800000 0x3f800000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .rsq 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[true, false, false]
+      narrowedPre := #[true, false, false]
+      postToPreVal := #[some 0, some 1, some 2] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
+-- 40. PP narrowing negative control: narrowing an ALU op without `ppHint = true` is rejected.
+theorem buggy_pp_unhinted_alu_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f800000 0 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float16, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f800000 0 0 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, false]
+      narrowedPre := #[true, true, false]
+      postToPreVal := #[some 0, some 1, none, some 2] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
+-- 41. PP narrowing negative control: narrowing a non-exact FP32 constant (`0.1f`) is rejected.
+theorem buggy_pp_non_exact_f16_const_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3dcccccd },
+        { result := 1, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 0 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float16, 1⟩, dead := false, payload := .constFloat 0x3dcccccd },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .castF16ToF32 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[true, false]
+      narrowedPre := #[true, false]
+      postToPreVal := #[some 0, none, some 1] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
+-- 42. PP narrowing negative control: narrowing `oDepth` (`semTag == 3`) producer is rejected.
+theorem buggy_pp_depth_output_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0, semTag := 3, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float16, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 1, ty := ⟨.float16, 1⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .castF16ToF32 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[true, true, false]
+      narrowedPre := #[true, true, false]
+      postToPreVal := #[some 0, some 1, none, some 2] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
+-- 43. PP narrowing negative control: any narrowing in `strict` mode is rejected.
+theorem buggy_pp_strict_mode_narrowing_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f000000 0 0x3f800000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 1 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float16, 4⟩, dead := false, payload := .constFloat4 0x3f800000 0x3f000000 0 0x3f800000 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 1 },
+        { result := 3, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 2 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, true, false]
+      narrowedPre := #[true, true, false]
+      postToPreVal := #[some 0, some 1, none, some 2] }
+    validatePpNarrow .strict preIr postIr w = false := by
+  simp [validatePpNarrow, validatePpNarrowWithReason,
+        show (MathMode.strict == MathMode.strict) = true from rfl,
+        Bind.bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+
+-- 44. PP narrowing negative control: transitive backward SFU closure blocks
+-- narrowing `mul` feeding `extractLane -> exp2` (multi-hop bypass closed).
+theorem buggy_pp_exp2_arg_chain_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 0x3f000000 0x3f000000 0x3f000000 0x3f000000 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .mul 0 0 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 1 0 },
+        { result := 3, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .exp2 2 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float16, 4⟩, dead := false,
+          payload := .constFloat4 0x3f000000 0x3f000000 0x3f000000 0x3f000000 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .mul 0 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 1 },
+        { result := 3, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 2 0 },
+        { result := 4, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .exp2 3 },
+        { result := 5, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 4 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, true, false, false, false]
+      narrowedPre := #[true, true, false, false, false]
+      postToPreVal := #[some 0, some 1, none, some 2, some 3, some 4] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
+-- 45. PP narrowing negative control: forward unbounded-magnitude closure blocks
+-- narrowing `mul` consuming `rcp` without an intervening clamp barrier.
+theorem buggy_pp_rcp_unbounded_consumer_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 1⟩, kindTag := 0, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 1⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .rcp 0 },
+        { result := 2, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x42c80000 },
+        { result := 3, ty := ⟨.float32, 1⟩, dead := false, payload := .binaryOp .mul 1 2 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 1⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .rcp 0 },
+        { result := 2, ty := ⟨.float16, 1⟩, dead := false, payload := .unaryOp .castF32ToF16 1 },
+        { result := 3, ty := ⟨.float16, 1⟩, dead := false, payload := .constFloat 0x42c80000 },
+        { result := 4, ty := ⟨.float16, 1⟩, dead := false, payload := .binaryOp .mul 2 3 },
+        { result := 5, ty := ⟨.float32, 1⟩, dead := false, payload := .unaryOp .castF16ToF32 4 },
+        { result := 6, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 5 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, false, true, false]
+      narrowedPre := #[false, false, true, true, false]
+      postToPreVal := #[some 0, some 1, none, some 2, some 3, none, some 4] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
   decide
 
 end Dxmt9MslValidator

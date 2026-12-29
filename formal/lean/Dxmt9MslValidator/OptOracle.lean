@@ -161,6 +161,7 @@ def constFoldTernaryBits (op : SymTernaryOp) (a b c : F32Bits) : Option F32Bits 
     | .cmp => (constFoldFcmpBits .oge a bitsZeroF32).map fun r => if r then b else c
     | .cnd => (constFoldFcmpBits .ogt a bitsHalfF32).map fun r => if r then b else c
     | .select => none
+    | .fma16 | .lrp16 | .cmp16 | .cnd16 => none
 
 def constFoldDot2Bits (a0 a1 b0 b1 : F32Bits) : Option F32Bits :=
   if !isFiniteF32Bits a0 || !isFiniteF32Bits a1 ||
@@ -386,6 +387,17 @@ def constFoldWitnessOracle : ExtOracle where
   fdot3 a0 a1 a2 b0 b1 b2 := (constFoldDot3Bits a0 a1 a2 b0 b1 b2).getD 0
   fdot4 a0 a1 a2 a3 b0 b1 b2 b3 := (constFoldDot4Bits a0 a1 a2 a3 b0 b1 b2 b3).getD 0
   fcmp p a b := (constFoldFcmpBits p a b).getD false
+  fbin16 op _ _ b := match op with | .sub => b | _ => 0
+  fneg16 b := b
+  fabs16 b := b
+  fsat16 _ := 0
+  fmin16 _ _ := 0
+  fmax16 _ _ := 0
+  fma16 _ _ _ := 0
+  fdot2_16 _ _ _ _ := 0
+  fdot3_16 _ _ _ _ _ _ := 0
+  fdot4_16 _ _ _ _ _ _ _ _ := 0
+  fcmp16 _ _ _ := false
   fpTrunc _ := 0
   fpExt _ := 0
   fpToSi _ := 0
@@ -451,6 +463,18 @@ theorem lawfulConstFoldOracle_inhabited : ∃ O : ExtOracle, LawfulConstFoldOrac
     cases op with
     | fneg | fabs | fsqrt | frsq | fexp2 | flog2 | ffrc | fsin | fcos | ffloor | fround | fsat =>
       simp only [evalSymUnary, constFoldWitnessOracle, h, Option.getD_some]
+    | fneg16 | fabs16 | fsat16 =>
+      unfold constFoldUnaryBits at h
+      cases hfin : isFiniteF32Bits b <;>
+        simp [hfin, show (SymUnaryOp.fneg16 == .fsat) = false by decide,
+              show (SymUnaryOp.fabs16 == .fsat) = false by decide,
+              show (SymUnaryOp.fsat16 == .fsat) = false by decide,
+              show (SymUnaryOp.fneg16 == .fneg) = false by decide,
+              show (SymUnaryOp.fabs16 == .fneg) = false by decide,
+              show (SymUnaryOp.fsat16 == .fneg) = false by decide,
+              show (SymUnaryOp.fneg16 == .fabs) = false by decide,
+              show (SymUnaryOp.fabs16 == .fabs) = false by decide,
+              show (SymUnaryOp.fsat16 == .fabs) = false by decide] at h
     | rcpStrict =>
       have hrcp : ∃ q, constFoldFcmpBits .oeq b bitsZeroF32 = some false ∧
           constFoldBinaryRawBits (.fbin .div false) bitsOneF32 b = some q ∧
@@ -599,7 +623,7 @@ theorem lawfulConstFoldOracle_inhabited : ∃ O : ExtOracle, LawfulConstFoldOrac
       rcases hTernCnd a b c r h with ⟨bv, hb, hr⟩
       cases bv <;> simp only [evalSymTernary, constFoldWitnessOracle, hb, Option.getD_some,
         Bool.false_eq_true, ↓reduceIte] at hr ⊢ <;> exact congrArg SVal.vF32 hr
-    | select =>
+    | select | fma16 | lrp16 | cmp16 | cnd16 =>
       unfold constFoldTernaryBits at h
       cases hfin : (!isFiniteF32Bits a || !isFiniteF32Bits b || !isFiniteF32Bits c) <;>
         rw [hfin] at h <;> cases h
@@ -623,7 +647,7 @@ theorem lawfulConstFoldOracle_inhabited : ∃ O : ExtOracle, LawfulConstFoldOrac
       rcases hTernCnd a b c r h with ⟨bv, hb, hr⟩
       cases bv <;> simp only [evalSymTernary, constFoldWitnessOracle, hb, Option.getD_some,
         Bool.false_eq_true, ↓reduceIte] at hr ⊢ <;> exact congrArg SVal.vF32 hr
-    | select =>
+    | select | fma16 | lrp16 | cmp16 | cnd16 =>
       unfold constFoldTernaryBits at h
       cases hfin : (!isFiniteF32Bits a || !isFiniteF32Bits b || !isFiniteF32Bits c) <;>
         rw [hfin] at h <;> cases h
@@ -796,6 +820,17 @@ def optAlgebraWitnessOracle : ExtOracle where
     | .une => canonZeroF32 a != canonZeroF32 b
     | .ogt => optIsNonNeg a && (canonZeroF32 a != bitsZeroF32) && (b == bitsZeroF32)
     | _ => false
+  fbin16 op _ _ b := match op with | .sub => b | _ => 0
+  fneg16 b := b
+  fabs16 b := b
+  fsat16 _ := 0
+  fmin16 _ _ := 0
+  fmax16 _ _ := 0
+  fma16 _ _ _ := 0
+  fdot2_16 _ _ _ _ := 0
+  fdot3_16 _ _ _ _ _ _ := 0
+  fdot4_16 _ _ _ _ _ _ _ _ := 0
+  fcmp16 _ _ _ := false
   fpTrunc _ := 0
   fpExt _ := 0
   fpToSi _ := 0
@@ -841,7 +876,10 @@ private def compareSymBinaryOp (a b : SymBinaryOp) : Ordering :=
   match a, b with
   | .fbin o1 fm1, .fbin o2 fm2 =>
     ordChain (compare o1.ctorIdx o2.ctorIdx) fun _ => compareBool fm1 fm2
+  | .fbin16 o1 fm1, .fbin16 o2 fm2 =>
+    ordChain (compare o1.ctorIdx o2.ctorIdx) fun _ => compareBool fm1 fm2
   | .fcmp p1, .fcmp p2 => compare p1.ctorIdx p2.ctorIdx
+  | .fcmp16 p1, .fcmp16 p2 => compare p1.ctorIdx p2.ctorIdx
   | .ibin o1, .ibin o2 => compare o1.ctorIdx o2.ctorIdx
   | .icmp p1, .icmp p2 => compare p1.ctorIdx p2.ctorIdx
   | _, _ => compare a.ctorIdx b.ctorIdx
@@ -1399,6 +1437,7 @@ def normOptTernary (vlk : Nat → Nat → Nat) (mm : MathMode) (op : SymTernaryO
     | some r => .leaf (.f32 r)
     | none => if b = c then b else .tri .cnd a b c
   | .cnd, _, t, f => if t = f then t else .tri .cnd a t f
+  | .fma16, _, _, _ | .lrp16, _, _, _ | .cmp16, _, _, _ | .cnd16, _, _, _ => .tri op a b c
 
 /-- Total bottom-up optimizer canonicalizer over `SymS`. -/
 def normOptSymS (vlk : Nat → Nat → Nat) (mm : MathMode) : SymS → SymS
@@ -3203,6 +3242,7 @@ theorem lawfulOptOracle_inhabited : ∃ O : ExtOracle, LawfulOptOracle O := by
       unfold optFadd; dsimp only
       simp only [show canonZeroF32 bitsNegZeroF32 = bitsZeroF32 by decide, beq_self_eq_true,
         ↓reduceIte, opt_cz_neg]
+    · intro _ _; rfl
     · intro _ _; rfl
     · intro _ a
       rw [opt_powD3d9_eq _ a _ (by decide), ← opt_flog2_fabs]

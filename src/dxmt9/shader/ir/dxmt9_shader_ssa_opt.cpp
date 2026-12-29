@@ -238,7 +238,7 @@ bool isProvenAbsGe1e3ForLane(const IrModule& mod, ValueId v, u8 lane, int depth 
     return false;
   }
   const auto& inst = mod.instructions[v.id];
-  if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
+  if (inst.dead || inst.type.scalar != ScalarType::Float32 || lane >= inst.type.lanes) {
     return false;
   }
   return std::visit(
@@ -294,7 +294,7 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
     return {};
   }
   const auto& inst = mod.instructions[v.id];
-  if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
+  if (inst.dead || inst.type.scalar != ScalarType::Float32 || lane >= inst.type.lanes) {
     return {};
   }
   auto constInterval = [](float val) noexcept -> FloatInterval {
@@ -547,7 +547,7 @@ u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
     return 0u;
   }
   const auto& inst = mod.instructions[v.id];
-  if (inst.dead || !inst.type.isFloat() || lane >= inst.type.lanes) {
+  if (inst.dead || inst.type.scalar != ScalarType::Float32 || lane >= inst.type.lanes) {
     return 0u;
   }
   auto rec = [&](ValueId src, u8 srcLane) noexcept -> u8 {
@@ -3500,13 +3500,15 @@ u32 splitHeavyCondBlocks(IrModule& mod, std::vector<SplitCondStep>* outSteps = n
                                       {},
                                       BlockId{joinBb}};
                   nodes.insert(nodes.begin() + static_cast<std::ptrdiff_t>(idx + 1u),
+                               BlockNode{BlockId{joinBb}});
+                  nodes.insert(nodes.begin() + static_cast<std::ptrdiff_t>(idx + 2u),
                                IfNode{BlockId{joinBb},
                                       cond,
                                       {BlockNode{BlockId{then1Bb}}},
                                       std::move(origElse),
                                       origMerge});
                   // Advance to the newly created second IfNode so heavy tails continue splitting.
-                  ++idx;
+                  idx += 2u;
                   continue;
                 }
                 ifn->elseBody = std::move(origElse);

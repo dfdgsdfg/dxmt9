@@ -35,15 +35,19 @@ inductive SymLeaf where
 inductive SymUnaryOp where
   | fneg | fabs | fsqrt | frsq | fexp2 | flog2 | fexp | ffrc
   | fsin | fcos | ffloor | fround | fsat | fddx | fddy
+  | fneg16 | fabs16 | fsat16
   | rcpStrict | rsqStrict | log2Strict | sgn | fpTrunc | fpExt | fpToSi | siToFp | uiToFp
   | bitcastToI32 | bitcastToF32 | bNot
   deriving DecidableEq, Repr, BEq, Inhabited
 
 inductive SymBinaryOp where
   | fbin (op : FloatBinOp) (fm : Bool)
+  | fbin16 (op : FloatBinOp) (fm : Bool)
   | fdivArcp
   | fmin | fmax | pow | slt | sge
+  | fmin16 | fmax16 | slt16 | sge16
   | fcmp (pred : FcmpPred)
+  | fcmp16 (pred : FcmpPred)
   | ibin (op : IntBinOp)
   | icmp (pred : IcmpPred)
   | bAnd | bOr | bXor
@@ -51,6 +55,7 @@ inductive SymBinaryOp where
 
 inductive SymTernaryOp where
   | fma | lrp | cmp | cnd | select
+  | fma16 | lrp16 | cmp16 | cnd16
   deriving DecidableEq, Repr, BEq, Inhabited
 
 structure SampleMeta where
@@ -145,19 +150,27 @@ def SymS.inferScalar : SymS → Option ScalarType
   | .leaf _ => none
   | .un .bNot _ => some .bool
   | .un .fpToSi _ | .un .bitcastToI32 _ => some .int32
-  | .un .fpTrunc _ => some .float16
+  | .un .fpTrunc _ | .un .fneg16 _ | .un .fabs16 _ | .un .fsat16 _ => some .float16
   | .un .bitcastToF32 _ => some .float32
   | .un _ _ => some .float32
-  | .bin (.fcmp _) _ _ | .bin (.icmp _) _ _ | .bin .bAnd _ _ | .bin .bOr _ _
+  | .bin (.fcmp _) _ _ | .bin (.fcmp16 _) _ _ | .bin (.icmp _) _ _ | .bin .bAnd _ _ | .bin .bOr _ _
   | .bin .bXor _ _ => some .bool
   | .bin (.ibin _) _ _ => some .int32
+  | .bin (.fbin16 _ _) _ _ | .bin .fmin16 _ _ | .bin .fmax16 _ _ | .bin .slt16 _ _ | .bin .sge16 _ _ =>
+    some .float16
   | .bin _ _ _ => some .float32
-  | .tri .select _ t f =>
+  | .tri .select _ t f | .tri .cmp16 _ t f | .tri .cnd16 _ t f =>
     match t.inferScalar with
     | some k => some k
     | none => f.inferScalar
+  | .tri .fma16 _ _ _ | .tri .lrp16 _ _ _ => some .float16
   | .tri _ _ _ _ => some .float32
-  | .dot2 .. | .dot3 .. | .dot4 .. | .constFloat .. | .scratchLoad .. | .sample .. => some .float32
+  | .dot2 a0 _ _ _ => if a0.inferScalar == some .float16 then some .float16 else some .float32
+  | .dot3 a0 _ _ _ _ _ => if a0.inferScalar == some .float16 then some .float16 else some .float32
+  | .dot4 a0 _ _ _ _ _ _ _ => if a0.inferScalar == some .float16 then some .float16 else some .float32
+  | .constFloat .. | .scratchLoad .. => some .float32
+  | .sample m .. =>
+    if m.isHalf && !m.isDepth && !m.isShadow then some .float16 else some .float32
   | .rawStreamLoad _ _ tag =>
     if tag == 0 then some .float32
     else if tag == 2 then some .float16
@@ -213,6 +226,8 @@ def evalSymLeaf (O : ExtOracle) (env : RuntimeEnv) (irE : Nat → VecVal) : SymL
 def evalSymUnary (O : ExtOracle) : SymUnaryOp → SVal → SVal
   | .fneg, .vF32 x => .vF32 (O.fneg x)
   | .fabs, .vF32 x => .vF32 (O.fabs x)
+  | .fneg16, .vF16 x => .vF16 (O.fneg16 x)
+  | .fabs16, .vF16 x => .vF16 (O.fabs16 x)
   | .fsqrt, .vF32 x => .vF32 (O.fsqrt x)
   | .frsq, .vF32 x => .vF32 (O.frsq x)
   | .fexp2, .vF32 x => .vF32 (O.fexp2 x)
@@ -224,6 +239,7 @@ def evalSymUnary (O : ExtOracle) : SymUnaryOp → SVal → SVal
   | .ffloor, .vF32 x => .vF32 (O.ffloor x)
   | .fround, .vF32 x => .vF32 (O.fround x)
   | .fsat, .vF32 x => .vF32 (O.fsat x)
+  | .fsat16, .vF16 x => .vF16 (O.fsat16 x)
   | .fddx, .vF32 x => .vF32 (O.fddx x)
   | .fddy, .vF32 x => .vF32 (O.fddy x)
   | .rcpStrict, .vF32 x => .vF32 (O.rcpStrict x)
@@ -242,17 +258,23 @@ def evalSymUnary (O : ExtOracle) : SymUnaryOp → SVal → SVal
 
 def evalSymBinary (O : ExtOracle) (mm : MathMode) : SymBinaryOp → SVal → SVal → SVal
   | .fbin op fm, .vF32 x, .vF32 y => .vF32 (O.fbin op fm x y)
+  | .fbin16 op fm, .vF16 x, .vF16 y => .vF16 (O.fbin16 op fm x y)
   | .fdivArcp, .vF32 x, .vF32 y => .vF32 (O.fdivArcp x y)
   | .fmin, .vF32 x, .vF32 y => .vF32 (O.fmin x y)
+  | .fmin16, .vF16 x, .vF16 y => .vF16 (O.fmin16 x y)
   | .fmax, .vF32 x, .vF32 y => .vF32 (O.fmax x y)
+  | .fmax16, .vF16 x, .vF16 y => .vF16 (O.fmax16 x y)
   | .pow, x, .vF32 y =>
     if O.fcmp .oeq y bitsZeroF32 then .vF32 bitsOneF32
     else match x with
       | .vF32 xv => .vF32 (O.powD3d9 (mm == .fastMath) xv y)
       | _ => .vUndef
   | .slt, .vF32 x, .vF32 y => .vF32 (O.sltD3d9 x y)
+  | .slt16, .vF16 x, .vF16 y => .vF16 (O.slt16D3d9 x y)
   | .sge, .vF32 x, .vF32 y => .vF32 (O.sgeD3d9 x y)
+  | .sge16, .vF16 x, .vF16 y => .vF16 (O.sge16D3d9 x y)
   | .fcmp p, .vF32 x, .vF32 y => .vBool (O.fcmp p x y)
+  | .fcmp16 p, .vF16 x, .vF16 y => .vBool (O.fcmp16 p x y)
   | .ibin op, .vI32 x, .vI32 y => .vI32 (evalIntBinOp op x y)
   | .icmp p, .vI32 x, .vI32 y => .vBool (evalIcmp p x y)
   | .bAnd, .vBool x, .vBool y => .vBool (x && y)
@@ -262,9 +284,13 @@ def evalSymBinary (O : ExtOracle) (mm : MathMode) : SymBinaryOp → SVal → SVa
 
 def evalSymTernary (O : ExtOracle) (mm : MathMode) : SymTernaryOp → SVal → SVal → SVal → SVal
   | .fma, .vF32 x, .vF32 y, .vF32 z => .vF32 (O.fma x y z)
+  | .fma16, .vF16 x, .vF16 y, .vF16 z => .vF16 (O.fma16 x y z)
   | .lrp, .vF32 x, .vF32 y, .vF32 z => .vF32 (O.lrpD3d9 (mm == .fastMath) x y z)
+  | .lrp16, .vF16 x, .vF16 y, .vF16 z => .vF16 (O.lrp16D3d9 (mm == .fastMath) x y z)
   | .cmp, .vF32 x, y, z => if O.fcmp .oge x bitsZeroF32 then y else z
+  | .cmp16, .vF16 x, y, z => if O.fcmp16 .oge x bitsZeroF16 then y else z
   | .cnd, .vF32 x, y, z => if O.fcmp .ogt x bitsHalfF32 then y else z
+  | .cnd16, .vF16 x, y, z => if O.fcmp16 .ogt x bitsHalfF16 then y else z
   | .select, .vBool true, t, _ => t
   | .select, .vBool false, _, f => f
   | _, _, _, _ => .vUndef
@@ -284,6 +310,7 @@ def evalSymS (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
     match evalSymS O mm env irE scAt a0, evalSymS O mm env irE scAt a1,
           evalSymS O mm env irE scAt b0, evalSymS O mm env irE scAt b1 with
     | .vF32 x0, .vF32 x1, .vF32 y0, .vF32 y1 => .vF32 (O.fdot2 x0 x1 y0 y1)
+    | .vF16 x0, .vF16 x1, .vF16 y0, .vF16 y1 => .vF16 (O.fdot2_16 x0 x1 y0 y1)
     | _, _, _, _ => .vUndef
   | .dot3 a0 a1 a2 b0 b1 b2 =>
     match evalSymS O mm env irE scAt a0, evalSymS O mm env irE scAt a1,
@@ -291,6 +318,8 @@ def evalSymS (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
           evalSymS O mm env irE scAt b1, evalSymS O mm env irE scAt b2 with
     | .vF32 x0, .vF32 x1, .vF32 x2, .vF32 y0, .vF32 y1, .vF32 y2 =>
       .vF32 (O.fdot3 x0 x1 x2 y0 y1 y2)
+    | .vF16 x0, .vF16 x1, .vF16 x2, .vF16 y0, .vF16 y1, .vF16 y2 =>
+      .vF16 (O.fdot3_16 x0 x1 x2 y0 y1 y2)
     | _, _, _, _, _, _ => .vUndef
   | .dot4 a0 a1 a2 a3 b0 b1 b2 b3 =>
     match evalSymS O mm env irE scAt a0, evalSymS O mm env irE scAt a1,
@@ -299,6 +328,8 @@ def evalSymS (O : ExtOracle) (mm : MathMode) (env : RuntimeEnv)
           evalSymS O mm env irE scAt b2, evalSymS O mm env irE scAt b3 with
     | .vF32 x0, .vF32 x1, .vF32 x2, .vF32 x3, .vF32 y0, .vF32 y1, .vF32 y2, .vF32 y3 =>
       .vF32 (O.fdot4 x0 x1 x2 x3 y0 y1 y2 y3)
+    | .vF16 x0, .vF16 x1, .vF16 x2, .vF16 x3, .vF16 y0, .vF16 y1, .vF16 y2, .vF16 y3 =>
+      .vF16 (O.fdot4_16 x0 x1 x2 x3 y0 y1 y2 y3)
     | _, _, _, _, _, _, _, _ => .vUndef
   | .constFloat idxExpr lane =>
     match evalSymS O mm env irE scAt idxExpr with
@@ -356,6 +387,24 @@ theorem evalSymS_mkFsub (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
     simp only [↓reduceIte, evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary]
     cases evalSymS O mm env irE scAt b with
     | vF32 x => simp [hL.fsub_negZero fm x]
+    | _ => rfl
+  · simp [ha]
+
+def mkFsub16 (fm : Bool) (a b : SymS) : SymS :=
+  if a = sF16 bitsNegZeroF16 then .un .fneg16 b
+  else .bin (.fbin16 .sub fm) a b
+
+theorem evalSymS_mkFsub16 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (fm : Bool) (a b : SymS) :
+    evalSymS O mm env irE scAt (mkFsub16 fm a b) =
+      evalSymS O mm env irE scAt (.bin (.fbin16 .sub fm) a b) := by
+  unfold mkFsub16
+  by_cases ha : a = sF16 bitsNegZeroF16
+  · subst ha
+    simp only [↓reduceIte, evalSymS, evalSymLeaf, evalSymUnary, evalSymBinary]
+    cases evalSymS O mm env irE scAt b with
+    | vF16 x => simp [hL.fsub16_negZero fm x]
     | _ => rfl
   · simp [ha]
 
@@ -417,6 +466,49 @@ theorem evalSymS_mkFma (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
       cases evalSymS O mm env irE scAt cx <;>
         cases evalSymS O mm env irE scAt b <;>
         simp [hL.fsub_negZero (mm == .fastMath)]
+    · simp [hcx]
+  | _ => rfl
+
+def mkFma16 (mm : MathMode) (a b c : SymS) : SymS :=
+  match a with
+  | .bin (.fbin16 .sub fm) bx cx =>
+    if fm == (mm == .fastMath) && cx = c then .tri .lrp16 b bx c else .tri .fma16 a b c
+  | .un .fneg16 cx =>
+    if cx = c then .tri .lrp16 b (sF16 bitsNegZeroF16) c else .tri .fma16 a b c
+  | _ => .tri .fma16 a b c
+
+theorem evalSymS_mkFma16 (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
+    (env : RuntimeEnv) (irE : Nat → VecVal) (scAt : Nat → Nat → Nat → VecVal)
+    (a b c : SymS) :
+    evalSymS O mm env irE scAt (mkFma16 mm a b c) =
+      evalSymS O mm env irE scAt (.tri .fma16 a b c) := by
+  unfold mkFma16
+  cases a with
+  | bin op bx cx =>
+    cases op with
+    | fbin16 fop fm =>
+      cases fop <;> try rfl
+      dsimp only
+      by_cases hcond : (fm == (mm == .fastMath) && decide (cx = c)) = true
+      · simp only [hcond, ↓reduceIte]
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+        rcases hcond with ⟨rfl, rfl⟩
+        simp only [evalSymS, evalSymTernary, evalSymBinary, ExtOracle.lrp16D3d9]
+        cases evalSymS O mm env irE scAt bx <;>
+        cases evalSymS O mm env irE scAt cx <;>
+        cases evalSymS O mm env irE scAt b <;> rfl
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+    | _ => rfl
+  | un op cx =>
+    cases op <;> try rfl
+    dsimp only
+    by_cases hcx : cx = c
+    · subst hcx
+      simp only [↓reduceIte, evalSymS, evalSymLeaf, evalSymUnary, evalSymTernary,
+                 ExtOracle.lrp16D3d9]
+      cases evalSymS O mm env irE scAt cx <;>
+        cases evalSymS O mm env irE scAt b <;>
+        simp [hL.fsub16_negZero (mm == .fastMath)]
     · simp [hcx]
   | _ => rfl
 
@@ -788,12 +880,25 @@ def mkSelect (mm : MathMode) (cond t f : SymS) : SymS :=
   | .bin (.fcmp .olt) a b, .leaf (.f32 o), .leaf (.f32 z) =>
     if o = bitsOneF32 ∧ z = bitsZeroF32 then .bin .slt a b
     else .tri .select cond t f
+  | .bin (.fcmp16 .olt) a b, .leaf (.f16 o), .leaf (.f16 z) =>
+    if o = bitsOneF16 ∧ z = bitsZeroF16 then .bin .slt16 a b
+    else .tri .select cond t f
   | .bin (.fcmp .oge) a b, .leaf (.f32 o), .leaf (.f32 z) =>
     if o = bitsOneF32 ∧ z = bitsZeroF32 then .bin .sge a b
     else if b = sF32 bitsZeroF32 then .tri .cmp a t f
     else .tri .select cond t f
+  | .bin (.fcmp16 .oge) a b, .leaf (.f16 o), .leaf (.f16 z) =>
+    if o = bitsOneF16 ∧ z = bitsZeroF16 then .bin .sge16 a b
+    else if b = sF16 bitsZeroF16 then .tri .cmp16 a t f
+    else .tri .select cond t f
   | .bin (.fcmp .oge) a (.leaf (.f32 z)), _, _ =>
     if z = bitsZeroF32 then .tri .cmp a t f
+    else .tri .select cond t f
+  | .bin (.fcmp16 .oge) a (.leaf (.f16 z)), _, _ =>
+    if z = bitsZeroF16 then .tri .cmp16 a t f
+    else .tri .select cond t f
+  | .bin (.fcmp16 .ogt) a (.leaf (.f16 h)), _, _ =>
+    if h = bitsHalfF16 then .tri .cnd16 a t f
     else .tri .select cond t f
   | .bin (.fcmp .ogt) a (.leaf (.f32 h)), _, _ =>
     if h = bitsHalfF32 then .tri .cnd a t f
@@ -872,6 +977,15 @@ theorem evalSymS_mkSelect (O : ExtOracle) (mm : MathMode)
   · split
     · rename_i h
       rcases h with ⟨rfl, rfl⟩
+      simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary, ExtOracle.slt16D3d9]
+      cases ha : evalSymS O mm env irE scAt _ <;> cases hb : evalSymS O mm env irE scAt _ <;>
+        try rfl
+      rename_i x y
+      cases hc : O.fcmp16 .olt x y <;> simp [hc]
+    · rfl
+  · split
+    · rename_i h
+      rcases h with ⟨rfl, rfl⟩
       simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary, ExtOracle.sgeD3d9]
       cases ha : evalSymS O mm env irE scAt _ <;> cases hb : evalSymS O mm env irE scAt _ <;>
         try rfl
@@ -887,11 +1001,43 @@ theorem evalSymS_mkSelect (O : ExtOracle) (mm : MathMode)
       · rfl
   · split
     · rename_i h
+      rcases h with ⟨rfl, rfl⟩
+      simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary, ExtOracle.sge16D3d9]
+      cases ha : evalSymS O mm env irE scAt _ <;> cases hb : evalSymS O mm env irE scAt _ <;>
+        try rfl
+      rename_i x y
+      cases hc : O.fcmp16 .oge x y <;> simp [hc]
+    · split
+      · rename_i _ hb
+        subst hb
+        simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary]
+        cases ha : evalSymS O mm env irE scAt _ <;> try rfl
+        rename_i x
+        cases hc : O.fcmp16 .oge x bitsZeroF16 <;> simp [hc]
+      · rfl
+  · split
+    · rename_i h
       subst h
       simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary]
       cases ha : evalSymS O mm env irE scAt _ <;> try rfl
       rename_i x
       cases hc : O.fcmp .oge x bitsZeroF32 <;> simp [hc]
+    · rfl
+  · split
+    · rename_i h
+      subst h
+      simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary]
+      cases ha : evalSymS O mm env irE scAt _ <;> try rfl
+      rename_i x
+      cases hc : O.fcmp16 .oge x bitsZeroF16 <;> simp [hc]
+    · rfl
+  · split
+    · rename_i h
+      subst h
+      simp only [evalSymS, evalSymLeaf, evalSymBinary, evalSymTernary]
+      cases ha : evalSymS O mm env irE scAt _ <;> try rfl
+      rename_i x
+      cases hc : O.fcmp16 .ogt x bitsHalfF16 <;> simp [hc]
     · rfl
   · split
     · rename_i h
@@ -1603,6 +1749,8 @@ theorem certInterval_sound (O : ExtOracle) (hL : LawfulOracle O) (mm : MathMode)
         exact ⟨fun h => ihb.1 (by omega), fun h => ihb.2.1 (by omega),
                fun h => ihb.2.2.1 ((Bool.and_eq_true _ _ |>.mp h).1),
                fun h => ihb.2.2.2 ((Bool.and_eq_true _ _ |>.mp h).1)⟩
+    | fma16 | lrp16 | cmp16 | cnd16 =>
+      simp [certInterval, vlkLb, vlkUbLe1, vlkAbsGe1e3]
   | .dot2 a0 a1 b0 b1, x, he => by
     simp only [certInterval]
     by_cases h : (a0 = b0 && a1 = b1) = true

@@ -108,6 +108,10 @@ void testDualBackendCacheKeyModelBinding() {
     const u64 envOn = makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false,
                                                   false, {}, false, false, false, false, true);
     check(envOff != envOn, "makeShaderSourceDebugEnvKey must isolate DXMT9_SHADER_AIR_BACKEND");
+    const u64 envPpOn =
+        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, false, {},
+                                    false, false, false, false, true, true);
+    check(envOn != envPpOn, "makeShaderSourceDebugEnvKey must isolate DXMT9_PP_FP16");
 
     // Step TLA-equivalent dual-backend lookup/store.
     ShaderVariantKey resolved = base;

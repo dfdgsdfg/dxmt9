@@ -17,6 +17,7 @@ inductive AirConst where
   | cUndef (lanes : Nat)
   | cInt (w : UInt32) (isBool : Bool)
   | cF32 (bits : F32Bits)
+  | cF16 (bits : F16Bits)
   | cAgg (elemConstIds : List Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
@@ -115,6 +116,7 @@ def evalAirConst (consts : Array AirConst) : Nat → Nat → VecVal
     | some (.cUndef lanes) => List.replicate (max 1 lanes) .vUndef
     | some (.cInt w isBool) => if isBool then [.vBool (w != 0)] else [.vI32 w]
     | some (.cF32 b) => [.vF32 b]
+    | some (.cF16 b) => [.vF16 b]
     | some (.cAgg elems) =>
       elems.flatMap (evalAirConst consts fuel)
 
@@ -135,6 +137,9 @@ def evalAirBinopCode (O : ExtOracle) (opCode : Nat) (fm arcpOnly : Bool) (a b : 
   | 0, .vF32 x, .vF32 y => .vF32 (O.fbin .add fm x y)
   | 1, .vF32 x, .vF32 y => .vF32 (O.fbin .sub fm x y)
   | 2, .vF32 x, .vF32 y => .vF32 (O.fbin .mul fm x y)
+  | 0, .vF16 x, .vF16 y => .vF16 (O.fbin16 .add fm x y)
+  | 1, .vF16 x, .vF16 y => .vF16 (O.fbin16 .sub fm x y)
+  | 2, .vF16 x, .vF16 y => .vF16 (O.fbin16 .mul fm x y)
   | 4, .vF32 x, .vF32 y => .vF32 (if arcpOnly then O.fdivArcp x y else O.fbin .div fm x y)
   | 0, .vI32 x, .vI32 y => .vI32 (x + y)
   | 1, .vI32 x, .vI32 y => .vI32 (x - y)
@@ -154,6 +159,7 @@ def evalAirBinopCode (O : ExtOracle) (opCode : Nat) (fm arcpOnly : Bool) (a b : 
 def evalAirCmp2 (O : ExtOracle) (predCode : Nat) (a b : SVal) : SVal :=
   match FcmpPred.ofCode? predCode, IcmpPred.ofCode? predCode, a, b with
   | some fp, _, .vF32 x, .vF32 y => .vBool (O.fcmp fp x y)
+  | some fp, _, .vF16 x, .vF16 y => .vBool (O.fcmp16 fp x y)
   | _, some ip, .vI32 x, .vI32 y => .vBool (evalIcmp ip x y)
   | _, _, _, _ => .vUndef
 
@@ -175,7 +181,12 @@ def evalAirCall (O : ExtOracle) (fnName : String) (args : List AirVal) : Option 
   if fnName == "air.discard_fragment" then
     none
   else if fnName.startsWith "air.fabs" then
-    some (.vec ((args.getD 0 (.vec [])).asVec.map fun s => match s with | .vF32 x => .vF32 (O.fabs x) | _ => .vUndef))
+    if fnName.endsWith "f16" then
+      some (.vec ((args.getD 0 (.vec [])).asVec.map fun s =>
+        match s with | .vF16 x => .vF16 (O.fabs16 x) | _ => .vUndef))
+    else
+      some (.vec ((args.getD 0 (.vec [])).asVec.map fun s =>
+        match s with | .vF32 x => .vF32 (O.fabs x) | _ => .vUndef))
   else if fnName.startsWith "air.fast_rsqrt" then
     some (.vec ((args.getD 0 (.vec [])).asVec.map fun s => match s with | .vF32 x => .vF32 (O.frsq x) | _ => .vUndef))
   else if fnName.startsWith "air.fast_sqrt" then
@@ -195,7 +206,12 @@ def evalAirCall (O : ExtOracle) (fnName : String) (args : List AirVal) : Option 
   else if fnName.startsWith "air.fast_round" then
     some (.vec ((args.getD 0 (.vec [])).asVec.map fun s => match s with | .vF32 x => .vF32 (O.fround x) | _ => .vUndef))
   else if fnName.startsWith "air.saturate" then
-    some (.vec ((args.getD 0 (.vec [])).asVec.map fun s => match s with | .vF32 x => .vF32 (O.fsat x) | _ => .vUndef))
+    if fnName.endsWith "f16" then
+      some (.vec ((args.getD 0 (.vec [])).asVec.map fun s =>
+        match s with | .vF16 x => .vF16 (O.fsat16 x) | _ => .vUndef))
+    else
+      some (.vec ((args.getD 0 (.vec [])).asVec.map fun s =>
+        match s with | .vF32 x => .vF32 (O.fsat x) | _ => .vUndef))
   else if fnName.startsWith "air.dfdx" then
     some (.vec ((args.getD 0 (.vec [])).asVec.map fun s => match s with | .vF32 x => .vF32 (O.fddx x) | _ => .vUndef))
   else if fnName.startsWith "air.dfdy" then
@@ -203,26 +219,41 @@ def evalAirCall (O : ExtOracle) (fnName : String) (args : List AirVal) : Option 
   else if fnName.startsWith "air.fast_fmin" then
     let av := (args.getD 0 (.vec [])).asVec
     let bv := (args.getD 1 (.vec [])).asVec
-    some (.vec (List.zipWith (fun x y => match x, y with | .vF32 a, .vF32 b => .vF32 (O.fmin a b) | _, _ => .vUndef) av bv))
+    if fnName.endsWith "f16" then
+      some (.vec (List.zipWith (fun x y =>
+        match x, y with | .vF16 a, .vF16 b => .vF16 (O.fmin16 a b) | _, _ => .vUndef) av bv))
+    else
+      some (.vec (List.zipWith (fun x y =>
+        match x, y with | .vF32 a, .vF32 b => .vF32 (O.fmin a b) | _, _ => .vUndef) av bv))
   else if fnName.startsWith "air.fast_fmax" then
     let av := (args.getD 0 (.vec [])).asVec
     let bv := (args.getD 1 (.vec [])).asVec
-    some (.vec (List.zipWith (fun x y => match x, y with | .vF32 a, .vF32 b => .vF32 (O.fmax a b) | _, _ => .vUndef) av bv))
+    if fnName.endsWith "f16" then
+      some (.vec (List.zipWith (fun x y =>
+        match x, y with | .vF16 a, .vF16 b => .vF16 (O.fmax16 a b) | _, _ => .vUndef) av bv))
+    else
+      some (.vec (List.zipWith (fun x y =>
+        match x, y with | .vF32 a, .vF32 b => .vF32 (O.fmax a b) | _, _ => .vUndef) av bv))
   else if fnName.startsWith "air.fma" then
     let av := (args.getD 0 (.vec [])).asVec
     let bv := (args.getD 1 (.vec [])).asVec
     let cv := (args.getD 2 (.vec [])).asVec
-    some (.vec (zipWith3 (fun x y z => match x, y, z with | .vF32 a, .vF32 b, .vF32 c => .vF32 (O.fma a b c) | _, _, _ => .vUndef) av bv cv))
-  else if fnName == "air.dot.v2f32" then
+    if fnName.endsWith "f16" then
+      some (.vec (zipWith3 (fun x y z =>
+        match x, y, z with | .vF16 a, .vF16 b, .vF16 c => .vF16 (O.fma16 a b c) | _, _, _ => .vUndef) av bv cv))
+    else
+      some (.vec (zipWith3 (fun x y z =>
+        match x, y, z with | .vF32 a, .vF32 b, .vF32 c => .vF32 (O.fma a b c) | _, _, _ => .vUndef) av bv cv))
+  else if fnName == "air.dot.v2f32" || fnName == "air.dot.v2f16" then
     let a := (args.getD 0 (.vec [])).asVec
     let b := (args.getD 1 (.vec [])).asVec
     some (.vec [evalFdot2S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (b.getD 0 .vUndef) (b.getD 1 .vUndef)])
-  else if fnName == "air.dot.v3f32" then
+  else if fnName == "air.dot.v3f32" || fnName == "air.dot.v3f16" then
     let a := (args.getD 0 (.vec [])).asVec
     let b := (args.getD 1 (.vec [])).asVec
     some (.vec [evalFdot3S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (a.getD 2 .vUndef)
                              (b.getD 0 .vUndef) (b.getD 1 .vUndef) (b.getD 2 .vUndef)])
-  else if fnName == "air.dot.v4f32" then
+  else if fnName == "air.dot.v4f32" || fnName == "air.dot.v4f16" then
     let a := (args.getD 0 (.vec [])).asVec
     let b := (args.getD 1 (.vec [])).asVec
     some (.vec [evalFdot4S O (a.getD 0 .vUndef) (a.getD 1 .vUndef) (a.getD 2 .vUndef) (a.getD 3 .vUndef)

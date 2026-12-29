@@ -244,6 +244,8 @@ public:
   u32 getOrAddConstInt(u32 typeId, i64 val);
   u32 getOrAddConstFloat(float val);
   u32 getOrAddConstFloatVec(std::span<const float> elems);
+  u32 getOrAddConstHalf(u16 halfBits);
+  u32 getOrAddConstHalfVec(std::span<const u16> elems);
   u32 getOrAddConstIntVec(std::span<const i32> elems);
 
   u32 mdString(std::string s);
@@ -451,6 +453,26 @@ struct AirEmitState {
   u32 cUndefF32x2 = 0u;
   u32 cUndefF32x3 = 0u;
   u32 cUndefF32x4 = 0u;
+  bool hasAnyLiveFloat16 = false;
+  u32 cZeroF16 = 0u;
+  u32 cZeroF16x2 = 0u;
+  u32 cZeroF16x3 = 0u;
+  u32 cZeroF16x4 = 0u;
+  u32 cOneF16 = 0u;
+  u32 cOneF16x2 = 0u;
+  u32 cOneF16x3 = 0u;
+  u32 cOneF16x4 = 0u;
+  u32 cHalfF16 = 0u;
+  u32 cHalfF16x2 = 0u;
+  u32 cHalfF16x3 = 0u;
+  u32 cHalfF16x4 = 0u;
+  u32 cNegZeroF16 = 0u;
+  u32 cNegZeroF16x2 = 0u;
+  u32 cNegZeroF16x3 = 0u;
+  u32 cNegZeroF16x4 = 0u;
+  u32 cUndefF16x2 = 0u;
+  u32 cUndefF16x3 = 0u;
+  u32 cUndefF16x4 = 0u;
   u32 cUndefOutStruct = 0u;
   u32 cZeroI32 = 0u;
   u32 cOneI32 = 0u;
@@ -538,22 +560,27 @@ struct AirEmitState {
   u32 oneF32ForLanes(u8 lanes) const noexcept;
   u32 halfF32ForLanes(u8 lanes) const noexcept;
   u32 negZeroF32ForLanes(u8 lanes) const noexcept;
+  u32 zeroFloatForLanes(u8 lanes, bool isF16) const noexcept;
+  u32 oneFloatForLanes(u8 lanes, bool isF16) const noexcept;
+  u32 halfFloatForLanes(u8 lanes, bool isF16) const noexcept;
+  u32 negZeroFloatForLanes(u8 lanes, bool isF16) const noexcept;
   u32 log2eF32ForLanes(u8 lanes) const noexcept;
   u32 fltMaxF32ForLanes(u8 lanes) const noexcept;
   u32 negFltMaxF32ForLanes(u8 lanes) const noexcept;
   u32 undefF32ForLanes(u8 lanes) const noexcept;
-  u32 getValForMask(u32 bbIdx, u32 id, u8 wantMask);
+  u32 undefFloatForLanes(u8 lanes, bool isF16) const noexcept;
+  u32 getValForMask(u32 bbIdx, u32 id, u8 wantMask, bool preserveFloat16 = false);
   u32 laneConstI32(u32 idx);
 
   u32 emitInstr(u32 bbIdx, u32 code, bool producesVal, std::vector<u64> rawOps,
                 std::vector<bool> relFlags);
   u32 emitCall(u32 bbIdx, u32 fnIdx, bool producesVal, std::initializer_list<u32> argAbsVals);
   u32 emitBinop(u32 bbIdx, u32 binopCode, u32 lhsAbs, u32 rhsAbs, bool fpFastMath = false);
-  u32 emitFneg(u32 bbIdx, u32 srcAbs, u8 lanes);
+  u32 emitFneg(u32 bbIdx, u32 srcAbs, u8 lanes, bool isF16 = false);
   u32 emitSelect(u32 bbIdx, u32 condAbs, u32 trueAbs, u32 falseAbs);
   u32 emitFcmp(u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs);
   u32 emitIcmp(u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs);
-  u32 emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes);
+  u32 emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes, bool isF16 = false);
   u32 emitSplatBool(u32 bbIdx, u32 scalarAbs, u8 lanes);
   u32 emitSplatInt(u32 bbIdx, u32 scalarAbs, u8 lanes);
   u32 getValAsF32(u32 bbIdx, u32 id);

@@ -334,6 +334,7 @@ theorem symVClosed_symAirConst (consts : Array AirConst) :
       | cUndef _ => simp [List.all_replicate, symSClosed, sUndef]
       | cInt _ isBool => cases isBool <;> rfl
       | cF32 _ => rfl
+      | cF16 _ => rfl
       | cAgg elems =>
         rw [List.all_eq_true]
         intro s hs
@@ -349,7 +350,12 @@ private theorem symVClosed_pureConstSymForIr (m : IrModule) (id : Nat) (cs : Sym
   | some inst =>
     simp only [hi] at h
     cases hp : inst.payload with
-    | constFloat _ | constFloat4 _ _ _ _ | constInt _ | constUInt _ | constBool _ =>
+    | constFloat _ | constFloat4 _ _ _ _ =>
+      simp only [hp] at h
+      by_cases hTy : (inst.ty.scalar == .float16) = true
+      · simp only [hTy, ↓reduceIte, Option.some.injEq] at h; rw [← h]; rfl
+      · simp only [hTy, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h; rw [← h]; rfl
+    | constInt _ | constUInt _ | constBool _ =>
       simp only [hp] at h; cases h; rfl
     | loadConstFloat idx rel =>
       simp only [hp] at h
@@ -493,7 +499,7 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
           match m.insts[i]? with
           | none => acc
           | some inst =>
-            if inst.dead || !inst.ty.isFloat then acc
+            if inst.dead || inst.ty.scalar != .float32 then acc
             else
               let row : Array Nat := (List.range inst.ty.lanes).toArray.map fun lane =>
                 match inst.payload with
@@ -600,7 +606,7 @@ private theorem computeVlkStep_oob (m : IrModule) (cur : Array (Array Nat))
       | none => exact hAcc id lane hge
       | some inst =>
         dsimp only
-        cases (inst.dead || !inst.ty.isFloat) with
+        cases (inst.dead || inst.ty.scalar != .float32) with
         | true => exact hAcc id lane hge
         | false =>
           by_cases heq : id = i
@@ -2057,12 +2063,37 @@ private theorem evalIrSampleVal_len (O : ExtOracle) (mm : MathMode) (cfg : IrMod
             simp only [↓reduceIte]
             cases sd.isDepth with
             | true => simp
-            | false => cases sd.isHalf <;> simp [hSmp]
+            | false => cases sd.isHalf <;> cases (outScalar == .float16) <;> simp [hSmp]
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte]
             cases sd.isDepth with
             | true => simp
-            | false => cases sd.isHalf <;> simp [hSmp]
+            | false => cases sd.isHalf <;> cases (outScalar == .float16) <;> simp [hSmp]
+
+private theorem getValF32_len (O : ExtOracle) (t : Option ScalarType) (v : VecVal) :
+    (match t with
+     | some .float16 => v.map (toF32 O)
+     | _ => v).length = v.length := by
+  cases t with
+  | none => rfl
+  | some s => cases s <;> simp [List.length_map]
+
+private theorem getValF16_len (O : ExtOracle) (t : Option ScalarType) (v : VecVal) :
+    (match t with
+     | some .float32 => v.map (toF16 O)
+     | _ => v).length = v.length := by
+  cases t with
+  | none => rfl
+  | some s => cases s <;> simp [List.length_map]
+
+private theorem rdVal_len (O : ExtOracle) (t : Option ScalarType) (v : VecVal) (f16 : Bool) :
+    (if f16 then v
+     else match t with
+       | some .float16 => v.map (toF32 O)
+       | _ => v).length = v.length := by
+  cases f16 with
+  | true => rfl
+  | false => exact getValF32_len O t v
 
 theorem evalIrInstNonPhi_val_len (O : ExtOracle) (mm : MathMode) (m : IrModule)
     (env : RuntimeEnv) (hEnv : envWellTyped O m.toCfg env)
@@ -2096,10 +2127,14 @@ theorem evalIrInstNonPhi_val_len (O : ExtOracle) (mm : MathMode) (m : IrModule)
   unfold evalIrInstNonPhi
   cases hp : inst.payload with
   | storeScratch _ _ _ _ | discard _ | storeOutput _ _ | phi _ => trivial
-  | constFloat _ | constInt _ | constUInt _ | constBool _ | loadConstBool _
-  | loadFunctionConstant _ | extractLane _ _ =>
-    simp only [hp, beq_iff_eq] at hLnOk ⊢; simp [setVal, hLnOk]
+  | constFloat _ =>
+    simp only [hp, beq_iff_eq] at hLnOk ⊢
+    cases (inst.ty.scalar == .float16) <;> simp [setVal, hLnOk]
   | constFloat4 _ _ _ _ =>
+    simp only [hp, beq_iff_eq] at hLnOk ⊢
+    cases (inst.ty.scalar == .float16) <;> simp [setVal, hLnOk]
+  | constInt _ | constUInt _ | constBool _ | loadConstBool _
+  | loadFunctionConstant _ | extractLane _ _ =>
     simp only [hp, beq_iff_eq] at hLnOk ⊢; simp [setVal, hLnOk]
   | loadConstInt _ =>
     simp only [hp, beq_iff_eq] at hLnOk ⊢; simp [setVal, hLnOk, hCF]
@@ -2152,22 +2187,39 @@ theorem evalIrInstNonPhi_val_len (O : ExtOracle) (mm : MathMode) (m : IrModule)
     simp only [setVal, beq_self_eq_true, ↓reduceIte]
     exact evalIrLoadInput_len O mm m.toCfg env iid inst.ty hInLen hLnOk
   | unaryOp op src =>
-    rcases hUnfold src (hReadsLen src (by simp [hp, irInstReads])) with ⟨rs, hrs, hrl, hil⟩
+    rcases hUnfold src (hReadsLen src (by simp [hp, irInstReads])) with ⟨rs, _, hrl, hil⟩
     simp only [hp, beq_iff_eq] at hLnOk ⊢
-    simp only [setVal, beq_self_eq_true, ↓reduceIte, List.length_map, hrs, Option.map_some]
-    cases (op == .castF16ToF32) <;> cases rs.ty.scalar <;> simp [hrl, ← hil, hLnOk]
+    simp only [setVal, beq_self_eq_true, ↓reduceIte, List.length_map]
+    by_cases h1 : (op == .castF16ToF32) = true
+    · simp only [h1, ↓reduceIte]
+      split <;> simp [List.length_map, hrl, ← hil, hLnOk]
+    · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+      by_cases h2 : (op == .castF32ToF16) = true
+      · simp only [h2, ↓reduceIte]
+        split <;> simp [List.length_map, hrl, ← hil, hLnOk]
+      · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+        cases (inst.ty.scalar == .float16)
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          split <;> simp [List.length_map, hrl, ← hil, hLnOk]
+        · simp only [↓reduceIte, hrl, ← hil, hLnOk]
   | binaryOp op lhs rhs =>
     simp only [hp] at hLnOk ⊢
     cases op with
-    | dp2 | dp3 | dp4 | crs =>
+    | dp2 | dp3 | dp4 =>
       simp only [beq_iff_eq] at hLnOk
       simp [setVal, hLnOk]
+    | crs =>
+      simp only [beq_iff_eq] at hLnOk
+      cases (inst.ty.scalar == .float16) <;> simp [setVal, hLnOk]
     | _ =>
       simp only [Bool.and_eq_true, beq_iff_eq] at hLnOk
-      rcases hUnfold lhs (hReadsLen lhs (by simp [hp, irInstReads])) with ⟨rl, hrl, hll, hil⟩
-      rcases hUnfold rhs (hReadsLen rhs (by simp [hp, irInstReads])) with ⟨rr, hrr, hrrl, hir⟩
-      simp only [setVal, beq_self_eq_true, ↓reduceIte, List.length_zipWith, hrl, hrr, Option.map_some]
-      cases rl.ty.scalar <;> cases rr.ty.scalar <;> simp [hll, hrrl, ← hil, ← hir, ← hLnOk.1, ← hLnOk.2]
+      rcases hUnfold lhs (hReadsLen lhs (by simp [hp, irInstReads])) with ⟨rl, _, hll, hil⟩
+      rcases hUnfold rhs (hReadsLen rhs (by simp [hp, irInstReads])) with ⟨rr, _, hrrl, hir⟩
+      simp only [setVal, beq_self_eq_true, ↓reduceIte, List.length_zipWith]
+      split
+      · simp [hll, hrrl, ← hil, ← hir, ← hLnOk.1, ← hLnOk.2]
+      · split <;> split <;>
+          simp [List.length_map, hll, hrrl, ← hil, ← hir, ← hLnOk.1, ← hLnOk.2]
   | ternaryOp op a b c =>
     simp only [hp] at hLnOk ⊢
     cases op with
@@ -2175,35 +2227,50 @@ theorem evalIrInstNonPhi_val_len (O : ExtOracle) (mm : MathMode) (m : IrModule)
       simp only [beq_iff_eq] at hLnOk
       simp [setVal, hLnOk]
     | select =>
-      rcases hUnfold a (hReadsLen a (by simp [hp, irInstReads])) with ⟨ra, hra, hral, hia⟩
-      rcases hUnfold b (hReadsLen b (by simp [hp, irInstReads])) with ⟨rb, hrb, hrbl, hib⟩
-      rcases hUnfold c (hReadsLen c (by simp [hp, irInstReads])) with ⟨rc, hrc, hrcl, hic⟩
+      rcases hUnfold a (hReadsLen a (by simp [hp, irInstReads])) with ⟨ra, _, hral, hia⟩
+      rcases hUnfold b (hReadsLen b (by simp [hp, irInstReads])) with ⟨rb, _, hrbl, hib⟩
+      rcases hUnfold c (hReadsLen c (by simp [hp, irInstReads])) with ⟨rc, _, hrcl, hic⟩
       have hAL : (st.vals a).length = irLanes m a := by rw [hral, hia]
       by_cases h1 : (irLanes m a == 1) = true
       · simp only [h1, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hLnOk
         have h1' : ((st.vals a).length == 1) = true := by rw [hAL]; exact h1
-        simp only [h1', ↓reduceIte, hrb, hrc, Option.map_some]
+        simp only [h1', ↓reduceIte]
         cases (st.vals a).getD 0 .vUndef with
         | vBool bv =>
           cases bv with
-          | true => cases rb.ty.scalar <;> simp [setVal, hrbl, ← hib, ← hLnOk.1]
-          | false => cases rc.ty.scalar <;> simp [setVal, hrcl, ← hic, ← hLnOk.2]
+          | true =>
+            simp only [setVal, beq_self_eq_true, ↓reduceIte]
+            cases (inst.ty.scalar == .float16)
+            · simp only [Bool.false_eq_true, ↓reduceIte]; split <;> simp [List.length_map, hrbl, ← hib, ← hLnOk.1]
+            · simp only [↓reduceIte, hrbl, ← hib, ← hLnOk.1]
+          | false =>
+            simp only [setVal, beq_self_eq_true, ↓reduceIte]
+            cases (inst.ty.scalar == .float16)
+            · simp only [Bool.false_eq_true, ↓reduceIte]; split <;> simp [List.length_map, hrcl, ← hic, ← hLnOk.2]
+            · simp only [↓reduceIte, hrcl, ← hic, ← hLnOk.2]
         | _ =>
-          cases rb.ty.scalar <;> simp [setVal, hrbl, ← hib, ← hLnOk.1]
+          simp only [setVal, beq_self_eq_true, ↓reduceIte, List.length_replicate]
+          cases (inst.ty.scalar == .float16)
+          · simp only [Bool.false_eq_true, ↓reduceIte]; split <;> simp [List.length_map, hrbl, ← hib, ← hLnOk.1]
+          · simp only [↓reduceIte, hrbl, ← hib, ← hLnOk.1]
       · simp only [h1, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at hLnOk
         have h1' : ((st.vals a).length == 1) = false := by rw [hAL]; exact Bool.eq_false_iff.mpr h1
-        simp only [h1', Bool.false_eq_true, ↓reduceIte, setVal, beq_self_eq_true,
-                   hZ3, hrb, hrc, Option.map_some]
-        cases rb.ty.scalar <;> cases rc.ty.scalar <;>
-          simp [hAL, hrbl, hrcl, ← hib, ← hic, ← hLnOk.1.1, ← hLnOk.1.2, ← hLnOk.2]
+        simp only [h1', Bool.false_eq_true, ↓reduceIte, setVal, beq_self_eq_true, hZ3]
+        cases (inst.ty.scalar == .float16)
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          split <;> split <;> simp [List.length_map, hAL, hrbl, hrcl, ← hib, ← hic, ← hLnOk.1.1, ← hLnOk.1.2, ← hLnOk.2]
+        · simp only [↓reduceIte, hAL, hrbl, hrcl, ← hib, ← hic, ← hLnOk.1.1, ← hLnOk.1.2, ← hLnOk.2]; simp
     | mad | lrp | cmp | cnd =>
       simp only [Bool.and_eq_true, beq_iff_eq] at hLnOk
-      rcases hUnfold a (hReadsLen a (by simp [hp, irInstReads])) with ⟨ra, hra, hral, hia⟩
-      rcases hUnfold b (hReadsLen b (by simp [hp, irInstReads])) with ⟨rb, hrb, hrbl, hib⟩
-      rcases hUnfold c (hReadsLen c (by simp [hp, irInstReads])) with ⟨rc, hrc, hrcl, hic⟩
-      simp only [setVal, beq_self_eq_true, ↓reduceIte, hZ3, hra, hrb, hrc, Option.map_some]
-      cases ra.ty.scalar <;> cases rb.ty.scalar <;> cases rc.ty.scalar <;>
-        simp [hral, hrbl, hrcl, ← hia, ← hib, ← hic, ← hLnOk.1.1, ← hLnOk.1.2, ← hLnOk.2]
+      rcases hUnfold a (hReadsLen a (by simp [hp, irInstReads])) with ⟨ra, _, hral, hia⟩
+      rcases hUnfold b (hReadsLen b (by simp [hp, irInstReads])) with ⟨rb, _, hrbl, hib⟩
+      rcases hUnfold c (hReadsLen c (by simp [hp, irInstReads])) with ⟨rc, _, hrcl, hic⟩
+      simp only [setVal, beq_self_eq_true, ↓reduceIte, hZ3]
+      cases (inst.ty.scalar == .float16)
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        split <;> split <;> split <;>
+          simp [List.length_map, hral, hrbl, hrcl, ← hia, ← hib, ← hic, ← hLnOk.1.1, ← hLnOk.1.2, ← hLnOk.2]
+      · simp only [↓reduceIte, hral, hrbl, hrcl, ← hia, ← hib, ← hic, ← hLnOk.1.1, ← hLnOk.1.2, ← hLnOk.2]; simp
   | swizzle _ l0 l1 l2 l3 outLanes =>
     simp only [hp, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hLnOk ⊢
     have hSwzLen : ∀ (sv : VecVal),
@@ -2478,7 +2545,9 @@ private theorem symExecIrInst_vals_shape (mm : MathMode) (m : IrModule) (symSt :
             split at hOk
             · rfl
             · exact Bool.noConfusion hOk
-          | constFloat _ | constFloat4 _ _ _ _ | constInt _ | constUInt _ | constBool _
+          | constFloat _ | constFloat4 _ _ _ _ =>
+            dsimp only at hOk ⊢; cases (ty.scalar == .float16) <;> exact ⟨_, rfl⟩
+          | constInt _ | constUInt _ | constBool _
           | loadInput _ | loadConstBool _ | loadRuntimeUniform _ _ _
           | loadFunctionConstant _ | loadVertexStream _ _ _ _ _ => exact ⟨_, rfl⟩
           | loadConstFloat idx' relOpt =>
@@ -2516,80 +2585,73 @@ private theorem symExecIrInst_vals_shape (mm : MathMode) (m : IrModule) (symSt :
             | none => simp only [hR] at hOk; exact Bool.noConfusion hOk
           | unaryOp op src =>
             dsimp only at hOk ⊢
-            cases hR : (if op == .castF16ToF32 then (symIrLookup symSt.vals src).map _ else (symIrLookup symSt.vals src).map _) with
-            | some _ => exact ⟨_, rfl⟩
-            | none => simp only [hR] at hOk; exact Bool.noConfusion hOk
+            split at *
+            · exact ⟨_, rfl⟩
+            · exact Bool.noConfusion hOk
           | binaryOp op lhs rhs =>
             dsimp only at hOk ⊢
-            cases hL : (symIrLookup symSt.vals lhs).map _ with
-            | none => simp only [hL] at hOk; exact Bool.noConfusion hOk
-            | some _ =>
-              cases hR : (symIrLookup symSt.vals rhs).map _ with
-              | none => simp only [hL, hR] at hOk; exact Bool.noConfusion hOk
-              | some _ => cases op <;> exact ⟨_, rfl⟩
+            split at *
+            · cases op <;> exact ⟨_, rfl⟩
+            · exact Bool.noConfusion hOk
           | ternaryOp op aId bId cId =>
             dsimp only at hOk ⊢
-            cases op with
-            | dp2Add =>
-              cases hA : (symIrLookup symSt.vals aId).map _ with
-              | none => simp only [hA] at hOk; exact Bool.noConfusion hOk
-              | some _ =>
-                cases hB : (symIrLookup symSt.vals bId).map _ with
-                | none => simp only [hA, hB] at hOk; exact Bool.noConfusion hOk
-                | some _ =>
-                  cases hC : (symIrLookup symSt.vals cId).map _ with
-                  | none => simp only [hA, hB, hC] at hOk; exact Bool.noConfusion hOk
-                  | some _ => exact ⟨_, rfl⟩
-            | select =>
-              cases hA : symIrLookup symSt.vals aId with
-              | none => simp only [hA] at hOk; exact Bool.noConfusion hOk
-              | some cond =>
-                cases hB : (symIrLookup symSt.vals bId).map _ with
-                | none => simp only [hA, hB] at hOk; exact Bool.noConfusion hOk
-                | some tv =>
-                  cases hC : (symIrLookup symSt.vals cId).map _ with
-                  | none => simp only [hA, hB, hC] at hOk; exact Bool.noConfusion hOk
-                  | some fv =>
-                    simp only [hA, hB, hC] at hOk ⊢
-                    by_cases h1 : (cond.length == 1) = true
-                    · simp only [h1, ↓reduceIte] at hOk ⊢
-                      exact hBindGuard _ _ hOk
-                    · have h1f := Bool.eq_false_iff.mpr h1
-                      simp only [h1f, Bool.false_eq_true, ↓reduceIte]
-                      exact ⟨_, rfl⟩
-            | mad | lrp | cmp | cnd =>
-              cases hA : (symIrLookup symSt.vals aId).map _ with
-              | none => simp only [hA] at hOk; exact Bool.noConfusion hOk
-              | some _ =>
-                cases hB : (symIrLookup symSt.vals bId).map _ with
-                | none => simp only [hA, hB] at hOk; exact Bool.noConfusion hOk
-                | some _ =>
-                  cases hC : (symIrLookup symSt.vals cId).map _ with
-                  | none => simp only [hA, hB, hC] at hOk; exact Bool.noConfusion hOk
-                  | some _ => exact ⟨_, rfl⟩
+            cases hF : (ty.scalar == .float16) <;> simp only [hF, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+            all_goals
+              cases op with
+              | dp2Add =>
+                cases hA : symIrLookup symSt.vals aId <;>
+                  cases hB : symIrLookup symSt.vals bId <;>
+                  cases hC : symIrLookup symSt.vals cId <;>
+                  simp only [hA, hB, hC, Option.map_none, Option.map_some] at hOk ⊢
+                all_goals first | exact ⟨_, rfl⟩ | exact Bool.noConfusion hOk
+              | select =>
+                cases hA : symIrLookup symSt.vals aId <;>
+                  cases hB : symIrLookup symSt.vals bId <;>
+                  cases hC : symIrLookup symSt.vals cId <;>
+                  simp only [hA, hB, hC, Option.map_none, Option.map_some] at hOk ⊢
+                all_goals
+                  first
+                  | exact Bool.noConfusion hOk
+                  | (rename_i cond _ _
+                     by_cases h1 : (cond.length == 1) = true
+                     · simp only [h1, ↓reduceIte] at hOk ⊢; exact hBindGuard _ _ hOk
+                     · simp only [Bool.eq_false_iff.mpr h1, Bool.false_eq_true, ↓reduceIte]
+                       exact ⟨_, rfl⟩)
+              | mad | lrp | cmp | cnd =>
+                cases hA : symIrLookup symSt.vals aId <;>
+                  cases hB : symIrLookup symSt.vals bId <;>
+                  cases hC : symIrLookup symSt.vals cId <;>
+                  simp only [hA, hB, hC, Option.map_none, Option.map_some] at hOk ⊢
+                all_goals first | exact ⟨_, rfl⟩ | exact Bool.noConfusion hOk
           | swizzle src _ _ _ _ _ =>
             dsimp only at hOk ⊢
-            cases hR : (symIrLookup symSt.vals src).map _ with
-            | some sv => simp only [hR] at hOk ⊢; cases (sv.length == 1) <;> exact ⟨_, rfl⟩
-            | none => simp only [hR] at hOk; exact Bool.noConfusion hOk
+            cases hF : (ty.scalar == .float16) <;> simp only [hF, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+            all_goals
+              revert hOk; split <;> intro hOk
+              · rename_i sv _
+                cases (sv.length == 1) <;> exact ⟨_, rfl⟩
+              · exact Bool.noConfusion hOk
           | extractLane src _ =>
             dsimp only at hOk ⊢
-            cases hR : (symIrLookup symSt.vals src).map _ with
-            | some _ => exact ⟨_, rfl⟩
-            | none => simp only [hR] at hOk; exact Bool.noConfusion hOk
+            cases hF : (ty.scalar == .float16) <;> simp only [hF, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+            all_goals
+              revert hOk; split <;> intro hOk
+              · exact ⟨_, rfl⟩
+              · exact Bool.noConfusion hOk
           | constructVec _ _ _ _ _ =>
             dsimp only at hOk ⊢
-            split at hOk
-            · rename_i heq; simp only [heq, ↓reduceIte]; exact ⟨_, rfl⟩
-            · exact Bool.noConfusion hOk
+            cases hF : (ty.scalar == .float16) <;> simp only [hF, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+            all_goals
+              revert hOk; split <;> intro hOk
+              · exact ⟨_, rfl⟩
+              · exact Bool.noConfusion hOk
           | writeMaskMerge baseId valId _ =>
             dsimp only at hOk ⊢
-            cases hB : (symIrLookup symSt.vals baseId).map _ with
-            | none => simp only [hB] at hOk; exact Bool.noConfusion hOk
-            | some _ =>
-              cases hV : (symIrLookup symSt.vals valId).map _ with
-              | none => simp only [hB, hV] at hOk; exact Bool.noConfusion hOk
-              | some _ => exact ⟨_, rfl⟩
+            cases hF : (ty.scalar == .float16) <;> simp only [hF, Bool.false_eq_true, ↓reduceIte] at hOk ⊢
+            all_goals
+              revert hOk; split <;> intro hOk
+              · exact ⟨_, rfl⟩
+              · exact Bool.noConfusion hOk
           | sampleTex sid kind coordId biasOpt ddxOpt ddyOpt _ _ =>
             dsimp only at hOk ⊢
             cases hC : symIrLookup symSt.vals coordId with

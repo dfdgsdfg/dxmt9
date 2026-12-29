@@ -6,6 +6,7 @@ import Dxmt9MslValidator.MslAbi
 import Dxmt9MslValidator.MslLang
 import Dxmt9MslValidator.MslValidator
 import Dxmt9MslValidator.NegativeControls
+import Dxmt9MslValidator.PpNarrowValidator
 import Dxmt9MslValidator.SplitCondBlock
 
 /-!
@@ -120,3 +121,15 @@ open Dxmt9MslValidator
 #print axioms buggy_split_non_unique_pred_rejected
 #print axioms buggy_split_discard_in_then_rejected
 #print axioms pos_split_else_phi_remapped
+
+-- PpNarrowValidator (10)
+#print axioms validatePpNarrow_sound
+#print axioms pos_pp_narrow_hinted_add_accepted
+#print axioms buggy_pp_uv_coord_narrowed_rejected
+#print axioms buggy_pp_rsq_input_narrowed_rejected
+#print axioms buggy_pp_unhinted_alu_narrowed_rejected
+#print axioms buggy_pp_non_exact_f16_const_rejected
+#print axioms buggy_pp_depth_output_narrowed_rejected
+#print axioms buggy_pp_strict_mode_narrowing_rejected
+#print axioms buggy_pp_exp2_arg_chain_narrowed_rejected
+#print axioms buggy_pp_rcp_unbounded_consumer_narrowed_rejected

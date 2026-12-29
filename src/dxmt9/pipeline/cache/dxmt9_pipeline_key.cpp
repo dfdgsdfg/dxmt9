@@ -15,6 +15,7 @@
 #include "shader/service/dxmt9_draw_shader.hpp"
 #include "shader/abi/dxmt9_draw_state.hpp"
 #include "shader/msl/dxmt9_ffp_shaders.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 #include "shader/runtime_abi/dxmt9_shader_runtime_abi.hpp"
 #include "shader/msl/dxmt9_shader_sources.hpp"
 #include "shader/abi/dxmt9_vs_const_banks.hpp"
@@ -54,7 +55,8 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
                                 bool disableAlphaTest, bool disableFog, bool forceTextureWhite,
                                 bool forceSampledDepthWhite, std::string_view fragmentMode,
                                 bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,
-                                bool debugFfpAlpha, bool airShaderBackend) noexcept {
+                                bool debugFfpAlpha, bool airShaderBackend,
+                                bool partialPrecisionFp16) noexcept {
   u64 hash = kFnvOffset;
   hash = mix(hash, kShaderDebugEnvSchemaVersion);
   hash = mix(hash, static_cast<u64>(trimUnusedVaryings));
@@ -72,6 +74,7 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
   hash = mix(hash, static_cast<u64>(debugFfpAlpha));
   hash =
       mix(hash, static_cast<u64>(pipeline::generated::archiveBackendNamespace(airShaderBackend)));
+  hash = mix(hash, static_cast<u64>(partialPrecisionFp16));
   return hash;
 }
 
@@ -93,12 +96,13 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     const bool forceTextureWhiteEnv = util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE");
     const bool forcePixelVFlip = util::getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
     const bool airShaderBackend = shaders::useAirShaderBackend();
+    const bool partialPrecisionFp16 = ir::partialPrecisionFp16Enabled();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
           trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
           disableAlphaTest, disableFog, forceTextureWhite, /*forceSampledDepthWhite=*/false,
           fragmentModeView, forcePixelVFlip, /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
-          /*debugFfpAlpha=*/false, airShaderBackend);
+          /*debugFfpAlpha=*/false, airShaderBackend, partialPrecisionFp16);
     };
     const u64 keyFalse = compute(false);
     const u64 keyTrue = compute(true);
@@ -123,7 +127,8 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
   // ShaderVariantKey::airBackend in the MTL4Archive; enabling
   // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence (F-BACK-4.2).
   const std::string fragmentMode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
-  return pipeline::generated::isProductionArchiveEligible(
+  return !ir::partialPrecisionFp16Enabled() &&
+         pipeline::generated::isProductionArchiveEligible(
       /*trimUnusedVaryings=*/shaders::vsoutTrimEnabled(),
       /*forceFullscreenVertex=*/util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX"),
       /*flipTranslatedVertexY=*/util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y"),

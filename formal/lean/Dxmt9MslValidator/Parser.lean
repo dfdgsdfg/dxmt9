@@ -5,6 +5,7 @@ import Dxmt9MslValidator.AbiValidator
 import Dxmt9MslValidator.MslAbi
 import Dxmt9MslValidator.MslLang
 import Dxmt9MslValidator.MslValidator
+import Dxmt9MslValidator.PpNarrowValidator
 
 /-!
 # Certified MSL & SSA Front-End Validator — `OPT_TRACE_V1`, `ABI_TRACE_V1`, `MSL_TRACE_V1` Parsers
@@ -39,6 +40,13 @@ structure ParsedMslTrace where
   mode : MathMode
   ir : IrModule
   prog : MslProgram
+  deriving Repr
+
+structure ParsedPpTrace where
+  mode : MathMode
+  preIr : IrModule
+  postIr : IrModule
+  witness : PpWitness
   deriving Repr
 
 private def parseModeLine (ln : String) : Except String MathMode :=
@@ -495,5 +503,57 @@ def parseMslTraceV1 (rawLines : List String) : Except String ParsedMslTrace := d
       | other => throw s!"expected END_MSL_BODY, got {other.length} lines"
     | [] => throw "missing MSL_BODY"
   | _ => throw "expected MSL_TRACE_V1 header"
+
+private def parseBoolArray (toks : List String) : Except String (Array Bool) := do
+  let mut out : Array Bool := #[]
+  for t in toks do
+    out := out.push (← parseBoolTok t)
+  return out
+
+private def parsePpWitnessLines (lines : List String) : Except String (PpWitness × List String) := do
+  let mut ppHints : Array Bool := #[]
+  let mut narrowedPre : Array Bool := #[]
+  let mut postToPreVal : Array (Option Nat) := #[]
+  let mut rem := lines
+  let mut done := false
+  while !done do
+    match rem with
+    | [] => throw "missing END_PP_WITNESS"
+    | ln :: tl =>
+      rem := tl
+      match splitToks ln with
+      | ["END_PP_WITNESS"] => done := true
+      | "PP_HINTS" :: nTok :: toks =>
+        let n ← parseNatTok nTok
+        if toks.length != n then throw "PP_HINTS length mismatch"
+        ppHints ← parseBoolArray toks
+      | "NARROWED_PRE" :: nTok :: toks =>
+        let n ← parseNatTok nTok
+        if toks.length != n then throw "NARROWED_PRE length mismatch"
+        narrowedPre ← parseBoolArray toks
+      | "POST_TO_PRE_VAL" :: nTok :: toks =>
+        let n ← parseNatTok nTok
+        if toks.length != n then throw "POST_TO_PRE_VAL length mismatch"
+        postToPreVal ← parseOptNatArray toks
+      | other => throw s!"invalid PP_WITNESS line: {other}"
+  return ({ ppHints, narrowedPre, postToPreVal }, rem)
+
+def parsePpTraceV1 (rawLines : List String) : Except String ParsedPpTrace := do
+  let lines := rawLines.filter (fun s => !s.trimAscii.toString.isEmpty)
+  match lines with
+  | "PP_TRACE_V1" :: modeLn :: "PRE_IR" :: rest0 =>
+    let mode ← parseModeLine modeLn
+    let (preIr, rest1) ← parseIrModuleLines rest0
+    match rest1 with
+    | "POST_IR" :: rest2 =>
+      let (postIr, rest3) ← parseIrModuleLines rest2
+      match rest3 with
+      | "PP_WITNESS" :: rest4 =>
+        let (witness, rest5) ← parsePpWitnessLines rest4
+        if !rest5.isEmpty then throw s!"unexpected trailing lines after END_PP_WITNESS: {rest5.length}"
+        return { mode, preIr, postIr, witness }
+      | _ => throw "expected PP_WITNESS section"
+    | _ => throw "expected POST_IR section"
+  | _ => throw "expected PP_TRACE_V1 header"
 
 end Dxmt9MslValidator

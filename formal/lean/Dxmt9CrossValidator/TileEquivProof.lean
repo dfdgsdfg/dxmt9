@@ -563,7 +563,8 @@ private theorem evalIrInstNonPhi_matched_rel (O : ExtOracle) (mm : MathMode)
     | constFloat fA =>
       unfold evalIrInstNonPhi; dsimp only
       rw [eqB_true hPm]
-      exact statesRel_setVal_matched hRel hNodup hMapped
+      cases (sTy.scalar == .float16) <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
+        exact statesRel_setVal_matched hRel hNodup hMapped
     | _ => cases hPm
   | constFloat4 s0 s1 s2 s3 =>
     cases fPay with
@@ -572,7 +573,8 @@ private theorem evalIrInstNonPhi_matched_rel (O : ExtOracle) (mm : MathMode)
       obtain ⟨⟨⟨h0, h1⟩, h2⟩, h3⟩ := hPm
       unfold evalIrInstNonPhi; dsimp only
       rw [eqB_true h0, eqB_true h1, eqB_true h2, eqB_true h3]
-      exact statesRel_setVal_matched hRel hNodup hMapped
+      cases (sTy.scalar == .float16) <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
+        exact statesRel_setVal_matched hRel hNodup hMapped
     | _ => cases hPm
   | constInt sA =>
     cases fPay with

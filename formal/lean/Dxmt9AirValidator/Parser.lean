@@ -360,6 +360,10 @@ private def parseAirModuleLines (lines : List String) : Except String (AirModule
         | ["CONST", "UNDEF", l] => constants := constants.push (.cUndef (← parseNatTok l))
         | ["CONST", "INT", w, ib] => constants := constants.push (.cInt (← parseU32Tok w) (← parseBoolTok ib))
         | ["CONST", "F32", b] => constants := constants.push (.cF32 (← parseU32Tok b))
+        | ["CONST", "F16", b] =>
+          let n ← parseNatTok b
+          if n > 65535 then throw s!"CONST F16 out of range: {n}"
+          constants := constants.push (.cF16 (UInt16.ofNat n))
         | "CONST" :: "AGG" :: nTok :: toks =>
           let n ← parseNatTok nTok
           if toks.length != n then throw "CONST AGG length mismatch"
