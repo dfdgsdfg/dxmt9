@@ -1863,6 +1863,87 @@ void testLookaheadPendingClearTailAndCoveringRect() {
           "cross-Present lookahead covering pRect clear must set dsDiscardMask |= 2");
 }
 
+void testDeferredCloseWithQueuedLookahead() {
+  // Positive: Chunk 0 carries open pass with pending color+depth stores;
+  // Chunk 1 full-clears color+depth -> finishDeferredPass discards both stores.
+  {
+    ChunkBuilder c0(0u, 1u);
+    c0.bindTargets(0u, 4u);
+    c0.draw();
+    c0.seal();
+    ChunkBuilder c1(0u, 2u);
+    c1.clear(3u);
+    c1.draw();
+    c1.seal();
+
+    DirectMetalEncoder enc;
+    CrossChunkOracleOps ops;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    require(enc.encodeWireChunk(c0.chunk, ops, carry).succeeded && ops.passOpen,
+            "deferred close lookahead positive: Chunk 0 carry");
+    const auto la1 = c1.view();
+    DirectDeferredCloseStats stats{};
+    require(enc.finishDeferredPass(ops, nullptr, std::span<const ChunkLookaheadView>(&la1, 1u),
+                                   PassLoweringMode::Tbdr, &stats),
+            "deferred close lookahead positive: finishDeferredPass");
+    require(!ops.passOpen && stats.discardedColorStores == 1u && stats.discardedDepthStores == 1u,
+            "deferred close lookahead positive: expected color and depth discards");
+    require(enc.encodeWireChunk(c1.chunk, ops, {}).succeeded && ops.sutMem == ops.refMem,
+            "deferred close lookahead positive: Chunk 1 memory mismatch");
+  }
+  // Negative 1: Chunk 1 draws BEFORE clearing -> neither store may be discarded.
+  {
+    ChunkBuilder c0(0u, 1u);
+    c0.bindTargets(0u, 4u);
+    c0.draw();
+    c0.seal();
+    ChunkBuilder c1(0u, 2u);
+    c1.draw();
+    c1.clear(3u);
+    c1.draw();
+    c1.seal();
+
+    DirectMetalEncoder enc;
+    CrossChunkOracleOps ops;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    require(enc.encodeWireChunk(c0.chunk, ops, carry).succeeded && ops.passOpen,
+            "deferred close lookahead neg1: Chunk 0 carry");
+    const auto la1 = c1.view();
+    DirectDeferredCloseStats stats{};
+    require(enc.finishDeferredPass(ops, nullptr, std::span<const ChunkLookaheadView>(&la1, 1u),
+                                   PassLoweringMode::Tbdr, &stats),
+            "deferred close lookahead neg1: finishDeferredPass");
+    require(!ops.passOpen && stats.discardedColorStores == 0u && stats.discardedDepthStores == 0u,
+            "deferred close lookahead neg1: draw before clear must retain both stores");
+    require(enc.encodeWireChunk(c1.chunk, ops, {}).succeeded && ops.sutMem == ops.refMem,
+            "deferred close lookahead neg1: Chunk 1 memory mismatch");
+  }
+  // Negative 2: default finishDeferredPass(ops) with empty lookahead stays conservative.
+  {
+    ChunkBuilder c0(0u, 1u);
+    c0.bindTargets(0u, 4u);
+    c0.draw();
+    c0.seal();
+    ChunkBuilder c1(0u, 2u);
+    c1.clear(3u);
+    c1.draw();
+    c1.seal();
+
+    DirectMetalEncoder enc;
+    CrossChunkOracleOps ops;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    require(enc.encodeWireChunk(c0.chunk, ops, carry).succeeded && ops.passOpen,
+            "deferred close lookahead neg2: Chunk 0 carry");
+    require(enc.finishDeferredPass(ops), "deferred close lookahead neg2: finishDeferredPass");
+    require(!ops.passOpen && enc.encodeWireChunk(c1.chunk, ops, {}).succeeded &&
+                ops.sutMem == ops.refMem,
+            "deferred close lookahead neg2: conservative close mismatch");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1880,6 +1961,7 @@ int main(int argc, char** argv) {
   testSurfaceOpFullOverwriteKillsPriorColorStore();
   testPhase1TbdrLivenessProperties();
   testLookaheadPendingClearTailAndCoveringRect();
+  testDeferredCloseWithQueuedLookahead();
   testRandomizedCrossChunkDifferentialOracle();
   std::printf("cross_chunk_render_graph_prop_spec: all properties passed\n");
   return 0;

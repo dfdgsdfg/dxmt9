@@ -346,7 +346,10 @@ public:
              std::span<const DirectWireBufferSnapshot> localBufferSnapshots = {},
              std::span<const DirectInStreamUpload> localInStreamUploads = {}) noexcept {
     reset();
-    if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
+    const bool lookaheadOnly =
+        (recordCount == 0u && initialState.passOpen && !lookaheadChunks.empty());
+    if (!lookaheadOnly &&
+        (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u)) {
       return false;
     }
     ++dagCacheGen_;
@@ -1699,8 +1702,9 @@ public:
       return true;
     };
 
-    if (!scanChunk(slab, handles, recordCount, localBufferSnapshots, localInStreamUploads,
-                   /*inLookahead=*/false, localPrevalidated)) {
+    if (!lookaheadOnly && !scanChunk(slab, handles, recordCount, localBufferSnapshots,
+                                     localInStreamUploads, /*inLookahead=*/false,
+                                     localPrevalidated)) {
       return false;
     }
 

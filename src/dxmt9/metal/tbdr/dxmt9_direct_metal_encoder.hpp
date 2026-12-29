@@ -554,12 +554,21 @@ public:
 // R-BACK-43.4: worker-owned, one persistent state machine per device. The queue
 // binds state() to its Encode thread before use. Reset requires FIFO/GPU
 // quiescence; it is not a render-pass close or a completion-retirement operation.
+struct DirectDeferredCloseStats {
+  std::uint32_t discardedColorStores = 0;
+  std::uint32_t discardedDepthStores = 0;
+  std::uint32_t discardedStencilStores = 0;
+};
+
 class DirectMetalEncoder {
 public:
   DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk, DirectMetalBackendOps& ops,
                                           const DirectEncodeChunkOptions& options);
 
-  bool finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass = nullptr);
+  bool finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass = nullptr,
+                          std::span<const ChunkLookaheadView> lookaheadChunks = {},
+                          PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr,
+                          DirectDeferredCloseStats* outStats = nullptr);
   void noteExternalRenderPassClosed() noexcept;
 
   DirectEncodeState& state() noexcept { return state_; }

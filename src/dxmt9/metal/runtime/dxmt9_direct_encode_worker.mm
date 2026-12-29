@@ -138,7 +138,33 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const auto first = firstDeferredSeq;
     const auto committedSeq = lastDeferredSeq;
     bool deferredOpenedPass = false;
-    const bool passOk = encoder.finishDeferredPass(ops, &deferredOpenedPass);
+    std::array<direct_wire::ChunkLookaheadView, 12> deferredLookahead{};
+    std::span<const direct_wire::ChunkLookaheadView> deferredLookaheadSpan{};
+    if (encoder.state().passOpen &&
+        (encoder.state().pendingColorStoreMask || encoder.state().pendingDsStoreMask) &&
+        !directEncodeResetPending_.load(std::memory_order_acquire)) {
+      (void)directEncodeQueue_.pollSharedCommandIngest();
+      const std::size_t laCount =
+          directEncodeQueue_.peekQueuedWireChunkLookahead(deferredLookahead);
+      deferredLookaheadSpan =
+          std::span<const direct_wire::ChunkLookaheadView>(deferredLookahead.data(), laCount);
+    }
+    direct_wire::DirectDeferredCloseStats deferredCloseStats{};
+    const bool passOk =
+        encoder.finishDeferredPass(ops, &deferredOpenedPass, deferredLookaheadSpan,
+                                   passLoweringMode(), &deferredCloseStats);
+    if (deferredCloseStats.discardedColorStores != 0u) {
+      passLoweringDiscardedColor_.fetch_add(deferredCloseStats.discardedColorStores,
+                                            std::memory_order_relaxed);
+    }
+    if (deferredCloseStats.discardedDepthStores != 0u) {
+      passLoweringDiscardedDepth_.fetch_add(deferredCloseStats.discardedDepthStores,
+                                            std::memory_order_relaxed);
+    }
+    if (deferredCloseStats.discardedStencilStores != 0u) {
+      passLoweringDiscardedStencil_.fetch_add(deferredCloseStats.discardedStencilStores,
+                                              std::memory_order_relaxed);
+    }
     if (const auto deferredStencilElided = ops.takeDeferredUnwrittenStencilElided()) {
       passLoweringUnwrittenStencilElided_.fetch_add(deferredStencilElided,
                                                     std::memory_order_relaxed);
@@ -463,6 +489,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       options.countersEnabled = perf::enabled();
       options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
       options.passLoweringMode = passLoweringMode();
+      if (!chunk.hasReadback) {
+        (void)directEncodeQueue_.pollSharedCommandIngest();
+      }
       const bool canDefer =
           !chunk.hasPresent && !chunk.hasReadback && chunksInOpenCb + 1 < kMaxChunksPerCb &&
           passesInOpenCb < kMaxPassesPerCb && inPassQueriesInOpenCb < kMaxInPassQueriesPerCb &&
@@ -478,9 +507,6 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (chunk.hasPresent && !chunk.hasReadback &&
           !directEncodeResetPending_.load(std::memory_order_acquire)) {
         waitWorkerGpuInFlightPresentLimit(chunk.presentOrdinal, kMaxGpuInFlightPresents);
-      }
-      if (!chunk.hasReadback) {
-        (void)directEncodeQueue_.pollSharedCommandIngest();
       }
       std::array<direct_wire::ChunkLookaheadView, 12> lookahead{};
       const std::size_t lookaheadCount = directEncodeQueue_.peekQueuedWireChunkLookahead(lookahead);
