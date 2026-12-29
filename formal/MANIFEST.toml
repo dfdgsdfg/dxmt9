@@ -137,6 +137,7 @@ required_files = [
   "Dxmt9Semantics/D3dbcSemantics.lean",
   "Dxmt9Semantics/FfpSemantics.lean",
   "Dxmt9Semantics/OptSemantics.lean",
+  "Dxmt9Semantics/PpNarrowPolicySemantics.lean",
   "Dxmt9Semantics/StateBlockSemantics.lean",
   "Dxmt9Semantics/FvfTopologySemantics.lean",
   "Dxmt9Semantics/AirCacheFp16Semantics.lean",
@@ -200,6 +201,7 @@ proof_modules = [
   "Dxmt9Semantics/D3dbcSemantics.lean",
   "Dxmt9Semantics/FfpSemantics.lean",
   "Dxmt9Semantics/OptSemantics.lean",
+  "Dxmt9Semantics/PpNarrowPolicySemantics.lean",
   "Dxmt9Semantics/StateBlockSemantics.lean",
   "Dxmt9Semantics/FvfTopologySemantics.lean",
   "Dxmt9Semantics/AirCacheFp16Semantics.lean",
@@ -654,6 +656,13 @@ target = "src/dxmt9/shader/generated/dxmt9_opt_tables.generated.hpp"
 domain = "shader"
 lean_module = "Dxmt9Semantics.OptSemantics"
 requirements = ["R-VERIF-28"]
+
+[[generated_header]]
+key = "pp_narrow_tables"
+target = "src/dxmt9/shader/generated/dxmt9_pp_narrow_tables.generated.hpp"
+domain = "shader"
+lean_module = "Dxmt9Semantics.PpNarrowPolicySemantics"
+requirements = ["R-VERIF-28", "F-SHADER-4.1"]
 
 [[generated_header]]
 key = "config_policy"
@@ -1196,6 +1205,7 @@ lean_modules = [
   "Dxmt9Semantics.D3dbcSemantics",
   "Dxmt9Semantics.FfpSemantics",
   "Dxmt9Semantics.OptSemantics",
+  "Dxmt9Semantics.PpNarrowPolicySemantics",
   "Dxmt9Semantics.AirCacheFp16Semantics",
   "Dxmt9Semantics.FfpLightingSemantics",
   "Dxmt9Semantics.ShaderControlFlowSemantics",
@@ -1240,6 +1250,7 @@ generated_headers = [
   "src/dxmt9/shader/generated/dxmt9_sm3_varying_tables.generated.hpp",
   "src/dxmt9/shader/generated/dxmt9_shader_semantics_tables.generated.hpp",
   "src/dxmt9/shader/generated/dxmt9_opt_tables.generated.hpp",
+  "src/dxmt9/shader/generated/dxmt9_pp_narrow_tables.generated.hpp",
 ]
 bound_sources = [
   "src/dxmt9/shader/abi/dxmt9_shader_varying_linkage.hpp",

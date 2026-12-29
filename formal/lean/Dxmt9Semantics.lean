@@ -9,6 +9,7 @@ import Dxmt9Semantics.ResourceCopySemantics
 import Dxmt9Semantics.D3dbcSemantics
 import Dxmt9Semantics.FfpSemantics
 import Dxmt9Semantics.OptSemantics
+import Dxmt9Semantics.PpNarrowPolicySemantics
 import Dxmt9Semantics.StateBlockSemantics
 import Dxmt9Semantics.FvfTopologySemantics
 import Dxmt9Semantics.AirCacheFp16Semantics

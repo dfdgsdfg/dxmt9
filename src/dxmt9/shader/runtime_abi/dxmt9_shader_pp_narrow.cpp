@@ -1,7 +1,9 @@
+// @formal-binding: domain=shader lean=Dxmt9Semantics.PpNarrowPolicySemantics
 // @formal-binding: domain=shader lean=Dxmt9MslValidator.PpNarrowValidator
 #include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 
 #include "config/config.hpp"
+#include "shader/generated/dxmt9_pp_narrow_tables.generated.hpp"
 #include "shader/ir/dxmt9_shader_ir_trace.hpp"
 #include "util_overloaded.hpp"
 
@@ -23,6 +25,24 @@ namespace {
 
 using ::dxmt9::util::Overloaded;
 
+static_assert(static_cast<std::uint32_t>(UnaryKind::Neg) == 0u);
+static_assert(static_cast<std::uint32_t>(UnaryKind::Rcp) == 2u);
+static_assert(static_cast<std::uint32_t>(UnaryKind::Saturate) == 13u);
+static_assert(static_cast<std::uint32_t>(UnaryKind::CastF32ToF16) == 17u);
+static_assert(static_cast<std::uint32_t>(UnaryKind::IntToFloat) == 20u);
+static_assert(static_cast<std::uint32_t>(UnaryKind::Not) == 21u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Add) == 0u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Div) == 3u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Pow) == 6u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Slt) == 7u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Eq) == 9u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Le) == 14u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Dp2) == 15u);
+static_assert(static_cast<std::uint32_t>(BinaryKind::Crs) == 18u);
+static_assert(static_cast<std::uint32_t>(TernaryKind::Mad) == 0u);
+static_assert(static_cast<std::uint32_t>(TernaryKind::Dp2Add) == 4u);
+static_assert(static_cast<std::uint32_t>(TernaryKind::Select) == 5u);
+
 bool parseEnvBoolDefaultFalse(const char* name) noexcept {
   const auto val = util::getenvOptionalString(name);
   if (!val || val->empty()) return false;
@@ -35,100 +55,45 @@ bool parseEnvBoolDefaultFalse(const char* name) noexcept {
 }
 
 bool isCmpBinary(BinaryKind op) noexcept {
-  switch (op) {
-    case BinaryKind::Eq:
-    case BinaryKind::Ne:
-    case BinaryKind::Gt:
-    case BinaryKind::Ge:
-    case BinaryKind::Lt:
-    case BinaryKind::Le:
-      return true;
-    default:
-      return false;
-  }
+  return generated::ppIsCmpBinaryOrd(static_cast<std::uint32_t>(op));
 }
 
 bool isFp16SafeUnary(UnaryKind op) noexcept {
-  return op == UnaryKind::Neg || op == UnaryKind::Abs || op == UnaryKind::Saturate;
+  return generated::ppIsFp16SafeUnaryOrd(static_cast<std::uint32_t>(op));
 }
 
 bool isFp16SafeBinary(BinaryKind op) noexcept {
-  switch (op) {
-    case BinaryKind::Add:
-    case BinaryKind::Sub:
-    case BinaryKind::Mul:
-    case BinaryKind::Min:
-    case BinaryKind::Max:
-    case BinaryKind::Slt:
-    case BinaryKind::Sge:
-    case BinaryKind::Dp2:
-    case BinaryKind::Dp3:
-    case BinaryKind::Dp4:
-    case BinaryKind::Crs:
-      return true;
-    default:
-      return false;
-  }
+  return generated::ppIsFp16SafeBinaryOrd(static_cast<std::uint32_t>(op));
 }
 
 bool isFp16SafeTernary(TernaryKind op) noexcept {
-  switch (op) {
-    case TernaryKind::Mad:
-    case TernaryKind::Lrp:
-    case TernaryKind::Cmp:
-    case TernaryKind::Cnd:
-    case TernaryKind::Dp2Add:
-    case TernaryKind::Select:
-      return true;
-  }
-  return false;
+  return generated::ppIsFp16SafeTernaryOrd(static_cast<std::uint32_t>(op));
 }
 
 bool isPrecisionHazardUnary(UnaryKind op) noexcept {
-  switch (op) {
-    case UnaryKind::Rcp:
-    case UnaryKind::Rsq:
-    case UnaryKind::Sqrt:
-    case UnaryKind::Exp2:
-    case UnaryKind::Log2:
-    case UnaryKind::Exp:
-    case UnaryKind::Frc:
-    case UnaryKind::Sin:
-    case UnaryKind::Cos:
-    case UnaryKind::Floor:
-    case UnaryKind::Round:
-    case UnaryKind::Sgn:
-    case UnaryKind::Ddx:
-    case UnaryKind::Ddy:
-    case UnaryKind::IntToFloat:
-    case UnaryKind::FloatToInt:
-      return true;
-    default:
-      return false;
-  }
+  return generated::ppIsPrecisionHazardUnaryOrd(static_cast<std::uint32_t>(op));
 }
 
 bool isPrecisionHazardBinary(BinaryKind op) noexcept {
-  return op == BinaryKind::Div || op == BinaryKind::Pow;
+  return generated::ppIsPrecisionHazardBinaryOrd(static_cast<std::uint32_t>(op));
 }
 
 bool isUnboundedProducer(const InstPayload& payload) noexcept {
   if (const auto* u = std::get_if<UnaryOp>(&payload)) {
-    return u->op == UnaryKind::Rcp || u->op == UnaryKind::Rsq ||
-           u->op == UnaryKind::Exp2 || u->op == UnaryKind::Exp;
+    return generated::ppIsUnboundedUnaryOrd(static_cast<std::uint32_t>(u->op));
   }
   if (const auto* b = std::get_if<BinaryOp>(&payload)) {
-    return b->op == BinaryKind::Div || b->op == BinaryKind::Pow;
+    return generated::ppIsUnboundedBinaryOrd(static_cast<std::uint32_t>(b->op));
   }
   return false;
 }
 
 bool isRangeClampBarrier(const InstPayload& payload) noexcept {
   if (const auto* u = std::get_if<UnaryOp>(&payload)) {
-    return u->op == UnaryKind::Saturate;
+    return generated::ppIsRangeClampUnaryOrd(static_cast<std::uint32_t>(u->op));
   }
   if (const auto* b = std::get_if<BinaryOp>(&payload)) {
-    return b->op == BinaryKind::Slt || b->op == BinaryKind::Sge;
+    return generated::ppIsRangeClampBinaryOrd(static_cast<std::uint32_t>(b->op));
   }
   return false;
 }
@@ -141,14 +106,14 @@ bool isSampleHalfEligible(const IrModule& mod, const SampleTex& st) noexcept {
   const auto& abi = *mod.abiContract;
   const auto& sd = mod.samplers[st.sampler.id];
   const u32 stage = sd.index;
-  if (abi.findFusedTileInputIndex(stage) >= 0) {
-    return true;
-  }
-  return mod.stage == d3d9bc::D3DShaderStage::Pixel && stage < 16u &&
-         ((abi.halfSampleSafeMask & (1u << stage)) != 0u) &&
-         ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
-         ((abi.shadowCompareUsedMask & (1u << stage)) == 0u) &&
-         !(st.kind == SampleKind::Fetch4 && sd.textureType == core::TextureType::TwoD);
+  const bool hasFusedTile = abi.findFusedTileInputIndex(stage) >= 0;
+  const bool isHalfSafe = mod.stage == d3d9bc::D3DShaderStage::Pixel && stage < 16u &&
+                          ((abi.halfSampleSafeMask & (1u << stage)) != 0u);
+  const bool isDepth = stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u);
+  const bool isShadow = stage < 16u && ((abi.shadowCompareUsedMask & (1u << stage)) != 0u);
+  const bool isFetch4TwoD =
+      st.kind == SampleKind::Fetch4 && sd.textureType == core::TextureType::TwoD;
+  return generated::ppSampleHalfEligible(hasFusedTile, isHalfSafe, isDepth, isShadow, isFetch4TwoD);
 }
 
 bool isExactHalfConst(const IrInstruction& inst) noexcept {
@@ -316,7 +281,9 @@ std::vector<u8> computeHazardMask(const IrModule& mod) {
     if (inst.dead || m4 == 0u) continue;
     std::visit(
         Overloaded{
-            [&](const ExtractLane& ex) { mark(ex.src, static_cast<u8>(1u << (ex.lane & 3u))); },
+            [&](const ExtractLane& ex) {
+              mark(ex.src, generated::ppExtractLaneBackpropMask(m4, ex.lane));
+            },
             [&](const ConstructVec& cv) {
               for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
                 if ((m4 & (1u << k)) != 0u) {
@@ -325,69 +292,27 @@ std::vector<u8> computeHazardMask(const IrModule& mod) {
               }
             },
             [&](const WriteMaskMerge& wm) {
-              const u8 w = static_cast<u8>(wm.mask & 0xfu);
-              mark(wm.base, static_cast<u8>(m4 & (0xfu ^ w)));
-              mark(wm.value, static_cast<u8>(m4 & w));
+              mark(wm.base, generated::ppWriteMaskMergeBackpropBase(m4, wm.mask));
+              mark(wm.value, generated::ppWriteMaskMergeBackpropVal(m4, wm.mask));
             },
             [&](const Swizzle& sw) {
-              u8 srcMask = 0u;
-              for (u8 k = 0u; k < sw.outLanes && k < 4u; ++k) {
-                if ((m4 & (1u << k)) != 0u) {
-                  srcMask |= static_cast<u8>(1u << (sw.lanes[k] & 3u));
-                }
-              }
-              mark(sw.src, srcMask);
+              mark(sw.src, generated::ppSwizzleBackpropMask(m4, sw.lanes[0], sw.lanes[1],
+                                                            sw.lanes[2], sw.lanes[3], sw.outLanes));
             },
             [&](const UnaryOp& u) {
-              if (u.op == UnaryKind::Neg || u.op == UnaryKind::Abs ||
-                  u.op == UnaryKind::Saturate || u.op == UnaryKind::CastF32ToF16 ||
-                  u.op == UnaryKind::CastF16ToF32) {
-                mark(u.src, m4);
-              } else {
-                mark(u.src, 0xfu);
-              }
+              mark(u.src, generated::ppUnaryBackpropMask(static_cast<std::uint32_t>(u.op), m4));
             },
             [&](const BinaryOp& b) {
-              switch (b.op) {
-                case BinaryKind::Add:
-                case BinaryKind::Sub:
-                case BinaryKind::Mul:
-                case BinaryKind::Min:
-                case BinaryKind::Max:
-                case BinaryKind::Slt:
-                case BinaryKind::Sge:
-                  mark(b.lhs, m4);
-                  mark(b.rhs, m4);
-                  break;
-                case BinaryKind::Dp2:
-                  mark(b.lhs, 0x3u);
-                  mark(b.rhs, 0x3u);
-                  break;
-                case BinaryKind::Dp3:
-                case BinaryKind::Crs:
-                  mark(b.lhs, 0x7u);
-                  mark(b.rhs, 0x7u);
-                  break;
-                default:
-                  mark(b.lhs, 0xfu);
-                  mark(b.rhs, 0xfu);
-                  break;
-              }
+              const u8 lm = generated::ppBinaryBackpropMask(static_cast<std::uint32_t>(b.op), m4);
+              mark(b.lhs, lm);
+              mark(b.rhs, lm);
             },
             [&](const TernaryOp& t) {
-              if (t.op == TernaryKind::Select) {
-                mark(t.a, 0xfu);
-                mark(t.b, m4);
-                mark(t.c, m4);
-              } else if (t.op == TernaryKind::Dp2Add) {
-                mark(t.a, 0x3u);
-                mark(t.b, 0x3u);
-                mark(t.c, 0x1u);
-              } else {
-                mark(t.a, m4);
-                mark(t.b, m4);
-                mark(t.c, m4);
-              }
+              const auto ms =
+                  generated::ppTernaryBackpropMasks(static_cast<std::uint32_t>(t.op), m4);
+              mark(t.a, ms.aMask);
+              mark(t.b, ms.bMask);
+              mark(t.c, ms.cMask);
             },
             [&](const Phi& p) {
               for (const auto& [bb, v] : p.incoming) {
@@ -701,12 +626,19 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
           if (isCond || !op.valid() || op.id >= preN) return;
           const auto& defInst = mod.instructions[op.id];
           if (defInst.type.scalar != ScalarType::Float32) return;
-          if (!isAcceptedNonConst(op.id) && !constNarrowable(op.id) &&
-              isExactHalfConstPre[op.id] == 0u) {
+          const bool haveIsF16 = isAcceptedNonConst(op.id) || constNarrowable(op.id);
+          const auto action = generated::ppResolveBoundaryAction(
+              haveIsF16, /*wantIsF16=*/true, isExactHalfConstPre[op.id] != 0u);
+          if (generated::ppBoundaryActionInsertsCast(action)) {
             addIncomingCast(root, op.id);
           }
         });
       } else {
+        auto needsCastToF32 = [](bool srcIsF16) noexcept {
+          return generated::ppBoundaryActionInsertsCast(
+              generated::ppResolveBoundaryAction(srcIsF16, /*wantIsF16=*/false,
+                                                 /*isExactF16Const=*/false));
+        };
         // Check edges leaving an accepted cluster into a non-accepted user.
         if (const auto* bin = std::get_if<BinaryOp>(&inst.payload);
             bin != nullptr && isCmpBinary(bin->op)) {
@@ -716,8 +648,8 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
             // Both narrowed -> 0 boundary casts.
             continue;
           }
-          if (lAcc) addOutgoingCast(uf.find(bin->lhs.id), bin->lhs.id);
-          if (rAcc) addOutgoingCast(uf.find(bin->rhs.id), bin->rhs.id);
+          if (needsCastToF32(lAcc)) addOutgoingCast(uf.find(bin->lhs.id), bin->lhs.id);
+          if (needsCastToF32(rAcc)) addOutgoingCast(uf.find(bin->rhs.id), bin->rhs.id);
           continue;
         }
         if (const auto* so = std::get_if<StoreOutput>(&inst.payload);
@@ -726,12 +658,13 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
           continue;
         }
         if (const auto* u = std::get_if<UnaryOp>(&inst.payload);
-            u != nullptr && u->op == UnaryKind::CastF32ToF16 && u->src.valid() &&
-            isAcceptedNonConst(u->src.id)) {
+            u != nullptr && u->src.valid() &&
+            generated::ppCanElidePreCastF32ToF16(u->op == UnaryKind::CastF32ToF16,
+                                                isAcceptedNonConst(u->src.id))) {
           continue;
         }
         forEachPayloadOperand(inst.payload, [&](ValueId op) {
-          if (op.valid() && isAcceptedNonConst(op.id)) {
+          if (op.valid() && op.id < preN && needsCastToF32(isAcceptedNonConst(op.id))) {
             addOutgoingCast(uf.find(op.id), op.id);
           }
         });
@@ -739,7 +672,10 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     }
     for (const auto& bb : mod.blocks) {
       if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
-        if (cbr->cond.valid() && isAcceptedNonConst(cbr->cond.id)) {
+        const bool condIsF16 = cbr->cond.valid() && isAcceptedNonConst(cbr->cond.id);
+        if (generated::ppBoundaryActionInsertsCast(
+                generated::ppResolveBoundaryAction(condIsF16, /*wantIsF16=*/false,
+                                                   /*isExactF16Const=*/false))) {
           addOutgoingCast(uf.find(cbr->cond.id), cbr->cond.id);
         }
       }
@@ -823,8 +759,9 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     auto& inst = mod.instructions[i];
     if (inst.dead) continue;
     if (const auto* u = std::get_if<UnaryOp>(&inst.payload);
-        u != nullptr && u->op == UnaryKind::CastF32ToF16 && u->src.valid() && u->src.id < preN &&
-        narrowedPre[u->src.id] != 0u) {
+        u != nullptr && u->src.valid() && u->src.id < preN &&
+        generated::ppCanElidePreCastF32ToF16(u->op == UnaryKind::CastF32ToF16,
+                                            narrowedPre[u->src.id] != 0u)) {
       elidedCast[i] = 1u;
       inst.dead = true;
     }
@@ -856,21 +793,29 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
   auto getOrMakeCast = [&](ValueId origId, ScalarType wantScalar) -> ValueId {
     if (!origId.valid() || origId.id >= preN) return origId;
     const ScalarType haveScalar = mod.instructions[origId.id].type.scalar;
-    if (haveScalar == wantScalar) return origId;
+    if ((haveScalar != ScalarType::Float16 && haveScalar != ScalarType::Float32) ||
+        (wantScalar != ScalarType::Float16 && wantScalar != ScalarType::Float32)) {
+      return origId;
+    }
+    const auto action = generated::ppResolveBoundaryAction(
+        haveScalar == ScalarType::Float16, wantScalar == ScalarType::Float16,
+        isExactHalfConstPre[origId.id] != 0u);
     const u8 lanes = mod.instructions[origId.id].type.lanes;
-    if (haveScalar == ScalarType::Float32 && wantScalar == ScalarType::Float16) {
-      if (castToF16[origId.id] != UINT32_MAX) return ValueId{castToF16[origId.id]};
-      const u32 b = defBlock[origId.id];
-      if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
-        placementError = true;
+    switch (action) {
+      case generated::PpBoundaryAction::Keep:
         return origId;
-      }
-      const u32 cid = static_cast<u32>(preN + newCasts.size());
-      IrInstruction castInst{};
-      castInst.result = ValueId{cid};
-      castInst.type = ValueType::f16Ty(lanes);
-      castInst.precision = PrecisionHint::Partial;
-      if (isExactHalfConstPre[origId.id] != 0u) {
+      case generated::PpBoundaryAction::CloneExactF16Literal: {
+        if (castToF16[origId.id] != UINT32_MAX) return ValueId{castToF16[origId.id]};
+        const u32 b = defBlock[origId.id];
+        if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
+          placementError = true;
+          return origId;
+        }
+        const u32 cid = static_cast<u32>(preN + newCasts.size());
+        IrInstruction castInst{};
+        castInst.result = ValueId{cid};
+        castInst.type = ValueType::f16Ty(lanes);
+        castInst.precision = PrecisionHint::Partial;
         castInst.payload = preIr.instructions[origId.id].payload;
         newCasts.push_back(std::move(castInst));
         postToPreVal.push_back(std::nullopt);
@@ -878,41 +823,54 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
         castsAfterInst[origId.id].push_back(cid);
         return ValueId{cid};
       }
-      castInst.payload = UnaryOp{UnaryKind::CastF32ToF16, origId};
-      newCasts.push_back(std::move(castInst));
-      postToPreVal.push_back(std::nullopt);
-      castToF16[origId.id] = cid;
-      if (std::holds_alternative<Phi>(mod.instructions[origId.id].payload)) {
-        castsAfterBlockPhis[b].push_back(cid);
-      } else {
-        castsAfterInst[origId.id].push_back(cid);
+      case generated::PpBoundaryAction::InsertCastF32ToF16: {
+        if (castToF16[origId.id] != UINT32_MAX) return ValueId{castToF16[origId.id]};
+        const u32 b = defBlock[origId.id];
+        if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
+          placementError = true;
+          return origId;
+        }
+        const u32 cid = static_cast<u32>(preN + newCasts.size());
+        IrInstruction castInst{};
+        castInst.result = ValueId{cid};
+        castInst.type = ValueType::f16Ty(lanes);
+        castInst.precision = PrecisionHint::Partial;
+        castInst.payload = UnaryOp{UnaryKind::CastF32ToF16, origId};
+        newCasts.push_back(std::move(castInst));
+        postToPreVal.push_back(std::nullopt);
+        castToF16[origId.id] = cid;
+        if (std::holds_alternative<Phi>(mod.instructions[origId.id].payload)) {
+          castsAfterBlockPhis[b].push_back(cid);
+        } else {
+          castsAfterInst[origId.id].push_back(cid);
+        }
+        ++insertedCasts;
+        return ValueId{cid};
       }
-      ++insertedCasts;
-      return ValueId{cid};
-    }
-    if (haveScalar == ScalarType::Float16 && wantScalar == ScalarType::Float32) {
-      if (castToF32[origId.id] != UINT32_MAX) return ValueId{castToF32[origId.id]};
-      const u32 b = defBlock[origId.id];
-      if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
-        placementError = true;
-        return origId;
+      case generated::PpBoundaryAction::InsertCastF16ToF32: {
+        if (castToF32[origId.id] != UINT32_MAX) return ValueId{castToF32[origId.id]};
+        const u32 b = defBlock[origId.id];
+        if (b >= mod.blocks.size() || structuredCovered[b] == 0u) {
+          placementError = true;
+          return origId;
+        }
+        const u32 cid = static_cast<u32>(preN + newCasts.size());
+        IrInstruction castInst{};
+        castInst.result = ValueId{cid};
+        castInst.type = ValueType::f32Ty(lanes);
+        castInst.precision = PrecisionHint::Full;
+        castInst.payload = UnaryOp{UnaryKind::CastF16ToF32, origId};
+        newCasts.push_back(std::move(castInst));
+        postToPreVal.push_back(std::nullopt);
+        castToF32[origId.id] = cid;
+        if (std::holds_alternative<Phi>(mod.instructions[origId.id].payload)) {
+          castsAfterBlockPhis[b].push_back(cid);
+        } else {
+          castsAfterInst[origId.id].push_back(cid);
+        }
+        ++insertedCasts;
+        return ValueId{cid};
       }
-      const u32 cid = static_cast<u32>(preN + newCasts.size());
-      IrInstruction castInst{};
-      castInst.result = ValueId{cid};
-      castInst.type = ValueType::f32Ty(lanes);
-      castInst.precision = PrecisionHint::Full;
-      castInst.payload = UnaryOp{UnaryKind::CastF16ToF32, origId};
-      newCasts.push_back(std::move(castInst));
-      postToPreVal.push_back(std::nullopt);
-      castToF32[origId.id] = cid;
-      if (std::holds_alternative<Phi>(mod.instructions[origId.id].payload)) {
-        castsAfterBlockPhis[b].push_back(cid);
-      } else {
-        castsAfterInst[origId.id].push_back(cid);
-      }
-      ++insertedCasts;
-      return ValueId{cid};
     }
     return origId;
   };

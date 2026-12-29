@@ -10,6 +10,7 @@
 #include "shader/msl/dxmt9_shader_runtime_msl.hpp"
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 #include "shader/service/dxmt9_shader_translator.hpp"
+#include "shader/generated/dxmt9_pp_narrow_tables.generated.hpp"
 #include "shader/generated/dxmt9_shader_semantics_tables.generated.hpp"
 #include "ssa_opt_diff_abi.h"
 
@@ -3061,6 +3062,80 @@ void runPartialPrecisionFp16UnitTests() {
   }
 }
 
+void runPpNarrowPolicyKernelTests() {
+  using namespace generated;
+  for (std::uint32_t op = 0u; op <= 21u; ++op) {
+    check(!(ppIsFp16SafeUnaryOrd(op) && ppIsPrecisionHazardUnaryOrd(op)),
+          "pp unary safe and hazard sets must be disjoint");
+    check(!(ppIsFp16SafeUnaryOrd(op) && ppIsUnboundedUnaryOrd(op)),
+          "pp unary safe and unbounded sets must be disjoint");
+  }
+  for (std::uint32_t op = 0u; op <= 22u; ++op) {
+    check(!(ppIsFp16SafeBinaryOrd(op) && ppIsPrecisionHazardBinaryOrd(op)),
+          "pp binary safe and hazard sets must be disjoint");
+    check(!(ppIsFp16SafeBinaryOrd(op) && ppIsUnboundedBinaryOrd(op)),
+          "pp binary safe and unbounded sets must be disjoint");
+  }
+  // Lane-aware backprop masks.
+  check(ppExtractLaneBackpropMask(0x5u, 3u) == 0x8u, "pp extract lane backprop");
+  check(ppExtractLaneBackpropMask(0x0u, 3u) == 0x0u, "pp extract lane empty");
+  check(ppWriteMaskMergeBackpropBase(0xfu, 0x8u) == 0x7u &&
+            ppWriteMaskMergeBackpropVal(0xfu, 0x8u) == 0x8u,
+        "pp WriteMaskMerge lane partition");
+  check(ppSwizzleBackpropMask(0x7u, 2u, 1u, 0u, 3u, 4u) == 0x7u,
+        "pp Swizzle .rgb->.bgr backprop");
+  check(ppSwizzleBackpropMask(0x8u, 3u, 3u, 3u, 3u, 4u) == 0x8u,
+        "pp Swizzle .a backprop");
+  check(ppSwizzleBackpropMask(0x0u, 0u, 1u, 2u, 3u, 4u) == 0x0u,
+        "pp Swizzle empty backprop");
+  check(ppUnaryBackpropMask(static_cast<std::uint32_t>(UnaryKind::Saturate), 0x7u) == 0x7u,
+        "pp Unary saturate preserves lane mask");
+  check(ppUnaryBackpropMask(static_cast<std::uint32_t>(UnaryKind::Rcp), 0x1u) == 0xfu,
+        "pp Unary rcp widens lane mask");
+  check(ppBinaryBackpropMask(static_cast<std::uint32_t>(BinaryKind::Dp2), 0x1u) == 0x3u,
+        "pp Binary dp2 mask");
+  check(ppBinaryBackpropMask(static_cast<std::uint32_t>(BinaryKind::Dp3), 0x1u) == 0x7u,
+        "pp Binary dp3 mask");
+  const auto selMasks =
+      ppTernaryBackpropMasks(static_cast<std::uint32_t>(TernaryKind::Select), 0x5u);
+  check(selMasks.aMask == 0xfu && selMasks.bMask == 0x5u && selMasks.cMask == 0x5u,
+        "pp Ternary select masks");
+  const auto dp2aMasks =
+      ppTernaryBackpropMasks(static_cast<std::uint32_t>(TernaryKind::Dp2Add), 0x1u);
+  check(dp2aMasks.aMask == 0x3u && dp2aMasks.bMask == 0x3u && dp2aMasks.cMask == 0x1u,
+        "pp Ternary dp2Add masks");
+
+  // Half-sample, pre-cast elision, and all 4 PpBoundaryAction outcomes.
+  check(ppSampleHalfEligible(true, false, true, true, true),
+        "pp fused tile sample eligible");
+  check(!ppSampleHalfEligible(false, true, true, false, false),
+        "pp depth sample rejected");
+  check(!ppSampleHalfEligible(false, true, false, true, false),
+        "pp shadow sample rejected");
+  check(!ppSampleHalfEligible(false, true, false, false, true),
+        "pp fetch4 2D sample rejected");
+  check(ppSampleHalfEligible(false, true, false, false, false),
+        "pp safe half sample accepted");
+  check(ppCanElidePreCastF32ToF16(true, true) && !ppCanElidePreCastF32ToF16(true, false) &&
+            !ppCanElidePreCastF32ToF16(false, true),
+        "pp pre-cast elision gate");
+
+  check(ppResolveBoundaryAction(false, false, false) == PpBoundaryAction::Keep &&
+            !ppBoundaryActionInsertsCast(PpBoundaryAction::Keep),
+        "pp boundary Keep f32");
+  check(ppResolveBoundaryAction(true, true, true) == PpBoundaryAction::Keep,
+        "pp boundary Keep f16");
+  check(ppResolveBoundaryAction(false, true, true) == PpBoundaryAction::CloneExactF16Literal &&
+            !ppBoundaryActionInsertsCast(PpBoundaryAction::CloneExactF16Literal),
+        "pp boundary CloneExactF16Literal");
+  check(ppResolveBoundaryAction(false, true, false) == PpBoundaryAction::InsertCastF32ToF16 &&
+            ppBoundaryActionInsertsCast(PpBoundaryAction::InsertCastF32ToF16),
+        "pp boundary InsertCastF32ToF16");
+  check(ppResolveBoundaryAction(true, false, true) == PpBoundaryAction::InsertCastF16ToF32 &&
+            ppBoundaryActionInsertsCast(PpBoundaryAction::InsertCastF16ToF32),
+        "pp boundary InsertCastF16ToF32");
+}
+
 }  // namespace
 
 int main() {
@@ -3081,6 +3156,7 @@ int main() {
     runExactPow2DivAndPostAbiDeadBranchTests();
     runSplitHeavyCondBlocksTests();
     runPartialPrecisionFp16UnitTests();
+    runPpNarrowPolicyKernelTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

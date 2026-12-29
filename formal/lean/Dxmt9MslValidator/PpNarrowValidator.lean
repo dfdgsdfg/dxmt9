@@ -2,6 +2,7 @@ import Dxmt9AirValidator.Oracle
 import Dxmt9AirValidator.IrLang
 import Dxmt9AirValidator.SymExecSound
 import Dxmt9MslValidator.OptValidator
+import Dxmt9Semantics.PpNarrowPolicySemantics
 
 /-!
 # Certified `_pp` Selective FP16 Narrowing Validator (`PP_TRACE_V1`)
@@ -31,6 +32,23 @@ Independently certifies `preIr -> postIr` produced by `narrowPartialPrecisionFp1
 namespace Dxmt9MslValidator
 
 open Dxmt9AirValidator
+open Dxmt9Semantics.PpNarrowPolicy
+
+private def unaryKindOrd : UnaryKind → Nat
+  | .neg => 0 | .abs => 1 | .rcp => 2 | .rsq => 3 | .sqrt => 4 | .exp2 => 5
+  | .log2 => 6 | .frc => 7 | .sin => 8 | .cos => 9 | .exp => 10 | .floor => 11
+  | .round => 12 | .saturate => 13 | .sgn => 14 | .ddx => 15 | .ddy => 16
+  | .castF32ToF16 => 17 | .castF16ToF32 => 18 | .floatToInt => 19 | .intToFloat => 20
+  | .not => 21
+
+private def binaryKindOrd : BinaryKind → Nat
+  | .add => 0 | .sub => 1 | .mul => 2 | .div => 3 | .min => 4 | .max => 5
+  | .pow => 6 | .slt => 7 | .sge => 8 | .eq => 9 | .ne => 10 | .gt => 11
+  | .ge => 12 | .lt => 13 | .le => 14 | .dp2 => 15 | .dp3 => 16 | .dp4 => 17
+  | .crs => 18 | .and => 19 | .or => 20 | .bitAnd => 21 | .shr => 22
+
+private def ternaryKindOrd : TernaryKind → Nat
+  | .mad => 0 | .lrp => 1 | .cmp => 2 | .cnd => 3 | .dp2Add => 4 | .select => 5
 
 /-- Untrusted witness emitted by `narrowPartialPrecisionFp16` (`PP_TRACE_V1`). -/
 structure PpWitness where
@@ -65,21 +83,19 @@ private def markIds (mask : Array Bool) (ids : List Nat) : Array Bool :=
   ids.foldl (fun acc id => if id < acc.size then acc.setIfInBounds id true else acc) mask
 
 private def isPrecisionHazardUnary (op : UnaryKind) : Bool :=
-  match op with
-  | .rcp | .rsq | .sqrt | .exp2 | .log2 | .exp | .frc | .sin | .cos
-  | .floor | .round | .sgn | .ddx | .ddy | .intToFloat | .floatToInt => true
-  | _ => false
+  ppIsPrecisionHazardUnaryOrd (unaryKindOrd op)
 
 private def isPrecisionHazardBinary (op : BinaryKind) : Bool :=
-  op == .div || op == .pow
+  ppIsPrecisionHazardBinaryOrd (binaryKindOrd op)
 
 private def isUnboundedProducer : IrPayload → Bool
-  | .unaryOp .rcp _ | .unaryOp .rsq _ | .unaryOp .exp2 _ | .unaryOp .exp _
-  | .binaryOp .div _ _ | .binaryOp .pow _ _ => true
+  | .unaryOp op _ => ppIsUnboundedUnaryOrd (unaryKindOrd op)
+  | .binaryOp op _ _ => ppIsUnboundedBinaryOrd (binaryKindOrd op)
   | _ => false
 
 private def isRangeClampBarrier : IrPayload → Bool
-  | .unaryOp .saturate _ | .binaryOp .slt _ _ | .binaryOp .sge _ _ => true
+  | .unaryOp op _ => ppIsRangeClampUnaryOrd (unaryKindOrd op)
+  | .binaryOp op _ _ => ppIsRangeClampBinaryOrd (binaryKindOrd op)
   | _ => false
 
 private def markLaneIds (mask : Array Nat) (pairs : List (Nat × Nat)) : Array Nat :=
@@ -93,38 +109,29 @@ private def ppBackPropOperands (p : IrPayload) (m : Nat) : List (Nat × Nat) :=
   let m4 := m &&& 0xf
   if m4 == 0 then []
   else match p with
-    | .extractLane src lane => [(src, 1 <<< (lane &&& 3))]
+    | .extractLane src lane =>
+      let lm := ppExtractLaneBackpropMask m4 lane
+      if lm != 0 then [(src, lm)] else []
     | .constructVec e0 e1 e2 e3 cnt =>
       let elems := [e0, e1, e2, e3]
       (List.range (min 4 cnt)).filterMap fun k =>
         if (m4 &&& (1 <<< k)) != 0 then some (elems.getD k 0, 1) else none
     | .writeMaskMerge base val wm =>
-      let w := wm &&& 0xf
-      let baseMask := m4 &&& (0xf ^^^ w)
-      let valMask := m4 &&& w
+      let baseMask := ppWriteMaskMergeBackpropBase m4 wm
+      let valMask := ppWriteMaskMergeBackpropVal m4 wm
       (if baseMask != 0 then [(base, baseMask)] else []) ++
       (if valMask != 0 then [(val, valMask)] else [])
     | .swizzle src x y z w outLanes =>
-      let lanes := [x, y, z, w]
-      let srcMask := (List.range (min 4 outLanes)).foldl (fun acc k =>
-        if (m4 &&& (1 <<< k)) != 0 then acc ||| (1 <<< ((lanes.getD k 0) &&& 3)) else acc) 0
+      let srcMask := ppSwizzleBackpropMask m4 x y z w outLanes
       if srcMask != 0 then [(src, srcMask)] else []
     | .unaryOp op src =>
-      if op == .neg || op == .abs || op == .saturate ||
-         op == .castF32ToF16 || op == .castF16ToF32 then
-        [(src, m4)]
-      else [(src, 0xf)]
+      [(src, ppUnaryBackpropMask (unaryKindOrd op) m4)]
     | .binaryOp op lhs rhs =>
-      match op with
-      | .add | .sub | .mul | .min | .max | .slt | .sge => [(lhs, m4), (rhs, m4)]
-      | .dp2 => [(lhs, 0x3), (rhs, 0x3)]
-      | .dp3 | .crs => [(lhs, 0x7), (rhs, 0x7)]
-      | _ => [(lhs, 0xf), (rhs, 0xf)]
+      let lm := ppBinaryBackpropMask (binaryKindOrd op) m4
+      [(lhs, lm), (rhs, lm)]
     | .ternaryOp op a b c =>
-      match op with
-      | .select => [(a, 0xf), (b, m4), (c, m4)]
-      | .dp2Add => [(a, 0x3), (b, 0x3), (c, 0x1)]
-      | _ => [(a, m4), (b, m4), (c, m4)]
+      let ms := ppTernaryBackpropMasks (ternaryKindOrd op) m4
+      [(a, ms.aMask), (b, ms.bMask), (c, ms.cMask)]
     | .phi incoming => incoming.map fun (_, v) => (v, m4)
     | _ => (irPayloadOperands p).map fun op => (op, 0xf)
 
@@ -204,16 +211,13 @@ def computePpHazardMask (preIr : IrModule) : Array Bool :=
     (Array.replicate preIr.insts.size false)
 
 def isFp16SafeUnary (op : UnaryKind) : Bool :=
-  op == .neg || op == .abs || op == .saturate
+  ppIsFp16SafeUnaryOrd (unaryKindOrd op)
 
 def isFp16SafeBinary (op : BinaryKind) : Bool :=
-  match op with
-  | .add | .sub | .mul | .min | .max | .slt | .sge | .dp2 | .dp3 | .dp4 | .crs => true
-  | _ => false
+  ppIsFp16SafeBinaryOrd (binaryKindOrd op)
 
 def isFp16SafeTernary (op : TernaryKind) : Bool :=
-  match op with
-  | .mad | .lrp | .cmp | .cnd | .dp2Add | .select => true
+  ppIsFp16SafeTernaryOrd (ternaryKindOrd op)
 
 /-- Checks whether pre-IR instruction `i` is legally narrowable to `float16`. -/
 def checkPreInstNarrowAllowed (preIr : IrModule) (hazard : Array Bool)
@@ -238,8 +242,8 @@ def checkPreInstNarrowAllowed (preIr : IrModule) (hazard : Array Bool)
         match preIr.samplers[sid]? with
         | some sd =>
           hinted &&
-          (sd.fusedTileSlot.isSome ||
-            (sd.isHalf && !sd.isDepth && !sd.isShadow && !(kind == .fetch4 && sd.texType == .twoD)))
+          ppSampleHalfEligible sd.fusedTileSlot.isSome sd.isHalf sd.isDepth sd.isShadow
+            (kind == .fetch4 && sd.texType == .twoD)
         | none => false
       | _ => false
 
@@ -256,7 +260,7 @@ def isElidedPreCast (preIr : IrModule) (w : PpWitness) (id : Nat) : Bool :=
   | some inst =>
     if inst.dead then false
     else match inst.payload with
-      | .unaryOp .castF32ToF16 src => w.narrowedPre.getD src false
+      | .unaryOp .castF32ToF16 src => ppCanElidePreCastF32ToF16 true (w.narrowedPre.getD src false)
       | _ => false
   | none => false
 
@@ -295,7 +299,7 @@ def ppOperandMapsTo (preIr : IrModule) (w : PpWitness) (postIr : IrModule)
      | some inst =>
        !inst.dead &&
        (match inst.payload with
-        | .unaryOp .castF32ToF16 src => w.narrowedPre.getD src false && p == src
+        | .unaryOp .castF32ToF16 src => ppCanElidePreCastF32ToF16 true (w.narrowedPre.getD src false) && p == src
         | _ => false)
      | none => false)
   | some none =>

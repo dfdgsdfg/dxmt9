@@ -42,6 +42,9 @@ def main (args : List String) : IO UInt32 := do
   | ["opt_tables"] =>
     stdout.putStr emitOptTablesHeader
     return 0
+  | ["pp_narrow_tables"] =>
+    stdout.putStr emitPpNarrowTablesHeader
+    return 0
   | ["stateblock_tables"] =>
     stdout.putStr emitStateBlockTablesHeader
     return 0
@@ -67,5 +70,5 @@ def main (args : List String) : IO UInt32 := do
     stdout.putStr emitChunkLayoutTablesHeader
     return 0
   | _ =>
-    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|tbdr_pass_tables|pipeline_policy_tables|tracing_policy_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate|config_policy|chunk_layout>"
+    stderr.putStrLn "usage: dxmt9-semantics-codegen <lock_flags|state_tables|tbdr_pass_tables|pipeline_policy_tables|tracing_policy_tables|sm3_varying|resource_copy|shader_semantics|opt_tables|pp_narrow_tables|stateblock_tables|fvf_topology|format_layout|present_params|query_api|shader_validate|config_policy|chunk_layout>"
     return 2
