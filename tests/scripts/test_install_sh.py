@@ -1050,6 +1050,255 @@ class InstallShTests(unittest.TestCase):
             self.assertEqual((ov / "lib/wine/i386-windows/d3d8.dll").read_text(encoding="utf-8"), "cx-orig-d3d8")
             self.assertEqual((ov / "lib/dxvk/i386-windows/d3d8.dll").read_text(encoding="utf-8"), "cx-dxvk-d3d8")
 
+    def test_standalone_wine_prefix_x86_64_install_reinstall_and_uninstall_with_wine_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_d3d8=True)
+            prefix = self._make_prefix(root / "prefix64", None)
+            sys32 = prefix / "drive_c" / "windows" / "system32"
+            wow64 = prefix / "drive_c" / "windows" / "syswow64"
+            sys32.mkdir(parents=True)
+            wow64.mkdir(parents=True)
+            make_synthetic_pe(sys32 / "ntdll.dll", is_64bit=True, machine=0x8664)
+            (sys32 / "d3d9.dll").write_text("orig-sys32-d3d9", encoding="utf-8")
+            (sys32 / "winemetal.dll").write_text("upstream-dxmt-dll", encoding="utf-8")
+            (sys32 / "winemetal.so").write_text("upstream-dxmt-so", encoding="utf-8")
+            (wow64 / "d3d9.dll").write_text("orig-wow64-d3d9", encoding="utf-8")
+            (wow64 / "d3d8.dll").write_text("orig-wow64-d3d8", encoding="utf-8")
+            (prefix / "user.reg").write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
+
+            log_path = root / "wine.log"
+            wine_bin = self._make_stub_wine(root, log_path, query_exists=False)
+            res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    "--wine-prefix",
+                    str(prefix),
+                    "--wine-bin",
+                    str(wine_bin),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((sys32 / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-x64")
+            self.assertEqual((sys32 / "d3d9.dll.dxmt9-bak").read_text(encoding="utf-8"), "orig-sys32-d3d9")
+            self.assertEqual((sys32 / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-wm-x64")
+            self.assertEqual((sys32 / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-x86_64")
+            self.assertEqual((wow64 / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-x86")
+            self.assertEqual((wow64 / "d3d9.dll.dxmt9-bak").read_text(encoding="utf-8"), "orig-wow64-d3d9")
+            self.assertEqual((wow64 / "d3d8.dll").read_text(encoding="utf-8"), "dxmt9-d3d8-x86")
+            self.assertEqual((wow64 / "d3d8.dll.dxmt9-bak").read_text(encoding="utf-8"), "orig-wow64-d3d8")
+            self.assertEqual((wow64 / "winemetal_dxmt9.dll").read_text(encoding="utf-8"), "dxmt9-wm-x86")
+            self.assertEqual((wow64 / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-x86_64")
+            self.assertTrue((prefix / ".dxmt9-prefix").is_file())
+            self.assertEqual((sys32 / "winemetal.dll").read_text(encoding="utf-8"), "upstream-dxmt-dll")
+            self.assertEqual((sys32 / "winemetal.so").read_text(encoding="utf-8"), "upstream-dxmt-so")
+
+            calls = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("DllOverrides" in c and "/v d3d9" in c and "native,builtin" in c for c in calls), msg=calls)
+            self.assertTrue(any("DllOverrides" in c and "/v d3d8" in c and "native,builtin" in c for c in calls), msg=calls)
+            self.assertTrue(any("RetinaMode" in c and "/d N" in c for c in calls), msg=calls)
+
+            # Reinstall with --d3d8 off keeps original d3d9 backups, restores d3d8.dll, deletes d3d8 override.
+            log2 = root / "wine2.log"
+            wine_bin2 = self._make_stub_wine(root, log2, query_exists=False)
+            re_res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    "--wine-prefix",
+                    str(prefix),
+                    "--d3d8",
+                    "off",
+                    "--wine-bin",
+                    str(wine_bin2),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(re_res.returncode, 0, msg=re_res.stderr)
+            self.assertEqual((sys32 / "d3d9.dll.dxmt9-bak").read_text(encoding="utf-8"), "orig-sys32-d3d9")
+            self.assertEqual((wow64 / "d3d8.dll").read_text(encoding="utf-8"), "orig-wow64-d3d8")
+            self.assertFalse((wow64 / "d3d8.dll.dxmt9-bak").exists())
+            calls2 = log2.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("reg delete" in c and "DllOverrides" in c and "/v d3d8" in c for c in calls2), msg=calls2)
+
+            # Uninstall restores originals, deletes managed files & marker, deletes d3d9 override.
+            log3 = root / "wine3.log"
+            wine_bin3 = self._make_stub_wine(root, log3, query_exists=False)
+            un_res = subprocess.run(
+                [
+                    str(bundle / "install.sh"),
+                    "--wine-prefix",
+                    str(prefix),
+                    "--uninstall",
+                    "--wine-bin",
+                    str(wine_bin3),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(un_res.returncode, 0, msg=un_res.stderr)
+            self.assertEqual((sys32 / "d3d9.dll").read_text(encoding="utf-8"), "orig-sys32-d3d9")
+            self.assertEqual((wow64 / "d3d9.dll").read_text(encoding="utf-8"), "orig-wow64-d3d9")
+            self.assertEqual((wow64 / "d3d8.dll").read_text(encoding="utf-8"), "orig-wow64-d3d8")
+            for p in (sys32, wow64):
+                self.assertFalse((p / "winemetal_dxmt9.dll").exists())
+                self.assertFalse((p / "winemetal_dxmt9.so").exists())
+                self.assertFalse((p / "libc++.dll").exists())
+                self.assertFalse((p / "libunwind.dll").exists())
+            self.assertFalse((prefix / ".dxmt9-prefix").exists())
+            self.assertEqual((sys32 / "winemetal.dll").read_text(encoding="utf-8"), "upstream-dxmt-dll")
+            self.assertEqual((sys32 / "winemetal.so").read_text(encoding="utf-8"), "upstream-dxmt-so")
+            calls3 = log3.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("reg delete" in c and "DllOverrides" in c and "/v d3d9" in c for c in calls3), msg=calls3)
+
+    def test_standalone_wine_prefix_arm64_fex_auto_detect_and_offline_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_arm64=True, include_d3d8=True)
+            shutil.rmtree(bundle / "unix" / "x86_64-unix")
+            shutil.rmtree(bundle / "pe" / "x64")
+
+            prefix = root / "prefix_arm64"
+            sys32 = prefix / "drive_c" / "windows" / "system32"
+            wow64 = prefix / "drive_c" / "windows" / "syswow64"
+            sys32.mkdir(parents=True)
+            wow64.mkdir(parents=True)
+            make_synthetic_pe(sys32 / "ntdll.dll", is_64bit=True, machine=0xAA64)
+            (sys32 / "d3d9.dll").write_text("orig-arm64-d3d9", encoding="utf-8")
+            (wow64 / "d3d9.dll").write_text("orig-arm64-wow64-d3d9", encoding="utf-8")
+            (prefix / "system.reg").write_text(
+                "WINE REGISTRY Version 2\n"
+                "\n[Software\\\\Microsoft\\\\Wow64\\\\x86] 1700000000\n"
+                '@="libwow64fex.dll"\n'
+                "\n[System\\\\ControlSet001\\\\Control\\\\Session Manager\\\\Environment] 1700000000\n"
+                '"OS"="Windows_NT"\n',
+                encoding="utf-8",
+            )
+            (prefix / "user.reg").write_text(
+                "WINE REGISTRY Version 2\n"
+                "\n[Software\\\\Wine\\\\DllOverrides] 1700000000\n"
+                "#time=1dd8d22640e01a8\n"
+                '"d3d9"="builtin"\n',
+                encoding="utf-8",
+            )
+
+            offline_env = {"PATH": "/usr/bin:/bin", "HOME": str(root)}
+            res = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(prefix)],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((sys32 / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-arm64x")
+            self.assertEqual((sys32 / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-aarch64")
+            self.assertEqual((wow64 / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-x86")
+            self.assertEqual((wow64 / "d3d8.dll").read_text(encoding="utf-8"), "dxmt9-d3d8-x86")
+            self.assertEqual((wow64 / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-aarch64")
+
+            user_reg = (prefix / "user.reg").read_text(encoding="utf-8")
+            self.assertIn('"d3d9"="native,builtin"', user_reg)
+            self.assertIn('"d3d8"="native,builtin"', user_reg)
+            self.assertIn('"RetinaMode"="N"', user_reg)
+            sys_reg = (prefix / "system.reg").read_text(encoding="utf-8")
+            self.assertIn('"FEX_X87REDUCEDPRECISION"="1"', sys_reg)
+            self.assertEqual(sys_reg.count("Session Manager\\\\Environment]"), 1, msg=sys_reg)
+
+            un_res = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(prefix), "--uninstall"],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(un_res.returncode, 0, msg=un_res.stderr)
+            self.assertEqual((sys32 / "d3d9.dll").read_text(encoding="utf-8"), "orig-arm64-d3d9")
+            self.assertEqual((wow64 / "d3d9.dll").read_text(encoding="utf-8"), "orig-arm64-wow64-d3d9")
+            self.assertFalse((wow64 / "d3d8.dll").exists())
+            self.assertFalse((prefix / ".dxmt9-prefix").exists())
+
+            user_reg_after = (prefix / "user.reg").read_text(encoding="utf-8")
+            self.assertIn('"d3d9"="builtin"', user_reg_after)
+            self.assertNotIn('"d3d8"', user_reg_after)
+            self.assertNotIn('"RetinaMode"', user_reg_after)
+            sys_reg_after = (prefix / "system.reg").read_text(encoding="utf-8")
+            self.assertNotIn("FEX_X87REDUCEDPRECISION", sys_reg_after)
+
+    def test_standalone_wine_prefix_win32_and_guardrails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_d3d8=True)
+            prefix32 = root / "prefix32"
+            sys32 = prefix32 / "drive_c" / "windows" / "system32"
+            sys32.mkdir(parents=True)
+            (prefix32 / "system.reg").write_text("WINE REGISTRY Version 2\n#arch=win32\n", encoding="utf-8")
+            (prefix32 / "user.reg").write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
+            offline_env = {"PATH": "/usr/bin:/bin", "HOME": str(root)}
+
+            # Guardrail: --wine-prefix cannot be combined with --crossover.
+            both_res = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(prefix32), "--crossover", "TestBottle"],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(both_res.returncode, 2)
+
+            # Guardrail: --uninstall refuses without .dxmt9-prefix marker.
+            no_marker = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(prefix32), "--uninstall"],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(no_marker.returncode, 1)
+
+            # Guardrail: missing drive_c/windows/system32 exits 1.
+            empty_prefix = root / "empty_prefix"
+            empty_prefix.mkdir()
+            bad_dir = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(empty_prefix)],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(bad_dir.returncode, 1)
+
+            # Pure win32 prefix installs x86 + d3d8.dll into system32 only and uninstalls cleanly.
+            ok_res = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(prefix32)],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(ok_res.returncode, 0, msg=ok_res.stderr)
+            self.assertEqual((sys32 / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-x86")
+            self.assertEqual((sys32 / "d3d8.dll").read_text(encoding="utf-8"), "dxmt9-d3d8-x86")
+            self.assertEqual((sys32 / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-x86_64")
+            self.assertFalse((prefix32 / "drive_c" / "windows" / "syswow64").exists())
+
+            un_res = subprocess.run(
+                [str(bundle / "install.sh"), "--wine-prefix", str(prefix32), "--uninstall"],
+                capture_output=True,
+                text=True,
+                env=offline_env,
+                check=False,
+            )
+            self.assertEqual(un_res.returncode, 0, msg=un_res.stderr)
+            self.assertFalse((sys32 / "d3d9.dll").exists())
+            self.assertFalse((sys32 / "d3d8.dll").exists())
+            self.assertFalse((prefix32 / ".dxmt9-prefix").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -162,6 +162,27 @@ WINEDLLOVERRIDES="d3d8,d3d9=n,b"
 (Or `WINEDLLOVERRIDES="d3d9=n,b"` for D3D9-only games.) Do not use `d3d8=b` or
 `d3d9=b` — it bypasses the app-local DLLs entirely.
 
+### Individual Wine prefix install
+
+To install `dxmt9` across an entire Wine prefix (without touching the Wine
+runtime), run `install.sh` with `--wine-prefix` and no `<game-dir>`:
+
+```sh
+./install.sh --wine-prefix "/path/to/prefix"
+```
+
+This stages native PE DLLs plus sibling `winemetal_dxmt9.so` into
+`drive_c/windows/system32` (64-bit / ARM64X) and `drive_c/windows/syswow64`
+(32-bit WoW64, including `d3d8.dll` unless `--d3d8 off`), backs up existing
+files as `.dxmt9-bak`, sets `DllOverrides` (`native,builtin`), `RetinaMode=N`,
+and FEX `FEX_X87REDUCEDPRECISION=1` (updating `.reg` files offline if `wine` is
+not on `PATH`), and requires a Wine runtime supporting
+`MemoryWineLoadUnixLibByName`. To revert:
+
+```sh
+./install.sh --wine-prefix "/path/to/prefix" --uninstall
+```
+
 ### CrossOver (stable / 26.x) bottle overlay
 
 Unmodified CrossOver 26.x rejects app-local `MemoryWineLoadUnixLibByName`,

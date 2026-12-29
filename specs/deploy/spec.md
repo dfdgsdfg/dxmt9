@@ -61,6 +61,7 @@ from the executable directory the same way DXVK-style DLL drops work.
 | App-local | `d3d9.dll` | native PE DLL, no builtin postprocess | next to `Game.exe` |
 | App-local | `winemetal_dxmt9.dll` | native PE DLL, no builtin postprocess | next to `Game.exe` |
 | App-local | `winemetal_dxmt9.so` | Wine unixlib provider | next to `Game.exe` or explicit override path |
+| Per-prefix (`--wine-prefix <dir>`) | native PE DLLs + `winemetal_dxmt9.so` | native PE DLLs + unix provider | `<prefix>/drive_c/windows/{system32,syswow64}` + `DllOverrides` (`native,builtin`) + `.dxmt9-prefix` marker |
 
 For a mixed package:
 

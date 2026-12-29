@@ -67,6 +67,19 @@ normal app-local path.
 directory. If `d3d9.dll` is removed from that directory, the same Wine prefix
 must fall back to its previous D3D9 behavior.
 
+**R-DEPLOY-1.7** *(Standalone per-prefix install.)* `packaging/install.sh
+--wine-prefix <dir>` (without `<game-dir>`) MUST support standalone per-prefix
+installation for runtimes providing `by-name-v1` (`MemoryWineLoadUnixLibByName`):
+it stages the native PE DLLs (`d3d9.dll`, optional `d3d8.dll`,
+`winemetal_dxmt9.dll`, and required MinGW runtime DLLs) alongside
+`winemetal_dxmt9.so` into `<prefix>/drive_c/windows/system32` and/or
+`syswow64` (preserving originals as `.dxmt9-bak`, tracking managed paths and
+prior registry state in `.dxmt9-prefix`, and never touching upstream DXMT
+`winemetal.{dll,so}`), configures `DllOverrides` (`native,builtin`),
+`RetinaMode`, and FEX x87 reduced precision (using `wine reg` when available or
+atomic offline `.reg` updates otherwise), and restores prior files and managed
+registry entries on `--uninstall`.
+
 ---
 
 ## 2. Artifact Requirements

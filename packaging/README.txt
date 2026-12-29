@@ -30,6 +30,14 @@ Quick Install (app-local):
 Quick Uninstall:
   ./install.sh "/path/to/game" --uninstall
 
+Wine Prefix Install (per-prefix, non-CrossOver):
+  ./install.sh --wine-prefix "/path/to/prefix" [--wine-arch auto|x86_64|arm64] [--d3d8 auto|on|off] [--uninstall]
+  (Stages native PE DLLs + winemetal_dxmt9.so into system32/syswow64 with
+   `.dxmt9-bak` backups and a `.dxmt9-prefix` marker, sets DllOverrides
+   `d3d9=native,builtin` and `d3d8=native,builtin` when installed, sets
+   `RetinaMode=N`, and sets `FEX_X87REDUCEDPRECISION=1` on FEX WoW64 prefixes
+   unless already configured. Requires `MemoryWineLoadUnixLibByName`.)
+
 CrossOver Bottle Overlay (non-destructive, keeps CrossOver.app unmodified):
   ./install.sh --crossover "<BottleName>" [--crossover-app "/path/to/CrossOver.app"]
   ./install.sh --crossover "<BottleName>" --uninstall
