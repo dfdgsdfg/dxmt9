@@ -1,12 +1,13 @@
 # dxmt9
 
-Direct3D 9 → Metal 4 translation layer for Wine on Apple Silicon macOS.
+Direct3D 9 / 8.1 → Metal 4 direct translation layer for Wine on Apple Silicon
+macOS, focused on classic Windows games (especially 32-bit).
 
-dxmt9 translates D3D9 API calls from Windows applications running under
-Wine directly into **Metal 4** — no Vulkan or MoltenVK middle layer. It
-implements `IDirect3D9`, `IDirect3D9Ex`, `IDirect3DDevice9`, and
-`IDirect3DDevice9Ex`, and ships as a drop-in `d3d9.dll` you place next to
-the game, in the style of DXVK.
+dxmt9 translates Direct3D 9/8 directly into **Metal 4** — no Vulkan, MoltenVK, or SPIR-V
+middle layer. Built specifically around the bottlenecks of 32-bit x86 titles
+running under ARM64 Wine (FEX) and Rosetta 2 (while also supporting 64-bit
+D3D9 apps via `x64` / `ARM64X`), and deploys per-game, per-prefix,
+or as a non-destructive CrossOver bottle overlay.
 
 ## How it works
 
@@ -37,6 +38,12 @@ points, stated plainly:
 - **Direct AIR shader backend.** Translates D3D9 SM1–3 bytecode and
   fixed-function pipelines through an SSA IR optimizer directly into
   Apple Silicon AIR bitcode (with an MSL fallback path).
+- **Format-proven FP16 I/O & opt-in `_pp` ALU lowering.** Emits native `half4`
+  texture sampling, `<=16-bit` render-target outputs, and subpass tile inputs
+  by default across both Direct AIR and MSL where format ranges are proven
+  lossless, plus an opt-in Lean 4–validated `D3DSPDM_PARTIALPRECISION` (`_pp`)
+  ALU narrowing pass (`DXMT9_PP_FP16=1`) guarded by backward/forward precision
+  hazard closure.
 - **Data-oriented hot paths and dual deployment.** Flat POD records,
   dense slot tables, and sequence-ID resource retirement avoid per-draw
   heap allocation. Ships for both app-local and Wine-builtin deployment
