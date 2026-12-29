@@ -1327,6 +1327,36 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                    std::to_string(c.emaBlitNs) + " " + std::to_string(c.missed));
   }
 
+  struct AsyncPresentDeadlineMissCase {
+    unsigned hadAnchor;
+    std::uint64_t presentedTimeNs, targetVsyncNs, presentedDeltaNs, periodNs;
+  };
+  constexpr std::uint64_t kP60 = 16'666'666ull;
+  constexpr std::uint64_t kP120 = 8'333'333ull;
+  const std::vector<AsyncPresentDeadlineMissCase> asyncPresentDeadlineMissCases{
+      // Unanchored bootstrap, zero period, zero target -> 0
+      {0u, 1'033'333'332ull, 1'016'666'666ull, kP60 * 2u, kP60},
+      {1u, 1'033'333'332ull, 1'016'666'666ull, kP60 * 2u, 0ull},
+      {1u, 1'033'333'332ull, 0ull, kP60 * 2u, kP60},
+      // Steady 60 Hz & 120 Hz WindowServer composited (pt = tgt + P, delta = P) -> 0
+      {1u, 1'016'666'666ull + kP60, 1'016'666'666ull, kP60, kP60},
+      {1u, 2'008'333'333ull + kP120, 2'008'333'333ull, kP120, kP120},
+      // Steady 60 Hz mild jitter (delta = 20 ms <= 25 ms) -> 0
+      {1u, 1'016'666'666ull + kP60, 1'016'666'666ull, 20'000'000ull, kP60},
+      // Genuine 60 Hz direct slip (pt = tgt + P, delta = 2P) -> 1
+      {1u, 1'016'666'666ull + kP60, 1'016'666'666ull, kP60 * 2u, kP60},
+      // Genuine 60 Hz & 120 Hz composited slip (pt = tgt + 2P, delta = 2P) -> 1
+      {1u, 1'016'666'666ull + kP60 * 2u, 1'016'666'666ull, kP60 * 2u, kP60},
+      {1u, 2'008'333'333ull + kP120 * 2u, 2'008'333'333ull, kP120 * 2u, kP120},
+      // CPU-starved direct on-target (pt = tgt, delta = 2P) -> 0
+      {1u, 1'016'666'666ull, 1'016'666'666ull, kP60 * 2u, kP60},
+  };
+  for (const auto& c : asyncPresentDeadlineMissCases) {
+    cmds.push_back("ASYNC_PRESENT_DEADLINE_MISS " + std::to_string(c.hadAnchor) + " " +
+                   std::to_string(c.presentedTimeNs) + " " + std::to_string(c.targetVsyncNs) +
+                   " " + std::to_string(c.presentedDeltaNs) + " " + std::to_string(c.periodNs));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1582,6 +1612,14 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(lead, eLead);
     CHECK_EQ(target, eTarget);
     CHECK_EQ(sleep, eSleep);
+  }
+
+  for (const auto& c : asyncPresentDeadlineMissCases) {
+    unsigned eMissed = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u", &eMissed), 1);
+    const bool missed = pipeline::generated::detectAsyncPresentDeadlineMiss(
+        c.hadAnchor != 0u, c.presentedTimeNs, c.targetVsyncNs, c.presentedDeltaNs, c.periodNs);
+    CHECK_EQ(missed ? 1u : 0u, eMissed);
   }
 
   CHECK_EQ(idx, responses.size());

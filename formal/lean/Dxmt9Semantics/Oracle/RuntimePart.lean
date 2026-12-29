@@ -466,6 +466,16 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{target} {sleep} {nextLead} {nextPeriod}"
         else "ERR"
       else "ERR"
+    | "ASYNC_PRESENT_DEADLINE_MISS" =>
+      -- ASYNC_PRESENT_DEADLINE_MISS <hadAnchor> <presentedTimeNs> <targetVsyncNs> <presentedDeltaNs> <periodNs>
+      if toks.size == 6 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let missed := detectAsyncPresentDeadlineMiss (arg 1 != 0) (arg 2) (arg 3) (arg 4) (arg 5)
+          s!"{bool01 missed}"
+        else "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 

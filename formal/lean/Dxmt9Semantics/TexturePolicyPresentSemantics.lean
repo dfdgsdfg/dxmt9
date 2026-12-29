@@ -798,6 +798,13 @@ def refineAsyncPresentPeriodNs
     else
       base
 
+def detectAsyncPresentDeadlineMiss
+    (hadAnchor : Bool) (presentedTimeNs targetVsyncNs presentedDeltaNs periodNs : Nat) : Bool :=
+  if !hadAnchor || periodNs == 0 || targetVsyncNs == 0 then false
+  else
+    presentedTimeNs > targetVsyncNs + periodNs / 2 &&
+    presentedDeltaNs > (periodNs * 3) / 2
+
 def shouldRefreshHudNs (nowNs lastRefreshNs minIntervalNs : Nat) : Bool :=
   if lastRefreshNs == 0 then true
   else nowNs ≥ lastRefreshNs && (nowNs - lastRefreshNs) ≥ minIntervalNs
@@ -1031,6 +1038,46 @@ theorem async_present_period_refine_rejects_outliers
 
 theorem buggy_async_sleep_unbounded_refuted :
     computeAsyncPresentSleepNs 100 1000000000 3000000 16666666 ≤ 16666666 := by
+  decide
+
+theorem async_present_deadline_miss_false_without_anchor_or_period
+    (ha : Bool) (pt tgt delta period : Nat) :
+    detectAsyncPresentDeadlineMiss false pt tgt delta period = false ∧
+    detectAsyncPresentDeadlineMiss ha pt tgt delta 0 = false ∧
+    detectAsyncPresentDeadlineMiss ha pt 0 delta period = false := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [detectAsyncPresentDeadlineMiss]
+  · simp [detectAsyncPresentDeadlineMiss]
+  · simp [detectAsyncPresentDeadlineMiss]
+
+theorem async_present_steady_composited_cadence_not_deadline_miss
+    (hadAnchor : Bool) (pt tgt delta period : Nat)
+    (hdelta : delta ≤ (period * 3) / 2) :
+    detectAsyncPresentDeadlineMiss hadAnchor pt tgt delta period = false := by
+  unfold detectAsyncPresentDeadlineMiss
+  split
+  · rfl
+  · have hnot : ¬(delta > (period * 3) / 2) := by omega
+    simp [hnot]
+
+theorem async_present_deadline_miss_detects_skipped_late_vsync
+    (pt tgt delta period : Nat)
+    (hperiod : period > 0) (htgt : tgt > 0)
+    (hlate : pt > tgt + period / 2) (hskip : delta > (period * 3) / 2) :
+    detectAsyncPresentDeadlineMiss true pt tgt delta period = true := by
+  unfold detectAsyncPresentDeadlineMiss
+  have hpeq : (period == 0) = false := by
+    have : period ≠ 0 := by omega
+    simp [this]
+  have hteq : (tgt == 0) = false := by
+    have : tgt ≠ 0 := by omega
+    simp [this]
+  simp [hpeq, hteq, hlate, hskip]
+
+theorem buggy_composited_steady_frame_not_missed_refuted :
+    detectAsyncPresentDeadlineMiss true 1033333332 1016666666 16666666 16666666 = false ∧
+    detectAsyncPresentDeadlineMiss true 2016666666 2008333333 8333333 8333333 = false ∧
+    detectAsyncPresentDeadlineMiss true 1033333332 1016666666 33333332 16666666 = true := by
   decide
 
 end Dxmt9Semantics.TexturePolicyPresent

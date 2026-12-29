@@ -1035,6 +1035,76 @@ void testAsyncPresentHitchClassification() {
             secondObs.missedDeadline && secondObs.periodNs == kPeriod60,
         "second observePresented must report delta and missedDeadline");
 
+  // Steady 60 Hz & 120 Hz WindowServer composited cadence (presentedTime = target + period,
+  // presentedDeltaNs = period) must NOT trigger missedDeadline, leadNs_ saturation, or
+  // false CompositorMiss hitches.
+  {
+    AsyncPresentDeadlineController comp60;
+    comp60.updateRefreshHz(60.0);
+    comp60.observeBlitCompleted(800'000ull);
+    std::uint64_t tgt60 = 1'000'000'000ull;
+    comp60.observePresented(tgt60 + kPeriod60, tgt60);
+    for (int i = 1; i <= 32; ++i) {
+      tgt60 += kPeriod60;
+      const auto obs = comp60.observePresented(tgt60 + kPeriod60, tgt60);
+      const auto cause = classifyAsyncPresentHitch(AsyncPresentHitchSample{
+          .periodNs = obs.periodNs,
+          .presentedDeltaNs = obs.presentedDeltaNs,
+          .waitReadyNs = 2'000'000ull,
+          .sleepNs = 5'000'000ull,
+          .gpuExecNs = 4'000'000ull,
+          .blitNs = obs.blitNs,
+          .missedDeadline = obs.missedDeadline,
+      });
+      check(obs.hadAnchor && !obs.missedDeadline && cause == AsyncPresentHitchCause::None,
+            "steady 60 Hz composited cadence must not report missedDeadline or CompositorMiss");
+    }
+    check(comp60.missedDeadlineCount() == 0u && comp60.leadNs() < 12'499'999ull,
+          "steady 60 Hz composited cadence must keep missedDeadlineCount==0 and leadNs below max");
+
+    // Genuine composited slip (presentedTime = target + 2*period, delta = 2*period) must trigger.
+    const std::uint64_t leadBeforeSlip60 = comp60.leadNs();
+    const std::uint64_t slipTgt60 = tgt60 + kPeriod60;
+    const auto slipObs60 = comp60.observePresented(slipTgt60 + kPeriod60 * 2u, slipTgt60);
+    const auto slipCause60 = classifyAsyncPresentHitch(AsyncPresentHitchSample{
+        .periodNs = slipObs60.periodNs,
+        .presentedDeltaNs = slipObs60.presentedDeltaNs,
+        .waitReadyNs = 2'000'000ull,
+        .sleepNs = 5'000'000ull,
+        .gpuExecNs = 4'000'000ull,
+        .blitNs = slipObs60.blitNs,
+        .missedDeadline = slipObs60.missedDeadline,
+    });
+    check(slipObs60.missedDeadline && comp60.missedDeadlineCount() == 1u &&
+              comp60.leadNs() > leadBeforeSlip60 &&
+              slipCause60 == AsyncPresentHitchCause::CompositorMiss,
+          "genuine 60 Hz composited slip must bump leadNs and classify as CompositorMiss");
+  }
+  {
+    AsyncPresentDeadlineController comp120;
+    comp120.updateRefreshHz(120.0);
+    comp120.observeBlitCompleted(400'000ull);
+    std::uint64_t tgt120 = 2'000'000'000ull;
+    comp120.observePresented(tgt120 + kPeriod120, tgt120);
+    for (int i = 1; i <= 32; ++i) {
+      tgt120 += kPeriod120;
+      const auto obs = comp120.observePresented(tgt120 + kPeriod120, tgt120);
+      const auto cause = classifyAsyncPresentHitch(AsyncPresentHitchSample{
+          .periodNs = obs.periodNs,
+          .presentedDeltaNs = obs.presentedDeltaNs,
+          .waitReadyNs = 1'000'000ull,
+          .sleepNs = 2'500'000ull,
+          .gpuExecNs = 2'000'000ull,
+          .blitNs = obs.blitNs,
+          .missedDeadline = obs.missedDeadline,
+      });
+      check(obs.hadAnchor && !obs.missedDeadline && cause == AsyncPresentHitchCause::None,
+            "steady 120 Hz composited cadence must not report missedDeadline or CompositorMiss");
+    }
+    check(comp120.missedDeadlineCount() == 0u && comp120.leadNs() < 6'249'999ull,
+          "steady 120 Hz composited cadence must keep missedDeadlineCount==0 and leadNs below max");
+  }
+
   // AsyncLatestFrameRingState propagates gpuExecNs through ReadyLatest -> Presenting.
   AsyncLatestFrameRingState ring;
   std::uint64_t serial = 0u;

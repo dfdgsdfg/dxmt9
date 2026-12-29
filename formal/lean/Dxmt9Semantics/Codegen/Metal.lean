@@ -1798,6 +1798,13 @@ def emitPipelinePolicyTablesHeader : String :=
          periodNs : "std::uint64_t", missedDeadline : "bool") -> "std::uint64_t"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.detectAsyncPresentDeadlineMiss
+        as "detectAsyncPresentDeadlineMiss"
+        (hadAnchor : "bool", presentedTimeNs : "std::uint64_t",
+         targetVsyncNs : "std::uint64_t", presentedDeltaNs : "std::uint64_t",
+         periodNs : "std::uint64_t") -> "bool"
+        wide64
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.refineAsyncPresentPeriodNs
         as "refineAsyncPresentPeriodNs"
         (curPeriodNs : "std::uint64_t", nomPeriodNs : "std::uint64_t",

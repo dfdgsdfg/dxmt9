@@ -534,6 +534,15 @@ enum class ArchiveRemediationAction : std::uint8_t {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.detectAsyncPresentDeadlineMiss
+[[nodiscard]] inline constexpr bool detectAsyncPresentDeadlineMiss(bool hadAnchor, std::uint64_t presentedTimeNs, std::uint64_t targetVsyncNs, std::uint64_t presentedDeltaNs, std::uint64_t periodNs) noexcept {
+  if (((((!(hadAnchor))) || (((periodNs) == (0ull))))) || (((targetVsyncNs) == (0ull)))) {
+    return false;
+  } else {
+    return ((((presentedTimeNs) > ((static_cast<std::uint64_t>(targetVsyncNs) + static_cast<std::uint64_t>(((static_cast<std::uint64_t>(2ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(2ull)))))))) && (((presentedDeltaNs) > (((static_cast<std::uint64_t>(2ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(periodNs) * static_cast<std::uint64_t>(3ull))) / static_cast<std::uint64_t>(2ull)))))));
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.refineAsyncPresentPeriodNs
 [[nodiscard]] inline constexpr std::uint64_t refineAsyncPresentPeriodNs(std::uint64_t curPeriodNs, std::uint64_t nomPeriodNs, std::uint64_t observedDeltaNs) noexcept {
   if ((nomPeriodNs) == (0ull)) {

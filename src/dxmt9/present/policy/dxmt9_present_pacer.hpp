@@ -291,7 +291,13 @@ public:
       lastPresentedNs_ = presentedTimeNs;
     }
     const std::uint64_t period = effectivePeriodNs_ > 0u ? effectivePeriodNs_ : nomPeriodNs_;
-    const bool missed = (targetVsyncNs > 0u) && (presentedTimeNs > targetVsyncNs + period / 2u);
+    // WindowServer composited mode introduces a steady 1-vsync pipeline offset
+    // (presentedTimeNs ~= targetVsyncNs + period with presentedDeltaNs ~= period).
+    // Delegate deadline-miss detection to the Lean SSOT predicate so steady
+    // composited cadence neither saturates leadNs_ nor emits false CompositorMiss
+    // hitches, while genuine skipped-refresh slips still bump leadNs_ and classify.
+    const bool missed = pipeline::generated::detectAsyncPresentDeadlineMiss(
+        hadAnchor, presentedTimeNs, targetVsyncNs, presentedDeltaNs, period);
     if (missed) {
       ++missedDeadlineCount_;
     }
