@@ -441,7 +441,22 @@ enum class ArchiveRemediationAction : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.presentBlitFastPathEligible
 [[nodiscard]] inline constexpr bool presentBlitFastPathEligible(bool allowBlit, bool hasOutput, bool useAsyncRing, bool hdrActive, bool fbOnly, bool applyGamma, bool opaqueAlpha, bool hasSrc, bool hasDst, std::uint64_t srcW, std::uint64_t srcH, std::uint64_t dstW, std::uint64_t dstH, std::uint64_t srcFmt, std::uint64_t dstFmt) noexcept {
-  return ((((((((((((((((((((((allowBlit) && ((!(hasOutput))))) && ((!(useAsyncRing))))) && ((!(hdrActive))))) && ((!(fbOnly))))) && ((!(applyGamma))))) && ((!(opaqueAlpha))))) && (hasSrc))) && (hasDst))) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && (((srcFmt) == (dstFmt))));
+  const auto targetFbOnly_0 = ((useAsyncRing) ? (false) : (fbOnly));
+  return ((((((((((((((((((((allowBlit) && ((!(hasOutput))))) && ((!(hdrActive))))) && ((!(targetFbOnly_0))))) && ((!(applyGamma))))) && ((!(opaqueAlpha))))) && (hasSrc))) && (hasDst))) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && (((srcFmt) == (dstFmt))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.shouldSplitPresentCommandBuffer
+[[nodiscard]] inline constexpr bool shouldSplitPresentCommandBuffer(bool hasActiveSceneWork, bool canCoalescePresent) noexcept {
+  return ((hasActiveSceneWork) && ((!(canCoalescePresent))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.workerGpuInFlightPresentTarget
+[[nodiscard]] inline constexpr std::uint64_t workerGpuInFlightPresentTarget(std::uint64_t presentOrdinal, std::uint32_t maxGpuInFlight) noexcept {
+  if ((((((presentOrdinal) == (0ull))) || (((maxGpuInFlight) == (0ull))))) || (((presentOrdinal) <= (maxGpuInFlight)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    return static_cast<std::uint64_t>((static_cast<std::uint64_t>(presentOrdinal) > static_cast<std::uint64_t>(maxGpuInFlight) ? (static_cast<std::uint64_t>(presentOrdinal) - static_cast<std::uint64_t>(maxGpuInFlight)) : 0ull));
+  }
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.asyncPresentRingNeedsRealloc

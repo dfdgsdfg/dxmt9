@@ -39,10 +39,11 @@ void testPrefix() {
   check(budget.groupPending() && !budget.readyForDraw());
   budget.onWriterClosed(true);
   check(!budget.groupPending());
-  for (unsigned facts = 0; facts < 32u; ++facts) {
+  for (unsigned facts = 0; facts < 64u; ++facts) {
     for (unsigned n : {0u, 511u, 512u, 513u, 2047u}) {
+      const bool gpuBusy = (facts & 32u) != 0u;
       const auto cut = shouldPublishCommandPrefix(facts & 1u, n, facts & 2u, facts & 4u, facts & 8u,
-                                                  8u, facts & 16u ? 7u : 8u);
+                                                  8u, facts & 16u ? 7u : 8u, gpuBusy ? 5u : 4u, 4u);
       check(cut == (facts == 5u && n == 512u));
     }
   }

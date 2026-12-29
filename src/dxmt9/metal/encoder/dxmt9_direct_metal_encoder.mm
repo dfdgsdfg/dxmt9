@@ -1252,26 +1252,51 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     return true;
   }
-  // Keep Present in its own Metal 4 CB so `[q waitForDrawable:]` /
-  // `[q signalDrawable:]` never wraps multi-pass scene/upload work on Apple
-  // Silicon Metal 4 (coalescing Scene+Present triggers MTL4CommandQueueErrorTimeout
-  // code=1 on CoP).
-  if (stagedPresentPending_) {
-    if (activeMetal4_.valid() && activeCbHasEncodedWork_) {
-      if (!commitSubCommandBuffer(false, seq, false, 0)) {
-        return false;
-      }
-    }
-    if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
-      return logDirectWireFailure(seq);
-    }
-  }
-  if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
-  closeComputeEncoder();
+  // Keep Present in its own Metal 4 CB whenever drawable sync is required so
+  // `[q waitForDrawable:]` / `[q signalDrawable:]` never wraps multi-pass
+  // scene/upload work on Apple Silicon Metal 4 (PresentCbSplit). When the
+  // target is an async ring private slot or offscreen output (no drawable
+  // sync), coalesce scene + present into one CB (Opt 2).
   Presenter::Metal4PresentOutput presentOut{};
   if (stagedPresentPending_) {
     publishDrawCounters();
     auto& desc = stagedPresentPayload_;
+    std::shared_ptr<Presenter> presenter = queue_.lookupPresenter(desc.presentId);
+    const bool canCoalesce =
+        canCoalescePresentMetal4(queue_.pool(), presenter.get(), desc, desc.sourceSurface, m4);
+    const bool splitSceneCb = pipeline::generated::shouldSplitPresentCommandBuffer(
+        activeMetal4_.valid() && activeCbHasEncodedWork_, canCoalesce);
+    if (splitSceneCb) {
+      if (!commitSubCommandBuffer(false, seq, false, 0)) {
+        return false;
+      }
+      if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
+        return logDirectWireFailure(seq);
+      }
+    }
+    Presenter::PreparedMetal4Present prepared{};
+    (void)preparePresentMetal4(m4, queue_.pool(), presenter.get(), desc, desc.sourceSurface, seq,
+                               prepared);
+    // Fail-closed guard: if preparation fell back to a sync CAMetalDrawable
+    // after we skipped splitting, commit the scene CB before opening Present CB
+    // so `[q waitForDrawable:]` still never wraps multi-pass scene work.
+    if (!splitSceneCb && prepared.needsDrawableSync()) {
+      if (activeMetal4_.valid() && activeCbHasEncodedWork_) {
+        if (!commitSubCommandBuffer(false, seq, false, 0)) {
+          prepared.cancelUnusedAsyncSlot();
+          return false;
+        }
+      }
+      if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
+        prepared.cancelUnusedAsyncSlot();
+        return logDirectWireFailure(seq);
+      }
+    }
+    if (!ensureActiveCommandBuffer()) {
+      prepared.cancelUnusedAsyncSlot();
+      return logDirectWireFailure(seq);
+    }
+    closeComputeEncoder();
     queue_.notePresentDequeued(seq);
     const auto uploadPresentGammaBytes = [](void* ud, const void* data,
                                             std::size_t bytes) noexcept -> std::uint64_t {
@@ -1287,12 +1312,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       return self->constRing_.gpuAddress + off;
     };
     const Presenter::UploadBytesCallback uploadBytes{uploadPresentGammaBytes, this};
-    std::shared_ptr<Presenter> presenter = queue_.lookupPresenter(desc.presentId);
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
     const bool planForBlit =
         presentSrcOwningId != 0u &&
-        canAttemptPresentBlitMetal4(queue_.pool(), presenter.get(), desc, desc.sourceSurface);
+        canAttemptPresentBlitMetal4(queue_.pool(), presenter.get(), desc, desc.sourceSurface,
+                                    prepared.useAsyncRing);
     Presenter::Metal4PresentSync presentSync{};
     presentSync.allowBlit = planForBlit;
     CbBarrierPlan blitPlan{};
@@ -1341,9 +1366,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       presentSync.render.needsBarrier = anyFence;
       presentSync.render.needsDeviceVisibility = anyFence;
     }
-    const bool presentEncoded =
-        encodePresentMetal4(activeMetal4_, m4, queue_.pool(), presenter.get(), desc,
-                            desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
+    const bool presentEncoded = encodePreparedPresentMetal4(
+        activeMetal4_, m4, presenter.get(), desc, prepared, presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u && !presentOut.skipped && (presentEncoded || presentOut.encoded)) {
       if (presentOut.usedMetalFx) {
         cbHazardTracker_.commitBarrierPlan(renderPlan);
@@ -1392,6 +1416,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       hasPrev = true;
     }
     stagedPresentPending_ = false;
+  } else {
+    if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
+    closeComputeEncoder();
   }
   auto* payload = acquireCbCompletionPayload(CbCompletionKind::TailChunk);
   payload->contributions.swap(occlusionContributions_);

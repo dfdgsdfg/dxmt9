@@ -3,9 +3,9 @@
 
 [counts]
 safety = 124
-progress = 29
-counterexample = 411
-total = 564
+progress = 30
+counterexample = 412
+total = 566
 
 [generated]
 dir = "generated"
@@ -1002,6 +1002,11 @@ config = "DeviceResetDrain.progress.cfg"
 model = "PresentFrameLatency"
 domain = "present"
 config = "PresentFrameLatency.progress.cfg"
+
+[[progress]]
+model = "PresentCbSplit"
+domain = "present"
+config = "PresentCbSplit.coalesced.cfg"
 
 [[progress]]
 model = "AsyncLatestFrameRing"
@@ -2099,6 +2104,12 @@ model = "PresentCbSplit"
 domain = "present"
 suffix = ".drop-prefix-error.counterexample"
 expected = "Invariant NoDroppedPrefixError is violated"
+
+[[counterexample]]
+model = "PresentCbSplit"
+domain = "present"
+suffix = ".coalesce-with-drawable.counterexample"
+expected = "Invariant NoOpenCbDuringDrawableAcquire is violated"
 
 [[counterexample]]
 model = "LockFreeHandleCache"

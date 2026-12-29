@@ -431,6 +431,17 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{bool01 hdrAct} {lfmt} {bool01 fbOnly} {maxDraw} {tgtDim} {sdrIdx} {hdrIdx} {bool01 blitOk} {bool01 realloc} {bool01 asyncOk} {bool01 hudRef} {hudDel} {hudDiv} {bool01 hudAct} {bool01 objcOk} {bool01 brwOk}"
         else "ERR"
       else "ERR"
+    | "PRESENT_CB_PACING_POLICY" =>
+      -- PRESENT_CB_PACING_POLICY <hasScene> <canCoalesce> <presentOrd> <maxGpuInFlight>
+      if toks.size == 5 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let split := shouldSplitPresentCommandBuffer (arg 1 != 0) (arg 2 != 0)
+          let target := workerGpuInFlightPresentTarget (arg 3) (arg 4)
+          s!"{bool01 split} {target}"
+        else "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 

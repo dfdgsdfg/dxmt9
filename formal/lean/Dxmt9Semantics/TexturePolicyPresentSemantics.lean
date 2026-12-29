@@ -714,9 +714,17 @@ def resolvePresentHdrPipelineIdx (opaqueAlpha sourceIsFloat applyGamma : Bool) :
 def presentBlitFastPathEligible
     (allowBlit hasOutput useAsyncRing hdrActive fbOnly applyGamma opaqueAlpha hasSrc hasDst : Bool)
     (srcW srcH dstW dstH srcFmt dstFmt : Nat) : Bool :=
-  allowBlit && !hasOutput && !useAsyncRing && !hdrActive && !fbOnly && !applyGamma &&
+  let targetFbOnly := if useAsyncRing then false else fbOnly
+  allowBlit && !hasOutput && !hdrActive && !targetFbOnly && !applyGamma &&
   !opaqueAlpha && hasSrc && hasDst &&
   srcW == dstW && srcH == dstH && srcFmt == dstFmt
+
+def shouldSplitPresentCommandBuffer (hasActiveSceneWork canCoalescePresent : Bool) : Bool :=
+  hasActiveSceneWork && !canCoalescePresent
+
+def workerGpuInFlightPresentTarget (presentOrdinal maxGpuInFlight : Nat) : Nat :=
+  if presentOrdinal == 0 || maxGpuInFlight == 0 || presentOrdinal ≤ maxGpuInFlight then 0
+  else presentOrdinal - maxGpuInFlight
 
 def asyncPresentRingNeedsRealloc
     (curW curH curFmt reqW reqH reqFmt : Nat) (hasSlot0 : Bool) : Bool :=
@@ -764,13 +772,45 @@ theorem present_blit_fast_path_requires_sdr_untransformed_exact_match
     (srcW srcH dstW dstH srcFmt dstFmt : Nat)
     (h : presentBlitFastPathEligible allowBlit hasOut useAsync hdr fbOnly gam opA
            hasSrc hasDst srcW srcH dstW dstH srcFmt dstFmt = true) :
-    allowBlit = true ∧ hasOut = false ∧ useAsync = false ∧ hdr = false ∧
-    fbOnly = false ∧ gam = false ∧ opA = false ∧ hasSrc = true ∧ hasDst = true ∧
+    allowBlit = true ∧ hasOut = false ∧ (useAsync = true ∨ fbOnly = false) ∧ hdr = false ∧
+    gam = false ∧ opA = false ∧ hasSrc = true ∧ hasDst = true ∧
     srcW = dstW ∧ srcH = dstH ∧ srcFmt = dstFmt := by
   unfold presentBlitFastPathEligible at h
   simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
-  rcases h with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩
+  rcases h with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩
+  have hfb : useAsync = true ∨ fbOnly = false := by
+    cases useAsync
+    · simp at h4
+      exact Or.inr h4
+    · exact Or.inl rfl
+  exact ⟨h1, h2, hfb, h3, h5, h6, h7, h8, h9, h10, h11⟩
+
+theorem present_cb_split_mandatory_for_sync_scene_work
+    (hasScene canCoalesce : Bool) :
+    shouldSplitPresentCommandBuffer true false = true ∧
+    shouldSplitPresentCommandBuffer hasScene true = false ∧
+    shouldSplitPresentCommandBuffer false canCoalesce = false := by
+  cases hasScene <;> cases canCoalesce <;> decide
+
+theorem worker_gpu_in_flight_target_strictly_below_ordinal
+    (presentOrdinal maxGpuInFlight : Nat) :
+    (presentOrdinal > 0 →
+      workerGpuInFlightPresentTarget presentOrdinal maxGpuInFlight < presentOrdinal) ∧
+    (maxGpuInFlight > 0 →
+      presentOrdinal - workerGpuInFlightPresentTarget presentOrdinal maxGpuInFlight ≤
+        maxGpuInFlight) := by
+  unfold workerGpuInFlightPresentTarget
+  split <;> simp_all [Bool.or_eq_true, beq_iff_eq] <;> omega
+
+theorem async_present_blit_allows_private_slot_when_fbonly :
+    presentBlitFastPathEligible true false true false true false false true true
+      1280 720 1280 720 80 80 = true := by
+  decide
+
+theorem buggy_sync_present_blit_ignores_fbonly_refuted :
+    presentBlitFastPathEligible true false false false true false false true true
+      1280 720 1280 720 80 80 = false := by
+  decide
 
 theorem hud_avg_divisor_always_positive (frames : Nat) :
     0 < hudAvgDivisor frames := by

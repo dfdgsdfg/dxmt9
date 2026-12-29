@@ -90,11 +90,12 @@ void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::DirectQueueItem item;
   std::vector<core::Handle> markBufs, markTexs, markSurfs;
   resources::BufferUseStampBatch markSnaps;
-  std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
+  std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0, lastCommittedPresentOrdinal = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
   constexpr std::uint32_t kMaxChunksPerCb = 64u;
   constexpr std::uint32_t kMaxPassesPerCb = 64u;
   constexpr std::uint32_t kEarlyKickPasses = 12u;
+  constexpr std::uint32_t kMaxGpuInFlightPresents = 2u;
   constexpr std::uint32_t kMaxInPassQueriesPerCb = 256u;
   constexpr std::uint32_t kDeferredCbTimeoutMs = 3u;
   constexpr std::uint32_t kDeferredCbOpenPassTimeoutMs = 8u;
@@ -468,6 +469,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
           !directEncodeQueue_.isFlushRequestedForSeq(chunk.chunkSeqId);
       options.deferEndOfChunkClose = canDefer;
+      if (chunk.hasPresent && !chunk.hasReadback && lastDeferredSeq == 0u &&
+          !ops.hasActiveCommandBuffer() &&
+          !directEncodeResetPending_.load(std::memory_order_acquire)) {
+        waitWorkerGpuInFlightPresentLimit(chunk.presentOrdinal, kMaxGpuInFlightPresents);
+      }
       if (!chunk.hasReadback) {
         (void)directEncodeQueue_.pollSharedCommandIngest();
       }
@@ -551,6 +557,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
         passLoweringTbdrChunks_.fetch_add(1u, std::memory_order_relaxed);
       }
       const auto seq = chunk.chunkSeqId;
+      const auto chunkPresentOrdinal = chunk.hasPresent ? chunk.presentOrdinal : 0u;
       encodedSeq = seq;
       direct_wire::DirectWireCompletionRecord completion;
       succeeded = result.succeeded;
@@ -595,7 +602,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         inPassQueriesInOpenCb += result.inPassQueryIssues;
         if (inPassQueriesInOpenCb >= kMaxInPassQueriesPerCb ||
             (!encoder.state().passOpen && kEarlyKickPasses != 0u &&
-             passesInOpenCb >= kEarlyKickPasses && inPassQueriesInOpenCb == 0u)) {
+             passesInOpenCb >= kEarlyKickPasses && inPassQueriesInOpenCb == 0u &&
+             !directEncodeQueue_.hasNextWireChunkReady() &&
+             !hasInFlightGpuPresents(lastCommittedPresentOrdinal))) {
           if (!flushDeferred()) return;
         }
       } else {
@@ -608,6 +617,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         firstDeferredSeq = lastDeferredSeq = 0;
         chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
         if (succeeded) {
+          if (chunkPresentOrdinal != 0u && chunkPresentOrdinal > lastCommittedPresentOrdinal) {
+            lastCommittedPresentOrdinal = chunkPresentOrdinal;
+          }
           directEncodeQueue_.markSeqCommitted(seq);
         }
       }

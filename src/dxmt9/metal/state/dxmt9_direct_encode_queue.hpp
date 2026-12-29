@@ -143,6 +143,7 @@ public:
   bool isFlushRequestedForSeq(std::uint64_t seqId) const;
   using SharedCommandIngestFn = bool (*)(void* ctx) noexcept;
   using FailStopNotifierFn = void (*)(void* ctx) noexcept;
+  using PacingWakeObserverFn = void (*)(void* ctx) noexcept;
   void setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
                                       D9CSharedCommandRingHeader* hdr) noexcept;
   void clearSharedCommandIngestCallback() noexcept;
@@ -166,6 +167,13 @@ public:
     flightFailStopFn_ = nullptr;
     flightFailStopCtx_ = nullptr;
   }
+  void setPacingWakeObserver(PacingWakeObserverFn fn, void* ctx) noexcept;
+  void clearPacingWakeObserver() noexcept;
+  void setPacingWaitActive(bool active) noexcept DXMT9_NONBLOCKING {
+    pacingWaitActiveAtomic_.store(active, std::memory_order_seq_cst);
+  }
+  [[nodiscard]] bool hasSharedCommandsPendingFast() const noexcept DXMT9_NONBLOCKING;
+  [[nodiscard]] bool hasSharedCommandsPendingSeqCst() const noexcept DXMT9_NONBLOCKING;
   bool pollSharedCommandIngest(DirectQueueItem* directOut = nullptr,
                                bool* tookDirect = nullptr) noexcept;
   void syncSharedFlushRequestNow() noexcept {
@@ -239,9 +247,12 @@ private:
     void* ctx = nullptr;
     FailStopNotifierFn flightFn = nullptr;
     void* flightCtx = nullptr;
+    PacingWakeObserverFn pacingWakeFn = nullptr;
+    void* pacingWakeCtx = nullptr;
     void dispatch() const noexcept {
       if (flightFn) flightFn(flightCtx);
       if (fn) fn(ctx);
+      if (pacingWakeFn) pacingWakeFn(pacingWakeCtx);
     }
   };
   void publishHealthWordLocked() noexcept DXMT9_REQUIRES(mutex_);
@@ -338,6 +349,7 @@ private:
   std::atomic<std::uint32_t> deviceEpochAtomic_{0};
   std::atomic<bool> flushRequestedAtomic_{false};
   std::atomic<bool> consumerWaitingAtomic_{false};
+  std::atomic<bool> pacingWaitActiveAtomic_{false};
   std::atomic<bool> failStopAtomic_{false};
   std::atomic<bool> stoppedAtomic_{false};
   std::atomic<bool> ingestEnabled_{false};
@@ -348,6 +360,8 @@ private:
   void* failStopNotifierCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   FailStopNotifierFn flightFailStopFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   void* flightFailStopCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
+  PacingWakeObserverFn pacingWakeFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
+  void* pacingWakeCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};
   std::shared_ptr<void> sharedProgressOwner_;
   std::atomic<D9CSharedQueueProgress*> sharedProgressAtomic_{nullptr};

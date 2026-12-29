@@ -207,6 +207,12 @@ public:
   query::EndReceipt publishQueryEnd() noexcept;
   void waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t latency,
                                   std::uint32_t backBufferCount, bool displaySyncEnabled);
+  void waitWorkerGpuInFlightPresentLimit(std::uint64_t presentOrdinal,
+                                         std::uint32_t maxGpuInFlight) noexcept;
+  [[nodiscard]] bool hasInFlightGpuPresents(std::uint64_t submittedPresentOrdinal) const noexcept {
+    return submittedPresentOrdinal >
+           completedPresentOrdinalAtomic_.load(std::memory_order_acquire);
+  }
   void abortPresentOrdinalWaits();
   void syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept;
   void notePresentDequeued(std::uint64_t seqId);
@@ -338,6 +344,7 @@ private:
   bool wsiQuiescenceActive_ DXMT9_GUARDED_BY(mutex_) = false;
   bool presentOrdinalAborted_ DXMT9_GUARDED_BY(completionMutex_) = false;
   std::uint64_t completedPresentOrdinal_ DXMT9_GUARDED_BY(completionMutex_) = 0;
+  std::atomic<std::uint64_t> completedPresentOrdinalAtomic_{0u};
   std::uint64_t presentCompletedSeqId_ DXMT9_GUARDED_BY(completionMutex_) = 0;
   const std::uint64_t queryQueueIdentity_;
   metal_base::MtlDeviceHandle device_;
@@ -365,6 +372,7 @@ private:
   std::vector<direct_wire::DirectTextureUploadTask> failedTexUploads_
       DXMT9_GUARDED_BY(failedTexUploadsMutex_);
   bool isOnDirectEncodeThread() const noexcept;
+  void wakeWorkerPacingWait() noexcept;
   std::atomic<std::uintptr_t> directEncodeThreadToken_{0u};
   // Only accessed while isOnDirectEncodeThread() is true (no lock needed).
   bool (*encodeThreadFlushFn_)(void*) = nullptr;

@@ -50,11 +50,13 @@ EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS
   MAX_SEQID,          \* model-checking upper bound on committed seq IDs
-  MAX_FRAME_LATENCY   \* maximum accepted incomplete present-bearing tokens
+  MAX_FRAME_LATENCY,  \* maximum accepted incomplete present-bearing tokens
+  MAX_GPU_IN_FLIGHT   \* maximum encoded (worker-submitted) incomplete presents
 
 ASSUME MAX_SEQID \in Nat /\ MAX_SEQID >= 2
 ASSUME MAX_FRAME_LATENCY \in Nat /\ MAX_FRAME_LATENCY >= 1
 ASSUME MAX_FRAME_LATENCY < MAX_SEQID
+ASSUME MAX_GPU_IN_FLIGHT \in Nat /\ MAX_GPU_IN_FLIGHT >= 1
 
 SeqIds == 1 .. MAX_SEQID
 SeqId0 == 0 .. MAX_SEQID
@@ -104,6 +106,9 @@ StrictlyIncreasing(q) ==
 
 OutstandingPresentCount ==
   Cardinality(presentOutstanding)
+
+GpuInFlightPresentCount ==
+  Cardinality(presentEncoded \cap presentOutstanding)
 
 CanAcceptPresent ==
   /\ ~stop
@@ -289,6 +294,7 @@ EncodeChunk ==
   /\ ~stop
   /\ lastEncodedSeqId < lastCommittedSeqId
   /\ LET s == lastEncodedSeqId + 1 IN
+     /\ (s \in presentSubmitted => GpuInFlightPresentCount < MAX_GPU_IN_FLIGHT)
      /\ lastEncodedSeqId' = s
      /\ presentEncoded' =
           IF s \in presentSubmitted
@@ -444,6 +450,9 @@ PresentCompletionSafety ==
 OutstandingPresentBound ==
   OutstandingPresentCount <= MAX_FRAME_LATENCY
 
+GpuInFlightPresentBound ==
+  GpuInFlightPresentCount <= MAX_GPU_IN_FLIGHT
+
 PresentQueueSafety ==
   /\ QueueSet(presentQueue) = presentOutstanding
   /\ NoDuplicates(presentQueue)
@@ -480,6 +489,7 @@ Safety ==
   /\ SeqTimelineSafety
   /\ PresentCompletionSafety
   /\ OutstandingPresentBound
+  /\ GpuInFlightPresentBound
   /\ PresentQueueSafety
   /\ PresentOrdinalCorrespondence
   /\ PresentOrdinalWaitIsomorphism

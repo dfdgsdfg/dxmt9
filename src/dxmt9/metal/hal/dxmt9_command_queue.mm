@@ -50,6 +50,8 @@ CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits 
                          ? shaders::Archive()
                          : shaders::Archive(device, resolveInitialArchivePath(
                                                         device, archive_prewarm::resolveMode()))) {
+  directEncodeQueue_.setPacingWakeObserver(
+      [](void* ctx) noexcept { static_cast<CommandQueue*>(ctx)->wakeWorkerPacingWait(); }, this);
   if (!device_) return;
   const auto mode = archive_prewarm::resolveMode();
   if (mode == archive_prewarm::Mode::Full) {
@@ -100,6 +102,7 @@ CommandQueue::~CommandQueue() {
   directEncodeQueue_.clearFlightFailStopObserver();
   directEncodeQueue_.requestShutdown();
   if (directEncodeThread_.joinable()) directEncodeThread_.join();
+  directEncodeQueue_.clearPacingWakeObserver();
   initializer_.reset();
   if (metal4_) {
     metal4_->waitUntilIdle();
@@ -183,6 +186,64 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin)
           .count()));
 }
+void CommandQueue::wakeWorkerPacingWait() noexcept {
+  {
+    std::lock_guard lock(completionMutex_);
+  }
+  presentCompletedCv_.notify_all();
+}
+void CommandQueue::waitWorkerGpuInFlightPresentLimit(std::uint64_t presentOrdinal,
+                                                     std::uint32_t maxGpuInFlight) noexcept {
+  const auto target =
+      pipeline::generated::workerGpuInFlightPresentTarget(presentOrdinal, maxGpuInFlight);
+  if (target == 0u) return;
+  if (completedPresentOrdinalAtomic_.load(std::memory_order_acquire) >= target) {
+    return;
+  }
+  {
+    ScopedUniqueLock lock(completionMutex_);
+    if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
+        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      return;
+    }
+  }
+  tracing::TraceScope trace;
+  if (tracing::enabled()) {
+    trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                static_cast<std::uint16_t>(tracing::EventId::PresentWaitBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::PresentWaitEnd), 0u,
+                                target, tracing::owner_id(this));
+  }
+  bool canPollIngest = true;
+  for (;;) {
+    if (canPollIngest && directEncodeQueue_.hasSharedCommandsPendingFast()) {
+      const bool ingested = directEncodeQueue_.pollSharedCommandIngest();
+      if (!ingested && directEncodeQueue_.hasSharedCommandsPendingFast()) {
+        canPollIngest = false;
+      }
+    }
+    ScopedUniqueLock lock(completionMutex_);
+    if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
+        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      return;
+    }
+    if (canPollIngest) {
+      directEncodeQueue_.setPacingWaitActive(true);
+      if (directEncodeQueue_.hasSharedCommandsPendingSeqCst()) {
+        directEncodeQueue_.setPacingWaitActive(false);
+        continue;
+      }
+    }
+    presentCompletedCv_.wait(lock.native(), [&]() DXMT9_REQUIRES(completionMutex_) {
+      return completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
+             directEncodeQueue_.isStoppedOrFailStoppedFast() ||
+             (canPollIngest && directEncodeQueue_.hasSharedCommandsPendingFast());
+    });
+    if (canPollIngest) {
+      directEncodeQueue_.setPacingWaitActive(false);
+    }
+  }
+}
 void CommandQueue::abortPresentOrdinalWaits() {
   {
     std::lock_guard lock(completionMutex_);
@@ -199,6 +260,7 @@ void CommandQueue::syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept 
         direct_wire::advanceWatermark(direct_wire::PresentOrdinal{completedPresentOrdinal_},
                                       direct_wire::PresentOrdinal{ordinalFloor})
             .value;
+    completedPresentOrdinalAtomic_.store(completedPresentOrdinal_, std::memory_order_release);
     published = completedPresentOrdinal_;
   }
   directEncodeQueue_.publishCompletedPresentOrdinal(published);
@@ -533,6 +595,7 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerResta
     completedSeqId_.store(rebase.completedSeq.value, std::memory_order_release);
     presentCompletedSeqId_ = rebase.presentCompletedSeq.value;
     completedPresentOrdinal_ = rebase.completedPresentOrdinal.value;
+    completedPresentOrdinalAtomic_.store(completedPresentOrdinal_, std::memory_order_release);
   }
   // C20: wake any waiters blocked on present ordinal boundaries across recovery.
   presentCompletedCv_.notify_all();
@@ -631,10 +694,10 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
                  "completion failed seq=%llu present=%u ordinal=%llu",
                  static_cast<unsigned long long>(seq), present,
                  static_cast<unsigned long long>(ordinal));
-      directEncodeQueue_.enterFailStop();
       queryPendingTerminal_.store(true, std::memory_order_release);
       presentOrdinalAborted_ = true;
     }
+    directEncodeQueue_.enterFailStop();
     presentCompletedCv_.notify_all();
     return;
   }
@@ -658,6 +721,7 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
           direct_wire::advanceWatermark(direct_wire::PresentOrdinal{completedPresentOrdinal_},
                                         direct_wire::PresentOrdinal{ordinal})
               .value;
+      completedPresentOrdinalAtomic_.store(completedPresentOrdinal_, std::memory_order_release);
       directEncodeQueue_.publishCompletedPresentOrdinal(completedPresentOrdinal_);
     }
   }

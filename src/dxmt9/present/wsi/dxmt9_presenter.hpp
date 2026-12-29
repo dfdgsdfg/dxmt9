@@ -263,8 +263,56 @@ public:
     bool usedAsyncLatestFrame = false;
   };
 
+  struct PreparedMetal4Present {
+    EncodeParams params{};
+    DisplayCaps displayCaps{};
+    bool hdrActive = false;
+    bool applyGamma = false;
+    bool sourceIsFloat = false;
+    bool metalFxSupported = false;
+    uint32_t layerWidth = 0u;
+    uint32_t layerHeight = 0u;
+    metal_base::MtlRenderPipelineRef sdrPipeline{};
+    metal_base::MtlRenderPipelineRef pipeline{};
+    bool useAsyncRing = false;
+    std::shared_ptr<AsyncLatestFrameRingState> asyncRing{};
+    std::size_t asyncSlot = AsyncLatestFrameRingState::kInvalidSlot;
+    std::uint64_t asyncSerial = 0u;
+    std::uint64_t asyncGeneration = 0u;
+    PresentOutputTarget outputTarget{};
+    metal_base::MtlDrawableHandle prefetchedDrawable{};
+    metal_base::MtlDrawableRef drawable{};
+    EncodeResult result{};
+    bool earlyReturn = false;
+    bool hasPendingMirror = false;
+
+    bool needsDrawableSync() const noexcept {
+      return !useAsyncRing && !outputTarget.texture && drawable;
+    }
+
+    void cancelUnusedAsyncSlot() noexcept {
+      if (useAsyncRing && asyncRing && asyncSlot != AsyncLatestFrameRingState::kInvalidSlot) {
+        asyncRing->cancelAcquired(asyncSlot);
+        asyncRing.reset();
+        asyncSlot = AsyncLatestFrameRingState::kInvalidSlot;
+        useAsyncRing = false;
+      }
+    }
+  };
+
   DisplayCaps queryDisplayCaps() const noexcept;
   void resetClockScheduler() noexcept { clockScheduler_.reset(); }
+  bool hasReadyAsyncRingFor(uint32_t width, uint32_t height,
+                            metal_base::PixelFormat pixelFormat) const noexcept;
+  bool matchesCachedLayerProps(const AcquireParams& params,
+                               bool forceNonFramebufferOnly = false) const noexcept;
+  bool isAttachedToMetal4Queue(void* queueHandle) const noexcept {
+    return attachedMetal4Queue_ == queueHandle;
+  }
+  bool hasPendingMirror() const noexcept {
+    return hasPendingMirror_.load(std::memory_order_acquire);
+  }
+  bool supportsMetalFxSpatial() const noexcept;
 
   /// Zero-allocation POD callback to upload gamma ramp bytes into the active
   /// command buffer's GPU-visible constant ring.
@@ -310,6 +358,14 @@ public:
                                     const EncodeParams& params, const Metal4PresentSync& sync,
                                     const UploadBytesFn& uploadBytes,
                                     Metal4PresentOutput& outPresent);
+  PreparedMetal4Present prepareCommandsMetal4(metal4::Metal4LayerResidencyTarget& m4ctx,
+                                              const EncodeParams& params);
+  EncodeResult encodePreparedCommandsMetal4(metal4::Metal4ActiveRecording& rec,
+                                            metal4::Metal4LayerResidencyTarget& m4ctx,
+                                            PreparedMetal4Present& prepared,
+                                            const Metal4PresentSync& sync,
+                                            const UploadBytesFn& uploadBytes,
+                                            Metal4PresentOutput& outPresent);
   void preAcquireNextDrawable(uint64_t seqId);
   bool reservePresentMirror(PresentOutputTarget target,
                             std::shared_ptr<PresentMirrorTicket> ticket) noexcept;
@@ -429,8 +485,26 @@ private:
 // on `present.presentId`); a null pointer means the swapchain either
 // never had a layer (test path) or was destroyed between submission and
 // encode — both fall through to a skipped present.
+bool canCoalescePresentMetal4(resources::Pool& pool, Presenter* presenter,
+                              const core::SwapDesc& present, core::Handle sourceHandle,
+                              metal4::Metal4LayerResidencyTarget* m4ctx = nullptr) noexcept;
+
 bool canAttemptPresentBlitMetal4(resources::Pool& pool, Presenter* presenter,
-                                 const core::SwapDesc& present, core::Handle sourceHandle) noexcept;
+                                 const core::SwapDesc& present, core::Handle sourceHandle,
+                                 bool useAsyncRing = false) noexcept;
+
+bool preparePresentMetal4(metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
+                          Presenter* presenter, const core::SwapDesc& present,
+                          core::Handle sourceHandle, std::uint64_t seqId,
+                          Presenter::PreparedMetal4Present& outPrepared);
+
+bool encodePreparedPresentMetal4(metal4::Metal4ActiveRecording& rec,
+                                 metal4::Metal4LayerResidencyTarget* m4ctx, Presenter* presenter,
+                                 const core::SwapDesc& present,
+                                 Presenter::PreparedMetal4Present& prepared,
+                                 const Presenter::Metal4PresentSync& sync,
+                                 const Presenter::UploadBytesFn& uploadBytes,
+                                 Presenter::Metal4PresentOutput& outPresent);
 
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
                          metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,

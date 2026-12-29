@@ -1217,6 +1217,12 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
        1u, 0u, 800u, 600u,  800u, 600u, 80u,  80u,  800u, 600u, 80u,
        1u, 1u, 900u, 1000u, 100u, 100u, 0u,   1u,   1u,   1u,   0x8000000000000008ull,
        1u, 1u},
+      {0u,    0u,    1u,   0u,    1u,   3u,  1280u, 720u, 0u,    0u,   0u,  1u,
+       1u,    1280u, 720u, 1280u, 720u, 80u, 80u,   1280u, 720u,  80u,  1u,  1u,
+       2000u, 1000u, 500u, 10u,   3u,   4u,  1u,    1u,    4096u, 100u, 200u},
+      {0u,    0u,    1u,   0u,    1u,   3u,  1280u, 720u, 0u,    0u,   0u,  1u,
+       0u,    1280u, 720u, 1280u, 720u, 80u, 80u,   1280u, 720u,  80u,  1u,  1u,
+       2000u, 1000u, 500u, 10u,   3u,   4u,  1u,    1u,    4096u, 100u, 200u},
   };
   for (const auto& c : presentHudCases) {
     cmds.push_back(
@@ -1232,6 +1238,22 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
         std::to_string(c.mi) + " " + std::to_string(c.cr) + " " + std::to_string(c.pr) + " " +
         std::to_string(c.fr) + " " + std::to_string(c.he) + " " + std::to_string(c.eh) + " " +
         std::to_string(c.hdl) + " " + std::to_string(c.hw) + " " + std::to_string(c.ltok));
+  }
+
+  struct PresentCbPacingCase {
+    unsigned hasScene;
+    unsigned canCoalesce;
+    std::uint64_t ord;
+    std::uint32_t maxInFlight;
+  };
+  const std::vector<PresentCbPacingCase> presentCbPacingCases{
+      {0u, 0u, 0u, 2u}, {1u, 0u, 1u, 2u}, {1u, 1u, 2u, 2u},
+      {0u, 1u, 3u, 2u}, {1u, 0u, 5u, 2u}, {1u, 1u, 10u, 0u},
+  };
+  for (const auto& c : presentCbPacingCases) {
+    cmds.push_back("PRESENT_CB_PACING_POLICY " + std::to_string(c.hasScene) + " " +
+                   std::to_string(c.canCoalesce) + " " + std::to_string(c.ord) + " " +
+                   std::to_string(c.maxInFlight));
   }
 
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
@@ -1446,6 +1468,18 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(pipeline::generated::hudShouldActivate(c.he != 0u, c.eh != 0u) ? 1u : 0u, eAct);
     CHECK_EQ(d3d9::generated::isPlausibleObjCHandle(c.hdl) ? 1u : 0u, eObjc);
     CHECK_EQ(d3d9::generated::canBorrowLayerToken(c.hw, c.ltok) ? 1u : 0u, eBrw);
+  }
+
+  for (const auto& c : presentCbPacingCases) {
+    unsigned eSplit = 99u;
+    std::uint64_t eTarget = 99u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %" SCNu64, &eSplit, &eTarget), 2);
+    CHECK_EQ(pipeline::generated::shouldSplitPresentCommandBuffer(c.hasScene != 0u,
+                                                                  c.canCoalesce != 0u)
+                 ? 1u
+                 : 0u,
+             eSplit);
+    CHECK_EQ(pipeline::generated::workerGpuInFlightPresentTarget(c.ord, c.maxInFlight), eTarget);
   }
 
   CHECK_EQ(idx, responses.size());

@@ -1,3 +1,5 @@
+#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -97,6 +99,33 @@ void testMultiPrefixErrorLatchMatchesGroundTruth() {
   }
 }
 
+void testOpt2CoalesceAndInFlightPacing() {
+  using dxmt9::pipeline::generated::shouldSplitPresentCommandBuffer;
+  using dxmt9::pipeline::generated::workerGpuInFlightPresentTarget;
+  check(shouldSplitPresentCommandBuffer(true, false),
+        "sync present with scene work must split into a dedicated Present CB");
+  check(!shouldSplitPresentCommandBuffer(true, true),
+        "async/offscreen present without drawable sync must coalesce into one CB");
+  check(!shouldSplitPresentCommandBuffer(false, false),
+        "empty scene CB must not emit a spurious prefix split");
+  check(!shouldSplitPresentCommandBuffer(false, true),
+        "empty scene CB with coalescing must not split");
+
+  check(workerGpuInFlightPresentTarget(0u, 2u) == 0u, "ordinal 0 requires no wait");
+  check(workerGpuInFlightPresentTarget(1u, 2u) == 0u, "ordinal 1 within cap requires no wait");
+  check(workerGpuInFlightPresentTarget(2u, 2u) == 0u, "ordinal 2 within cap requires no wait");
+  check(workerGpuInFlightPresentTarget(3u, 2u) == 1u, "ordinal 3 waits for ordinal 1");
+  check(workerGpuInFlightPresentTarget(10u, 2u) == 8u, "ordinal 10 waits for ordinal 8");
+  check(workerGpuInFlightPresentTarget(5u, 0u) == 0u, "cap 0 disables worker pacing");
+  for (std::uint64_t ord = 1u; ord < 32u; ++ord) {
+    for (std::uint32_t cap = 1u; cap <= 6u; ++cap) {
+      const std::uint64_t target = workerGpuInFlightPresentTarget(ord, cap);
+      check(target < ord, "worker in-flight target must stay strictly below current ordinal");
+      check(ord - target <= cap, "worker in-flight gap must be bounded by maxGpuInFlight");
+    }
+  }
+}
+
 void testMissingLatchNegativeControlDropsEarlierPrefixFailure() {
   SplitCbModel buggy;
   buggy.useLatch = false;
@@ -114,6 +143,7 @@ void testMissingLatchNegativeControlDropsEarlierPrefixFailure() {
 int main() {
   try {
     testMultiPrefixErrorLatchMatchesGroundTruth();
+    testOpt2CoalesceAndInFlightPacing();
     testMissingLatchNegativeControlDropsEarlierPrefixFailure();
     std::printf("PASS: dxmt9-present-cb-split-prop-spec\n");
     return 0;

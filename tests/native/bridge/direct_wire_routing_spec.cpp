@@ -324,6 +324,70 @@ int main() {
     require(aborted.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     aborted.get();
   }
+
+  // Worker GPU in-flight pacing must stay responsive to SharedCommandRing
+  // ingestion without busy-spinning when DirectEncodeQueue cannot admit.
+  {
+    DirectWireSlabPool pool;
+    CommandQueue queue(dxmt9::metal_base::MtlDeviceRef{}, {});
+    ValidatedWireChunk wire;
+    wire.slab = std::move(*pool.tryAcquire(8));
+    wire.hasPresent = true;
+    require(queue.directEncodeQueue().enqueueWireChunk(std::move(wire), false));
+
+    struct MockIngestCtx {
+      D9CSharedCommandRingHeader hdr{};
+      std::atomic<std::uint32_t> ingestCalls{0u};
+      std::atomic<bool> stall{false};
+      std::atomic<std::uint32_t> stalledCalls{0u};
+    } ctx{};
+
+    const auto ingestFn = [](void* raw) noexcept -> bool {
+      auto* state = static_cast<MockIngestCtx*>(raw);
+      if (state->stall.load(std::memory_order_acquire)) {
+        state->stalledCalls.fetch_add(1u, std::memory_order_relaxed);
+        return false;
+      }
+      const auto prod = __atomic_load_n(&state->hdr.producerSeq, __ATOMIC_ACQUIRE);
+      __atomic_store_n(&state->hdr.consumerSeq, prod, __ATOMIC_RELEASE);
+      state->ingestCalls.fetch_add(1u, std::memory_order_release);
+      return true;
+    };
+
+    queue.directEncodeQueue().setSharedCommandIngestCallback(ingestFn, &ctx, &ctx.hdr);
+
+    // Case 1: wake-and-ingest while parked waiting on GPU present ordinal 1.
+    auto pacing =
+        std::async(std::launch::async, [&] { queue.waitWorkerGpuInFlightPresentLimit(3u, 2u); });
+    require(pacing.wait_for(std::chrono::milliseconds(30)) == std::future_status::timeout);
+    __atomic_store_n(&ctx.hdr.producerSeq, 1u, __ATOMIC_SEQ_CST);
+    queue.directEncodeQueue().notifyConsumer();
+    const auto ingestDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (__atomic_load_n(&ctx.hdr.consumerSeq, __ATOMIC_ACQUIRE) < 1u &&
+           std::chrono::steady_clock::now() < ingestDeadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(__atomic_load_n(&ctx.hdr.consumerSeq, __ATOMIC_ACQUIRE) == 1u);
+    require(ctx.ingestCalls.load(std::memory_order_acquire) == 1u);
+    require(pacing.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout);
+    queue.completeDirectWireChunk(1, true, 1, true);
+    require(pacing.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    pacing.get();
+
+    // Case 2: queue-full anti-spin guard stops re-polling when ingest stalls.
+    ctx.stall.store(true, std::memory_order_release);
+    __atomic_store_n(&ctx.hdr.producerSeq, 2u, __ATOMIC_SEQ_CST);
+    auto stalled =
+        std::async(std::launch::async, [&] { queue.waitWorkerGpuInFlightPresentLimit(4u, 2u); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    require(ctx.stalledCalls.load(std::memory_order_relaxed) <= 2u);
+    require(stalled.wait_for(std::chrono::milliseconds(10)) == std::future_status::timeout);
+    queue.abortPresentOrdinalWaits();
+    require(stalled.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    stalled.get();
+
+    queue.directEncodeQueue().clearSharedCommandIngestCallback();
+  }
   auto* plain = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr, nullptr);
   auto* dynamic =
       dxmt9c_device_create_vertex_buffer_shared(device, 16, 0x200, 0, 0, nullptr, nullptr);

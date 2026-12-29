@@ -174,6 +174,8 @@ DirectEncodeQueue::FailStopNotification DirectEncodeQueue::enterFailStopLocked(
       failStopNotifierCtx_,
       shutdown ? nullptr : flightFailStopFn_,
       shutdown ? nullptr : flightFailStopCtx_,
+      pacingWakeFn_,
+      pacingWakeCtx_,
   };
 }
 
@@ -447,12 +449,48 @@ bool DirectEncodeQueue::pollSharedCommandIngest(DirectQueueItem* directOut,
   return ingestFn_(ingestCtx_);
 }
 
-void DirectEncodeQueue::notifyConsumer() noexcept {
+void DirectEncodeQueue::setPacingWakeObserver(PacingWakeObserverFn fn, void* ctx) noexcept {
   std::lock_guard lock(mutex_);
-  if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+  pacingWakeFn_ = fn;
+  pacingWakeCtx_ = ctx;
+}
+
+void DirectEncodeQueue::clearPacingWakeObserver() noexcept {
+  std::lock_guard lock(mutex_);
+  pacingWaitActiveAtomic_.store(false, std::memory_order_seq_cst);
+  pacingWakeFn_ = nullptr;
+  pacingWakeCtx_ = nullptr;
+}
+
+bool DirectEncodeQueue::hasSharedCommandsPendingFast() const noexcept DXMT9_NONBLOCKING {
+  auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+  return hdr != nullptr && sharedCommandsPending(*hdr);
+}
+
+bool DirectEncodeQueue::hasSharedCommandsPendingSeqCst() const noexcept DXMT9_NONBLOCKING {
+  auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_seq_cst);
+  if (!hdr) return false;
+  const auto producer = __atomic_load_n(&hdr->producerSeq, __ATOMIC_SEQ_CST);
+  return producer > __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST);
+}
+
+void DirectEncodeQueue::notifyConsumer() noexcept {
+  PacingWakeObserverFn wakeFn = nullptr;
+  void* wakeCtx = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+      __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+    }
+    consumerCv_.notify_one();
+    if (pacingWaitActiveAtomic_.load(std::memory_order_seq_cst)) {
+      wakeFn = pacingWakeFn_;
+      wakeCtx = pacingWakeCtx_;
+    }
   }
-  consumerCv_.notify_one();
+  if (wakeFn) {
+    wakeFn(wakeCtx);
+  }
 }
 
 bool DirectEncodeQueue::enqueue(DirectQueueItem& item, bool waitIfFull,

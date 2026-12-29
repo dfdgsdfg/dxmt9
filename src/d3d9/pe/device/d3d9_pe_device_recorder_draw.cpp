@@ -807,7 +807,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
               sr.firstWriterAfterPresent, recordCountBefore, sr.occlusionHintBudget.groupPending(),
               __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u,
               __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u, sr.sharedCommandRingSeqToken,
-              __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE));
+              __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE), sr.wirePresentOrdinal,
+              __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_ACQUIRE));
           if (!prefix && knobs.perfCounters) {
             if (sr.occlusionHintBudget.groupPending())
               ++sr.commandStats.prefixGrouped;

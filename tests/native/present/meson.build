@@ -36,6 +36,7 @@ test('dxmt9-present-qol-spec', present_qol_spec,
 present_cb_split_prop_spec = executable(
   'dxmt9-present-cb-split-prop-spec',
   'present_cb_split_prop_spec.cpp',
+  include_directories: [dxmt9_runtime_root_inc],
   dependencies: dependency('threads'),
 )
 test('dxmt9-present-cb-split-prop-spec', present_cb_split_prop_spec,

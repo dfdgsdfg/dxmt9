@@ -1708,6 +1708,15 @@ def emitPipelinePolicyTablesHeader : String :=
          srcFmt : "std::uint64_t", dstFmt : "std::uint64_t") -> "bool"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.shouldSplitPresentCommandBuffer
+        as "shouldSplitPresentCommandBuffer"
+        (hasActiveSceneWork : "bool", canCoalescePresent : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.workerGpuInFlightPresentTarget
+        as "workerGpuInFlightPresentTarget"
+        (presentOrdinal : "std::uint64_t", maxGpuInFlight : "std::uint32_t") -> "std::uint64_t"
+        wide64
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.asyncPresentRingNeedsRealloc
         as "asyncPresentRingNeedsRealloc"
         (curW : "std::uint32_t", curH : "std::uint32_t", curFmt : "std::uint32_t",

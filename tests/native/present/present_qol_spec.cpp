@@ -493,6 +493,19 @@ void testFrameInterpolationRingAndHalfRefreshPacer() {
   }
 }
 
+void testPresentBlitAsyncVsSyncFbOnly() {
+  using dxmt9::pipeline::generated::presentBlitFastPathEligible;
+  check(!presentBlitFastPathEligible(true, false, /*useAsyncRing=*/false, false, /*fbOnly=*/true,
+                                     false, false, true, true, 1280u, 720u, 1280u, 720u, 80u, 80u),
+        "sync CAMetalLayer framebufferOnly drawable must reject PresentBlit4");
+  check(presentBlitFastPathEligible(true, false, /*useAsyncRing=*/true, false, /*fbOnly=*/true,
+                                    false, false, true, true, 1280u, 720u, 1280u, 720u, 80u, 80u),
+        "async private ring slot must allow PresentBlit4 even when CAMetalLayer is fbOnly");
+  check(!presentBlitFastPathEligible(true, false, /*useAsyncRing=*/true, /*hdrActive=*/true, true,
+                                     false, false, true, true, 1280u, 720u, 1280u, 720u, 80u, 80u),
+        "async HDR present must still use the shader path");
+}
+
 }  // namespace
 
 int main() {
@@ -503,6 +516,7 @@ int main() {
     testHudFormattingAndThrottle();
     testAsyncLatestFrameRingAndJitPacer();
     testFrameInterpolationRingAndHalfRefreshPacer();
+    testPresentBlitAsyncVsSyncFbOnly();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;
