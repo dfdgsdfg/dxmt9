@@ -343,7 +343,8 @@ public:
              ResolveClearRectsCoverFn&& resolveClearRectsCover = nullptr,
              ResolveFullscreenOverwriteFn&& resolveFullscreenOverwrite = nullptr,
              DirectEncodeState* fsScratch = nullptr,
-             std::span<const DirectWireBufferSnapshot> localBufferSnapshots = {}) noexcept {
+             std::span<const DirectWireBufferSnapshot> localBufferSnapshots = {},
+             std::span<const DirectInStreamUpload> localInStreamUploads = {}) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
@@ -358,7 +359,32 @@ public:
     constexpr bool kHasFullscreenOverwriteFn =
         !std::is_same_v<std::decay_t<ResolveFullscreenOverwriteFn>, std::nullptr_t>;
     bool useFsScratch = false;
-    bool sawUpload = false;
+    static constexpr std::size_t kMaxTrackedUploadedBuffers = 32u;
+    std::array<core::Handle, kMaxTrackedUploadedBuffers> uploadedBuffers{};
+    std::size_t uploadedBufferCount = 0u;
+    bool uploadedBufferOverflow = false;
+    auto noteUploadedBuffer = [&](core::Handle h) noexcept {
+      if (uploadedBufferOverflow) return;
+      if (!h) {
+        uploadedBufferOverflow = true;
+        return;
+      }
+      for (std::size_t k = 0u; k < uploadedBufferCount; ++k) {
+        if (uploadedBuffers[k] == h) return;
+      }
+      if (uploadedBufferCount >= kMaxTrackedUploadedBuffers) {
+        uploadedBufferOverflow = true;
+        return;
+      }
+      uploadedBuffers[uploadedBufferCount++] = h;
+    };
+    auto isBufferUploaded = [&](core::Handle h) noexcept -> bool {
+      if (!h) return false;
+      for (std::size_t k = 0u; k < uploadedBufferCount; ++k) {
+        if (uploadedBuffers[k] == h) return true;
+      }
+      return false;
+    };
     if constexpr (kHasFullscreenOverwriteFn) {
       if (fsScratch != nullptr) {
         fsScratch->setUmaConstRing(initialState.umaConstRingCpuData,
@@ -675,7 +701,11 @@ public:
 
     auto scanChunk =
         [&](std::span<const std::byte> curSlab, std::span<const DirectWireHandleRef> curHandles,
-            std::uint32_t curRecordCount, bool inLookahead, bool validated) noexcept -> bool {
+            std::uint32_t curRecordCount,
+            std::span<const DirectWireBufferSnapshot> curBufferSnapshots,
+            std::span<const DirectInStreamUpload> curInStreamUploads, bool inLookahead,
+            bool validated) noexcept -> bool {
+      std::size_t uploadCursor = 0u;
       if (curSlab.size() < sizeof(D9CCommandChunkWireHeader) || curRecordCount == 0u) {
         return false;
       }
@@ -730,7 +760,26 @@ public:
         }
         if (kind == DirectWireOpcodeClass::UploadCommit &&
             rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
-          sawUpload = true;
+          while (uploadCursor < curInStreamUploads.size() &&
+                 curInStreamUploads[uploadCursor].recordIndex < i) {
+            ++uploadCursor;
+          }
+          if (uploadCursor >= curInStreamUploads.size() ||
+              curInStreamUploads[uploadCursor].recordIndex != i) {
+            uploadedBufferOverflow = true;
+          } else {
+            const auto& up = curInStreamUploads[uploadCursor++];
+            if (up.touchedBuffers.empty() && up.overrides.empty()) {
+              uploadedBufferOverflow = true;
+            } else {
+              for (const core::Handle bh : up.touchedBuffers) {
+                noteUploadedBuffer(bh);
+              }
+              for (const auto& ov : up.overrides) {
+                noteUploadedBuffer(ov.buffer);
+              }
+            }
+          }
           // A buffer UploadCommit after the last draw of the preceding pass
           // must not be swallowed into the next pass's segment span; advance
           // `nextSegmentStart` past the upload whenever no pending clear is
@@ -1142,7 +1191,12 @@ public:
               if constexpr (kHasFullscreenOverwriteFn) {
                 const bool isUpDraw = (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                                        rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
-                if (useFsScratch && (!sawUpload || isUpDraw) &&
+                const bool isIndexedVbDraw = (rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+                const bool geomUntouched =
+                    isUpDraw || (!uploadedBufferOverflow &&
+                                 !isBufferUploaded(fsScratch->streams[0].handle) &&
+                                 (!isIndexedVbDraw || !isBufferUploaded(fsScratch->indexBuffer)));
+                if (useFsScratch && geomUntouched &&
                     (drawHdr.primitiveType == 4u || drawHdr.primitiveType == 5u) &&
                     (drawHdr.primitiveCount == 1u || drawHdr.primitiveCount == 2u)) {
                   std::span<const std::byte> upV{};
@@ -1158,13 +1212,10 @@ public:
                       }
                     }
                   }
-                  const std::span<const DirectWireBufferSnapshot> snaps =
-                      inLookahead ? std::span<const DirectWireBufferSnapshot>{}
-                                  : localBufferSnapshots;
                   const PendingClearState* pendingPtr =
                       st.pendingClear.aspects != 0u ? &st.pendingClear : nullptr;
-                  const std::uint8_t ov = resolveFullscreenOverwrite(*fsScratch, rec.type, drawHdr,
-                                                                     snaps, upV, upI, pendingPtr);
+                  const std::uint8_t ov = resolveFullscreenOverwrite(
+                      *fsScratch, rec.type, drawHdr, curBufferSnapshots, upV, upI, pendingPtr);
                   std::uint8_t presentMask = 0u;
                   for (std::size_t s = 0u; s < passEv.rtHandles.size(); ++s) {
                     if (passEv.rtHandles[s] != 0u &&
@@ -1648,7 +1699,8 @@ public:
       return true;
     };
 
-    if (!scanChunk(slab, handles, recordCount, /*inLookahead=*/false, localPrevalidated)) {
+    if (!scanChunk(slab, handles, recordCount, localBufferSnapshots, localInStreamUploads,
+                   /*inLookahead=*/false, localPrevalidated)) {
       return false;
     }
 
@@ -1675,8 +1727,8 @@ public:
         }
         const std::uint32_t prevEventCount = eventCount_;
         const PendingClearState prevPendingClear = st.pendingClear;
-        if (!scanChunk(la.slab, la.handles, la.recordCount, /*inLookahead=*/true,
-                       la.sectionsValidated)) {
+        if (!scanChunk(la.slab, la.handles, la.recordCount, la.bufferSnapshots, la.inStreamUploads,
+                       /*inLookahead=*/true, la.sectionsValidated)) {
           eventCount_ = prevEventCount;
           st.pendingClear = prevPendingClear;
           break;

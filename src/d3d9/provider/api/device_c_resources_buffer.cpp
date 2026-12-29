@@ -993,6 +993,13 @@ bool prepareSharedUploadRingChunkBatchForIngress(
                          rec.zeroCopyEligible.size() == rec.rangeCount;
       for (std::uint32_t i = 0u; i < rec.rangeCount; ++i) {
         const auto& s = allSpecs[recOffsets[ri] + i];
+        if (s.handleValue != 0u) {
+          const dxmt9::core::Handle bh{s.handleValue};
+          if (std::find(up.touchedBuffers.begin(), up.touchedBuffers.end(), bh) ==
+              up.touchedBuffers.end()) {
+            up.touchedBuffers.push_back(bh);
+          }
+        }
         const bool isDirectSlabSwitch =
             (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u;
         if (isDirectSlabSwitch) {

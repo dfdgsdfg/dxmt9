@@ -1220,6 +1220,233 @@ void testInPassClearDagEncoderLockstep() {
   }
 }
 
+void testLookaheadBufferSnapshotsAndUploadHandleFilter() {
+  struct DummyVbDrawOps : TbdrOracleOps {
+    std::uint8_t computeFullscreenOpaqueOverwriteMask(
+        const DirectEncodeState& state, std::uint32_t,
+        const D9CCommandChunkWireDrawHeader&,
+        std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+        std::span<const std::byte>, std::span<const std::byte>,
+        const PendingClearState*) override {
+      if (state.streams[0].handle.value != 88u) return 0u;
+      for (const auto& snap : bufferSnapshots) {
+        if (snap.buffer.value == 88u && snap.contentsAddress != 0u) {
+          return 0x1u;  // RT0 full overwrite proved from lookahead bufferSnapshots
+        }
+      }
+      return 0u;
+    }
+  };
+
+  auto runCase = [](bool includeUploadRec, std::uint64_t uploadedBufVal,
+                    bool includeInStreamMeta, std::uint8_t expectLocalDiscard,
+                    const char* label) {
+    ChunkBuilder local;
+    local.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    local.draw();
+    if (includeUploadRec) {
+      D9CCommandRecordCommitSharedUploadRanges upHdr{};
+      upHdr.rangeCount = 1u;
+      upHdr.newProducerCursor = 64u;
+      auto pay = bytes(upHdr);
+      D9CBufferRangeUpload rng{};
+      rng.objectId = uploadedBufVal;
+      rng.generation = 1u;
+      rng.size = 64u;
+      const auto rb = bytes(rng);
+      pay.insert(pay.end(), rb.begin(), rb.end());
+      const std::uint32_t upRecIdx = static_cast<std::uint32_t>(local.records.size());
+      local.add(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, std::move(pay));
+      if (includeInStreamMeta) {
+        DirectInStreamUpload meta{};
+        meta.recordIndex = upRecIdx;
+        meta.touchedBuffers.push_back(core::Handle{uploadedBufVal});
+        local.chunk.inStreamUploads.push_back(std::move(meta));
+      }
+    }
+    local.seal();
+
+    ChunkBuilder la;
+    la.chunk.chunkSeqId = 2u;
+    const std::uint32_t vbIdx = static_cast<std::uint32_t>(la.chunk.handles.size());
+    la.chunk.handles.push_back(DirectWireHandleRef{.handle = core::Handle{88u}});
+    la.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    D9CCommandChunkWireDrawHeader dh{};
+    dh.primitiveType = 4u;
+    dh.primitiveCount = 1u;
+    dh.sectionCount = 1u;
+    dh.sectionTableOffset = sizeof(dh);
+    dh.sectionPayloadOffset = sizeof(dh) + sizeof(D9CCommandChunkWireSectionDesc);
+    auto dp = bytes(dh);
+    dp.resize(dh.sectionPayloadOffset);
+    D9CCommandChunkWireStreamBinding ss{0u, 1u, vbIdx, 0u, 16u, 1u, 0u};
+    D9CCommandChunkWireSectionDesc sd{D9C_COMMAND_CHUNK_SECTION_STREAM, sizeof(ss), 1u,
+                                      static_cast<std::uint32_t>(dp.size()), sizeof(ss)};
+    std::memcpy(dp.data() + dh.sectionTableOffset, &sd, sizeof(sd));
+    const auto sb = bytes(ss);
+    dp.insert(dp.end(), sb.begin(), sb.end());
+    la.add(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, std::move(dp));
+    la.seal();
+
+    const std::uint8_t dummyVert = 0u;
+    DirectWireBufferSnapshot snap{};
+    snap.buffer = core::Handle{88u};
+    snap.contentsAddress = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&dummyVert));
+    snap.size = 64u;
+    std::array<DirectWireBufferSnapshot, 1> laSnaps{};
+    laSnaps[0] = std::move(snap);
+
+    const std::array<ChunkLookaheadView, 1> laViews{{
+        ChunkLookaheadView{
+            {la.chunk.slab.data(), la.chunk.slab.size()},
+            la.chunk.handles,
+            la.chunk.recordCount,
+            false,
+            false,
+            la.chunk.chunkSeqId,
+            true,
+            laSnaps,
+            la.chunk.inStreamUploads,
+        },
+    }};
+
+    DummyVbDrawOps ops;
+    DirectEncodeState st;
+    DirectEncodeState fsScratch;
+    ChunkPassDag dag;
+    const auto owner = [&](core::Handle h) { return ops.resolveOwningTextureId(h); };
+    require(dag.build(
+                {local.chunk.slab.data(), local.chunk.slab.size()}, local.chunk.handles,
+                local.chunk.recordCount, st, true, false, 0u, false, owner, owner,
+                [](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+                    const D9CViewport& vp, const D9CRect& sc, bool se) {
+                  return ops.resolveAttachmentClearFacts(rts, ds, flags, vp, sc, se);
+                },
+                laViews, nullptr, nullptr, nullptr, false, false, true, false, nullptr,
+                [&](const DirectEncodeState& fsSt, std::uint32_t recType,
+                    const D9CCommandChunkWireDrawHeader& drawHdr,
+                    std::span<const DirectWireBufferSnapshot> snaps,
+                    std::span<const std::byte> upV, std::span<const std::byte> upI,
+                    const PendingClearState* pend) {
+                  return ops.computeFullscreenOpaqueOverwriteMask(fsSt, recType, drawHdr, snaps,
+                                                                  upV, upI, pend);
+                },
+                &fsScratch, local.chunk.bufferSnapshots, local.chunk.inStreamUploads),
+            label);
+    const auto evs = dag.events();
+    require(evs.size() >= 2u, label);
+    require(evs[0].hints.colorDiscardMask == expectLocalDiscard, label);
+  };
+
+  runCase(true, 99u, true, 1u,
+          "unrelated UploadCommit must allow lookahead VB fullscreen overwrite color discard");
+  runCase(true, 88u, true, 0u,
+          "UploadCommit targeting quad VB must fail closed and keep color store");
+  runCase(true, 99u, false, 0u,
+          "UploadCommit missing inStreamUploads metadata must fail closed");
+}
+
+void testMultiClearProducerSubpassFusion() {
+  struct MultiClearFusionOps : TbdrOracleOps {
+    std::uint32_t fusedOpens = 0u;
+    std::uint32_t fusedAdvances = 0u;
+    std::uint32_t complexClearRejects = 0u;
+    bool supportsSubpassFusion() const noexcept override { return true; }
+    void noteSubpassFusionDiag(SubpassFusionDiagReason reason,
+                               std::uint64_t delta = 1u) noexcept override {
+      if (reason == SubpassFusionDiagReason::RejectComplexClear) {
+        complexClearRejects += static_cast<std::uint32_t>(delta);
+      }
+    }
+    bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const override {
+      out = {};
+      out.handle = surface.value;
+      out.owningTex = resolveOwningTextureId(surface);
+      out.width = 64u;
+      out.height = 64u;
+      out.sampleCount = 1u;
+      return out.owningTex != 0u;
+    }
+    std::uint32_t resolveSampledTextureMaskForShaders(core::Handle, core::Handle,
+                                                      std::uint32_t ffpStageMask) override {
+      return ffpStageMask;
+    }
+    SubpassDrawFusionCheck inspectSubpassDrawFusion(
+        const DirectEncodeState& state, std::uint32_t, const D9CCommandChunkWireDrawHeader&,
+        std::span<const DirectWireHandleRef>, std::span<const DirectWireBufferSnapshot>,
+        std::span<const std::byte>, std::span<const std::byte>,
+        std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t,
+        std::uint32_t) override {
+      SubpassDrawFusionCheck chk{};
+      if ((state.nonNullTextureMask & 1u) == 0u) return chk;
+      const std::uint64_t texOwn = resolveSampledTextureOwningId(state.textures[0]);
+      for (std::uint64_t w : earlierWrittenOwningIds) {
+        if (w == texOwn) {
+          chk.eligible = true;
+          chk.tileInputCount = 1u;
+          chk.tileInputSamplers[0] = 0u;
+          chk.tileInputOwningIds[0] = texOwn;
+          return chk;
+        }
+      }
+      return chk;
+    }
+    bool openFusedSubpassRenderPass(
+        const MultiSubpassFusionPlan& plan,
+        const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
+        core::Handle sharedDs, const PassDagHints& hints, ActivePassWriteTextures& writesOut,
+        bool& outStencilAttached, bool* outDepthAttached) override {
+      require(plan.stageCount == 2u, "expected 2-stage fused plan");
+      require(stageClears[0].has_value() && stageClears[0]->aspects == 3u,
+              "producer clear must coalesce COLOR (1) and DEPTH (2) aspects");
+      writesOut = {};
+      writesOut.owningTextures[0] = resolveOwningTextureId(core::Handle{plan.physicalRtHandles[0]});
+      writesOut.count = 1u;
+      passOpen = true;
+      openRts = {core::Handle{plan.physicalRtHandles[0]}, {}, {}, {}};
+      openDs = sharedDs;
+      activeHints = hints;
+      activeDepthAttached = static_cast<bool>(sharedDs);
+      activeStencilAttached = false;
+      outStencilAttached = false;
+      if (outDepthAttached) *outDepthAttached = activeDepthAttached;
+      ++fusedOpens;
+      return true;
+    }
+    bool advanceFusedSubpass(
+        std::uint8_t, const MultiSubpassFusionPlan&, const std::array<core::Handle, 4>& logicalRts,
+        const std::array<std::uint8_t, kMaxTileReadsPerSubpass>&) override {
+      openRts = logicalRts;
+      ++fusedAdvances;
+      return true;
+    }
+  };
+
+  ChunkBuilder b;
+  b.bindTargets(0u, 4u);
+  b.setDepthStencilEnable(true, false);
+  b.clear(1u, 0xff000000u);  // Clear(TARGET)
+  b.clear(2u, 0u);           // Clear(ZBUFFER)
+  b.draw();
+  b.bindTargets(2u, 4u);
+  b.bindTex0(1u);  // sample RT0_tex -> feeds RT1
+  b.draw();
+  b.seal();
+
+  DirectEncodeChunkOptions opts;
+  opts.midChunkPolicy = MidChunkCommitPolicy::Off;
+  MultiClearFusionOps ops;
+  DirectMetalEncoder enc;
+  enc.state().bindToCurrentThread();
+  const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+  require(r.succeeded, "multi-clear fusion encode failed");
+  require(ops.complexClearRejects == 0u,
+          "multi-clear producer must not reject as RejectComplexClear");
+  require(ops.fusedOpens == 1u && ops.fusedAdvances == 1u && r.pendingClearsFused == 2u,
+          "producer with Clear(TARGET)+Clear(ZBUFFER) must fuse into 1 multi-subpass render pass");
+}
+
 }  // namespace
 
 int main() {
@@ -1233,6 +1460,8 @@ int main() {
   testUploadedNonWritableTextureTrackedInSampledHints();
   testSampledTexIdsOverflowSetsReadsAllTextures();
   testInPassClearDagEncoderLockstep();
+  testLookaheadBufferSnapshotsAndUploadHandleFilter();
+  testMultiClearProducerSubpassFusion();
   testRandomizedProperty();
   return 0;
 }

@@ -1016,6 +1016,8 @@ std::size_t DirectEncodeQueue::peekQueuedWireChunkLookahead(
         wire.hasReadback,
         wire.chunkSeqId,
         wire.sectionsValidated,
+        std::span<const DirectWireBufferSnapshot>(wire.bufferSnapshots),
+        std::span<const DirectInStreamUpload>(wire.inStreamUploads),
     };
     if (wire.hasReadback) {
       break;

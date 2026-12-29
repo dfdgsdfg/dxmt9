@@ -925,9 +925,16 @@ struct DirectMetalEncoder::ChunkSession {
 
       struct SegmentClearInfo {
         std::optional<PendingClearState> clear{};
-        std::uint32_t clearRecordIndex = 0xffffffffu;
+        std::array<std::uint32_t, 4> clearRecordIndices{};
+        std::uint8_t clearRecordCount = 0u;
         bool complexClear = false;
         bool hasSrgbWrite = false;
+        bool isFusedClearRecord(std::uint32_t r) const noexcept {
+          for (std::uint8_t k = 0u; k < clearRecordCount; ++k) {
+            if (clearRecordIndices[k] == r) return true;
+          }
+          return false;
+        }
       };
       std::array<SegmentClearInfo, ChunkPassDag::kMaxEvents> segInfo{};
 
@@ -972,13 +979,14 @@ struct DirectMetalEncoder::ChunkSession {
                 scratch.scissorRect, scEn);
             facts.rectCount = cl.rectCount;
             facts.activePassOpen = false;
-            if (!sawDrawInSeg && !segInfo[e].clear.has_value() && cl.rectCount == 0u &&
-                canCoalescePendingClear(facts)) {
-              PendingClearState pc{};
-              if (pc.coalesce(facts, cl, scratch.renderTargets, scratch.depthStencil,
+            if (!sawDrawInSeg && cl.rectCount == 0u && canCoalescePendingClear(facts) &&
+                segInfo[e].clearRecordCount < segInfo[e].clearRecordIndices.size()) {
+              PendingClearState pc = segInfo[e].clear.value_or(PendingClearState{});
+              if (pc.canCoalesce(facts, scratch.renderTargets, scratch.depthStencil) &&
+                  pc.coalesce(facts, cl, scratch.renderTargets, scratch.depthStencil,
                               options.traceLowering ? (options.traceOpIdBase + r) : 0u)) {
                 segInfo[e].clear = pc;
-                segInfo[e].clearRecordIndex = r;
+                segInfo[e].clearRecordIndices[segInfo[e].clearRecordCount++] = r;
               } else {
                 segInfo[e].complexClear = true;
               }
@@ -1251,7 +1259,7 @@ struct DirectMetalEncoder::ChunkSession {
                       }
                     }
                   } else if (rKind == DirectWireOpcodeClass::Clear) {
-                    if (r != segInfo[candOrig].clearRecordIndex) {
+                    if (!segInfo[candOrig].isFusedClearRecord(r)) {
                       allDrawsEligible = false;
                       drawRejectReason = SubpassFusionDiagReason::RejectComplexClear;
                     }
@@ -1481,7 +1489,7 @@ struct DirectMetalEncoder::ChunkSession {
                     if (rKind == DirectWireOpcodeClass::ConstantUpload) {
                       if (!state_.applyConstantRecord(rec.type, pay)) return false;
                     } else if (rKind == DirectWireOpcodeClass::Clear) {
-                      if (r != segInfo[origIdx].clearRecordIndex) return false;
+                      if (!segInfo[origIdx].isFusedClearRecord(r)) return false;
                       ++result.pendingClearsFused;
                     } else if (rKind == DirectWireOpcodeClass::ApplyState ||
                                rKind == DirectWireOpcodeClass::Draw) {
@@ -1681,7 +1689,7 @@ struct DirectMetalEncoder::ChunkSession {
             return ops.computeFullscreenOpaqueOverwriteMask(fsState, recType, drawHdr, snaps, upV,
                                                             upI, pend);
           },
-          enc.inspectScratchState_.get(), chunk.bufferSnapshots);
+          enc.inspectScratchState_.get(), chunk.bufferSnapshots, chunk.inStreamUploads);
     }
     ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                  std::span<const DirectWireHandleRef>(chunk.handles),

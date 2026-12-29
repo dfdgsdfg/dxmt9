@@ -151,6 +151,7 @@ struct DirectInStreamUpload {
   std::vector<DirectBufferUploadCopy> copies;
   std::vector<DirectBufferUploadOverride> overrides;
   std::vector<DirectTextureUploadOp> textureUploads;
+  std::vector<core::Handle> touchedBuffers;
 };
 
 struct ValidatedWireChunk;
@@ -249,6 +250,8 @@ struct ChunkLookaheadView {
   bool hasReadback = false;
   std::uint64_t chunkSeqId = 0u;
   bool sectionsValidated = false;
+  std::span<const DirectWireBufferSnapshot> bufferSnapshots{};
+  std::span<const DirectInStreamUpload> inStreamUploads{};
 };
 
 }  // namespace dxmt9::direct_wire
