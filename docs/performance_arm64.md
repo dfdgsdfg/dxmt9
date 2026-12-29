@@ -23,7 +23,7 @@ or the Unigine Heaven `log.html` Phoronix summary.
 | 3DMark06 HDR1 | 1280×800 | `178.26` | — | `147.54` | `40.88` |
 | 3DMark06 HDR2 | 1280×800 | `131.49` | — | `80.15` | `46.08` |
 | Street Fighter IV | 1280×800 | — | — | `261.86`† | `13.31` |
-| Unigine Heaven 4.0 (High) | 1280×720 | — | — | `81.09`‡ | `45.87` |
+| Unigine Heaven 4.0 (High) | 1280×720 | — | — | `85.86`‡ | `45.87` |
 
 \* On Hadron 0.4.1, `3DMark05 GT1` (`97.371` FPS) and `GT2` (`75.561` FPS)
 exited `0` and saved valid `.3dr` archives (`status=0`, `1024×768`, zero
@@ -32,13 +32,17 @@ onscreen `3DMark05` window title at capture time.
 
 † `SCORE: 26521`, `RANK: A` on the result screen (`actual.png`).
 
-‡ Official Phoronix summary from `heaven_log.html` (`81.0881` FPS, `21,135`
-frames in `260.642 s`, `DXMT9_LOG_LEVEL=info`, default async present,
-`37.58 °C` cold start, `gpu p50/p95/p99 = 11.17 / 11.65 / 13.94 ms`,
-`cold=120`, zero GPU errors / zero skipped presents / zero slow acquire waits).
-An earlier `49.7 °C`-start `f928d7b22` run measured `78.19` FPS (`20,383`
-frames, `cold=0`), and prior `e6f259e6f` Sync runs measured `75.29` FPS (suite)
-and `76.52` FPS (`warn`, no frame sampling).
+‡ Official Phoronix summary from `heaven_log.html` (`85.8645` FPS, `22,379`
+frames in `260.632 s`, `dxmt9.asyncPresentDisplaySync = True` +
+`presentedTime` deadline scheduling, commit `495f1e6d5`, `perf` profile,
+`41.00 °C` peak / `thermal_state=0`,
+`gpu p50/p95/p99/max = 9.88 / 10.64 / 13.14 / 25.22 ms`, `cold=0`,
+`command_buffers=23,477`, zero GPU errors / zero skipped presents). Prior
+`f928d7b22` runs (`asyncPresentDisplaySync=False`) measured `81.09` FPS
+(`81.0881` FPS, `21,135` frames in `260.642 s`, `37.58 °C` cold start,
+`gpu p50/p95/p99 = 11.17 / 11.65 / 13.94 ms`, `cold=120`) and `78.19` FPS
+(`49.7 °C`-start, `20,383` frames, `cold=0`), and prior `e6f259e6f` Sync runs
+measured `75.29` FPS (suite) and `76.52` FPS (`warn`, no frame sampling).
 
 The low DXVK / KosmicKrisp result in Street Fighter IV on Hadron 0.4.1
 (`13.31 FPS`, `App: 7.38GB`, consistent with the 2026-12-16 run) also
