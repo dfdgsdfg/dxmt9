@@ -58,7 +58,8 @@ presents). Prior runs measured `85.8645` FPS (`22,379` frames, `495f1e6d5`),
 
 The low DXVK / KosmicKrisp result in Street Fighter IV on Hadron 0.4.1
 (`13.31 FPS`, `App: 7.38GB`, consistent with the 2026-12-16 run) also
-reproduced under Rosetta 2; the root cause is unknown.
+reproduces on Sikarugir 11.0 under Rosetta 2 (see
+[performance_x86_64.md](performance_x86_64.md)); the root cause is unknown.
 
 ## S.T.A.L.K.E.R.: Call of Pripyat
 
