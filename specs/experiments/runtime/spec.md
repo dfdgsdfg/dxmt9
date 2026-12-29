@@ -27,8 +27,10 @@ experiments/
 │   ├── sfiv/              #          (one subdir per [[app]].name in CATALOGUE)
 │   └── app-d3d9-3dmark05/
 ├── prefixs/               # NEW   — gitignored, per-experiment Wine prefixes
-│   ├── sfiv/               #          x86_64 Wine prefix
-│   └── hadron-0.4.1/       #          ARM64 Wine host namespace
+│   ├── _base-<wine-id>/   #          clean x86_64 CoW base template
+│   ├── sfiv/              #          x86_64 Wine prefix
+│   └── hadron-0.4.1/      #          ARM64 Wine host namespace
+│       ├── _base/         #          clean ARM64 CoW base template
 │       └── app-d3d9-3dmark05/
 ├── wine/                  # NEW   — manifest committed; wine bundles gitignored
 │   ├── manifest.toml      #          committed (Wine root catalogue)
@@ -118,29 +120,51 @@ Wine host. The benchmark payload remains in
 
 ## 4. Prefix ↔ Install Junction
 
-The bootstrap computes the profile with `prefix_for(name, wine)`. It creates
-the directory, runs `wineboot --init` with the selected runtime, records
-mmap diagnostics and links the configured drive using a relative path from
-`dosdevices/`. For example, the 3DMark05 layout is
+The bootstrap computes the profile with `prefix_for(name, wine)` in
+`scripts/wine/bootstrap_prefix.py`. On macOS APFS volumes, `bootstrap`
+defaults to APFS Copy-on-Write cloning (`clone_dir_apfs_cow`, backed by
+`/bin/cp -c -R -P -p` / `clonefile(2)`) from a clean per-runtime base template
+returned by `base_prefix_for(wine)`:
+`experiments/prefixs/<wine-id>/_base/` for ARM64 runtimes and
+`experiments/prefixs/_base-<wine-id>/` for x86_64 runtimes.
+
+`ensure_base_prefix` creates the template once on demand (or when refreshed
+via `setup_prefix.py init-base`, `--rebuild-base`, or `--rebuild-base-prefix`)
+inside a sibling temporary directory, runs `wineboot --init`, flushes Wine
+state with `wineserver -w`, sets `RetinaMode=N`, writes
+`BASE_PREFIX_MARKER` (`.dxmt9-base-prefix.json`) recording `wine_id`,
+`host_arch`, and `wine_version`, and renames the directory into place. Each
+cloned experiment prefix strips `BASE_PREFIX_MARKER`, receives a fresh
+directory inode so Wine's `(st_dev, st_ino)`-keyed `wineserver` socket remains
+isolated per prefix, preserves symlinks without dereferencing them, and wires
+the configured drive using a relative path from `dosdevices/`. When
+`use_cow=False` (`--no-cow` / `--no-cow-prefix`) or the destination is not on
+APFS, `bootstrap` falls back to direct `wineboot --init`. For write-isolated
+game copies, `setup_prefix.py create --clone-game` invokes
+`clone_dir_apfs_cow` with copy fallback disabled so cross-volume copies fail
+closed. For example, the 3DMark05 layout is
 
 ```text
 experiments/
 ├── apps_3rd/app-d3d9-3dmark05/3DMark05/3DMark05.exe
-└── prefixs/hadron-0.4.1/app-d3d9-3dmark05/
-    ├── drive_c/
-    └── dosdevices/
-        ├── c: → ../drive_c
-        └── d: → ../../../../apps_3rd/app-d3d9-3dmark05
+└── prefixs/hadron-0.4.1/
+    ├── _base/
+    └── app-d3d9-3dmark05/
+        ├── drive_c/
+        └── dosdevices/
+            ├── c: → ../drive_c
+            └── d: → ../../../../apps_3rd/app-d3d9-3dmark05
 ```
 
-`--rebuild-prefix` recreates the selected Wine profile, including the registry.
-It leaves `apps_3rd/<name>/` untouched.
+`--rebuild-prefix` recreates the selected Wine profile (cloning from `_base`
+on APFS), including the registry. It leaves `apps_3rd/<name>/` untouched.
 
 The bootstrap creates the configured drive junction. On macOS Wine,
 `wineboot` can rewrite drive links during startup, so the current external
 benchmark catalogue also permits the launcher to pass the POSIX executable
 path under `experiments/apps_3rd/` directly. The install payload is never
-copied into the per-runtime prefix.
+copied into the per-runtime prefix unless the caller explicitly requests
+`--clone-game`.
 
 ---
 
@@ -194,6 +218,9 @@ digraph wild_run {
   },
   "prefix_bootstrap": {
     "ran": false,
+    "method": "apfs-cow",
+    "cloned_from": "/repo/experiments/prefixs/hadron-0.4.1/_base",
+    "base_created": false,
     "mmap_errors": 0,
     "degraded": false
   }

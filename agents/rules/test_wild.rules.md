@@ -98,6 +98,11 @@ The runner resolves `--wine-id`, then `DXMT9_EXPERIMENT_WINE_ID`, then the
 catalogue ID. Use `--wine-manifest` for a separate qualified installation.
 The Wine host, PE machine, prefix, provider and recorded hashes must agree.
 Keep ARM64 prefixes under `experiments/prefixs/<wine-id>/<app-name>/`.
+On macOS APFS, new and rebuilt prefixes default to APFS Copy-on-Write cloning
+from a clean per-runtime `_base` template (`R-RT-4.6` in
+`specs/experiments/runtime/requirements.md`); pass `--no-cow-prefix` (or
+`--no-cow` in `setup_prefix.py`) to opt out, and `--rebuild-base-prefix` (or
+`--rebuild-base`) after updating a Wine root.
 For a backend comparison, keep the same runtime version and host architecture
 on both sides. Report any difference explicitly.
 
@@ -143,7 +148,7 @@ Before reporting a dxmt9 regression from a wild run, confirm:
 ## Related
 
 - `docs/env/index.md` — `DXMT*` runtime knobs.
-- [wine-prefix](../skills/wine-prefix/SKILL.md) — create, stage, and audit qualified Wine prefixes (`RetinaMode=N` default, `dxmt9`/`dxca` parity).
+- [wine-prefix](../skills/wine-prefix/SKILL.md) — create, APFS CoW clone from per-runtime `_base` templates, stage, and audit qualified Wine prefixes (`RetinaMode=N` default, `dxmt9`/`dxca` parity).
 - `agents/rules/debug_xcode_metal.rules.md` — capture / counter / signpost
   workflow that assumes a clean Wine baseline.
 - `experiments/README.md` — per-app wild-run conventions and the

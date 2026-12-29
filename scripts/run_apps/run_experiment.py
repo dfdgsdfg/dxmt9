@@ -38,9 +38,11 @@ from scripts.wine.resolve import (  # noqa: E402
     validate_wsi_spawn,
 )
 from scripts.wine.bootstrap_prefix import (  # noqa: E402
+    base_prefix_for,
     prefix_for,
     BootstrapResult,
     bootstrap as bootstrap_prefix,
+    ensure_base_prefix,
     ensure_mac_driver_retina_mode,
 )
 from scripts.wine.install_wine import HADRON_ENGINE_ID  # noqa: E402
@@ -1494,6 +1496,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             prefix = prefix_for(app.name, manifest_entry)
         temp_prefix = False
         rebuild_prefix = getattr(args, "rebuild_prefix", False)
+        use_cow = not getattr(args, "no_cow_prefix", False)
+        rebuild_base = getattr(args, "rebuild_base_prefix", False)
         needs_bootstrap = rebuild_prefix or not (prefix / "system.reg").exists()
         if needs_bootstrap and not args.prefix:
             boot: BootstrapResult = bootstrap_prefix(
@@ -1502,15 +1506,34 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 drive_letter=app.install_drive_letter,
                 rebuild=rebuild_prefix,
                 retina_mode=effective_retina_mode,
+                use_cow=use_cow,
+                rebuild_base=rebuild_base,
             )
             prefix_bootstrap_payload = {
                 "ran": True,
+                "method": boot.method,
+                "cloned_from": str(boot.cloned_from) if boot.cloned_from else None,
+                "base_created": boot.base_created,
                 "mmap_errors": boot.mmap_errors,
                 "degraded": boot.degraded,
             }
+            clone_note = (
+                f" cloned_from={boot.cloned_from} base_created={boot.base_created}"
+                if boot.cloned_from
+                else ""
+            )
             print(
-                f"[runtime] prefix bootstrap: mmap_errors={boot.mmap_errors}"
+                f"[runtime] prefix bootstrap: method={boot.method}{clone_note}"
+                f" mmap_errors={boot.mmap_errors}"
                 f"{' (DEGRADED)' if boot.degraded else ''}",
+                file=sys.stderr,
+            )
+        elif not needs_bootstrap and rebuild_base and use_cow and not args.prefix:
+            base_res = ensure_base_prefix(manifest_entry, rebuild=True)
+            print(
+                f"[runtime] base prefix rebuilt: {base_res.prefix_path}"
+                f" (created={base_res.created} mmap_errors={base_res.mmap_errors}"
+                f"{' DEGRADED' if base_res.degraded else ''})",
                 file=sys.stderr,
             )
     elif args.prefix:
@@ -2281,6 +2304,16 @@ def main() -> int:
         "--rebuild-prefix",
         action="store_true",
         help="Delete the selected runtime's app prefix and re-bootstrap.",
+    )
+    run_parser.add_argument(
+        "--no-cow-prefix",
+        action="store_true",
+        help="Disable APFS Copy-on-Write base-template cloning and run direct wineboot --init.",
+    )
+    run_parser.add_argument(
+        "--rebuild-base-prefix",
+        action="store_true",
+        help="Rebuild the runtime's _base CoW template prefix before cloning.",
     )
     run_parser.add_argument(
         "--allow-non-vanilla",

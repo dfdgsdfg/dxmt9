@@ -39,9 +39,10 @@ and continue to use no Wine, no prefix, no external install.
    *outside* the prefix's `drive_c/` and surfaced into the prefix via a
    `dosdevices/` junction.
 
-**R-RT-1.3** Out of scope: Wine binary auto-download, prefix snapshot/restore,
-parallel runs of the same experiment, and any sharing of a single prefix
-across multiple experiments.
+**R-RT-1.3** Out of scope: Wine binary auto-download, arbitrary prefix
+snapshot/restore, parallel runs of the same experiment, and any sharing of a
+single writable prefix across multiple experiments. Read-only per-runtime base
+templates cloned via APFS Copy-on-Write are governed by R-RT-4.6.
 
 ---
 
@@ -149,7 +150,10 @@ launches preserve the caller's policy and gain no new FEX default.
 Wine root resolved from `[[app]].wine_id`. The x86_64 prefix path is
 `experiments/prefixs/<name>/`. The ARM64 prefix path is
 `experiments/prefixs/<wine-id>/<name>/`. ARM64 and x86_64 Wine MUST NOT share
-a prefix. Bootstrap is `wineboot --init` followed by junction setup (R-RT-4.2).
+a prefix. On macOS APFS volumes, bootstrap defaults to APFS Copy-on-Write
+cloning from the runtime's clean base template (R-RT-4.6), falling back to
+direct `wineboot --init` on non-APFS volumes or when opted out, followed by
+junction setup (R-RT-4.2).
 
 **R-RT-4.2** The app install at `experiments/apps_3rd/<name>/` is mounted
 into the prefix as a Windows drive letter via a `dosdevices/` symlink:
@@ -183,6 +187,30 @@ error during `wineboot` is treated as a soft failure: the harness records
 it in `result.json` (`prefix_bootstrap.mmap_errors`) and proceeds. A run
 that has bootstrap mmap errors is flagged as `degraded` in the run log
 even if the experiment otherwise passes.
+
+**R-RT-4.6** On macOS APFS volumes, prefix bootstrap MUST default to APFS
+Copy-on-Write cloning (`cp -c -R -P -p` / `clonefile(2)`) from a clean
+per-runtime base-template prefix:
+- Canonical base-template paths MUST be isolated by Wine runtime and host
+  architecture: `experiments/prefixs/<wine-id>/_base/` for ARM64 runtimes and
+  `experiments/prefixs/_base-<wine-id>/` for x86_64 runtimes.
+- When absent or stale (mismatched `wine_id`, `host_arch`, or `wine_version`
+  in `.dxmt9-base-prefix.json`), the bootstrap MUST initialize the template
+  atomically via a sibling temporary directory using `wineboot --init`,
+  `RetinaMode=N`, and `wineserver -w` quiescence before renaming it into place.
+- A base template MUST NOT contain app-specific `dosdevices/` links, staged
+  `dxmt9`/`dxca` DLLs, or active `wineserver` state; games MUST NOT run inside
+  it.
+- Cloning into an experiment prefix MUST be atomic, MUST preserve symlinks
+  without dereferencing them, and MUST strip `.dxmt9-base-prefix.json` from the
+  cloned experiment prefix before junction setup.
+- Callers MAY opt out via `--no-cow` / `--no-cow-prefix` (direct
+  `wineboot --init`) and MAY refresh the template via `--rebuild-base` /
+  `--rebuild-base-prefix`. On non-APFS volumes, bootstrap SHOULD fall back
+  cleanly to direct `wineboot --init`.
+- Optional APFS CoW cloning of a game directory (`--clone-game`) MUST fail
+  closed when source and destination are not on the same APFS volume rather
+  than silently duplicating multi-gigabyte game payloads.
 
 ---
 

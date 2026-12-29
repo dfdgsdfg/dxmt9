@@ -236,6 +236,59 @@ class HadronRuntimeTests(unittest.TestCase):
             stage.assert_not_called()
             self.assertEqual(env, {})
 
+    def test_prefix_bootstrap_forwards_cow_flags_and_records_metadata(self):
+        for extra_args, expect_cow, expect_rebuild_base, method in (
+            ((), True, False, "apfs-cow"),
+            (("--no-cow-prefix", "--rebuild-base-prefix"), False, True, "wineboot"),
+        ):
+            with self.subTest(extra_args=extra_args):
+                pfx = self.root / f"pfx-{method}"
+                base = self.root / "_base"
+                boot_res = bootstrap_prefix.BootstrapResult(
+                    prefix_path=pfx,
+                    wine=self.wine,
+                    drive_letter="d",
+                    mmap_errors=0,
+                    degraded=False,
+                    method=method,
+                    cloned_from=base if method == "apfs-cow" else None,
+                    base_created=method == "apfs-cow",
+                )
+
+                def launch(cmd, **kwargs):
+                    Image.new("RGB", (12, 12), "green").save(kwargs["env"]["DXMT9_EXPERIMENT_CAPTURE_PATH"])
+                    kwargs["stdout"].write(
+                        b"[sfiv] launch=auto\n[sfiv] args=-nojit\n[sfiv] menu-enter=sent\n"
+                        b"[dxmt9-perf] present_src=1280x800 present_dst=1280x800\n"
+                    )
+                    return mock.Mock(returncode=0, **{"poll.return_value": 0})
+
+                argv = [
+                    "runner", "run", suite.SFIV, "--binary", str(self.binary),
+                    "--capture-delay-sec", "0", *extra_args,
+                ]
+                with mock.patch.dict(os.environ, {}, clear=True), \
+                        mock.patch.object(sys, "argv", argv), \
+                        mock.patch.object(runner, "DEFAULT_OUTPUT_ROOT", self.root), \
+                        mock.patch.object(runner, "load_manifest", return_value=[self.wine]), \
+                        mock.patch.object(runner, "prefix_for", return_value=pfx), \
+                        mock.patch.object(runner, "bootstrap_prefix", return_value=boot_res) as boot_mock, \
+                        mock.patch.object(runner, "stage_dxmt9"), \
+                        mock.patch.object(runner.subprocess, "Popen", side_effect=launch), \
+                        contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    code = runner.main()
+                self.assertEqual(code, 0)
+                boot_mock.assert_called_once()
+                self.assertEqual(boot_mock.call_args.kwargs["use_cow"], expect_cow)
+                self.assertEqual(boot_mock.call_args.kwargs["rebuild_base"], expect_rebuild_base)
+                result = json.loads((self.root / suite.SFIV / "result.json").read_text())
+                pb = result["prefix_bootstrap"]
+                self.assertTrue(pb["ran"])
+                self.assertEqual(pb["method"], method)
+                self.assertEqual(pb["cloned_from"], str(base) if method == "apfs-cow" else None)
+                self.assertEqual(pb["base_created"], method == "apfs-cow")
+
 
 class BenchmarkEvidenceTests(unittest.TestCase):
     def setUp(self):
