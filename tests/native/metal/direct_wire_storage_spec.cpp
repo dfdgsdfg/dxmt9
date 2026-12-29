@@ -81,7 +81,8 @@ void slabs() {
   check(big->empty() && !moved.empty(), "move disarms source slab");
   dw::DirectWireSlab overwritten;
   overwritten = std::move(moved);
-  check(moved.empty() && !overwritten.empty(), "move assignment transfers slab");
+  check(moved.empty() && !overwritten.empty(),  // NOLINT(bugprone-use-after-move)
+        "move assignment transfers slab");
 }
 
 void chunks() {
@@ -130,9 +131,11 @@ void chunks() {
   check(handleReleases == 0 && snapshotReleases == 0, "chunk destruction retains GPU leases");
   check(!completion.retire(16) && !completion.empty(), "premature waterline rejected");
   dw::DirectWireCompletionRecord moved(std::move(completion));
-  check(completion.empty() && completion.retire(100), "moved-from completion harmless");
+  check(completion.empty() && completion.retire(100),  // NOLINT(bugprone-use-after-move)
+        "moved-from completion harmless");
   completion = std::move(moved);
-  check(moved.empty() && completion.retire(17), "exact waterline retirement");
+  check(moved.empty() && completion.retire(17),  // NOLINT(bugprone-use-after-move)
+        "exact waterline retirement");
   check(completion.retire(18) && handleReleases == 1 && snapshotReleases == 1,
         "retirement idempotent across move and destruction");
 

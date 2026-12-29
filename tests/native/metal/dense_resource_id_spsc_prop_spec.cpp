@@ -272,10 +272,10 @@ void testDirectEncodeQueueDequeAndFastPaths() {
   // Duplicate seq=5 MUST be rejected without destroying caller's ownership.
   DirectWireCompletionRecord dup = makeRec(5);
   require(!queue.recordPendingCompletion(std::move(dup)));
-  require(!dup.empty());
+  require(!dup.empty());  // NOLINT(bugprone-use-after-move)
   require(retiredCount.load() == 0);
   // Explicitly retire caller's rejected record before destruction.
-  require(dup.retire(5));
+  require(dup.retire(5));  // NOLINT(bugprone-use-after-move)
   require(retiredCount.load() == 1);
   retiredCount.store(0);
 

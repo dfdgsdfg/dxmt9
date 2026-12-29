@@ -40,28 +40,32 @@ std::string makeShaderSourceFromRequestInternal(const WinemetalShaderCompileRequ
       ShaderBytecode code;
       code.bytes = std::move(bytecode);
       code.hash = request.bytecodeHash;
-      context.vertexShader = ShaderRef::makeBytecode(code.hash, std::move(code));
+      const u64 hash = code.hash;
+      context.vertexShader = ShaderRef::makeBytecode(hash, std::move(code));
       return makeDrawShaderSource(context, true).value_or(std::string{});
     }
     case WinemetalShaderKind_D3DBytecodePixel: {
       ShaderBytecode code;
       code.bytes = std::move(bytecode);
       code.hash = request.bytecodeHash;
-      context.pixelShader = ShaderRef::makeBytecode(code.hash, std::move(code));
+      const u64 hash = code.hash;
+      context.pixelShader = ShaderRef::makeBytecode(hash, std::move(code));
       return makeDrawShaderSource(context, false).value_or(std::string{});
     }
     case WinemetalShaderKind_FfpVertex: {
       FfpVertexKey key = request.variantKey
                              ? *reinterpret_cast<const FfpVertexKey*>(request.variantKey)
                              : FfpVertexKey{};
-      context.vertexShader = ShaderRef::makeFfpVertex(key.hash, std::move(key));
+      const u64 hash = key.hash;
+      context.vertexShader = ShaderRef::makeFfpVertex(hash, std::move(key));
       return makeDrawShaderSource(context, true).value_or(std::string{});
     }
     case WinemetalShaderKind_FfpPixel: {
       FfpPixelKey key = request.variantKey
                             ? *reinterpret_cast<const FfpPixelKey*>(request.variantKey)
                             : FfpPixelKey{};
-      context.pixelShader = ShaderRef::makeFfpPixel(key.hash, std::move(key));
+      const u64 hash = key.hash;
+      context.pixelShader = ShaderRef::makeFfpPixel(hash, std::move(key));
       return makeDrawShaderSource(context, false).value_or(std::string{});
     }
   }
