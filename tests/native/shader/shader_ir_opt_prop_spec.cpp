@@ -2843,11 +2843,13 @@ void runPartialPrecisionFp16UnitTests() {
     }
   }
 
-  // 8) Regression: shared exact-f16 constants (`constHasWideUse != 0`) must charge
-  // an incoming boundary cast during cluster profitability pruning.
+  // 8) Regression: shared exact-f16 constants clone as zero-cost `Float16`
+  // literals instead of charging `CastF32ToF16`, while shared inexact constants
+  // still charge an incoming boundary cast during profitability pruning.
   {
     // 8a: 2-op _pp cluster reads 1 FP32 input + 1 exact-f16 const ALSO read by a
-    // Full-precision op -> compAlu=2 < compCasts=3 -> cluster must be rejected.
+    // Full-precision op -> clones 0.5h as Float16 literal (0 cast penalty on cHalf),
+    // so compAlu=2 == compCasts=2 -> narrows with insertedCasts == 2 and cHalf stays Float32.
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
@@ -2867,11 +2869,28 @@ void runPartialPrecisionFp16UnitTests() {
       mod.structuredBody = {BlockNode{BlockId{0u}}};
       check(verifyIr(mod).has_value(), "shared-const 8a preIr verify failed");
       const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
-      check(!res.changed && res.narrowedInsts == 0u && res.insertedCasts == 0u,
-            "shared exact-f16 const cluster (compAlu=2 < compCasts=3) must not narrow");
+      check(res.changed && res.insertedCasts == 2u &&
+                mod.instructions[cHalf.id].type.scalar == ScalarType::Float32 &&
+                mod.instructions[p1.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[p2.id].type.scalar == ScalarType::Float16,
+            "shared exact-f16 const 8a should clone literal without runtime CastF32ToF16(cHalf)");
+      bool sawHalfClone = false;
+      for (const auto& inst : mod.instructions) {
+        if (inst.dead) continue;
+        if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+          check(!(u->op == UnaryKind::CastF32ToF16 && u->src == cHalf),
+                "shared exact-f16 const 8a must not emit CastF32ToF16(cHalf)");
+        }
+        if (inst.type == ValueType::f16Ty(4u) &&
+            std::holds_alternative<ConstFloat4>(inst.payload)) {
+          sawHalfClone = true;
+        }
+      }
+      check(sawHalfClone && verifyIr(mod).has_value(),
+            "shared exact-f16 const 8a expected Float16 ConstFloat4 clone and valid IR");
     }
     // 8b: Same 2-op _pp cluster with NO wide use of cHalf -> compAlu=2 == compCasts=2
-    // -> cluster and cHalf narrow together with <= 2 boundary casts.
+    // -> cluster and cHalf narrow together in place with <= 2 boundary casts.
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
@@ -2892,6 +2911,32 @@ void runPartialPrecisionFp16UnitTests() {
       check(res.changed && res.insertedCasts <= 2u &&
                 mod.instructions[cHalf.id].type.scalar == ScalarType::Float16,
             "exclusive exact-f16 const cluster (compAlu=2 == compCasts=2) should narrow");
+    }
+    // 8c: Same 2-op _pp cluster with a shared INEXACT constant (1/3) -> compAlu=2 <
+    // compCasts=3 -> cluster must stay Float32 with 0 casts.
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                               PrecisionHint::Full);
+      const ValueId cInexact =
+          pushPp(mod, b0, ValueType::f32Ty(4u),
+                 ConstFloat4{{1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f}},
+                 PrecisionHint::Full);
+      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Add, x, cInexact});
+      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Mul, p1, cInexact});
+      const ValueId wide = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                  BinaryOp{BinaryKind::Add, p2, cInexact}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, wide},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      check(verifyIr(mod).has_value(), "shared-inexact-const 8c preIr verify failed");
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(!res.changed && res.narrowedInsts == 0u && res.insertedCasts == 0u,
+            "shared inexact const cluster (compAlu=2 < compCasts=3) must not narrow");
     }
   }
 

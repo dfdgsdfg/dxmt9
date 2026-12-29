@@ -1310,4 +1310,80 @@ theorem buggy_pp_lane_aware_alpha_producer_narrowed_rejected :
     validatePpNarrow .fastMath preIr postIr w = false := by
   decide
 
+-- 50. PP narrowing positive control: shared exact-f16 constant cloned as a
+-- zero-cost `float16` literal while keeping the original `float32` constant live.
+theorem valid_pp_cloned_exact_f16_const_accepted :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 0x3f000000 0x3f000000 0x3f000000 0x3f000000 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .mul 2 1 },
+        { result := 4, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 3 1 },
+        { result := 5, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 4 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6, 7, 8], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 0x3f000000 0x3f000000 0x3f000000 0x3f000000 },
+        { result := 3, ty := ⟨.float16, 4⟩, dead := false,
+          payload := .constFloat4 0x3f000000 0x3f000000 0x3f000000 0x3f000000 },
+        { result := 4, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 1 3 },
+        { result := 5, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .mul 4 3 },
+        { result := 6, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 5 },
+        { result := 7, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 6 2 },
+        { result := 8, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 7 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, true, true, false, false]
+      narrowedPre := #[false, false, true, true, false, false]
+      postToPreVal := #[some 0, none, some 1, none, some 2, some 3, none, some 4, some 5] }
+    validatePpNarrow .fastMath preIr postIr w = true := by
+  decide
+
+-- 51. PP narrowing negative control: cloning an inexact float32 constant
+-- (`1/3`) as a `float16` literal must be rejected.
+theorem buggy_pp_cloned_inexact_f16_const_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[{ id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none }]
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 0x3eaaaaab 0x3eaaaaab 0x3eaaaaab 0x3eaaaaab },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .mul 2 1 },
+        { result := 4, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6, 7], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false,
+          payload := .constFloat4 0x3eaaaaab 0x3eaaaaab 0x3eaaaaab 0x3eaaaaab },
+        { result := 3, ty := ⟨.float16, 4⟩, dead := false,
+          payload := .constFloat4 0x3eaaaaab 0x3eaaaaab 0x3eaaaaab 0x3eaaaaab },
+        { result := 4, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 1 3 },
+        { result := 5, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .mul 4 3 },
+        { result := 6, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 5 },
+        { result := 7, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 6 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, true, true, false]
+      narrowedPre := #[false, false, true, true, false]
+      postToPreVal := #[some 0, none, some 1, none, some 2, some 3, none, some 4] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
 end Dxmt9MslValidator

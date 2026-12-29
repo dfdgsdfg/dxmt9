@@ -619,6 +619,17 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
            clusterAccepted[uf.find(id)] != 0u;
   };
 
+  // Precompute all live Float32 exact-f16 constants (including shared or
+  // hazard-referenced ones) so `_pp` consumers can clone zero-cost `Float16`
+  // literals instead of emitting runtime `CastF32ToF16`.
+  std::vector<u8> isExactHalfConstPre(preN, 0u);
+  for (u32 i = 0u; i < preN; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (!inst.dead && inst.type.scalar == ScalarType::Float32 && isExactHalfConst(inst)) {
+      isExactHalfConstPre[i] = 1u;
+    }
+  }
+
   std::vector<u8> constHasLiveUse(preN, 0u);
   std::vector<u8> constHasWideUse(preN, 0u);
   auto constNarrowable = [&](u32 id) noexcept {
@@ -690,7 +701,8 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
           if (isCond || !op.valid() || op.id >= preN) return;
           const auto& defInst = mod.instructions[op.id];
           if (defInst.type.scalar != ScalarType::Float32) return;
-          if (!isAcceptedNonConst(op.id) && !constNarrowable(op.id)) {
+          if (!isAcceptedNonConst(op.id) && !constNarrowable(op.id) &&
+              isExactHalfConstPre[op.id] == 0u) {
             addIncomingCast(root, op.id);
           }
         });
@@ -858,6 +870,14 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
       castInst.result = ValueId{cid};
       castInst.type = ValueType::f16Ty(lanes);
       castInst.precision = PrecisionHint::Partial;
+      if (isExactHalfConstPre[origId.id] != 0u) {
+        castInst.payload = preIr.instructions[origId.id].payload;
+        newCasts.push_back(std::move(castInst));
+        postToPreVal.push_back(std::nullopt);
+        castToF16[origId.id] = cid;
+        castsAfterInst[origId.id].push_back(cid);
+        return ValueId{cid};
+      }
       castInst.payload = UnaryOp{UnaryKind::CastF32ToF16, origId};
       newCasts.push_back(std::move(castInst));
       postToPreVal.push_back(std::nullopt);

@@ -260,9 +260,32 @@ def isElidedPreCast (preIr : IrModule) (w : PpWitness) (id : Nat) : Bool :=
       | _ => false
   | none => false
 
+private def isExactF16ConstPayload : IrPayload → Bool
+  | .constFloat b => isExactF16F32Bits b
+  | .constFloat4 x y z wv =>
+    isExactF16F32Bits x && isExactF16F32Bits y &&
+    isExactF16F32Bits z && isExactF16F32Bits wv
+  | _ => false
+
+/-- True iff `inst` is a live `float16` literal whose bits are exact IEEE-754 FP16. -/
+def isExactF16ConstInst (inst : IrInst) : Bool :=
+  !inst.dead && inst.ty.scalar == .float16 && isExactF16ConstPayload inst.payload
+
+/-- True iff `postInst` is a zero-cost exact FP16 literal clone of live pre-IR
+    `float32` constant `preOpId`. -/
+def isExactF16ConstCloneOf (preIr : IrModule) (preOpId : Nat) (postInst : IrInst) : Bool :=
+  isExactF16ConstInst postInst &&
+  match preIr.insts[preOpId]? with
+  | some preInst =>
+    !preInst.dead &&
+    preInst.ty.scalar == .float32 &&
+    preInst.ty.lanes == postInst.ty.lanes &&
+    preInst.payload == postInst.payload
+  | none => false
+
 /-- True iff `postOpId` maps directly to `preOpId` (or to the narrowed source
-    of an elided pre-IR `castF32ToF16`), or is a live boundary cast whose
-    source maps directly to `preOpId`. -/
+    of an elided pre-IR `castF32ToF16`), is a live boundary cast whose source
+    maps directly to `preOpId`, or is an exact FP16 literal clone of `preOpId`. -/
 def ppOperandMapsTo (preIr : IrModule) (w : PpWitness) (postIr : IrModule)
     (preOpId postOpId : Nat) : Bool :=
   match w.postToPreVal[postOpId]? with
@@ -279,9 +302,10 @@ def ppOperandMapsTo (preIr : IrModule) (w : PpWitness) (postIr : IrModule)
     match postIr.insts[postOpId]? with
     | some inst =>
       if inst.dead then false
-      else match isPpBoundaryCast inst.payload with
-        | some src => w.postToPreVal[src]? == some (some preOpId)
-        | none => false
+      else
+        (match isPpBoundaryCast inst.payload with
+         | some src => w.postToPreVal[src]? == some (some preOpId)
+         | none => false) || isExactF16ConstCloneOf preIr preOpId inst
     | none => false
   | none => false
 
@@ -391,12 +415,12 @@ private def checkPostInstEntry (preIr postIr : IrModule) (w : PpWitness) (j : Na
           ppPayloadShapeMatches preIr w postIr preInst.payload postInst.payload
         | none => false
       | some none =>
-        match isPpBoundaryCast postInst.payload with
-        | some src =>
-          match w.postToPreVal[src]? with
-          | some (some _) => true
-          | _ => false
-        | none => false
+        (match isPpBoundaryCast postInst.payload with
+         | some src =>
+           match w.postToPreVal[src]? with
+           | some (some _) => true
+           | _ => false
+         | none => false) || isExactF16ConstInst postInst
       | none => false
 
 /-- Executable validator for `PP_TRACE_V1` (`preIr -> postIr` under witness `w`). -/
@@ -507,8 +531,9 @@ theorem validatePpNarrow_sound (mode : MathMode) (preIr postIr : IrModule) (w : 
           inst.ty.scalar = (if w.narrowedPre.getD p false then .float16 else preInst.ty.scalar) ∧
           ppPayloadShapeMatches preIr w postIr preInst.payload inst.payload = true
       | some none =>
-        ∃ src, isPpBoundaryCast inst.payload = some src ∧
-          ∃ p, w.postToPreVal[src]? = some (some p)
+        (∃ src, isPpBoundaryCast inst.payload = some src ∧
+          ∃ p, w.postToPreVal[src]? = some (some p)) ∨
+        isExactF16ConstInst inst = true
       | none => False) := by
   unfold validatePpNarrowWithReason at h
   simp only [Bind.bind, Pure.pure, Except.bind, Except.pure,
@@ -654,16 +679,19 @@ theorem validatePpNarrow_sound (mode : MathMode) (preIr postIr : IrModule) (w : 
       simp only [hm] at hEntry
       cases optP with
       | none =>
-        cases hc : isPpBoundaryCast inst.payload with
-        | none => simp [hc] at hEntry
-        | some src =>
-          simp only [hc] at hEntry
-          cases hs : w.postToPreVal[src]? with
-          | none => simp [hs] at hEntry
-          | some optS =>
-            cases optS with
-            | none => simp [hs] at hEntry
-            | some p => exact ⟨src, rfl, p, hs⟩
+        simp only [Bool.or_eq_true] at hEntry
+        rcases hEntry with hCast | hConst
+        · cases hc : isPpBoundaryCast inst.payload with
+          | none => simp [hc] at hCast
+          | some src =>
+            simp only [hc] at hCast
+            cases hs : w.postToPreVal[src]? with
+            | none => simp [hs] at hCast
+            | some optS =>
+              cases optS with
+              | none => simp [hs] at hCast
+              | some p => exact Or.inl ⟨src, rfl, p, hs⟩
+        · exact Or.inr hConst
       | some p =>
         cases hp : preIr.insts[p]? with
         | none => simp [hp] at hEntry

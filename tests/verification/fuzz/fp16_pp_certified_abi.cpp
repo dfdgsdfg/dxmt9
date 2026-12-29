@@ -761,17 +761,28 @@ PostIrStats checkPostIrInvariants(const IrModule& preIr, const IrModule& postIr,
       return st;
     }
     const auto* u = std::get_if<UnaryOp>(&inst.payload);
-    if (!u || (u->op != UnaryKind::CastF32ToF16 && u->op != UnaryKind::CastF16ToF32)) {
+    const bool isBoundaryCast =
+        u != nullptr && (u->op == UnaryKind::CastF32ToF16 || u->op == UnaryKind::CastF16ToF32);
+    bool isExactF16Clone = false;
+    if (!isBoundaryCast && inst.type.scalar == ScalarType::Float16) {
+      if (const auto* cf = std::get_if<ConstFloat>(&inst.payload)) {
+        isExactF16Clone = isExactHalfFloat(cf->value);
+      } else if (const auto* cf4 = std::get_if<ConstFloat4>(&inst.payload)) {
+        isExactF16Clone = isExactHalfFloat(cf4->value[0]) && isExactHalfFloat(cf4->value[1]) &&
+                          isExactHalfFloat(cf4->value[2]) && isExactHalfFloat(cf4->value[3]);
+      }
+    }
+    if (!isBoundaryCast && !isExactF16Clone) {
       st.ok = false;
-      st.reason = "non-cast instruction appended in [preN, postN)";
+      st.reason = "non-cast, non-exact-f16-clone instruction appended in [preN, postN)";
       return st;
     }
     if (castUses[j - preN] == 0u) {
       st.ok = false;
-      st.reason = "orphan unused boundary cast in [preN, postN)";
+      st.reason = "orphan unused boundary cast or literal clone in [preN, postN)";
       return st;
     }
-    if (u->src.valid() && u->src.id >= preN && u->src.id < postN) {
+    if (isBoundaryCast && u->src.valid() && u->src.id >= preN && u->src.id < postN) {
       st.ok = false;
       st.reason = "chained boundary cast detected";
       return st;
