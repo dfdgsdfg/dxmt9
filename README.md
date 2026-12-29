@@ -38,12 +38,13 @@ points, stated plainly:
 - **Direct AIR shader backend.** Translates D3D9 SM1–3 bytecode and
   fixed-function pipelines through an SSA IR optimizer directly into
   Apple Silicon AIR bitcode (with an MSL fallback path).
-- **Format-proven FP16 I/O & opt-in `_pp` ALU lowering.** Emits native `half4`
+- **Format-proven FP16 I/O & certified `_pp` ALU lowering.** Emits native `half4`
   texture sampling, `<=16-bit` render-target outputs, and subpass tile inputs
   by default across both Direct AIR and MSL where format ranges are proven
-  lossless, plus an opt-in Lean 4–validated `D3DSPDM_PARTIALPRECISION` (`_pp`)
-  ALU narrowing pass (`DXMT9_PP_FP16=1`) guarded by backward/forward precision
-  hazard closure.
+  lossless, plus a default-ON Lean 4–validated `D3DSPDM_PARTIALPRECISION` (`_pp`)
+  ALU narrowing pass (`DXMT9_PP_FP16`, default `1`; set `0` to opt out;
+  disabled in `strict` float emulation mode) guarded by backward/forward
+  precision hazard closure.
 - **Data-oriented hot paths and dual deployment.** Flat POD records,
   dense slot tables, and sequence-ID resource retirement avoid per-draw
   heap allocation. Ships for both app-local and Wine-builtin deployment

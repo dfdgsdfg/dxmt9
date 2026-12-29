@@ -56,10 +56,19 @@ Minimum / average / maximum FPS from the benchmark's `.result` file at
 
 | Scene | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
 | --- | ---: | ---: | ---: | ---: |
-| Day | — | — | `66.74` / `125.75` / `180.90` | `65.52` / `88.06` / `99.45` |
+| Day | — | — | `63.61` / `137.55` / `226.16`¶ | `65.52` / `88.06` / `99.45` |
 | Night | — | — | `63.14` / `135.35` / `240.67` | `54.85` / `98.23` / `120.86` |
 | Rain | — | — | `72.70` / `164.47` / `317.54` | `74.54` / `103.96` / `123.28` |
 | Sunshafts | — | — | `56.51` / `114.20` / `162.29` | `57.39` / `79.34` / `90.33` |
+
+¶ Measured on **2026-12-30** (commit `3e5df34a0`, default-ON `DXMT9_PP_FP16=1`,
+`Async+DSync 60 Hz` with `presentedTime` deadline scheduling and composited
+offset fix `d5a39b4fd`, `perf` profile, warm `3.83 MB` archive): `63.61` /
+`137.55` / `226.16` FPS in `daybenchmark.result` (raw `p50 146.60` FPS across
+`16,149` samples, `16,238` presents, `5.365 ms` GPU CB/present,
+`async_present_hitch_compositor_miss=5`, zero GPU/pipeline errors). Prior
+`f928d7b22` baseline (`DXMT9_PP_FP16=0`) measured `66.74` / `125.75` /
+`180.90` FPS.
 
 Cells marked — on CrossOver Preview 20261223 (ARM64) reflect bundled
 `DXVK / MoltenVK` (`cxaddon-1.10.3` / MoltenVK `0.2.2018`) failing Metal
