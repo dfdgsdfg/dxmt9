@@ -130,7 +130,8 @@ HRESULT STDMETHODCALLTYPE D3D8Factory::EnumAdapterModes(UINT adapter, UINT mode,
 
 DXMT9_PE_EFFECT_PURE_BEGIN
 
-HRESULT STDMETHODCALLTYPE D3D8Factory::GetAdapterDisplayMode(UINT adapter, D3DDISPLAYMODE* pMode) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Factory::GetAdapterDisplayMode(UINT adapter,
+                                                             D3DDISPLAYMODE* pMode) noexcept {
   if (!pMode) return D3DERR_INVALIDCALL;
   d3d9::D3DDISPLAYMODE mode9{};
   const HRESULT hr = d3d9_->GetAdapterDisplayMode(adapter, &mode9);
@@ -157,17 +158,16 @@ HRESULT STDMETHODCALLTYPE D3D8Factory::CheckDeviceFormat(UINT adapter, D3DDEVTYP
                                   toD3d9ResType(rtype), toD3d9Format(checkFmt));
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Factory::CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE devType,
-                                                                  D3DFORMAT surfFmt,
-                                                                  WINBOOL windowed,
-                                                                  D3DMULTISAMPLE_TYPE msType) noexcept {
+HRESULT STDMETHODCALLTYPE
+D3D8Factory::CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE devType, D3DFORMAT surfFmt,
+                                        WINBOOL windowed, D3DMULTISAMPLE_TYPE msType) noexcept {
   return d3d9_->CheckDeviceMultiSampleType(adapter, toD3d9DevType(devType), toD3d9Format(surfFmt),
-                                             windowed, toD3d9MsType(msType), nullptr);
+                                           windowed, toD3d9MsType(msType), nullptr);
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Factory::CheckDepthStencilMatch(UINT adapter, D3DDEVTYPE devType,
-                                                              D3DFORMAT adapterFmt,
-                                                              D3DFORMAT rtFmt, D3DFORMAT dsFmt) noexcept {
+                                                              D3DFORMAT adapterFmt, D3DFORMAT rtFmt,
+                                                              D3DFORMAT dsFmt) noexcept {
   return d3d9_->CheckDepthStencilMatch(adapter, toD3d9DevType(devType), toD3d9Format(adapterFmt),
                                        toD3d9Format(rtFmt), toD3d9Format(dsFmt));
 }

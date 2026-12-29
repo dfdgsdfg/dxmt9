@@ -1456,9 +1456,8 @@ void testTier1AndTier2RsqGpuParity(id<MTLDevice> device) {
                    ? (std::isfinite(px[0]) && px[0] >= 0.0f && px[0] < 1e-18f)
                    : (std::isfinite(px[0]) &&
                       std::fabs(px[0] - exp) <= std::max(1e-5f, exp * 1e-3f)));
-    check(ok, "Tier-2 fmin(rsqrt(abs(x)), FLT_MAX) mismatch for x=" + std::to_string(x) +
-                  " got=" + std::to_string(px[0]) +
-                  " got_bits=" + std::to_string(std::bit_cast<u32>(px[0])) +
+    check(ok, "Tier-2 fmin(rsqrt(abs(x)), FLT_MAX) mismatch for x=" + std::to_string(x) + " got=" +
+                  std::to_string(px[0]) + " got_bits=" + std::to_string(std::bit_cast<u32>(px[0])) +
                   " exp=" + std::to_string(exp));
   }
   // Subnormal 1e-42f under Apple GPU fast-math FTZ/DAZ flushes to 0.0f -> clamped FLT_MAX.
@@ -1485,26 +1484,13 @@ void testTier1AndTier2RsqGpuParity(id<MTLDevice> device) {
 
 void testGuardedArcpRcpGpuParity(id<MTLDevice> device) {
   const std::vector<u32> vsWords = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u),
-      makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeSrc(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_END, 0u),
   };
   auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x10bcull, vsWords),
                                                                  true, DrawDesc{});
@@ -1648,26 +1634,13 @@ void testGuardedArcpRcpGpuParity(id<MTLDevice> device) {
 
 void testFxcTruncMovaDirectFpToSiGpuParity(id<MTLDevice> device) {
   const std::vector<u32> vsWords = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u),
-      makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeSrc(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_END, 0u),
   };
   auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x10bdull, vsWords),
                                                                  true, DrawDesc{});
@@ -1725,8 +1698,9 @@ void testFxcTruncMovaDirectFpToSiGpuParity(id<MTLDevice> device) {
   const ValueId xVec = add(ValueType::f32Ty(4u), Swizzle{v0, {1u, 1u, 1u, 1u}, 4u});
   const ValueId sFrc = add(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Frc, xVec});
   const ValueId sFrcY = add(ValueType::f32Ty(4u), Swizzle{sFrc, {1u, 1u, 1u, 1u}, 4u});
-  const ValueId sNegFrcY = add(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg,
-                                                             add(ValueType::f32Ty(1u), ExtractLane{sFrc, 1u})});
+  const ValueId sNegFrcY =
+      add(ValueType::f32Ty(1u),
+          UnaryOp{UnaryKind::Neg, add(ValueType::f32Ty(1u), ExtractLane{sFrc, 1u})});
   const ValueId sNegFrcVec =
       add(ValueType::f32Ty(4u), ConstructVec{{sNegFrcY, sNegFrcY, sNegFrcY, sNegFrcY}, 4u});
   const ValueId sFlr = add(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, sNegFrcVec, xVec});
@@ -1777,9 +1751,8 @@ void testFxcTruncMovaDirectFpToSiGpuParity(id<MTLDevice> device) {
       }
     }
   }
-  check(fpToSiCount == 2u,
-        "expected 2 direct kCastFpToSi ops in FXC trunc MOVA test, got " +
-            std::to_string(fpToSiCount));
+  check(fpToSiCount == 2u, "expected 2 direct kCastFpToSi ops in FXC trunc MOVA test, got " +
+                               std::to_string(fpToSiCount));
 
   id<MTLLibrary> vsLib = loadMetallib(device, vsAir->metallibBytes, "fxc-trunc VS");
   id<MTLLibrary> fsLib = loadMetallib(device, fsRes->emit.metallibBytes, "fxc-trunc FS");
@@ -1849,10 +1822,9 @@ void testFxcTruncMovaDirectFpToSiGpuParity(id<MTLDevice> device) {
   for (float x : xs) {
     const auto px = runDraw(x);
     const float exp = static_cast<float>(static_cast<int>(x));
-    check(px[0] == exp && px[1] == exp,
-          "FXC trunc MOVA mismatch for x=" + std::to_string(x) + " got=(" +
-              std::to_string(px[0]) + "," + std::to_string(px[1]) + ") exp=" +
-              std::to_string(exp));
+    check(px[0] == exp && px[1] == exp, "FXC trunc MOVA mismatch for x=" + std::to_string(x) +
+                                            " got=(" + std::to_string(px[0]) + "," +
+                                            std::to_string(px[1]) + ") exp=" + std::to_string(exp));
   }
 }
 

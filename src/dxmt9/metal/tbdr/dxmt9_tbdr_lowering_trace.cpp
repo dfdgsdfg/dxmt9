@@ -621,10 +621,9 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
           clear.rectCount > 0u &&
           ops.resolveClearRectsCoverAttachment(clearRts, clearDs, clear.flags, scratch.viewport,
                                                scratch.scissorRect, scissorEnabled, clearRects);
-      d.fullCov = generated::clearCoversFullAttachment(clear.rectCount, anyRectCoversFull,
-                                                       facts.viewportCoversAttachment,
-                                                       facts.scissorEnabled,
-                                                       facts.scissorCoversAttachment);
+      d.fullCov = generated::clearCoversFullAttachment(
+          clear.rectCount, anyRectCoversFull, facts.viewportCoversAttachment, facts.scissorEnabled,
+          facts.scissorCoversAttachment);
       d.cTag = clear.colorARGB;
       d.zTag = std::bit_cast<std::uint32_t>(clear.z);
       d.sTag = clear.stencil & 0xffu;

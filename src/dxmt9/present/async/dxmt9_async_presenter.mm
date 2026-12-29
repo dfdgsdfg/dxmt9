@@ -30,9 +30,9 @@ bool AsyncPresenter::isReadyFor(std::uint32_t width, std::uint32_t height,
   }
   const auto fmtRaw = static_cast<uint32_t>(pixelFormat);
   std::lock_guard lock(slotsMutex_);
-  return !pipeline::generated::asyncPresentRingNeedsRealloc(
-      slotWidth_, slotHeight_, slotFormat_, width, height, fmtRaw,
-      static_cast<bool>(slotTextures_[0]));
+  return !pipeline::generated::asyncPresentRingNeedsRealloc(slotWidth_, slotHeight_, slotFormat_,
+                                                            width, height, fmtRaw,
+                                                            static_cast<bool>(slotTextures_[0]));
 }
 
 void AsyncPresenter::setDisplaySyncEnabled(bool enabled) noexcept {
@@ -357,12 +357,11 @@ void AsyncPresenter::runLoop() {
                 const std::uint64_t intervalNs =
                     obs.presentedDeltaNs > waitReadyNs ? obs.presentedDeltaNs : waitReadyNs;
                 perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), intervalNs);
-                flight::record(
-                    flight::EventKind::PresentHitch,
-                    packHitchPairU32(obs.presentedDeltaNs / 1000u, waitReadyNs / 1000u),
-                    packHitchPairU32(gpuExecNs / 1000u, obs.blitNs / 1000u),
-                    packHitchWorkload(drawDelta, passDelta, psoBuildDelta),
-                    static_cast<std::int32_t>(cause));
+                flight::record(flight::EventKind::PresentHitch,
+                               packHitchPairU32(obs.presentedDeltaNs / 1000u, waitReadyNs / 1000u),
+                               packHitchPairU32(gpuExecNs / 1000u, obs.blitNs / 1000u),
+                               packHitchWorkload(drawDelta, passDelta, psoBuildDelta),
+                               static_cast<std::int32_t>(cause));
                 if (tracing::enabled()) {
                   tracing::observe(tracing::Category::Completion, tracing::EventId::PresentHitch,
                                    traceOwner, serial, static_cast<std::uint64_t>(cause),

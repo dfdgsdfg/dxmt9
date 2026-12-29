@@ -64,7 +64,8 @@ WsiEnvDeclaration readWsiEnvDeclaration() noexcept {
       validStrings && dxmt9::wsi::isLegacyProtocolDeclaration(protocolView, runtimeIdView);
   const bool ownedLayerExplicit =
       validStrings && dxmt9::wsi::isOwnedLayerProtocolDeclaration(protocolView, runtimeIdView);
-  const bool autoOwnedLayer = !hasExplicitEnv && !envFlagEnabled("DXMT9_DISABLE_OWNED_LAYER_FALLBACK");
+  const bool autoOwnedLayer =
+      !hasExplicitEnv && !envFlagEnabled("DXMT9_DISABLE_OWNED_LAYER_FALLBACK");
   return {
       .legacyQualified = legacyQualified,
       .ownedLayerQualified = ownedLayerExplicit || autoOwnedLayer,
@@ -175,9 +176,9 @@ D3D9PeWsiBinding dxmt9PeAcquireWsiBinding(HWND hwnd) noexcept {
   const int query = ExtEscape(hdc, QUERYESCSUPPORT, sizeof(escape),
                               reinterpret_cast<LPCSTR>(&escape), 0, nullptr);
   const auto envDecl = readWsiEnvDeclaration();
-  binding.protocol = static_cast<SurfaceProtocol>(
-      dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(query > 0, envDecl.legacyQualified,
-                                                              envDecl.ownedLayerQualified));
+  binding.protocol =
+      static_cast<SurfaceProtocol>(dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(
+          query > 0, envDecl.legacyQualified, envDecl.ownedLayerQualified));
 
   if (binding.protocol == SurfaceProtocol::ExtEscapeV1) {
     macdrv_escape_surface response{};
@@ -247,9 +248,10 @@ HRESULT dxmt9PeAdoptWsiBinding(D9CSwapChain* swapChain, D3D9PeWsiBinding& bindin
   if (SUCCEEDED(hr)) {
     binding.unixAdopted = true;
     const char* pathName = binding.protocol == SurfaceProtocol::ExtEscapeV1 ? "extescape-v1"
-                           : binding.protocol == SurfaceProtocol::Headless  ? "headless-owned-target"
-                           : binding.protocol == SurfaceProtocol::OwnedLayer ? "winehq-owned-layer"
-                                                                             : "legacy-macdrv-symbols";
+                           : binding.protocol == SurfaceProtocol::Headless ? "headless-owned-target"
+                           : binding.protocol == SurfaceProtocol::OwnedLayer
+                               ? "winehq-owned-layer"
+                               : "legacy-macdrv-symbols";
     logLayerAcquisition(pathName,
                         reinterpret_cast<HWND>(static_cast<std::uintptr_t>(binding.hwnd)));
   } else {
@@ -464,12 +466,11 @@ void dxmt9PeApplyFullscreenWindowState(const void* ownerDevice, HWND hwnd, HMONI
   SetWindowLongW(hwnd, GWL_EXSTYLE, fsExStyle);
   SetWindowPos(hwnd, HWND_TOPMOST, targetRect.x, targetRect.y, targetRect.width, targetRect.height,
                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-  dxmt9::util::logf(
-      dxmt9::util::LogLevel::Info, "dxmt9-wsi",
-      "fullscreen style applied hwnd=0x%llx rect=%d,%d %dx%d backbuffer=%ux%u",
-      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)), targetRect.x,
-      targetRect.y, targetRect.width, targetRect.height, static_cast<unsigned>(width),
-      static_cast<unsigned>(height));
+  dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-wsi",
+                    "fullscreen style applied hwnd=0x%llx rect=%d,%d %dx%d backbuffer=%ux%u",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)),
+                    targetRect.x, targetRect.y, targetRect.width, targetRect.height,
+                    static_cast<unsigned>(width), static_cast<unsigned>(height));
 }
 
 void dxmt9PeRestoreFullscreenWindowState(const void* ownerDevice, HWND hwnd,

@@ -20,8 +20,8 @@ static atomic_uint g_published_cursor = 0;
 
 static void fetch_max_seq_cst(atomic_uint* dst, unsigned val) {
   unsigned prev = atomic_load_explicit(dst, memory_order_seq_cst);
-  while (val > prev && !atomic_compare_exchange_weak_explicit(
-                           dst, &prev, val, memory_order_seq_cst, memory_order_seq_cst)) {
+  while (val > prev && !atomic_compare_exchange_weak_explicit(dst, &prev, val, memory_order_seq_cst,
+                                                              memory_order_seq_cst)) {
   }
 }
 

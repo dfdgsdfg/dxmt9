@@ -68,8 +68,7 @@ std::string logFilePath() {
     const std::filesystem::path fsPath(path);
 #if defined(_WIN32)
     const DWORD attrs = GetFileAttributesW(fsPath.c_str());
-    const bool isDir =
-        attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0u;
+    const bool isDir = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0u;
     const bool isFile =
         attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0u;
 #else

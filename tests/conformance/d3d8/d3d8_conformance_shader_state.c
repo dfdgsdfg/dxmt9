@@ -6,22 +6,22 @@
 #include "d3d8_conformance_fixtures.h"
 
 static const DWORD kVs11Pass[] = {
-    0xFFFE0101u,                                 /* vs_1_1 */
-    0x00000001u, 0xC00F0000u, 0x90E40000u,       /* mov oPos, v0 */
-    0x00000001u, 0xD00F0000u, 0xA0E40000u,       /* mov oD0, c0 */
-    0x0000FFFFu,                                 /* end */
+    0xFFFE0101u,                           /* vs_1_1 */
+    0x00000001u, 0xC00F0000u, 0x90E40000u, /* mov oPos, v0 */
+    0x00000001u, 0xD00F0000u, 0xA0E40000u, /* mov oD0, c0 */
+    0x0000FFFFu,                           /* end */
 };
 
 static const DWORD kPs11Color[] = {
-    0xFFFF0101u,                                 /* ps_1_1 */
-    0x00000001u, 0x800F0000u, 0x90E40000u,       /* mov r0, v0 */
-    0x0000FFFFu,                                 /* end */
+    0xFFFF0101u,                           /* ps_1_1 */
+    0x00000001u, 0x800F0000u, 0x90E40000u, /* mov r0, v0 */
+    0x0000FFFFu,                           /* end */
 };
 
 static const DWORD kPs14Const[] = {
-    0xFFFF0104u,                                 /* ps_1_4 */
-    0x00000001u, 0x800F0000u, 0xA0E40000u,       /* mov r0, c0 */
-    0x0000FFFFu,                                 /* end */
+    0xFFFF0104u,                           /* ps_1_4 */
+    0x00000001u, 0x800F0000u, 0xA0E40000u, /* mov r0, c0 */
+    0x0000FFFFu,                           /* end */
 };
 
 void test_d3d8_vertex_shader_decl_and_handles(const struct d3d8_api* api) {
@@ -36,12 +36,9 @@ void test_d3d8_vertex_shader_decl_and_handles(const struct d3d8_api* api) {
   }
 
   static const DWORD kDecl[] = {
-      D3DVSD_STREAM(0),
-      D3DVSD_NOP(),
-      D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
-      D3DVSD_SKIP(1),
-      D3DVSD_CONST(0, 1),
-      0x3F800000u, 0x00000000u, 0x00000000u, 0x3F800000u, /* c0 = (1, 0, 0, 1) */
+      D3DVSD_STREAM(0), D3DVSD_NOP(),       D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
+      D3DVSD_SKIP(1),   D3DVSD_CONST(0, 1), 0x3F800000u,
+      0x00000000u,      0x00000000u,        0x3F800000u, /* c0 = (1, 0, 0, 1) */
       D3DVSD_END(),
   };
 
@@ -194,21 +191,16 @@ void test_d3d8_tss_sampler_and_render_states(const struct d3d8_api* api) {
     D3DTEXTURESTAGESTATETYPE type;
     DWORD value;
   } kMovedTss[] = {
-      {D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP},
-      {D3DTSS_ADDRESSV, D3DTADDRESS_MIRROR},
-      {D3DTSS_BORDERCOLOR, 0x11223344u},
-      {D3DTSS_MAGFILTER, D3DTEXF_LINEAR},
-      {D3DTSS_MINFILTER, D3DTEXF_LINEAR},
-      {D3DTSS_MIPFILTER, D3DTEXF_POINT},
-      {D3DTSS_MIPMAPLODBIAS, 0x3F000000u},
-      {D3DTSS_MAXMIPLEVEL, 2u},
-      {D3DTSS_MAXANISOTROPY, 1u},
-      {D3DTSS_ADDRESSW, D3DTADDRESS_CLAMP},
+      {D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP}, {D3DTSS_ADDRESSV, D3DTADDRESS_MIRROR},
+      {D3DTSS_BORDERCOLOR, 0x11223344u},    {D3DTSS_MAGFILTER, D3DTEXF_LINEAR},
+      {D3DTSS_MINFILTER, D3DTEXF_LINEAR},   {D3DTSS_MIPFILTER, D3DTEXF_POINT},
+      {D3DTSS_MIPMAPLODBIAS, 0x3F000000u},  {D3DTSS_MAXMIPLEVEL, 2u},
+      {D3DTSS_MAXANISOTROPY, 1u},           {D3DTSS_ADDRESSW, D3DTADDRESS_CLAMP},
   };
   for (size_t i = 0; i < ARRAY_SIZE(kMovedTss); ++i) {
     DWORD got = 0;
-    CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, kMovedTss[i].type,
-                                                           kMovedTss[i].value));
+    CHECK_SUCCEEDED8(
+        IDirect3DDevice8_SetTextureStageState(dev, 0, kMovedTss[i].type, kMovedTss[i].value));
     CHECK_SUCCEEDED8(IDirect3DDevice8_GetTextureStageState(dev, 0, kMovedTss[i].type, &got));
     CHECK_TRUE8(got == kMovedTss[i].value);
   }
@@ -269,8 +261,8 @@ void test_d3d8_stateblock_tokens_and_shadows(const struct d3d8_api* api) {
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetIndices(dev, ib, 3));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_DIFFUSE));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderState(dev, D3DRS_ZBIAS, 5));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ADDRESSU,
-                                                         D3DTADDRESS_CLAMP));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP));
 
   DWORD sb_all = 0;
   CHECK_SUCCEEDED8(IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &sb_all));
@@ -279,8 +271,8 @@ void test_d3d8_stateblock_tokens_and_shadows(const struct d3d8_api* api) {
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetIndices(dev, ib, 9));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderState(dev, D3DRS_ZBIAS, 1));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ADDRESSU,
-                                                         D3DTADDRESS_WRAP));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_ADDRESSU, D3DTADDRESS_WRAP));
 
   CHECK_SUCCEEDED8(IDirect3DDevice8_ApplyStateBlock(dev, sb_all));
   IDirect3DIndexBuffer8* got_ib = NULL;

@@ -527,17 +527,16 @@ int main(int argc, char** argv) {
       ++foCalls;
       return (foCalls == 3u) ? 1u : 0u;
     };
-    check(
-        dag.build(
-            ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), init, true, false, 0u,
-            false, mockOwning, mockOwning,
-            [](core::Handle, core::Handle, std::uint32_t) noexcept -> std::uint32_t { return 0u; },
-            clearFactsFn, {}, nullptr, nullptr, nullptr, false, false, false, false, nullptr, foFn,
-            &scratch, {}),
-        "DAG full-overwrite build failed");
+    check(dag.build(ch.slab, ch.handles, static_cast<std::uint32_t>(ch.recs.size()), init, true,
+                    false, 0u, false, mockOwning, mockOwning,
+                    [](core::Handle, core::Handle, std::uint32_t) noexcept -> std::uint32_t {
+                      return 0u;
+                    },
+                    clearFactsFn, {}, nullptr, nullptr, nullptr, false, false, false, false,
+                    nullptr, foFn, &scratch, {}),
+          "DAG full-overwrite build failed");
     const std::string foTrace = serializeDagTraceV1(dag);
-    check(foTrace.find("FO 1 0\n") != std::string::npos,
-          "expected FO 1 0 line in DAG_TRACE_V1");
+    check(foTrace.find("FO 1 0\n") != std::string::npos, "expected FO 1 0 line in DAG_TRACE_V1");
     check((dag.events()[0].hints.colorDiscardMask & 1u) != 0u,
           "expected Pass 0 RT0 store discarded by Pass 2 FO kill edge");
     verifyValid(client, foTrace, 0, "dag_full_overwrite_kills_prior_rt0");

@@ -39,10 +39,9 @@ public:
   [[nodiscard]] bool insertLocked(const void* key, void* value) noexcept {
     if (!key || !value) return false;
     if (slots_.empty() || (occupied_ + tombstones_ + 1u) * 4u >= slots_.size() * 3u) {
-      const std::size_t targetCap = slots_.empty() ? 64u
-                                                   : (occupied_ * 4u >= slots_.size()
-                                                          ? slots_.size() * 2u
-                                                          : slots_.size());
+      const std::size_t targetCap =
+          slots_.empty() ? 64u
+                         : (occupied_ * 4u >= slots_.size() ? slots_.size() * 2u : slots_.size());
       if (!rehashLocked(targetCap)) return false;
     }
     const std::size_t mask = slots_.size() - 1u;

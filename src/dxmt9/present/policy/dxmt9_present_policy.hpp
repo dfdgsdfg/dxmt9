@@ -148,9 +148,9 @@ struct PresentFramePlan {
 
 inline PresentFramePlan resolvePresentFramePlan(
     bool pacingDisplaySync, double minimumPresentDurationSec, std::uint64_t cpuFramePeriodNs,
-    bool useClockPacing, bool asyncPresentEnabled, bool asyncPresentDisplaySync,
-    bool hasFrameLimit, bool hasClockHz, bool isOffscreen, bool hasCapture, bool hasPendingMirror,
-    bool hdrCfg, bool supportsEdr, std::uint32_t layerWidth, std::uint32_t layerHeight) noexcept {
+    bool useClockPacing, bool asyncPresentEnabled, bool asyncPresentDisplaySync, bool hasFrameLimit,
+    bool hasClockHz, bool isOffscreen, bool hasCapture, bool hasPendingMirror, bool hdrCfg,
+    bool supportsEdr, std::uint32_t layerWidth, std::uint32_t layerHeight) noexcept {
   const bool isImmediatePresent = !pacingDisplaySync && minimumPresentDurationSec == 0.0 &&
                                   cpuFramePeriodNs == 0u && !useClockPacing;
   const bool asyncEligible = pipeline::generated::asyncPresentEligible(

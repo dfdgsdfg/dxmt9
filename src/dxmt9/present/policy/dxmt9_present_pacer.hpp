@@ -280,9 +280,9 @@ public:
     }
     std::lock_guard lock(mutex_);
     const bool hadAnchor = lastPresentedNs_ > 0u;
-    const std::uint64_t presentedDeltaNs =
-        (hadAnchor && presentedTimeNs > lastPresentedNs_) ? (presentedTimeNs - lastPresentedNs_)
-                                                          : 0u;
+    const std::uint64_t presentedDeltaNs = (hadAnchor && presentedTimeNs > lastPresentedNs_)
+                                               ? (presentedTimeNs - lastPresentedNs_)
+                                               : 0u;
     if (presentedDeltaNs > 0u) {
       effectivePeriodNs_ = pipeline::generated::refineAsyncPresentPeriodNs(
           effectivePeriodNs_, nomPeriodNs_, presentedDeltaNs);
@@ -390,7 +390,8 @@ struct AsyncPresentHitchSample {
   if (s.periodNs == 0u) {
     return AsyncPresentHitchCause::None;
   }
-  const bool skippedRefresh = (s.presentedDeltaNs > 0u) && (s.presentedDeltaNs > (s.periodNs * 3u) / 2u);
+  const bool skippedRefresh =
+      (s.presentedDeltaNs > 0u) && (s.presentedDeltaNs > (s.periodNs * 3u) / 2u);
   const bool slowArrival = (s.waitReadyNs >= s.periodNs);
   if (!skippedRefresh && !slowArrival && !s.missedDeadline) {
     return AsyncPresentHitchCause::None;

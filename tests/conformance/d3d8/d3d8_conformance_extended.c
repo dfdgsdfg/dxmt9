@@ -85,7 +85,8 @@ static void fill_surface_solid(IDirect3DSurface8* surf, UINT width, UINT height,
   if (lr.pBits) {
     for (UINT y = 0; y < height; ++y) {
       DWORD* row = (DWORD*)((BYTE*)lr.pBits + (size_t)y * (size_t)lr.Pitch);
-      for (UINT x = 0; x < width; ++x) row[x] = color;
+      for (UINT x = 0; x < width; ++x)
+        row[x] = color;
     }
     CHECK_SUCCEEDED8(IDirect3DSurface8_UnlockRect(surf));
   }
@@ -98,7 +99,8 @@ static void fill_surface_subrect(IDirect3DSurface8* surf, const RECT* rect, DWOR
   if (lr.pBits) {
     for (LONG y = rect->top; y < rect->bottom; ++y) {
       DWORD* row = (DWORD*)((BYTE*)lr.pBits + (size_t)y * (size_t)lr.Pitch);
-      for (LONG x = rect->left; x < rect->right; ++x) row[x] = color;
+      for (LONG x = rect->left; x < rect->right; ++x)
+        row[x] = color;
     }
     CHECK_SUCCEEDED8(IDirect3DSurface8_UnlockRect(surf));
   }
@@ -117,7 +119,8 @@ static IDirect3DTexture8* create_solid_texture8(IDirect3DDevice8* dev, UINT w, U
   if (SUCCEEDED(IDirect3DTexture8_LockRect(tex, 0, &lr, NULL, 0)) && lr.pBits) {
     for (UINT y = 0; y < h; ++y) {
       DWORD* row = (DWORD*)((BYTE*)lr.pBits + (size_t)y * (size_t)lr.Pitch);
-      for (UINT x = 0; x < w; ++x) row[x] = color;
+      for (UINT x = 0; x < w; ++x)
+        row[x] = color;
     }
     IDirect3DTexture8_UnlockRect(tex, 0);
   }
@@ -145,9 +148,15 @@ static IDirect3DTexture8* create_quadrant_texture8(IDirect3DDevice8* dev) {
   return tex;
 }
 
-static UINT px_r(DWORD argb) { return (argb >> 16) & 0xFFu; }
-static UINT px_g(DWORD argb) { return (argb >> 8) & 0xFFu; }
-static UINT px_b(DWORD argb) { return argb & 0xFFu; }
+static UINT px_r(DWORD argb) {
+  return (argb >> 16) & 0xFFu;
+}
+static UINT px_g(DWORD argb) {
+  return (argb >> 8) & 0xFFu;
+}
+static UINT px_b(DWORD argb) {
+  return argb & 0xFFu;
+}
 
 struct PosColorRhwVertex {
   float x, y, z, rhw;
@@ -209,8 +218,8 @@ void test_d3d8_volume_and_cube_textures(const struct d3d8_api* api) {
       CHECK_TRUE8(vol_desc.Size == 256u);
 
       IDirect3DVolumeTexture8* container = NULL;
-      CHECK_SUCCEEDED8(IDirect3DVolume8_GetContainer(vol_a, &IID_IDirect3DVolumeTexture8,
-                                                     (void**)&container));
+      CHECK_SUCCEEDED8(
+          IDirect3DVolume8_GetContainer(vol_a, &IID_IDirect3DVolumeTexture8, (void**)&container));
       CHECK_TRUE8(container == vol_tex);
       if (container) IDirect3DVolumeTexture8_Release(container);
     }
@@ -229,7 +238,8 @@ void test_d3d8_volume_and_cube_textures(const struct d3d8_api* api) {
         BYTE* slice = (BYTE*)lbox.pBits + (size_t)z * (size_t)lbox.SlicePitch;
         for (UINT y = 0; y < 4; ++y) {
           DWORD* row = (DWORD*)(slice + (size_t)y * (size_t)lbox.RowPitch);
-          for (UINT x = 0; x < 4; ++x) row[x] = kSliceColors[z];
+          for (UINT x = 0; x < 4; ++x)
+            row[x] = kSliceColors[z];
         }
       }
       CHECK_SUCCEEDED8(IDirect3DVolumeTexture8_UnlockBox(vol_tex, 0));
@@ -299,7 +309,8 @@ void test_d3d8_volume_and_cube_textures(const struct d3d8_api* api) {
       if (lr.pBits) {
         for (UINT y = 0; y < 8; ++y) {
           DWORD* row = (DWORD*)((BYTE*)lr.pBits + (size_t)y * (size_t)lr.Pitch);
-          for (UINT x = 0; x < 8; ++x) row[x] = kFaceColors[f];
+          for (UINT x = 0; x < 8; ++x)
+            row[x] = kFaceColors[f];
         }
         CHECK_SUCCEEDED8(IDirect3DCubeTexture8_UnlockRect(cube_tex, face, 0));
       }
@@ -386,10 +397,8 @@ void test_d3d8_copyrects_subrects_and_offsets(const struct d3d8_api* api) {
     CHECK_SUCCEEDED8(IDirect3DSurface8_LockRect(sys_dst, &lr, NULL, D3DLOCK_READONLY));
     if (lr.pBits) {
       const DWORD px00 = ((const DWORD*)lr.pBits)[0];
-      const DWORD px_r_dst =
-          ((const DWORD*)((const BYTE*)lr.pBits + 3u * (size_t)lr.Pitch))[11];
-      const DWORD px_b_dst =
-          ((const DWORD*)((const BYTE*)lr.pBits + 11u * (size_t)lr.Pitch))[3];
+      const DWORD px_r_dst = ((const DWORD*)((const BYTE*)lr.pBits + 3u * (size_t)lr.Pitch))[11];
+      const DWORD px_b_dst = ((const DWORD*)((const BYTE*)lr.pBits + 11u * (size_t)lr.Pitch))[3];
       CHECK_TRUE8((px00 & 0x00FFFFFFu) == 0x00000000u);
       CHECK_TRUE8((px_r_dst & 0x00FFFFFFu) == 0x00FF0000u);
       CHECK_TRUE8((px_b_dst & 0x00FFFFFFu) == 0x000000FFu);
@@ -487,8 +496,7 @@ void test_d3d8_additional_swapchain_visual_and_reset_recovery(const struct d3d8_
     CHECK_SUCCEEDED8(IDirect3DSwapChain8_GetBackBuffer(sc2, 0, D3DBACKBUFFER_TYPE_MONO, &bb2));
     if (bb2) {
       CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderTarget(dev, bb2, NULL));
-      CHECK_SUCCEEDED8(
-          IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF00CC44u, 1.0f, 0));
+      CHECK_SUCCEEDED8(IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF00CC44u, 1.0f, 0));
       DWORD px = 0;
       CHECK_TRUE8(read_backbuffer_pixel8(dev, 32, 32, 16, 16, &px));
       CHECK_TRUE8(px_r(px) < 0x10u && px_g(px) > 0xB8u && px_g(px) < 0xE0u && px_b(px) > 0x30u &&
@@ -546,8 +554,7 @@ void test_d3d8_additional_swapchain_visual_and_reset_recovery(const struct d3d8_
     CHECK_SUCCEEDED8(IDirect3DDevice8_GetTextureStageState(dev, 0, D3DTSS_ADDRESSU, &val));
     CHECK_TRUE8(val == D3DTADDRESS_WRAP);
 
-    CHECK_SUCCEEDED8(
-        IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF336699u, 1.0f, 0));
+    CHECK_SUCCEEDED8(IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF336699u, 1.0f, 0));
     DWORD px = 0;
     CHECK_TRUE8(read_backbuffer_pixel8(dev, 80, 60, 40, 30, &px));
     CHECK_TRUE8(px_r(px) > 0x20u && px_r(px) < 0x48u && px_g(px) > 0x52u && px_g(px) < 0x7Au &&
@@ -640,9 +647,9 @@ void test_d3d8_mixed_vp_swvp_toggle_and_reset(const struct d3d8_api* api) {
   IDirect3DVertexBuffer8* dst_vb = NULL;
   CHECK_SUCCEEDED8(IDirect3DDevice8_CreateVertexBuffer(
       dev, sizeof(kSrcVerts), 0, D3DFVF_XYZ | D3DFVF_DIFFUSE, D3DPOOL_MANAGED, &src_vb));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_CreateVertexBuffer(
-      dev, 3u * sizeof(struct PosColorRhwVertex), 0, D3DFVF_XYZRHW | D3DFVF_DIFFUSE,
-      D3DPOOL_SYSTEMMEM, &dst_vb));
+  CHECK_SUCCEEDED8(IDirect3DDevice8_CreateVertexBuffer(dev, 3u * sizeof(struct PosColorRhwVertex),
+                                                       0, D3DFVF_XYZRHW | D3DFVF_DIFFUSE,
+                                                       D3DPOOL_SYSTEMMEM, &dst_vb));
   if (src_vb && dst_vb) {
     BYTE* ptr = NULL;
     CHECK_SUCCEEDED8(IDirect3DVertexBuffer8_Lock(src_vb, 0, sizeof(kSrcVerts), &ptr, 0));
@@ -650,16 +657,15 @@ void test_d3d8_mixed_vp_swvp_toggle_and_reset(const struct d3d8_api* api) {
       memcpy(ptr, kSrcVerts, sizeof(kSrcVerts));
       CHECK_SUCCEEDED8(IDirect3DVertexBuffer8_Unlock(src_vb));
     }
-    CHECK_SUCCEEDED8(IDirect3DDevice8_SetStreamSource(dev, 0, src_vb,
-                                                      sizeof(struct PosColorVertexExt)));
+    CHECK_SUCCEEDED8(
+        IDirect3DDevice8_SetStreamSource(dev, 0, src_vb, sizeof(struct PosColorVertexExt)));
     CHECK_SUCCEEDED8(IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_DIFFUSE));
     hr = IDirect3DDevice8_ProcessVertices(dev, 0, 0, 3, dst_vb, 0);
     CHECK_SUCCEEDED8(hr);
     if (SUCCEEDED(hr)) {
       ptr = NULL;
-      CHECK_SUCCEEDED8(
-          IDirect3DVertexBuffer8_Lock(dst_vb, 0, 3u * sizeof(struct PosColorRhwVertex), &ptr,
-                                      D3DLOCK_READONLY));
+      CHECK_SUCCEEDED8(IDirect3DVertexBuffer8_Lock(dst_vb, 0, 3u * sizeof(struct PosColorRhwVertex),
+                                                   &ptr, D3DLOCK_READONLY));
       if (ptr) {
         const struct PosColorRhwVertex* out = (const struct PosColorRhwVertex*)ptr;
         CHECK_TRUE8(fabsf(out[0].x - 32.0f) < 1.0f && fabsf(out[0].y - 32.0f) < 1.0f &&
@@ -693,7 +699,8 @@ void test_d3d8_draw_up_and_multistream_d3dvsd_visual(const struct d3d8_api* api)
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, FALSE));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_DIFFUSE));
 
   /* Subtest A: DrawPrimitiveUP */
@@ -707,8 +714,8 @@ void test_d3d8_draw_up_and_multistream_d3dvsd_visual(const struct d3d8_api* api)
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetPixelShader(dev, 0));
   CHECK_SUCCEEDED8(IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0));
   CHECK_SUCCEEDED8(IDirect3DDevice8_BeginScene(dev));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, quad_red,
-                                                    sizeof(quad_red[0])));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, quad_red, sizeof(quad_red[0])));
   CHECK_SUCCEEDED8(IDirect3DDevice8_EndScene(dev));
   DWORD px = 0;
   CHECK_TRUE8(read_backbuffer_pixel8(dev, 64, 64, 32, 32, &px));
@@ -725,8 +732,7 @@ void test_d3d8_draw_up_and_multistream_d3dvsd_visual(const struct d3d8_api* api)
   CHECK_SUCCEEDED8(IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0));
   CHECK_SUCCEEDED8(IDirect3DDevice8_BeginScene(dev));
   CHECK_SUCCEEDED8(IDirect3DDevice8_DrawIndexedPrimitiveUP(
-      dev, D3DPT_TRIANGLELIST, 0, 4, 2, kQuadIdx, D3DFMT_INDEX16, quad_blue,
-      sizeof(quad_blue[0])));
+      dev, D3DPT_TRIANGLELIST, 0, 4, 2, kQuadIdx, D3DFMT_INDEX16, quad_blue, sizeof(quad_blue[0])));
   CHECK_SUCCEEDED8(IDirect3DDevice8_EndScene(dev));
   px = 0;
   CHECK_TRUE8(read_backbuffer_pixel8(dev, 64, 64, 32, 32, &px));
@@ -741,15 +747,13 @@ void test_d3d8_draw_up_and_multistream_d3dvsd_visual(const struct d3d8_api* api)
   static const DWORD kColStream[3] = {0xFF00FFFFu, 0xFF00FFFFu, 0xFF00FFFFu};
   IDirect3DVertexBuffer8* vb_pos = NULL;
   IDirect3DVertexBuffer8* vb_col = NULL;
-  CHECK_SUCCEEDED8(IDirect3DDevice8_CreateVertexBuffer(dev, sizeof(kPosStream), 0, 0,
-                                                       D3DPOOL_MANAGED, &vb_pos));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_CreateVertexBuffer(dev, sizeof(kColStream), 0, 0,
-                                                       D3DPOOL_MANAGED, &vb_col));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_CreateVertexBuffer(dev, sizeof(kPosStream), 0, 0, D3DPOOL_MANAGED, &vb_pos));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_CreateVertexBuffer(dev, sizeof(kColStream), 0, 0, D3DPOOL_MANAGED, &vb_col));
   static const DWORD kMultiDecl[] = {
-      D3DVSD_STREAM(0),
-      D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
-      D3DVSD_STREAM(1),
-      D3DVSD_REG(D3DVSDE_DIFFUSE, D3DVSDT_D3DCOLOR),
+      D3DVSD_STREAM(0), D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
+      D3DVSD_STREAM(1), D3DVSD_REG(D3DVSDE_DIFFUSE, D3DVSDT_D3DCOLOR),
       D3DVSD_END(),
   };
   static const DWORD kMultiVs[] = {
@@ -862,7 +866,8 @@ void test_d3d8_clip_planes_and_stencil_visual(const struct d3d8_api* api) {
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_DIFFUSE));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetPixelShader(dev, 0));
-  CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+  CHECK_SUCCEEDED8(
+      IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_DIFFUSE));
 
   /* Subtest A: Clip plane x >= 0 */
@@ -964,36 +969,23 @@ void test_d3d8_ps1x_legacy_tex_ops_visual(const struct d3d8_api* api) {
 
   /* ps_1_2: tex t0; texreg2ar t1, t0; mov r0, t1 */
   static const DWORD kPsTexReg2Ar[] = {
-      0xFFFF0102u,
-      0x00000042u, 0xB00F0000u,
-      0x00000045u, 0xB00F0001u, 0xB0E40000u,
-      0x00000001u, 0x800F0000u, 0xB0E40001u,
-      0x0000FFFFu,
+      0xFFFF0102u, 0x00000042u, 0xB00F0000u, 0x00000045u, 0xB00F0001u,
+      0xB0E40000u, 0x00000001u, 0x800F0000u, 0xB0E40001u, 0x0000FFFFu,
   };
   /* ps_1_2: tex t0; texreg2gb t1, t0; mov r0, t1 */
   static const DWORD kPsTexReg2Gb[] = {
-      0xFFFF0102u,
-      0x00000042u, 0xB00F0000u,
-      0x00000046u, 0xB00F0001u, 0xB0E40000u,
-      0x00000001u, 0x800F0000u, 0xB0E40001u,
-      0x0000FFFFu,
+      0xFFFF0102u, 0x00000042u, 0xB00F0000u, 0x00000046u, 0xB00F0001u,
+      0xB0E40000u, 0x00000001u, 0x800F0000u, 0xB0E40001u, 0x0000FFFFu,
   };
   /* ps_1_1: tex t0; texbem t1, t0; mov r0, t1 */
   static const DWORD kPsTexBem[] = {
-      0xFFFF0101u,
-      0x00000042u, 0xB00F0000u,
-      0x00000043u, 0xB00F0001u, 0xB0E40000u,
-      0x00000001u, 0x800F0000u, 0xB0E40001u,
-      0x0000FFFFu,
+      0xFFFF0101u, 0x00000042u, 0xB00F0000u, 0x00000043u, 0xB00F0001u,
+      0xB0E40000u, 0x00000001u, 0x800F0000u, 0xB0E40001u, 0x0000FFFFu,
   };
   /* ps_1_4: texcrd r0.rgb, t0; phase; texld r0, r0; mul r0, r0, c0 */
   static const DWORD kPs14Phase[] = {
-      0xFFFF0104u,
-      0x00000040u, 0x80070000u, 0xB0E40000u,
-      0x0000FFFDu,
-      0x00000042u, 0x800F0000u, 0x80E40000u,
-      0x00000005u, 0x800F0000u, 0x80E40000u, 0xA0E40000u,
-      0x0000FFFFu,
+      0xFFFF0104u, 0x00000040u, 0x80070000u, 0xB0E40000u, 0x0000FFFDu, 0x00000042u, 0x800F0000u,
+      0x80E40000u, 0x00000005u, 0x800F0000u, 0x80E40000u, 0xA0E40000u, 0x0000FFFFu,
   };
 
   IDirect3DTexture8* tex_quad = create_quadrant_texture8(dev);
@@ -1117,8 +1109,8 @@ void test_d3d8_ps1x_legacy_tex_ops_visual(const struct d3d8_api* api) {
     CHECK_SUCCEEDED8(IDirect3DDevice8_SetPixelShader(dev, ps_14));
     CHECK_SUCCEEDED8(IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0));
     CHECK_SUCCEEDED8(IDirect3DDevice8_BeginScene(dev));
-    CHECK_SUCCEEDED8(IDirect3DDevice8_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, quad_14,
-                                                      sizeof(quad_14[0])));
+    CHECK_SUCCEEDED8(
+        IDirect3DDevice8_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, quad_14, sizeof(quad_14[0])));
     CHECK_SUCCEEDED8(IDirect3DDevice8_EndScene(dev));
     px = 0;
     CHECK_TRUE8(read_backbuffer_pixel8(dev, 64, 64, 32, 32, &px));
@@ -1153,19 +1145,17 @@ void test_d3d8_vs11_d3dvsd_const_and_skip_visual(const struct d3d8_api* api) {
   }
 
   static const DWORD kDeclRed[] = {
-      D3DVSD_STREAM(0),
-      D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
-      D3DVSD_SKIP(1),
-      D3DVSD_CONST(4, 1),
-      0x3F800000u, 0x00000000u, 0x00000000u, 0x3F800000u, /* red */
+      D3DVSD_STREAM(0), D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
+      D3DVSD_SKIP(1),   D3DVSD_CONST(4, 1),
+      0x3F800000u,      0x00000000u,
+      0x00000000u,      0x3F800000u, /* red */
       D3DVSD_END(),
   };
   static const DWORD kDeclGreen[] = {
-      D3DVSD_STREAM(0),
-      D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
-      D3DVSD_SKIP(1),
-      D3DVSD_CONST(4, 1),
-      0x00000000u, 0x3F800000u, 0x00000000u, 0x3F800000u, /* green */
+      D3DVSD_STREAM(0), D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
+      D3DVSD_SKIP(1),   D3DVSD_CONST(4, 1),
+      0x00000000u,      0x3F800000u,
+      0x00000000u,      0x3F800000u, /* green */
       D3DVSD_END(),
   };
   static const DWORD kVsC4[] = {

@@ -203,8 +203,7 @@ enum class CopyRectsPath : std::uint8_t {
   return CopyRectsPath::CpuLockRectCopy;
 }
 
-[[nodiscard]] inline constexpr std::uint32_t planSetRenderTarget(std::uint32_t curRt,
-                                                                 bool hasNewRt,
+[[nodiscard]] inline constexpr std::uint32_t planSetRenderTarget(std::uint32_t curRt, bool hasNewRt,
                                                                  std::uint32_t newRt) noexcept {
   return hasNewRt ? newRt : curRt;
 }
@@ -292,10 +291,9 @@ enum class CopyRectsPath : std::uint8_t {
   return (rowBytes > 0xFFFFFFFFull) ? 0xFFFFFFFFu : static_cast<std::uint32_t>(rowBytes);
 }
 
-[[nodiscard]] inline constexpr std::uint32_t computeSurfaceByteSize(std::uint32_t d3dFormat,
-                                                                    std::uint32_t width,
-                                                                    std::uint32_t height,
-                                                                    std::uint32_t depth = 1u) noexcept {
+[[nodiscard]] inline constexpr std::uint32_t computeSurfaceByteSize(
+    std::uint32_t d3dFormat, std::uint32_t width, std::uint32_t height,
+    std::uint32_t depth = 1u) noexcept {
   const std::uint64_t rowBytes = computeFormatRowBytes64(d3dFormat, width);
   if (rowBytes == 0ull || height == 0u) return 0u;
   const std::uint64_t blockH = computeFormatBlockHeight(d3dFormat);
@@ -485,8 +483,9 @@ struct ParsedDecl {
         if (tokens.size() - cursor < need) {
           return std::unexpected(DeclError::TruncatedConst);
         }
-        std::vector<std::uint32_t> words(tokens.begin() + static_cast<std::ptrdiff_t>(cursor),
-                                         tokens.begin() + static_cast<std::ptrdiff_t>(cursor + need));
+        std::vector<std::uint32_t> words(
+            tokens.begin() + static_cast<std::ptrdiff_t>(cursor),
+            tokens.begin() + static_cast<std::ptrdiff_t>(cursor + need));
         cursor += need;
         out.consts.push_back(ParsedConstPatch{
             .address = address,

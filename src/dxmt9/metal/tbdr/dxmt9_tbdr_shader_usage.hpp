@@ -186,8 +186,8 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
       }
       return -1;
     };
-    auto colTermPair = [&](const D3DDecodedInstruction& inst, size_t aIdx, size_t bIdx, int& outAxis,
-                           int& outReg) noexcept -> bool {
+    auto colTermPair = [&](const D3DDecodedInstruction& inst, size_t aIdx, size_t bIdx,
+                           int& outAxis, int& outReg) noexcept -> bool {
       const int aAxis = posInputAxisSplat(inst, aIdx);
       const int bReg = hostConstVec4(inst, bIdx);
       if (aAxis >= 0 && bReg >= 0) {
@@ -285,8 +285,8 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
           const auto dst = decodeRegisterRef(dstTok, module.stage);
           const u32 dMod = decodeDestModifier(dstTok);
           const u32 wmask = decodeWriteMask(dstTok) & 0xfu;
-          const bool cleanDst = (dMod == 0u) && relAddrZero(instruction, 0u) &&
-                                !instruction.predicated;
+          const bool cleanDst =
+              (dMod == 0u) && relAddrZero(instruction, 0u) && !instruction.predicated;
           const bool isPosOut = (dst.kind == D3DRegisterKind::RastOut && dst.index == 0u) ||
                                 (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
                                  dst.index < 16u && vsOutSemantic[dst.index] == -2);
@@ -315,8 +315,7 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
                   if (prev.valid && (prev.axisMask & (1u << axis)) == 0u) {
                     nextCol = prev;
                     nextCol.axisMask |= static_cast<std::uint8_t>(1u << axis);
-                    nextCol.regs[static_cast<std::size_t>(axis)] =
-                        static_cast<std::uint16_t>(reg);
+                    nextCol.regs[static_cast<std::size_t>(axis)] = static_cast<std::uint16_t>(reg);
                   }
                 }
               } else if (instruction.opcode == kD3DSIO_MOV && instruction.operands.size() >= 2u) {
@@ -336,8 +335,7 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
                   if ((prev.mask & (1u << lane)) == 0u) {
                     nextRow = prev;
                     nextRow.mask |= static_cast<std::uint8_t>(1u << lane);
-                    nextRow.regs[static_cast<std::size_t>(lane)] =
-                        static_cast<std::uint16_t>(reg);
+                    nextRow.regs[static_cast<std::size_t>(lane)] = static_cast<std::uint16_t>(reg);
                   }
                 }
               } else if (instruction.opcode == kD3DSIO_M4x4 && instruction.operands.size() >= 3u &&

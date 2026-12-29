@@ -507,12 +507,8 @@ void testFfpAndHybridModesAndKeys() {
             "every FFP VS key RS marks Pipeline dirty");
   }
   const std::array<std::uint32_t, 7> kPsKeyRs{
-      core::RS_FOG_TABLE_MODE,
-      core::RS_FOG_FROM_VERTEX,
-      core::RS_ALPHA_TEST_ENABLE,
-      core::RS_ALPHA_FUNC,
-      core::RS_POINT_SPRITE_ENABLE,
-      core::RS_SPECULAR_ENABLE,
+      core::RS_FOG_TABLE_MODE, core::RS_FOG_FROM_VERTEX,     core::RS_ALPHA_TEST_ENABLE,
+      core::RS_ALPHA_FUNC,     core::RS_POINT_SPRITE_ENABLE, core::RS_SPECULAR_ENABLE,
       core::RS_SHADE_MODE,
   };
   for (std::uint32_t rs : kPsKeyRs) {
@@ -546,8 +542,8 @@ void testFfpAndHybridModesAndKeys() {
         .usedSamplers = ps ? 0x1u : 0xffffu,
         .point = point,
     };
-    return DirectPsoInputs{st, ctx, shapes, false, 0u, 0.0f, false, nullptr,
-                           vs ? nullptr : &vk, ps ? nullptr : &pk};
+    return DirectPsoInputs{
+        st, ctx, shapes, false, 0u, 0.0f, false, nullptr, vs ? nullptr : &vk, ps ? nullptr : &pk};
   };
 
   DirectPsoMemo memo;

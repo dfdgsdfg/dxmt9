@@ -157,7 +157,8 @@ inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
                                                bool upload) noexcept {
   using Reason = SubpassFusionDiagReason;
   if (!scanChunk || a.splitByPerN || b.splitByPerN) return Reason::PairBlockedChunk;
-  if (a.hitQuery || b.hitQuery || a.hasInPassClear || b.hasInPassClear) return Reason::PairBlockedQuery;
+  if (a.hitQuery || b.hitQuery || a.hasInPassClear || b.hasInPassClear)
+    return Reason::PairBlockedQuery;
   if (a.hasSharedUp || b.hasSharedUp) return Reason::PairBlockedSharedUp;
   if (!boundedSubpassSegment(a, recordCount) || !boundedSubpassSegment(b, recordCount) ||
       a.endSegmentRecordIndex != b.firstSegmentRecordIndex)

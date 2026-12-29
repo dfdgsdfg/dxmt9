@@ -245,9 +245,9 @@ void testOwnedLayerProtocolPredicates() {
   static_assert(D9C_WSI_SURFACE_PROTOCOL_OWNED_LAYER == 4u);
   check(dxmt9::wsi::selectSurfaceProtocol(true, true, true) == SurfaceProtocol::ExtEscapeV1,
         "ExtEscape takes precedence over legacy and owned-layer");
-  check(dxmt9::wsi::selectSurfaceProtocol(false, true, true) ==
-            SurfaceProtocol::LegacyMacdrvSymbols,
-        "legacy qualification takes precedence over owned-layer");
+  check(
+      dxmt9::wsi::selectSurfaceProtocol(false, true, true) == SurfaceProtocol::LegacyMacdrvSymbols,
+      "legacy qualification takes precedence over owned-layer");
   check(dxmt9::wsi::selectSurfaceProtocol(false, false, true) == SurfaceProtocol::OwnedLayer,
         "owned-layer is selected when neither ExtEscape nor legacy is qualified");
   check(dxmt9::wsi::selectSurfaceProtocol(false, false, false) == SurfaceProtocol::Unsupported,
@@ -312,7 +312,8 @@ void testFullscreenWindowRectResolution() {
             secondary.height == 1080,
         "secondary monitor offset and dimensions must be preserved");
 
-  const auto missing = dxmt9::wsi::resolveFullscreenWindowRect(false, 10, 20, 100, 200, 1280u, 800u);
+  const auto missing =
+      dxmt9::wsi::resolveFullscreenWindowRect(false, 10, 20, 100, 200, 1280u, 800u);
   check(missing.x == 0 && missing.y == 0 && missing.width == 1280 && missing.height == 800,
         "missing monitor info falls back to origin + backbuffer size");
 

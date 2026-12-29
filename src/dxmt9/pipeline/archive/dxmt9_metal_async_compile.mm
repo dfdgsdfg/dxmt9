@@ -1029,13 +1029,12 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           const std::uint64_t maxPrewarmBytes = archive_prewarm::resolveMaxPrewarmBytes();
           const bool allowOversizedSelfHeal =
               existingBaseBytes > maxPrewarmBytes || maxExistingDeltaBytes > maxPrewarmBytes;
-          if (!allowOversizedSelfHeal &&
-              !archive_prewarm::shouldPromoteCompactedBaseBytes(
-                  archive_prewarm::CompactionPromoteBytesInput{
-                      .candidateBytes = candidateBytes,
-                      .existingBaseBytes = existingBaseBytes,
-                      .maxExistingDeltaBytes = maxExistingDeltaBytes,
-                  })) {
+          if (!allowOversizedSelfHeal && !archive_prewarm::shouldPromoteCompactedBaseBytes(
+                                             archive_prewarm::CompactionPromoteBytesInput{
+                                                 .candidateBytes = candidateBytes,
+                                                 .existingBaseBytes = existingBaseBytes,
+                                                 .maxExistingDeltaBytes = maxExistingDeltaBytes,
+                                             })) {
             // serializeAsArchiveAndFlushToURL: already drained the serializer.
             bundle->lastFlushedCaptured.store(capturedNow, std::memory_order_release);
             (void)::unlink(tempPath.c_str());

@@ -1139,13 +1139,13 @@ VerifyResult verifyIr(const IrModule& mod) {
                   const auto& sDecl = mod.samplers[p.sampler.id];
                   const u32 stage = sDecl.index;
                   const bool isFusedTile = abi.findFusedTileInputIndex(stage) >= 0;
-                  const bool isHalfSample =
-                      mod.stage == d3d9bc::D3DShaderStage::Pixel && stage < 16u &&
-                      ((abi.halfSampleSafeMask & (1u << stage)) != 0u) &&
-                      ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
-                      ((abi.shadowCompareUsedMask & (1u << stage)) == 0u) &&
-                      !(p.kind == SampleKind::Fetch4 &&
-                        sDecl.textureType == core::TextureType::TwoD);
+                  const bool isHalfSample = mod.stage == d3d9bc::D3DShaderStage::Pixel &&
+                                            stage < 16u &&
+                                            ((abi.halfSampleSafeMask & (1u << stage)) != 0u) &&
+                                            ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
+                                            ((abi.shadowCompareUsedMask & (1u << stage)) == 0u) &&
+                                            !(p.kind == SampleKind::Fetch4 &&
+                                              sDecl.textureType == core::TextureType::TwoD);
                   resultTypeOk = isFusedTile || isHalfSample;
                 }
                 if (!ct.isFloat() || ct.lanes < 2u || !resultTypeOk) {

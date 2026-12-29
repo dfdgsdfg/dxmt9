@@ -1107,7 +1107,7 @@ void testSampledTexIdsOverflowSetsReadsAllTextures() {
 
 void testInPassClearDagEncoderLockstep() {
   const DirectEncodeChunkOptions tbdrOpts{MidChunkCommitPolicy::Off, 0u, false, false,
-                                           PassLoweringMode::Tbdr};
+                                          PassLoweringMode::Tbdr};
   // 1. Mid-pass Z-only, Color-only, and Stencil-only clears lower in-pass without splitting.
   for (std::uint32_t clrFlags : {2u, 1u, 4u}) {
     ChunkBuilder b;
@@ -1212,8 +1212,7 @@ void testInPassClearDagEncoderLockstep() {
     enc.state().depthStencil = ops.openDs;
     enc.state().onRenderPassOpened(
         ops.openRts, ops.openDs, {},
-        OpenedPassAttachments{
-            .depth = true, .stencil = true, .unwrittenStencilElided = true});
+        OpenedPassAttachments{.depth = true, .stencil = true, .unwrittenStencilElided = true});
     const auto r = enc.encodeWireChunk(b.chunk, ops, tbdrOpts);
     require(r.succeeded && r.inPassClears == 0u && ops.inPassClearCalls == 0u,
             "unwritten-stencil elision must block stencil in-pass clear");
@@ -1223,11 +1222,9 @@ void testInPassClearDagEncoderLockstep() {
 void testLookaheadBufferSnapshotsAndUploadHandleFilter() {
   struct DummyVbDrawOps : TbdrOracleOps {
     std::uint8_t computeFullscreenOpaqueOverwriteMask(
-        const DirectEncodeState& state, std::uint32_t,
-        const D9CCommandChunkWireDrawHeader&,
-        std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-        std::span<const std::byte>, std::span<const std::byte>,
-        const PendingClearState*) override {
+        const DirectEncodeState& state, std::uint32_t, const D9CCommandChunkWireDrawHeader&,
+        std::span<const DirectWireBufferSnapshot> bufferSnapshots, std::span<const std::byte>,
+        std::span<const std::byte>, const PendingClearState*) override {
       if (state.streams[0].handle.value != 88u) return 0u;
       for (const auto& snap : bufferSnapshots) {
         if (snap.buffer.value == 88u && snap.contentsAddress != 0u) {
@@ -1238,9 +1235,8 @@ void testLookaheadBufferSnapshotsAndUploadHandleFilter() {
     }
   };
 
-  auto runCase = [](bool includeUploadRec, std::uint64_t uploadedBufVal,
-                    bool includeInStreamMeta, std::uint8_t expectLocalDiscard,
-                    const char* label) {
+  auto runCase = [](bool includeUploadRec, std::uint64_t uploadedBufVal, bool includeInStreamMeta,
+                    std::uint8_t expectLocalDiscard, const char* label) {
     ChunkBuilder local;
     local.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
     local.draw();
@@ -1326,9 +1322,8 @@ void testLookaheadBufferSnapshotsAndUploadHandleFilter() {
                 laViews, nullptr, nullptr, nullptr, false, false, true, false, nullptr,
                 [&](const DirectEncodeState& fsSt, std::uint32_t recType,
                     const D9CCommandChunkWireDrawHeader& drawHdr,
-                    std::span<const DirectWireBufferSnapshot> snaps,
-                    std::span<const std::byte> upV, std::span<const std::byte> upI,
-                    const PendingClearState* pend) {
+                    std::span<const DirectWireBufferSnapshot> snaps, std::span<const std::byte> upV,
+                    std::span<const std::byte> upI, const PendingClearState* pend) {
                   return ops.computeFullscreenOpaqueOverwriteMask(fsSt, recType, drawHdr, snaps,
                                                                   upV, upI, pend);
                 },
@@ -1343,8 +1338,7 @@ void testLookaheadBufferSnapshotsAndUploadHandleFilter() {
           "unrelated UploadCommit must allow lookahead VB fullscreen overwrite color discard");
   runCase(true, 88u, true, 0u,
           "UploadCommit targeting quad VB must fail closed and keep color store");
-  runCase(true, 99u, false, 0u,
-          "UploadCommit missing inStreamUploads metadata must fail closed");
+  runCase(true, 99u, false, 0u, "UploadCommit missing inStreamUploads metadata must fail closed");
 }
 
 void testMultiClearProducerSubpassFusion() {
@@ -1414,9 +1408,9 @@ void testMultiClearProducerSubpassFusion() {
       ++fusedOpens;
       return true;
     }
-    bool advanceFusedSubpass(
-        std::uint8_t, const MultiSubpassFusionPlan&, const std::array<core::Handle, 4>& logicalRts,
-        const std::array<std::uint8_t, kMaxTileReadsPerSubpass>&) override {
+    bool advanceFusedSubpass(std::uint8_t, const MultiSubpassFusionPlan&,
+                             const std::array<core::Handle, 4>& logicalRts,
+                             const std::array<std::uint8_t, kMaxTileReadsPerSubpass>&) override {
       openRts = logicalRts;
       ++fusedAdvances;
       return true;

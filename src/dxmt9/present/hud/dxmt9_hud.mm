@@ -408,8 +408,7 @@ std::string formatHudOptionsValue(const HudRuntimeOptions& options, std::size_t 
 
 std::string formatHudActualFps(std::uint64_t centiFps) {
   char buf[32]{};
-  std::snprintf(buf, sizeof(buf), "%llu.%02llu",
-                static_cast<unsigned long long>(centiFps / 100ull),
+  std::snprintf(buf, sizeof(buf), "%llu.%02llu", static_cast<unsigned long long>(centiFps / 100ull),
                 static_cast<unsigned long long>(centiFps % 100ull));
   return std::string(buf);
 }
@@ -420,8 +419,7 @@ std::string formatHudDrawPassValue(const HudFrameMetrics& metrics) {
   const std::uint64_t avgPasses = metrics.renderPasses / divisor;
   const std::uint64_t avgCbs = metrics.commandBuffers / divisor;
   char buf[96]{};
-  std::snprintf(buf, sizeof(buf), "%llu / %llu / %llu",
-                static_cast<unsigned long long>(avgDraws),
+  std::snprintf(buf, sizeof(buf), "%llu / %llu / %llu", static_cast<unsigned long long>(avgDraws),
                 static_cast<unsigned long long>(avgPasses),
                 static_cast<unsigned long long>(avgCbs));
   return std::string(buf);

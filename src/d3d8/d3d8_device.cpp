@@ -19,19 +19,17 @@ namespace {
 DXMT9_PE_EFFECT_PURE_BEGIN
 
 [[gnu::noinline]] void copySurfaceRectRowsNv(const std::uint8_t* srcBits, INT srcPitch,
-                                              std::uint32_t srcBlockRow, std::uint32_t srcOffsetX,
-                                              std::uint8_t* dstBits, INT dstPitch,
-                                              std::uint32_t dstBlockRow, std::uint32_t dstOffsetX,
-                                              std::uint32_t rows, std::uint32_t rowBytes) noexcept {
+                                             std::uint32_t srcBlockRow, std::uint32_t srcOffsetX,
+                                             std::uint8_t* dstBits, INT dstPitch,
+                                             std::uint32_t dstBlockRow, std::uint32_t dstOffsetX,
+                                             std::uint32_t rows, std::uint32_t rowBytes) noexcept {
   for (std::uint32_t row = 0u; row < rows; ++row) {
-    const auto* srcRow = srcBits +
-                         static_cast<std::size_t>(srcBlockRow + row) *
-                             static_cast<std::size_t>(srcPitch) +
-                         srcOffsetX;
-    auto* dstRow = dstBits +
-                   static_cast<std::size_t>(dstBlockRow + row) *
-                       static_cast<std::size_t>(dstPitch) +
-                   dstOffsetX;
+    const auto* srcRow =
+        srcBits + static_cast<std::size_t>(srcBlockRow + row) * static_cast<std::size_t>(srcPitch) +
+        srcOffsetX;
+    auto* dstRow =
+        dstBits + static_cast<std::size_t>(dstBlockRow + row) * static_cast<std::size_t>(dstPitch) +
+        dstOffsetX;
     std::memcpy(dstRow, srcRow, rowBytes);
   }
 }
@@ -76,12 +74,10 @@ HRESULT copySurfaceRectsCpu(d3d9::IDirect3DSurface9* src9, const d3d9::D3DSURFAC
     const std::uint32_t copyH = static_cast<std::uint32_t>(r.bottom - r.top);
     const std::uint32_t rowBytes =
         computeFormatRowBytes(static_cast<std::uint32_t>(srcDesc.Format), copyW);
-    const std::uint32_t srcOffsetX =
-        computeFormatRowBytes(static_cast<std::uint32_t>(srcDesc.Format),
-                              static_cast<std::uint32_t>(r.left));
-    const std::uint32_t dstOffsetX =
-        computeFormatRowBytes(static_cast<std::uint32_t>(dstDesc.Format),
-                              static_cast<std::uint32_t>(dstX));
+    const std::uint32_t srcOffsetX = computeFormatRowBytes(
+        static_cast<std::uint32_t>(srcDesc.Format), static_cast<std::uint32_t>(r.left));
+    const std::uint32_t dstOffsetX = computeFormatRowBytes(
+        static_cast<std::uint32_t>(dstDesc.Format), static_cast<std::uint32_t>(dstX));
     const std::uint32_t srcBlockRow = static_cast<std::uint32_t>(r.top) / blockH;
     const std::uint32_t dstBlockRow = static_cast<std::uint32_t>(dstY) / blockH;
     const std::uint32_t rows = (blockH == 1u) ? copyH : ((copyH + blockH - 1u) / blockH);
@@ -124,8 +120,8 @@ D3D8Device::D3D8Device(D3D8Factory* factory, d3d9::IDirect3DDevice9* inner, DWOR
   stateLockRequired_ =
       ((behaviorFlags_ & D3DCREATE_MULTITHREADED) != 0u) || d3d8ForceStateLockEnabled();
   void* fastIface = nullptr;
-  if (dev9_ && SUCCEEDED(dev9_->QueryInterface(dxmt9::d3d9::pe::kIidDxmt9InternalD3D9Device,
-                                               &fastIface)) &&
+  if (dev9_ &&
+      SUCCEEDED(dev9_->QueryInterface(dxmt9::d3d9::pe::kIidDxmt9InternalD3D9Device, &fastIface)) &&
       fastIface != nullptr) {
     fast9_ = static_cast<dxmt9::d3d9::pe::IDxmt9InternalD3D9Device*>(fastIface);
   }
@@ -298,18 +294,19 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetDisplayMode(D3DDISPLAYMODE* pMode) noex
   return dev9_->GetDisplayMode(0u, reinterpret_cast<d3d9::D3DDISPLAYMODE*>(pMode));
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::GetCreationParameters(
-    D3DDEVICE_CREATION_PARAMETERS* pParams) noexcept {
+HRESULT STDMETHODCALLTYPE
+D3D8Device::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) noexcept {
   return dev9_->GetCreationParameters(
       reinterpret_cast<d3d9::D3DDEVICE_CREATION_PARAMETERS*>(pParams));
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::SetCursorProperties(UINT xHot, UINT yHot,
-                                                          IDirect3DSurface8* pCursorBitmap) noexcept {
+HRESULT STDMETHODCALLTYPE
+D3D8Device::SetCursorProperties(UINT xHot, UINT yHot, IDirect3DSurface8* pCursorBitmap) noexcept {
   return dev9_->SetCursorProperties(xHot, yHot, unwrapSurface(pCursorBitmap));
 }
 
-void STDMETHODCALLTYPE D3D8Device::SetCursorPosition(UINT xScreen, UINT yScreen, DWORD flags) noexcept {
+void STDMETHODCALLTYPE D3D8Device::SetCursorPosition(UINT xScreen, UINT yScreen,
+                                                     DWORD flags) noexcept {
   dev9_->SetCursorPosition(static_cast<int>(xScreen), static_cast<int>(yScreen), flags);
 }
 
@@ -319,8 +316,8 @@ WINBOOL STDMETHODCALLTYPE D3D8Device::ShowCursor(WINBOOL bShow) noexcept {
 
 DXMT9_PE_EFFECT_PURE_END
 
-HRESULT STDMETHODCALLTYPE D3D8Device::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPP,
-                                                                IDirect3DSwapChain8** ppSC) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::CreateAdditionalSwapChain(
+    D3DPRESENT_PARAMETERS* pPP, IDirect3DSwapChain8** ppSC) noexcept {
   if (!pPP || !ppSC) return D3DERR_INVALIDCALL;
   *ppSC = nullptr;
 
@@ -411,10 +408,9 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateTexture(UINT width, UINT height, UIN
   return *ppTex ? S_OK : E_OUTOFMEMORY;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::CreateVolumeTexture(UINT width, UINT height, UINT depth,
-                                                          UINT levels, DWORD usage, D3DFORMAT fmt,
-                                                          D3DPOOL pool,
-                                                          IDirect3DVolumeTexture8** ppTex) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::CreateVolumeTexture(
+    UINT width, UINT height, UINT depth, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+    IDirect3DVolumeTexture8** ppTex) noexcept {
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   d3d9::IDirect3DVolumeTexture9* tex9 = nullptr;
@@ -476,10 +472,9 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateRenderTarget(UINT width, UINT height
   return *ppSurf ? S_OK : E_OUTOFMEMORY;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::CreateDepthStencilSurface(UINT width, UINT height,
-                                                                D3DFORMAT fmt,
-                                                                D3DMULTISAMPLE_TYPE ms,
-                                                                IDirect3DSurface8** ppSurf) noexcept {
+HRESULT STDMETHODCALLTYPE
+D3D8Device::CreateDepthStencilSurface(UINT width, UINT height, D3DFORMAT fmt,
+                                      D3DMULTISAMPLE_TYPE ms, IDirect3DSurface8** ppSurf) noexcept {
   if (!ppSurf) return D3DERR_INVALIDCALL;
   *ppSurf = nullptr;
   d3d9::IDirect3DSurface9* surf9 = nullptr;
@@ -551,8 +546,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CopyRects(IDirect3DSurface8* pSrc, const R
         const RECT& sr = pSrcRects[i];
         const LONG w = sr.right - sr.left;
         const LONG h = sr.bottom - sr.top;
-        RECT dr = pDstPts ? RECT{pDstPts[i].x, pDstPts[i].y, pDstPts[i].x + w, pDstPts[i].y + h}
-                          : sr;
+        RECT dr =
+            pDstPts ? RECT{pDstPts[i].x, pDstPts[i].y, pDstPts[i].x + w, pDstPts[i].y + h} : sr;
         hr = dev9_->StretchRect(src9, &sr, dst9, &dr, d3d9::D3DTEXF_NONE);
         if (FAILED(hr)) return hr;
       }
@@ -715,9 +710,9 @@ DXMT9_PE_EFFECT_PURE_BEGIN
 
 HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state,
                                                      DWORD value) noexcept {
-  if (__builtin_expect(classifyD3d8RenderState(static_cast<std::uint32_t>(state)) ==
-                           D3d8RsAction::ForwardToD3d9,
-                       1)) {
+  if (__builtin_expect(
+          classifyD3d8RenderState(static_cast<std::uint32_t>(state)) == D3d8RsAction::ForwardToD3d9,
+          1)) {
     return dev9_->SetRenderState(static_cast<d3d9::D3DRENDERSTATETYPE>(state), value);
   }
   return setRenderStateSpecialSlow(state, value);
@@ -726,9 +721,9 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderState(D3DRENDERSTATETYPE state,
 HRESULT STDMETHODCALLTYPE D3D8Device::GetRenderState(D3DRENDERSTATETYPE state,
                                                      DWORD* pValue) noexcept {
   if (!pValue) return D3DERR_INVALIDCALL;
-  if (__builtin_expect(classifyD3d8RenderState(static_cast<std::uint32_t>(state)) ==
-                           D3d8RsAction::ForwardToD3d9,
-                       1)) {
+  if (__builtin_expect(
+          classifyD3d8RenderState(static_cast<std::uint32_t>(state)) == D3d8RsAction::ForwardToD3d9,
+          1)) {
     return dev9_->GetRenderState(static_cast<d3d9::D3DRENDERSTATETYPE>(state), pValue);
   }
   return getRenderStateSpecialSlow(state, pValue);
@@ -1093,8 +1088,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateStateBlock(D3DSTATEBLOCKTYPE type,
   return D3D_OK;
 }
 
-[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::createStateBlockMtSlow(
-    D3DSTATEBLOCKTYPE type, DWORD* pToken) noexcept {
+[[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::createStateBlockMtSlow(D3DSTATEBLOCKTYPE type,
+                                                                           DWORD* pToken) noexcept {
   d3d9::IDirect3DStateBlock9* sb9 = nullptr;
   const HRESULT hr = dev9_->CreateStateBlock(static_cast<d3d9::D3DSTATEBLOCKTYPE>(type), &sb9);
   if (FAILED(hr) || !sb9) return hr;
@@ -1130,7 +1125,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetClipStatus(D3DCLIPSTATUS8* pCS) noexcep
 
 DXMT9_PE_EFFECT_PURE_END
 
-HRESULT STDMETHODCALLTYPE D3D8Device::GetTexture(DWORD stage, IDirect3DBaseTexture8** ppTex) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::GetTexture(DWORD stage,
+                                                 IDirect3DBaseTexture8** ppTex) noexcept {
   if (!ppTex) return D3DERR_INVALIDCALL;
   *ppTex = nullptr;
   d3d9::IDirect3DBaseTexture9* tex9 = nullptr;
@@ -1143,7 +1139,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetTexture(DWORD stage, IDirect3DBaseTextu
 
 DXMT9_PE_EFFECT_PURE_BEGIN
 
-HRESULT STDMETHODCALLTYPE D3D8Device::SetTexture(DWORD stage, IDirect3DBaseTexture8* pTex) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::SetTexture(DWORD stage,
+                                                 IDirect3DBaseTexture8* pTex) noexcept {
   return dev9_->SetTexture(stage, unwrapBaseTexture(pTex));
 }
 
@@ -1185,7 +1182,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetPaletteEntries(UINT paletteIdx,
   return dev9_->SetPaletteEntries(paletteIdx, pEntries);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::GetPaletteEntries(UINT paletteIdx, PALETTEENTRY* pEntries) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::GetPaletteEntries(UINT paletteIdx,
+                                                        PALETTEENTRY* pEntries) noexcept {
   return dev9_->GetPaletteEntries(paletteIdx, pEntries);
 }
 
@@ -1287,8 +1285,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateVertexShader(const DWORD* pDecl, con
         .UsageIndex = el.usageIndex,
     });
   }
-  elems9.push_back(d3d9::D3DVERTEXELEMENT9{
-      0xFFu, 0u, static_cast<BYTE>(d3d9::D3DDECLTYPE_UNUSED), 0u, 0u, 0u});
+  elems9.push_back(
+      d3d9::D3DVERTEXELEMENT9{0xFFu, 0u, static_cast<BYTE>(d3d9::D3DDECLTYPE_UNUSED), 0u, 0u, 0u});
 
   d3d9::IDirect3DVertexDeclaration9* decl9 = nullptr;
   HRESULT hr = dev9_->CreateVertexDeclaration(elems9.data(), &decl9);
@@ -1305,9 +1303,9 @@ HRESULT STDMETHODCALLTYPE D3D8Device::CreateVertexShader(const DWORD* pDecl, con
     }
     rawFunc.assign(pFunc, pFunc + *fnWords);
     const auto withDcl = synthesizeVs11Dcl(
-        parsed->elements, std::span<const std::uint32_t>(
-                              reinterpret_cast<const std::uint32_t*>(rawFunc.data()),
-                              rawFunc.size()));
+        parsed->elements,
+        std::span<const std::uint32_t>(reinterpret_cast<const std::uint32_t*>(rawFunc.data()),
+                                       rawFunc.size()));
     if (!withDcl) {
       decl9->Release();
       return D3DERR_INVALIDCALL;
@@ -1418,11 +1416,10 @@ DXMT9_PE_EFFECT_PURE_END
 
 [[gnu::cold]] [[gnu::noinline]] HRESULT D3D8Device::setVertexShaderMtSlow(DWORD handle) noexcept {
   if (!isVertexShaderHandle(handle)) {
-    const HRESULT hr = fast9_ ? fast9_->SetFvfAndClearVertexShader(handle)
-                              : ([&]() noexcept {
-                                  const HRESULT hrFvf = dev9_->SetFVF(handle);
-                                  return SUCCEEDED(hrFvf) ? dev9_->SetVertexShader(nullptr) : hrFvf;
-                                })();
+    const HRESULT hr = fast9_ ? fast9_->SetFvfAndClearVertexShader(handle) : ([&]() noexcept {
+      const HRESULT hrFvf = dev9_->SetFVF(handle);
+      return SUCCEEDED(hrFvf) ? dev9_->SetVertexShader(nullptr) : hrFvf;
+    })();
     std::lock_guard<std::mutex> lock(stateMutex_);
     if (FAILED(hr)) {
       if (!recordingStateBlock_) vsShadowSynced_ = false;
@@ -1453,11 +1450,10 @@ DXMT9_PE_EFFECT_PURE_END
     if (!entry->consts.empty()) consts = entry->consts;
   }
 
-  const HRESULT hr = fast9_ ? fast9_->SetVertexDeclAndShader(decl9, vs9)
-                            : ([&]() noexcept {
-                                const HRESULT hrDecl = dev9_->SetVertexDeclaration(decl9);
-                                return SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(vs9) : hrDecl;
-                              })();
+  const HRESULT hr = fast9_ ? fast9_->SetVertexDeclAndShader(decl9, vs9) : ([&]() noexcept {
+    const HRESULT hrDecl = dev9_->SetVertexDeclaration(decl9);
+    return SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(vs9) : hrDecl;
+  })();
   if (vs9) vs9->Release();
   if (decl9) decl9->Release();
   if (FAILED(hr)) {
@@ -1544,7 +1540,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetVertexShaderConstant(DWORD reg, const v
   return dev9_->SetVertexShaderConstantF(reg, static_cast<const float*>(pData), count);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderConstant(DWORD reg, void* pData, DWORD count) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::GetVertexShaderConstant(DWORD reg, void* pData,
+                                                              DWORD count) noexcept {
   if (!pData) return D3DERR_INVALIDCALL;
   return dev9_->GetVertexShaderConstantF(reg, static_cast<float*>(pData), count);
 }
@@ -1649,7 +1646,8 @@ DXMT9_PE_EFFECT_PURE_END
   return D3D_OK;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::GetIndices(IDirect3DIndexBuffer8** ppIB, UINT* pBaseVtxIdx) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::GetIndices(IDirect3DIndexBuffer8** ppIB,
+                                                 UINT* pBaseVtxIdx) noexcept {
   if (!ppIB) return D3DERR_INVALIDCALL;
   *ppIB = nullptr;
   d3d9::IDirect3DIndexBuffer9* ib9 = nullptr;
@@ -1665,7 +1663,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetIndices(IDirect3DIndexBuffer8** ppIB, U
   return *ppIB ? S_OK : E_OUTOFMEMORY;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::CreatePixelShader(const DWORD* pFunc, DWORD* pHandle) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::CreatePixelShader(const DWORD* pFunc,
+                                                        DWORD* pHandle) noexcept {
   if (!pFunc || !pHandle) return D3DERR_INVALIDCALL;
   *pHandle = 0u;
 
@@ -1810,7 +1809,8 @@ HRESULT STDMETHODCALLTYPE D3D8Device::SetPixelShaderConstant(DWORD reg, const vo
   return dev9_->SetPixelShaderConstantF(reg, static_cast<const float*>(pData), count);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderConstant(DWORD reg, void* pData, DWORD count) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderConstant(DWORD reg, void* pData,
+                                                             DWORD count) noexcept {
   if (!pData) return D3DERR_INVALIDCALL;
   return dev9_->GetPixelShaderConstantF(reg, static_cast<float*>(pData), count);
 }
@@ -1838,11 +1838,13 @@ HRESULT STDMETHODCALLTYPE D3D8Device::GetPixelShaderFunction(DWORD handle, void*
 
 DXMT9_PE_EFFECT_PURE_BEGIN
 
-HRESULT STDMETHODCALLTYPE D3D8Device::DrawRectPatch(UINT, const float*, const D3DRECTPATCH_INFO*) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::DrawRectPatch(UINT, const float*,
+                                                    const D3DRECTPATCH_INFO*) noexcept {
   return D3D_OK;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Device::DrawTriPatch(UINT, const float*, const D3DTRIPATCH_INFO*) noexcept {
+HRESULT STDMETHODCALLTYPE D3D8Device::DrawTriPatch(UINT, const float*,
+                                                   const D3DTRIPATCH_INFO*) noexcept {
   return D3D_OK;
 }
 
@@ -1956,8 +1958,8 @@ public:
     return next;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetRenderState(
-      D3DRENDERSTATETYPE state, DWORD value) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept override {
     if (__builtin_expect(classifyD3d8RenderState(static_cast<std::uint32_t>(state)) ==
                              D3d8RsAction::ForwardToD3d9,
                          1)) {
@@ -1966,8 +1968,8 @@ public:
     return setRenderStateSpecialStSlow(state, value);
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetRenderState(
-      D3DRENDERSTATETYPE state, DWORD* pValue) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  GetRenderState(D3DRENDERSTATETYPE state, DWORD* pValue) noexcept override {
     if (!pValue) return D3DERR_INVALIDCALL;
     if (__builtin_expect(classifyD3d8RenderState(static_cast<std::uint32_t>(state)) ==
                              D3d8RsAction::ForwardToD3d9,
@@ -1977,17 +1979,17 @@ public:
     return getRenderStateSpecialStSlow(state, pValue);
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(
-      D3DPRIMITIVETYPE primType, UINT minIndex, UINT numVerts, UINT startIndex,
-      UINT primCount) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  DrawIndexedPrimitive(D3DPRIMITIVETYPE primType, UINT minIndex, UINT numVerts, UINT startIndex,
+                       UINT primCount) noexcept override {
     assertStateThreadConfined();
     const INT baseVtx = static_cast<INT>(shadow_.baseVertexIndex);
     return dev9_->DrawIndexedPrimitive(static_cast<d3d9::D3DPRIMITIVETYPE>(primType), baseVtx,
                                        minIndex, numVerts, startIndex, primCount);
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetIndices(
-      IDirect3DIndexBuffer8* pIB, UINT baseVtxIdx) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetIndices(IDirect3DIndexBuffer8* pIB, UINT baseVtxIdx) noexcept override {
     assertStateThreadConfined();
     const HRESULT hr = dev9_->SetIndices(unwrapIndexBuffer(pIB));
     if (FAILED(hr)) return hr;
@@ -2000,8 +2002,8 @@ public:
     return D3D_OK;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetVertexShader(
-      DWORD handle) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetVertexShader(DWORD handle) noexcept override {
     assertStateThreadConfined();
     if (!isVertexShaderHandle(handle)) {
       if (!recordingStateBlock_ && vsShadowSynced_ && shadow_.activeVs == handle) {
@@ -2032,13 +2034,13 @@ public:
       if (__builtin_expect(!entry->consts.empty(), 0)) replayConstPatches(entry->consts);
       return D3D_OK;
     }
-    const HRESULT hr = __builtin_expect(fast9_ != nullptr, 1)
-                           ? fast9_->SetVertexDeclAndShader(entry->decl9, entry->vs9)
-                           : ([&]() noexcept {
-                               const HRESULT hrDecl = dev9_->SetVertexDeclaration(entry->decl9);
-                               return SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(entry->vs9)
-                                                        : hrDecl;
-                             })();
+    const HRESULT hr =
+        __builtin_expect(fast9_ != nullptr, 1)
+            ? fast9_->SetVertexDeclAndShader(entry->decl9, entry->vs9)
+            : ([&]() noexcept {
+                const HRESULT hrDecl = dev9_->SetVertexDeclaration(entry->decl9);
+                return SUCCEEDED(hrDecl) ? dev9_->SetVertexShader(entry->vs9) : hrDecl;
+              })();
     if (FAILED(hr)) {
       if (!recordingStateBlock_) vsShadowSynced_ = false;
       return hr;
@@ -2054,16 +2056,16 @@ public:
     return D3D_OK;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetVertexShader(
-      DWORD* pHandle) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  GetVertexShader(DWORD* pHandle) noexcept override {
     if (!pHandle) return D3DERR_INVALIDCALL;
     assertStateThreadConfined();
     *pHandle = shadow_.activeVs;
     return D3D_OK;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE SetPixelShader(
-      DWORD handle) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  SetPixelShader(DWORD handle) noexcept override {
     assertStateThreadConfined();
     PsEntry* entry = (handle != 0u) ? findPsEntry(handle) : nullptr;
     if (handle != 0u && !entry) return D3DERR_INVALIDCALL;
@@ -2085,8 +2087,8 @@ public:
     return D3D_OK;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE GetPixelShader(
-      DWORD* pHandle) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  GetPixelShader(DWORD* pHandle) noexcept override {
     if (!pHandle) return D3DERR_INVALIDCALL;
     assertStateThreadConfined();
     *pHandle = shadow_.activePs;
@@ -2131,8 +2133,8 @@ public:
     return D3D_OK;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE ApplyStateBlock(
-      DWORD token) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  ApplyStateBlock(DWORD token) noexcept override {
     assertStateThreadConfined();
     const StateBlockEntry* entry = findSbEntry(token);
     if (!entry) return D3DERR_INVALIDCALL;
@@ -2157,8 +2159,8 @@ public:
     return hr;
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE CaptureStateBlock(
-      DWORD token) noexcept override {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR HRESULT STDMETHODCALLTYPE
+  CaptureStateBlock(DWORD token) noexcept override {
     assertStateThreadConfined();
     StateBlockEntry* entry = findSbEntry(token);
     if (!entry) return D3DERR_INVALIDCALL;

@@ -385,8 +385,8 @@ FloatInterval provenIntervalForLaneImpl(const IrModule& mod, ValueId v, u8 lane,
                 if (bin.lhs != bin.rhs) {
                   return {};
                 }
-                const u8 n = (bin.op == BinaryKind::Dp2) ? 2u
-                                                         : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
+                const u8 n =
+                    (bin.op == BinaryKind::Dp2) ? 2u : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
                 for (u8 k = 0u; k < n; ++k) {
                   if (isProvenAbsGe1e3ForLane(mod, bin.lhs, k)) {
                     return {1.0e-6f, std::nullopt, false};
@@ -603,8 +603,8 @@ u8 provenVlkForLaneImpl(const IrModule& mod, ValueId v, u8 lane, int depth,
               case BinaryKind::Dp3:
               case BinaryKind::Dp4: {
                 if (bin.lhs == bin.rhs) {
-                  const u8 n = (bin.op == BinaryKind::Dp2) ? 2u
-                                                           : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
+                  const u8 n =
+                      (bin.op == BinaryKind::Dp2) ? 2u : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
                   for (u8 k = 0u; k < n; ++k) {
                     if (isProvenAbsGe1e3ForLane(mod, bin.lhs, k)) {
                       return generated::mkVlk(2u, false);
@@ -2990,8 +2990,7 @@ ValueId substValIdMap(const std::unordered_map<u32, u32>& phiLookup, ValueId v) 
   return v;
 }
 
-InstPayload substSplitPayload(const std::unordered_map<u32, u32>& phiLookup,
-                              const InstPayload& p) {
+InstPayload substSplitPayload(const std::unordered_map<u32, u32>& phiLookup, const InstPayload& p) {
   auto sv = [&](ValueId v) noexcept { return substValIdMap(phiLookup, v); };
   auto so = [&](const std::optional<ValueId>& opt) noexcept -> std::optional<ValueId> {
     if (!opt.has_value()) return std::nullopt;
@@ -3011,9 +3010,7 @@ InstPayload substSplitPayload(const std::unordered_map<u32, u32>& phiLookup,
           [&](const TernaryOp& x) -> InstPayload {
             return TernaryOp{x.op, sv(x.a), sv(x.b), sv(x.c)};
           },
-          [&](const Swizzle& x) -> InstPayload {
-            return Swizzle{sv(x.src), x.lanes, x.outLanes};
-          },
+          [&](const Swizzle& x) -> InstPayload { return Swizzle{sv(x.src), x.lanes, x.outLanes}; },
           [&](const ExtractLane& x) -> InstPayload { return ExtractLane{sv(x.src), x.lane}; },
           [&](const ConstructVec& x) -> InstPayload {
             ConstructVec out = x;
@@ -3026,16 +3023,9 @@ InstPayload substSplitPayload(const std::unordered_map<u32, u32>& phiLookup,
             return WriteMaskMerge{sv(x.base), sv(x.value), x.mask};
           },
           [&](const SampleTex& x) -> InstPayload {
-            return SampleTex{x.sampler,
-                             x.kind,
-                             sv(x.coord),
-                             so(x.biasOrLod),
-                             so(x.ddx),
-                             so(x.ddy),
-                             x.projected,
-                             x.flip2D,
-                             x.allowPs1StageProjection,
-                             so(x.ps1BumpDelta)};
+            return SampleTex{
+                x.sampler, x.kind,      sv(x.coord), so(x.biasOrLod),           so(x.ddx),
+                so(x.ddy), x.projected, x.flip2D,    x.allowPs1StageProjection, so(x.ps1BumpDelta)};
           },
           [&](const Discard& x) -> InstPayload { return Discard{so(x.condition)}; },
           [&](const StoreOutput& x) -> InstPayload { return StoreOutput{x.output, sv(x.value)}; },
@@ -3062,9 +3052,8 @@ bool wfSplitCondStepCheck(const IrModule& mod, u32 condBb, u32 thenBb, u32 cutPo
   const u32 mergeBb = tbr->target.id;
   const auto& thenInsts = mod.blocks[thenBb].instIndices;
   if (cbr->thenBlock.id != thenBb || eBb == thenBb || eBb == 0u || eBb == condBb || eBb >= nBlk ||
-      mergeBb >= nBlk || mergeBb == 0u || mergeBb == thenBb || mergeBb == condBb ||
-      cond >= nInst || mod.instructions[cond].dead || cutPos == 0u ||
-      cutPos >= thenInsts.size()) {
+      mergeBb >= nBlk || mergeBb == 0u || mergeBb == thenBb || mergeBb == condBb || cond >= nInst ||
+      mod.instructions[cond].dead || cutPos == 0u || cutPos >= thenInsts.size()) {
     return false;
   }
 
@@ -3128,8 +3117,7 @@ bool wfSplitCondStepCheck(const IrModule& mod, u32 condBb, u32 thenBb, u32 cutPo
           if (b != thenBb && inHead[val.id] && !(b == mergeBb && pred.id == thenBb)) {
             return false;
           }
-          if (b == mergeBb && pred.id == thenBb && inHead[val.id] &&
-              !isLiveNonVoid(mod, val.id)) {
+          if (b == mergeBb && pred.id == thenBb && inHead[val.id] && !isLiveNonVoid(mod, val.id)) {
             return false;
           }
         }
@@ -3183,8 +3171,7 @@ bool wfSplitCondStepCheck(const IrModule& mod, u32 condBb, u32 thenBb, u32 cutPo
     if (inst.dead) continue;
     if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
       for (const auto& [pred, val] : phi->incoming) {
-        if (pred.valid() && pred.id == thenBb && val.valid() && val.id < nInst &&
-            inHead[val.id]) {
+        if (pred.valid() && pred.id == thenBb && val.valid() && val.id < nInst && inHead[val.id]) {
           usedOutside[val.id] = true;
         }
       }
@@ -3219,7 +3206,8 @@ bool applySplitOneCondBlock(IrModule& mod, u32 condBb, u32 thenBb, u32 cutPos) {
 
   const u32 oldInstCount = static_cast<u32>(mod.instructions.size());
   std::vector<bool> inHead(oldInstCount, false);
-  for (u32 id : head) inHead[id] = true;
+  for (u32 id : head)
+    inHead[id] = true;
 
   std::vector<bool> usedOutside(oldInstCount, false);
   std::vector<ValueId> ops;
@@ -3294,7 +3282,8 @@ bool applySplitOneCondBlock(IrModule& mod, u32 condBb, u32 thenBb, u32 cutPos) {
       }();
       ConstructVec cv{};
       cv.count = ty.lanes;
-      for (u8 k = 0u; k < ty.lanes; ++k) cv.elems[k] = ValueId{zs};
+      for (u8 k = 0u; k < ty.lanes; ++k)
+        cv.elems[k] = ValueId{zs};
       zid = pushInst(ty, cv);
       zeroPrependIds.push_back(zid);
     }
@@ -3494,11 +3483,8 @@ u32 splitHeavyCondBlocks(IrModule& mod, std::vector<SplitCondStep>* outSteps = n
                     outSteps->push_back(SplitCondStep{condBb, thenBb, *cutOpt});
                   }
                   ++splits;
-                  nodes[idx] = IfNode{BlockId{condBb},
-                                      cond,
-                                      {BlockNode{BlockId{thenBb}}},
-                                      {},
-                                      BlockId{joinBb}};
+                  nodes[idx] = IfNode{
+                      BlockId{condBb}, cond, {BlockNode{BlockId{thenBb}}}, {}, BlockId{joinBb}};
                   nodes.insert(nodes.begin() + static_cast<std::ptrdiff_t>(idx + 1u),
                                BlockNode{BlockId{joinBb}});
                   nodes.insert(nodes.begin() + static_cast<std::ptrdiff_t>(idx + 2u),
@@ -3594,11 +3580,10 @@ IrOptStats optimizeSsaIrWithTrace(IrModule& mod, OptTranslationTrace& outTrace,
       computeIrDemandedLaneMasks(mod, generated::OptDemandPassKind::Dce);
   const std::vector<std::vector<u32>> domPre = computeIrDominators(preIr);
   outTrace.fastMath = fastMath;
-  outTrace.optTraceV1Text =
-      serializeOptTraceV1(fastMath, preIr, mod, postToPreBlock, originPreId, demandedPost, domPre,
-                          splitSteps.empty() ? nullptr : &midIr,
-                          splitSteps.empty() ? nullptr : &demandedPreSplit,
-                          splitSteps.empty() ? nullptr : &splitSteps);
+  outTrace.optTraceV1Text = serializeOptTraceV1(
+      fastMath, preIr, mod, postToPreBlock, originPreId, demandedPost, domPre,
+      splitSteps.empty() ? nullptr : &midIr, splitSteps.empty() ? nullptr : &demandedPreSplit,
+      splitSteps.empty() ? nullptr : &splitSteps);
   return stats;
 }
 

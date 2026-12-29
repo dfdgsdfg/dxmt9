@@ -50,15 +50,17 @@ public:
   UINT STDMETHODCALLTYPE GetAdapterModeCount(UINT adapter) noexcept override;
   HRESULT STDMETHODCALLTYPE EnumAdapterModes(UINT adapter, UINT mode,
                                              D3DDISPLAYMODE* pMode) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetAdapterDisplayMode(UINT adapter, D3DDISPLAYMODE* pMode) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetAdapterDisplayMode(UINT adapter,
+                                                  D3DDISPLAYMODE* pMode) noexcept override;
   HRESULT STDMETHODCALLTYPE CheckDeviceType(UINT adapter, D3DDEVTYPE devType, D3DFORMAT dispFmt,
                                             D3DFORMAT bbFmt, WINBOOL windowed) noexcept override;
   HRESULT STDMETHODCALLTYPE CheckDeviceFormat(UINT adapter, D3DDEVTYPE devType,
                                               D3DFORMAT adapterFmt, DWORD usage,
-                                              D3DRESOURCETYPE rtype, D3DFORMAT checkFmt) noexcept override;
-  HRESULT STDMETHODCALLTYPE CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE devType,
-                                                       D3DFORMAT surfFmt, WINBOOL windowed,
-                                                       D3DMULTISAMPLE_TYPE msType) noexcept override;
+                                              D3DRESOURCETYPE rtype,
+                                              D3DFORMAT checkFmt) noexcept override;
+  HRESULT STDMETHODCALLTYPE
+  CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE devType, D3DFORMAT surfFmt, WINBOOL windowed,
+                             D3DMULTISAMPLE_TYPE msType) noexcept override;
   HRESULT STDMETHODCALLTYPE CheckDepthStencilMatch(UINT adapter, D3DDEVTYPE devType,
                                                    D3DFORMAT adapterFmt, D3DFORMAT rtFmt,
                                                    D3DFORMAT dsFmt) noexcept override;
@@ -148,10 +150,12 @@ public:
   HRESULT STDMETHODCALLTYPE GetDirect3D(IDirect3D8** ppD3D8) noexcept override;
   HRESULT STDMETHODCALLTYPE GetDeviceCaps(D3DCAPS8* pCaps) noexcept override;
   HRESULT STDMETHODCALLTYPE GetDisplayMode(D3DDISPLAYMODE* pMode) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) noexcept override;
+  HRESULT STDMETHODCALLTYPE
+  GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) noexcept override;
   HRESULT STDMETHODCALLTYPE SetCursorProperties(UINT xHot, UINT yHot,
                                                 IDirect3DSurface8* pCursorBitmap) noexcept override;
-  void STDMETHODCALLTYPE SetCursorPosition(UINT xScreen, UINT yScreen, DWORD flags) noexcept override;
+  void STDMETHODCALLTYPE SetCursorPosition(UINT xScreen, UINT yScreen,
+                                           DWORD flags) noexcept override;
   WINBOOL STDMETHODCALLTYPE ShowCursor(WINBOOL bShow) noexcept override;
   HRESULT STDMETHODCALLTYPE CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPP,
                                                       IDirect3DSwapChain8** ppSC) noexcept override;
@@ -169,8 +173,8 @@ public:
   HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT width, UINT height, UINT depth, UINT levels,
                                                 DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
                                                 IDirect3DVolumeTexture8** ppTex) noexcept override;
-  HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT edgeLen, UINT levels, DWORD usage,
-                                              D3DFORMAT fmt, D3DPOOL pool,
+  HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT edgeLen, UINT levels, DWORD usage, D3DFORMAT fmt,
+                                              D3DPOOL pool,
                                               IDirect3DCubeTexture8** ppTex) noexcept override;
   HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT len, DWORD usage, DWORD fvf, D3DPOOL pool,
                                                IDirect3DVertexBuffer8** ppVB) noexcept override;
@@ -185,7 +189,8 @@ public:
   HRESULT STDMETHODCALLTYPE CreateImageSurface(UINT width, UINT height, D3DFORMAT fmt,
                                                IDirect3DSurface8** ppSurf) noexcept override;
   HRESULT STDMETHODCALLTYPE CopyRects(IDirect3DSurface8* pSrc, const RECT* pSrcRects, UINT cRects,
-                                      IDirect3DSurface8* pDst, const POINT* pDstPts) noexcept override;
+                                      IDirect3DSurface8* pDst,
+                                      const POINT* pDstPts) noexcept override;
   HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture8* pSrc,
                                           IDirect3DBaseTexture8* pDst) noexcept override;
   HRESULT STDMETHODCALLTYPE GetFrontBuffer(IDirect3DSurface8* pDst) noexcept override;
@@ -199,7 +204,8 @@ public:
                                   float z, DWORD stencil) noexcept override;
   HRESULT STDMETHODCALLTYPE SetTransform(D3DTRANSFORMSTATETYPE state,
                                          const D3DMATRIX* pMatrix) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetTransform(D3DTRANSFORMSTATETYPE state, D3DMATRIX* pMatrix) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetTransform(D3DTRANSFORMSTATETYPE state,
+                                         D3DMATRIX* pMatrix) noexcept override;
   HRESULT STDMETHODCALLTYPE MultiplyTransform(D3DTRANSFORMSTATETYPE state,
                                               const D3DMATRIX* pMatrix) noexcept override;
   HRESULT STDMETHODCALLTYPE SetViewport(const D3DVIEWPORT8* pVP) noexcept override;
@@ -213,16 +219,19 @@ public:
   HRESULT STDMETHODCALLTYPE SetClipPlane(DWORD index, const float* pPlane) noexcept override;
   HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD index, float* pPlane) noexcept override;
   HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE state, DWORD* pValue) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE state,
+                                           DWORD* pValue) noexcept override;
   HRESULT STDMETHODCALLTYPE BeginStateBlock() noexcept override;
   HRESULT STDMETHODCALLTYPE EndStateBlock(DWORD* pToken) noexcept override;
   HRESULT STDMETHODCALLTYPE ApplyStateBlock(DWORD token) noexcept override;
   HRESULT STDMETHODCALLTYPE CaptureStateBlock(DWORD token) noexcept override;
   HRESULT STDMETHODCALLTYPE DeleteStateBlock(DWORD token) noexcept override;
-  HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE type, DWORD* pToken) noexcept override;
+  HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE type,
+                                             DWORD* pToken) noexcept override;
   HRESULT STDMETHODCALLTYPE SetClipStatus(const D3DCLIPSTATUS8* pCS) noexcept override;
   HRESULT STDMETHODCALLTYPE GetClipStatus(D3DCLIPSTATUS8* pCS) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetTexture(DWORD stage, IDirect3DBaseTexture8** ppTex) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetTexture(DWORD stage,
+                                       IDirect3DBaseTexture8** ppTex) noexcept override;
   HRESULT STDMETHODCALLTYPE SetTexture(DWORD stage, IDirect3DBaseTexture8* pTex) noexcept override;
   HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type,
                                                  DWORD* pValue) noexcept override;
@@ -232,7 +241,8 @@ public:
   HRESULT STDMETHODCALLTYPE GetInfo(DWORD devInfoID, void* pStruct, DWORD size) noexcept override;
   HRESULT STDMETHODCALLTYPE SetPaletteEntries(UINT paletteIdx,
                                               const PALETTEENTRY* pEntries) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT paletteIdx, PALETTEENTRY* pEntries) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT paletteIdx,
+                                              PALETTEENTRY* pEntries) noexcept override;
   HRESULT STDMETHODCALLTYPE SetCurrentTexturePalette(UINT paletteIdx) noexcept override;
   HRESULT STDMETHODCALLTYPE GetCurrentTexturePalette(UINT* pPaletteIdx) noexcept override;
   HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE primType, UINT startVtx,
@@ -245,9 +255,11 @@ public:
   HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE primType, UINT minVtxIdx,
                                                    UINT vtxCount, UINT primCount,
                                                    const void* pIdxData, D3DFORMAT idxFmt,
-                                                   const void* pVtxData, UINT stride) noexcept override;
+                                                   const void* pVtxData,
+                                                   UINT stride) noexcept override;
   HRESULT STDMETHODCALLTYPE ProcessVertices(UINT srcStart, UINT dstIdx, UINT vtxCount,
-                                            IDirect3DVertexBuffer8* pDstBuf, DWORD flags) noexcept override;
+                                            IDirect3DVertexBuffer8* pDstBuf,
+                                            DWORD flags) noexcept override;
   HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD* pDecl, const DWORD* pFunc,
                                                DWORD* pHandle, DWORD usage) noexcept override;
   HRESULT STDMETHODCALLTYPE SetVertexShader(DWORD handle) noexcept override;
@@ -255,7 +267,8 @@ public:
   HRESULT STDMETHODCALLTYPE DeleteVertexShader(DWORD handle) noexcept override;
   HRESULT STDMETHODCALLTYPE SetVertexShaderConstant(DWORD reg, const void* pData,
                                                     DWORD count) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetVertexShaderConstant(DWORD reg, void* pData, DWORD count) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetVertexShaderConstant(DWORD reg, void* pData,
+                                                    DWORD count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetVertexShaderDeclaration(DWORD handle, void* pData,
                                                        DWORD* pSize) noexcept override;
   HRESULT STDMETHODCALLTYPE GetVertexShaderFunction(DWORD handle, void* pData,
@@ -264,15 +277,18 @@ public:
                                             UINT stride) noexcept override;
   HRESULT STDMETHODCALLTYPE GetStreamSource(UINT stream, IDirect3DVertexBuffer8** ppVB,
                                             UINT* pStride) noexcept override;
-  HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer8* pIB, UINT baseVtxIdx) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer8** ppIB, UINT* pBaseVtxIdx) noexcept override;
+  HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer8* pIB,
+                                       UINT baseVtxIdx) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer8** ppIB,
+                                       UINT* pBaseVtxIdx) noexcept override;
   HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* pFunc, DWORD* pHandle) noexcept override;
   HRESULT STDMETHODCALLTYPE SetPixelShader(DWORD handle) noexcept override;
   HRESULT STDMETHODCALLTYPE GetPixelShader(DWORD* pHandle) noexcept override;
   HRESULT STDMETHODCALLTYPE DeletePixelShader(DWORD handle) noexcept override;
   HRESULT STDMETHODCALLTYPE SetPixelShaderConstant(DWORD reg, const void* pData,
                                                    DWORD count) noexcept override;
-  HRESULT STDMETHODCALLTYPE GetPixelShaderConstant(DWORD reg, void* pData, DWORD count) noexcept override;
+  HRESULT STDMETHODCALLTYPE GetPixelShaderConstant(DWORD reg, void* pData,
+                                                   DWORD count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetPixelShaderFunction(DWORD handle, void* pData,
                                                    DWORD* pSize) noexcept override;
   HRESULT STDMETHODCALLTYPE DrawRectPatch(UINT handle, const float* pSegs,
@@ -375,16 +391,14 @@ IDirect3DCubeTexture8* wrapCubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTe
 IDirect3DVolumeTexture8* wrapVolumeTexture(D3D8Device* device,
                                            d3d9::IDirect3DVolumeTexture9* inner9);
 IDirect3DBaseTexture8* wrapBaseTexture(D3D8Device* device, d3d9::IDirect3DBaseTexture9* inner9);
-IDirect3DVertexBuffer8* wrapVertexBuffer(D3D8Device* device,
-                                         d3d9::IDirect3DVertexBuffer9* inner9);
+IDirect3DVertexBuffer8* wrapVertexBuffer(D3D8Device* device, d3d9::IDirect3DVertexBuffer9* inner9);
 IDirect3DIndexBuffer8* wrapIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner9);
 IDirect3DSurface8* adoptSurface(D3D8Device* device, d3d9::IDirect3DSurface9* inner9);
 IDirect3DTexture8* adoptTexture(D3D8Device* device, d3d9::IDirect3DTexture9* inner9);
 IDirect3DCubeTexture8* adoptCubeTexture(D3D8Device* device, d3d9::IDirect3DCubeTexture9* inner9);
 IDirect3DVolumeTexture8* adoptVolumeTexture(D3D8Device* device,
                                             d3d9::IDirect3DVolumeTexture9* inner9);
-IDirect3DVertexBuffer8* adoptVertexBuffer(D3D8Device* device,
-                                          d3d9::IDirect3DVertexBuffer9* inner9);
+IDirect3DVertexBuffer8* adoptVertexBuffer(D3D8Device* device, d3d9::IDirect3DVertexBuffer9* inner9);
 IDirect3DIndexBuffer8* adoptIndexBuffer(D3D8Device* device, d3d9::IDirect3DIndexBuffer9* inner9);
 
 IDirect3DSwapChain8* createSwapChainWrapper(D3D8Device* device, d3d9::IDirect3DSwapChain9* inner9);

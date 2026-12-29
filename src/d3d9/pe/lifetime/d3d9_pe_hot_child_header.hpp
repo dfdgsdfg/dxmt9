@@ -141,8 +141,7 @@ inline __attribute__((always_inline)) PeHotChildHeader* tryHotTextureHeader(void
   const void* const actual = *reinterpret_cast<const void* const*>(comObj);
   if (__builtin_expect(actual == nullptr, 0)) return nullptr;
   const void* const vt2d = loadImmutableOncePtr(peTexture2DVtable);
-  if (__builtin_expect(actual == vt2d, 1) ||
-      actual == loadImmutableOncePtr(peCubeTextureVtable) ||
+  if (__builtin_expect(actual == vt2d, 1) || actual == loadImmutableOncePtr(peCubeTextureVtable) ||
       actual == loadImmutableOncePtr(peVolumeTextureVtable)) {
     return reinterpret_cast<PeHotChildHeader*>(reinterpret_cast<char*>(comObj) +
                                                kPeHotChildHeaderOffset);
@@ -154,9 +153,9 @@ inline __attribute__((always_inline)) PeHotChildHeader* tryFastValidateHotTextur
     void* comObj, const IDirect3DDevice9* expectedOwner) noexcept {
   auto* const hdr = tryHotTextureHeader(comObj);
   if (__builtin_expect(hdr == nullptr, 0)) return nullptr;
-  if (__builtin_expect(hdr->ownerDevice != expectedOwner ||
-                           !hdr->wire.valid(D9C_CHUNK_HANDLE_KIND_TEXTURE),
-                       0)) {
+  if (__builtin_expect(
+          hdr->ownerDevice != expectedOwner || !hdr->wire.valid(D9C_CHUNK_HANDLE_KIND_TEXTURE),
+          0)) {
     return nullptr;
   }
   return hdr;

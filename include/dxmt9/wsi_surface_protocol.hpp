@@ -210,8 +210,10 @@ constexpr FullscreenWindowRect resolveFullscreenWindowRect(
   if (!hasMonitorRect) {
     return {0, 0, fallbackW, fallbackH};
   }
-  const std::int64_t monW = static_cast<std::int64_t>(monRight) - static_cast<std::int64_t>(monLeft);
-  const std::int64_t monH = static_cast<std::int64_t>(monBottom) - static_cast<std::int64_t>(monTop);
+  const std::int64_t monW =
+      static_cast<std::int64_t>(monRight) - static_cast<std::int64_t>(monLeft);
+  const std::int64_t monH =
+      static_cast<std::int64_t>(monBottom) - static_cast<std::int64_t>(monTop);
   constexpr auto kMaxI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
   if (monW <= 0 || monH <= 0 || monW > kMaxI32 || monH > kMaxI32) {
     return {monLeft, monTop, fallbackW, fallbackH};

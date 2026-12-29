@@ -283,7 +283,9 @@ private:
   char buf_[4096]{};
 };
 
-void onProcessExit() noexcept { (void)dump(DumpReason::ProcessExit, "atexit"); }
+void onProcessExit() noexcept {
+  (void)dump(DumpReason::ProcessExit, "atexit");
+}
 
 void handleAbortSignal(int sig, siginfo_t* info, void* /*uctx*/) noexcept {
   const std::uint64_t siCode = info ? static_cast<std::uint64_t>(info->si_code) : 0u;
@@ -596,11 +598,17 @@ bool dump(DumpReason reason, const char* detail) noexcept {
   return true;
 }
 
-std::uint64_t hangTimeoutMs() noexcept { return gHangTimeoutMs.load(std::memory_order_acquire); }
+std::uint64_t hangTimeoutMs() noexcept {
+  return gHangTimeoutMs.load(std::memory_order_acquire);
+}
 
-const char* dumpFilePath() noexcept { return gDumpFilePath; }
+const char* dumpFilePath() noexcept {
+  return gDumpFilePath;
+}
 
-bool enabled() noexcept { return gEnabled.load(std::memory_order_acquire); }
+bool enabled() noexcept {
+  return gEnabled.load(std::memory_order_acquire);
+}
 
 void configureForTest(std::string_view dumpDir, std::string_view exeName, const char* versionStr,
                       bool enable, bool installSignalHandler) noexcept {

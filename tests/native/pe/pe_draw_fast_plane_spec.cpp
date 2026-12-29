@@ -88,7 +88,8 @@ void testDrawFastOutcomePodContract() {
             commit.commit.requiresUmaProducerPublish,
         "needsCommit intent preserved");
 
-  const auto fallback = PeNvDrawFastOutcome::needsFallback(PeNvDrawFastFallback::UmaCursorRefreshNeeded);
+  const auto fallback =
+      PeNvDrawFastOutcome::needsFallback(PeNvDrawFastFallback::UmaCursorRefreshNeeded);
   check(fallback.isNeedsFallback() &&
             fallback.fallback == PeNvDrawFastFallback::UmaCursorRefreshNeeded,
         "needsFallback reason preserved");

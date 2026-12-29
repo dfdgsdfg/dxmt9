@@ -1476,8 +1476,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
-    const auto emitted = emitSsaIrToMetallibWithTrace(
-        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    const auto emitted =
+        emitSsaIrToMetallibWithTrace(m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
     check(emitted.has_value(), "tier1_self_dot_intrablock emit failed");
     check(countSubstr(emitted->trace.traceV1Text, "CALL air.fast_rsqrt") == 1u &&
               countSubstr(emitted->trace.traceV1Text, "CALL air.fast_fmin") == 0u &&
@@ -1494,8 +1494,7 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     const auto zero = pushInst(m, ids0, ValueType::f32Ty(1u), ConstFloat{0.0f});
     const auto negOne4 =
         pushInst(m, ids0, ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}});
-    const auto merged =
-        pushInst(m, ids0, ValueType::f32Ty(4u), WriteMaskMerge{v, negOne4, 0x4u});
+    const auto merged = pushInst(m, ids0, ValueType::f32Ty(4u), WriteMaskMerge{v, negOne4, 0x4u});
     const auto cond = pushInst(m, ids0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, vx, zero});
     const auto dp =
         pushInst(m, ids1, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, merged, merged});
@@ -1512,8 +1511,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
         IfNode{BlockId{0u}, cond, {BlockNode{BlockId{1u}}}, {}, BlockId{2u}},
         BlockNode{BlockId{2u}},
     };
-    const auto emitted = emitSsaIrToMetallibWithTrace(
-        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    const auto emitted =
+        emitSsaIrToMetallibWithTrace(m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
     check(emitted.has_value(), "tier1_self_dot_crossblock emit failed");
     check(countSubstr(emitted->trace.traceV1Text, "CALL air.fast_rsqrt") == 1u &&
               countSubstr(emitted->trace.traceV1Text, "CALL air.fast_fmin") == 0u &&
@@ -1532,8 +1531,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
-    const auto emitted = emitSsaIrToMetallibWithTrace(
-        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    const auto emitted =
+        emitSsaIrToMetallibWithTrace(m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
     check(emitted.has_value(), "tier2_self_dot_dynamic emit failed");
     check(countSubstr(emitted->trace.traceV1Text, "CALL air.fast_rsqrt") == 1u &&
               countSubstr(emitted->trace.traceV1Text, "CALL air.fast_fmin") == 1u &&
@@ -1552,8 +1551,8 @@ void testFuzzHuntRegressionCases(AirValidatorClient& validator) {
     pushInst(m, ids, ValueType::voidTy(), StoreOutput{OutputId{0u}, out});
     m.blocks.push_back(BasicBlock{BlockId{0u}, "entry", ids, Return{}});
     m.structuredBody.push_back(BlockNode{BlockId{0u}});
-    const auto emitted = emitSsaIrToMetallibWithTrace(
-        m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
+    const auto emitted =
+        emitSsaIrToMetallibWithTrace(m, {.fastMath = true, .abiMode = AirAbiMode::Standalone});
     check(emitted.has_value(), "rsq_unknown_sign_strict emit failed");
     check(countSubstr(emitted->trace.traceV1Text, "VSEL ") >= 3u,
           "rsq(c0.x) must preserve strict 3-select guard");

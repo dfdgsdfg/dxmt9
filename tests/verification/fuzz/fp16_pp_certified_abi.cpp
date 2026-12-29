@@ -352,9 +352,11 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
                     out.i[c] = static_cast<i32>(std::round(s.f[c]));
                   }
                 } else if (p.op == UnaryKind::IntToFloat) {
-                  for (u8 c = 0u; c < lanes; ++c) out.f[c] = static_cast<float>(s.i[c]);
+                  for (u8 c = 0u; c < lanes; ++c)
+                    out.f[c] = static_cast<float>(s.i[c]);
                 } else if (p.op == UnaryKind::Not) {
-                  for (u8 c = 0u; c < lanes; ++c) out.bv[c] = !s.bv[c];
+                  for (u8 c = 0u; c < lanes; ++c)
+                    out.bv[c] = !s.bv[c];
                   out.b = out.bv[0];
                 } else {
                   for (u8 c = 0u; c < lanes; ++c) {
@@ -468,16 +470,20 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
                     }
                     break;
                   case BinaryKind::Mul:
-                    for (u8 c = 0u; c < lanes; ++c) out.f[c] = a.f[c] * b.f[c];
+                    for (u8 c = 0u; c < lanes; ++c)
+                      out.f[c] = a.f[c] * b.f[c];
                     break;
                   case BinaryKind::Div:
-                    for (u8 c = 0u; c < lanes; ++c) out.f[c] = a.f[c] / b.f[c];
+                    for (u8 c = 0u; c < lanes; ++c)
+                      out.f[c] = a.f[c] / b.f[c];
                     break;
                   case BinaryKind::Min:
-                    for (u8 c = 0u; c < lanes; ++c) out.f[c] = std::fmin(a.f[c], b.f[c]);
+                    for (u8 c = 0u; c < lanes; ++c)
+                      out.f[c] = std::fmin(a.f[c], b.f[c]);
                     break;
                   case BinaryKind::Max:
-                    for (u8 c = 0u; c < lanes; ++c) out.f[c] = std::fmax(a.f[c], b.f[c]);
+                    for (u8 c = 0u; c < lanes; ++c)
+                      out.f[c] = std::fmax(a.f[c], b.f[c]);
                     break;
                   case BinaryKind::Pow:
                     for (u8 c = 0u; c < lanes; ++c) {
@@ -545,8 +551,8 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
                     out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2];
                     break;
                   case BinaryKind::Dp4:
-                    out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] +
-                               a.f[3] * b.f[3];
+                    out.f[0] =
+                        a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3];
                     break;
                   case BinaryKind::Crs:
                     out.f[0] = a.f[1] * b.f[2] - a.f[2] * b.f[1];
@@ -554,11 +560,13 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
                     out.f[2] = a.f[0] * b.f[1] - a.f[1] * b.f[0];
                     break;
                   case BinaryKind::And:
-                    for (u8 c = 0u; c < lanes; ++c) out.bv[c] = a.bv[c] && b.bv[c];
+                    for (u8 c = 0u; c < lanes; ++c)
+                      out.bv[c] = a.bv[c] && b.bv[c];
                     out.b = out.bv[0];
                     break;
                   case BinaryKind::Or:
-                    for (u8 c = 0u; c < lanes; ++c) out.bv[c] = a.bv[c] || b.bv[c];
+                    for (u8 c = 0u; c < lanes; ++c)
+                      out.bv[c] = a.bv[c] || b.bv[c];
                     out.b = out.bv[0];
                     break;
                   default:
@@ -571,7 +579,8 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
                 const auto& c = vals[p.c.id];
                 switch (p.op) {
                   case TernaryKind::Mad:
-                    for (u8 k = 0u; k < lanes; ++k) out.f[k] = a.f[k] * b.f[k] + c.f[k];
+                    for (u8 k = 0u; k < lanes; ++k)
+                      out.f[k] = a.f[k] * b.f[k] + c.f[k];
                     break;
                   case TernaryKind::Lrp:
                     for (u8 k = 0u; k < lanes; ++k) {
@@ -598,7 +607,8 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
                     out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0];
                     break;
                   case TernaryKind::Select:
-                    for (u8 k = 0u; k < lanes; ++k) out.f[k] = a.bv[k] ? b.f[k] : c.f[k];
+                    for (u8 k = 0u; k < lanes; ++k)
+                      out.f[k] = a.bv[k] ? b.f[k] : c.f[k];
                     break;
                 }
               },
@@ -637,10 +647,9 @@ EvalOut evalFp16Module(const IrModule& mod, const EvalInputs& in) {
               },
               [&](const SampleTex& p) {
                 const auto& uv = vals[p.coord.id];
-                const u32 st =
-                    (p.sampler.valid() && p.sampler.id < mod.samplers.size())
-                        ? mod.samplers[p.sampler.id].index
-                        : 0u;
+                const u32 st = (p.sampler.valid() && p.sampler.id < mod.samplers.size())
+                                   ? mod.samplers[p.sampler.id].index
+                                   : 0u;
                 const float phase = static_cast<float>(st) * 0.61f;
                 const float u = std::isfinite(uv.f[0]) ? uv.f[0] : 0.0f;
                 const float v = std::isfinite(uv.f[1]) ? uv.f[1] : 0.0f;
@@ -724,8 +733,7 @@ PostIrStats checkPostIrInvariants(const IrModule& preIr, const IrModule& postIr,
   }
 
   for (size_t i = 0u; i < preN && i < postN; ++i) {
-    if (!postIr.instructions[i].dead &&
-        preIr.instructions[i].type.scalar == ScalarType::Float32 &&
+    if (!postIr.instructions[i].dead && preIr.instructions[i].type.scalar == ScalarType::Float32 &&
         postIr.instructions[i].type.scalar == ScalarType::Float16 &&
         isAluClusterOpLocal(postIr.instructions[i])) {
       ++st.narrowedAluOps;
@@ -854,8 +862,7 @@ IrModule makeBasePsModule(u64 hash, bool halfRt0, bool halfRt1, bool mrt, bool w
   abi.usedSamplerMask = 0x3u;
   abi.boundTextureMask = 0xffffu;
   abi.colorOutputCount = mrt ? 2u : 1u;
-  abi.halfColorOutputMask =
-      static_cast<u8>((halfRt0 ? 1u : 0u) | ((mrt && halfRt1) ? 2u : 0u));
+  abi.halfColorOutputMask = static_cast<u8>((halfRt0 ? 1u : 0u) | ((mrt && halfRt1) ? 2u : 0u));
   abi.writesDepth = withDepth;
 
   // s0Mode: 0=halfSampleSafe, 1=fusedTile, 2=plain full-precision
@@ -876,9 +883,8 @@ IrModule makeBasePsModule(u64 hash, bool halfRt0, bool halfRt1, bool mrt, bool w
     abi.halfSampleSafeMask |= 2u;
   }
   // Enforce strict disjointness invariant on halfSampleSafeMask.
-  abi.halfSampleSafeMask &=
-      static_cast<u16>(~(abi.sampledDepthUsedMask | abi.shadowCompareUsedMask |
-                         abi.fetch4SamplerMask));
+  abi.halfSampleSafeMask &= static_cast<u16>(
+      ~(abi.sampledDepthUsedMask | abi.shadowCompareUsedMask | abi.fetch4SamplerMask));
   for (u8 ti = 0u; ti < abi.fusedTileInputCount; ++ti) {
     if (abi.fusedTileInputSamplers[ti] < 16u) {
       abi.halfSampleSafeMask &= static_cast<u16>(~(1u << abi.fusedTileInputSamplers[ti]));
@@ -900,10 +906,11 @@ void emitColorStore(IrModule& mod, BasicBlock& bb, u32 outputIdx, ValueId val) {
 }
 
 ValueId emitRandomVec4Op(IrModule& mod, BasicBlock& bb, SplitMix64& rng,
-                         const std::vector<ValueId>& vecPool,
-                         const std::vector<ValueId>& boolPool, bool allowHazard,
-                         ValueId kExact, ValueId kInexact, PrecisionHint ph) {
-  auto pickVec = [&]() -> ValueId { return vecPool[rng.nextU32(static_cast<u32>(vecPool.size()))]; };
+                         const std::vector<ValueId>& vecPool, const std::vector<ValueId>& boolPool,
+                         bool allowHazard, ValueId kExact, ValueId kInexact, PrecisionHint ph) {
+  auto pickVec = [&]() -> ValueId {
+    return vecPool[rng.nextU32(static_cast<u32>(vecPool.size()))];
+  };
   const u32 roll = rng.nextU32(allowHazard ? 24u : 18u);
   switch (roll) {
     case 0u:
@@ -920,7 +927,8 @@ ValueId emitRandomVec4Op(IrModule& mod, BasicBlock& bb, SplitMix64& rng,
                       BinaryOp{BinaryKind::Sub, pickVec(), pickVec()}, ph);
     case 5u:
       return emitInst(mod, bb, ValueType::f32Ty(4u),
-                      BinaryOp{BinaryKind::Mul, pickVec(), rng.nextBool() ? kExact : pickVec()}, ph);
+                      BinaryOp{BinaryKind::Mul, pickVec(), rng.nextBool() ? kExact : pickVec()},
+                      ph);
     case 6u:
       return emitInst(mod, bb, ValueType::f32Ty(4u),
                       BinaryOp{BinaryKind::Min, pickVec(), pickVec()}, ph);
@@ -946,11 +954,11 @@ ValueId emitRandomVec4Op(IrModule& mod, BasicBlock& bb, SplitMix64& rng,
       return emitInst(mod, bb, ValueType::f32Ty(4u),
                       TernaryOp{TernaryKind::Cnd, pickVec(), pickVec(), pickVec()}, ph);
     case 14u: {
-      const ValueId cond = boolPool.empty()
-                               ? emitInst(mod, bb, ValueType::boolTy(4u),
-                                          BinaryOp{BinaryKind::Gt, pickVec(), pickVec()},
-                                          PrecisionHint::Full)
-                               : boolPool[rng.nextU32(static_cast<u32>(boolPool.size()))];
+      const ValueId cond =
+          boolPool.empty()
+              ? emitInst(mod, bb, ValueType::boolTy(4u),
+                         BinaryOp{BinaryKind::Gt, pickVec(), pickVec()}, PrecisionHint::Full)
+              : boolPool[rng.nextU32(static_cast<u32>(boolPool.size()))];
       return emitInst(mod, bb, ValueType::f32Ty(4u),
                       TernaryOp{TernaryKind::Select, cond, pickVec(), pickVec()}, ph);
     }
@@ -963,13 +971,12 @@ ValueId emitRandomVec4Op(IrModule& mod, BasicBlock& bb, SplitMix64& rng,
     }
     case 16u: {
       const u8 mask = static_cast<u8>(1u + rng.nextU32(15u));
-      return emitInst(mod, bb, ValueType::f32Ty(4u),
-                      WriteMaskMerge{pickVec(), pickVec(), mask}, ph);
+      return emitInst(mod, bb, ValueType::f32Ty(4u), WriteMaskMerge{pickVec(), pickVec(), mask},
+                      ph);
     }
     case 17u: {
-      const ValueId d =
-          emitInst(mod, bb, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, pickVec(), pickVec()},
-                   ph);
+      const ValueId d = emitInst(mod, bb, ValueType::f32Ty(1u),
+                                 BinaryOp{BinaryKind::Dp3, pickVec(), pickVec()}, ph);
       return emitInst(mod, bb, ValueType::f32Ty(4u), Swizzle{d, {0u, 0u, 0u, 0u}, 4u}, ph);
     }
     case 18u:
@@ -988,8 +995,8 @@ ValueId emitRandomVec4Op(IrModule& mod, BasicBlock& bb, SplitMix64& rng,
       return emitInst(mod, bb, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, pickVec()},
                       PrecisionHint::Full);
     default:
-      return emitInst(mod, bb, ValueType::f32Ty(4u),
-                      BinaryOp{BinaryKind::Div, pickVec(), kExact}, PrecisionHint::Full);
+      return emitInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Div, pickVec(), kExact},
+                      PrecisionHint::Full);
   }
 }
 
@@ -997,14 +1004,14 @@ void emitCluster(IrModule& mod, BasicBlock& bb, SplitMix64& rng, std::vector<Val
                  std::vector<ValueId>& boolPool, u32 count, bool allowHazard, bool biasPartial,
                  ValueId kExact, ValueId kInexact) {
   for (u32 k = 0u; k < count; ++k) {
-    const PrecisionHint ph =
-        (biasPartial ? (rng.nextU32(10u) < 8u) : (rng.nextU32(10u) < 5u)) ? PrecisionHint::Partial
-                                                                          : PrecisionHint::Full;
+    const PrecisionHint ph = (biasPartial ? (rng.nextU32(10u) < 8u) : (rng.nextU32(10u) < 5u))
+                                 ? PrecisionHint::Partial
+                                 : PrecisionHint::Full;
     // Periodically inject a comparison feeding Select or later consumers.
     if ((k & 3u) == 2u && vecPool.size() >= 2u) {
-      static constexpr std::array<BinaryKind, 6> kCmps = {
-          BinaryKind::Eq, BinaryKind::Ne, BinaryKind::Gt,
-          BinaryKind::Ge, BinaryKind::Lt, BinaryKind::Le};
+      static constexpr std::array<BinaryKind, 6> kCmps = {BinaryKind::Eq, BinaryKind::Ne,
+                                                          BinaryKind::Gt, BinaryKind::Ge,
+                                                          BinaryKind::Lt, BinaryKind::Le};
       const ValueId a = vecPool[rng.nextU32(static_cast<u32>(vecPool.size()))];
       const ValueId b = vecPool[rng.nextU32(static_cast<u32>(vecPool.size()))];
       boolPool.push_back(emitInst(mod, bb, ValueType::boolTy(4u),
@@ -1028,8 +1035,8 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   const u32 topo = cmd.aux % 4u;
   const u32 opCount = std::clamp(cmd.op_count, 6u, 24u);
 
-  IrModule mod = makeBasePsModule(cmd.seed ^ 0x10000ull, halfRt0, halfRt1, mrt, withDepth, s0Mode,
-                                  s1Mode);
+  IrModule mod =
+      makeBasePsModule(cmd.seed ^ 0x10000ull, halfRt0, halfRt1, mrt, withDepth, s0Mode, s1Mode);
   const bool allowHazard = (cmd.flags & 16u) != 0u || withDepth || (rng.nextU32(3u) == 0u);
   const bool withDiscard = (rng.nextU32(6u) == 0u);
 
@@ -1043,13 +1050,13 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
         emitInst(mod, bb, ValueType::f32Ty(4u), LoadInput{InputId{2u}}, PrecisionHint::Full);
     static constexpr std::array<float, 6> kExacts = {0.5f, 1.0f, 0.25f, 2.0f, -0.5f, 4.0f};
     const float ke = kExacts[rng.nextU32(static_cast<u32>(kExacts.size()))];
-    kExact = emitInst(mod, bb, ValueType::f32Ty(4u), ConstFloat4{{ke, ke, ke, ke}},
-                      PrecisionHint::Full);
-    kInexact = emitInst(mod, bb, ValueType::f32Ty(4u),
-                        ConstFloat4{{1.0f / 3.0f, 0.1f, 0.2f, 0.7f}}, PrecisionHint::Full);
-    const ValueId tex0 = emitInst(mod, bb, ValueType::f32Ty(4u),
-                                  SampleTex{SamplerId{0u}, SampleKind::Plain, uv},
-                                  PrecisionHint::Partial);
+    kExact =
+        emitInst(mod, bb, ValueType::f32Ty(4u), ConstFloat4{{ke, ke, ke, ke}}, PrecisionHint::Full);
+    kInexact = emitInst(mod, bb, ValueType::f32Ty(4u), ConstFloat4{{1.0f / 3.0f, 0.1f, 0.2f, 0.7f}},
+                        PrecisionHint::Full);
+    const ValueId tex0 =
+        emitInst(mod, bb, ValueType::f32Ty(4u), SampleTex{SamplerId{0u}, SampleKind::Plain, uv},
+                 PrecisionHint::Partial);
     const SampleKind s1Kind = (s1Mode == 2u) ? SampleKind::Fetch4 : SampleKind::Plain;
     const ValueId tex1 = emitInst(mod, bb, ValueType::f32Ty(4u),
                                   SampleTex{SamplerId{1u}, s1Kind, uv}, PrecisionHint::Partial);
@@ -1060,10 +1067,10 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     // Guarantee a profitable _pp cluster exists on most modules.
     const ValueId p1 = emitInst(mod, bb, ValueType::f32Ty(4u),
                                 BinaryOp{BinaryKind::Add, tex0, kExact}, PrecisionHint::Partial);
-    const ValueId p2 = emitInst(mod, bb, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Mul, p1, tex0}, PrecisionHint::Partial);
-    const ValueId p3 = emitInst(mod, bb, ValueType::f32Ty(4u),
-                                UnaryOp{UnaryKind::Saturate, p2}, PrecisionHint::Partial);
+    const ValueId p2 = emitInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, tex0},
+                                PrecisionHint::Partial);
+    const ValueId p3 = emitInst(mod, bb, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, p2},
+                                PrecisionHint::Partial);
     vecPool.push_back(p1);
     vecPool.push_back(p2);
     vecPool.push_back(p3);
@@ -1072,9 +1079,9 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
       u8 discardLane = 0u;
       if (rng.nextBool()) {
         // Exercise lane-aware backward hazard closure: `.rgb` stays `_pp` while `.a` feeds Discard.
-        const ValueId alphaOp = emitInst(mod, bb, ValueType::f32Ty(4u),
-                                         BinaryOp{BinaryKind::Add, c1, kInexact},
-                                         PrecisionHint::Full);
+        const ValueId alphaOp =
+            emitInst(mod, bb, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, c1, kInexact},
+                     PrecisionHint::Full);
         discardSrc = emitInst(mod, bb, ValueType::f32Ty(4u), WriteMaskMerge{p3, alphaOp, 0x8u},
                               PrecisionHint::Full);
         vecPool.push_back(discardSrc);
@@ -1082,8 +1089,8 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
       }
       const ValueId dx = emitInst(mod, bb, ValueType::f32Ty(1u),
                                   ExtractLane{discardSrc, discardLane}, PrecisionHint::Full);
-      const ValueId negTwo = emitInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{-2.0f},
-                                      PrecisionHint::Full);
+      const ValueId negTwo =
+          emitInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{-2.0f}, PrecisionHint::Full);
       const ValueId dCond = emitInst(mod, bb, ValueType::boolTy(1u),
                                      BinaryOp{BinaryKind::Lt, dx, negTwo}, PrecisionHint::Full);
       (void)emitInst(mod, bb, ValueType::voidTy(), Discard{dCond}, PrecisionHint::Full);
@@ -1116,13 +1123,13 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     emitCluster(mod, b0, rng, vecPool, boolPool, opCount, allowHazard, true, kExact, kInexact);
     // Optional post-hazard clamp barrier + trailing _pp cluster.
     if (allowHazard) {
-      const ValueId sat = emitInst(mod, b0, ValueType::f32Ty(4u),
-                                   UnaryOp{UnaryKind::Saturate, vecPool.back()},
-                                   PrecisionHint::Partial);
+      const ValueId sat =
+          emitInst(mod, b0, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vecPool.back()},
+                   PrecisionHint::Partial);
       const ValueId t1 = emitInst(mod, b0, ValueType::f32Ty(4u),
                                   BinaryOp{BinaryKind::Add, sat, sat}, PrecisionHint::Partial);
-      const ValueId t2 = emitInst(mod, b0, ValueType::f32Ty(4u),
-                                  BinaryOp{BinaryKind::Mul, t1, sat}, PrecisionHint::Partial);
+      const ValueId t2 = emitInst(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, t1, sat},
+                                  PrecisionHint::Partial);
       vecPool.push_back(t2);
     }
     emitFinalStores(b0, vecPool);
@@ -1136,11 +1143,12 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     std::vector<ValueId> vecPool, boolPool;
     ValueId kExact{}, kInexact{}, uv{};
     addPrelude(b0, vecPool, boolPool, kExact, kInexact, uv);
-    const ValueId cx = emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{vecPool[1], 0u},
-                                PrecisionHint::Full);
-    const ValueId z = emitInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f}, PrecisionHint::Full);
-    const ValueId cond = emitInst(mod, b0, ValueType::boolTy(1u),
-                                  BinaryOp{BinaryKind::Gt, cx, z}, PrecisionHint::Full);
+    const ValueId cx =
+        emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{vecPool[1], 0u}, PrecisionHint::Full);
+    const ValueId z =
+        emitInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f}, PrecisionHint::Full);
+    const ValueId cond = emitInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, z},
+                                  PrecisionHint::Full);
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
 
     std::vector<ValueId> thenPool = vecPool, thenBools = boolPool;
@@ -1153,10 +1161,10 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
                 kExact, kInexact);
     b2.terminator = Branch{BlockId{3u}};
 
-    const ValueId phi = emitInst(mod, b3, ValueType::f32Ty(4u),
-                                 Phi{{{BlockId{1u}, thenPool.back()},
-                                      {BlockId{2u}, elsePool.back()}}},
-                                 PrecisionHint::Partial);
+    const ValueId phi =
+        emitInst(mod, b3, ValueType::f32Ty(4u),
+                 Phi{{{BlockId{1u}, thenPool.back()}, {BlockId{2u}, elsePool.back()}}},
+                 PrecisionHint::Partial);
     std::vector<ValueId> mergePool = vecPool;
     mergePool.push_back(phi);
     std::vector<ValueId> mergeBools;
@@ -1179,15 +1187,16 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     std::vector<ValueId> vecPool, boolPool;
     ValueId kExact{}, kInexact{}, uv{};
     addPrelude(b0, vecPool, boolPool, kExact, kInexact, uv);
-    const ValueId cx = emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{vecPool[0], 0u},
-                                PrecisionHint::Full);
-    const ValueId cy = emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{vecPool[1], 1u},
-                                PrecisionHint::Full);
-    const ValueId z = emitInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f}, PrecisionHint::Full);
-    const ValueId cOuter = emitInst(mod, b0, ValueType::boolTy(1u),
-                                    BinaryOp{BinaryKind::Gt, cx, z}, PrecisionHint::Full);
-    const ValueId cInner = emitInst(mod, b0, ValueType::boolTy(1u),
-                                    BinaryOp{BinaryKind::Ge, cy, z}, PrecisionHint::Full);
+    const ValueId cx =
+        emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{vecPool[0], 0u}, PrecisionHint::Full);
+    const ValueId cy =
+        emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{vecPool[1], 1u}, PrecisionHint::Full);
+    const ValueId z =
+        emitInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f}, PrecisionHint::Full);
+    const ValueId cOuter = emitInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, z},
+                                    PrecisionHint::Full);
+    const ValueId cInner = emitInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Ge, cy, z},
+                                    PrecisionHint::Full);
     b0.terminator = CondBranch{cOuter, BlockId{1u}, BlockId{5u}};
     b1.terminator = CondBranch{cInner, BlockId{2u}, BlockId{3u}};
 
@@ -1208,9 +1217,9 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     emitCluster(mod, b5, rng, pOe, bOe, 4u, allowHazard, true, kExact, kInexact);
     b5.terminator = Branch{BlockId{6u}};
 
-    const ValueId outPhi = emitInst(mod, b6, ValueType::f32Ty(4u),
-                                    Phi{{{BlockId{4u}, inPhi}, {BlockId{5u}, pOe.back()}}},
-                                    PrecisionHint::Partial);
+    const ValueId outPhi =
+        emitInst(mod, b6, ValueType::f32Ty(4u),
+                 Phi{{{BlockId{4u}, inPhi}, {BlockId{5u}, pOe.back()}}}, PrecisionHint::Partial);
     std::vector<ValueId> pM = vecPool;
     pM.push_back(outPhi);
     emitFinalStores(b6, pM);
@@ -1221,7 +1230,10 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
         IfNode{BlockId{0u},
                cOuter,
                {BlockNode{BlockId{1u}},
-                IfNode{BlockId{1u}, cInner, {BlockNode{BlockId{2u}}}, {BlockNode{BlockId{3u}}},
+                IfNode{BlockId{1u},
+                       cInner,
+                       {BlockNode{BlockId{2u}}},
+                       {BlockNode{BlockId{3u}}},
                        BlockId{4u}},
                 BlockNode{BlockId{4u}}},
                {BlockNode{BlockId{5u}}},
@@ -1247,9 +1259,9 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     // Loop header Phis must come first; allocate placeholders and patch back-edges after body.
     const ValueId phiIdx = emitInst(mod, b1, ValueType::i32Ty(1u), Phi{}, PrecisionHint::Full);
     const ValueId phiAcc = emitInst(mod, b1, ValueType::f32Ty(4u), Phi{}, PrecisionHint::Partial);
-    const ValueId loopCond = emitInst(mod, b1, ValueType::boolTy(1u),
-                                      BinaryOp{BinaryKind::Lt, phiIdx, iLimit},
-                                      PrecisionHint::Full);
+    const ValueId loopCond =
+        emitInst(mod, b1, ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, phiIdx, iLimit},
+                 PrecisionHint::Full);
     b1.terminator = CondBranch{loopCond, BlockId{2u}, BlockId{3u}};
 
     std::vector<ValueId> bodyPool = vecPool;
@@ -1257,15 +1269,14 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     std::vector<ValueId> bodyBools;
     emitCluster(mod, b2, rng, bodyPool, bodyBools, std::max(3u, opCount / 2u), false, true, kExact,
                 kInexact);
-    const ValueId nextIdx =
-        emitInst(mod, b2, ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, phiIdx, i1},
-                 PrecisionHint::Full);
+    const ValueId nextIdx = emitInst(mod, b2, ValueType::i32Ty(1u),
+                                     BinaryOp{BinaryKind::Add, phiIdx, i1}, PrecisionHint::Full);
     b2.terminator = Branch{BlockId{1u}};
 
-    std::get<Phi>(mod.instructions[phiIdx.id].payload).incoming = {
-        {BlockId{0u}, i0}, {BlockId{2u}, nextIdx}};
-    std::get<Phi>(mod.instructions[phiAcc.id].payload).incoming = {
-        {BlockId{0u}, accInit}, {BlockId{2u}, bodyPool.back()}};
+    std::get<Phi>(mod.instructions[phiIdx.id].payload).incoming = {{BlockId{0u}, i0},
+                                                                   {BlockId{2u}, nextIdx}};
+    std::get<Phi>(mod.instructions[phiAcc.id].payload).incoming = {{BlockId{0u}, accInit},
+                                                                   {BlockId{2u}, bodyPool.back()}};
 
     std::vector<ValueId> exitPool = vecPool;
     exitPool.push_back(phiAcc);
@@ -1295,8 +1306,8 @@ Mode1Build buildMode1Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   const bool halfRt0 = (cmd.flags & 1u) != 0u;
   const bool halfSafe = (cmd.flags & 2u) != 0u;
   const bool withElse = (cmd.flags & 4u) != 0u;
-  IrModule mod = makeBasePsModule(cmd.seed ^ 0x20000ull, halfRt0, false, false, false,
-                                  halfSafe ? 0u : 2u, 0u);
+  IrModule mod =
+      makeBasePsModule(cmd.seed ^ 0x20000ull, halfRt0, false, false, false, halfSafe ? 0u : 2u, 0u);
   BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
   BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
   BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
@@ -1325,9 +1336,9 @@ Mode1Build buildMode1Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     altVal = emitInst(mod, bElse, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, uv, x4});
     bElse.terminator = Branch{BlockId{2u}};
   }
-  const ValueId mPhi = emitInst(mod, b2, ValueType::f32Ty(4u),
-                                Phi{{{BlockId{1u}, acc},
-                                     {withElse ? BlockId{3u} : BlockId{0u}, altVal}}});
+  const ValueId mPhi =
+      emitInst(mod, b2, ValueType::f32Ty(4u),
+               Phi{{{BlockId{1u}, acc}, {withElse ? BlockId{3u} : BlockId{0u}, altVal}}});
   emitColorStore(mod, b2, 0u, mPhi);
   b2.terminator = Return{};
 
@@ -1412,9 +1423,9 @@ Mode1Build buildMode1Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   }
 
   // Append a randomized profitable _pp cluster consuming joinPhi in then1Bb.
-  const ValueId pp1 = emitInst(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
-                               BinaryOp{BinaryKind::Add, out.joinPhi, out.joinPhi},
-                               PrecisionHint::Partial);
+  const ValueId pp1 =
+      emitInst(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
+               BinaryOp{BinaryKind::Add, out.joinPhi, out.joinPhi}, PrecisionHint::Partial);
   const ValueId pp2 = emitInst(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
                                BinaryOp{BinaryKind::Mul, pp1, out.joinPhi}, PrecisionHint::Partial);
   const ValueId pp3 = emitInst(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
@@ -1445,12 +1456,12 @@ u32 opTokPs(u32 opcode, u32 operandCount, u32 controls = 0u) noexcept {
   return (opcode & 0xffffu) | ((operandCount & 0xfu) << 24) | ((controls & 0xffu) << 16);
 }
 u32 dstTokPs(u32 regType, u32 index, u32 writeMask = 0xfu, u32 modifier = 0u) noexcept {
-  return (1u << 31) | encRegType(regType) | ((modifier & 0xfu) << 20) |
-         ((writeMask & 0xfu) << 16) | (index & 0x7ffu);
+  return (1u << 31) | encRegType(regType) | ((modifier & 0xfu) << 20) | ((writeMask & 0xfu) << 16) |
+         (index & 0x7ffu);
 }
 u32 srcTokPs(u32 regType, u32 index, u32 swizzle = 0xe4u, u32 modifier = 0u) noexcept {
-  return (1u << 31) | encRegType(regType) | ((modifier & 0xfu) << 24) |
-         ((swizzle & 0xffu) << 16) | (index & 0x7ffu);
+  return (1u << 31) | encRegType(regType) | ((modifier & 0xfu) << 24) | ((swizzle & 0xffu) << 16) |
+         (index & 0x7ffu);
 }
 u32 dclTokPs(u32 usage, u32 usageIndex, bool sampler = false, u32 texType = 2u) noexcept {
   if (sampler) return (1u << 31) | (texType << 27);
@@ -1566,9 +1577,8 @@ Mode2Build buildMode2D3dbc(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   auto emitRandAlu = [&](bool insideIf) {
     const u32 ops = std::clamp(cmd.op_count, 4u, 14u) / (insideIf ? 2u : 1u);
     static constexpr std::array<u32, 13> kBinOrUn = {
-        kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD, kD3DSIO_DP3,
-        kD3DSIO_DP4, kD3DSIO_LRP, kD3DSIO_MIN, kD3DSIO_MAX, kD3DSIO_MOV,
-        kD3DSIO_SLT, kD3DSIO_SGE, kD3DSIO_CMP};
+        kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD, kD3DSIO_DP3, kD3DSIO_DP4, kD3DSIO_LRP,
+        kD3DSIO_MIN, kD3DSIO_MAX, kD3DSIO_MOV, kD3DSIO_SLT, kD3DSIO_SGE, kD3DSIO_CMP};
     for (u32 k = 0u; k < ops; ++k) {
       const u32 opc = kBinOrUn[rng.nextU32(static_cast<u32>(kBinOrUn.size()))];
       const u32 dstIdx = rng.nextU32(4u);
@@ -1583,15 +1593,15 @@ Mode2Build buildMode2D3dbc(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
         w.push_back(opTokPs(opc, 4u));
         w.push_back(dstTokPs(kD3DSPR_TEMP, dstIdx, 0xfu, dstMod));
         w.push_back(srcTokPs(kD3DSPR_TEMP, sA));
-        w.push_back(srcTokPs(rng.nextBool() ? kD3DSPR_CONST : kD3DSPR_TEMP,
-                             rng.nextBool() ? 0u : sB));
+        w.push_back(
+            srcTokPs(rng.nextBool() ? kD3DSPR_CONST : kD3DSPR_TEMP, rng.nextBool() ? 0u : sB));
         w.push_back(srcTokPs(kD3DSPR_TEMP, rng.nextU32(4u)));
       } else {
         w.push_back(opTokPs(opc, 3u));
         w.push_back(dstTokPs(kD3DSPR_TEMP, dstIdx, 0xfu, dstMod));
         w.push_back(srcTokPs(kD3DSPR_TEMP, sA));
-        w.push_back(srcTokPs(rng.nextBool() ? kD3DSPR_CONST : kD3DSPR_TEMP,
-                             rng.nextBool() ? 1u : sB));
+        w.push_back(
+            srcTokPs(rng.nextBool() ? kD3DSPR_CONST : kD3DSPR_TEMP, rng.nextBool() ? 1u : sB));
       }
     }
   };
@@ -1611,8 +1621,8 @@ Mode2Build buildMode2D3dbc(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   }
 
   if (withHazard) {
-    static constexpr std::array<u32, 6> kSfu = {
-        kD3DSIO_RCP, kD3DSIO_RSQ, kD3DSIO_EXP, kD3DSIO_LOG, kD3DSIO_POW, kD3DSIO_FRC};
+    static constexpr std::array<u32, 6> kSfu = {kD3DSIO_RCP, kD3DSIO_RSQ, kD3DSIO_EXP,
+                                                kD3DSIO_LOG, kD3DSIO_POW, kD3DSIO_FRC};
     const u32 sop = kSfu[rng.nextU32(static_cast<u32>(kSfu.size()))];
     if (sop == kD3DSIO_POW) {
       w.push_back(opTokPs(sop, 3u));
@@ -1674,8 +1684,8 @@ Mode2Build buildMode2D3dbc(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   }
   // Keep halfSampleSafeMask strictly disjoint from depth/shadow/fetch4/fusedTile.
   u16 rawSafe = static_cast<u16>(rng.nextU32(4u) | 1u);
-  rawSafe &= static_cast<u16>(~(ctx.sampledDepthTextureMask | ctx.shadowCompareMask |
-                                ctx.fetch4SamplerMask));
+  rawSafe &= static_cast<u16>(
+      ~(ctx.sampledDepthTextureMask | ctx.shadowCompareMask | ctx.fetch4SamplerMask));
   if (rng.nextU32(3u) == 0u) {
     ctx.fusedTileInputSamplers[0] = 0u;
     ctx.fusedTileLogicalSlots[0] = 0u;
@@ -1709,9 +1719,9 @@ IrModule buildMode3Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
       emitInst(mod, b0, ValueType::f32Ty(4u), ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}});
   const ValueId kShared2 =
       emitInst(mod, b0, ValueType::f32Ty(4u), ConstFloat4{{0.25f, 0.25f, 0.25f, 0.25f}});
-  const ValueId tex0 = emitInst(mod, b0, ValueType::f32Ty(4u),
-                                SampleTex{SamplerId{0u}, SampleKind::Plain, uv},
-                                PrecisionHint::Partial);
+  const ValueId tex0 =
+      emitInst(mod, b0, ValueType::f32Ty(4u), SampleTex{SamplerId{0u}, SampleKind::Plain, uv},
+               PrecisionHint::Partial);
   // Fan tex0 to BOTH a Full hazard sink and a _pp ALU chain.
   const ValueId hzSink = emitInst(mod, b0, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, tex0});
 
@@ -1727,40 +1737,37 @@ IrModule buildMode3Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     const ValueId fA = emitInst(mod, b0, ValueType::f32Ty(4u),
                                 BinaryOp{BinaryKind::Add, fullCur, kShared}, PrecisionHint::Full);
     // Mixed comparison (_pp vs Full).
-    const ValueId mCmp = emitInst(mod, b0, ValueType::boolTy(4u),
-                                  BinaryOp{rng.nextBool() ? BinaryKind::Gt : BinaryKind::Lt, pB,
-                                           fA},
-                                  PrecisionHint::Full);
-    const ValueId ppCmp = emitInst(mod, b0, ValueType::boolTy(4u),
-                                   BinaryOp{BinaryKind::Ge, pA, pB}, PrecisionHint::Full);
+    const ValueId mCmp = emitInst(
+        mod, b0, ValueType::boolTy(4u),
+        BinaryOp{rng.nextBool() ? BinaryKind::Gt : BinaryKind::Lt, pB, fA}, PrecisionHint::Full);
+    const ValueId ppCmp = emitInst(mod, b0, ValueType::boolTy(4u), BinaryOp{BinaryKind::Ge, pA, pB},
+                                   PrecisionHint::Full);
     ppCur = emitInst(mod, b0, ValueType::f32Ty(4u),
                      TernaryOp{TernaryKind::Select, rng.nextBool() ? mCmp : ppCmp, pB, pA},
                      PrecisionHint::Partial);
-    fullCur = emitInst(mod, b0, ValueType::f32Ty(4u),
-                       BinaryOp{BinaryKind::Sub, fA, ppCur}, PrecisionHint::Full);
+    fullCur = emitInst(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, fA, ppCur},
+                       PrecisionHint::Full);
   }
 
   const ValueId cx = emitInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c1, 0u});
   const ValueId z = emitInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
-  const ValueId brCond =
-      emitInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, z});
+  const ValueId brCond = emitInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, z});
   b0.terminator = CondBranch{brCond, BlockId{1u}, BlockId{2u}};
 
   const ValueId l1 = emitInst(mod, b1, ValueType::f32Ty(4u),
                               BinaryOp{BinaryKind::Mul, ppCur, kShared}, PrecisionHint::Partial);
-  const ValueId l2 = emitInst(mod, b1, ValueType::f32Ty(4u),
-                              UnaryOp{UnaryKind::Saturate, l1}, PrecisionHint::Partial);
+  const ValueId l2 = emitInst(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, l1},
+                              PrecisionHint::Partial);
   b1.terminator = Branch{BlockId{3u}};
 
   const ValueId r1 = emitInst(mod, b2, ValueType::f32Ty(4u),
                               BinaryOp{BinaryKind::Add, ppCur, hzSink}, PrecisionHint::Partial);
-  const ValueId r2 = emitInst(mod, b2, ValueType::f32Ty(4u),
-                              BinaryOp{BinaryKind::Min, r1, fullCur}, PrecisionHint::Partial);
+  const ValueId r2 = emitInst(mod, b2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Min, r1, fullCur},
+                              PrecisionHint::Partial);
   b2.terminator = Branch{BlockId{3u}};
 
   const ValueId phi = emitInst(mod, b3, ValueType::f32Ty(4u),
-                               Phi{{{BlockId{1u}, l2}, {BlockId{2u}, r2}}},
-                               PrecisionHint::Partial);
+                               Phi{{{BlockId{1u}, l2}, {BlockId{2u}, r2}}}, PrecisionHint::Partial);
   emitColorStore(mod, b3, 0u, phi);
   if (mrt) {
     emitColorStore(mod, b3, 1u, fullCur);

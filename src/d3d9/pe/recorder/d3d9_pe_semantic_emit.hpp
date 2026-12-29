@@ -8,7 +8,8 @@ namespace dxmt9::d3d9::pe {
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::emitDirectRingSlot(PeSemanticExactFixedEmission& out) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    emitDirectRingSlot(PeSemanticExactFixedEmission& out) const noexcept {
   out = {};
   if (!ready_ || directSlotBase_ == nullptr || recordCount_ == 0u || recordCount_ > MaxRecords ||
       emissionHandleCount_ > Storage::maxWireHandles ||
@@ -63,8 +64,10 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::emitExactFixed(std::span<std::byte> destination,
-                    PeSemanticExactFixedEmission& out) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+                                 MaxSparseValues>::emitExactFixed(std::span<std::byte> destination,
+                                                                  PeSemanticExactFixedEmission& out)
+    const noexcept {
   out = {};
   EmissionPlan plan{};
   if (!buildEmissionPlan(plan)) return false;
@@ -73,7 +76,9 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::emitExactFixed(PeSemanticExactFixedEmission& out) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+                                 MaxSparseValues>::emitExactFixed(PeSemanticExactFixedEmission& out)
+    const noexcept {
   std::byte* const wireBuf = storage_->ensureWire();
   if (!wireBuf) return false;
   return emitExactFixed(std::span<std::byte>(wireBuf, Storage::maxWireBytes), out);
@@ -81,8 +86,9 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::emitExactFixedCore(const EmissionPlan& plan, std::span<std::byte> destination,
-                        PeSemanticExactFixedEmission& out) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    emitExactFixedCore(const EmissionPlan& plan, std::span<std::byte> destination,
+                       PeSemanticExactFixedEmission& out) const noexcept {
   if (destination.size() < plan.wireBytes || reinterpret_cast<std::uintptr_t>(destination.data()) %
                                                      alignof(D9CCommandChunkWireHandleEntry) !=
                                                  0u) {
@@ -115,7 +121,9 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::buildEmissionPlan(EmissionPlan& out) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+                                 MaxSparseValues>::buildEmissionPlan(EmissionPlan& out)
+    const noexcept {
   out = {};
   if (!ready_ || recordCount_ == 0u || recordCount_ > MaxRecords) return false;
   // The semantic walk and payload serializer run at admission. At seal we
@@ -164,8 +172,12 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Prepared>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::directHandle(std::uint32_t kind, std::uint32_t pin, const Prepared& prepared,
-                  std::size_t globalFirst, std::uint32_t& out) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+                                 MaxSparseValues>::directHandle(std::uint32_t kind,
+                                                                std::uint32_t pin,
+                                                                const Prepared& prepared,
+                                                                std::size_t globalFirst,
+                                                                std::uint32_t& out) const noexcept {
   std::uint32_t local = kPeSemanticNoSlot;
   if (!prepared.identityWitness.findWire(kind, pin, local) ||
       globalFirst + local > std::numeric_limits<std::uint32_t>::max()) {
@@ -178,9 +190,10 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <PeSemanticRecordInputLike Input, typename Prepared>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeSparsePayload(const Input& input, const PeSemanticRecordSlot& slot,
-                        std::span<std::byte> payload, std::size_t globalFirst,
-                        const Prepared& prepared) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    writeSparsePayload(const Input& input, const PeSemanticRecordSlot& slot,
+                       std::span<std::byte> payload, std::size_t globalFirst,
+                       const Prepared& prepared) const noexcept {
   const auto& sparse = peSemanticSparse(input);
   const auto& layout = prepared.sparseLayout;
   const auto count = static_cast<std::size_t>(layout.sectionCount);
@@ -361,10 +374,11 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Prepared>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeSparsePlanPayloadQualified(const PeSemanticSparsePlanRecordStaging& slot,
-                                     std::span<std::byte> payload, std::size_t globalFirst,
-                                     const Prepared& prepared,
-                                     const SparseStatePlan::QualifiedSources& sources) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    writeSparsePlanPayloadQualified(const PeSemanticSparsePlanRecordStaging& slot,
+                                    std::span<std::byte> payload, std::size_t globalFirst,
+                                    const Prepared& prepared,
+                                    const SparseStatePlan::QualifiedSources& sources) noexcept {
   (void)slot;
   const auto& sourceFacts = sources.source;
   const auto& destinationFacts = sources.destination;
@@ -796,10 +810,11 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Prepared>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeSparsePlanPayload(const PeSemanticSparsePlanRecordInput& input,
-                            const PeSemanticSparsePlanRecordStaging& slot,
-                            std::span<std::byte> payload, std::size_t globalFirst,
-                            const Prepared& prepared) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    writeSparsePlanPayload(const PeSemanticSparsePlanRecordInput& input,
+                           const PeSemanticSparsePlanRecordStaging& slot,
+                           std::span<std::byte> payload, std::size_t globalFirst,
+                           const Prepared& prepared) noexcept {
   if (input.access == nullptr || input.sparsePlan == nullptr) return false;
   bool written = false;
   const bool qualified = input.sparsePlan->withQualifiedSources(
@@ -815,8 +830,9 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Slot>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeConstantPayload(std::span<const std::byte> source, const Slot& slot,
-                          std::span<std::byte> payload) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    writeConstantPayload(std::span<const std::byte> source, const Slot& slot,
+                         std::span<std::byte> payload) const noexcept {
   std::size_t cursor = 0u;
   if (!writeValue(payload, cursor, slot.setConst) || cursor > payload.size() ||
       source.size() > payload.size() - cursor) {
@@ -832,7 +848,9 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <PeSemanticRecordInputLike Input, typename Prepared>
-inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeRecordPayload(const Input& input,
+inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool
+PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+                     MaxSparseValues>::writeRecordPayload(const Input& input,
                                                           const PeSemanticRecordSlot& slot,
                                                           std::span<std::byte> payload,
                                                           std::size_t globalFirst,
@@ -963,9 +981,12 @@ inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, M
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Prepared>
-inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeRecordPayload(
-    const PeSemanticSparsePlanRecordInput& input, const PeSemanticSparsePlanRecordStaging& slot,
-    std::span<std::byte> payload, std::size_t globalFirst, const Prepared& prepared) noexcept {
+inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<
+    MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+    MaxSparseValues>::writeRecordPayload(const PeSemanticSparsePlanRecordInput& input,
+                                         const PeSemanticSparsePlanRecordStaging& slot,
+                                         std::span<std::byte> payload, std::size_t globalFirst,
+                                         const Prepared& prepared) noexcept {
   return writeSparsePlanPayload(input, slot, payload, globalFirst, prepared);
 }
 
@@ -973,8 +994,9 @@ template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBy
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Input, typename Slot, typename Prepared>
   requires(PeSemanticRecordInputLike<Input> || PeSemanticSparsePlanInputLike<Input>)
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::materializeCanonicalRecord(const Input& input, const Slot& slot, const Prepared& prepared,
-                                const PreparedAppendAuthority& authority) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    materializeCanonicalRecord(const Input& input, const Slot& slot, const Prepared& prepared,
+                               const PreparedAppendAuthority& authority) noexcept {
   // Generic/control staging can acquire resources before reaching this
   // point. Preserve its pre-write frontier guard, not merely the later
   // post-serializer check. Compact staging has no callbacks before here.
@@ -1051,17 +1073,20 @@ template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBy
           std::size_t MaxRects, std::size_t MaxSparseValues>
 template <typename Input, typename Slot, typename Prepared>
   requires(PeSemanticRecordInputLike<Input> || PeSemanticSparsePlanInputLike<Input>)
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::materializePreparedCanonicalRecord(const Input& input, const Slot& slot, const Prepared& prepared,
-                                        const PreparedAppendAuthority& authority) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    materializePreparedCanonicalRecord(const Input& input, const Slot& slot,
+                                       const Prepared& prepared,
+                                       const PreparedAppendAuthority& authority) noexcept {
   return materializeCanonicalRecord(input, slot, prepared, authority);
 }
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::materializePreparedCanonicalRecord(const PeSemanticConstantRecordInput& input,
-                                        const PeSemanticConstantRecordStaging& slot,
-                                        const PeSemanticPreparedConstantRecord& prepared,
-                                        const PreparedAppendAuthority& authority) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    materializePreparedCanonicalRecord(const PeSemanticConstantRecordInput& input,
+                                       const PeSemanticConstantRecordStaging& slot,
+                                       const PeSemanticPreparedConstantRecord& prepared,
+                                       const PreparedAppendAuthority& authority) noexcept {
   if (!authority.binds(prepared, *this) || prepared.payloadOffset > Storage::maxWirePayloadBytes ||
       prepared.payloadBytes > Storage::maxWirePayloadBytes - prepared.payloadOffset ||
       prepared.emissionHandleCount > Storage::maxWireHandles ||
@@ -1095,9 +1120,10 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::copyCanonicalRoles(const EmissionPlan& plan, std::span<std::byte> recordRegion,
-                        std::span<std::byte> handleRegion,
-                        std::span<std::byte> payloadRegion) const noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    copyCanonicalRoles(const EmissionPlan& plan, std::span<std::byte> recordRegion,
+                       std::span<std::byte> handleRegion,
+                       std::span<std::byte> payloadRegion) const noexcept {
   if (recordRegion.size() < plan.recordBytes() || handleRegion.size() < plan.handleBytes() ||
       payloadRegion.size() < plan.payloadBytes ||
       !fitsStagedWire(plan.handleCount, plan.payloadBytes)) {
@@ -1111,7 +1137,8 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline std::size_t PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::ownedMaterializedBytes() const noexcept {
+inline std::size_t PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+                                        MaxSparseValues>::ownedMaterializedBytes() const noexcept {
   if (!ready_) return 0u;
   std::size_t bytes = recordCount_ * sizeof(storage_->records[0]);
   bytes += surfaceCount_ * sizeof(storage_->surfaces[0]);

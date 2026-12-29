@@ -1000,9 +1000,9 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
       {-1.0f, 1.0f, 0.5f, 1.0f},
   }};
   const VsPosTransform colXf{.kind = VsPosTransformKind::ColMajorMat4, .constRegs = {0, 1, 2, 3}};
-  require(isTransformedNdcQuadPixelAligned1To1(
-              reinterpret_cast<const std::byte*>(pos2Tri.data()), sizeof(pos2Tri), sizeof(Pos2Uv),
-              3u, 0u, 2u, colXf, colMat, 8u, kW, kH),
+  require(isTransformedNdcQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(pos2Tri.data()),
+                                               sizeof(pos2Tri), sizeof(Pos2Uv), 3u, 0u, 2u, colXf,
+                                               colMat, 8u, kW, kH),
           "ColMajorMat4 FLOAT2 fullscreen triangle must verify 1:1");
   const std::array<std::array<float, 4>, 4> rowMat = {{
       {2.0f, 0.0f, 0.0f, -1.0f},
@@ -1011,15 +1011,15 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
       {0.0f, 0.0f, 0.0f, 1.0f},
   }};
   const VsPosTransform rowXf{.kind = VsPosTransformKind::RowMajorMat4, .constRegs = {4, 5, 6, 7}};
-  require(isTransformedNdcQuadPixelAligned1To1(
-              reinterpret_cast<const std::byte*>(pos2Tri.data()), sizeof(pos2Tri), sizeof(Pos2Uv),
-              3u, 0u, 2u, rowXf, rowMat, 8u, kW, kH),
+  require(isTransformedNdcQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(pos2Tri.data()),
+                                               sizeof(pos2Tri), sizeof(Pos2Uv), 3u, 0u, 2u, rowXf,
+                                               rowMat, 8u, kW, kH),
           "RowMajorMat4 FLOAT2 fullscreen triangle must verify 1:1");
   auto colMatBad = colMat;
   colMatBad[3][0] = -0.9f;
-  require(!isTransformedNdcQuadPixelAligned1To1(
-              reinterpret_cast<const std::byte*>(pos2Tri.data()), sizeof(pos2Tri), sizeof(Pos2Uv),
-              3u, 0u, 2u, colXf, colMatBad, 8u, kW, kH),
+  require(!isTransformedNdcQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(pos2Tri.data()),
+                                                sizeof(pos2Tri), sizeof(Pos2Uv), 3u, 0u, 2u, colXf,
+                                                colMatBad, 8u, kW, kH),
           "shifted ColMajorMat4 translation must fail closed");
   // tryReadLiveVsConstF: umaFlat[0] + umaFlatOverlay[0] vs shadow.
   {

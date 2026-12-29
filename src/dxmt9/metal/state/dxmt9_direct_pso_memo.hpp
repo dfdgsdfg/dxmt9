@@ -214,8 +214,7 @@ struct DirectPsoInputs {
       const std::array<std::uint8_t, core::kMaxTextures>& boundShapes, bool up,
       std::uint32_t upStride, float globalLodBias = 0.0f, bool clampNegativeLodBias = false,
       const std::array<std::uint8_t, core::kMaxTextures>* boundSuppressedSwizzle = nullptr,
-      const core::FfpVertexKey* ffpVs = nullptr,
-      const core::FfpPixelKey* ffpPs = nullptr) noexcept
+      const core::FfpVertexKey* ffpVs = nullptr, const core::FfpPixelKey* ffpPs = nullptr) noexcept
       : vs(s.vertexShader),
         ps(s.pixelShader),
         decl(s.vertexDeclaration),

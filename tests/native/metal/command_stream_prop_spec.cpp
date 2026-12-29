@@ -42,9 +42,9 @@ void testPrefix() {
   for (unsigned facts = 0; facts < 32u; ++facts) {
     for (unsigned n : {0u, 511u, 512u, 513u, 2047u}) {
       for (unsigned inFlight : {0u, 1u, 2u}) {
-        const auto cut = shouldPublishCommandPrefix(
-            facts & 1u, n, facts & 2u, facts & 4u, facts & 8u, 8u, facts & 16u ? 7u : 8u,
-            4u + inFlight, 4u);
+        const auto cut =
+            shouldPublishCommandPrefix(facts & 1u, n, facts & 2u, facts & 4u, facts & 8u, 8u,
+                                       facts & 16u ? 7u : 8u, 4u + inFlight, 4u);
         check(cut == (facts == 5u && n == 512u && inFlight == 0u));
       }
     }

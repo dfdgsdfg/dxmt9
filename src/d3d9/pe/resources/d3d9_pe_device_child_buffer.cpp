@@ -582,10 +582,9 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
                                       lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
     std::uint64_t curProducerSeq = 0u;
     std::uint64_t completedProducerSeq = 0u;
-    const bool haveSeqs =
-        needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(curProducerSeq,
-                                                                completedProducerSeq)
-                 : true;
+    const bool haveSeqs = needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(
+                                         curProducerSeq, completedProducerSeq)
+                                   : true;
     if (wantsDirectProbe && haveSeqs) {
       bool canProbe = true;
       if (state.validEnd > 0u) {
@@ -675,15 +674,13 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       case dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabSyncWrite:
         if (haveSeqs) {
           if (state.directRing.active) {
-            state.directRing.slabLastProducerSeq[state.directRing.activeSlab] =
-                curProducerSeq + 1u;
+            state.directRing.slabLastProducerSeq[state.directRing.activeSlab] = curProducerSeq + 1u;
             stampedActiveDirectSlab = true;
           }
           const auto chosen = dxmt9::d3d9::pe::chooseRetiredSlab(
               {state.directRing.slabLastProducerSeq.data(), state.directRing.slabCount},
               state.directRing.activeSlab, state.directRing.active, completedProducerSeq);
-          if (chosen < state.directRing.slabCount &&
-              state.directRing.slabPtrs[chosen] != nullptr &&
+          if (chosen < state.directRing.slabCount && state.directRing.slabPtrs[chosen] != nullptr &&
               state.directRing.slabSize >= desc.size) {
             void* const basePtr = state.directRing.slabPtrs[chosen];
             const bool isSyncWrite =
@@ -749,11 +746,11 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       dynamicSizeOk && recorder != nullptr && wireObject.valid() &&
       (state.dynamicMirrorValid || lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite);
   const UINT mirrorNeedUploadBytes =
-      descValid ? dxmt9::d3d9::generated::advancePeBufferValidEnd(
-                      lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ? 0u : state.validEnd,
-                      off, actualSize, desc.size,
-                      lockIntent == dxmt9::d3d9::BufferLockIntent::Discard)
-                : 0u;
+      descValid
+          ? dxmt9::d3d9::generated::advancePeBufferValidEnd(
+                lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ? 0u : state.validEnd, off,
+                actualSize, desc.size, lockIntent == dxmt9::d3d9::BufferLockIntent::Discard)
+          : 0u;
   const bool mirrorSharedUploadReady =
       mirrorCandidates ? recorder->CanUseStagedDynamicUploadForChild(
                              mirrorNeedUploadBytes > 0u ? mirrorNeedUploadBytes : desc.size)
@@ -1128,8 +1125,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT unlockPeBufferSlow(
             if (FAILED(flushHr)) return flushHr;
             const UINT fallbackSize = clampedValidEnd > 0u ? clampedValidEnd : state.desc.size;
             void* dstPtr = nullptr;
-            const HRESULT lockHr =
-                hr32(dxmt9c_buffer_lock(buffer, 0u, fallbackSize, &dstPtr, 0u));
+            const HRESULT lockHr = hr32(dxmt9c_buffer_lock(buffer, 0u, fallbackSize, &dstPtr, 0u));
             if (FAILED(lockHr)) return lockHr;
             if (!dstPtr) {
               (void)dxmt9c_buffer_unlock(buffer);
@@ -1271,8 +1267,9 @@ public:
                state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
                offset <= state.directRing.slabSize && size <= state.directRing.slabSize - offset) {
       std::memcpy(
-          dst, static_cast<const std::byte*>(state.directRing.slabPtrs[state.directRing.activeSlab]) +
-                   offset,
+          dst,
+          static_cast<const std::byte*>(state.directRing.slabPtrs[state.directRing.activeSlab]) +
+              offset,
           size);
     } else {
       if (context_) {

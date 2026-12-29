@@ -347,8 +347,8 @@ bool D3D9DeviceImpl::CanUseStagedDynamicUploadForChild(std::uint32_t size) noexc
   if (!state.sharedUploadRingActive) {
     return false;
   }
-  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
-      size, state.sharedUploadRingAlloc.capacity);
+  const std::uint32_t allocSize =
+      dxmt9::d3d9::generated::peStagedUploadAllocBytes(size, state.sharedUploadRingAlloc.capacity);
   if (allocSize == 0u) {
     return false;
   }
@@ -375,8 +375,8 @@ bool D3D9DeviceImpl::TryUploadStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
   if (!state.sharedUploadRingActive) {
     return false;
   }
-  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
-      size, state.sharedUploadRingAlloc.capacity);
+  const std::uint32_t allocSize =
+      dxmt9::d3d9::generated::peStagedUploadAllocBytes(size, state.sharedUploadRingAlloc.capacity);
   if (allocSize == 0u) {
     return false;
   }
@@ -486,8 +486,8 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   if (!state.sharedUploadRingActive) {
     return false;
   }
-  const std::uint32_t allocSize = dxmt9::d3d9::generated::peStagedUploadAllocBytes(
-      size, state.sharedUploadRingAlloc.capacity);
+  const std::uint32_t allocSize =
+      dxmt9::d3d9::generated::peStagedUploadAllocBytes(size, state.sharedUploadRingAlloc.capacity);
   if (allocSize == 0u) {
     return false;
   }
@@ -619,8 +619,8 @@ HRESULT D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::Bu
   auto& state = *semanticRecorderState_;
   if (!state.peStagedUploadRanges.empty()) {
     auto& last = state.peStagedUploadRanges.back();
-    if ((last.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u &&
-        last.size == 0u && last.objectId == buffer.identity.objectId &&
+    if ((last.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u && last.size == 0u &&
+        last.objectId == buffer.identity.objectId &&
         last.generation == buffer.identity.generation) {
       last.srcOffset = slabIndex;
       return S_OK;

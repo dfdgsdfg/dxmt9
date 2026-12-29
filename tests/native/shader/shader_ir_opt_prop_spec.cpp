@@ -2201,15 +2201,15 @@ void runSplitHeavyCondBlocksTests() {
     const char* envBin = std::getenv("DXMT9_MSL_VALIDATOR_BIN");
     const std::string bin = (envBin != nullptr && envBin[0] != '\0')
                                 ? std::string(envBin)
-                                : std::string("formal/lean/.lake/build/bin/"
-                                              "dxmt9-shader-msl-validator");
+                                : std::string(
+                                      "formal/lean/.lake/build/bin/"
+                                      "dxmt9-shader-msl-validator");
     if (envBin != nullptr && envBin[0] != '\0') {
       check(std::filesystem::exists(bin), "DXMT9_MSL_VALIDATOR_BIN missing: " + bin);
     } else if (!std::filesystem::exists(bin)) {
       return;
     }
-    const auto tmpPath =
-        std::filesystem::temp_directory_path() / "dxmt9_split_opt_trace_test.txt";
+    const auto tmpPath = std::filesystem::temp_directory_path() / "dxmt9_split_opt_trace_test.txt";
     {
       std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
       check(bool(out), "failed to write temp OPT_TRACE_V1 file");
@@ -2265,7 +2265,8 @@ void runSplitHeavyCondBlocksTests() {
     const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
     const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
     const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
-    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    const ValueId cond =
+        addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
 
     ValueId acc = x4;
@@ -2313,7 +2314,8 @@ void runSplitHeavyCondBlocksTests() {
     const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
     const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
     const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
-    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    const ValueId cond =
+        addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
     const ValueId outerVal =
         addInst(mod, b0, ValueType::f32Ty(4u), ConstFloat4{{1.0f, 2.0f, 3.0f, 4.0f}});
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
@@ -2329,8 +2331,8 @@ void runSplitHeavyCondBlocksTests() {
 
     const ValueId phiTail =
         addInst(mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, acc}, {BlockId{0u}, outerVal}}});
-    const ValueId phiHead = addInst(
-        mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, headVal}, {BlockId{0u}, x4}}});
+    const ValueId phiHead =
+        addInst(mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{1u}, headVal}, {BlockId{0u}, x4}}});
     const ValueId sum =
         addInst(mod, b2, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, phiTail, phiHead});
     (void)addInst(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, sum});
@@ -2376,7 +2378,8 @@ void runSplitHeavyCondBlocksTests() {
     const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
     const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
     const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
-    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    const ValueId cond =
+        addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
     const ValueId s = addInst(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Sin, x4});
     b1.terminator = Branch{BlockId{2u}};
@@ -2405,7 +2408,8 @@ void runSplitHeavyCondBlocksTests() {
     const ValueId c4 = addInst(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}});
     const ValueId cx = addInst(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u});
     const ValueId zero = addInst(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f});
-    const ValueId cond = addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
+    const ValueId cond =
+        addInst(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero});
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
     ValueId acc = x4;
     for (u32 i = 0u; i < 150u; ++i) {
@@ -2502,24 +2506,21 @@ void runPartialPrecisionFp16UnitTests() {
   {
     IrModule mod = makePsBase();
     BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-    const ValueId uv = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}},
-                              PrecisionHint::Full);
-    const ValueId c0 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                              PrecisionHint::Full);
+    const ValueId uv =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{0u}}, PrecisionHint::Full);
+    const ValueId c0 =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
     const ValueId cHalf = pushPp(mod, b0, ValueType::f32Ty(4u),
                                  ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}}, PrecisionHint::Full);
-    const ValueId tex = pushPp(mod, b0, ValueType::f32Ty(4u),
-                               SampleTex{SamplerId{0u}, SampleKind::Plain, uv});
-    const ValueId a1 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                              BinaryOp{BinaryKind::Mul, tex, cHalf});
-    const ValueId a2 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                              BinaryOp{BinaryKind::Add, a1, tex});
-    const ValueId a3 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                              UnaryOp{UnaryKind::Saturate, a2});
-    const ValueId cmp = pushPp(mod, b0, ValueType::boolTy(4u),
-                               BinaryOp{BinaryKind::Gt, a3, a1}, PrecisionHint::Full);
-    const ValueId sel = pushPp(mod, b0, ValueType::f32Ty(4u),
-                               TernaryOp{TernaryKind::Select, cmp, a3, a2});
+    const ValueId tex =
+        pushPp(mod, b0, ValueType::f32Ty(4u), SampleTex{SamplerId{0u}, SampleKind::Plain, uv});
+    const ValueId a1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, tex, cHalf});
+    const ValueId a2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, a1, tex});
+    const ValueId a3 = pushPp(mod, b0, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, a2});
+    const ValueId cmp = pushPp(mod, b0, ValueType::boolTy(4u), BinaryOp{BinaryKind::Gt, a3, a1},
+                               PrecisionHint::Full);
+    const ValueId sel =
+        pushPp(mod, b0, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, cmp, a3, a2});
     (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, sel}, PrecisionHint::Full);
     (void)c0;
     mod.blocks = {std::move(b0)};
@@ -2528,10 +2529,9 @@ void runPartialPrecisionFp16UnitTests() {
 
     IrModule strictIr = mod;
     PpTranslationTrace strictTrace;
-    const auto strictRes = narrowPartialPrecisionFp16(strictIr, true, /*fastMath=*/false,
-                                                      &strictTrace);
-    check(!strictRes.changed && strictRes.narrowedInsts == 0u,
-          "strict mode must not narrow FP16");
+    const auto strictRes =
+        narrowPartialPrecisionFp16(strictIr, true, /*fastMath=*/false, &strictTrace);
+    check(!strictRes.changed && strictRes.narrowedInsts == 0u, "strict mode must not narrow FP16");
     check(strictTrace.ppTraceV1Text.find("MODE strict\n") != std::string::npos,
           "strict trace header mismatch");
 
@@ -2565,8 +2565,8 @@ void runPartialPrecisionFp16UnitTests() {
                                      .semantic = OutputSemantic::Depth,
                                      .type = ValueType::f32Ty(1u)});
     BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-    const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                             PrecisionHint::Full);
+    const ValueId x =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
     const ValueId d1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, x});
     const ValueId d2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, d1, d1});
     const ValueId d3 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, d2, d1});
@@ -2582,12 +2582,13 @@ void runPartialPrecisionFp16UnitTests() {
   {
     IrModule mod = makePsBase();
     BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-    const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                             PrecisionHint::Full);
-    const ValueId y = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
-                             PrecisionHint::Full);
+    const ValueId x =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+    const ValueId y =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}}, PrecisionHint::Full);
     const ValueId solo = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, y});
-    (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, solo}, PrecisionHint::Full);
+    (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, solo},
+                 PrecisionHint::Full);
     mod.blocks = {std::move(b0)};
     const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
     check(!res.changed && res.narrowedInsts == 0u, "1-op _pp island must stay Float32");
@@ -2601,31 +2602,31 @@ void runPartialPrecisionFp16UnitTests() {
     BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
     BasicBlock b1{BlockId{1u}, "loop", {}, Return{}};
     BasicBlock b2{BlockId{2u}, "exit", {}, Return{}};
-    const ValueId init = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                                PrecisionHint::Full);
-    const ValueId cndVal = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
-                                  PrecisionHint::Full);
-    const ValueId cndX = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{cndVal, 0u},
-                                PrecisionHint::Full);
-    const ValueId zero = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f},
-                                PrecisionHint::Full);
+    const ValueId init =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+    const ValueId cndVal =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}}, PrecisionHint::Full);
+    const ValueId cndX =
+        pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{cndVal, 0u}, PrecisionHint::Full);
+    const ValueId zero =
+        pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f}, PrecisionHint::Full);
     const ValueId brCond = pushPp(mod, b0, ValueType::boolTy(1u),
                                   BinaryOp{BinaryKind::Gt, cndX, zero}, PrecisionHint::Full);
     b0.terminator = CondBranch{brCond, BlockId{1u}, BlockId{2u}};
-    const ValueId step1 = pushPp(mod, b1, ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Add, init, init});
-    const ValueId step2 = pushPp(mod, b1, ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Mul, step1, init});
-    const ValueId step3 = pushPp(mod, b1, ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Saturate, step2});
+    const ValueId step1 =
+        pushPp(mod, b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, init, init});
+    const ValueId step2 =
+        pushPp(mod, b1, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, step1, init});
+    const ValueId step3 =
+        pushPp(mod, b1, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, step2});
     // Mixed comparison: narrowed step3 vs full-precision init -> must widen step3.
     const ValueId mCmp = pushPp(mod, b1, ValueType::boolTy(4u),
                                 BinaryOp{BinaryKind::Lt, step3, init}, PrecisionHint::Full);
-    const ValueId step4 = pushPp(mod, b1, ValueType::f32Ty(4u),
-                                 TernaryOp{TernaryKind::Select, mCmp, step3, step1});
+    const ValueId step4 =
+        pushPp(mod, b1, ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, mCmp, step3, step1});
     b1.terminator = Branch{BlockId{2u}};
-    const ValueId phi = pushPp(mod, b2, ValueType::f32Ty(4u),
-                               Phi{{{BlockId{0u}, init}, {BlockId{1u}, step4}}});
+    const ValueId phi =
+        pushPp(mod, b2, ValueType::f32Ty(4u), Phi{{{BlockId{0u}, init}, {BlockId{1u}, step4}}});
     const ValueId outCast = pushPp(mod, b2, ValueType::f16Ty(4u),
                                    UnaryOp{UnaryKind::CastF32ToF16, phi}, PrecisionHint::Full);
     (void)pushPp(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, outCast},
@@ -2651,16 +2652,16 @@ void runPartialPrecisionFp16UnitTests() {
     BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
     BasicBlock b1{BlockId{1u}, "then", {}, Return{}};
     BasicBlock b2{BlockId{2u}, "merge", {}, Return{}};
-    const ValueId x4 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                              PrecisionHint::Full);
-    const ValueId c4 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
-                              PrecisionHint::Full);
-    const ValueId cx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u},
-                              PrecisionHint::Full);
-    const ValueId zero = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f},
+    const ValueId x4 =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+    const ValueId c4 =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}}, PrecisionHint::Full);
+    const ValueId cx =
+        pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c4, 0u}, PrecisionHint::Full);
+    const ValueId zero =
+        pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.0f}, PrecisionHint::Full);
+    const ValueId cond = pushPp(mod, b0, ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, cx, zero},
                                 PrecisionHint::Full);
-    const ValueId cond = pushPp(mod, b0, ValueType::boolTy(1u),
-                                BinaryOp{BinaryKind::Gt, cx, zero}, PrecisionHint::Full);
     b0.terminator = CondBranch{cond, BlockId{1u}, BlockId{2u}};
 
     ValueId acc = x4;
@@ -2673,8 +2674,7 @@ void runPartialPrecisionFp16UnitTests() {
     b1.terminator = Branch{BlockId{2u}};
     const ValueId phi = pushPp(mod, b2, ValueType::f32Ty(4u),
                                Phi{{{BlockId{1u}, acc}, {BlockId{0u}, x4}}}, PrecisionHint::Full);
-    (void)pushPp(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi},
-                 PrecisionHint::Full);
+    (void)pushPp(mod, b2, ValueType::voidTy(), StoreOutput{OutputId{0u}, phi}, PrecisionHint::Full);
     b2.terminator = Return{};
     mod.blocks = {std::move(b0), std::move(b1), std::move(b2)};
     mod.structuredBody = {
@@ -2700,8 +2700,7 @@ void runPartialPrecisionFp16UnitTests() {
     // (block 4) consuming it so narrowPartialPrecisionFp16 places CastF32ToF16 in joinBb.
     ValueId joinPhi{};
     for (u32 id : mod.blocks[joinBbId].instIndices) {
-      if (!mod.instructions[id].dead &&
-          std::holds_alternative<Phi>(mod.instructions[id].payload)) {
+      if (!mod.instructions[id].dead && std::holds_alternative<Phi>(mod.instructions[id].payload)) {
         joinPhi = ValueId{id};
         break;
       }
@@ -2712,8 +2711,8 @@ void runPartialPrecisionFp16UnitTests() {
                                BinaryOp{BinaryKind::Add, joinPhi, joinPhi});
     const ValueId pp2 = pushPp(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
                                BinaryOp{BinaryKind::Mul, pp1, joinPhi});
-    const ValueId pp3 = pushPp(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u),
-                               UnaryOp{UnaryKind::Saturate, pp2});
+    const ValueId pp3 =
+        pushPp(mod, mod.blocks[then1BbId], ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, pp2});
     for (u32 id : mod.blocks[2u].instIndices) {
       if (auto* mPhi = std::get_if<Phi>(&mod.instructions[id].payload)) {
         for (auto& [pred, val] : mPhi->incoming) {
@@ -2745,9 +2744,8 @@ void runPartialPrecisionFp16UnitTests() {
           "pp split joinBb regression: expected CastF32ToF16 of joinPhi inside joinBb");
 
     const auto mslRes = tryEmitRuntimeMsl(mod);
-    check(mslRes.has_value(),
-          "pp split joinBb regression: tryEmitRuntimeMsl failed: " +
-              (mslRes ? "" : mslRes.error()));
+    check(mslRes.has_value(), "pp split joinBb regression: tryEmitRuntimeMsl failed: " +
+                                  (mslRes ? "" : mslRes.error()));
     const std::string castDecl = "half4 v" + std::to_string(joinCastId) + " = half4(";
     const std::string castUse = "v" + std::to_string(joinCastId);
     const size_t declPos = mslRes->find(castDecl);
@@ -2762,17 +2760,17 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                               PrecisionHint::Full);
+      const ValueId x =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
       const ValueId m1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, x, x});
       const ValueId m2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, m1, x});
       const ValueId m3 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, m2, m1});
-      const ValueId s = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{m3, 0u},
-                               PrecisionHint::Full);
-      const ValueId e = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s},
-                               PrecisionHint::Full);
-      const ValueId e4 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                Swizzle{e, {0u, 0u, 0u, 0u}, 4u}, PrecisionHint::Full);
+      const ValueId s =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{m3, 0u}, PrecisionHint::Full);
+      const ValueId e =
+          pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s}, PrecisionHint::Full);
+      const ValueId e4 = pushPp(mod, b0, ValueType::f32Ty(4u), Swizzle{e, {0u, 0u, 0u, 0u}, 4u},
+                                PrecisionHint::Full);
       (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, e4},
                    PrecisionHint::Full);
       mod.blocks = {std::move(b0)};
@@ -2784,17 +2782,17 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                               PrecisionHint::Full);
-      const ValueId sx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{x, 0u},
+      const ValueId x =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+      const ValueId sx =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{x, 0u}, PrecisionHint::Full);
+      const ValueId r =
+          pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, sx}, PrecisionHint::Full);
+      const ValueId r4 = pushPp(mod, b0, ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u},
                                 PrecisionHint::Full);
-      const ValueId r = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, sx},
-                               PrecisionHint::Full);
-      const ValueId r4 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                Swizzle{r, {0u, 0u, 0u, 0u}, 4u}, PrecisionHint::Full);
-      const ValueId k100 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                  ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}},
-                                  PrecisionHint::Full);
+      const ValueId k100 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}},
+                 PrecisionHint::Full);
       const ValueId u1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, r4, k100});
       const ValueId u2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, u1, x});
       (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, u2},
@@ -2808,24 +2806,22 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                               PrecisionHint::Full);
-      const ValueId sx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{x, 0u},
+      const ValueId x =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+      const ValueId sx =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{x, 0u}, PrecisionHint::Full);
+      const ValueId r =
+          pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, sx}, PrecisionHint::Full);
+      const ValueId r4 = pushPp(mod, b0, ValueType::f32Ty(4u), Swizzle{r, {0u, 0u, 0u, 0u}, 4u},
                                 PrecisionHint::Full);
-      const ValueId r = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, sx},
-                               PrecisionHint::Full);
-      const ValueId r4 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                Swizzle{r, {0u, 0u, 0u, 0u}, 4u}, PrecisionHint::Full);
-      const ValueId k100 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                  ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}},
-                                  PrecisionHint::Full);
+      const ValueId k100 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), ConstFloat4{{100.0f, 100.0f, 100.0f, 100.0f}},
+                 PrecisionHint::Full);
       const ValueId u1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, r4, k100});
-      const ValueId sat = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Saturate, u1});
+      const ValueId sat = pushPp(mod, b0, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, u1});
       const ValueId d1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, sat, sat});
       const ValueId d2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, d1, sat});
-      const ValueId d3 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                UnaryOp{UnaryKind::Saturate, d2});
+      const ValueId d3 = pushPp(mod, b0, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, d2});
       (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, d3},
                    PrecisionHint::Full);
       mod.blocks = {std::move(b0)};
@@ -2854,14 +2850,13 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                               PrecisionHint::Full);
+      const ValueId x =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
       const ValueId cHalf = pushPp(mod, b0, ValueType::f32Ty(4u),
                                    ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}}, PrecisionHint::Full);
-      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Add, x, cHalf});
-      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Mul, p1, cHalf});
+      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, cHalf});
+      const ValueId p2 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, cHalf});
       const ValueId wide = pushPp(mod, b0, ValueType::f32Ty(4u),
                                   BinaryOp{BinaryKind::Add, p2, cHalf}, PrecisionHint::Full);
       (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, wide},
@@ -2895,14 +2890,13 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                               PrecisionHint::Full);
+      const ValueId x =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
       const ValueId cHalf = pushPp(mod, b0, ValueType::f32Ty(4u),
                                    ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}}, PrecisionHint::Full);
-      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Add, x, cHalf});
-      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Mul, p1, cHalf});
+      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, cHalf});
+      const ValueId p2 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, cHalf});
       (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, p2},
                    PrecisionHint::Full);
       mod.blocks = {std::move(b0)};
@@ -2918,16 +2912,15 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                               PrecisionHint::Full);
-      const ValueId cInexact =
-          pushPp(mod, b0, ValueType::f32Ty(4u),
-                 ConstFloat4{{1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f}},
-                 PrecisionHint::Full);
-      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Add, x, cInexact});
-      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Mul, p1, cInexact});
+      const ValueId x =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+      const ValueId cInexact = pushPp(
+          mod, b0, ValueType::f32Ty(4u),
+          ConstFloat4{{1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f}}, PrecisionHint::Full);
+      const ValueId p1 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, cInexact});
+      const ValueId p2 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, cInexact});
       const ValueId wide = pushPp(mod, b0, ValueType::f32Ty(4u),
                                   BinaryOp{BinaryKind::Add, p2, cInexact}, PrecisionHint::Full);
       (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, wide},
@@ -2948,8 +2941,8 @@ void runPartialPrecisionFp16UnitTests() {
     mod.abiContract->halfColorOutputMask = 1u;
     mod.outputs[0].type = ValueType::f16Ty(4u);
     BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-    const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                             PrecisionHint::Full);
+    const ValueId x =
+        pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
     const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, x, x});
     const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, x});
     const ValueId outCast = pushPp(mod, b0, ValueType::f16Ty(4u),
@@ -2985,24 +2978,23 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId rgbIn = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                                   PrecisionHint::Full);
-      const ValueId aIn = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
-                                 PrecisionHint::Full);
-      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Add, rgbIn, rgbIn});
-      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                BinaryOp{BinaryKind::Mul, p1, rgbIn});
-      const ValueId p3 = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                UnaryOp{UnaryKind::Saturate, p2});
-      const ValueId aOp = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Add, aIn, aIn});
-      const ValueId merged = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                    WriteMaskMerge{p3, aOp, 0x8u}, PrecisionHint::Full);
-      const ValueId alpha = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{merged, 3u},
-                                   PrecisionHint::Full);
-      const ValueId ref = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.5f},
-                                 PrecisionHint::Full);
+      const ValueId rgbIn =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+      const ValueId aIn =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}}, PrecisionHint::Full);
+      const ValueId p1 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, rgbIn, rgbIn});
+      const ValueId p2 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, p1, rgbIn});
+      const ValueId p3 = pushPp(mod, b0, ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, p2});
+      const ValueId aOp =
+          pushPp(mod, b0, ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, aIn, aIn});
+      const ValueId merged =
+          pushPp(mod, b0, ValueType::f32Ty(4u), WriteMaskMerge{p3, aOp, 0x8u}, PrecisionHint::Full);
+      const ValueId alpha =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{merged, 3u}, PrecisionHint::Full);
+      const ValueId ref =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.5f}, PrecisionHint::Full);
       const ValueId dCond = pushPp(mod, b0, ValueType::boolTy(1u),
                                    BinaryOp{BinaryKind::Lt, alpha, ref}, PrecisionHint::Full);
       (void)pushPp(mod, b0, ValueType::voidTy(), Discard{dCond}, PrecisionHint::Full);
@@ -3023,24 +3015,23 @@ void runPartialPrecisionFp16UnitTests() {
     {
       IrModule mod = makePsBase();
       BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
-      const ValueId c0 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
-                                PrecisionHint::Full);
-      const ValueId c1 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
-                                PrecisionHint::Full);
+      const ValueId c0 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}}, PrecisionHint::Full);
+      const ValueId c1 =
+          pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}}, PrecisionHint::Full);
       const ValueId sx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c0, 0u});
       const ValueId r1 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, sx, sx});
       const ValueId r2 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, r1, sx});
-      const ValueId r3 = pushPp(mod, b0, ValueType::f32Ty(1u),
-                                UnaryOp{UnaryKind::Saturate, r2});
+      const ValueId r3 = pushPp(mod, b0, ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, r2});
       const ValueId sa = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c1, 3u});
       const ValueId a1 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, sa, sa});
       const ValueId a2 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, a1, sa});
-      const ValueId vec = pushPp(mod, b0, ValueType::f32Ty(4u),
-                                 ConstructVec{{r3, r3, r3, a2}, 4u}, PrecisionHint::Full);
-      const ValueId alpha = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{vec, 3u},
-                                   PrecisionHint::Full);
-      const ValueId ref = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.5f},
+      const ValueId vec = pushPp(mod, b0, ValueType::f32Ty(4u), ConstructVec{{r3, r3, r3, a2}, 4u},
                                  PrecisionHint::Full);
+      const ValueId alpha =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{vec, 3u}, PrecisionHint::Full);
+      const ValueId ref =
+          pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.5f}, PrecisionHint::Full);
       const ValueId dCond = pushPp(mod, b0, ValueType::boolTy(1u),
                                    BinaryOp{BinaryKind::Lt, alpha, ref}, PrecisionHint::Full);
       (void)pushPp(mod, b0, ValueType::voidTy(), Discard{dCond}, PrecisionHint::Full);
@@ -3082,12 +3073,9 @@ void runPpNarrowPolicyKernelTests() {
   check(ppWriteMaskMergeBackpropBase(0xfu, 0x8u) == 0x7u &&
             ppWriteMaskMergeBackpropVal(0xfu, 0x8u) == 0x8u,
         "pp WriteMaskMerge lane partition");
-  check(ppSwizzleBackpropMask(0x7u, 2u, 1u, 0u, 3u, 4u) == 0x7u,
-        "pp Swizzle .rgb->.bgr backprop");
-  check(ppSwizzleBackpropMask(0x8u, 3u, 3u, 3u, 3u, 4u) == 0x8u,
-        "pp Swizzle .a backprop");
-  check(ppSwizzleBackpropMask(0x0u, 0u, 1u, 2u, 3u, 4u) == 0x0u,
-        "pp Swizzle empty backprop");
+  check(ppSwizzleBackpropMask(0x7u, 2u, 1u, 0u, 3u, 4u) == 0x7u, "pp Swizzle .rgb->.bgr backprop");
+  check(ppSwizzleBackpropMask(0x8u, 3u, 3u, 3u, 3u, 4u) == 0x8u, "pp Swizzle .a backprop");
+  check(ppSwizzleBackpropMask(0x0u, 0u, 1u, 2u, 3u, 4u) == 0x0u, "pp Swizzle empty backprop");
   check(ppUnaryBackpropMask(static_cast<std::uint32_t>(UnaryKind::Saturate), 0x7u) == 0x7u,
         "pp Unary saturate preserves lane mask");
   check(ppUnaryBackpropMask(static_cast<std::uint32_t>(UnaryKind::Rcp), 0x1u) == 0xfu,
@@ -3106,16 +3094,11 @@ void runPpNarrowPolicyKernelTests() {
         "pp Ternary dp2Add masks");
 
   // Half-sample, pre-cast elision, and all 4 PpBoundaryAction outcomes.
-  check(ppSampleHalfEligible(true, false, true, true, true),
-        "pp fused tile sample eligible");
-  check(!ppSampleHalfEligible(false, true, true, false, false),
-        "pp depth sample rejected");
-  check(!ppSampleHalfEligible(false, true, false, true, false),
-        "pp shadow sample rejected");
-  check(!ppSampleHalfEligible(false, true, false, false, true),
-        "pp fetch4 2D sample rejected");
-  check(ppSampleHalfEligible(false, true, false, false, false),
-        "pp safe half sample accepted");
+  check(ppSampleHalfEligible(true, false, true, true, true), "pp fused tile sample eligible");
+  check(!ppSampleHalfEligible(false, true, true, false, false), "pp depth sample rejected");
+  check(!ppSampleHalfEligible(false, true, false, true, false), "pp shadow sample rejected");
+  check(!ppSampleHalfEligible(false, true, false, false, true), "pp fetch4 2D sample rejected");
+  check(ppSampleHalfEligible(false, true, false, false, false), "pp safe half sample accepted");
   check(ppCanElidePreCastF32ToF16(true, true) && !ppCanElidePreCastF32ToF16(true, false) &&
             !ppCanElidePreCastF32ToF16(false, true),
         "pp pre-cast elision gate");

@@ -291,8 +291,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildInPassC
     std::uint8_t colorWriteMask, bool writeDepth, bool writeStencil,
     metal_base::MtlArchiveHandle* archive) {
   const std::uint8_t cm = static_cast<std::uint8_t>(colorWriteMask & 0xfu);
-  const ShaderVariantKey key = detail::makeInPassClearPipelineKey(colorFormats, sampleCount, cm,
-                                                                  writeDepth, writeStencil);
+  const ShaderVariantKey key =
+      detail::makeInPassClearPipelineKey(colorFormats, sampleCount, cm, writeDepth, writeStencil);
   std::lock_guard lock(mutex);
   if (auto it = fill.find(key); it != fill.end()) {
     perf::countPipelineCacheHit(perf::PipelineKind::Fill);

@@ -162,7 +162,8 @@ void testConcurrentWritersAndDumper() {
       (void)dxmt9::flight::dump(dxmt9::flight::DumpReason::Manual, "concurrent");
     }
   });
-  for (auto& w : writers) w.join();
+  for (auto& w : writers)
+    w.join();
   done.store(true, std::memory_order_release);
   dumper.join();
 

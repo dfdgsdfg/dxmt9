@@ -1317,10 +1317,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     const Presenter::UploadBytesCallback uploadBytes{uploadPresentGammaBytes, this};
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
-    const bool planForBlit =
-        presentSrcOwningId != 0u &&
-        canAttemptPresentBlitMetal4(queue_.pool(), presenter.get(), desc, desc.sourceSurface,
-                                    prepared.useAsyncRing);
+    const bool planForBlit = presentSrcOwningId != 0u &&
+                             canAttemptPresentBlitMetal4(queue_.pool(), presenter.get(), desc,
+                                                         desc.sourceSurface, prepared.useAsyncRing);
     Presenter::Metal4PresentSync presentSync{};
     presentSync.allowBlit = planForBlit;
     CbBarrierPlan blitPlan{};

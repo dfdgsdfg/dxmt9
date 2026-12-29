@@ -674,7 +674,8 @@ void testDualComIndicatorSumMultithreadedStress() {
       }
     });
   }
-  for (auto& th : threads) th.join();
+  for (auto& th : threads)
+    th.join();
 
   check(st.destroyCount.load() == 0u, "zero premature destroys under stress");
   check(st.lifetime.publicRefs() == 1u, "publicRefs conserved under stress");

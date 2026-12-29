@@ -477,13 +477,12 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
               out << indent << decl << expr << ";\n";
             },
             [&](const BinaryOp& x) {
-              const bool isCmp =
-                  x.op == BinaryKind::Eq || x.op == BinaryKind::Ne || x.op == BinaryKind::Gt ||
-                  x.op == BinaryKind::Ge || x.op == BinaryKind::Lt || x.op == BinaryKind::Le;
+              const bool isCmp = x.op == BinaryKind::Eq || x.op == BinaryKind::Ne ||
+                                 x.op == BinaryKind::Gt || x.op == BinaryKind::Ge ||
+                                 x.op == BinaryKind::Lt || x.op == BinaryKind::Le;
               const ScalarType opScalar =
                   mod.instructions[x.lhs.id].type.isFloat()
-                      ? ((isCmp &&
-                          mod.instructions[x.lhs.id].type.scalar == ScalarType::Float16 &&
+                      ? ((isCmp && mod.instructions[x.lhs.id].type.scalar == ScalarType::Float16 &&
                           mod.instructions[x.rhs.id].type.scalar == ScalarType::Float16)
                              ? ScalarType::Float16
                              : ((dstScalar == ScalarType::Float16 &&

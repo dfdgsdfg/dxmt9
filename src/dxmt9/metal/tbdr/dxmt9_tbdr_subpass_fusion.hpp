@@ -722,8 +722,7 @@ struct VsPosTransform {
 
   constexpr bool isValid() const noexcept { return kind != VsPosTransformKind::None; }
   constexpr bool isMatrix() const noexcept {
-    return kind == VsPosTransformKind::ColMajorMat4 ||
-           kind == VsPosTransformKind::RowMajorMat4;
+    return kind == VsPosTransformKind::ColMajorMat4 || kind == VsPosTransformKind::RowMajorMat4;
   }
 };
 
@@ -803,13 +802,13 @@ inline bool transformVsPosToClip(const VsPosTransform& xf,
     outClip[3] = inPos[3];
   } else if (xf.kind == VsPosTransformKind::ColMajorMat4) {
     for (std::size_t c = 0u; c < 4u; ++c) {
-      outClip[c] = inPos[0] * mat[0][c] + inPos[1] * mat[1][c] + inPos[2] * mat[2][c] +
-                   inPos[3] * mat[3][c];
+      outClip[c] =
+          inPos[0] * mat[0][c] + inPos[1] * mat[1][c] + inPos[2] * mat[2][c] + inPos[3] * mat[3][c];
     }
   } else if (xf.kind == VsPosTransformKind::RowMajorMat4) {
     for (std::size_t r = 0u; r < 4u; ++r) {
-      outClip[r] = inPos[0] * mat[r][0] + inPos[1] * mat[r][1] + inPos[2] * mat[r][2] +
-                   inPos[3] * mat[r][3];
+      outClip[r] =
+          inPos[0] * mat[r][0] + inPos[1] * mat[r][1] + inPos[2] * mat[r][2] + inPos[3] * mat[r][3];
     }
   } else {
     return false;

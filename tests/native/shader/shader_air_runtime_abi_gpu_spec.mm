@@ -4810,8 +4810,7 @@ void testPpFp16AllAluOpsAndCacheKey(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       emitP(ValueType::f32Ty(4u), ConstFloat4{{2.0f, 2.0f, 2.0f, 2.0f}}, PrecisionHint::Full);
   const ValueId kNegOne =
       emitP(ValueType::f32Ty(4u), ConstFloat4{{-1.0f, -1.0f, -1.0f, -1.0f}}, PrecisionHint::Full);
-  const ValueId t = emitP(ValueType::f32Ty(4u),
-                          SampleTex{SamplerId{0u}, SampleKind::Plain, uvIn});
+  const ValueId t = emitP(ValueType::f32Ty(4u), SampleTex{SamplerId{0u}, SampleKind::Plain, uvIn});
   const ValueId vAdd = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, t, kA});
   const ValueId vSub = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, vAdd, kB});
   const ValueId vMul = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, vSub, kA});
@@ -4825,38 +4824,37 @@ void testPpFp16AllAluOpsAndCacheKey(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   const ValueId vDp2 = emitP(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp2, vSat, kA});
   const ValueId vDp3 = emitP(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, vSat, kB});
   const ValueId vDp4 = emitP(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, vSat, t});
-  const ValueId vDp2A = emitP(ValueType::f32Ty(1u),
-                              TernaryOp{TernaryKind::Dp2Add, vSat, kA, vDp2});
+  const ValueId vDp2A = emitP(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Dp2Add, vSat, kA, vDp2});
   const ValueId vCrs = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Crs, vSat, kB});
   const ValueId vSlt = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Slt, vCrs, kA});
   const ValueId vSge = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sge, vSlt, kB});
   const ValueId vCmp = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cmp, vSub, vSat, vMax});
   const ValueId vCnd = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Cnd, vAdd, vCmp, vSge});
-  const ValueId bEq = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Eq, vCnd, vSat},
-                            PrecisionHint::Full);
-  const ValueId bNe = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ne, vCnd, vSlt},
-                            PrecisionHint::Full);
-  const ValueId bGt = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Gt, vCnd, vMax},
-                            PrecisionHint::Full);
-  const ValueId bGe = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ge, vCnd, vMin},
-                            PrecisionHint::Full);
-  const ValueId bLt = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Lt, vCnd, kA},
-                            PrecisionHint::Full);
-  const ValueId bLe = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Le, vCnd, kB},
-                            PrecisionHint::Full);
-  const ValueId bOr1 = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bEq, bNe},
-                             PrecisionHint::Full);
-  const ValueId bOr2 = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bGt, bGe},
-                             PrecisionHint::Full);
-  const ValueId bOr3 = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bLt, bLe},
-                             PrecisionHint::Full);
-  const ValueId bAll = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bOr1, bOr2},
-                             PrecisionHint::Full);
-  const ValueId bFin = emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bAll, bOr3},
-                             PrecisionHint::Full);
-  const ValueId vSel = emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, bFin, vCnd, vSat});
-  const ValueId vDots = emitP(ValueType::f32Ty(4u),
-                              ConstructVec{{vDp2, vDp3, vDp4, vDp2A}, 4u});
+  const ValueId bEq =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Eq, vCnd, vSat}, PrecisionHint::Full);
+  const ValueId bNe =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ne, vCnd, vSlt}, PrecisionHint::Full);
+  const ValueId bGt =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Gt, vCnd, vMax}, PrecisionHint::Full);
+  const ValueId bGe =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ge, vCnd, vMin}, PrecisionHint::Full);
+  const ValueId bLt =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Lt, vCnd, kA}, PrecisionHint::Full);
+  const ValueId bLe =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Le, vCnd, kB}, PrecisionHint::Full);
+  const ValueId bOr1 =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bEq, bNe}, PrecisionHint::Full);
+  const ValueId bOr2 =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bGt, bGe}, PrecisionHint::Full);
+  const ValueId bOr3 =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bLt, bLe}, PrecisionHint::Full);
+  const ValueId bAll =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bOr1, bOr2}, PrecisionHint::Full);
+  const ValueId bFin =
+      emitP(ValueType::boolTy(4u), BinaryOp{BinaryKind::Or, bAll, bOr3}, PrecisionHint::Full);
+  const ValueId vSel =
+      emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, bFin, vCnd, vSat});
+  const ValueId vDots = emitP(ValueType::f32Ty(4u), ConstructVec{{vDp2, vDp3, vDp4, vDp2A}, 4u});
   const ValueId vLrpFrac =
       emitP(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, kLrpA, kLrpB, kLrpC});
   const ValueId vLrpAmp =
@@ -4864,8 +4862,8 @@ void testPpFp16AllAluOpsAndCacheKey(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   const ValueId vMix0 = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vSel, vDots});
   const ValueId vMix = emitP(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, vMix0, vLrpAmp});
   const ValueId vOut = emitP(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, vMix});
-  const ValueId vCast = emitP(ValueType::f16Ty(4u), UnaryOp{UnaryKind::CastF32ToF16, vOut},
-                              PrecisionHint::Full);
+  const ValueId vCast =
+      emitP(ValueType::f16Ty(4u), UnaryOp{UnaryKind::CastF32ToF16, vOut}, PrecisionHint::Full);
   (void)colIn;
   (void)emitP(ValueType::voidTy(), StoreOutput{OutputId{0u}, vCast}, PrecisionHint::Full);
   check(verifyIr(psIr).has_value(), "PP all-ALU preIr verify failed");
@@ -4934,8 +4932,7 @@ void testPpFp16AllAluOpsAndCacheKey(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     maxDiff = std::max(maxDiff, std::abs(static_cast<int>(pxAir[i]) - static_cast<int>(pxMsl[i])));
   }
   check(maxDiff == 0,
-        "PP all-ALU AIR vs MSL pixel diff exceeded 0 (maxDiff=" +
-            std::to_string(maxDiff) + ")");
+        "PP all-ALU AIR vs MSL pixel diff exceeded 0 (maxDiff=" + std::to_string(maxDiff) + ")");
   std::cout << "  PP FP16 All-ALU AIR vs MSL GPU Parity: PASS (narrowed=" << ppRes.narrowedInsts
             << " maxDiff=" << maxDiff << ")\n";
 }

@@ -210,8 +210,7 @@ public:
   void waitWorkerGpuInFlightPresentLimit(std::uint64_t presentOrdinal,
                                          std::uint32_t maxGpuInFlight) noexcept;
   [[nodiscard]] bool hasInFlightGpuPresents(std::uint64_t submittedPresentOrdinal) const noexcept {
-    return submittedPresentOrdinal >
-           completedPresentOrdinalAtomic_.load(std::memory_order_acquire);
+    return submittedPresentOrdinal > completedPresentOrdinalAtomic_.load(std::memory_order_acquire);
   }
   void abortPresentOrdinalWaits();
   void syncPresentOrdinalFloor(std::uint64_t ordinalFloor) noexcept;
@@ -411,7 +410,7 @@ private:
 };
 
 namespace detail {
-void mergeDirtySnapshotIntoPool(
-    resources::Pool& pool, const direct_wire::DirectUpdateTextureDirtySnapshot& snap) noexcept;
+void mergeDirtySnapshotIntoPool(resources::Pool& pool,
+                                const direct_wire::DirectUpdateTextureDirtySnapshot& snap) noexcept;
 }  // namespace detail
 }  // namespace dxmt9

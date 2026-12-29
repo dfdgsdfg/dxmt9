@@ -349,8 +349,7 @@ public:
     reset();
     const bool lookaheadOnly =
         (recordCount == 0u && initialState.passOpen && !lookaheadChunks.empty());
-    if (!lookaheadOnly &&
-        (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u)) {
+    if (!lookaheadOnly && (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u)) {
       return false;
     }
     ++dagCacheGen_;
@@ -703,12 +702,12 @@ public:
       return true;
     };
 
-    auto scanChunk =
-        [&](std::span<const std::byte> curSlab, std::span<const DirectWireHandleRef> curHandles,
-            std::uint32_t curRecordCount,
-            std::span<const DirectWireBufferSnapshot> curBufferSnapshots,
-            std::span<const DirectInStreamUpload> curInStreamUploads, bool inLookahead,
-            bool validated) noexcept -> bool {
+    auto scanChunk = [&](std::span<const std::byte> curSlab,
+                         std::span<const DirectWireHandleRef> curHandles,
+                         std::uint32_t curRecordCount,
+                         std::span<const DirectWireBufferSnapshot> curBufferSnapshots,
+                         std::span<const DirectInStreamUpload> curInStreamUploads, bool inLookahead,
+                         bool validated) noexcept -> bool {
       std::size_t uploadCursor = 0u;
       if (curSlab.size() < sizeof(D9CCommandChunkWireHeader) || curRecordCount == 0u) {
         return false;
@@ -1195,11 +1194,12 @@ public:
               if constexpr (kHasFullscreenOverwriteFn) {
                 const bool isUpDraw = (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                                        rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
-                const bool isIndexedVbDraw = (rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+                const bool isIndexedVbDraw =
+                    (rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
                 const bool geomUntouched =
-                    isUpDraw || (!uploadedBufferOverflow &&
-                                 !isBufferUploaded(fsScratch->streams[0].handle) &&
-                                 (!isIndexedVbDraw || !isBufferUploaded(fsScratch->indexBuffer)));
+                    isUpDraw ||
+                    (!uploadedBufferOverflow && !isBufferUploaded(fsScratch->streams[0].handle) &&
+                     (!isIndexedVbDraw || !isBufferUploaded(fsScratch->indexBuffer)));
                 if (useFsScratch && geomUntouched &&
                     (drawHdr.primitiveType == 4u || drawHdr.primitiveType == 5u) &&
                     (drawHdr.primitiveCount == 1u || drawHdr.primitiveCount == 2u)) {
@@ -1228,8 +1228,9 @@ public:
                     }
                   }
                   passEv.fullOverwriteColorMask = static_cast<std::uint8_t>(ov & presentMask);
-                  passEv.fullOverwriteDepth = (passDs && !isAliasedAttachment(passEv, passEv.dsOwningTex) &&
-                                               (ov & 0x10u) != 0u);
+                  passEv.fullOverwriteDepth =
+                      (passDs && !isAliasedAttachment(passEv, passEv.dsOwningTex) &&
+                       (ov & 0x10u) != 0u);
                 }
               }
 
@@ -1325,11 +1326,11 @@ public:
             for (std::size_t s = 0u; s < st.openRts.size(); ++s) {
               if (!st.openRts[s]) continue;
               const std::uint8_t bit = static_cast<std::uint8_t>(1u << s);
-              const bool omitted =
-                  st.preexistingOpen ? ((initialState.openColorOmittedMask & bit) != 0u)
-                                     : ((openEv.colorWrittenMask & bit) == 0u &&
-                                        (openEv.pendingClearAspects & 1u) == 0u &&
-                                        (st.openDs || (st.openRts.size() > 1u)));
+              const bool omitted = st.preexistingOpen
+                                       ? ((initialState.openColorOmittedMask & bit) != 0u)
+                                       : ((openEv.colorWrittenMask & bit) == 0u &&
+                                          (openEv.pendingClearAspects & 1u) == 0u &&
+                                          (st.openDs || (st.openRts.size() > 1u)));
               if (!omitted) openLiveAspects |= 1u;
             }
             if (st.openDs) {
@@ -1342,34 +1343,31 @@ public:
             }
           }
           const bool colorOk =
-              !wantColor || (st.rtsMatchOpen && (facts.backingPresentAspects & 1u) != 0u &&
-                             (!st.preexistingOpen ||
-                              !initialState.needsColorReopen(st.boundRtMask)));
-          const bool depthOk =
-              !wantDepth || (st.openDs && st.openDs == st.ds &&
-                             (facts.backingPresentAspects & 2u) != 0u &&
-                             facts.preservesUnclearedAspects &&
-                             (!st.preexistingOpen || initialState.openDsHasDepth));
+              !wantColor ||
+              (st.rtsMatchOpen && (facts.backingPresentAspects & 1u) != 0u &&
+               (!st.preexistingOpen || !initialState.needsColorReopen(st.boundRtMask)));
+          const bool depthOk = !wantDepth || (st.openDs && st.openDs == st.ds &&
+                                              (facts.backingPresentAspects & 2u) != 0u &&
+                                              facts.preservesUnclearedAspects &&
+                                              (!st.preexistingOpen || initialState.openDsHasDepth));
           const bool stencilOk =
               !wantStencil ||
               (st.openDs && st.openDs == st.ds && (facts.backingPresentAspects & 4u) != 0u &&
                facts.preservesUnclearedAspects &&
-               (!st.preexistingOpen || (initialState.openDsHasStencil &&
-                                        !initialState.openUnwrittenStencilElided)));
-          const bool noReadOnlyDs =
-              !(wantDepth || wantStencil) ||
-              (!st.preexistingOpen || !initialState.openDsHazardReadOnly);
+               (!st.preexistingOpen ||
+                (initialState.openDsHasStencil && !initialState.openUnwrittenStencilElided)));
+          const bool noReadOnlyDs = !(wantDepth || wantStencil) ||
+                                    (!st.preexistingOpen || !initialState.openDsHazardReadOnly);
           const bool noMixedSrgb =
               !wantColor ||
-              !(st.openSrgbWrite &&
-                (st.preexistingOpen ? initialState.openColorHasMixedSrgb
-                                    : facts.hasMixedSrgbCapability));
+              !(st.openSrgbWrite && (st.preexistingOpen ? initialState.openColorHasMixedSrgb
+                                                        : facts.hasMixedSrgbCapability));
           const bool canInPass = generated::canEmitInPassClearGuard(
               inPassClearSupported, st.passOpen && st.activePassEventIndex != kInvalidIndex, false,
-              hasActiveOcclusion(), clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk, depthOk,
-              stencilOk, noReadOnlyDs, noMixedSrgb);
-          const auto action = static_cast<generated::ClearLoweringAction>(
-              generated::decideClearLoweringAction(
+              hasActiveOcclusion(), clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk,
+              depthOk, stencilOk, noReadOnlyDs, noMixedSrgb);
+          const auto action =
+              static_cast<generated::ClearLoweringAction>(generated::decideClearLoweringAction(
                   inPassClearSupported, st.passOpen, fullCover, facts.preservesUnclearedAspects,
                   facts.requestedAspects, facts.backingPresentAspects, openLiveAspects, canInPass));
           if (action == generated::ClearLoweringAction::InPassClearDraw) {
@@ -1703,9 +1701,9 @@ public:
       return true;
     };
 
-    if (!lookaheadOnly && !scanChunk(slab, handles, recordCount, localBufferSnapshots,
-                                     localInStreamUploads, /*inLookahead=*/false,
-                                     localPrevalidated)) {
+    if (!lookaheadOnly &&
+        !scanChunk(slab, handles, recordCount, localBufferSnapshots, localInStreamUploads,
+                   /*inLookahead=*/false, localPrevalidated)) {
       return false;
     }
 
@@ -1768,8 +1766,8 @@ public:
   bool analyzeDeferredCloseLookahead(
       const DirectEncodeState& initialState, ResolveOwningTexIdFn&& resolveOwningTexId,
       ResolveSampledTexOwningIdFn&& resolveSampledTexOwningId,
-      ResolveSampledMaskFn&& resolveSampledMaskForShaders,
-      ResolveClearFactsFn&& resolveClearFacts, std::span<const ChunkLookaheadView> lookaheadChunks,
+      ResolveSampledMaskFn&& resolveSampledMaskForShaders, ResolveClearFactsFn&& resolveClearFacts,
+      std::span<const ChunkLookaheadView> lookaheadChunks,
       ResolveSurfaceIsMsaaFn&& resolveSurfaceIsMsaa = nullptr,
       ResolveSurfaceIsDiscardableFn&& resolveSurfaceIsDiscardable = nullptr,
       ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr,
@@ -1794,8 +1792,7 @@ public:
                  inPassQuerySupported, initialOcclusionQueryActive, /*localPrevalidated=*/true,
                  inPassClearSupported,
                  std::forward<ResolveClearRectsCoverFn>(resolveClearRectsCover),
-                 std::forward<ResolveFullscreenOverwriteFn>(resolveFullscreenOverwrite),
-                 fsScratch);
+                 std::forward<ResolveFullscreenOverwriteFn>(resolveFullscreenOverwrite), fsScratch);
   }
 
 private:

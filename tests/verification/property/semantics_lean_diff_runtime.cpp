@@ -720,9 +720,9 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     CHECK_EQ(static_cast<unsigned>(dxmt9::d3d9::generated::selectWsiAdapter(
                  c.ux != 0u, c.ow != 0u, c.es != 0u, c.lg != 0u, c.hl != 0u)),
              eAd);
-    CHECK_EQ(dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(c.es != 0u, c.lg != 0u,
-                                                                     c.ow != 0u),
-             eCp);
+    CHECK_EQ(
+        dxmt9::d3d9::generated::selectCurrentSurfaceProtocolOrd(c.es != 0u, c.lg != 0u, c.ow != 0u),
+        eCp);
     CHECK_EQ(static_cast<unsigned>(
                  dxmt9::wsi::selectSurfaceProtocol(c.es != 0u, c.lg != 0u, c.ow != 0u)),
              eCp);
@@ -1217,10 +1217,10 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
        1u, 0u, 800u, 600u,  800u, 600u, 80u,  80u,  800u, 600u, 80u,
        1u, 1u, 900u, 1000u, 100u, 100u, 0u,   1u,   1u,   1u,   0x8000000000000008ull,
        1u, 1u},
-      {0u,    0u,    1u,   0u,    1u,   3u,  1280u, 720u, 0u,    0u,   0u,  1u,
+      {0u,    0u,    1u,   0u,    1u,   3u,  1280u, 720u,  0u,    0u,   0u,  1u,
        1u,    1280u, 720u, 1280u, 720u, 80u, 80u,   1280u, 720u,  80u,  1u,  1u,
        2000u, 1000u, 500u, 10u,   3u,   4u,  1u,    1u,    4096u, 100u, 200u},
-      {0u,    0u,    1u,   0u,    1u,   3u,  1280u, 720u, 0u,    0u,   0u,  1u,
+      {0u,    0u,    1u,   0u,    1u,   3u,  1280u, 720u,  0u,    0u,   0u,  1u,
        0u,    1280u, 720u, 1280u, 720u, 80u, 80u,   1280u, 720u,  80u,  1u,  1u,
        2000u, 1000u, 500u, 10u,   3u,   4u,  1u,    1u,    4096u, 100u, 200u},
   };
@@ -1353,8 +1353,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
   };
   for (const auto& c : asyncPresentDeadlineMissCases) {
     cmds.push_back("ASYNC_PRESENT_DEADLINE_MISS " + std::to_string(c.hadAnchor) + " " +
-                   std::to_string(c.presentedTimeNs) + " " + std::to_string(c.targetVsyncNs) +
-                   " " + std::to_string(c.presentedDeltaNs) + " " + std::to_string(c.periodNs));
+                   std::to_string(c.presentedTimeNs) + " " + std::to_string(c.targetVsyncNs) + " " +
+                   std::to_string(c.presentedDeltaNs) + " " + std::to_string(c.periodNs));
   }
 
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
@@ -1575,11 +1575,11 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     unsigned eSplit = 99u;
     std::uint64_t eTarget = 99u;
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %" SCNu64, &eSplit, &eTarget), 2);
-    CHECK_EQ(pipeline::generated::shouldSplitPresentCommandBuffer(c.hasScene != 0u,
-                                                                  c.canCoalesce != 0u)
-                 ? 1u
-                 : 0u,
-             eSplit);
+    CHECK_EQ(
+        pipeline::generated::shouldSplitPresentCommandBuffer(c.hasScene != 0u, c.canCoalesce != 0u)
+            ? 1u
+            : 0u,
+        eSplit);
     CHECK_EQ(pipeline::generated::workerGpuInFlightPresentTarget(c.ord, c.maxInFlight), eTarget);
   }
 
@@ -1600,10 +1600,10 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64,
                          &eTarget, &eSleep, &eLead, &ePeriod),
              4);
-    const std::uint64_t period = pipeline::generated::refineAsyncPresentPeriodNs(
-        c.curPeriodNs, c.nomPeriodNs, c.obsDeltaNs);
-    const std::uint64_t lead = pipeline::generated::stepAsyncPresentLeadNs(
-        c.curLeadNs, c.emaBlitNs, period, c.missed != 0u);
+    const std::uint64_t period =
+        pipeline::generated::refineAsyncPresentPeriodNs(c.curPeriodNs, c.nomPeriodNs, c.obsDeltaNs);
+    const std::uint64_t lead = pipeline::generated::stepAsyncPresentLeadNs(c.curLeadNs, c.emaBlitNs,
+                                                                           period, c.missed != 0u);
     const std::uint64_t target = pipeline::generated::computeAsyncPresentTargetVsyncNs(
         c.nowNs, c.lastPresentedNs, c.lastScheduledNs, period);
     const std::uint64_t sleep =
@@ -1678,7 +1678,8 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     CHECK(pipeline::generated::shouldPromoteCompactedBaseBytes(1ull, 0ull, 0ull, 50ull));
     CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(49ull, 100ull, 0ull, 50ull));
     CHECK(pipeline::generated::shouldPromoteCompactedBaseBytes(50ull, 100ull, 0ull, 50ull));
-    CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(205808ull, 2460000ull, 0ull, 50ull));
+    CHECK(
+        !pipeline::generated::shouldPromoteCompactedBaseBytes(205808ull, 2460000ull, 0ull, 50ull));
     CHECK(!pipeline::generated::shouldPromoteCompactedBaseBytes(205808ull, 205808ull, 2097152ull,
                                                                 50ull));
     CHECK(pipeline::generated::shouldPromoteCompactedBaseBytes(2100000ull, 205808ull, 2097152ull,

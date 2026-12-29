@@ -2206,8 +2206,9 @@ Scene27Output runScene27InPassClearAndLookahead(PassLoweringMode mode, Scene27Ca
     append(qBegin, D9CCommandChunkWireQueryIssue{w.handle(q->wireIdentity), 2u});
     w.record(D9C_COMMAND_RECORD_QUERY_ISSUE, qBegin);
     emitDrawQuad(w, 0, 0, 16, kSize, 0.2f, 0xffff0000u);
-    emitClearRect(w, 2u, 0u, 1.0f, 0u,
-                  D9CRect{0, 0, static_cast<std::int32_t>(kSize), static_cast<std::int32_t>(kSize)});
+    emitClearRect(
+        w, 2u, 0u, 1.0f, 0u,
+        D9CRect{0, 0, static_cast<std::int32_t>(kSize), static_cast<std::int32_t>(kSize)});
     emitDrawQuad(w, 0, 0, 8, kSize, 0.7f, 0xff00ff00u);
     std::vector<std::byte> qEnd;
     append(qEnd, D9CCommandChunkWireQueryIssue{w.handle(q->wireIdentity), 1u});
@@ -2229,8 +2230,7 @@ Scene27Output runScene27InPassClearAndLookahead(PassLoweringMode mode, Scene27Ca
                      {core::RS_STENCIL_ENABLE, 0u}});
     emitClear(w, 3u, 0xff101010u, 1.0f, 0x00u);
     emitDrawQuad(w, 0, 0, static_cast<float>(kSize), static_cast<float>(kSize), 0.5f, 0xff404040u);
-    emitClearRect(w, 4u, 0u, 1.0f, 0x5au,
-                  D9CRect{8, 8, 24, 24});
+    emitClearRect(w, 4u, 0u, 1.0f, 0x5au, D9CRect{8, 8, 24, 24});
     emitRs(w, {{core::RS_STENCIL_ENABLE, 1u},
                {core::RS_STENCIL_FUNC, 3u /* EQUAL */},
                {core::RS_STENCIL_REF, 0x5au},
@@ -2275,8 +2275,9 @@ Scene27Output runScene27InPassClearAndLookahead(PassLoweringMode mode, Scene27Ca
   emitStretchRect(w1, rt.surf, f.backbuffer);
 
   Wire w2;
-  emitBindTargets(w2, rt.surf, ds,
-                  {{core::RS_CULL_MODE, 1u}, {core::RS_Z_ENABLE, 1u}, {core::RS_Z_WRITE_ENABLE, 1u}});
+  emitBindTargets(
+      w2, rt.surf, ds,
+      {{core::RS_CULL_MODE, 1u}, {core::RS_Z_ENABLE, 1u}, {core::RS_Z_WRITE_ENABLE, 1u}});
   emitClear(w2, 2u, 0u, 1.0f);
   f.commitChunk(w1);
   f.commitChunk(w2);
@@ -2754,9 +2755,9 @@ int main() {
 
   {
     const auto consA = runScene27InPassClearAndLookahead(PassLoweringMode::Conservative,
-                                                        Scene27Case::MidPassZOnlyAfterCullScissor);
+                                                         Scene27Case::MidPassZOnlyAfterCullScissor);
     const auto tbdrA = runScene27InPassClearAndLookahead(PassLoweringMode::Tbdr,
-                                                        Scene27Case::MidPassZOnlyAfterCullScissor);
+                                                         Scene27Case::MidPassZOnlyAfterCullScissor);
     checkExactParity("scene27a-mid-pass-z-only-cull-scissor", consA.scene, tbdrA.scene);
     check(tbdrA.scene.stats.openedPasses < consA.scene.stats.openedPasses,
           "TBDR kept mid-pass Z-only clear inside the open render pass");
@@ -2768,9 +2769,9 @@ int main() {
     checkExactParity("scene27b-mid-pass-subvp-color-ds-srgb", consB.scene, tbdrB.scene);
 
     const auto consC = runScene27InPassClearAndLookahead(PassLoweringMode::Conservative,
-                                                        Scene27Case::MidPassClearUnderOcclusion);
+                                                         Scene27Case::MidPassClearUnderOcclusion);
     const auto tbdrC = runScene27InPassClearAndLookahead(PassLoweringMode::Tbdr,
-                                                        Scene27Case::MidPassClearUnderOcclusion);
+                                                         Scene27Case::MidPassClearUnderOcclusion);
     checkExactParity("scene27c-mid-pass-clear-under-occlusion", consC.scene, tbdrC.scene);
     check(consC.occlusionSamples == tbdrC.occlusionSamples,
           "scene27c occlusion sample count matches Conservative bit-for-bit");
@@ -2821,18 +2822,22 @@ int main() {
                ((swiz & 0xffu) << 16) | (idx & 0x7ffu);
       };
       return {
-          0xFFFE0300u,  // vs_3_0
-          0x0200001Fu, dcl(0u, 0u), dst(1u, 0u),       // dcl_position v0
-          0x0200001Fu, dcl(5u, 0u), dst(1u, 1u),       // dcl_texcoord v1
-          0x0200001Fu, dcl(0u, 0u), dst(6u, 0u),       // dcl_position o0
-          0x0200001Fu, dcl(5u, 0u), dst(6u, 1u),       // dcl_texcoord o1
-          0x03000005u, dst(0u, 0u), src(2u, 1u), src(1u, 0u, 0x55u),  // mul r0, c1, v0.y
-          0x04000004u, dst(0u, 0u), src(2u, 0u), src(1u, 0u, 0x00u), src(0u, 0u),  // mad r0, c0, v0.x, r0
-          0x04000004u, dst(0u, 0u), src(2u, 2u), src(1u, 0u, 0xAAu), src(0u, 0u),  // mad r0, c2, v0.z, r0
-          0x04000004u, dst(6u, 0u), src(2u, 3u), src(1u, 0u, 0xFFu), src(0u, 0u),  // mad o0, c3, v0.w, r0
-          0x02000001u, dst(6u, 1u, 0xcu), src(2u, 4u, 0x44u),  // mov o1.zw, c4.xyxy
-          0x02000001u, dst(6u, 1u, 0x3u), src(1u, 1u, 0xe4u),  // mov o1.xy, v1.xyzw
-          0x0000FFFFu,  // end
+          0xFFFE0300u,                                         // vs_3_0
+          0x0200001Fu,        dcl(0u, 0u),       dst(1u, 0u),  // dcl_position v0
+          0x0200001Fu,        dcl(5u, 0u),       dst(1u, 1u),  // dcl_texcoord v1
+          0x0200001Fu,        dcl(0u, 0u),       dst(6u, 0u),  // dcl_position o0
+          0x0200001Fu,        dcl(5u, 0u),       dst(6u, 1u),  // dcl_texcoord o1
+          0x03000005u,        dst(0u, 0u),       src(2u, 1u),
+          src(1u, 0u, 0x55u),  // mul r0, c1, v0.y
+          0x04000004u,        dst(0u, 0u),       src(2u, 0u),
+          src(1u, 0u, 0x00u), src(0u, 0u),  // mad r0, c0, v0.x, r0
+          0x04000004u,        dst(0u, 0u),       src(2u, 2u),
+          src(1u, 0u, 0xAAu), src(0u, 0u),  // mad r0, c2, v0.z, r0
+          0x04000004u,        dst(6u, 0u),       src(2u, 3u),
+          src(1u, 0u, 0xFFu), src(0u, 0u),                            // mad o0, c3, v0.w, r0
+          0x02000001u,        dst(6u, 1u, 0xcu), src(2u, 4u, 0x44u),  // mov o1.zw, c4.xyxy
+          0x02000001u,        dst(6u, 1u, 0x3u), src(1u, 1u, 0xe4u),  // mov o1.xy, v1.xyzw
+          0x0000FFFFu,                                                // end
       };
     };
     const std::vector<D9CVertexElement> pos2UvDecl = {
@@ -2868,15 +2873,13 @@ int main() {
       sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texB));
       const unsigned vsIdx = vs ? w.handle(vs->wireIdentity) : kNull;
       const unsigned psIdx = ps ? w.handle(ps->wireIdentity) : kNull;
-      sections.push_back(arraySection(
-          D9C_COMMAND_CHUNK_SECTION_SHADER,
-          std::array<D9CCommandChunkWireShaderBinding, 2>{{{0u, 1u, vsIdx, 0u},
-                                                           {1u, 1u, psIdx, 0u}}}));
+      sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_SHADER,
+                                      std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                          {{0u, 1u, vsIdx, 0u}, {1u, 1u, psIdx, 0u}}}));
       const unsigned declIdx = decl ? w.handle(decl->wireIdentity) : kNull;
-      sections.push_back(section(
-          D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
-          D9CCommandChunkWireVertexInput{1u, D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION, 0u,
-                                         declIdx}));
+      sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+                                 D9CCommandChunkWireVertexInput{
+                                     1u, D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION, 0u, declIdx}));
       if (!rsList.empty()) {
         Section rsSec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
                       sizeof(D9CCommandChunkWireRenderState),
@@ -2971,8 +2974,7 @@ int main() {
     check(cons28b.pixels[leftOff28 + 0] != cons28b.pixels[rightOff28 + 0] ||
               cons28b.pixels[leftOff28 + 2] != cons28b.pixels[rightOff28 + 2],
           "scene28b preserved distinct left/right pixels");
-    check(tbdr28b.stats.fusedSubpasses == 1u,
-          "scene28b TBDR fused 1:1 ColMajorMat4 subpass");
+    check(tbdr28b.stats.fusedSubpasses == 1u, "scene28b TBDR fused 1:1 ColMajorMat4 subpass");
     check(tbdr28b.stats.elidedSubpassStores == 1u,
           "scene28b TBDR elided intermediate RT store on ColMajorMat4 subpass fusion");
   }

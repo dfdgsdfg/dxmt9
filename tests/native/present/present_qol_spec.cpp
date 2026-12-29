@@ -142,8 +142,7 @@ void testHudFormattingAndThrottle() {
   check(dxmt9::formatHudStatusName(false, true, true) == "dxmt9 Metal4/MSL | MetalFX | HDR",
         "modern status name must render MSL backend with active flags");
   check(dxmt9::formatHudVersionValue("") == "0.1.0", "empty version must fall back to 0.1.0");
-  check(dxmt9::formatHudVersionValue("v0.2.2") == "v0.2.2",
-        "short version must stay verbatim");
+  check(dxmt9::formatHudVersionValue("v0.2.2") == "v0.2.2", "short version must stay verbatim");
   check(dxmt9::formatHudVersionValue("v0.2.2-72-g3676afb21+") == "v0.2.2-72",
         "long git-describe version must trim commit hash suffix");
   check(dxmt9::formatHudActualFps(0ull) == "0.00", "zero centiFps formatting");
@@ -298,7 +297,8 @@ void testHudFormattingAndThrottle() {
     o.framebufferOnly = false;
     const std::string negFlags = dxmt9::formatHudOptionsValue(o);
     check(negFlags.size() <= 24u && negFlags.find("NoDisc") != std::string::npos &&
-              negFlags.find("NoUMA") != std::string::npos && negFlags.find("+1") != std::string::npos,
+              negFlags.find("NoUMA") != std::string::npos &&
+              negFlags.find("+1") != std::string::npos,
           "negative workaround flags pack cleanly with +N");
 
     o = {};
@@ -1027,8 +1027,8 @@ void testAsyncPresentHitchClassification() {
   ctrl.updateRefreshHz(60.0);
   ctrl.observeBlitCompleted(1'250'000ull);
   const auto firstObs = ctrl.observePresented(1'000'000'000ull, 1'000'000'000ull);
-  check(!firstObs.hadAnchor && firstObs.presentedDeltaNs == 0u &&
-            firstObs.blitNs == 1'250'000ull && !firstObs.missedDeadline,
+  check(!firstObs.hadAnchor && firstObs.presentedDeltaNs == 0u && firstObs.blitNs == 1'250'000ull &&
+            !firstObs.missedDeadline,
         "first observePresented must report hadAnchor=false and capture lastBlitNs");
   const auto secondObs = ctrl.observePresented(1'033'333'332ull, 1'016'666'666ull);
   check(secondObs.hadAnchor && secondObs.presentedDeltaNs == 33'333'332ull &&

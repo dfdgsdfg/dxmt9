@@ -120,9 +120,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
       } else if (encoder.state().passOpen) {
-        (void)encoder.finishDeferredPass(
-            ops, direct_wire::DirectDeferredCloseRequest{
-                     .reason = direct_wire::DeferredCloseReason::OrphanCb});
+        (void)encoder.finishDeferredPass(ops,
+                                         direct_wire::DirectDeferredCloseRequest{
+                                             .reason = direct_wire::DeferredCloseReason::OrphanCb});
         if (const auto deferredStencilElided = ops.takeDeferredUnwrittenStencilElided()) {
           passLoweringUnwrittenStencilElided_.fetch_add(deferredStencilElided,
                                                         std::memory_order_relaxed);
@@ -144,9 +144,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const auto loweringMode = passLoweringMode();
     std::array<direct_wire::ChunkLookaheadView, 12> deferredLookahead{};
     std::span<const direct_wire::ChunkLookaheadView> deferredLookaheadSpan{};
-    if (direct_wire::shouldPollDeferredCloseLookahead(
-            direct_wire::DeferredCloseReason::NormalFlush, loweringMode, encoder.state(),
-            resetPending)) {
+    if (direct_wire::shouldPollDeferredCloseLookahead(direct_wire::DeferredCloseReason::NormalFlush,
+                                                      loweringMode, encoder.state(),
+                                                      resetPending)) {
       (void)directEncodeQueue_.pollSharedCommandIngest();
       const std::size_t laCount =
           directEncodeQueue_.peekQueuedWireChunkLookahead(deferredLookahead);
@@ -154,14 +154,14 @@ void CommandQueue::runDirectWireEncodeLoop() {
           std::span<const direct_wire::ChunkLookaheadView>(deferredLookahead.data(), laCount);
     }
     direct_wire::DirectDeferredCloseStats deferredCloseStats{};
-    const bool passOk = encoder.finishDeferredPass(
-        ops,
-        direct_wire::DirectDeferredCloseRequest{
-            .reason = direct_wire::DeferredCloseReason::NormalFlush,
-            .passLoweringMode = loweringMode,
-            .resetPending = resetPending,
-            .freshLookaheadChunks = deferredLookaheadSpan},
-        &deferredOpenedPass, &deferredCloseStats);
+    const bool passOk =
+        encoder.finishDeferredPass(ops,
+                                   direct_wire::DirectDeferredCloseRequest{
+                                       .reason = direct_wire::DeferredCloseReason::NormalFlush,
+                                       .passLoweringMode = loweringMode,
+                                       .resetPending = resetPending,
+                                       .freshLookaheadChunks = deferredLookaheadSpan},
+                                   &deferredOpenedPass, &deferredCloseStats);
     if (deferredCloseStats.discardedColorStores != 0u) {
       passLoweringDiscardedColor_.fetch_add(deferredCloseStats.discardedColorStores,
                                             std::memory_order_relaxed);

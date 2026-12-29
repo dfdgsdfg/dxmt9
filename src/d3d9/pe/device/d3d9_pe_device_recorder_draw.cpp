@@ -103,8 +103,7 @@ std::size_t computePendingConstBytesPayload(const PeConstDirtySummary& dirtySumm
     bool chunkRetainedIndexBuffer, std::uint64_t sourceOrd, std::uint64_t recordOrd,
     PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt& receipt,
     const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads, std::uint32_t inlineVsFloatLimit,
-    std::uint32_t inlinePsFloatLimit,
-    std::span<const D9CCommandChunkWireUmaConstBank> umaBanks,
+    std::uint32_t inlinePsFloatLimit, std::span<const D9CCommandChunkWireUmaConstBank> umaBanks,
     const PeConstDirtySummary* dirtySummary, const D9CCommandChunkWireUmaUp* sharedUp) noexcept {
   return semanticOwner.tryAppendDirectSparseDrawRecord(
       producer, recordType, zeroDeltaHeader, peState, peConsts, peBindingView, true,
@@ -118,9 +117,8 @@ std::size_t computePendingConstBytesPayload(const PeConstDirtySummary& dirtySumm
     const dxmt9::d3d9::pe::PeShaderConstMeta& meta, PeConstDirtySummary& dirtySummary,
     dxmt9::d3d9::UmaConstRingAllocator& constAlloc, std::byte* constRingData,
     std::array<D9CCommandChunkWireUmaConstBank, dxmt9::d3d9::kUmaMaxBanksPerDraw>& umaBanks,
-    std::uint32_t& umaBankCount, bool count,
-    PeProductionSemanticRecorderState::CommandStats& stats, std::uint32_t& indexedInlineMask,
-    std::uint32_t& indexedFlatMask, bool& umaMiss) noexcept {
+    std::uint32_t& umaBankCount, bool count, PeProductionSemanticRecorderState::CommandStats& stats,
+    std::uint32_t& indexedInlineMask, std::uint32_t& indexedFlatMask, bool& umaMiss) noexcept {
   const auto& rng = dirtySummary.ranges[summaryIdx];
   if (!rng.active) return false;
   using dxmt9::d3d9::pe::PeFloatTransport;
@@ -138,8 +136,7 @@ std::size_t computePendingConstBytesPayload(const PeConstDirtySummary& dirtySumm
       umaMiss = true;
       return false;
     }
-    const std::uint32_t flatRegs =
-        dxmt9::d3d9::umaBankRegCount(stage, dxmt9::d3d9::kUmaFlatBank);
+    const std::uint32_t flatRegs = dxmt9::d3d9::umaBankRegCount(stage, dxmt9::d3d9::kUmaFlatBank);
     if (count) {
       indexedFlatMask |= 1u << stage;
       stats.constBytesWritten += static_cast<std::size_t>(flatRegs) * 16u;
@@ -236,9 +233,8 @@ D3D9DeviceImpl::tryAppendDrawInChunkFastNv(
   std::uint32_t indexedInlineMask = 0u;
   std::uint32_t indexedFlatMask = 0u;
   auto& constAlloc = sr->sharedConstRingAlloc;
-  const bool canUseUma =
-      sr->sharedConstRingActive && !sr->sharedConstRingFailStopped &&
-      sr->sharedConstRingHeader != nullptr && sr->sharedConstRingData != nullptr;
+  const bool canUseUma = sr->sharedConstRingActive && !sr->sharedConstRingFailStopped &&
+                         sr->sharedConstRingHeader != nullptr && sr->sharedConstRingData != nullptr;
 
   if ((dirtySummary.ranges[0].active || dirtySummary.ranges[3].active) && canUseUma) {
     std::byte* const constRingData = sr->sharedConstRingData;
@@ -1009,10 +1005,9 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
     }
     const auto* const source = semanticRecorderState_->stagedSparsePlan.source(access);
     if (!source) return false;
-    constantPayloadBytes =
-        dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(true, [&]() noexcept {
-          return dxmt9::d3d9::pe::sparseStatePlanConstantPayloadBytes(*source);
-        });
+    constantPayloadBytes = dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(true, [&]() noexcept {
+      return dxmt9::d3d9::pe::sparseStatePlanConstantPayloadBytes(*source);
+    });
     return true;
   });
   if (!built) return D3DERR_INVALIDCALL;

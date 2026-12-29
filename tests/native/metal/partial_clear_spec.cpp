@@ -356,18 +356,17 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
 }
 
 void testClearLoweringDecisionTableAndCoveringRects(dxmt9::CommandQueue& queue) {
-  using dxmt9::direct_wire::generated::ClearLoweringAction;
   using dxmt9::direct_wire::generated::clearCoversFullAttachment;
+  using dxmt9::direct_wire::generated::ClearLoweringAction;
   using dxmt9::direct_wire::generated::decideClearLoweringAction;
-  const auto decide = [](bool tbdr, bool passOpen, bool fullCover, bool preserves,
-                         std::uint8_t req, std::uint8_t backing, std::uint8_t live,
-                         bool canInPass) {
+  const auto decide = [](bool tbdr, bool passOpen, bool fullCover, bool preserves, std::uint8_t req,
+                         std::uint8_t backing, std::uint8_t live, bool canInPass) {
     return static_cast<ClearLoweringAction>(decideClearLoweringAction(
         tbdr, passOpen, fullCover, preserves, req, backing, live, canInPass));
   };
-  check(decide(true, false, true, true, 1u, 7u, 0u, false) ==
-            ClearLoweringAction::CoalesceLoadAction,
-        "closed full clear coalesces into load action");
+  check(
+      decide(true, false, true, true, 1u, 7u, 0u, false) == ClearLoweringAction::CoalesceLoadAction,
+      "closed full clear coalesces into load action");
   check(decide(true, false, false, true, 1u, 7u, 0u, false) ==
             ClearLoweringAction::CloseAndImmediateClear,
         "closed partial clear emits immediate clear");

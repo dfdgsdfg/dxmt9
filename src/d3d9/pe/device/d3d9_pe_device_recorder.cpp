@@ -353,8 +353,8 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
   const auto maxRecords = maxPendingCommandRecords();
   const auto maxBytes = maxPendingCommandBytes();
   if constexpr (constantFamily) {
-    const auto nvOutcome = tryAppendSemanticConstantInChunkFastNv(
-        type, bytes, maxRecords, maxBytes, semanticOwner, preparation);
+    const auto nvOutcome = tryAppendSemanticConstantInChunkFastNv(type, bytes, maxRecords, maxBytes,
+                                                                  semanticOwner, preparation);
     if (__builtin_expect(nvOutcome.isCommittedLocal(), 1)) {
       return S_OK;
     }

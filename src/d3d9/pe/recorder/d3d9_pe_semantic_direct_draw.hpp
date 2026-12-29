@@ -11,10 +11,13 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_BEGIN
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind producer, std::uint32_t recordType,
-                                  const D9CCommandChunkWireDrawHeader& drawHeader,
-                                  std::uint64_t sourceOrdinal,
-                                  std::uint64_t recordOrdinal) noexcept {
+inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<
+    MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+    MaxSparseValues>::tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind producer,
+                                                   std::uint32_t recordType,
+                                                   const D9CCommandChunkWireDrawHeader& drawHeader,
+                                                   std::uint64_t sourceOrdinal,
+                                                   std::uint64_t recordOrdinal) noexcept {
   lastAdmissionFailure_ = AdmissionFailure::None;
   if (!ready_) {
     lastAdmissionFailure_ = AdmissionFailure::Unavailable;
@@ -108,9 +111,9 @@ inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, M
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte* base,
-                                 std::uint32_t& cursor,
-                                 const D9CCommandChunkWireUmaUp& up) noexcept {
+inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    writeSharedUpSection(D9CCommandChunkWireSectionDesc& desc, std::byte* base,
+                         std::uint32_t& cursor, const D9CCommandChunkWireUmaUp& up) noexcept {
   desc = {.kind = D9C_COMMAND_CHUNK_SECTION_UMA_UP,
           .elementSize = sizeof(up),
           .count = 1u,
@@ -122,9 +125,10 @@ inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::clearUmaConstDirtyBatch(
-    PeConstShadowBlock& constants,
-    std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks) noexcept {
+inline void PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    clearUmaConstDirtyBatch(
+        PeConstShadowBlock& constants,
+        std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks) noexcept {
   if (umaConstBanks.empty()) return;
   bool vsNeedsRecompute = false;
   bool psNeedsRecompute = false;
@@ -146,10 +150,12 @@ template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBy
           std::size_t MaxRects, std::size_t MaxSparseValues>
 // Single non-templated wire-handle acquisition helper shared across all 5
 // resource kinds, replacing 5 duplicated ~700-instruction template lambdas.
-[[gnu::noinline]] inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::acquireWireHandleUnified(const PeWireObjectRef& ref,
-                                                DirectWireHandleScratch& scratch,
-                                                bool dedupChunkHandles,
-                                                std::uint32_t& outWireIndex) noexcept {
+[[gnu::noinline]] inline bool PeSemanticBatchOwner<
+    MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
+    MaxSparseValues>::acquireWireHandleUnified(const PeWireObjectRef& ref,
+                                               DirectWireHandleScratch& scratch,
+                                               bool dedupChunkHandles,
+                                               std::uint32_t& outWireIndex) noexcept {
   if (ref.object == nullptr) {
     outWireIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
     return true;
@@ -254,18 +260,20 @@ template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBy
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
 // wireRecords in one pass.
-inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendDirectSparseDrawRecord(
-    PeSemanticProducerKind producer, std::uint32_t recordType,
-    const D9CCommandChunkWireDrawHeader& drawHeader, PeHotStateShadow& shadow,
-    PeConstShadowBlock& constants, const PeBindingView& bindings, bool inlineConstDelta,
-    std::uint32_t unretainedNonNullStreamMask, bool indexBufferKnown,
-    std::uint64_t submittedIndexBufferWire, bool chunkRetainedIndexBuffer,
-    std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal, PeDirectSparseDrawReceipt& outReceipt,
-    const PeDrawPayloads& upPayloads, std::uint32_t vsFloatConstLimit,
-    std::uint32_t psFloatConstLimit,
-    std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks,
-    const PeConstDirtySummary* precomputedConsts,
-    const D9CCommandChunkWireUmaUp* sharedUp) noexcept {
+inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool
+PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    tryAppendDirectSparseDrawRecord(
+        PeSemanticProducerKind producer, std::uint32_t recordType,
+        const D9CCommandChunkWireDrawHeader& drawHeader, PeHotStateShadow& shadow,
+        PeConstShadowBlock& constants, const PeBindingView& bindings, bool inlineConstDelta,
+        std::uint32_t unretainedNonNullStreamMask, bool indexBufferKnown,
+        std::uint64_t submittedIndexBufferWire, bool chunkRetainedIndexBuffer,
+        std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
+        PeDirectSparseDrawReceipt& outReceipt, const PeDrawPayloads& upPayloads,
+        std::uint32_t vsFloatConstLimit, std::uint32_t psFloatConstLimit,
+        std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks,
+        const PeConstDirtySummary* precomputedConsts,
+        const D9CCommandChunkWireUmaUp* sharedUp) noexcept {
   outReceipt = {};
   lastAdmissionFailure_ = AdmissionFailure::None;
   if (!ready_) {
@@ -833,8 +841,10 @@ template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBy
 // Outlined slow path for handle-bearing or cold-state draws so the hot
 // no-handle path avoids allocating the 1,840 B `localHandles`/`StateCheckpoint`
 // stack frame on every draw.
-[[gnu::noinline]] inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendDirectSparseDrawRecordSlow(
-    const DirectDrawSlowParams& p, PeDirectSparseDrawReceipt& outReceipt) noexcept {
+[[gnu::noinline]] inline DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR bool
+PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    tryAppendDirectSparseDrawRecordSlow(const DirectDrawSlowParams& p,
+                                        PeDirectSparseDrawReceipt& outReceipt) noexcept {
   PeHotStateShadow& shadow = *p.shadow;
   PeConstShadowBlock& constants = *p.constants;
   const PeBindingView& bindings = *p.bindings;
@@ -1458,9 +1468,10 @@ template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBy
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ranges,
-                                       std::uint64_t newProducerCursor, std::uint64_t sourceOrdinal,
-                                       std::uint64_t recordOrdinal) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ranges,
+                                      std::uint64_t newProducerCursor, std::uint64_t sourceOrdinal,
+                                      std::uint64_t recordOrdinal) noexcept {
   lastAdmissionFailure_ = AdmissionFailure::None;
   if (!ready_) {
     lastAdmissionFailure_ = AdmissionFailure::Unavailable;
@@ -1555,12 +1566,13 @@ inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
-                                       std::uint32_t ringOffset, std::uint32_t byteSize,
-                                       std::uint32_t rowPitch, std::uint32_t width,
-                                       std::uint32_t height, std::uint64_t newProducerCursor,
-                                       std::uint64_t sourceOrdinal,
-                                       std::uint64_t recordOrdinal) noexcept {
+inline bool PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>::
+    tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
+                                      std::uint32_t ringOffset, std::uint32_t byteSize,
+                                      std::uint32_t rowPitch, std::uint32_t width,
+                                      std::uint32_t height, std::uint64_t newProducerCursor,
+                                      std::uint64_t sourceOrdinal,
+                                      std::uint64_t recordOrdinal) noexcept {
   lastAdmissionFailure_ = AdmissionFailure::None;
   if (!ready_) {
     lastAdmissionFailure_ = AdmissionFailure::Unavailable;

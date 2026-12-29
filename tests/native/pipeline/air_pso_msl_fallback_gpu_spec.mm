@@ -166,8 +166,7 @@ dxmt9::metal_base::MtlLibraryHandle buildStageInAirVertexLibrary(
 }
 
 dxmt9::pipeline::ShaderVariantKey makeBaseKey(u32 colorFormat, u32 depthFormat = 0u,
-                                              u32 sampleCount = 1u,
-                                              bool fragmentless = false) {
+                                              u32 sampleCount = 1u, bool fragmentless = false) {
   dxmt9::pipeline::ShaderVariantKey key{};
   key.vsIdentityHash = 0xfeed0001u;
   key.psIdentityHash = fragmentless ? 0u : 0xfeed0002u;
@@ -322,8 +321,7 @@ int main() {
       for (std::size_t i = 0u; i < pixels.size(); i += 4u) {
         check(std::abs(static_cast<int>(pixels[i + 0u]) - 64) <= 2 &&
                   std::abs(static_cast<int>(pixels[i + 1u]) - 128) <= 2 &&
-                  std::abs(static_cast<int>(pixels[i + 2u]) - 191) <= 2 &&
-                  pixels[i + 3u] == 255u,
+                  std::abs(static_cast<int>(pixels[i + 2u]) - 191) <= 2 && pixels[i + 3u] == 255u,
               "case 1: rendered pixel mismatch after MSL PSO fallback");
       }
 
@@ -390,7 +388,8 @@ int main() {
       // 6. Negative control: unbuildable sampleCount=64 fails both AIR and MSL PSO creation.
       const auto failsBeforeNeg = dxmt9::perf::test::snapshotPipelineBuildFailures();
       const auto statsBeforeNeg = cache.stageCacheStatsForTest();
-      auto keyBad = makeBaseKey(static_cast<u32>(MTLPixelFormatRGBA8Unorm), 0u, /*sampleCount=*/64u);
+      auto keyBad =
+          makeBaseKey(static_cast<u32>(MTLPixelFormatRGBA8Unorm), 0u, /*sampleCount=*/64u);
       auto pso6 = cache.getOrBuildDrawPipeline(mtlDevHandle, keyBad, ctxRawPull, nullptr).get();
       check(!pso6, "case 6: sampleCount=64 must fail both AIR and MSL PSO creation");
       const auto stats6 = cache.stageCacheStatsForTest();
@@ -405,8 +404,7 @@ int main() {
       cache.setAirPsoStageLibraryOverrideForTest({}, {});
       const auto statsBeforeHealthy = cache.stageCacheStatsForTest();
       auto keyHealthy = makeBaseKey(static_cast<u32>(MTLPixelFormatBGRA8Unorm));
-      auto pso7 =
-          cache.getOrBuildDrawPipeline(mtlDevHandle, keyHealthy, ctxRawPull, nullptr).get();
+      auto pso7 = cache.getOrBuildDrawPipeline(mtlDevHandle, keyHealthy, ctxRawPull, nullptr).get();
       check(bool(pso7), "case 7: healthy AIR PSO must succeed after clearing override");
       const auto stats7 = cache.stageCacheStatsForTest();
       check(stats7.airPsoMslFallbackAttempts == statsBeforeHealthy.airPsoMslFallbackAttempts,

@@ -264,12 +264,12 @@ void testConcurrentPublicLifecycleAndStPinCache() {
       while (!start.load(std::memory_order_acquire)) {
       }
       child.hdr.acquirePublicWithParents([]() noexcept {});
-      (void)child.hdr.releasePublicWithParents([]() noexcept {}, [&]() noexcept {
-        child.destroyCount.fetch_add(1u, std::memory_order_relaxed);
-      });
-      (void)child.hdr.releasePublicWithParents([]() noexcept {}, [&]() noexcept {
-        child.destroyCount.fetch_add(1u, std::memory_order_relaxed);
-      });
+      (void)child.hdr.releasePublicWithParents(
+          []() noexcept {},
+          [&]() noexcept { child.destroyCount.fetch_add(1u, std::memory_order_relaxed); });
+      (void)child.hdr.releasePublicWithParents(
+          []() noexcept {},
+          [&]() noexcept { child.destroyCount.fetch_add(1u, std::memory_order_relaxed); });
     });
 
     start.store(true, std::memory_order_release);

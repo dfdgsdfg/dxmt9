@@ -622,15 +622,15 @@ struct DirectMetalEncoder::ChunkSession {
         const bool colorOk = !wantColor || (state_.openRts == state_.renderTargets &&
                                             (facts.backingPresentAspects & 1u) != 0u &&
                                             !state_.needsColorReopen(boundRtMask));
-        const bool depthOk = !wantDepth || (state_.openDs && state_.openDs == state_.depthStencil &&
-                                            state_.openDsHasDepth &&
-                                            (facts.backingPresentAspects & 2u) != 0u &&
-                                            facts.preservesUnclearedAspects);
+        const bool depthOk =
+            !wantDepth ||
+            (state_.openDs && state_.openDs == state_.depthStencil && state_.openDsHasDepth &&
+             (facts.backingPresentAspects & 2u) != 0u && facts.preservesUnclearedAspects);
         const bool stencilOk =
-            !wantStencil || (state_.openDs && state_.openDs == state_.depthStencil &&
-                             state_.openDsHasStencil && !state_.openUnwrittenStencilElided &&
-                             (facts.backingPresentAspects & 4u) != 0u &&
-                             facts.preservesUnclearedAspects);
+            !wantStencil ||
+            (state_.openDs && state_.openDs == state_.depthStencil && state_.openDsHasStencil &&
+             !state_.openUnwrittenStencilElided && (facts.backingPresentAspects & 4u) != 0u &&
+             facts.preservesUnclearedAspects);
         const bool noReadOnlyDs = !(wantDepth || wantStencil) || !state_.openDsHazardReadOnly;
         const bool noMixedSrgb =
             !wantColor || !(state_.openPassSrgbWrite && state_.openColorHasMixedSrgb);
@@ -639,13 +639,12 @@ struct DirectMetalEncoder::ChunkSession {
             ops.hasActiveOcclusionQuery() || chunkHadInitialOcclusion,
             clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk, depthOk, stencilOk,
             noReadOnlyDs, noMixedSrgb);
-        const auto action = static_cast<generated::ClearLoweringAction>(
-            generated::decideClearLoweringAction(
+        const auto action =
+            static_cast<generated::ClearLoweringAction>(generated::decideClearLoweringAction(
                 inPassClearAllowed, state_.passOpen, fullCover, facts.preservesUnclearedAspects,
                 facts.requestedAspects, facts.backingPresentAspects, openLiveAspects, canInPass));
         if (action == generated::ClearLoweringAction::InPassClearDraw) {
-          const auto inPassRes =
-              ops.tryEmitInPassClear(state_, clear, clearRects, scissorEnabled);
+          const auto inPassRes = ops.tryEmitInPassClear(state_, clear, clearRects, scissorEnabled);
           if (inPassRes == InPassClearResult::Failed) return false;
           if (inPassRes == InPassClearResult::Handled) {
             ++result.inPassClears;
@@ -1679,8 +1678,7 @@ struct DirectMetalEncoder::ChunkSession {
           ops.supportsInPassQueries(), chunkHadInitialOcclusion, /*localPrevalidated=*/true,
           ops.supportsInPassClear() && !perNEnabled,
           [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
-              const D9CViewport& vp, const D9CRect& sc, bool scEn,
-              std::span<const D9CRect> rects) {
+              const D9CViewport& vp, const D9CRect& sc, bool scEn, std::span<const D9CRect> rects) {
             return ops.resolveClearRectsCoverAttachment(rts, ds, clearFlags, vp, sc, scEn, rects);
           },
           [&](const DirectEncodeState& fsState, std::uint32_t recType,
@@ -1774,9 +1772,9 @@ void DirectMetalEncoder::noteExternalRenderPassClosed() noexcept {
 }
 
 bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass) {
-  return finishDeferredPass(
-      ops, DirectDeferredCloseRequest{.reason = DeferredCloseReason::Conservative}, outOpenedPass,
-      nullptr);
+  return finishDeferredPass(ops,
+                            DirectDeferredCloseRequest{.reason = DeferredCloseReason::Conservative},
+                            outOpenedPass, nullptr);
 }
 
 bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops,
@@ -1793,8 +1791,7 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops,
       }
       inspectScratchState_->bindToCurrentThread();
       const bool built = passDag_.analyzeDeferredCloseLookahead(
-          state_,
-          [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+          state_, [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
           [&](core::Handle h) { return ops.resolveSampledTextureOwningId(h); },
           [&](core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
             return ops.resolveSampledTextureMaskForShaders(vs, ps, ffpStageMask);
@@ -1808,8 +1805,7 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops,
           [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
           ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery(), ops.supportsInPassClear(),
           [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
-              const D9CViewport& vp, const D9CRect& sc, bool scEn,
-              std::span<const D9CRect> rects) {
+              const D9CViewport& vp, const D9CRect& sc, bool scEn, std::span<const D9CRect> rects) {
             return ops.resolveClearRectsCoverAttachment(rts, ds, clearFlags, vp, sc, scEn, rects);
           },
           [&](const DirectEncodeState& fsState, std::uint32_t recType,
@@ -1831,9 +1827,9 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops,
             state_.pendingColorStoreMask);
         ops.closeRenderPassWithDiscard(dsDiscard, colorDiscard, perf::EncoderSplitReason::Final);
         if (outStats) {
-          const auto delta = computeCarriedDiscardCloseDelta(
-              state_.passOpen, dsDiscard, state_.pendingDsStoreMask, colorDiscard,
-              state_.pendingColorStoreMask);
+          const auto delta =
+              computeCarriedDiscardCloseDelta(state_.passOpen, dsDiscard, state_.pendingDsStoreMask,
+                                              colorDiscard, state_.pendingColorStoreMask);
           outStats->discardedColorStores += delta.colorCount;
           outStats->discardedDepthStores += delta.depthCount;
           outStats->discardedStencilStores += delta.stencilCount;

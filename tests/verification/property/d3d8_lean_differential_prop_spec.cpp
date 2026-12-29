@@ -202,8 +202,8 @@ std::string declErrStr(DeclError e) {
 }
 
 void testStateTranslateDifferential(LeanOracleClient& oracle) {
-  const std::array<std::uint32_t, 8> kSdkVals = {0u,   32u,  120u, 220u, 120u | kDebugInfoMask,
-                                                 220u | kDebugInfoMask, 221u, 0xFFFFFFFFu};
+  const std::array<std::uint32_t, 8> kSdkVals = {
+      0u, 32u, 120u, 220u, 120u | kDebugInfoMask, 220u | kDebugInfoMask, 221u, 0xFFFFFFFFu};
   for (const std::uint32_t v : kSdkVals) {
     CHECK_EQ(oracle.query("SDK_VER " + std::to_string(v)), bool01(validateSdkVersion(v)));
   }
@@ -219,7 +219,8 @@ void testStateTranslateDifferential(LeanOracleClient& oracle) {
 
   const std::array<std::uint32_t, 9> kRsVals = {0u, 10u, 22u, 30u, 40u, 47u, 153u, 164u, 200u};
   for (const std::uint32_t r : kRsVals) {
-    CHECK_EQ(oracle.query("RS_CLASS " + std::to_string(r)), rsActionStr(classifyD3d8RenderState(r)));
+    CHECK_EQ(oracle.query("RS_CLASS " + std::to_string(r)),
+             rsActionStr(classifyD3d8RenderState(r)));
   }
 
   for (std::uint32_t se = 1u; se <= 5u; ++se) {
@@ -257,9 +258,9 @@ void testStateTranslateDifferential(LeanOracleClient& oracle) {
 
   for (std::uint32_t s = 0u; s < 3u; ++s) {
     for (std::uint32_t d = 0u; d < 3u; ++d) {
-      CHECK_EQ(oracle.query("COPY_POOL " + std::to_string(s) + " " + std::to_string(d)),
-               copyPathStr(dispatchCopyRectsPool(static_cast<PoolKind>(s),
-                                                 static_cast<PoolKind>(d))));
+      CHECK_EQ(
+          oracle.query("COPY_POOL " + std::to_string(s) + " " + std::to_string(d)),
+          copyPathStr(dispatchCopyRectsPool(static_cast<PoolKind>(s), static_cast<PoolKind>(d))));
     }
   }
 
@@ -297,10 +298,9 @@ void testHandleAndDeclDifferential(LeanOracleClient& oracle) {
       cmd += " " + std::to_string(w);
     }
     const auto parsed = parseD3dvsd(decl);
-    const std::string local =
-        parsed ? ("ok " + std::to_string(parsed->elements.size()) + " " +
-                  std::to_string(parsed->consts.size()))
-               : ("err " + declErrStr(parsed.error()));
+    const std::string local = parsed ? ("ok " + std::to_string(parsed->elements.size()) + " " +
+                                        std::to_string(parsed->consts.size()))
+                                     : ("err " + declErrStr(parsed.error()));
     CHECK_EQ(oracle.query(cmd), local);
   }
 
@@ -358,8 +358,8 @@ void testExtraPureHelpers() {
   CHECK_EQ(parsed->elements.size(), 2u);
   CHECK_EQ(parsed->elements[1].offset, 12u);
 
-  const std::array<std::uint32_t, 5> kVs10 = {
-      0xFFFE0100u, 0x00000001u, 0xC00F0000u, 0x90E40000u, 0x0000FFFFu};
+  const std::array<std::uint32_t, 5> kVs10 = {0xFFFE0100u, 0x00000001u, 0xC00F0000u, 0x90E40000u,
+                                              0x0000FFFFu};
   const auto measured = measureD3d8ShaderDwords(kVs10.data(), true);
   CHECK(measured.has_value());
   CHECK_EQ(*measured, 5u);

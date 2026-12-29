@@ -951,7 +951,8 @@ std::optional<std::uint64_t> parseMaxCacheTotalMb(const char* env) noexcept {
 
 std::uint64_t resolveMaxCacheTotalBytes() {
   const auto env = util::getenvOptionalString("DXMT9_CACHE_MAX_TOTAL_MB");
-  const auto mb = parseMaxCacheTotalMb(env ? env->c_str() : nullptr).value_or(kDefaultMaxCacheTotalMb);
+  const auto mb =
+      parseMaxCacheTotalMb(env ? env->c_str() : nullptr).value_or(kDefaultMaxCacheTotalMb);
   if (mb == 0u) {
     return 0u;
   }

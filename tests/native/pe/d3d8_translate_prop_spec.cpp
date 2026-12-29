@@ -22,11 +22,11 @@ using namespace dxmt9::d3d8;
   std::abort();
 }
 
-#define CHECK(expr)         \
-  do {                      \
-    if (!(expr)) {          \
+#define CHECK(expr)          \
+  do {                       \
+    if (!(expr)) {           \
       fail(#expr, __LINE__); \
-    }                       \
+    }                        \
   } while (0)
 
 constexpr uint32_t makeStream(uint32_t stream) noexcept {
@@ -125,18 +125,12 @@ void testDeclAdversarialFuzz() {
 
 void testShaderMeasureAndDclSynthesis() {
   const std::array<uint32_t, 13> vs10 = {
-      kVs10Version,
-      kD3dsioComment | (1u << 16u),
-      kD3dsioEnd,
-      kD3dsioDef,
-      0x800F0000u,
-      0x3F800000u,
-      0u,
-      0u,
-      kD3dsioEnd,
-      0x00000001u,
-      0xC00F0000u,
-      0x90E40000u,
+      kVs10Version, kD3dsioComment | (1u << 16u),
+      kD3dsioEnd,   kD3dsioDef,
+      0x800F0000u,  0x3F800000u,
+      0u,           0u,
+      kD3dsioEnd,   0x00000001u,
+      0xC00F0000u,  0x90E40000u,
       kD3dsioEnd,
   };
   const auto len = measureD3d8ShaderDwords(vs10.data(), true, static_cast<uint32_t>(vs10.size()));

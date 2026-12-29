@@ -934,8 +934,8 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
     const CachedShaderUsage& vsUsage = resolveShaderUsage(vsRef, true);
     if (!vsUsage.vsPosTransform.isValid()) return 0u;
     vsPosXform = vsUsage.vsPosTransform;
-    vsSamplerMask = vsUsage.samplerMask & (((1u << kMaxVertexTextureSamplers) - 1u)
-                                           << kVertexTextureSampler0);
+    vsSamplerMask =
+        vsUsage.samplerMask & (((1u << kMaxVertexTextureSamplers) - 1u) << kVertexTextureSampler0);
   }
 
   // Feedback guard: never declare an RT or DS as full-overwrite load-DontCare
@@ -1113,8 +1113,7 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
     } else {
       float clip[4]{};
       if (!transformVsPosToClip(vsPosXform, vsMat, pos, clip)) return 0u;
-      if (vsPosXform.kind == VsPosTransformKind::DirectNdc &&
-          std::fabs(clip[3] - 1.0f) > 1.0e-5f) {
+      if (vsPosXform.kind == VsPosTransformKind::DirectNdc && std::fabs(clip[3] - 1.0f) > 1.0e-5f) {
         return 0u;
       }
       const float ndcX = clip[0] / clip[3];

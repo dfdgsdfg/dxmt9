@@ -1832,8 +1832,8 @@ void testLookaheadPendingClearTailAndCoveringRect() {
     st.discardDepthStencilOnPresent = false;
     const std::array<ChunkLookaheadView, 1> la{{c1.view()}};
     const bool built = dag.build(
-        std::span<const std::byte>(c0.chunk.slab.data(), c0.chunk.slab.size()),
-        c0.chunk.handles, c0.chunk.recordCount, st, true, false, 0u, false,
+        std::span<const std::byte>(c0.chunk.slab.data(), c0.chunk.slab.size()), c0.chunk.handles,
+        c0.chunk.recordCount, st, true, false, 0u, false,
         [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
         [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
         [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
@@ -1953,9 +1953,8 @@ void testDeferredCloseWithQueuedLookahead() {
             "deferred close lookahead neg2: conservative close mismatch");
   }
   // Negative 3: non-normal reasons and resetPending must stay conservative even with lookahead.
-  for (const auto reason :
-       {DeferredCloseReason::OrphanCb, DeferredCloseReason::CertifyBoundary,
-        DeferredCloseReason::NormalFlush}) {
+  for (const auto reason : {DeferredCloseReason::OrphanCb, DeferredCloseReason::CertifyBoundary,
+                            DeferredCloseReason::NormalFlush}) {
     const bool resetPending = (reason == DeferredCloseReason::NormalFlush);
     ChunkBuilder c0(0u, 1u);
     c0.bindTargets(0u, 4u);
@@ -1973,7 +1972,7 @@ void testDeferredCloseWithQueuedLookahead() {
     require(enc.encodeWireChunk(c0.chunk, ops, carry).succeeded && ops.passOpen,
             "deferred close policy neg3: Chunk 0 carry");
     require(!shouldPollDeferredCloseLookahead(reason, PassLoweringMode::Tbdr, enc.state(),
-                                               resetPending),
+                                              resetPending),
             "deferred close policy neg3: must not poll");
     const auto la1 = c1.view();
     DirectDeferredCloseStats stats{};
@@ -1985,8 +1984,8 @@ void testDeferredCloseWithQueuedLookahead() {
     };
     require(enc.finishDeferredPass(ops, req, nullptr, &stats),
             "deferred close policy neg3: finishDeferredPass");
-    require(!ops.passOpen && stats.discardedColorStores == 0u &&
-                stats.discardedDepthStores == 0u && stats.discardedStencilStores == 0u,
+    require(!ops.passOpen && stats.discardedColorStores == 0u && stats.discardedDepthStores == 0u &&
+                stats.discardedStencilStores == 0u,
             "deferred close policy neg3: non-normal/reset close must retain all stores");
     require(enc.encodeWireChunk(c1.chunk, ops, {}).succeeded && ops.sutMem == ops.refMem,
             "deferred close policy neg3: Chunk 1 memory mismatch");
@@ -2001,8 +2000,7 @@ void testDeferredCloseWithQueuedLookahead() {
   require(noPendingDelta.colorCount == 0u && noPendingDelta.depthCount == 0u &&
               noPendingDelta.stencilCount == 0u,
           "CountOnce: zero pending mask must yield zero delta");
-  require(fullDelta.colorCount == 2u && fullDelta.depthCount == 1u &&
-              fullDelta.stencilCount == 1u,
+  require(fullDelta.colorCount == 2u && fullDelta.depthCount == 1u && fullDelta.stencilCount == 1u,
           "CountOnce: expected masked color/depth/stencil counts");
 }
 

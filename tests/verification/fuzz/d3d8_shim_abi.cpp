@@ -199,7 +199,8 @@ bool runValidDeclAndShader(const Dxmt9D3d8ShimCommand& cmd, Dxmt9D3d8ShimResult&
   };
   {
     MeasureNoAlloc guard;
-    const auto len = measureD3d8ShaderDwords(vsCode.data(), true, static_cast<uint32_t>(vsCode.size()));
+    const auto len =
+        measureD3d8ShaderDwords(vsCode.data(), true, static_cast<uint32_t>(vsCode.size()));
     if (!len || *len != vsCode.size()) return false;
   }
   ++res.shader_valid;
@@ -221,7 +222,8 @@ bool runValidDeclAndShader(const Dxmt9D3d8ShimCommand& cmd, Dxmt9D3d8ShimResult&
   };
   {
     MeasureNoAlloc guard;
-    const auto len = measureD3d8ShaderDwords(psCode.data(), false, static_cast<uint32_t>(psCode.size()));
+    const auto len =
+        measureD3d8ShaderDwords(psCode.data(), false, static_cast<uint32_t>(psCode.size()));
     if (!len || *len != psCode.size()) return false;
   }
   ++res.shader_valid;
@@ -300,7 +302,8 @@ bool runMalformedFuzz(const Dxmt9D3d8ShimCommand& cmd, Dxmt9D3d8ShimResult& res)
         code = {kVs11Version, 0x80000001u, kD3dsioEnd, 0u};
       }
       MeasureNoAlloc guard;
-      if (measureD3d8ShaderDwords(code.data(), true, static_cast<uint32_t>(code.size())).has_value()) {
+      if (measureD3d8ShaderDwords(code.data(), true, static_cast<uint32_t>(code.size()))
+              .has_value()) {
         return false;
       }
       ++res.shader_rejected;
@@ -310,7 +313,8 @@ bool runMalformedFuzz(const Dxmt9D3d8ShimCommand& cmd, Dxmt9D3d8ShimResult& res)
       checkDecl = false;
       const uint32_t n = (cmd.b % 16u) + 1u;
       bad.reserve(n);
-      for (uint32_t i = 0u; i < n; ++i) bad.push_back(nextRng(rng));
+      for (uint32_t i = 0u; i < n; ++i)
+        bad.push_back(nextRng(rng));
       const auto r = parseD3dvsd(bad);
       if (r) {
         ++res.decl_valid;
@@ -395,11 +399,14 @@ bool runFormatAndStateChecks(const Dxmt9D3d8ShimCommand& cmd, Dxmt9D3d8ShimResul
       translateTssToSampler(1u).has_value()) {
     return false;
   }
-  if (dispatchCopyRectsPool(PoolKind::SystemMem, PoolKind::Default) != CopyRectsPath::UpdateSurface ||
-      dispatchCopyRectsPool(PoolKind::Default, PoolKind::Default) != CopyRectsPath::StretchRectNone ||
+  if (dispatchCopyRectsPool(PoolKind::SystemMem, PoolKind::Default) !=
+          CopyRectsPath::UpdateSurface ||
+      dispatchCopyRectsPool(PoolKind::Default, PoolKind::Default) !=
+          CopyRectsPath::StretchRectNone ||
       dispatchCopyRectsPool(PoolKind::Default, PoolKind::SystemMem) !=
           CopyRectsPath::GetRenderTargetData ||
-      dispatchCopyRectsPool(PoolKind::Managed, PoolKind::Default) != CopyRectsPath::CpuLockRectCopy) {
+      dispatchCopyRectsPool(PoolKind::Managed, PoolKind::Default) !=
+          CopyRectsPath::CpuLockRectCopy) {
     return false;
   }
   if (planSetRenderTarget(cmd.a, false, cmd.b) != cmd.a ||

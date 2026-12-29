@@ -443,9 +443,10 @@ struct PeConstShadowBlock {
            psConstF.dirtyRangeBelow(psFloatLimit, s, e) || psConstI.dirty() || psConstB.dirty();
   }
 
-  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR static void scanDirtySummarySlot(
-      PeConstDirtySummary& summary, std::uint32_t idx, const ConstShadow& s,
-      std::uint32_t limit) noexcept {
+  DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR static void scanDirtySummarySlot(PeConstDirtySummary& summary,
+                                                                     std::uint32_t idx,
+                                                                     const ConstShadow& s,
+                                                                     std::uint32_t limit) noexcept {
     std::uint32_t st = 0u;
     std::uint32_t en = 0u;
     if (s.dirtyRangeBelow(limit, st, en)) {

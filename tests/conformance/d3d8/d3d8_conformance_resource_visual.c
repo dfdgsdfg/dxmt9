@@ -102,7 +102,8 @@ void test_d3d8_image_surface_desc_and_copyrects(const struct d3d8_api* api) {
     CHECK_SUCCEEDED8(IDirect3DSurface8_LockRect(sys_a, &lr, NULL, 0));
     for (UINT y = 0; y < 16; ++y) {
       DWORD* row = (DWORD*)((BYTE*)lr.pBits + (size_t)y * (size_t)lr.Pitch);
-      for (UINT x = 0; x < 16; ++x) row[x] = 0xFF11AA55u;
+      for (UINT x = 0; x < 16; ++x)
+        row[x] = 0xFF11AA55u;
     }
     CHECK_SUCCEEDED8(IDirect3DSurface8_UnlockRect(sys_a));
 
@@ -178,11 +179,10 @@ void test_d3d8_indexed_base_vertex_and_visual_clear_draw(const struct d3d8_api* 
   CHECK_SUCCEEDED8(IDirect3DIndexBuffer8_Unlock(ib));
 
   static const DWORD kDecl[] = {
-      D3DVSD_STREAM(0),
-      D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
-      D3DVSD_SKIP(1),
-      D3DVSD_CONST(0, 1),
-      0x00000000u, 0x3F800000u, 0x00000000u, 0x3F800000u, /* green (0,1,0,1) */
+      D3DVSD_STREAM(0), D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
+      D3DVSD_SKIP(1),   D3DVSD_CONST(0, 1),
+      0x00000000u,      0x3F800000u,
+      0x00000000u,      0x3F800000u, /* green (0,1,0,1) */
       D3DVSD_END(),
   };
 
@@ -198,8 +198,7 @@ void test_d3d8_indexed_base_vertex_and_visual_clear_draw(const struct d3d8_api* 
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetVertexShader(dev, vs));
   CHECK_SUCCEEDED8(IDirect3DDevice8_SetPixelShader(dev, ps));
 
-  CHECK_SUCCEEDED8(
-      IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFFFF0000u, 1.0f, 0));
+  CHECK_SUCCEEDED8(IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xFFFF0000u, 1.0f, 0));
   CHECK_SUCCEEDED8(IDirect3DDevice8_BeginScene(dev));
   CHECK_SUCCEEDED8(IDirect3DDevice8_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, 0, 3, 0, 1));
   CHECK_SUCCEEDED8(IDirect3DDevice8_EndScene(dev));

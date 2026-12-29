@@ -293,12 +293,11 @@ void testHdrAndClockPacingConfig() {
 
   // HedgehogWSI-inspired default-on asyncPresent & opt-in lowLatencyPacer config keys.
   const auto defCfg = dxmt9::util::parseRuntimeConfig("", "", "game.exe", nullptr, nullptr);
-  check(
-      defCfg.asyncPresent && defCfg.asyncPresentDisplaySync &&
-          defCfg.lowLatencyPacer ==
-              static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
-      "asyncPresent and asyncPresentDisplaySync must default on and lowLatencyPacer must default "
-      "to off");
+  check(defCfg.asyncPresent && defCfg.asyncPresentDisplaySync &&
+            defCfg.lowLatencyPacer ==
+                static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
+        "asyncPresent and asyncPresentDisplaySync must default on and lowLatencyPacer must default "
+        "to off");
 
   std::vector<std::string> asyncWarnings;
   const auto asyncCfg = dxmt9::util::parseRuntimeConfig(

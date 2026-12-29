@@ -184,8 +184,7 @@ void testDynamicMirrorLockPlanPolicy() {
   // Non-mirrored fast paths remain on DirectRing / StagedDynamic / SyncBackend.
   for (std::uint32_t flags : {kDiscard, kNoOverwrite, kReadOnly, kDiscard | kNoOverwrite,
                               kDiscard | kReadOnly, kDiscard | kNoOverwrite | kReadOnly}) {
-    const auto p =
-        planPeDynamicMirrorLock(false, kPoolDefault, kUsageDynamic, true, true, flags);
+    const auto p = planPeDynamicMirrorLock(false, kPoolDefault, kUsageDynamic, true, true, flags);
     check(!p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock &&
               !p.restrictMappedToLockRange,
           "non-mirrored fast-path flags must not promote to DynamicMirror");
@@ -201,22 +200,19 @@ void testDynamicMirrorLockPlanPolicy() {
 
   // Already-mirrored behavior across all lock intents.
   for (std::uint32_t flags : {0u, kDiscard}) {
-    const auto p =
-        planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
+    const auto p = planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
     check(p.useMirror && p.writable && p.uploadOnUnlock && p.fullRenameOnUnlock &&
               !p.restrictMappedToLockRange,
           "mirrored SyncWrite/DISCARD uses full rename upload without restricting mapping");
   }
   for (std::uint32_t flags : {kNoOverwrite, kDiscard | kNoOverwrite}) {
-    const auto p =
-        planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
+    const auto p = planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
     check(p.useMirror && p.writable && p.uploadOnUnlock && !p.fullRenameOnUnlock &&
               p.restrictMappedToLockRange,
           "mirrored NOOVERWRITE uses range upload and restricts mapping to lock range");
   }
   for (std::uint32_t flags : {kReadOnly, kDiscard | kReadOnly, kNoOverwrite | kReadOnly}) {
-    const auto p =
-        planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
+    const auto p = planPeDynamicMirrorLock(true, kPoolDefault, kUsageDynamic, true, true, flags);
     check(p.useMirror && !p.writable && !p.uploadOnUnlock && !p.fullRenameOnUnlock &&
               !p.restrictMappedToLockRange,
           "mirrored READONLY reads mirror without uploading or restricting mapping");
@@ -248,8 +244,8 @@ void testDirectRingLockPlanPolicy() {
   check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, kReadOnly) ==
             PeDirectRingLockAction::ReadActiveSlab,
         "active DirectRing serves READONLY from active slab");
-  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true,
-                             kDiscard | kReadOnly) == PeDirectRingLockAction::ReadActiveSlab,
+  check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, kDiscard | kReadOnly) ==
+            PeDirectRingLockAction::ReadActiveSlab,
         "active DirectRing prioritizes READONLY over DISCARD");
   check(planPeDirectRingLock(kPoolDefault, kUsageDynamic, true, true, true, kNoOverwrite) ==
             PeDirectRingLockAction::WriteActiveSlabNoOverwrite,

@@ -96,8 +96,8 @@ void test_d3d8_caps_clamping_and_multisample(const struct d3d8_api* api) {
   D3DDISPLAYMODE dm;
   memset(&dm, 0, sizeof(dm));
   if (SUCCEEDED(IDirect3D8_GetAdapterDisplayMode(d3d, D3DADAPTER_DEFAULT, &dm))) {
-    CHECK_SUCCEEDED8(IDirect3D8_CheckDeviceMultiSampleType(
-        d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, dm.Format, TRUE, D3DMULTISAMPLE_NONE));
+    CHECK_SUCCEEDED8(IDirect3D8_CheckDeviceMultiSampleType(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
+                                                           dm.Format, TRUE, D3DMULTISAMPLE_NONE));
   }
 
   /* Upstream WineD3D baseline is a FIXME stub returning WINED3D_OK. */

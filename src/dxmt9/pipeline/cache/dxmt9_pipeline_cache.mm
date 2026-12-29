@@ -291,14 +291,13 @@ void logAirPsoFallbackOnce(const ShaderVariantKey& airKey, const ShaderVariantKe
   if (!shouldLog) {
     return;
   }
-  util::logf(util::LogLevel::Warn, "dxmt9-pipeline-cache",
-             "air render PSO failed; recovered via MSL fallback: "
-             "air_variant=0x%llx msl_variant=0x%llx color0fmt=%u depthfmt=%u stencilfmt=%u",
-             static_cast<unsigned long long>(airKey.hash),
-             static_cast<unsigned long long>(mslKey.hash),
-             static_cast<unsigned>(mslKey.colorFormats[0]),
-             static_cast<unsigned>(mslKey.depthFormat),
-             static_cast<unsigned>(mslKey.stencilFormat));
+  util::logf(
+      util::LogLevel::Warn, "dxmt9-pipeline-cache",
+      "air render PSO failed; recovered via MSL fallback: "
+      "air_variant=0x%llx msl_variant=0x%llx color0fmt=%u depthfmt=%u stencilfmt=%u",
+      static_cast<unsigned long long>(airKey.hash), static_cast<unsigned long long>(mslKey.hash),
+      static_cast<unsigned>(mslKey.colorFormats[0]), static_cast<unsigned>(mslKey.depthFormat),
+      static_cast<unsigned>(mslKey.stencilFormat));
 }
 
 }  // namespace
@@ -850,12 +849,12 @@ std::optional<MslShaderPair> buildMslShaderPair(
   if (!dumpDirSet && shaderSource.vertexShader.isBytecode() &&
       (shaderSource.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
     if (!cachedVsIrEntry) {
-      cachedVsIrEntry = getOrBuildStageIr(stageCache, true, shaderSource.vertexShader,
-                                          shaderSource);
+      cachedVsIrEntry =
+          getOrBuildStageIr(stageCache, true, shaderSource.vertexShader, shaderSource);
     }
     if (!shaderSource.fragmentlessDepthOnly && !cachedFsIrEntry) {
-      cachedFsIrEntry = getOrBuildStageIr(stageCache, false, shaderSource.pixelShader,
-                                          shaderSource);
+      cachedFsIrEntry =
+          getOrBuildStageIr(stageCache, false, shaderSource.pixelShader, shaderSource);
     }
     if (cachedVsIrEntry && !cachedVsIrEntry->decoded.instructions.empty() &&
         (shaderSource.fragmentlessDepthOnly ||
@@ -1305,8 +1304,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
   };
 
   auto buildMslArtifact = [&]() -> std::optional<CompiledDrawShaderArtifact> {
-    auto pair =
-        buildMslShaderPair(stageCache_.get(), shaderSource, key.hash, cachedVsIrEntry, cachedFsIrEntry);
+    auto pair = buildMslShaderPair(stageCache_.get(), shaderSource, key.hash, cachedVsIrEntry,
+                                   cachedFsIrEntry);
     if (!pair) {
       return std::nullopt;
     }
@@ -1486,10 +1485,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       }
       return stages;
     };
-    auto buildDrawPso = [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot,
-                         allowPrewarmArchive, vdOpt, makeDrawStages,
-                         airFallback =
-                             std::move(airFallbackCtx)]() mutable -> metal_base::MtlRenderPipelineHandle {
+    auto buildDrawPso =
+        [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot, allowPrewarmArchive,
+         vdOpt, makeDrawStages,
+         airFallback = std::move(airFallbackCtx)]() mutable -> metal_base::MtlRenderPipelineHandle {
       auto vsLib = vertexLibrary.get();
       metal_base::MtlLibraryHandle fsLib{};
       if (!sourceKey.fragmentlessDepthOnly) {
@@ -1563,7 +1562,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
             traceDrawPipelineBuild("before-air-fallback-msl-pso", mslKey, mslSourceHash);
             archiveHit = false;
             pso = compileRenderPipelineWithArchiveLookup(device, mslStages, mslInfo, archiveRef,
-                                                       archiveHit, vdOpt ? &*vdOpt : nullptr);
+                                                         archiveHit, vdOpt ? &*vdOpt : nullptr);
             traceDrawPipelineBuild(
                 pso ? "after-air-fallback-msl-pso-ok" : "after-air-fallback-msl-pso-fail", mslKey,
                 mslSourceHash);
@@ -1596,8 +1595,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
           archive_prewarm::noteArchiveEntryCompiled();
         }
       }
-      traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail", effectiveKey,
-                             effectiveKey.vertexSourceHash ^ (effectiveKey.fragmentSourceHash << 1u));
+      traceDrawPipelineBuild(
+          pso ? "after-render-pso-ok" : "after-render-pso-fail", effectiveKey,
+          effectiveKey.vertexSourceHash ^ (effectiveKey.fragmentSourceHash << 1u));
       if (!pso) {
         countPipelineBuildFailure(failureStage);
         logPipelineBuildFailureOnce(failureStageName, effectiveKey, failureSourceHash);
@@ -1608,12 +1608,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         @autoreleasepool {
           metal_direct::setPipelineLabelDirect(
               pso,
-              [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03llx_msaa%u_color0fmt%u%s",
-                                         static_cast<unsigned long long>(effectiveKey.hash),
-                                         static_cast<unsigned long long>(effectiveKey.vsOutLayoutKey),
-                                         static_cast<unsigned>(std::max(1u, effectiveKey.sampleCount)),
-                                         static_cast<unsigned>(effectiveKey.colorFormats[0]),
-                                         usedMslPsoFallback ? "_mslfb" : ""]);
+              [NSString
+                  stringWithFormat:@"pso_draw_h0x%llx_vso0x%03llx_msaa%u_color0fmt%u%s",
+                                   static_cast<unsigned long long>(effectiveKey.hash),
+                                   static_cast<unsigned long long>(effectiveKey.vsOutLayoutKey),
+                                   static_cast<unsigned>(std::max(1u, effectiveKey.sampleCount)),
+                                   static_cast<unsigned>(effectiveKey.colorFormats[0]),
+                                   usedMslPsoFallback ? "_mslfb" : ""]);
         }
       }
       return pso;

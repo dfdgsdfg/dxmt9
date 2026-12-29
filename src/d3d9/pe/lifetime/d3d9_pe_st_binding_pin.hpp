@@ -61,8 +61,7 @@ public:
 
   PeStBindingPinCache() noexcept = default;
   explicit PeStBindingPinCache(EpochForTesting testingEpoch) noexcept
-      : currentEpoch_(
-            testingEpoch.value == 0u ? 1u : (testingEpoch.value & ~kKeepBit)) {}
+      : currentEpoch_(testingEpoch.value == 0u ? 1u : (testingEpoch.value & ~kKeepBit)) {}
 
   PeStBindingPinCache(const PeStBindingPinCache&) = delete;
   PeStBindingPinCache& operator=(const PeStBindingPinCache&) = delete;
@@ -137,8 +136,7 @@ public:
   }
 
   template <typename MarkLiveBorrowedFn, typename ReleasePrivateFn>
-  void endEpoch(MarkLiveBorrowedFn&& markLiveBorrowed,
-                ReleasePrivateFn&& releasePrivate) noexcept {
+  void endEpoch(MarkLiveBorrowedFn&& markLiveBorrowed, ReleasePrivateFn&& releasePrivate) noexcept {
     if (entries_.empty()) {
       advanceEpochNoEntries();
       return;

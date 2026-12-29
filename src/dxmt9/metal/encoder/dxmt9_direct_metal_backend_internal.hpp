@@ -570,8 +570,8 @@ private:
 
   [[gnu::noinline]] const core::FfpVertexKey& resolveCachedFfpVertexKey(
       const DirectEncodeState& s) noexcept;
-  [[gnu::noinline]] const core::FfpPixelKey& resolveCachedFfpPixelKey(
-      const DirectEncodeState& s, bool isPointPrim) noexcept;
+  [[gnu::noinline]] const core::FfpPixelKey& resolveCachedFfpPixelKey(const DirectEncodeState& s,
+                                                                      bool isPointPrim) noexcept;
   [[gnu::noinline]] bool resolveDrawPipelineSlow(
       const DirectEncodeState& s, const D9CCommandChunkWireDrawHeader& draw,
       const std::array<std::uint32_t, 4>& formats, const shaders::VertexDescriptorSpec& stageInSpec,

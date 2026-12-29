@@ -127,7 +127,8 @@ FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool,
   std::array<std::uint8_t, kMaxTextures> shapes{};
   for (unsigned i = 0; i < kMaxTextureStages; ++i) {
     if (const auto* texture = pool.findTexture(s.textures[i].value, texCache)) {
-      shapes[i] = static_cast<std::uint8_t>(1u | ((static_cast<u32>(texture->desc.type) & 0x7u) << 1u));
+      shapes[i] =
+          static_cast<std::uint8_t>(1u | ((static_cast<u32>(texture->desc.type) & 0x7u) << 1u));
     }
   }
   return pixelKeyFromShapes(s, shapes, isPointPrimitive);

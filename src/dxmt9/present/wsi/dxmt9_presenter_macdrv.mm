@@ -134,11 +134,10 @@ extern "C" obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t devi
           ? macdrv_functions->macdrv_view_create_metal_view
           : resolveMacdrvSymbol<macdrv_metal_view (*)(macdrv_view, macdrv_metal_device)>(
                 "macdrv_view_create_metal_view");
-  auto pfn_get_metal_layer =
-      (macdrv_functions && macdrv_functions->macdrv_view_get_metal_layer)
-          ? macdrv_functions->macdrv_view_get_metal_layer
-          : resolveMacdrvSymbol<macdrv_metal_layer (*)(macdrv_metal_view)>(
-                "macdrv_view_get_metal_layer");
+  auto pfn_get_metal_layer = (macdrv_functions && macdrv_functions->macdrv_view_get_metal_layer)
+                                 ? macdrv_functions->macdrv_view_get_metal_layer
+                                 : resolveMacdrvSymbol<macdrv_metal_layer (*)(macdrv_metal_view)>(
+                                       "macdrv_view_get_metal_layer");
 
   if (!pfn_get_win_data || !pfn_release_win_data || !pfn_create_metal_view ||
       !pfn_get_metal_layer) {
@@ -296,11 +295,10 @@ bool hasLegacyMacdrvExports() noexcept {
           ? macdrv_functions->macdrv_view_create_metal_view
           : resolveMacdrvSymbol<macdrv_metal_view (*)(macdrv_view, macdrv_metal_device)>(
                 "macdrv_view_create_metal_view");
-  const auto pfnGetLayer =
-      (macdrv_functions && macdrv_functions->macdrv_view_get_metal_layer)
-          ? macdrv_functions->macdrv_view_get_metal_layer
-          : resolveMacdrvSymbol<macdrv_metal_layer (*)(macdrv_metal_view)>(
-                "macdrv_view_get_metal_layer");
+  const auto pfnGetLayer = (macdrv_functions && macdrv_functions->macdrv_view_get_metal_layer)
+                               ? macdrv_functions->macdrv_view_get_metal_layer
+                               : resolveMacdrvSymbol<macdrv_metal_layer (*)(macdrv_metal_view)>(
+                                     "macdrv_view_get_metal_layer");
   return pfnCreateDev && pfnGetWinData && pfnCreateView && pfnGetLayer;
 }
 
@@ -394,8 +392,8 @@ OwnedAcquireResult acquireOwnedLayerOnMainThread(u64 hwnd) noexcept {
     if (!devHandle) {
       return {};
     }
-    id metalView = reinterpret_cast<NewMetalViewFn>(objc_msgSend)(
-        contentView, selNewMetalView, reinterpret_cast<id>(devHandle));
+    id metalView = reinterpret_cast<NewMetalViewFn>(objc_msgSend)(contentView, selNewMetalView,
+                                                                  reinterpret_cast<id>(devHandle));
     if (!metalView) {
       NSObject_release(devHandle);
       return {};
@@ -573,8 +571,8 @@ LayerAcquisition acquireOwnedLayerForHwnd(u64 hwnd, u64 seqId) {
   }
   traceEvent("owned-layer.ok", seqId, hwnd);
   LayerAcquisition result{};
-  result.state = OwnedCocoaLayer{acquired.layerHandle, acquired.metalViewHandle,
-                                 acquired.metalDeviceHandle};
+  result.state =
+      OwnedCocoaLayer{acquired.layerHandle, acquired.metalViewHandle, acquired.metalDeviceHandle};
   return result;
 }
 

@@ -921,7 +921,8 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
       meta[i] = DirectRingSlabMetalMeta{
           .backingIdentity = entry.buffer.handle,
           .gpuAddress = entry.gpuAddress,
-          .contentsAddress = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.contents)),
+          .contentsAddress =
+              static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.contents)),
           .subOffset = entry.subOffset,
       };
     }

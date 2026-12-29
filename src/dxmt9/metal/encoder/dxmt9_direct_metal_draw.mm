@@ -1298,8 +1298,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   std::optional<DirectPsoInputs> memoInputs;
   if (needsPipeline && psoMemoEnabled_ && !useMeshEmulation && !activeFusedSubpassActive_ &&
       !psoCacheDiagnosticsEnabled_) {
-    const core::FfpVertexKey* ffpVsPtr =
-        s.vertexShader ? nullptr : &resolveCachedFfpVertexKey(s);
+    const core::FfpVertexKey* ffpVsPtr = s.vertexShader ? nullptr : &resolveCachedFfpVertexKey(s);
     const core::FfpPixelKey* ffpPsPtr =
         s.pixelShader ? nullptr : &resolveCachedFfpPixelKey(s, isPointPrim);
     const DirectPsoDrawContext context{

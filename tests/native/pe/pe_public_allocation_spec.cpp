@@ -104,19 +104,19 @@ void testProductionDrawCandidateBindings() {
           "production draw entry is present for the binding audit");
     const std::size_t publicNext =
         publicOwner.find("HRESULT STDMETHODCALLTYPE ", publicBegin + signature.size());
-    const std::string publicBody = publicOwner.substr(
-        publicBegin, publicNext == std::string::npos ? std::string::npos : publicNext - publicBegin);
+    const std::string publicBody =
+        publicOwner.substr(publicBegin, publicNext == std::string::npos ? std::string::npos
+                                                                        : publicNext - publicBegin);
     if (!binding.wrapperName.empty()) {
       check(publicBody.find(binding.wrapperName) != std::string::npos,
             "DrawPrimitive routes through the shared draw core");
-      const std::size_t wrapperBegin = source.find(std::string("HRESULT ") +
-                                                   std::string(binding.wrapperName));
-      check(wrapperBegin != std::string::npos,
-            "shared draw core is present for the binding audit");
+      const std::size_t wrapperBegin =
+          source.find(std::string("HRESULT ") + std::string(binding.wrapperName));
+      check(wrapperBegin != std::string::npos, "shared draw core is present for the binding audit");
       const std::size_t wrapperNext = source.find("HRESULT STDMETHODCALLTYPE ", wrapperBegin);
-      const std::string wrapperBody = source.substr(
-          wrapperBegin,
-          wrapperNext == std::string::npos ? std::string::npos : wrapperNext - wrapperBegin);
+      const std::string wrapperBody = source.substr(wrapperBegin, wrapperNext == std::string::npos
+                                                                      ? std::string::npos
+                                                                      : wrapperNext - wrapperBegin);
       check(wrapperBody.find(binding.slowHelperName) != std::string::npos,
             "shared draw core routes its SWVP tail through the outlined slow helper");
     } else {

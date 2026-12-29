@@ -51,8 +51,8 @@ extern "C" IDirect3D8* WINAPI Direct3DCreate8(UINT sdkVersion) {
   return factory;
 }
 
-extern "C" HRESULT WINAPI ValidatePixelShader(const DWORD* pPixelShader, const D3DCAPS8*,
-                                              BOOL, char** ppErrors) {
+extern "C" HRESULT WINAPI ValidatePixelShader(const DWORD* pPixelShader, const D3DCAPS8*, BOOL,
+                                              char** ppErrors) {
   if (ppErrors) {
     *ppErrors = nullptr;
   }

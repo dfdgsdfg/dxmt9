@@ -734,9 +734,10 @@ bool Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
 }
 
 namespace {
-std::pair<std::uint32_t, std::uint32_t> resolveMetalFxLayerDims(
-    std::uint32_t width, std::uint32_t height, const util::RuntimeConfig& cfg,
-    bool metalFxSupported) noexcept {
+std::pair<std::uint32_t, std::uint32_t> resolveMetalFxLayerDims(std::uint32_t width,
+                                                                std::uint32_t height,
+                                                                const util::RuntimeConfig& cfg,
+                                                                bool metalFxSupported) noexcept {
   if (!metalFxSupported) {
     return {width, height};
   }
@@ -1538,13 +1539,13 @@ Presenter::EncodeResult Presenter::encodePreparedCommandsMetal4(
       if (outPresent.usedAsyncLatestFrame) {
         snap.kind = prepared.layerDisplaySyncEnabled ? HudPresentKind::AsyncDisplaySync
                                                      : HudPresentKind::AsyncUnsynced;
-        snap.targetHz =
-            prepared.layerDisplaySyncEnabled ? safeRefreshHzU32(prepared.displayCaps.refreshHz) : 0u;
+        snap.targetHz = prepared.layerDisplaySyncEnabled
+                            ? safeRefreshHzU32(prepared.displayCaps.refreshHz)
+                            : 0u;
       } else if (params.useClockPacing) {
         snap.kind = HudPresentKind::Clock;
-        snap.targetHz = params.clockHz >= 24.0
-                            ? static_cast<std::uint32_t>(std::lround(params.clockHz))
-                            : 0u;
+        snap.targetHz =
+            params.clockHz >= 24.0 ? static_cast<std::uint32_t>(std::lround(params.clockHz)) : 0u;
       } else if (params.displaySyncEnabled) {
         snap.kind = HudPresentKind::VSync;
       } else if (params.minimumPresentDuration > 0.0) {

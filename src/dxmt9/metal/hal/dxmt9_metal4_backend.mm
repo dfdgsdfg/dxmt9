@@ -480,8 +480,8 @@ std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEnt
                          static_cast<unsigned>(fixedSlot->count),
                          fbErr.domain ? fbErr.domain.UTF8String : "nil",
                          static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
-              flight::record(flight::EventKind::CommitError, fixedSlot->firstSeq,
-                             fixedSlot->count, static_cast<std::uint64_t>(fbErr.code), 1);
+              flight::record(flight::EventKind::CommitError, fixedSlot->firstSeq, fixedSlot->count,
+                             static_cast<std::uint64_t>(fbErr.code), 1);
               (void)flight::dump(flight::DumpReason::GpuError, "mtl4-commit-feedback-error");
             }
             const double gpuStart = feedback.GPUStartTime;
@@ -703,10 +703,10 @@ bool Metal4Context::waitForGpuSeq(std::uint64_t targetSeq) noexcept {
         [metal_direct::objcGet<id<MTLSharedEvent>>(waitEv) waitUntilSignaledValue:waitVal
                                                                         timeoutMS:50];
         if (timeoutMs > 0u && !dumpedTimeout) {
-          const auto elapsedMs = static_cast<std::uint64_t>(
-              std::chrono::duration_cast<std::chrono::milliseconds>(
-                  std::chrono::steady_clock::now() - waitStart)
-                  .count());
+          const auto elapsedMs =
+              static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                             std::chrono::steady_clock::now() - waitStart)
+                                             .count());
           if (elapsedMs >= timeoutMs) {
             dumpedTimeout = true;
             const std::uint64_t completedNow = queryCompletedSeq();
@@ -744,10 +744,10 @@ bool Metal4Context::waitForSeq(std::uint64_t targetSeq) noexcept {
       break;
     }
     if (timeoutMs > 0u && !dumpedTimeout) {
-      const auto elapsedMs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::steady_clock::now() - waitStart)
-              .count());
+      const auto elapsedMs =
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::steady_clock::now() - waitStart)
+                                         .count());
       if (elapsedMs >= timeoutMs) {
         dumpedTimeout = true;
         const std::uint64_t completedNow = completedSeq_.load(std::memory_order_acquire);

@@ -413,8 +413,8 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_TEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
-    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
-                         lod_, lod);
+    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_,
+                         level0DescValid_, levelCount_, lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
@@ -978,8 +978,8 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_CUBETEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
-    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
-                         lod_, lod);
+    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_,
+                         level0DescValid_, levelCount_, lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
@@ -1564,8 +1564,8 @@ public:
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VOLUMETEXTURE; }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);
-    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_, level0DescValid_, levelCount_,
-                         lod_, lod);
+    return setTextureLod(context_, recorderLockRequired_, wireObject_, t_, level0Desc_,
+                         level0DescValid_, levelCount_, lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
     D3D9PeChildOperationGuard operation(recorderLockRequired_ ? context_ : nullptr);

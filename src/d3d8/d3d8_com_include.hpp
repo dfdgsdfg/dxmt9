@@ -79,8 +79,7 @@ inline constexpr GUID kIidIDirect3DSurface9 = {
 
 // Layout compatibility assertions for direct pointer forwarding / copies.
 static_assert(sizeof(D3DDISPLAYMODE) == sizeof(d3d9::D3DDISPLAYMODE));
-static_assert(sizeof(D3DDEVICE_CREATION_PARAMETERS) ==
-              sizeof(d3d9::D3DDEVICE_CREATION_PARAMETERS));
+static_assert(sizeof(D3DDEVICE_CREATION_PARAMETERS) == sizeof(d3d9::D3DDEVICE_CREATION_PARAMETERS));
 static_assert(sizeof(D3DRASTER_STATUS) == sizeof(d3d9::D3DRASTER_STATUS));
 static_assert(sizeof(D3DGAMMARAMP) == sizeof(d3d9::D3DGAMMARAMP));
 static_assert(sizeof(D3DBOX) == sizeof(d3d9::D3DBOX));

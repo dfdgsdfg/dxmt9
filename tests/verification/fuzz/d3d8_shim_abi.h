@@ -54,20 +54,20 @@ int main(void) {
   }
 
   Dxmt9D3d8ShimCommand seq[14] = {
-      {0u, 3u, 1u, 1u, 0u, 0x12345u},  /* valid D3DVSD + DCL + shader */
-      {1u, 8u, 0u, 0u, 0u, 0x22222u},  /* malformed offset overflow */
-      {1u, 9u, 0u, 0u, 0u, 0x33333u},  /* malformed shader version */
-      {2u, 0u, 0u, 0u, 0u, 0x44444u},  /* format overflow + state translate */
-      {3u, 0u, 0u, 0u, 0u, 0u},        /* wrapper get (miss) */
-      {3u, 0u, 0u, 0u, 0u, 0u},        /* wrapper get (hit) */
-      {4u, 0u, 0u, 0u, 0u, 0u},        /* wrapper addref */
-      {5u, 0u, 0u, 0u, 0u, 0u},        /* wrapper release */
-      {5u, 0u, 0u, 0u, 0u, 0u},        /* wrapper release */
-      {5u, 0u, 0u, 0u, 0u, 0u},        /* wrapper release (evict) */
-      {6u, 0u, 0u, 2u, 0u, 0u},        /* create VS slot 0 with 2 const patches */
-      {7u, 1u, 0u, 0u, 0u, 0u},        /* bind VS slot 0 (replay consts) */
-      {9u, 2u, 0u, 1u, 0u, 0u},        /* createStateBlock(ALL, slot 0) */
-      {11u, 0u, 0u, 0u, 0u, 0u},       /* reset */
+      {0u, 3u, 1u, 1u, 0u, 0x12345u}, /* valid D3DVSD + DCL + shader */
+      {1u, 8u, 0u, 0u, 0u, 0x22222u}, /* malformed offset overflow */
+      {1u, 9u, 0u, 0u, 0u, 0x33333u}, /* malformed shader version */
+      {2u, 0u, 0u, 0u, 0u, 0x44444u}, /* format overflow + state translate */
+      {3u, 0u, 0u, 0u, 0u, 0u},       /* wrapper get (miss) */
+      {3u, 0u, 0u, 0u, 0u, 0u},       /* wrapper get (hit) */
+      {4u, 0u, 0u, 0u, 0u, 0u},       /* wrapper addref */
+      {5u, 0u, 0u, 0u, 0u, 0u},       /* wrapper release */
+      {5u, 0u, 0u, 0u, 0u, 0u},       /* wrapper release */
+      {5u, 0u, 0u, 0u, 0u, 0u},       /* wrapper release (evict) */
+      {6u, 0u, 0u, 2u, 0u, 0u},       /* create VS slot 0 with 2 const patches */
+      {7u, 1u, 0u, 0u, 0u, 0u},       /* bind VS slot 0 (replay consts) */
+      {9u, 2u, 0u, 1u, 0u, 0u},       /* createStateBlock(ALL, slot 0) */
+      {11u, 0u, 0u, 0u, 0u, 0u},      /* reset */
   };
   Dxmt9D3d8ShimResult ok = dxmt9_ephyra_d3d8_shim(seq, 14u);
   if (ok.error != 0u || ok.steps != 14u || ok.warm_heap_allocs != 0u || ok.decl_valid == 0u ||

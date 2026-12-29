@@ -116,8 +116,7 @@ class DualComLifetime final {
 public:
   constexpr explicit DualComLifetime(std::uint32_t initialPublic = 1u,
                                      std::uint32_t initialPrivate = 0u) noexcept
-      : publicRefs_(initialPublic),
-        totalRefs_((initialPublic > 0u ? 1u : 0u) + initialPrivate) {}
+      : publicRefs_(initialPublic), totalRefs_((initialPublic > 0u ? 1u : 0u) + initialPrivate) {}
 
   void acquirePrivate() noexcept {
     const auto prev = totalRefs_.fetch_add(1u, std::memory_order_acq_rel);

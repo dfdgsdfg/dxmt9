@@ -2475,8 +2475,7 @@ int runBatchGate(const GateOptions& opts) {
       recordMslVerdict("abi", mslCertClient.validateAbiTrace(abiTrace.abiTraceV1Text),
                        &rep.mslCertify.abiValid);
       PpTranslationTrace ppTrace;
-      narrowPartialPrecisionFp16(abiIr, partialPrecisionFp16Enabled(), /*fastMath=*/true,
-                                 &ppTrace);
+      narrowPartialPrecisionFp16(abiIr, partialPrecisionFp16Enabled(), /*fastMath=*/true, &ppTrace);
       recordMslVerdict("pp", mslCertClient.validatePpTrace(ppTrace.ppTraceV1Text),
                        &rep.mslCertify.ppValid);
       auto mslWt = tryEmitRuntimeMslWithTrace(abiIr, /*fastMath=*/true);

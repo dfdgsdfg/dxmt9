@@ -79,8 +79,8 @@ std::expected<std::string, std::string> emitPostOptWithOptionalCertify(
                           msl::certifyRuntimeAbiTrace(abiTrace.abiTraceV1Text), certifyMode);
   ir::PpTranslationTrace ppTrace;
   ir::narrowPartialPrecisionFp16(ir, context.enablePartialPrecisionFp16, !strictFloat, &ppTrace);
-  handleMslCertifyVerdict("pp", vertex, ir.hash,
-                          msl::certifyRuntimePpTrace(ppTrace.ppTraceV1Text), certifyMode);
+  handleMslCertifyVerdict("pp", vertex, ir.hash, msl::certifyRuntimePpTrace(ppTrace.ppTraceV1Text),
+                          certifyMode);
   auto mslRes = ir::tryEmitRuntimeMslWithTrace(ir, !strictFloat);
   if (!mslRes) {
     return std::unexpected(mslRes.error());

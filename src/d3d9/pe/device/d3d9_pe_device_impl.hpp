@@ -566,12 +566,12 @@ private:
     if (!wasBorrowed && prev) d3d9PeReleasePrivateRef(prev);
   }
 
-  DXMT9_PE_SYNC_COLD_ATTR HRESULT bindHotTexturePinMissSync(
-      std::uint32_t textureSlot, IDirect3DBaseTexture9* pTex,
-      dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept;
-  DXMT9_PE_SYNC_COLD_ATTR HRESULT bindHotStreamPinMissSync(
-      UINT stream, IDirect3DVertexBuffer9* pBuf, UINT offset, UINT stride,
-      dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept;
+  DXMT9_PE_SYNC_COLD_ATTR HRESULT
+  bindHotTexturePinMissSync(std::uint32_t textureSlot, IDirect3DBaseTexture9* pTex,
+                            dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept;
+  DXMT9_PE_SYNC_COLD_ATTR HRESULT
+  bindHotStreamPinMissSync(UINT stream, IDirect3DVertexBuffer9* pBuf, UINT offset, UINT stride,
+                           dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept;
   DXMT9_PE_SYNC_COLD_ATTR HRESULT bindHotIndicesPinMissSync(
       IDirect3DIndexBuffer9* pIBuf, dxmt9::d3d9::pe::PeHotChildHeader* hdr) noexcept;
   DXMT9_PE_SYNC_COLD_ATTR HRESULT bindHotVertexShaderPinMissSync(
@@ -617,10 +617,10 @@ private:
   [[gnu::cold]] [[gnu::noinline]] HRESULT setSamplerStateRecordingLocked(
       SamplerIndex samplerIndexKeyVal, SamplerStateType stateTypeKeyVal, DWORD value) noexcept;
   HRESULT setFvfLocked(DWORD fvf) noexcept;
-  __attribute__((always_inline)) HRESULT setVertexDeclarationLocked(
-      IDirect3DVertexDeclaration9* pVD) noexcept;
-  __attribute__((always_inline)) HRESULT setVertexShaderLocked(
-      IDirect3DVertexShader9* pVS) noexcept;
+  __attribute__((always_inline)) HRESULT
+  setVertexDeclarationLocked(IDirect3DVertexDeclaration9* pVD) noexcept;
+  __attribute__((always_inline)) HRESULT
+  setVertexShaderLocked(IDirect3DVertexShader9* pVS) noexcept;
   HRESULT setRenderTargetLocked(DWORD idx, IDirect3DSurface9* pSurf) noexcept;
   HRESULT setDepthStencilSurfaceLocked(IDirect3DSurface9* pSurf) noexcept;
 

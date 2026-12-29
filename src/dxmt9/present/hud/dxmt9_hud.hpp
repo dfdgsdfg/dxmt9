@@ -73,7 +73,8 @@ struct HudFrameMetrics {
 bool resolveHudPassLoweringTbdr(const char* env) noexcept;
 std::string formatHudHeader(std::string_view version, bool airBackend, bool metalFxActive = false,
                             bool hdrActive = false);
-std::string formatHudStatusName(bool airBackend, bool metalFxActive = false, bool hdrActive = false);
+std::string formatHudStatusName(bool airBackend, bool metalFxActive = false,
+                                bool hdrActive = false);
 std::string formatHudVersionValue(std::string_view version);
 std::string formatHudPresentModeValue(const HudPresentSnapshot& snapshot);
 std::string formatHudOptionsValue(const HudRuntimeOptions& options, std::size_t maxChars = 24u);

@@ -1936,23 +1936,22 @@ InPassClearResult MetalDirectBackendOps::tryEmitInPassClear(DirectEncodeState& s
       colorOk = false;
     }
   }
-  const resources::SurfaceRecord* dsRec =
-      (wantDepth || wantStencil) && state.depthStencil ? findCachedSurface(state.depthStencil.value)
-                                                       : nullptr;
+  const resources::SurfaceRecord* dsRec = (wantDepth || wantStencil) && state.depthStencil
+                                              ? findCachedSurface(state.depthStencil.value)
+                                              : nullptr;
   const bool dsExtentMatch =
       dsRec && dsRec->desc.width == activeWidth_ && dsRec->desc.height == activeHeight_ &&
       std::max(1u, core::sampleCount(dsRec->desc.multiSampleType)) == activeSampleCount_;
-  const bool depthOk = !wantDepth || (dsRec && dsRec->texture && dsRec->desc.depthStencil &&
-                                      state.depthStencil == activeDs_ &&
-                                      activeDepthFormat_ != metal_base::PixelFormat::Invalid &&
-                                      dsExtentMatch &&
-                                      convert::formatHasDepthAspect(dsRec->desc.format));
+  const bool depthOk =
+      !wantDepth ||
+      (dsRec && dsRec->texture && dsRec->desc.depthStencil && state.depthStencil == activeDs_ &&
+       activeDepthFormat_ != metal_base::PixelFormat::Invalid && dsExtentMatch &&
+       convert::formatHasDepthAspect(dsRec->desc.format));
   const bool stencilOk =
-      !wantStencil || (dsRec && dsRec->texture && dsRec->desc.depthStencil &&
-                       state.depthStencil == activeDs_ &&
-                       activeStencilFormat_ != metal_base::PixelFormat::Invalid &&
-                       !activeUnwrittenStencilElided_ && dsExtentMatch &&
-                       convert::formatHasStencilAspect(dsRec->desc.format));
+      !wantStencil ||
+      (dsRec && dsRec->texture && dsRec->desc.depthStencil && state.depthStencil == activeDs_ &&
+       activeStencilFormat_ != metal_base::PixelFormat::Invalid && !activeUnwrittenStencilElided_ &&
+       dsExtentMatch && convert::formatHasStencilAspect(dsRec->desc.format));
   const bool noReadOnlyDsConflict = !(wantDepth || wantStencil) || (activeHazardDsReadId_ == 0u);
   const bool noMixedSrgbConflict = !wantColor || !activeColorHasMixedSrgb_;
   const bool passOpenOk = renderPassOpen_ && static_cast<bool>(activeMetal4RenderEncoder_);
@@ -2005,10 +2004,10 @@ InPassClearResult MetalDirectBackendOps::tryEmitInPassClear(DirectEncodeState& s
   }
   if (clipCount == 0u) {
     if (loweringTrace_) {
-      loweringTrace_->recordPartialClear(
-          activeTraceOpId_, actualClearedAspects, wantColor ? clear.colorARGB : 0u,
-          wantDepth ? std::bit_cast<std::uint32_t>(clear.z) : 0u,
-          wantStencil ? (clear.stencil & 0xffu) : 0u, fullCov);
+      loweringTrace_->recordPartialClear(activeTraceOpId_, actualClearedAspects,
+                                         wantColor ? clear.colorARGB : 0u,
+                                         wantDepth ? std::bit_cast<std::uint32_t>(clear.z) : 0u,
+                                         wantStencil ? (clear.stencil & 0xffu) : 0u, fullCov);
     }
     return InPassClearResult::Handled;
   }
@@ -2083,8 +2082,8 @@ InPassClearResult MetalDirectBackendOps::tryEmitInPassClear(DirectEncodeState& s
       [enc4 setTriangleFillMode:MTLTriangleFillModeFill];
       [enc4 setDepthBias:0.0f slopeScale:0.0f clamp:0.0f];
       [enc4 setDepthClipMode:MTLDepthClipModeClip];
-      [enc4 setViewport:MTLViewport{0.0, 0.0, double(activeWidth_), double(activeHeight_), 0.0,
-                                    1.0}];
+      [enc4
+          setViewport:MTLViewport{0.0, 0.0, double(activeWidth_), double(activeHeight_), 0.0, 1.0}];
       const MTLScissorRect* clips =
           clearRects.size() <= stackClips.size() ? stackClips.data() : heapClips.data();
       for (std::size_t k = 0u; k < clipCount; ++k) {
@@ -2092,20 +2091,20 @@ InPassClearResult MetalDirectBackendOps::tryEmitInPassClear(DirectEncodeState& s
         [enc4 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
       }
       if (useAuxFsTable) {
-        [enc4
-            setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(activeMetal4_.fsTable)
-                    atStages:MTLRenderStageFragment];
+        [enc4 setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(activeMetal4_.fsTable)
+                      atStages:MTLRenderStageFragment];
       } else if (needParams) {
         bindingShadow_.invalidateAuxFsSlot0(false);
         hasBoundFfpPs_ = false;
-        state.encoderDirty = state.encoderDirty | DirectDirtyMask::PsConstF | DirectDirtyMask::FfpPs;
+        state.encoderDirty =
+            state.encoderDirty | DirectDirtyMask::PsConstF | DirectDirtyMask::FfpPs;
       }
     }
     if (loweringTrace_) {
-      loweringTrace_->recordPartialClear(
-          activeTraceOpId_, actualClearedAspects, wantColor ? clear.colorARGB : 0u,
-          wantDepth ? std::bit_cast<std::uint32_t>(clear.z) : 0u,
-          wantStencil ? (clear.stencil & 0xffu) : 0u, fullCov);
+      loweringTrace_->recordPartialClear(activeTraceOpId_, actualClearedAspects,
+                                         wantColor ? clear.colorARGB : 0u,
+                                         wantDepth ? std::bit_cast<std::uint32_t>(clear.z) : 0u,
+                                         wantStencil ? (clear.stencil & 0xffu) : 0u, fullCov);
     }
     bindingShadow_.lastBoundPsoHandle = 0;
     bindingShadow_.hasBoundRasterizer = false;
@@ -2142,10 +2141,9 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   const core::Handle clearDs = (clear.flags & (2u | 4u)) == 0u ? core::Handle{} : ds;
   auto facts = resolveAttachmentClearFacts(clearRts, clearDs, clear.flags, viewport, scissor,
                                            scissorEnabled);
-  const bool anyRectFull =
-      !clearRects.empty() &&
-      resolveClearRectsCoverAttachment(clearRts, clearDs, clear.flags, viewport, scissor,
-                                       scissorEnabled, clearRects);
+  const bool anyRectFull = !clearRects.empty() && resolveClearRectsCoverAttachment(
+                                                      clearRts, clearDs, clear.flags, viewport,
+                                                      scissor, scissorEnabled, clearRects);
   facts.rectCount = clear.rectCount;
   facts.anyRectCoversFull = anyRectFull;
   if ((clearRects.empty() || anyRectFull) && canCoalescePendingClear(facts)) {
@@ -2250,10 +2248,11 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             if ((cm & (1u << i)) == 0u) continue;
             rtRecs[i] = findCachedSurface(rts[i].value);
             if (!rtRecs[i] || !rtRecs[i]->texture) return logDirectWireFailure(activeSeqId_);
-            colorFormats[i] =
-                static_cast<std::uint32_t>([metal_direct::mtlTexture(rtRecs[i]->texture) pixelFormat]);
+            colorFormats[i] = static_cast<std::uint32_t>(
+                [metal_direct::mtlTexture(rtRecs[i]->texture) pixelFormat]);
           }
-          auto clearPso = resolveInPassClearPipeline(colorFormats, dsS, cm, writeDepth, writeStencil);
+          auto clearPso =
+              resolveInPassClearPipeline(colorFormats, dsS, cm, writeDepth, writeStencil);
           auto clearDss = ensureClearDepthStencilState(writeDepth, writeStencil);
           if (!clearPso || !clearDss) return logDirectWireFailure(activeSeqId_);
           struct CombinedClearParams {

@@ -99,8 +99,7 @@ bool isRangeClampBarrier(const InstPayload& payload) noexcept {
 }
 
 bool isSampleHalfEligible(const IrModule& mod, const SampleTex& st) noexcept {
-  if (!mod.abiContract.has_value() || !st.sampler.valid() ||
-      st.sampler.id >= mod.samplers.size()) {
+  if (!mod.abiContract.has_value() || !st.sampler.valid() || st.sampler.id >= mod.samplers.size()) {
     return false;
   }
   const auto& abi = *mod.abiContract;
@@ -135,79 +134,77 @@ bool isConstFloatInst(const IrInstruction& inst) noexcept {
 }
 
 bool isAluClusterOp(const IrInstruction& inst) noexcept {
-  return std::visit(
-      Overloaded{
-          [](const UnaryOp& u) { return isFp16SafeUnary(u.op); },
-          [](const BinaryOp& b) { return isFp16SafeBinary(b.op); },
-          [](const TernaryOp& t) { return isFp16SafeTernary(t.op); },
-          [](const auto&) { return false; },
-      },
-      inst.payload);
+  return std::visit(Overloaded{
+                        [](const UnaryOp& u) { return isFp16SafeUnary(u.op); },
+                        [](const BinaryOp& b) { return isFp16SafeBinary(b.op); },
+                        [](const TernaryOp& t) { return isFp16SafeTernary(t.op); },
+                        [](const auto&) { return false; },
+                    },
+                    inst.payload);
 }
 
 template <typename Fn>
 void forEachPayloadOperand(const InstPayload& payload, Fn&& fn) {
-  std::visit(
-      Overloaded{
-          [&](const ConstFloat&) {},
-          [&](const ConstFloat4&) {},
-          [&](const ConstInt&) {},
-          [&](const ConstUInt&) {},
-          [&](const ConstBool&) {},
-          [&](const LoadInput&) {},
-          [&](const LoadConstFloat& x) {
-            if (x.relAddr) fn(*x.relAddr);
-          },
-          [&](const LoadConstInt&) {},
-          [&](const LoadConstBool&) {},
-          [&](const LoadRuntimeUniform&) {},
-          [&](const LoadFunctionConstant&) {},
-          [&](const LoadVertexStream&) {},
-          [&](const LoadScratch& x) { fn(x.index); },
-          [&](const StoreScratch& x) {
-            fn(x.index);
-            fn(x.value);
-          },
-          [&](const UnaryOp& x) { fn(x.src); },
-          [&](const BinaryOp& x) {
-            fn(x.lhs);
-            fn(x.rhs);
-          },
-          [&](const TernaryOp& x) {
-            fn(x.a);
-            fn(x.b);
-            fn(x.c);
-          },
-          [&](const Swizzle& x) { fn(x.src); },
-          [&](const ExtractLane& x) { fn(x.src); },
-          [&](const ConstructVec& x) {
-            for (u8 i = 0u; i < x.count && i < 4u; ++i) {
-              fn(x.elems[i]);
-            }
-          },
-          [&](const WriteMaskMerge& x) {
-            fn(x.base);
-            fn(x.value);
-          },
-          [&](const SampleTex& x) {
-            fn(x.coord);
-            if (x.biasOrLod) fn(*x.biasOrLod);
-            if (x.ddx) fn(*x.ddx);
-            if (x.ddy) fn(*x.ddy);
-            if (x.ps1BumpDelta) fn(*x.ps1BumpDelta);
-          },
-          [&](const Discard& x) {
-            if (x.condition) fn(*x.condition);
-          },
-          [&](const StoreOutput& x) { fn(x.value); },
-          [&](const Phi& x) {
-            for (const auto& [bb, v] : x.incoming) {
-              (void)bb;
-              fn(v);
-            }
-          },
-      },
-      payload);
+  std::visit(Overloaded{
+                 [&](const ConstFloat&) {},
+                 [&](const ConstFloat4&) {},
+                 [&](const ConstInt&) {},
+                 [&](const ConstUInt&) {},
+                 [&](const ConstBool&) {},
+                 [&](const LoadInput&) {},
+                 [&](const LoadConstFloat& x) {
+                   if (x.relAddr) fn(*x.relAddr);
+                 },
+                 [&](const LoadConstInt&) {},
+                 [&](const LoadConstBool&) {},
+                 [&](const LoadRuntimeUniform&) {},
+                 [&](const LoadFunctionConstant&) {},
+                 [&](const LoadVertexStream&) {},
+                 [&](const LoadScratch& x) { fn(x.index); },
+                 [&](const StoreScratch& x) {
+                   fn(x.index);
+                   fn(x.value);
+                 },
+                 [&](const UnaryOp& x) { fn(x.src); },
+                 [&](const BinaryOp& x) {
+                   fn(x.lhs);
+                   fn(x.rhs);
+                 },
+                 [&](const TernaryOp& x) {
+                   fn(x.a);
+                   fn(x.b);
+                   fn(x.c);
+                 },
+                 [&](const Swizzle& x) { fn(x.src); },
+                 [&](const ExtractLane& x) { fn(x.src); },
+                 [&](const ConstructVec& x) {
+                   for (u8 i = 0u; i < x.count && i < 4u; ++i) {
+                     fn(x.elems[i]);
+                   }
+                 },
+                 [&](const WriteMaskMerge& x) {
+                   fn(x.base);
+                   fn(x.value);
+                 },
+                 [&](const SampleTex& x) {
+                   fn(x.coord);
+                   if (x.biasOrLod) fn(*x.biasOrLod);
+                   if (x.ddx) fn(*x.ddx);
+                   if (x.ddy) fn(*x.ddy);
+                   if (x.ps1BumpDelta) fn(*x.ps1BumpDelta);
+                 },
+                 [&](const Discard& x) {
+                   if (x.condition) fn(*x.condition);
+                 },
+                 [&](const StoreOutput& x) { fn(x.value); },
+                 [&](const Phi& x) {
+                   for (const auto& [bb, v] : x.incoming) {
+                     (void)bb;
+                     fn(v);
+                   }
+                 },
+             },
+             payload);
 }
 
 // Mirrors `Dxmt9MslValidator.computePpHazardMask` exactly.
@@ -227,44 +224,43 @@ std::vector<u8> computeHazardMask(const IrModule& mod) {
   };
   for (const auto& inst : mod.instructions) {
     if (inst.dead) continue;
-    std::visit(
-        Overloaded{
-            [&](const SampleTex& st) {
-              mark(st.coord);
-              if (st.biasOrLod) mark(*st.biasOrLod);
-              if (st.ddx) mark(*st.ddx);
-              if (st.ddy) mark(*st.ddy);
-              if (st.ps1BumpDelta) mark(*st.ps1BumpDelta);
-            },
-            [&](const StoreOutput& so) {
-              if (so.output.valid() && so.output.id < mod.outputs.size() &&
-                  mod.outputs[so.output.id].semantic == OutputSemantic::Depth) {
-                mark(so.value);
-              }
-            },
-            [&](const Discard& d) {
-              if (d.condition) mark(*d.condition);
-            },
-            [&](const LoadScratch& ls) { mark(ls.index); },
-            [&](const StoreScratch& ss) {
-              mark(ss.index);
-              mark(ss.value);
-            },
-            [&](const LoadConstFloat& lcf) {
-              if (lcf.relAddr) mark(*lcf.relAddr);
-            },
-            [&](const UnaryOp& u) {
-              if (isPrecisionHazardUnary(u.op)) mark(u.src);
-            },
-            [&](const BinaryOp& b) {
-              if (isPrecisionHazardBinary(b.op)) {
-                mark(b.lhs);
-                mark(b.rhs);
-              }
-            },
-            [](const auto&) {},
-        },
-        inst.payload);
+    std::visit(Overloaded{
+                   [&](const SampleTex& st) {
+                     mark(st.coord);
+                     if (st.biasOrLod) mark(*st.biasOrLod);
+                     if (st.ddx) mark(*st.ddx);
+                     if (st.ddy) mark(*st.ddy);
+                     if (st.ps1BumpDelta) mark(*st.ps1BumpDelta);
+                   },
+                   [&](const StoreOutput& so) {
+                     if (so.output.valid() && so.output.id < mod.outputs.size() &&
+                         mod.outputs[so.output.id].semantic == OutputSemantic::Depth) {
+                       mark(so.value);
+                     }
+                   },
+                   [&](const Discard& d) {
+                     if (d.condition) mark(*d.condition);
+                   },
+                   [&](const LoadScratch& ls) { mark(ls.index); },
+                   [&](const StoreScratch& ss) {
+                     mark(ss.index);
+                     mark(ss.value);
+                   },
+                   [&](const LoadConstFloat& lcf) {
+                     if (lcf.relAddr) mark(*lcf.relAddr);
+                   },
+                   [&](const UnaryOp& u) {
+                     if (isPrecisionHazardUnary(u.op)) mark(u.src);
+                   },
+                   [&](const BinaryOp& b) {
+                     if (isPrecisionHazardBinary(b.op)) {
+                       mark(b.lhs);
+                       mark(b.rhs);
+                     }
+                   },
+                   [](const auto&) {},
+               },
+               inst.payload);
   }
   for (const auto& bb : mod.blocks) {
     if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
@@ -373,20 +369,19 @@ bool isCandidateAllowed(const IrModule& mod, const std::vector<u8>& hazard,
     return isExactHalfConst(inst);
   }
   if (ppHints[i] == 0u) return false;
-  return std::visit(
-      Overloaded{
-          [](const UnaryOp& u) { return isFp16SafeUnary(u.op); },
-          [](const BinaryOp& b) { return isFp16SafeBinary(b.op); },
-          [](const TernaryOp& t) { return isFp16SafeTernary(t.op); },
-          [](const Swizzle&) { return true; },
-          [](const ExtractLane&) { return true; },
-          [](const ConstructVec&) { return true; },
-          [](const WriteMaskMerge&) { return true; },
-          [](const Phi&) { return true; },
-          [&](const SampleTex& st) { return isSampleHalfEligible(mod, st); },
-          [](const auto&) { return false; },
-      },
-      inst.payload);
+  return std::visit(Overloaded{
+                        [](const UnaryOp& u) { return isFp16SafeUnary(u.op); },
+                        [](const BinaryOp& b) { return isFp16SafeBinary(b.op); },
+                        [](const TernaryOp& t) { return isFp16SafeTernary(t.op); },
+                        [](const Swizzle&) { return true; },
+                        [](const ExtractLane&) { return true; },
+                        [](const ConstructVec&) { return true; },
+                        [](const WriteMaskMerge&) { return true; },
+                        [](const Phi&) { return true; },
+                        [&](const SampleTex& st) { return isSampleHalfEligible(mod, st); },
+                        [](const auto&) { return false; },
+                    },
+                    inst.payload);
 }
 
 struct UnionFind {
@@ -407,8 +402,7 @@ struct UnionFind {
 };
 
 std::string serializePpTraceV1(bool fastMath, const IrModule& preIr, const IrModule& postIr,
-                               const std::vector<u8>& ppHints,
-                               const std::vector<u8>& narrowedPre,
+                               const std::vector<u8>& ppHints, const std::vector<u8>& narrowedPre,
                                const std::vector<std::optional<u32>>& postToPreVal) {
   std::ostringstream os;
   os << "PP_TRACE_V1\n";
@@ -627,8 +621,8 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
           const auto& defInst = mod.instructions[op.id];
           if (defInst.type.scalar != ScalarType::Float32) return;
           const bool haveIsF16 = isAcceptedNonConst(op.id) || constNarrowable(op.id);
-          const auto action = generated::ppResolveBoundaryAction(
-              haveIsF16, /*wantIsF16=*/true, isExactHalfConstPre[op.id] != 0u);
+          const auto action = generated::ppResolveBoundaryAction(haveIsF16, /*wantIsF16=*/true,
+                                                                 isExactHalfConstPre[op.id] != 0u);
           if (generated::ppBoundaryActionInsertsCast(action)) {
             addIncomingCast(root, op.id);
           }
@@ -660,7 +654,7 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
         if (const auto* u = std::get_if<UnaryOp>(&inst.payload);
             u != nullptr && u->src.valid() &&
             generated::ppCanElidePreCastF32ToF16(u->op == UnaryKind::CastF32ToF16,
-                                                isAcceptedNonConst(u->src.id))) {
+                                                 isAcceptedNonConst(u->src.id))) {
           continue;
         }
         forEachPayloadOperand(inst.payload, [&](ValueId op) {
@@ -761,7 +755,7 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     if (const auto* u = std::get_if<UnaryOp>(&inst.payload);
         u != nullptr && u->src.valid() && u->src.id < preN &&
         generated::ppCanElidePreCastF32ToF16(u->op == UnaryKind::CastF32ToF16,
-                                            narrowedPre[u->src.id] != 0u)) {
+                                             narrowedPre[u->src.id] != 0u)) {
       elidedCast[i] = 1u;
       inst.dead = true;
     }
@@ -797,9 +791,9 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
         (wantScalar != ScalarType::Float16 && wantScalar != ScalarType::Float32)) {
       return origId;
     }
-    const auto action = generated::ppResolveBoundaryAction(
-        haveScalar == ScalarType::Float16, wantScalar == ScalarType::Float16,
-        isExactHalfConstPre[origId.id] != 0u);
+    const auto action = generated::ppResolveBoundaryAction(haveScalar == ScalarType::Float16,
+                                                           wantScalar == ScalarType::Float16,
+                                                           isExactHalfConstPre[origId.id] != 0u);
     const u8 lanes = mod.instructions[origId.id].type.lanes;
     switch (action) {
       case generated::PpBoundaryAction::Keep:
@@ -880,109 +874,108 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     auto& inst = mod.instructions[i];
     if (inst.dead) continue;
     const ScalarType selfScalar = inst.type.scalar;
-    std::visit(
-        Overloaded{
-            [&](UnaryOp& u) {
-              u.src = resolveElided(u.src);
-              if (u.op == UnaryKind::CastF32ToF16) {
-                u.src = getOrMakeCast(u.src, ScalarType::Float32);
-              } else if (isFp16SafeUnary(u.op)) {
-                u.src = getOrMakeCast(u.src, selfScalar);
-              } else if (u.op != UnaryKind::CastF16ToF32 &&
-                         mod.instructions[u.src.id].type.isFloat()) {
-                u.src = getOrMakeCast(u.src, ScalarType::Float32);
-              }
-            },
-            [&](BinaryOp& b) {
-              b.lhs = resolveElided(b.lhs);
-              b.rhs = resolveElided(b.rhs);
-              if (isCmpBinary(b.op)) {
-                const ScalarType ls = mod.instructions[b.lhs.id].type.scalar;
-                const ScalarType rs = mod.instructions[b.rhs.id].type.scalar;
-                if (ls == ScalarType::Float16 && rs == ScalarType::Float16) {
-                  return;
-                }
-                if (ls == ScalarType::Float16 || ls == ScalarType::Float32) {
-                  b.lhs = getOrMakeCast(b.lhs, ScalarType::Float32);
-                }
-                if (rs == ScalarType::Float16 || rs == ScalarType::Float32) {
-                  b.rhs = getOrMakeCast(b.rhs, ScalarType::Float32);
-                }
-              } else if (isFp16SafeBinary(b.op)) {
-                b.lhs = getOrMakeCast(b.lhs, selfScalar);
-                b.rhs = getOrMakeCast(b.rhs, selfScalar);
-              } else if (b.op == BinaryKind::Div || b.op == BinaryKind::Pow) {
-                b.lhs = getOrMakeCast(b.lhs, ScalarType::Float32);
-                b.rhs = getOrMakeCast(b.rhs, ScalarType::Float32);
-              }
-            },
-            [&](TernaryOp& t) {
-              t.a = resolveElided(t.a);
-              t.b = resolveElided(t.b);
-              t.c = resolveElided(t.c);
-              if (t.op == TernaryKind::Select) {
-                t.b = getOrMakeCast(t.b, selfScalar);
-                t.c = getOrMakeCast(t.c, selfScalar);
-              } else {
-                t.a = getOrMakeCast(t.a, selfScalar);
-                t.b = getOrMakeCast(t.b, selfScalar);
-                t.c = getOrMakeCast(t.c, selfScalar);
-              }
-            },
-            [&](Swizzle& sw) {
-              sw.src = resolveElided(sw.src);
-              if (mod.instructions[sw.src.id].type.isFloat()) {
-                sw.src = getOrMakeCast(sw.src, selfScalar);
-              }
-            },
-            [&](ExtractLane& ex) {
-              ex.src = resolveElided(ex.src);
-              if (mod.instructions[ex.src.id].type.isFloat()) {
-                ex.src = getOrMakeCast(ex.src, selfScalar);
-              }
-            },
-            [&](ConstructVec& cv) {
-              for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
-                cv.elems[k] = resolveElided(cv.elems[k]);
-              }
-              if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
-                for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
-                  cv.elems[k] = getOrMakeCast(cv.elems[k], selfScalar);
-                }
-              }
-            },
-            [&](WriteMaskMerge& wm) {
-              wm.base = resolveElided(wm.base);
-              wm.value = resolveElided(wm.value);
-              wm.base = getOrMakeCast(wm.base, selfScalar);
-              wm.value = getOrMakeCast(wm.value, selfScalar);
-            },
-            [&](StoreOutput& so) {
-              so.value = resolveElided(so.value);
-              if (so.output.valid() && so.output.id < mod.outputs.size()) {
-                const ScalarType outScalar = mod.outputs[so.output.id].type.scalar;
-                if (outScalar == ScalarType::Float16 || outScalar == ScalarType::Float32) {
-                  so.value = getOrMakeCast(so.value, outScalar);
-                }
-              }
-            },
-            [&](Phi& p) {
-              if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
-                for (auto& [bb, v] : p.incoming) {
-                  (void)bb;
-                  v = resolveElided(v);
-                  v = getOrMakeCast(v, selfScalar);
-                }
-              } else {
-                for (auto& [bb, v] : p.incoming) {
-                  (void)bb;
-                  v = resolveElided(v);
-                }
-              }
-            },
-            [](const auto&) {},
-        },
-        inst.payload);
+    std::visit(Overloaded{
+                   [&](UnaryOp& u) {
+                     u.src = resolveElided(u.src);
+                     if (u.op == UnaryKind::CastF32ToF16) {
+                       u.src = getOrMakeCast(u.src, ScalarType::Float32);
+                     } else if (isFp16SafeUnary(u.op)) {
+                       u.src = getOrMakeCast(u.src, selfScalar);
+                     } else if (u.op != UnaryKind::CastF16ToF32 &&
+                                mod.instructions[u.src.id].type.isFloat()) {
+                       u.src = getOrMakeCast(u.src, ScalarType::Float32);
+                     }
+                   },
+                   [&](BinaryOp& b) {
+                     b.lhs = resolveElided(b.lhs);
+                     b.rhs = resolveElided(b.rhs);
+                     if (isCmpBinary(b.op)) {
+                       const ScalarType ls = mod.instructions[b.lhs.id].type.scalar;
+                       const ScalarType rs = mod.instructions[b.rhs.id].type.scalar;
+                       if (ls == ScalarType::Float16 && rs == ScalarType::Float16) {
+                         return;
+                       }
+                       if (ls == ScalarType::Float16 || ls == ScalarType::Float32) {
+                         b.lhs = getOrMakeCast(b.lhs, ScalarType::Float32);
+                       }
+                       if (rs == ScalarType::Float16 || rs == ScalarType::Float32) {
+                         b.rhs = getOrMakeCast(b.rhs, ScalarType::Float32);
+                       }
+                     } else if (isFp16SafeBinary(b.op)) {
+                       b.lhs = getOrMakeCast(b.lhs, selfScalar);
+                       b.rhs = getOrMakeCast(b.rhs, selfScalar);
+                     } else if (b.op == BinaryKind::Div || b.op == BinaryKind::Pow) {
+                       b.lhs = getOrMakeCast(b.lhs, ScalarType::Float32);
+                       b.rhs = getOrMakeCast(b.rhs, ScalarType::Float32);
+                     }
+                   },
+                   [&](TernaryOp& t) {
+                     t.a = resolveElided(t.a);
+                     t.b = resolveElided(t.b);
+                     t.c = resolveElided(t.c);
+                     if (t.op == TernaryKind::Select) {
+                       t.b = getOrMakeCast(t.b, selfScalar);
+                       t.c = getOrMakeCast(t.c, selfScalar);
+                     } else {
+                       t.a = getOrMakeCast(t.a, selfScalar);
+                       t.b = getOrMakeCast(t.b, selfScalar);
+                       t.c = getOrMakeCast(t.c, selfScalar);
+                     }
+                   },
+                   [&](Swizzle& sw) {
+                     sw.src = resolveElided(sw.src);
+                     if (mod.instructions[sw.src.id].type.isFloat()) {
+                       sw.src = getOrMakeCast(sw.src, selfScalar);
+                     }
+                   },
+                   [&](ExtractLane& ex) {
+                     ex.src = resolveElided(ex.src);
+                     if (mod.instructions[ex.src.id].type.isFloat()) {
+                       ex.src = getOrMakeCast(ex.src, selfScalar);
+                     }
+                   },
+                   [&](ConstructVec& cv) {
+                     for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
+                       cv.elems[k] = resolveElided(cv.elems[k]);
+                     }
+                     if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
+                       for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
+                         cv.elems[k] = getOrMakeCast(cv.elems[k], selfScalar);
+                       }
+                     }
+                   },
+                   [&](WriteMaskMerge& wm) {
+                     wm.base = resolveElided(wm.base);
+                     wm.value = resolveElided(wm.value);
+                     wm.base = getOrMakeCast(wm.base, selfScalar);
+                     wm.value = getOrMakeCast(wm.value, selfScalar);
+                   },
+                   [&](StoreOutput& so) {
+                     so.value = resolveElided(so.value);
+                     if (so.output.valid() && so.output.id < mod.outputs.size()) {
+                       const ScalarType outScalar = mod.outputs[so.output.id].type.scalar;
+                       if (outScalar == ScalarType::Float16 || outScalar == ScalarType::Float32) {
+                         so.value = getOrMakeCast(so.value, outScalar);
+                       }
+                     }
+                   },
+                   [&](Phi& p) {
+                     if (selfScalar == ScalarType::Float16 || selfScalar == ScalarType::Float32) {
+                       for (auto& [bb, v] : p.incoming) {
+                         (void)bb;
+                         v = resolveElided(v);
+                         v = getOrMakeCast(v, selfScalar);
+                       }
+                     } else {
+                       for (auto& [bb, v] : p.incoming) {
+                         (void)bb;
+                         v = resolveElided(v);
+                       }
+                     }
+                   },
+                   [](const auto&) {},
+               },
+               inst.payload);
   }
 
   // Append all newly materialized boundary casts after the rewrite loop.

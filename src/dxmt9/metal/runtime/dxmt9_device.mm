@@ -565,7 +565,8 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9", "dxmt9 version=%s", DXMT9_VERSION_STR);
   logCapabilities(device->capabilities());
   flight::init(util::runtimeConfig().exeBasename, DXMT9_VERSION_STR);
-  flight::record(flight::EventKind::DeviceInit, static_cast<std::uint64_t>(device->maxFrameLatency()),
+  flight::record(flight::EventKind::DeviceInit,
+                 static_cast<std::uint64_t>(device->maxFrameLatency()),
                  static_cast<std::uint64_t>(archive_prewarm::resolveMode()), 0u);
 
   // R-BACK-3.8 — surface the resolved archive path and prewarm mode in
