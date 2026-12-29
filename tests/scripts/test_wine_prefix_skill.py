@@ -212,6 +212,8 @@ class WinePrefixSkillTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom")
                 pfx.mkdir(parents=True, exist_ok=True)
                 (pfx / "drive_c/windows/syswow64").mkdir(parents=True, exist_ok=True)
+                (pfx / "drive_c/windows/syswow64/winemetal_dxmt9.dll").write_bytes(b"wm")
+                (pfx / "drive_c/windows/syswow64/winedxca.dll").write_bytes(b"dxca")
                 (pfx / "dosdevices").mkdir(parents=True, exist_ok=True)
                 c_link = pfx / "dosdevices/c:"
                 if not c_link.exists() and not c_link.is_symlink():
@@ -299,6 +301,16 @@ class WinePrefixSkillTests(unittest.TestCase):
                 self.assertGreaterEqual(len(wineserver_calls), 1)
                 self.assertTrue((first.prefix_path / bp.BASE_PREFIX_MARKER).is_file())
                 self.assertEqual(sp.read_retina_mode(first.prefix_path / "user.reg"), "N")
+                self.assertFalse(
+                    (first.prefix_path / "drive_c/windows/syswow64/winemetal_dxmt9.dll").exists()
+                )
+                self.assertFalse(
+                    (first.prefix_path / "drive_c/windows/syswow64/winedxca.dll").exists()
+                )
+                self.assertEqual(
+                    sp.audit_prefix(first.prefix_path, wine=wine, check_dxmt9=True),
+                    [],
+                )
 
                 second = bp.ensure_base_prefix(wine)
                 self.assertFalse(second.created)

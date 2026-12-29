@@ -52,6 +52,14 @@ MMAP_ERROR_RE: re.Pattern[str] = re.compile(
 # Metadata marker stored inside clean per-runtime CoW base template prefixes.
 BASE_PREFIX_MARKER: str = ".dxmt9-base-prefix.json"
 
+# Runtime overlay DLLs that wineboot may copy from a pre-staged Wine root;
+# strip them from _base templates so templates stay pure Wine.
+BASE_STRIPPED_RUNTIME_DLLS: tuple[str, ...] = (
+    "winemetal_dxmt9.dll",
+    "winemetal_dxmt9.dll.dxmt9-backup",
+    "winedxca.dll",
+)
+
 
 # ---------------------------------------------------------------------------
 # Result dataclasses
@@ -372,6 +380,14 @@ def _init_wine_prefix(
     return mmap_errors, degraded
 
 
+def _strip_runtime_overlay_dlls(target_dir: Path) -> None:
+    windows_dir = target_dir / "drive_c" / "windows"
+    for subdir in ("syswow64", "system32"):
+        dll_dir = windows_dir / subdir
+        for name in BASE_STRIPPED_RUNTIME_DLLS:
+            (dll_dir / name).unlink(missing_ok=True)
+
+
 def ensure_base_prefix(
     wine: WineEntry,
     *,
@@ -396,6 +412,7 @@ def ensure_base_prefix(
 
     try:
         mmap_errors, degraded = _init_wine_prefix(tmp_dir, wine, retina_mode=False)
+        _strip_runtime_overlay_dlls(tmp_dir)
         marker_payload = {
             "schema_version": 1,
             "wine_id": wine.id,
