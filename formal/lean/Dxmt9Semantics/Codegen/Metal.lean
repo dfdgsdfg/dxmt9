@@ -1730,6 +1730,40 @@ def emitPipelinePolicyTablesHeader : String :=
          dstW : "std::uint64_t", dstH : "std::uint64_t", dstFmt : "std::uint64_t") -> "bool"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.resolvePresentLayerDisplaySync
+        as "resolvePresentLayerDisplaySync"
+        (pacingDisplaySync : "bool", asyncEligible : "bool",
+         isOffscreen : "bool", asyncDisplaySync : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.hudActualFpsCenti
+        as "hudActualFpsCenti"
+        (frames : "std::uint64_t", elapsedNs : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.computeAsyncPresentTargetVsyncNs
+        as "computeAsyncPresentTargetVsyncNs"
+        (nowNs : "std::uint64_t", lastPresentedNs : "std::uint64_t",
+         lastScheduledVsyncNs : "std::uint64_t", periodNs : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.computeAsyncPresentSleepNs
+        as "computeAsyncPresentSleepNs"
+        (nowNs : "std::uint64_t", targetVsyncNs : "std::uint64_t",
+         leadNs : "std::uint64_t", periodNs : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.stepAsyncPresentLeadNs
+        as "stepAsyncPresentLeadNs"
+        (curLeadNs : "std::uint64_t", emaBlitNs : "std::uint64_t",
+         periodNs : "std::uint64_t", missedDeadline : "bool") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.refineAsyncPresentPeriodNs
+        as "refineAsyncPresentPeriodNs"
+        (curPeriodNs : "std::uint64_t", nomPeriodNs : "std::uint64_t",
+         observedDeltaNs : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TexturePolicyPresent.shouldRefreshHudNs
         as "shouldRefreshHudNs"
         (nowNs : "std::uint64_t", lastRefreshNs : "std::uint64_t",

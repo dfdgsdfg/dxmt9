@@ -1,6 +1,7 @@
 #include "present/policy/dxmt9_async_present_ring.hpp"
-#include "present/wsi/dxmt9_hud.hpp"
+#include "present/policy/dxmt9_present_pacer.hpp"
 #include "present/policy/dxmt9_present_policy.hpp"
+#include "present/hud/dxmt9_hud.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
@@ -136,6 +137,218 @@ void testHudFormattingAndThrottle() {
   check(dxmt9::formatHudHeader("v0.2.0", true, true, true) ==
             "dxmt9 v0.2.0 (Metal4/AIR | MetalFX | HDR)",
         "header must append both MetalFX and HDR when both are active");
+  check(dxmt9::formatHudStatusName(true) == "dxmt9 Metal4/AIR",
+        "modern status name must render AIR backend");
+  check(dxmt9::formatHudStatusName(false, true, true) == "dxmt9 Metal4/MSL | MetalFX | HDR",
+        "modern status name must render MSL backend with active flags");
+  check(dxmt9::formatHudVersionValue("") == "0.1.0", "empty version must fall back to 0.1.0");
+  check(dxmt9::formatHudVersionValue("v0.2.2") == "v0.2.2",
+        "short version must stay verbatim");
+  check(dxmt9::formatHudVersionValue("v0.2.2-72-g3676afb21+") == "v0.2.2-72",
+        "long git-describe version must trim commit hash suffix");
+  check(dxmt9::formatHudActualFps(0ull) == "0.00", "zero centiFps formatting");
+  check(dxmt9::formatHudActualFps(6000ull) == "60.00", "60.00 centiFps formatting");
+  check(dxmt9::formatHudActualFps(8307ull) == "83.07", "83.07 centiFps formatting");
+
+  // Pass-lowering env resolver parity with resolvePassLoweringMode.
+  check(dxmt9::resolveHudPassLoweringTbdr(nullptr), "nullptr pass lowering must default to TBDR");
+  check(dxmt9::resolveHudPassLoweringTbdr(""), "empty pass lowering must default to TBDR");
+  check(dxmt9::resolveHudPassLoweringTbdr("tbdr"), "tbdr must resolve true");
+  check(dxmt9::resolveHudPassLoweringTbdr("TBDR"), "TBDR must resolve true");
+  check(!dxmt9::resolveHudPassLoweringTbdr("conservative"), "conservative must resolve false");
+  check(!dxmt9::resolveHudPassLoweringTbdr("Conservative"), "Conservative must resolve false");
+  check(!dxmt9::resolveHudPassLoweringTbdr("0"), "0 must resolve false");
+  check(!dxmt9::resolveHudPassLoweringTbdr("off"), "off must resolve false");
+  check(!dxmt9::resolveHudPassLoweringTbdr("imr"), "imr must resolve false");
+  check(!dxmt9::resolveHudPassLoweringTbdr("IMR"), "IMR must resolve false");
+
+  // Live Present mode formatting across all HudPresentKind variants.
+  {
+    using dxmt9::HudPresentKind;
+    using dxmt9::HudPresentSnapshot;
+    using dxmt9::util::LowLatencyPacerMode;
+
+    HudPresentSnapshot s{};
+    s.kind = HudPresentKind::AsyncDisplaySync;
+    s.targetHz = 60u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Async+DSync 60Hz", "Async+DSync 60Hz");
+    s.targetHz = 120u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Async+DSync 120Hz", "Async+DSync 120Hz");
+    s.targetHz = 0u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Async+DSync", "Async+DSync without Hz");
+
+    s = {};
+    s.kind = HudPresentKind::AsyncUnsynced;
+    check(dxmt9::formatHudPresentModeValue(s) == "Async Unsynced", "Async Unsynced");
+
+    s = {};
+    s.kind = HudPresentKind::Clock;
+    s.targetHz = 90u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Clock 90Hz", "Clock 90Hz");
+    s.targetHz = 0u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Clock", "Clock without Hz");
+
+    s = {};
+    s.kind = HudPresentKind::VSync;
+    check(dxmt9::formatHudPresentModeValue(s) == "VSync", "VSync plain");
+    s.lowLatencyPacer = LowLatencyPacerMode::VsyncJit;
+    check(dxmt9::formatHudPresentModeValue(s) == "VSync+JIT", "VSync+JIT");
+    s.lowLatencyPacer = LowLatencyPacerMode::Ema;
+    s.maxFrameRate = 60u;
+    s.preAcquire = true;
+    check(dxmt9::formatHudPresentModeValue(s) == "VSync+EMA Cap60+Pre", "VSync+EMA Cap60+Pre");
+
+    s = {};
+    s.kind = HudPresentKind::MetalCap;
+    s.maxFrameRate = 60u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Cap 60", "MetalCap 60");
+    s.lowLatencyPacer = LowLatencyPacerMode::VsyncJit;
+    s.preAcquire = true;
+    check(dxmt9::formatHudPresentModeValue(s) == "Cap 60+JIT+Pre", "MetalCap 60+JIT+Pre");
+    s = {};
+    s.kind = HudPresentKind::MetalCap;
+    check(dxmt9::formatHudPresentModeValue(s) == "VSync Paced", "MetalCap without cap");
+
+    s = {};
+    s.kind = HudPresentKind::CpuCap;
+    s.maxFrameRate = 45u;
+    check(dxmt9::formatHudPresentModeValue(s) == "Cap 45 (CPU)", "CpuCap 45");
+    s.lowLatencyPacer = LowLatencyPacerMode::Ema;
+    check(dxmt9::formatHudPresentModeValue(s) == "Cap 45 (CPU)+EMA", "CpuCap 45+EMA");
+    s = {};
+    s.kind = HudPresentKind::CpuCap;
+    check(dxmt9::formatHudPresentModeValue(s) == "CPU Cap", "CpuCap without cap");
+
+    s = {};
+    s.kind = HudPresentKind::Sync;
+    check(dxmt9::formatHudPresentModeValue(s) == "Sync", "Sync plain");
+    s.preAcquire = true;
+    check(dxmt9::formatHudPresentModeValue(s) == "Sync+PreAcq", "Sync+PreAcq");
+    s.lowLatencyPacer = LowLatencyPacerMode::Ema;
+    check(dxmt9::formatHudPresentModeValue(s) == "Sync+EMA+Pre", "Sync+EMA+Pre");
+  }
+
+  // Compact active Options formatting & priority packing within 24 chars.
+  {
+    using dxmt9::HudPrewarmKind;
+    using dxmt9::HudRuntimeOptions;
+    using dxmt9::util::FloatEmulationMode;
+
+    HudRuntimeOptions o{};
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | Cache:Full", "default release options");
+
+    o.prewarm = HudPrewarmKind::Lazy;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | Cache:Lazy", "lazy cache options");
+    o.prewarm = HudPrewarmKind::Disabled;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | Cache:Off", "disabled cache options");
+
+    o = {};
+    o.tbdrLowering = false;
+    check(dxmt9::formatHudOptionsValue(o) == "Cons | Cache:Full", "conservative lowering");
+
+    o = {};
+    o.validationActive = true;
+    check(dxmt9::formatHudOptionsValue(o) == "VAL | TBDR | Cache:Full",
+          "validation alert takes priority");
+
+    o = {};
+    o.hdrActive = true;
+    o.metalFxActive = true;
+    o.metalFxFactor = 2.0f;
+    o.samplerAnisotropy = 16;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | HDR | FX2x | AF16",
+          "HDR+FX2x+AF16 must fit exactly in 24 chars without +1");
+
+    o = {};
+    o.metalFxActive = true;
+    o.metalFxFactor = 1.5f;
+    o.samplerAnisotropy = 0;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | FX1.5x | AF1",
+          "fractional MetalFX factor and AF0 -> AF1");
+
+    o = {};
+    o.samplerLodBias = -0.5f;
+    o.clampNegativeLodBias = true;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | LOD-0.5 | LOD>=0",
+          "LOD bias and clamp formatting");
+
+    o = {};
+    o.shaderModel = 2u;
+    o.floatEmulation = FloatEmulationMode::Strict;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | SM2 | FP:Strict", "SM2 + strict FP");
+    o.floatEmulation = FloatEmulationMode::Off;
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | SM2 | FP:Off", "SM2 + FP:Off");
+
+    o = {};
+    o.appProfile = "gta-iv";
+    check(dxmt9::formatHudOptionsValue(o) == "TBDR | @gta-iv", "profile tag");
+
+    o = {};
+    o.aliasSameSizeDepth = true;
+    o.drawTimeUpload = true;
+    o.lenientClear = true;
+    check(dxmt9::formatHudOptionsValue(o).find("DAlias") != std::string::npos, "DAlias tag");
+    const std::string packed = dxmt9::formatHudOptionsValue(o);
+    check(packed.size() <= 24u && packed.find("+1") != std::string::npos,
+          "workaround overflow packs within 24 chars with accurate +N");
+
+    o = {};
+    o.allowDiscard = false;
+    o.allowDirectBufferMapping = false;
+    o.framebufferOnly = false;
+    const std::string negFlags = dxmt9::formatHudOptionsValue(o);
+    check(negFlags.size() <= 24u && negFlags.find("NoDisc") != std::string::npos &&
+              negFlags.find("NoUMA") != std::string::npos && negFlags.find("+1") != std::string::npos,
+          "negative workaround flags pack cleanly with +N");
+
+    o = {};
+    o.validationActive = true;
+    o.hdrActive = true;
+    o.metalFxActive = true;
+    o.samplerAnisotropy = 16;
+    o.samplerLodBias = -1.0f;
+    o.clampNegativeLodBias = true;
+    o.shaderModel = 2u;
+    o.floatEmulation = FloatEmulationMode::Strict;
+    o.prewarm = HudPrewarmKind::Lazy;
+    o.appProfile = "gta-iv";
+    o.aliasSameSizeDepth = true;
+    o.drawTimeUpload = true;
+    o.lenientClear = true;
+    o.allowDiscard = false;
+    o.allowDirectBufferMapping = false;
+    o.framebufferOnly = false;
+    const std::string overflow = dxmt9::formatHudOptionsValue(o);
+    check(overflow.size() <= 24u && overflow.rfind("VAL | TBDR", 0) == 0 &&
+              overflow.find(" +") != std::string::npos,
+          "full overflow must preserve VAL priority and fit within 24 chars");
+  }
+
+  // Lean-proved hudActualFpsCenti bounds & rounding checks.
+  check(dxmt9::pipeline::generated::hudActualFpsCenti(18ull, 0ull) == 0ull,
+        "zero elapsedNs must return 0");
+  check(dxmt9::pipeline::generated::hudActualFpsCenti(0ull, 300'000'000ull) == 0ull,
+        "zero frames must return 0");
+  check(dxmt9::pipeline::generated::hudActualFpsCenti(18ull, 3'600'000'000'001ull) == 0ull,
+        "elapsedNs > 3600s must return 0");
+  check(dxmt9::pipeline::generated::hudActualFpsCenti(18ull, 300'000'000ull) == 6000ull,
+        "18 frames in 300ms must yield 60.00 FPS");
+  check(dxmt9::pipeline::generated::hudActualFpsCenti(25ull, 300'000'000ull) == 8333ull,
+        "25 frames in 300ms must yield 83.33 FPS");
+  check(dxmt9::pipeline::generated::hudActualFpsCenti(99'999'999ull, 1'000'000'000ull) ==
+            1'000'000'000ull,
+        "huge frame count must clamp safely without uint64 overflow");
+
+  // Exhaustive 16-case truth table for resolvePresentLayerDisplaySync.
+  for (unsigned mask = 0u; mask < 16u; ++mask) {
+    const bool p = (mask & 1u) != 0u;
+    const bool a = (mask & 2u) != 0u;
+    const bool o = (mask & 4u) != 0u;
+    const bool d = (mask & 8u) != 0u;
+    const bool expected = p || (a && !o && d);
+    check(dxmt9::pipeline::generated::resolvePresentLayerDisplaySync(p, a, o, d) == expected,
+          "resolvePresentLayerDisplaySync truth table mismatch");
+  }
 
   // R-BACK-3.23: forced anisotropy guards POINT, PCF, and Fetch4 samplers.
   check(dxmt9::convert::toEffectiveMaxAnisotropyWithOverride(2u, 2u, 1u, false, false, 16) == 16u,
@@ -184,6 +397,10 @@ void testHudFormattingAndThrottle() {
   const std::string line = dxmt9::formatHudMetricsLine(m);
   check(line == "Draws: 400 | Passes: 18 | CB: 3 | GPU: 8.4ms | Wait: 0.3ms",
         "HUD metrics formatting mismatch");
+  check(dxmt9::formatHudDrawPassValue(m) == "400 / 18 / 3",
+        "HUD modern Draws / Passes / CB formatting mismatch");
+  check(dxmt9::formatHudGpuWaitValue(m) == "8.4ms / 0.3ms",
+        "HUD modern GPU / Present Wait formatting mismatch");
 
   check(dxmt9::shouldRefreshHud(100u, 0u), "initial refresh must run");
   check(!dxmt9::shouldRefreshHud(200'000'000ull, 100'000'000ull, 300'000'000ull),
@@ -573,6 +790,140 @@ void testAsyncRingZeroSkipsUnderGpuInFlightCap() {
         "negative control: bypassing GPU in-flight cap must trigger async ring skip");
 }
 
+void testAsyncPresentDeadlineController() {
+  using dxmt9::AsyncLatestFrameRingState;
+  using dxmt9::AsyncPresentDeadlineController;
+
+  // 60 Hz steady-state phase lock, adaptive lead bump, and decay.
+  AsyncPresentDeadlineController ctl;
+  ctl.updateRefreshHz(60.0);
+  check(ctl.effectivePeriodNs() == 16'666'666ull, "60 Hz nominal period must be 16.666ms");
+  const auto pBoot = ctl.planNextPresent(1'000'000'000ull);
+  check(pBoot.targetVsyncNs == 0u && pBoot.sleepNs == 0u,
+        "unanchored bootstrap must not sleep before first presentedTime");
+
+  const std::uint64_t baseVsync = 1'000'000'000ull;
+  ctl.observePresented(baseVsync, 0u);
+  ctl.observeBlitCompleted(800'000ull);
+  const auto pEarly = ctl.planNextPresent(baseVsync + 2'000'000ull);
+  check(pEarly.targetVsyncNs == baseVsync + 16'666'666ull && pEarly.sleepNs > 8'000'000ull &&
+            pEarly.sleepNs <= 16'666'666ull,
+        "early 60 Hz completion must sleep until target - lead");
+
+  // Below-refresh rendering (past target - lead, before commit) must have zero sleep.
+  const auto pLate = ctl.planNextPresent(baseVsync + 13'000'000ull);
+  check(pLate.targetVsyncNs == pEarly.targetVsyncNs && pLate.sleepNs == 0u,
+        "late arrival past deadline must not add sleep latency");
+  ctl.markCommitted(pEarly.targetVsyncNs);
+
+  // Missed deadline bumps leadNs within [5.0 ms, 12.5 ms]; on-time frames decay back.
+  const std::uint64_t leadBeforeMiss = ctl.leadNs();
+  ctl.observePresented(pEarly.targetVsyncNs + 16'666'666ull, pEarly.targetVsyncNs);
+  check(ctl.missedDeadlineCount() == 1u && ctl.leadNs() > leadBeforeMiss &&
+            ctl.leadNs() <= 12'499'999ull,
+        "missed deadline must bump leadNs within 60 Hz bounds");
+  const std::uint64_t leadAfterMiss = ctl.leadNs();
+  std::uint64_t prevPt = ctl.lastPresentedNs();
+  for (int i = 0; i < 16; ++i) {
+    const std::uint64_t nextTgt = prevPt + 16'666'666ull;
+    ctl.observePresented(nextTgt, nextTgt);
+    prevPt = nextTgt;
+  }
+  check(ctl.leadNs() < leadAfterMiss && ctl.leadNs() >= 5'000'000ull,
+        "consecutive on-time frames must decay leadNs toward blit floor");
+
+  // Outlier rejection: 2x skipped-frame delta updates anchor without corrupting period.
+  const std::uint64_t periodBeforeOutlier = ctl.effectivePeriodNs();
+  ctl.observePresented(prevPt + 33'333'332ull, 0u);
+  check(ctl.effectivePeriodNs() == periodBeforeOutlier,
+        "2x skipped-frame presentedTime delta must not corrupt effectivePeriodNs");
+
+  // Dynamic refresh switch: 60 Hz -> 120 Hz ProMotion -> 60 Hz.
+  ctl.updateRefreshHz(120.0);
+  check(ctl.effectivePeriodNs() == 8'333'333ull && ctl.lastPresentedNs() == 0u,
+        "switching to 120 Hz must reset stale phase and set 8.333ms period");
+  ctl.observePresented(2'000'000'000ull, 0u);
+  ctl.observeBlitCompleted(400'000ull);
+  const auto p120 = ctl.planNextPresent(2'001'000'000ull);
+  check(p120.targetVsyncNs == 2'008'333'333ull && p120.sleepNs <= 8'333'333ull &&
+            ctl.leadNs() >= 2'777'777ull && ctl.leadNs() <= 6'249'999ull,
+        "120 Hz ProMotion must lock onto 8.333ms grid with scaled lead bounds");
+  ctl.updateRefreshHz(60.0);
+  check(ctl.effectivePeriodNs() == 16'666'666ull && ctl.lastPresentedNs() == 0u,
+        "switching back to 60 Hz must reset phase and restore 16.666ms period");
+
+  // Shared PresentFramePlan SSOT checks (canCoalesce + prepareCommands parity).
+  const auto immPlan = dxmt9::resolvePresentFramePlan(
+      /*pacingDisplaySync=*/false, 0.0, 0u, false,
+      /*asyncPresentEnabled=*/true, /*asyncPresentDisplaySync=*/true,
+      /*hasFrameLimit=*/false, /*hasClockHz=*/false, /*isOffscreen=*/false,
+      /*hasCapture=*/false, /*hasPendingMirror=*/false,
+      /*hdrCfg=*/false, /*supportsEdr=*/true, 1280u, 720u);
+  check(immPlan.isImmediatePresent && immPlan.asyncEligible && immPlan.layerDisplaySyncEnabled &&
+            !immPlan.hdrActive && immPlan.layerPixelFormatRaw == 80u,
+        "ImmediateUnlocked plan must enable async + displaySync on SDR BGRA8");
+  const auto vsyncPlan = dxmt9::resolvePresentFramePlan(
+      /*pacingDisplaySync=*/true, 0.0, 0u, false, true, true, false, false, false, false, false,
+      true, true, 1280u, 720u);
+  check(!vsyncPlan.isImmediatePresent && !vsyncPlan.asyncEligible &&
+            vsyncPlan.layerDisplaySyncEnabled && vsyncPlan.hdrActive &&
+            vsyncPlan.layerPixelFormatRaw == 115u,
+        "VSync HDR plan must disable async and select RGBA16Float");
+  const auto offscreenPlan = dxmt9::resolvePresentFramePlan(
+      /*pacingDisplaySync=*/false, 0.0, 0u, false, true, true, false, false, /*isOffscreen=*/true,
+      false, false, true, true, 1280u, 720u);
+  check(!offscreenPlan.asyncEligible && !offscreenPlan.layerDisplaySyncEnabled &&
+            !offscreenPlan.hdrActive,
+        "offscreen plan must disable async, displaySync, and HDR");
+  const auto capturePlan = dxmt9::resolvePresentFramePlan(
+      /*pacingDisplaySync=*/false, 0.0, 0u, false, true, true, false, false, false,
+      /*hasCapture=*/true, false, false, false, 1280u, 720u);
+  const auto mirrorPlan = dxmt9::resolvePresentFramePlan(
+      /*pacingDisplaySync=*/false, 0.0, 0u, false, true, true, false, false, false, false,
+      /*hasPendingMirror=*/true, false, false, 1280u, 720u);
+  check(!capturePlan.asyncEligible && !capturePlan.layerDisplaySyncEnabled &&
+            !mirrorPlan.asyncEligible && !mirrorPlan.layerDisplaySyncEnabled,
+        "capture/mirror plans must bypass async and displaySync");
+
+  // Interruptible waitUntilDeadlineOrStop wakes immediately on gen bump and stop.
+  {
+    AsyncLatestFrameRingState ring;
+    const std::uint64_t gen0 = ring.generation();
+    const auto t0 = std::chrono::steady_clock::now();
+    std::atomic<bool> ok{true};
+    std::thread waiter([&] {
+      ok.store(ring.waitUntilDeadlineOrStop(gen0, std::chrono::milliseconds(500)),
+               std::memory_order_release);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ring.bumpGenerationAndRetireReady();
+    waiter.join();
+    const auto elapsedGen =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+            .count();
+    check(!ok.load(std::memory_order_acquire) && elapsedGen < 200,
+          "generation bump must wake waitUntilDeadlineOrStop immediately");
+  }
+  {
+    AsyncLatestFrameRingState ring;
+    const std::uint64_t gen0 = ring.generation();
+    const auto t0 = std::chrono::steady_clock::now();
+    std::atomic<bool> ok{true};
+    std::thread waiter([&] {
+      ok.store(ring.waitUntilDeadlineOrStop(gen0, std::chrono::milliseconds(500)),
+               std::memory_order_release);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ring.requestStop();
+    waiter.join();
+    const auto elapsedStop =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+            .count();
+    check(!ok.load(std::memory_order_acquire) && elapsedStop < 200,
+          "requestStop must wake waitUntilDeadlineOrStop immediately");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -585,6 +936,7 @@ int main() {
     testFrameInterpolationRingAndHalfRefreshPacer();
     testPresentBlitAsyncVsSyncFbOnly();
     testAsyncRingZeroSkipsUnderGpuInFlightCap();
+    testAsyncPresentDeadlineController();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

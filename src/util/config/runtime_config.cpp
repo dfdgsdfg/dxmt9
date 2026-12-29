@@ -475,6 +475,15 @@ bool applyKeyValue(RuntimeConfig& cfg, std::string_view rawKey, std::string_view
     cfg.asyncPresent = *parsed;
     return true;
   }
+  if (key == "dxmt9.asyncpresentdisplaysync") {
+    const auto parsed = parseBoolValue(val);
+    if (!parsed) {
+      pushWarning(warnings, "invalid dxmt9.asyncPresentDisplaySync value '" + val + "'");
+      return false;
+    }
+    cfg.asyncPresentDisplaySync = *parsed;
+    return true;
+  }
   if (key == "dxmt9.lowlatencypacer") {
     const std::string lower = str::toLowerAscii(val);
     if (lower == "off" || lower == "0" || lower == "false") {
@@ -1363,6 +1372,9 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
   }
   if (const auto val = lookupNonEmpty("DXMT9_ASYNC_PRESENT")) {
     applyKeyValue(cfg, "dxmt9.asyncPresent", *val, warnings);
+  }
+  if (const auto val = lookupNonEmpty("DXMT9_ASYNC_PRESENT_DISPLAY_SYNC")) {
+    applyKeyValue(cfg, "dxmt9.asyncPresentDisplaySync", *val, warnings);
   }
   if (const auto val = lookupNonEmpty("DXMT9_LOW_LATENCY_PACER")) {
     applyKeyValue(cfg, "dxmt9.lowLatencyPacer", *val, warnings);

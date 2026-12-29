@@ -92,6 +92,7 @@ struct RuntimeConfig {
   float hdrMaxNits = 1000.0f;
   float presentClockHz = 0.0f;
   bool asyncPresent = true;
+  bool asyncPresentDisplaySync = true;
   std::uint8_t lowLatencyPacer = static_cast<std::uint8_t>(LowLatencyPacerMode::Off);
   bool ignoreLockBounds = false;
   bool drawTimeUpload = false;

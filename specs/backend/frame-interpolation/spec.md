@@ -107,9 +107,9 @@ against the swapchain buffering delay normally paid under synchronized VSync.
 
 | Component | Owner | Responsibility |
 |---|---|---|
-| `AsyncLatestFrameRingState` | `src/dxmt9/present/dxmt9_async_present_ring.hpp` | Mutex/CV-bounded slot lifecycle, `PrevAnchor` pinning, monotonic serial guard, generation retirement. |
-| `LowLatencyFramePacer` | `src/dxmt9/present/dxmt9_async_present_ring.hpp` | Closed-loop `VsyncJit`/`Ema` servo, half-refresh period lock, `resolveDualTickCadenceNs`. |
-| `Presenter` (planned `R-BACK-6.21`) | `src/dxmt9/present/dxmt9_presenter.mm` | Optical Flow pyramid, `MTL4FXFrameInterpolator` lifecycle, single drawable owner, dual-tick blit/present, clean fallback. |
+| `AsyncLatestFrameRingState` | `src/dxmt9/present/policy/dxmt9_async_present_ring.hpp` | Mutex/CV-bounded slot lifecycle, `PrevAnchor` pinning, monotonic serial guard, generation retirement. |
+| `LowLatencyFramePacer` | `src/dxmt9/present/policy/dxmt9_present_pacer.hpp` | Closed-loop `VsyncJit`/`Ema` servo, half-refresh period lock, `resolveDualTickCadenceNs`. |
+| `AsyncPresenter` / `Presenter` (planned `R-BACK-6.21`) | `src/dxmt9/present/async/dxmt9_async_presenter.mm`, `src/dxmt9/present/wsi/dxmt9_presenter.mm` | Optical Flow pyramid, `MTL4FXFrameInterpolator` lifecycle, single drawable owner, dual-tick blit/present, clean fallback. |
 | D3D9 frontend / recorder | `src/d3d9/pe/` | Unchanged; never sees interpolated frames or modified backbuffer dimensions. |
 
 ---
@@ -118,6 +118,6 @@ against the swapchain buffering delay normally paid under synchronized VSync.
 
 | Contract | Lean 4 / TLA+ Model | Reflected Header & Production Owner | Grounding & Exclusions |
 |---|---|---|---|
-| `R-BACK-6.19`, `F-BACK-6.5` | `formal/tla/present/AsyncLatestFrameRing.tla` (`anchor-pin.cfg`, `anchor-pin.progress.cfg`, `recycle-anchor-slot.counterexample.cfg`) | `src/dxmt9/present/dxmt9_async_present_ring.hpp` (`AsyncLatestFrameRingState`) | Covered by `dxmt9-present-qol-spec`; mutex/CV OS fairness excluded from TLC. |
-| `R-BACK-6.20`, `F-BACK-6.4` | `formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean` (`halfRefreshDisplayPeriodNs`, `halfRefreshProducerPeriodNs`, `computeHalfRefreshPacerDelayNs`, `dualTickRealPresentNs`) | `src/dxmt9/pipeline/generated/dxmt9_pipeline_policy_tables.generated.hpp`, `src/dxmt9/present/dxmt9_async_present_ring.hpp` (`LowLatencyFramePacer`, `resolveDualTickCadenceNs`) | Zero-drift `--check --lean` + `dxmt9-present-qol-spec`; OS timer slack excluded. |
-| `R-BACK-6.21` | Runtime integration (planned) | `src/dxmt9/present/dxmt9_presenter.mm` | Open gap tracked in [`gap.md`](gap.md). |
+| `R-BACK-6.19`, `F-BACK-6.5` | `formal/tla/present/AsyncLatestFrameRing.tla` (`anchor-pin.cfg`, `anchor-pin.progress.cfg`, `recycle-anchor-slot.counterexample.cfg`) | `src/dxmt9/present/policy/dxmt9_async_present_ring.hpp` (`AsyncLatestFrameRingState`) | Covered by `dxmt9-present-qol-spec`; mutex/CV OS fairness excluded from TLC. |
+| `R-BACK-6.20`, `F-BACK-6.4` | `formal/lean/Dxmt9Semantics/TexturePolicyPresentSemantics.lean` (`halfRefreshDisplayPeriodNs`, `halfRefreshProducerPeriodNs`, `computeHalfRefreshPacerDelayNs`, `dualTickRealPresentNs`) | `src/dxmt9/metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp`, `src/dxmt9/present/policy/dxmt9_present_pacer.hpp` (`LowLatencyFramePacer`, `resolveDualTickCadenceNs`) | Zero-drift `--check --lean` + `dxmt9-present-qol-spec`; OS timer slack excluded. |
+| `R-BACK-6.21` | Runtime integration (planned) | `src/dxmt9/present/async/dxmt9_async_presenter.mm`, `src/dxmt9/present/wsi/dxmt9_presenter.mm` | Open gap tracked in [`gap.md`](gap.md). |

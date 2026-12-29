@@ -1156,10 +1156,13 @@ tla_domain = "present"
 generated_headers = ["src/d3d9/wire/generated/d3d9_present_params_tables.generated.hpp"]
 bound_sources = [
   "src/dxmt9/present/policy/dxmt9_present_policy.hpp",
+  "src/dxmt9/present/policy/dxmt9_present_pacer.hpp",
   "src/dxmt9/present/policy/dxmt9_async_present_ring.hpp",
+  "src/dxmt9/present/async/dxmt9_async_presenter.hpp",
+  "src/dxmt9/present/async/dxmt9_async_presenter.mm",
+  "src/dxmt9/present/hud/dxmt9_hud.mm",
   "src/dxmt9/present/wsi/dxmt9_presenter.mm",
   "src/dxmt9/present/wsi/dxmt9_presenter_macdrv.mm",
-  "src/dxmt9/present/wsi/dxmt9_hud.mm",
   "src/d3d9/core/core_resources.cpp",
   "src/d3d9/pe/resources/d3d9_pe_device_child_misc.cpp",
 ]

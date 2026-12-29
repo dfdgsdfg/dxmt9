@@ -136,54 +136,41 @@ inline std::uint64_t nextFrameDeadlineNs(std::uint64_t lastPresentNs, std::uint6
   return target;
 }
 
-// Pure C++ ProMotion clock tick scheduler backed by Lean-proved
-// `pipeline::generated::advanceClockTickNs`. Keeps presentation timestamps at
-// least `leadMarginSec` ahead of `nowSec` and bounds backlog lag to at most
-// `maxBacklogFrames` ticks.
-class PresentClockScheduler {
-public:
-  void reset() noexcept {
-    lastTickNs_ = 0u;
-    lastPeriodNs_ = 0u;
-    droppedBacklog_ = 0u;
-  }
-
-  double schedule(double nowSec, double clockHz, double leadMarginSec = 0.004,
-                  std::uint32_t maxBacklogFrames = 3u) noexcept {
-    if (clockHz < 24.0 || clockHz > 480.0 || nowSec <= 0.0) {
-      return 0.0;
-    }
-    const std::uint64_t nowNs = static_cast<std::uint64_t>(nowSec * 1.0e9);
-    const std::uint64_t periodNs = static_cast<std::uint64_t>(1.0e9 / clockHz);
-    const std::uint64_t leadNs = static_cast<std::uint64_t>(std::max(0.0, leadMarginSec) * 1.0e9);
-    if (lastPeriodNs_ != periodNs) {
-      lastTickNs_ = 0u;
-      lastPeriodNs_ = periodNs;
-    }
-    const std::uint64_t prev = lastTickNs_;
-    const std::uint64_t nextNs = pipeline::generated::advanceClockTickNs(
-        prev, nowNs, periodNs, leadNs, std::max(1u, maxBacklogFrames));
-    if (prev != 0u && nextNs != prev + periodNs) {
-      ++droppedBacklog_;
-    }
-    lastTickNs_ = nextNs;
-    return static_cast<double>(nextNs) * 1.0e-9;
-  }
-
-  std::uint64_t occludedSleepTargetNs(std::uint64_t nowNs, double clockHz) const noexcept {
-    if (clockHz < 24.0 || clockHz > 480.0) {
-      return 0u;
-    }
-    const std::uint64_t periodNs = static_cast<std::uint64_t>(1.0e9 / clockHz);
-    return nextFrameDeadlineNs(lastTickNs_, nowNs, periodNs);
-  }
-
-  std::uint64_t droppedBacklogCount() const noexcept { return droppedBacklog_; }
-
-private:
-  std::uint64_t lastTickNs_ = 0u;
-  std::uint64_t lastPeriodNs_ = 0u;
-  std::uint64_t droppedBacklog_ = 0u;
+struct PresentFramePlan {
+  bool isImmediatePresent = false;
+  bool asyncEligible = false;
+  bool hdrActive = false;
+  bool layerDisplaySyncEnabled = false;
+  std::uint32_t layerWidth = 0u;
+  std::uint32_t layerHeight = 0u;
+  std::uint32_t layerPixelFormatRaw = 80u;
 };
+
+inline PresentFramePlan resolvePresentFramePlan(
+    bool pacingDisplaySync, double minimumPresentDurationSec, std::uint64_t cpuFramePeriodNs,
+    bool useClockPacing, bool asyncPresentEnabled, bool asyncPresentDisplaySync,
+    bool hasFrameLimit, bool hasClockHz, bool isOffscreen, bool hasCapture, bool hasPendingMirror,
+    bool hdrCfg, bool supportsEdr, std::uint32_t layerWidth, std::uint32_t layerHeight) noexcept {
+  const bool isImmediatePresent = !pacingDisplaySync && minimumPresentDurationSec == 0.0 &&
+                                  cpuFramePeriodNs == 0u && !useClockPacing;
+  const bool asyncEligible = pipeline::generated::asyncPresentEligible(
+      asyncPresentEnabled, isImmediatePresent, hasFrameLimit, hasClockHz, isOffscreen, hasCapture,
+      hasPendingMirror);
+  const bool hdrActive =
+      pipeline::generated::resolvePresentHdrActive(hdrCfg, isOffscreen, supportsEdr);
+  const bool layerDisplaySync = pipeline::generated::resolvePresentLayerDisplaySync(
+      pacingDisplaySync, asyncEligible, isOffscreen, asyncPresentDisplaySync);
+  const std::uint32_t pixelFormatRaw =
+      pipeline::generated::resolvePresentLayerPixelFormat(hdrActive);
+  return PresentFramePlan{
+      .isImmediatePresent = isImmediatePresent,
+      .asyncEligible = asyncEligible,
+      .hdrActive = hdrActive,
+      .layerDisplaySyncEnabled = layerDisplaySync,
+      .layerWidth = layerWidth,
+      .layerHeight = layerHeight,
+      .layerPixelFormatRaw = pixelFormatRaw,
+  };
+}
 
 }  // namespace dxmt9

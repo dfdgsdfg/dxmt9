@@ -122,6 +122,7 @@ void initPeRuntimeOnce() noexcept {
     wire.cachedWriteOnlyBuffers = cfg.cachedWriteOnlyBuffers ? 1u : 0u;
     wire.forceSamplerTypeSpecConstants = cfg.forceSamplerTypeSpecConstants ? 1u : 0u;
     wire.extraFrontbuffer = cfg.extraFrontbuffer ? 1u : 0u;
+    wire.asyncPresentDisplaySync = cfg.asyncPresentDisplaySync ? 1u : 0u;
     std::memcpy(wire.detectedAppProfileName, cfg.detectedAppProfileName,
                 sizeof(wire.detectedAppProfileName));
     std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));

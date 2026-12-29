@@ -2,10 +2,9 @@
 
 // @formal-binding: domain=present lean=Dxmt9Semantics.TexturePolicyPresentSemantics tla=formal/tla/present/AsyncLatestFrameRing.tla
 // Pure C++23 HedgehogWSI-inspired decoupled latest-completed-frame ring state
-// with opt-in PrevAnchor pinning and closed-loop low-latency VSync JIT / EMA /
-// half-refresh frame pacer (R-BACK-6.17..6.20, F-BACK-6.1..6.5). Zero Metal /
-// Objective-C includes so native CPU tests can exercise every state transition
-// and invariant directly.
+// with opt-in PrevAnchor pinning (R-BACK-6.17, R-BACK-6.19, F-BACK-6.1..6.5).
+// Zero Metal / Objective-C includes so native CPU tests can exercise every
+// state transition and invariant directly.
 //
 // Synchronization note: explicitly bounded mutex + condition variable (not
 // formally wait-free). All GPU callbacks hold std::shared_ptr to this object
@@ -13,13 +12,9 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9/thread_safety.hpp"
-#include "config/runtime_config.hpp"
-#include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 
-#include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -27,34 +22,6 @@
 #include <optional>
 
 namespace dxmt9 {
-
-inline std::uint32_t safeRefreshHzU32(double refreshHz) noexcept {
-  if (refreshHz >= 24.0 && refreshHz <= 480.0) {
-    return static_cast<std::uint32_t>(std::lround(refreshHz));
-  }
-  return 60u;
-}
-
-struct DualTickCadenceNs {
-  std::uint64_t interpolatedPresentNs = 0u;
-  std::uint64_t realPresentNs = 0u;
-  std::uint64_t displayPeriodNs = 0u;
-};
-
-// Computes monotone dual-tick target timestamps `[F_{n-0.5}, F_n]` backed by
-// Lean-proved `halfRefreshDisplayPeriodNs` and `dualTickRealPresentNs`
-// (R-BACK-6.20, F-BACK-6.4).
-inline DualTickCadenceNs resolveDualTickCadenceNs(std::uint64_t anchorReadyNs, double refreshHz,
-                                                  std::uint64_t gpuFgEstimateNs) noexcept {
-  const std::uint64_t displayPeriodNs =
-      pipeline::generated::halfRefreshDisplayPeriodNs(safeRefreshHzU32(refreshHz));
-  return DualTickCadenceNs{
-      .interpolatedPresentNs = anchorReadyNs + gpuFgEstimateNs,
-      .realPresentNs = pipeline::generated::dualTickRealPresentNs(anchorReadyNs, displayPeriodNs,
-                                                                  gpuFgEstimateNs),
-      .displayPeriodNs = displayPeriodNs,
-  };
-}
 
 class AsyncLatestFrameRingState {
 public:
@@ -191,6 +158,20 @@ public:
       return stopped_ || (presentingSlot_ == kInvalidSlot && readySlot_ != kInvalidSlot);
     });
     return !stopped_ && presentingSlot_ == kInvalidSlot && readySlot_ != kInvalidSlot;
+  }
+
+  // Interruptible wait until a target presentation deadline while monitoring
+  // stop and generation bumps so resize/mode-change/teardown wake in 0 ms.
+  bool waitUntilDeadlineOrStop(std::uint64_t expectedGen,
+                               std::chrono::nanoseconds duration) noexcept {
+    ScopedUniqueLock lock(mutex_);
+    if (duration.count() <= 0) {
+      return !stopped_ && currentGen_ == expectedGen;
+    }
+    cv_.wait_for(lock.native(), duration, [this, expectedGen]() DXMT9_REQUIRES(mutex_) {
+      return stopped_ || currentGen_ != expectedGen;
+    });
+    return !stopped_ && currentGen_ == expectedGen;
   }
 
   // Post-nextDrawable late-latch: atomically claims the freshest completed slot
@@ -354,111 +335,6 @@ private:
   std::uint64_t skippedBusyCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t presentedCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
   std::uint64_t anchorPromotionCount_ DXMT9_GUARDED_BY(mutex_) = 0u;
-};
-
-// Pure C++23 closed-loop low-latency frame pacer backed by Lean-proved
-// `pipeline::generated::stepJitPacerDelayNs` and half-refresh lock helpers
-// (R-BACK-6.18, R-BACK-6.20, F-BACK-6.1, F-BACK-6.4).
-class LowLatencyFramePacer {
-public:
-  static constexpr std::uint64_t kTargetBlockWaitNs = 2'000'000ull;       // 2.00 ms
-  static constexpr std::uint64_t kIncreaseThreshNs = 2'250'000ull;        // 2.25 ms
-  static constexpr std::uint64_t kLowGuardNs = 1'200'000ull;              // 1.20 ms
-  static constexpr std::uint64_t kMaxStepUpNs = 1'500'000ull;             // 1.50 ms
-  static constexpr std::uint64_t kMaxDelayNs = 15'000'000ull;             // 15.00 ms
-  static constexpr std::uint64_t kHalfRefreshMaxDelayNs = 33'333'333ull;  // 33.33 ms
-
-  void configure(util::LowLatencyPacerMode mode) noexcept {
-    if (mode_ != mode) {
-      mode_ = mode;
-      reset();
-    }
-  }
-
-  util::LowLatencyPacerMode mode() const noexcept { return mode_; }
-
-  void configureHalfRefreshLock(bool enabled, double refreshHz) noexcept {
-    const std::uint32_t safeHz = safeRefreshHzU32(refreshHz);
-    const std::uint64_t dispNs = pipeline::generated::halfRefreshDisplayPeriodNs(safeHz);
-    const std::uint64_t prodNs = pipeline::generated::halfRefreshProducerPeriodNs(safeHz);
-    if (halfRefreshLocked_ != enabled || halfRefreshDisplayPeriodNs_ != dispNs ||
-        halfRefreshProducerPeriodNs_ != prodNs) {
-      halfRefreshLocked_ = enabled;
-      halfRefreshDisplayPeriodNs_ = dispNs;
-      halfRefreshProducerPeriodNs_ = prodNs;
-      reset();
-    }
-  }
-
-  bool halfRefreshLocked() const noexcept { return halfRefreshLocked_; }
-  std::uint64_t halfRefreshDisplayPeriodNs() const noexcept { return halfRefreshDisplayPeriodNs_; }
-  std::uint64_t halfRefreshProducerPeriodNs() const noexcept {
-    return halfRefreshProducerPeriodNs_;
-  }
-
-  void reset() noexcept {
-    currentDelayNs_ = 0u;
-    emaGpuNs_ = 0.0;
-    emaCpuBuildNs_ = 0.0;
-  }
-
-  void observeFrame(std::uint64_t acquireWaitNs, std::uint64_t submitBlockNs,
-                    std::uint64_t cpuBuildNs, std::uint64_t gpuExecNs, bool isFifo, bool dropped,
-                    std::uint64_t frameElapsedNs = 0u) noexcept {
-    if (mode_ == util::LowLatencyPacerMode::Off) {
-      currentDelayNs_ = 0u;
-      return;
-    }
-    if (mode_ == util::LowLatencyPacerMode::VsyncJit) {
-      const std::uint64_t observed = std::max(acquireWaitNs, submitBlockNs);
-      currentDelayNs_ = pipeline::generated::stepJitPacerDelayNs(
-          currentDelayNs_, observed, kTargetBlockWaitNs, kIncreaseThreshNs, kLowGuardNs,
-          kMaxStepUpNs, kMaxDelayNs, isFifo, dropped, /*resetFlag=*/false);
-    } else {
-      // EMA mode: pace CPU submission ahead of GPU completion.
-      if (dropped) {
-        reset();
-        return;
-      }
-      constexpr double kAlpha = 0.15;
-      if (gpuExecNs > 0u) {
-        emaGpuNs_ = emaGpuNs_ == 0.0
-                        ? static_cast<double>(gpuExecNs)
-                        : emaGpuNs_ * (1.0 - kAlpha) + static_cast<double>(gpuExecNs) * kAlpha;
-      }
-      if (cpuBuildNs > 0u) {
-        emaCpuBuildNs_ = emaCpuBuildNs_ == 0.0 ? static_cast<double>(cpuBuildNs)
-                                               : emaCpuBuildNs_ * (1.0 - kAlpha) +
-                                                     static_cast<double>(cpuBuildNs) * kAlpha;
-      }
-      if (emaGpuNs_ > emaCpuBuildNs_) {
-        const auto raw = static_cast<std::uint64_t>(emaGpuNs_ - emaCpuBuildNs_);
-        currentDelayNs_ = std::min(raw, kMaxDelayNs);
-      } else {
-        currentDelayNs_ = 0u;
-      }
-    }
-
-    if (halfRefreshLocked_) {
-      const std::uint64_t capNs = std::min(halfRefreshProducerPeriodNs_, kHalfRefreshMaxDelayNs);
-      currentDelayNs_ = pipeline::generated::computeHalfRefreshPacerDelayNs(
-          currentDelayNs_, frameElapsedNs, halfRefreshProducerPeriodNs_, capNs, dropped,
-          /*resetFlag=*/false);
-    }
-  }
-
-  std::uint64_t recommendedDelayNs() const noexcept {
-    return mode_ == util::LowLatencyPacerMode::Off ? 0u : currentDelayNs_;
-  }
-
-private:
-  util::LowLatencyPacerMode mode_ = util::LowLatencyPacerMode::Off;
-  bool halfRefreshLocked_ = false;
-  std::uint64_t halfRefreshDisplayPeriodNs_ = 0u;
-  std::uint64_t halfRefreshProducerPeriodNs_ = 0u;
-  std::uint64_t currentDelayNs_ = 0u;
-  double emaGpuNs_ = 0.0;
-  double emaCpuBuildNs_ = 0.0;
 };
 
 }  // namespace dxmt9

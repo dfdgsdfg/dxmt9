@@ -9,7 +9,6 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
 #import <dispatch/dispatch.h>
-#import <pthread/qos.h>
 #include <dlfcn.h>
 
 #include "present/wsi/dxmt9_presenter.hpp"
@@ -20,6 +19,8 @@
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "pipeline/archive/dxmt9_archive_prewarm.hpp"
+#include "pipeline/archive/dxmt9_shader_archive.hpp"
 #include "pipeline/cache/dxmt9_pipeline_cache.hpp"
 #include "perf/dxmt9_queue.hpp"
 #include "resources/heap/dxmt9_residency_set.hpp"
@@ -468,14 +469,70 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
   if (acquisition_.valid()) {
     refreshDisplayCapsAsync(displayCapsCache_, layer_.handle);
     const auto& cfg = util::runtimeConfig();
+    const auto dispCaps = queryDisplayCaps();
     const bool metalFxActive =
         cfg.metalFxSpatial &&
         probeMetalFxSpatialSupport(metal_direct::objcCast<id<MTLDevice>>(device_.handle));
     const bool hdrActive = pipeline::generated::resolvePresentHdrActive(
-        cfg.hdr, /*isOffscreen=*/false, queryDisplayCaps().supportsEdr);
+        cfg.hdr, /*isOffscreen=*/false, dispCaps.supportsEdr);
+    const auto passLoweringEnv = util::getenvOptionalString("DXMT9_PASS_LOWERING");
+    HudRuntimeOptions hudOpts{};
+    hudOpts.airBackend = shaders::useAirShaderBackend();
+    hudOpts.tbdrLowering =
+        resolveHudPassLoweringTbdr(passLoweringEnv ? passLoweringEnv->c_str() : nullptr);
+    switch (archive_prewarm::resolveMode()) {
+      case archive_prewarm::Mode::Full:
+        hudOpts.prewarm = HudPrewarmKind::Full;
+        break;
+      case archive_prewarm::Mode::Lazy:
+        hudOpts.prewarm = HudPrewarmKind::Lazy;
+        break;
+      case archive_prewarm::Mode::Disabled:
+        hudOpts.prewarm = HudPrewarmKind::Disabled;
+        break;
+    }
+    hudOpts.validationActive =
+        util::getenvFlag("MTL_DEBUG_LAYER") || util::getenvFlag("DXMT9_VALIDATE");
+    hudOpts.hdrActive = hdrActive;
+    hudOpts.metalFxActive = metalFxActive;
+    hudOpts.metalFxFactor = cfg.metalFxSpatialFactor;
+    hudOpts.framebufferOnly = layerFramebufferOnlyEnabled();
+    hudOpts.samplerAnisotropy = cfg.samplerAnisotropy;
+    hudOpts.samplerLodBias = cfg.samplerLodBias;
+    hudOpts.clampNegativeLodBias = cfg.clampNegativeLodBias;
+    hudOpts.shaderModel = cfg.shaderModel;
+    hudOpts.floatEmulation = static_cast<util::FloatEmulationMode>(cfg.floatEmulation);
+    hudOpts.aliasSameSizeDepth = cfg.aliasSameSizeDepth;
+    hudOpts.drawTimeUpload = cfg.drawTimeUpload;
+    hudOpts.lenientClear = cfg.lenientClear;
+    hudOpts.allowDiscard = cfg.allowDiscard;
+    hudOpts.allowDirectBufferMapping = cfg.allowDirectBufferMapping;
+    hudOpts.appProfile = (cfg.detectedAppProfile != 0u && cfg.detectedAppProfileName[0] != '\0')
+                             ? std::string(cfg.detectedAppProfileName)
+                             : std::string{};
+    HudPresentSnapshot initialPresent{};
+    const bool eligibleAsyncBoot =
+        cfg.asyncPresent && cfg.maxFrameRate == 0u && cfg.presentClockHz < 24.0f;
+    if (eligibleAsyncBoot && cfg.asyncPresentDisplaySync) {
+      initialPresent.kind = HudPresentKind::AsyncDisplaySync;
+      initialPresent.targetHz = safeRefreshHzU32(dispCaps.refreshHz);
+    } else if (eligibleAsyncBoot) {
+      initialPresent.kind = HudPresentKind::AsyncUnsynced;
+    } else if (cfg.presentClockHz >= 24.0f) {
+      initialPresent.kind = HudPresentKind::Clock;
+      initialPresent.targetHz = static_cast<std::uint32_t>(std::lround(cfg.presentClockHz));
+    } else if (cfg.presentInterval > 0) {
+      initialPresent.kind = HudPresentKind::VSync;
+    } else {
+      initialPresent.kind = HudPresentKind::Sync;
+    }
+    initialPresent.maxFrameRate = cfg.maxFrameRate;
+    initialPresent.lowLatencyPacer = static_cast<util::LowLatencyPacerMode>(cfg.lowLatencyPacer);
+    initialPresent.preAcquire = (policy_ == AcquirePolicy::PreAcquire);
+    initialPresent.hdrActive = hdrActive;
+    initialPresent.metalFxActive = metalFxActive;
     hud_.initialize(cfg.hud, static_cast<util::HudDetailMode>(cfg.hudDetail), DXMT9_VERSION_STR,
-                    util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true), metalFxActive,
-                    hdrActive);
+                    hudOpts, initialPresent);
   }
 }
 
@@ -491,7 +548,7 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOut
 }
 
 Presenter::~Presenter() {
-  shutdownAsyncPresenter();
+  asyncPresenter_.shutdown();
   hud_.shutdown();
   metalFxScaler_.reset();
   metalFxCompiler_.reset();
@@ -607,15 +664,7 @@ bool Presenter::supportsMetalFxSpatial() const noexcept {
 
 bool Presenter::hasReadyAsyncRingFor(uint32_t width, uint32_t height,
                                      metal_base::PixelFormat pixelFormat) const noexcept {
-  if (!asyncRing_ || !asyncThreadStarted_ || !asyncPresentQueue_ || !cachedLayerPropsValid_ ||
-      width == 0u || height == 0u) {
-    return false;
-  }
-  const auto fmtRaw = static_cast<uint32_t>(pixelFormat);
-  std::lock_guard lock(asyncSlotsMutex_);
-  return !pipeline::generated::asyncPresentRingNeedsRealloc(
-      asyncSlotWidth_, asyncSlotHeight_, asyncSlotFormat_, width, height, fmtRaw,
-      static_cast<bool>(asyncSlotTextures_[0]));
+  return cachedLayerPropsValid_ && asyncPresenter_.isReadyFor(width, height, pixelFormat);
 }
 
 bool Presenter::matchesCachedLayerProps(const AcquireParams& params,
@@ -664,11 +713,8 @@ bool Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
       pipeline::generated::clampPresentMaxDrawableCount(params.maxDrawableCount);
   if (!cachedLayerPropsValid_ || !sameLayerProps(cachedLayerProps_, props) ||
       cachedMaxDrawableCount_ != maxDrawableCount) {
-    if (asyncRing_) {
-      asyncRing_->bumpGenerationAndRetireReady();
-      if (!asyncRing_->waitIdleForBarrier()) {
-        return false;
-      }
+    if (!asyncPresenter_.barrierAndReset()) {
+      return false;
     }
     lowLatencyPacer_.reset();
     if (policy_ == AcquirePolicy::PreAcquire) {
@@ -682,229 +728,26 @@ bool Presenter::configureLayer(const AcquireParams& params, bool forceNonFramebu
     cachedLayerProps_ = props;
     cachedMaxDrawableCount_ = maxDrawableCount;
     cachedLayerPropsValid_ = true;
+    asyncPresenter_.setDisplaySyncEnabled(props.display_sync_enabled);
   }
   return true;
 }
 
-bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
-                                            metal_base::PixelFormat pixelFormat,
-                                            metal4::Metal4LayerResidencyTarget& m4ctx,
-                                            bool* outTimedOut) {
-  if (outTimedOut) *outTimedOut = false;
-  if (!layer_ || width == 0u || height == 0u) {
-    return false;
+namespace {
+std::pair<std::uint32_t, std::uint32_t> resolveMetalFxLayerDims(
+    std::uint32_t width, std::uint32_t height, const util::RuntimeConfig& cfg,
+    bool metalFxSupported) noexcept {
+  if (!metalFxSupported) {
+    return {width, height};
   }
-  const auto fmtRaw = static_cast<uint32_t>(pixelFormat);
-  if (!asyncRing_) {
-    asyncRing_ = std::make_shared<AsyncLatestFrameRingState>();
-  }
-  bool needRealloc = false;
-  {
-    std::lock_guard lock(asyncSlotsMutex_);
-    needRealloc = pipeline::generated::asyncPresentRingNeedsRealloc(
-        asyncSlotWidth_, asyncSlotHeight_, asyncSlotFormat_, width, height, fmtRaw,
-        static_cast<bool>(asyncSlotTextures_[0]));
-  }
-  if (needRealloc) {
-    asyncRing_->bumpGenerationAndRetireReady();
-    if (!asyncRing_->waitIdleForBarrier()) {
-      if (outTimedOut) *outTimedOut = true;
-      return false;
-    }
-    id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
-    if (!mtlDev) {
-      return false;
-    }
-    std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> newSlots{};
-    @autoreleasepool {
-      MTLTextureDescriptor* desc =
-          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)pixelFormat
-                                                             width:width
-                                                            height:height
-                                                         mipmapped:NO];
-      if (!desc) {
-        return false;
-      }
-      desc.storageMode = MTLStorageModePrivate;
-      desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-      if (util::runtimeConfig().metalFxSpatial) {
-        desc.usage |= MTLTextureUsageShaderWrite;
-      }
-      for (std::size_t i = 0u; i < AsyncLatestFrameRingState::kSlotCount; ++i) {
-        id<MTLTexture> tex = [mtlDev newTextureWithDescriptor:desc];
-        if (!tex) {
-          return false;
-        }
-        tex.label = [NSString stringWithFormat:@"dxmt9_async_present_slot_%zu", i];
-        newSlots[i] = metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
-      }
-    }
-    for (auto& tex : newSlots) {
-      m4ctx.addResidentAllocation(tex.handle);
-    }
-    std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> oldSlots{};
-    metal4::Metal4LayerResidencyTarget* prevOwner = nullptr;
-    {
-      std::lock_guard lock(asyncSlotsMutex_);
-      oldSlots = std::move(asyncSlotTextures_);
-      asyncSlotTextures_ = std::move(newSlots);
-      asyncSlotWidth_ = width;
-      asyncSlotHeight_ = height;
-      asyncSlotFormat_ = fmtRaw;
-      prevOwner = asyncResidencyOwner_;
-      asyncResidencyOwner_ = &m4ctx;
-    }
-    for (auto& oldTex : oldSlots) {
-      if (oldTex) {
-        if (prevOwner) {
-          prevOwner->removeResidentAllocation(oldTex.handle);
-        }
-        oldTex.reset();
-      }
-    }
-  }
-  if (!asyncPresentQueue_) {
-    id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
-    @autoreleasepool {
-      id<MTLCommandQueue> q = [mtlDev newCommandQueue];
-      if (!q) {
-        return false;
-      }
-      q.label = @"dxmt9_async_present_queue";
-      asyncPresentQueue_ = metal_direct::adoptRetainedObjC<metal_base::MtlCommandQueueTag>(q);
-    }
-  }
-  if (!asyncThreadStarted_) {
-    asyncRing_->clearStop();
-    asyncThreadStarted_ = true;
-    asyncPresentThread_ = std::thread([this] { runAsyncPresentLoop(); });
-  }
-  return true;
+  const std::uint32_t factorMilli = d3d9::generated::clampMetalFxSpatialFactorMilli(
+      static_cast<std::uint32_t>(std::lround(cfg.metalFxSpatialFactor * 1000.0f)));
+  return {
+      d3d9::generated::computeMetalFxScaledDim(width, factorMilli, 8192u),
+      d3d9::generated::computeMetalFxScaledDim(height, factorMilli, 8192u),
+  };
 }
-
-void Presenter::runAsyncPresentLoop() {
-  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  auto ring = asyncRing_;
-  if (!ring) {
-    return;
-  }
-  while (ring->waitUntilReadyOrStop()) {
-    @autoreleasepool {
-      CAMetalLayer* mtlLayer = metal_direct::mtlLayer(layer_);
-      if (!mtlLayer) {
-        continue;
-      }
-      if ([mtlLayer respondsToSelector:@selector(setAllowsNextDrawableTimeout:)]) {
-        mtlLayer.allowsNextDrawableTimeout = YES;
-      }
-      id<CAMetalDrawable> drawable = [mtlLayer nextDrawable];
-      if (!drawable) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        continue;
-      }
-      // Post-nextDrawable late-latch: claim freshest completed slot AFTER
-      // acquiring the drawable so frame age stays minimal (R-BACK-6.17).
-      std::uint64_t serial = 0u;
-      std::uint64_t gen = 0u;
-      const auto slotOpt = ring->claimFreshestReady(serial, gen);
-      if (!slotOpt) {
-        continue;
-      }
-      const std::size_t slot = *slotOpt;
-      metal_base::MtlTextureHandle slotTexCopy{};
-      {
-        std::lock_guard lock(asyncSlotsMutex_);
-        slotTexCopy = asyncSlotTextures_[slot];
-      }
-      id<MTLTexture> srcTex = slotTexCopy ? metal_direct::mtlTexture(slotTexCopy) : nil;
-      id<MTLTexture> dstTex = [drawable texture];
-      id<MTLCommandQueue> q =
-          asyncPresentQueue_ ? metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_) : nil;
-      if (!pipeline::generated::asyncPresentSlotBlitCompatible(
-              srcTex != nil, dstTex != nil, q != nil,
-              srcTex ? static_cast<std::uint64_t>([srcTex width]) : 0u,
-              srcTex ? static_cast<std::uint64_t>([srcTex height]) : 0u,
-              srcTex ? static_cast<std::uint64_t>([srcTex pixelFormat]) : 0u,
-              dstTex ? static_cast<std::uint64_t>([dstTex width]) : 0u,
-              dstTex ? static_cast<std::uint64_t>([dstTex height]) : 0u,
-              dstTex ? static_cast<std::uint64_t>([dstTex pixelFormat]) : 0u)) {
-        ring->finishPresenting(slot);
-        continue;
-      }
-      id<MTLCommandBuffer> cb = [q commandBuffer];
-      if (!cb) {
-        ring->finishPresenting(slot);
-        continue;
-      }
-      id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-      if (!blit) {
-        ring->finishPresenting(slot);
-        continue;
-      }
-      [blit copyFromTexture:srcTex
-                sourceSlice:0
-                sourceLevel:0
-               sourceOrigin:MTLOriginMake(0, 0, 0)
-                 sourceSize:MTLSizeMake([dstTex width], [dstTex height], 1)
-                  toTexture:dstTex
-           destinationSlice:0
-           destinationLevel:0
-          destinationOrigin:MTLOriginMake(0, 0, 0)];
-      [blit endEncoding];
-      [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
-        ring->finishPresenting(slot);
-      }];
-      [cb presentDrawable:drawable];
-      [cb commit];
-    }
-  }
-}
-
-void Presenter::shutdownAsyncPresenter() {
-  if (asyncRing_) {
-    asyncRing_->requestStop();
-  }
-  if (asyncPresentThread_.joinable()) {
-    asyncPresentThread_.join();
-  }
-  asyncThreadStarted_ = false;
-  if (asyncRing_) {
-    (void)asyncRing_->waitIdleForBarrier(std::chrono::milliseconds(1000));
-  }
-  if (asyncPresentQueue_) {
-    @autoreleasepool {
-      id<MTLCommandQueue> q = metal_direct::objcGet<id<MTLCommandQueue>>(asyncPresentQueue_);
-      if (q) {
-        id<MTLCommandBuffer> drainCb = [q commandBuffer];
-        if (drainCb) {
-          [drainCb commit];
-          [drainCb waitUntilCompleted];
-        }
-      }
-    }
-    asyncPresentQueue_.reset();
-  }
-  std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> oldSlots{};
-  metal4::Metal4LayerResidencyTarget* owner = nullptr;
-  {
-    std::lock_guard lock(asyncSlotsMutex_);
-    oldSlots = std::move(asyncSlotTextures_);
-    owner = asyncResidencyOwner_;
-    asyncResidencyOwner_ = nullptr;
-    asyncSlotWidth_ = 0u;
-    asyncSlotHeight_ = 0u;
-    asyncSlotFormat_ = 0u;
-  }
-  for (auto& tex : oldSlots) {
-    if (tex) {
-      if (owner) {
-        owner->removeResidentAllocation(tex.handle);
-      }
-      tex.reset();
-    }
-  }
-  asyncRing_.reset();
-}
+}  // namespace
 
 metal_base::MtlDrawableHandle Presenter::takeOrWaitForPrefetchedDrawable() {
   if (policy_ != AcquirePolicy::PreAcquire) {
@@ -1030,23 +873,26 @@ Presenter::PreparedMetal4Present Presenter::prepareCommandsMetal4(
                  "dxmt9.metalFxSpatial requested but Metal4FX spatial scaling is unsupported on "
                  "this device; falling back to unscaled presentation");
     }
-    const std::uint32_t factorMilli = d3d9::generated::clampMetalFxSpatialFactorMilli(
-        static_cast<std::uint32_t>(std::lround(rtCfg.metalFxSpatialFactor * 1000.0f)));
-    const std::uint32_t layerWidth = metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(
-                                                            params.width, factorMilli, 8192u)
-                                                      : params.width;
-    const std::uint32_t layerHeight = metalFxSupported ? d3d9::generated::computeMetalFxScaledDim(
-                                                             params.height, factorMilli, 8192u)
-                                                       : params.height;
+    const auto [layerWidth, layerHeight] =
+        resolveMetalFxLayerDims(params.width, params.height, rtCfg, metalFxSupported);
     prepared.layerWidth = layerWidth;
     prepared.layerHeight = layerHeight;
     const DisplayCaps dispCaps =
         params.displayCaps ? *params.displayCaps : (output_ ? DisplayCaps{} : queryDisplayCaps());
     prepared.displayCaps = dispCaps;
+    asyncPresenter_.setDisplayRefreshHz(dispCaps.refreshHz);
     const bool hdrRequested = rtCfg.hdr && !output_;
-    const bool hdrActive = pipeline::generated::resolvePresentHdrActive(
-        rtCfg.hdr, static_cast<bool>(output_), dispCaps.supportsEdr);
+    const bool hasPendingMirror = hasPendingMirror_.load(std::memory_order_acquire);
+    prepared.hasPendingMirror = hasPendingMirror;
+    const auto plan = resolvePresentFramePlan(
+        params.displaySyncEnabled, params.minimumPresentDuration, params.cpuFramePeriodNs,
+        params.useClockPacing, rtCfg.asyncPresent, rtCfg.asyncPresentDisplaySync,
+        rtCfg.maxFrameRate > 0u, rtCfg.presentClockHz >= 24.0f, static_cast<bool>(output_),
+        util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION"), hasPendingMirror, rtCfg.hdr,
+        dispCaps.supportsEdr, layerWidth, layerHeight);
+    const bool hdrActive = plan.hdrActive;
     prepared.hdrActive = hdrActive;
+    prepared.layerDisplaySyncEnabled = plan.layerDisplaySyncEnabled;
     if (hdrRequested && !dispCaps.supportsEdr && !hdrWarnedOnce_) {
       hdrWarnedOnce_ = true;
       util::logf(util::LogLevel::Warn, "dxmt9-present",
@@ -1054,9 +900,9 @@ Presenter::PreparedMetal4Present Presenter::prepareCommandsMetal4(
                  "to SDR presentation");
     }
     const AcquireParams acquireParams{
-        .width = layerWidth,
-        .height = layerHeight,
-        .displaySyncEnabled = params.displaySyncEnabled,
+        .width = plan.layerWidth,
+        .height = plan.layerHeight,
+        .displaySyncEnabled = plan.layerDisplaySyncEnabled,
         .contentsScale = params.contentsScale,
         .maxDrawableCount = params.maxDrawableCount,
         .seqId = params.seqId,
@@ -1131,56 +977,34 @@ Presenter::PreparedMetal4Present Presenter::prepareCommandsMetal4(
                                          .count());
     }
 
-    const bool hasPendingMirror = hasPendingMirror_.load(std::memory_order_acquire);
-    prepared.hasPendingMirror = hasPendingMirror;
-    const bool isImmediatePresent = !params.displaySyncEnabled &&
-                                    params.minimumPresentDuration == 0.0 &&
-                                    params.cpuFramePeriodNs == 0u && !params.useClockPacing;
-    const bool asyncEligible = pipeline::generated::asyncPresentEligible(
-        rtCfg.asyncPresent, isImmediatePresent, rtCfg.maxFrameRate > 0u,
-        rtCfg.presentClockHz >= 24.0f, static_cast<bool>(output_),
-        util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION"), hasPendingMirror);
-    const auto ringPixelFormat = static_cast<metal_base::PixelFormat>(
-        pipeline::generated::resolvePresentLayerPixelFormat(hdrActive));
+    const auto ringPixelFormat = static_cast<metal_base::PixelFormat>(plan.layerPixelFormatRaw);
     bool useAsyncRing = false;
     std::size_t asyncSlot = AsyncLatestFrameRingState::kInvalidSlot;
     std::uint64_t asyncSerial = 0u;
     std::uint64_t asyncGeneration = 0u;
-    if (asyncEligible && !output_) {
-      bool asyncSetupTimedOut = false;
-      if (ensureAsyncPresentResources(layerWidth, layerHeight, ringPixelFormat, m4ctx,
-                                      &asyncSetupTimedOut)) {
-        const auto acquiredSlot = asyncRing_->acquireFreeSlot(asyncSerial, asyncGeneration);
-        if (!acquiredSlot) {
-          // All 5 private ring slots busy: skip producer encode cleanly rather
-          // than stalling on Core Animation's drawable queue (R-BACK-6.17, C31).
-          prepared.result.acquired = true;
-          prepared.result.encoded = false;
-          prepared.result.skipped = true;
-          prepared.earlyReturn = true;
-          return prepared;
-        }
-        asyncSlot = *acquiredSlot;
-        useAsyncRing = true;
-        prepared.asyncRing = asyncRing_;
-      } else if (asyncSetupTimedOut) {
-        // C23/C31: barrier timeout means async present is still draining; skip frame
-        // instead of racing synchronous nextDrawable with stale layer state.
+    if (plan.asyncEligible && !output_) {
+      auto slotRes = asyncPresenter_.acquireSlot(device_, layer_, plan.layerWidth, plan.layerHeight,
+                                                 ringPixelFormat, m4ctx);
+      if (!slotRes.ok) {
+        // All 5 private ring slots busy or barrier timed out: skip producer
+        // encode cleanly rather than stalling on Core Animation (R-BACK-6.17).
         prepared.result.acquired = true;
         prepared.result.encoded = false;
         prepared.result.skipped = true;
         prepared.earlyReturn = true;
         return prepared;
       }
-    } else if (asyncRing_) {
-      asyncRing_->bumpGenerationAndRetireReady();
-      if (!asyncRing_->waitIdleForBarrier()) {
-        prepared.result.acquired = true;
-        prepared.result.encoded = false;
-        prepared.result.skipped = true;
-        prepared.earlyReturn = true;
-        return prepared;
-      }
+      asyncSlot = slotRes.slot;
+      asyncSerial = slotRes.serial;
+      asyncGeneration = slotRes.generation;
+      useAsyncRing = true;
+      prepared.asyncRing = std::move(slotRes.ring);
+    } else if (!asyncPresenter_.barrierAndReset()) {
+      prepared.result.acquired = true;
+      prepared.result.encoded = false;
+      prepared.result.skipped = true;
+      prepared.earlyReturn = true;
+      return prepared;
     }
     prepared.useAsyncRing = useAsyncRing;
     prepared.asyncSlot = asyncSlot;
@@ -1199,11 +1023,7 @@ Presenter::PreparedMetal4Present Presenter::prepareCommandsMetal4(
     presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);
     const auto acquireStarted = std::chrono::steady_clock::now();
     if (useAsyncRing) {
-      metal_base::MtlTextureHandle slotTexCopy{};
-      {
-        std::lock_guard lock(asyncSlotsMutex_);
-        slotTexCopy = asyncSlotTextures_[asyncSlot];
-      }
+      metal_base::MtlTextureHandle slotTexCopy = asyncPresenter_.copySlotTexture(asyncSlot);
       prepared.outputTarget = PresentOutputTarget{
           .texture = metal_base::MtlTextureRef{slotTexCopy.handle},
           .retainedTexture = std::move(slotTexCopy),
@@ -1712,7 +1532,35 @@ Presenter::EncodeResult Presenter::encodePreparedCommandsMetal4(
     }
 
     result.encoded = true;
-    hud_.tickPresent();
+    if (hud_.active()) {
+      HudPresentSnapshot snap{};
+      if (outPresent.usedAsyncLatestFrame) {
+        snap.kind = prepared.layerDisplaySyncEnabled ? HudPresentKind::AsyncDisplaySync
+                                                     : HudPresentKind::AsyncUnsynced;
+        snap.targetHz =
+            prepared.layerDisplaySyncEnabled ? safeRefreshHzU32(prepared.displayCaps.refreshHz) : 0u;
+      } else if (params.useClockPacing) {
+        snap.kind = HudPresentKind::Clock;
+        snap.targetHz = params.clockHz >= 24.0
+                            ? static_cast<std::uint32_t>(std::lround(params.clockHz))
+                            : 0u;
+      } else if (params.displaySyncEnabled) {
+        snap.kind = HudPresentKind::VSync;
+      } else if (params.minimumPresentDuration > 0.0) {
+        snap.kind = HudPresentKind::MetalCap;
+      } else if (params.cpuFramePeriodNs > 0u) {
+        snap.kind = HudPresentKind::CpuCap;
+      } else {
+        snap.kind = HudPresentKind::Sync;
+      }
+      snap.maxFrameRate = rtCfg.maxFrameRate;
+      snap.lowLatencyPacer = static_cast<util::LowLatencyPacerMode>(rtCfg.lowLatencyPacer);
+      snap.preAcquire = (policy_ == AcquirePolicy::PreAcquire);
+      snap.hdrActive = hdrActive;
+      snap.metalFxActive = outPresent.usedMetalFx;
+      snap.usedPresentBlit = outPresent.usedBlit;
+      hud_.tickPresent(snap);
+    }
     if (!output_ && !useAsyncRing && policy_ == AcquirePolicy::PreAcquire) {
       preAcquireNextDrawable(params.seqId + 1u);
     }
@@ -1757,45 +1605,33 @@ bool canCoalescePresentMetal4(resources::Pool& pool, Presenter* presenter,
       present.interval, cfg.presentInterval, disableVsyncEnv(), /*forceDisplaySync=*/false,
       cfg.maxFrameRate, static_cast<util::FrameLimiterMode>(cfg.frameLimiterMode),
       effectiveRefreshHz, static_cast<double>(cfg.presentClockHz), dispCaps.isProMotion);
-  const bool isImmediatePresent = !pacing.displaySyncEnabled &&
-                                  pacing.minimumPresentDurationSec == 0.0 &&
-                                  pacing.cpuFramePeriodNs == 0u && !pacing.useClockPacing;
-  const bool asyncEligible = pipeline::generated::asyncPresentEligible(
-      cfg.asyncPresent, isImmediatePresent, cfg.maxFrameRate > 0u, cfg.presentClockHz >= 24.0f,
-      /*isHeadless=*/false, util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION"),
-      presenter->hasPendingMirror());
-  if (!asyncEligible) {
+  const bool metalFxSupported = cfg.metalFxSpatial && presenter->supportsMetalFxSpatial();
+  const auto [layerWidth, layerHeight] =
+      resolveMetalFxLayerDims(present.width, present.height, cfg, metalFxSupported);
+  const auto plan = resolvePresentFramePlan(
+      pacing.displaySyncEnabled, pacing.minimumPresentDurationSec, pacing.cpuFramePeriodNs,
+      pacing.useClockPacing, cfg.asyncPresent, cfg.asyncPresentDisplaySync, cfg.maxFrameRate > 0u,
+      cfg.presentClockHz >= 24.0f, /*isOffscreen=*/false,
+      util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION"), presenter->hasPendingMirror(), cfg.hdr,
+      dispCaps.supportsEdr, layerWidth, layerHeight);
+  if (!plan.asyncEligible) {
     return false;
   }
-  const bool metalFxSupported = cfg.metalFxSpatial && presenter->supportsMetalFxSpatial();
-  const std::uint32_t factorMilli = d3d9::generated::clampMetalFxSpatialFactorMilli(
-      static_cast<std::uint32_t>(std::lround(cfg.metalFxSpatialFactor * 1000.0f)));
-  const std::uint32_t layerWidth = metalFxSupported
-                                       ? d3d9::generated::computeMetalFxScaledDim(
-                                             present.width, factorMilli, 8192u)
-                                       : present.width;
-  const std::uint32_t layerHeight = metalFxSupported
-                                        ? d3d9::generated::computeMetalFxScaledDim(
-                                              present.height, factorMilli, 8192u)
-                                        : present.height;
-  const bool hdrActive = pipeline::generated::resolvePresentHdrActive(
-      cfg.hdr, /*isOffscreen=*/false, dispCaps.supportsEdr);
-  const auto ringPixelFormat = static_cast<metal_base::PixelFormat>(
-      pipeline::generated::resolvePresentLayerPixelFormat(hdrActive));
+  const auto ringPixelFormat = static_cast<metal_base::PixelFormat>(plan.layerPixelFormatRaw);
   const Presenter::AcquireParams acquireParams{
-      .width = layerWidth,
-      .height = layerHeight,
-      .displaySyncEnabled = pacing.displaySyncEnabled,
+      .width = plan.layerWidth,
+      .height = plan.layerHeight,
+      .displaySyncEnabled = plan.layerDisplaySyncEnabled,
       .contentsScale = 1.0,
       .maxDrawableCount = kDefaultMetalDrawableCount,
       .seqId = 0u,
-      .hdrEnabled = hdrActive,
+      .hdrEnabled = plan.hdrActive,
       .hdrPaperWhiteNits = cfg.hdrPaperWhiteNits,
       .hdrMaxNits = cfg.hdrMaxNits,
   };
   return presenter->matchesCachedLayerProps(acquireParams,
                                             /*forceNonFramebufferOnly=*/metalFxSupported) &&
-         presenter->hasReadyAsyncRingFor(layerWidth, layerHeight, ringPixelFormat);
+         presenter->hasReadyAsyncRingFor(plan.layerWidth, plan.layerHeight, ringPixelFormat);
 }
 
 bool canAttemptPresentBlitMetal4(resources::Pool& pool, Presenter* presenter,

@@ -442,6 +442,30 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{bool01 split} {target}"
         else "ERR"
       else "ERR"
+    | "PRESENT_DISPLAY_SYNC_HUD_FPS" =>
+      -- PRESENT_DISPLAY_SYNC_HUD_FPS <pacingSync> <asyncElig> <isOff> <asyncSync> <frames> <elapsedNs>
+      if toks.size == 7 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let lds := resolvePresentLayerDisplaySync (arg 1 != 0) (arg 2 != 0) (arg 3 != 0) (arg 4 != 0)
+          let fps := hudActualFpsCenti (arg 5) (arg 6)
+          s!"{bool01 lds} {fps}"
+        else "ERR"
+      else "ERR"
+    | "ASYNC_PRESENT_DEADLINE" =>
+      -- ASYNC_PRESENT_DEADLINE <nowNs> <lastPresentedNs> <lastScheduledNs> <nomPeriodNs> <curPeriodNs> <obsDeltaNs> <curLeadNs> <emaBlitNs> <missed>
+      if toks.size == 10 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let nextPeriod := refineAsyncPresentPeriodNs (arg 5) (arg 4) (arg 6)
+          let nextLead := stepAsyncPresentLeadNs (arg 7) (arg 8) nextPeriod (arg 9 != 0)
+          let target := computeAsyncPresentTargetVsyncNs (arg 1) (arg 2) (arg 3) nextPeriod
+          let sleep := computeAsyncPresentSleepNs (arg 1) target nextLead nextPeriod
+          s!"{target} {sleep} {nextLead} {nextPeriod}"
+        else "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 

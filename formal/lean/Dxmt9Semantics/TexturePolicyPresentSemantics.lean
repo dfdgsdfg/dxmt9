@@ -734,6 +734,70 @@ def asyncPresentSlotBlitCompatible
     (hasSrc hasDst hasQueue : Bool) (srcW srcH srcFmt dstW dstH dstFmt : Nat) : Bool :=
   hasSrc && hasDst && hasQueue && srcW == dstW && srcH == dstH && srcFmt == dstFmt
 
+def resolvePresentLayerDisplaySync
+    (pacingDisplaySync asyncEligible isOffscreen asyncDisplaySync : Bool) : Bool :=
+  pacingDisplaySync || (asyncEligible && !isOffscreen && asyncDisplaySync)
+
+def hudActualFpsCenti (frames elapsedNs : Nat) : Nat :=
+  if elapsedNs == 0 || elapsedNs > 3600000000000 then 0
+  else
+    let safeFrames := min frames 10000000
+    (safeFrames * 100000000000 + elapsedNs / 2) / elapsedNs
+
+def computeAsyncPresentTargetVsyncNs
+    (nowNs lastPresentedNs lastScheduledVsyncNs periodNs : Nat) : Nat :=
+  if periodNs == 0 then 0
+  else
+    let anchor := if lastPresentedNs > 0 then lastPresentedNs else lastScheduledVsyncNs
+    if anchor == 0 then 0
+    else
+      let minAfterScheduled :=
+        if lastScheduledVsyncNs > 0 then lastScheduledVsyncNs + periodNs / 2 else 0
+      let floorNs := max nowNs minAfterScheduled
+      if floorNs < anchor then
+        anchor
+      else
+        let steps := (floorNs - anchor) / periodNs + 1
+        anchor + steps * periodNs
+
+def computeAsyncPresentSleepNs
+    (nowNs targetVsyncNs leadNs periodNs : Nat) : Nat :=
+  if periodNs == 0 || targetVsyncNs == 0 || targetVsyncNs ≤ leadNs then 0
+  else
+    let deadlineNs := targetVsyncNs - leadNs
+    if deadlineNs ≤ nowNs then 0
+    else min (deadlineNs - nowNs) periodNs
+
+def stepAsyncPresentLeadNs
+    (curLeadNs emaBlitNs periodNs : Nat) (missedDeadline : Bool) : Nat :=
+  if periodNs == 0 then 0
+  else
+    let minLead := min 5000000 (periodNs / 3)
+    let maxLead := max minLead ((periodNs * 3) / 4)
+    let safetyMargin := min 3500000 (periodNs / 4)
+    let blitFloor := min maxLead (max minLead (emaBlitNs + safetyMargin))
+    let baseCur := if curLeadNs == 0 then blitFloor else curLeadNs
+    let nextRaw :=
+      if missedDeadline then
+        baseCur + min 2000000 (periodNs / 8)
+      else if baseCur > blitFloor then
+        max blitFloor (baseCur - 50000)
+      else
+        blitFloor
+    min maxLead (max minLead nextRaw)
+
+def refineAsyncPresentPeriodNs
+    (curPeriodNs nomPeriodNs observedDeltaNs : Nat) : Nat :=
+  if nomPeriodNs == 0 then 0
+  else
+    let base := if curPeriodNs == 0 then nomPeriodNs else curPeriodNs
+    let lowBound := (nomPeriodNs * 3) / 4
+    let highBound := (nomPeriodNs * 27) / 20
+    if observedDeltaNs ≥ lowBound && observedDeltaNs ≤ highBound then
+      (base * 7 + observedDeltaNs) / 8
+    else
+      base
+
 def shouldRefreshHudNs (nowNs lastRefreshNs minIntervalNs : Nat) : Bool :=
   if lastRefreshNs == 0 then true
   else nowNs ≥ lastRefreshNs && (nowNs - lastRefreshNs) ≥ minIntervalNs
@@ -830,6 +894,143 @@ theorem buggy_present_blit_ignores_hdr_refuted :
 
 theorem buggy_hud_div_zero_refuted :
     hudAvgDivisor 0 = 1 ∧ hudAvgDivisor 0 ≠ 0 := by
+  decide
+
+theorem present_layer_display_sync_preserves_sync_and_offscreen
+    (p a o d : Bool) :
+    resolvePresentLayerDisplaySync true a o d = true ∧
+    resolvePresentLayerDisplaySync p a true d = p ∧
+    resolvePresentLayerDisplaySync p false o d = p := by
+  cases p <;> cases a <;> cases o <;> cases d <;> decide
+
+theorem present_layer_display_sync_async_matches_policy (d : Bool) :
+    resolvePresentLayerDisplaySync false true false d = d := by
+  cases d <;> decide
+
+theorem buggy_async_display_sync_leaks_to_sync_refuted :
+    resolvePresentLayerDisplaySync false false false true = false := by
+  decide
+
+theorem hud_actual_fps_centi_zero_on_zero_or_overflow_elapsed
+    (frames elapsedNs : Nat) :
+    hudActualFpsCenti frames 0 = 0 ∧
+    hudActualFpsCenti 0 elapsedNs = 0 ∧
+    (elapsedNs > 3600000000000 → hudActualFpsCenti frames elapsedNs = 0) := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [hudActualFpsCenti]
+  · unfold hudActualFpsCenti
+    split
+    · rfl
+    · next hnot =>
+      have hne : elapsedNs ≠ 0 := by
+        intro h0; exact hnot (by simp [h0])
+      simp only [Nat.min_eq_left (Nat.zero_le _), Nat.zero_mul, Nat.zero_add]
+      exact Nat.div_eq_of_lt (by omega)
+  · intro h
+    unfold hudActualFpsCenti
+    have hcond : (elapsedNs == 0 || decide (elapsedNs > 3600000000000)) = true := by
+      simp [h]
+    simp [hcond]
+
+theorem hud_actual_fps_centi_60fps_exact :
+    hudActualFpsCenti 18 300000000 = 6000 ∧
+    hudActualFpsCenti 25 300000000 = 8333 := by
+  decide
+
+theorem async_present_target_strictly_after_floor_when_anchored
+    (nowNs lastPresentedNs lastScheduledVsyncNs periodNs : Nat)
+    (hperiod : periodNs > 0)
+    (hanchor : lastPresentedNs > 0 ∨ lastScheduledVsyncNs > 0) :
+    nowNs < computeAsyncPresentTargetVsyncNs nowNs lastPresentedNs lastScheduledVsyncNs periodNs ∧
+    (lastScheduledVsyncNs > 0 →
+      lastScheduledVsyncNs + periodNs / 2 <
+        computeAsyncPresentTargetVsyncNs nowNs lastPresentedNs lastScheduledVsyncNs periodNs) := by
+  unfold computeAsyncPresentTargetVsyncNs
+  have hpeq : (periodNs == 0) = false := by
+    have : periodNs ≠ 0 := by omega
+    simp [this]
+  simp only [hpeq, Bool.false_eq_true, ↓reduceIte]
+  let anchor := if lastPresentedNs > 0 then lastPresentedNs else lastScheduledVsyncNs
+  have hanchPos : anchor > 0 := by
+    by_cases hp : lastPresentedNs > 0
+    · change (if lastPresentedNs > 0 then lastPresentedNs else lastScheduledVsyncNs) > 0
+      simp [hp]
+    · change (if lastPresentedNs > 0 then lastPresentedNs else lastScheduledVsyncNs) > 0
+      simp [hp]; rcases hanchor with h1 | h2
+      · omega
+      · exact h2
+  have hanq : (anchor == 0) = false := by
+    have : anchor ≠ 0 := by omega
+    simp [this]
+  simp only [anchor, hanq, Bool.false_eq_true, ↓reduceIte]
+  let minAfterScheduled :=
+    if lastScheduledVsyncNs > 0 then lastScheduledVsyncNs + periodNs / 2 else 0
+  let floorNs := max nowNs minAfterScheduled
+  have hgt : floorNs < (if floorNs < anchor then anchor
+      else anchor + ((floorNs - anchor) / periodNs + 1) * periodNs) := by
+    split
+    · assumption
+    · next hnot =>
+      have hge : anchor ≤ floorNs := by omega
+      have hrem : (floorNs - anchor) < ((floorNs - anchor) / periodNs + 1) * periodNs := by
+        have hdm := Nat.div_add_mod (floorNs - anchor) periodNs
+        have hmlt := Nat.mod_lt (floorNs - anchor) hperiod
+        rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm]
+        omega
+      omega
+  dsimp only [floorNs, anchor, minAfterScheduled] at hgt
+  refine ⟨by omega, ?_⟩
+  intro hs
+  have hm : (if lastScheduledVsyncNs > 0 then lastScheduledVsyncNs + periodNs / 2 else 0) =
+      lastScheduledVsyncNs + periodNs / 2 := by simp [hs]
+  omega
+
+theorem async_present_sleep_bounded_by_period
+    (nowNs targetVsyncNs leadNs periodNs : Nat) :
+    computeAsyncPresentSleepNs nowNs targetVsyncNs leadNs periodNs ≤ periodNs ∧
+    computeAsyncPresentSleepNs nowNs 0 leadNs periodNs = 0 := by
+  refine ⟨?_, ?_⟩
+  · unfold computeAsyncPresentSleepNs
+    split
+    · omega
+    · dsimp only
+      split
+      · omega
+      · exact Nat.min_le_right _ _
+  · simp [computeAsyncPresentSleepNs]
+
+theorem async_present_lead_within_bounds
+    (curLeadNs emaBlitNs periodNs : Nat) (missedDeadline : Bool)
+    (hperiod : periodNs > 0) :
+    let minLead := min 5000000 (periodNs / 3)
+    let maxLead := max minLead ((periodNs * 3) / 4)
+    minLead ≤ stepAsyncPresentLeadNs curLeadNs emaBlitNs periodNs missedDeadline ∧
+    stepAsyncPresentLeadNs curLeadNs emaBlitNs periodNs missedDeadline ≤ maxLead := by
+  unfold stepAsyncPresentLeadNs
+  have hpeq : (periodNs == 0) = false := by
+    have : periodNs ≠ 0 := by omega
+    simp [this]
+  simp only [hpeq, Bool.false_eq_true, ↓reduceIte]
+  omega
+
+theorem async_present_period_refine_rejects_outliers
+    (curPeriodNs nomPeriodNs observedDeltaNs : Nat)
+    (hnom : nomPeriodNs > 0)
+    (hout : observedDeltaNs > (nomPeriodNs * 27) / 20) :
+    refineAsyncPresentPeriodNs curPeriodNs nomPeriodNs observedDeltaNs =
+      (if curPeriodNs == 0 then nomPeriodNs else curPeriodNs) := by
+  unfold refineAsyncPresentPeriodNs
+  have hneq : (nomPeriodNs == 0) = false := by
+    have : nomPeriodNs ≠ 0 := by omega
+    simp [this]
+  have hcond : (decide (observedDeltaNs ≥ (nomPeriodNs * 3) / 4) &&
+      decide (observedDeltaNs ≤ (nomPeriodNs * 27) / 20)) = false := by
+    have hnotle : ¬(observedDeltaNs ≤ (nomPeriodNs * 27) / 20) := by omega
+    simp [hnotle]
+  simp [hneq, hcond]
+
+theorem buggy_async_sleep_unbounded_refuted :
+    computeAsyncPresentSleepNs 100 1000000000 3000000 16666666 ≤ 16666666 := by
   decide
 
 end Dxmt9Semantics.TexturePolicyPresent

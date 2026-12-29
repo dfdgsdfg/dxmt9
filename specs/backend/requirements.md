@@ -724,28 +724,53 @@ Metal 4 hardware:
 macOS's built-in Metal Performance HUD (`MTL_HUD_ENABLED=1`) must continue to
 attach and render on dxmt9's `CAMetalLayer`. When `MTL_HUD_ENABLED` is enabled
 and `dxmt9.hud = True` (default `True`), `Presenter` must publish concise custom
-HUD labels via `_CADeveloperHUDProperties`:
-- `dxmt9.hudDetail = minimal` (default): `dxmt9 <DXMT9_VERSION>`, active
-  backend/shader mode (`Metal4/AIR` or `Metal4/MSL`), and active upscaler
-  (`MetalFX` when active).
-- `dxmt9.hudDetail = full`: adds lightweight runtime metrics sourced from
-  already built-in `CounterSnapshot` and `MTL4CommitFeedback` counters (draw
-  calls, render passes / fused passes, command buffers, GPU ms, present wait ms,
-  and PSO cache misses) without requiring a Perfetto SDK build
-  (`-Ddxmt9_perfetto=true`).
-`_CADeveloperHUDProperties` and its selectors (`instance`, `addLabel:after:`,
-`updateLabel:value:`, `remove:`) must be resolved dynamically via
+HUD metrics via `_CADeveloperHUDProperties`, preferring the macOS 26+
+`FPMTLMetricsServiceInternal` selectors
+(`addMetric:name:unit:nameColor:valueColor:visualType:options:`,
+`updateLabelMetric:label:`, `removeMetric:`) and falling back to legacy label
+selectors (`addLabel:after:`, `updateLabel:value:`, `remove:`) when only the
+legacy surface is present:
+- `dxmt9.hudDetail = minimal` (default): `dxmt9 Metal4/AIR` (or `Metal4/MSL`)
+  with concise version value, live `Present` mode (e.g. `Async+DSync 60Hz`,
+  `Async Unsynced`, `VSync`, `Clock 90Hz`, `Cap 60`, `Sync`), compact active
+  `Options` summary (prioritizing `VAL`, `TBDR`/`Cons`, `HDR`, `FX<N>x`,
+  `AF<N>`, `LOD`, `SM`, `FP`, `Cache`, `@profile`, and non-default workaround
+  flags within a 24-character budget), and live `Actual FPS` (rendered D3D9
+  presents/sec measured inside `HudOverlay` without requiring
+  `DXMT9_PERF_COUNTERS=1`).
+- `dxmt9.hudDetail = full`: adds lightweight runtime rows sourced from already
+  built-in `CounterSnapshot` and `MTL4CommitFeedback` counters (`Draws / Passes
+  / CB` and `GPU / Present Wait`, or combined single line on legacy fallback)
+  without requiring a Perfetto SDK build (`-Ddxmt9_perfetto=true`).
+`_CADeveloperHUDProperties` and its selectors must be resolved dynamically via
 `objc_lookUpClass` and `respondsToSelector:` so absent private SPI on any macOS
 release silently no-ops without Objective-C exceptions or device-init failure.
 HUD updates must be rate-limited (at most once per 250–500 ms on the
-present/finish boundary), skipped completely when disabled, and removed cleanly
-on presenter or device teardown.
+present/finish boundary, anchored on the first presented frame), skipped
+completely when disabled, and removed cleanly on presenter or device teardown.
 
 **R-BACK-6.17** *(Decoupled latest-frame asynchronous presentation.)*
 `dxmt9.asyncPresent` (boolean, default `True`; env alias
 `DXMT9_ASYNC_PRESENT=0|1|false|true|no|yes`, set `0`/`False` to opt out) must
 enable a HedgehogWSI-inspired decoupled latest-completed-frame presenter
 strictly for eligible uncapped `ImmediateUnlocked` presents:
+- Display-sync default: `dxmt9.asyncPresentDisplaySync` (boolean, default
+  `True`; env alias `DXMT9_ASYNC_PRESENT_DISPLAY_SYNC=0|1`, set `0`/`False` to
+  opt out) must pace only the decoupled async presenter's `CAMetalLayer` to
+  display refresh (`displaySyncEnabled = YES`) via Lean-proved
+  `resolvePresentLayerDisplaySync`, keeping the producer and Metal 4 queue
+  unlocked while removing 60 Hz beat jitter and GPU queue contention.
+- Refresh-rate-agnostic `presentedTime` deadline scheduling: when async
+  display-sync is active, `runAsyncPresentLoop()` drives a single
+  `displayPeriodNs`-based `AsyncPresentDeadlineController` (automatically
+  supporting 60 Hz, 120 Hz ProMotion, 144/240+ Hz, and monitor switches via
+  `DisplayCaps.refreshHz` + `CAMetalDrawable.presentedTime` phase/period
+  refinement with outlier rejection). The presenter thread executes an
+  interruptible `waitUntilDeadlineOrStop` (waking in 0 ms on stop or generation
+  bump) strictly **before** `[CAMetalLayer nextDrawable]` so drawable queue
+  depth stays at 1 while below-refresh rendering incurs zero added sleep
+  (`sleepNs == 0`). Adaptive `leadNs` tracks blit completion EMA plus
+  missed-deadline feedback clamped within Lean-proved bounds.
 - Eligibility gate: `dxmt9.asyncPresent == True`, `SyncInterval == 0` (or
   `DXMT9_DISABLE_VSYNC=1`), `maxFrameRate == 0`, `presentClockHz < 24`,
   non-headless, no active Metal GPU capture (`DXMT9_METAL_CAPTURE_DESTINATION`),

@@ -21,4 +21,5 @@ overrides control presentation behavior on the Metal 4 Present CB.
 | `DXMT9_HDR_PAPER_WHITE_NITS` | SDR paper-white luminance target in nits (clamped `80..1000`). Config key: `dxmt9.hdrPaperWhiteNits`. | `200` |
 | `DXMT9_HDR_MAX_NITS` | Peak HDR10 luminance metadata in nits (clamped `203..10000`). Config key: `dxmt9.hdrMaxNits`. | `1000` |
 | `DXMT9_ASYNC_PRESENT` | Default-on decoupled 5-slot latest-frame async presenter for uncapped `ImmediateUnlocked` presents (`R-BACK-6.17`). Set `0` to disable and force synchronous drawable acquire. Config key: `dxmt9.asyncPresent`. | `1` |
+| `DXMT9_ASYNC_PRESENT_DISPLAY_SYNC` | Default-on display-refresh pacing (`CAMetalLayer.displaySyncEnabled = YES`) applied strictly to the decoupled async presenter while keeping rendering unlocked (`R-BACK-6.17`). Set `0` to disable. Config key: `dxmt9.asyncPresentDisplaySync`. | `1` |
 | `DXMT9_LOW_LATENCY_PACER` | Opt-in closed-loop pre-acquire frame pacer: `off`, `vsync_jit`, or `ema` (`R-BACK-6.18`). Config key: `dxmt9.lowLatencyPacer`. | `off` |

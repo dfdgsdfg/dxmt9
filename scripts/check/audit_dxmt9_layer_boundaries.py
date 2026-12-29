@@ -10,7 +10,7 @@ Enforces:
        - src/dxmt9/metal/     (abi -> state -> tbdr -> hal -> encoder -> runtime)
        - src/dxmt9/resources/ (policy -> heap -> pool)
        - src/dxmt9/pipeline/  (policy -> archive -> cache)
-       - src/dxmt9/present/   (policy -> wsi)
+       - src/dxmt9/present/   (policy -> {async | hud} -> wsi)
        - src/d3d9/provider/   (wire -> ingress -> api)
   3. Zero stray files, unexpected subdirs, .inc.hpp fragments, duplicate filenames,
      upward #include edges, or #include cycles inside layered domains.
@@ -88,10 +88,10 @@ LAYERED_DOMAINS: tuple[dict[str, object], ...] = (
     {
         "label": "present",
         "dir": SRC_DIR / "dxmt9" / "present",
-        "ranks": {"policy": 0, "wsi": 1},
+        "ranks": {"policy": 0, "async": 1, "hud": 1, "wsi": 2},
         "pure_cpp": {"policy"},
         "forbid_metal_base_runtime": True,
-        "isolated_pairs": (),
+        "isolated_pairs": (("async", "hud"),),
     },
     {
         "label": "provider",

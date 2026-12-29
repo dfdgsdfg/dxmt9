@@ -158,6 +158,7 @@ extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
   resolved.cachedWriteOnlyBuffers = config->cachedWriteOnlyBuffers != 0u;
   resolved.forceSamplerTypeSpecConstants = config->forceSamplerTypeSpecConstants != 0u;
   resolved.extraFrontbuffer = config->extraFrontbuffer != 0u;
+  resolved.asyncPresentDisplaySync = config->asyncPresentDisplaySync != 0u;
   std::memcpy(resolved.detectedAppProfileName, config->detectedAppProfileName,
               sizeof(resolved.detectedAppProfileName) - 1u);
   std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,

@@ -294,48 +294,61 @@ void testHdrAndClockPacingConfig() {
   // HedgehogWSI-inspired default-on asyncPresent & opt-in lowLatencyPacer config keys.
   const auto defCfg = dxmt9::util::parseRuntimeConfig("", "", "game.exe", nullptr, nullptr);
   check(
-      defCfg.asyncPresent && defCfg.lowLatencyPacer ==
-                                 static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
-      "asyncPresent must default on and lowLatencyPacer must default to off");
+      defCfg.asyncPresent && defCfg.asyncPresentDisplaySync &&
+          defCfg.lowLatencyPacer ==
+              static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Off),
+      "asyncPresent and asyncPresentDisplaySync must default on and lowLatencyPacer must default "
+      "to off");
 
   std::vector<std::string> asyncWarnings;
   const auto asyncCfg = dxmt9::util::parseRuntimeConfig(
       "dxmt9.asyncPresent = False\n"
+      "dxmt9.asyncPresentDisplaySync = False\n"
       "dxmt9.lowLatencyPacer = vsync_jit\n",
       "", "game.exe", nullptr, &asyncWarnings);
-  check(asyncWarnings.empty(), "valid asyncPresent/lowLatencyPacer must emit no warnings");
-  check(!asyncCfg.asyncPresent &&
+  check(asyncWarnings.empty(),
+        "valid asyncPresent/asyncPresentDisplaySync/lowLatencyPacer must emit no warnings");
+  check(!asyncCfg.asyncPresent && !asyncCfg.asyncPresentDisplaySync &&
             asyncCfg.lowLatencyPacer ==
                 static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::VsyncJit),
-        "asyncPresent=False and lowLatencyPacer=vsync_jit must parse accurately");
+        "asyncPresent=False, asyncPresentDisplaySync=False, and lowLatencyPacer=vsync_jit must "
+        "parse accurately");
 
   std::vector<std::string> asyncEnvOffWarnings;
   const auto asyncEnvOffCfg = dxmt9::util::parseRuntimeConfig(
-      "dxmt9.asyncPresent = True\n", "", "game.exe",
+      "dxmt9.asyncPresent = True\n"
+      "dxmt9.asyncPresentDisplaySync = True\n",
+      "", "game.exe",
       [](std::string_view key) -> std::optional<std::string> {
         if (key == "DXMT9_ASYNC_PRESENT") return "0";
+        if (key == "DXMT9_ASYNC_PRESENT_DISPLAY_SYNC") return "0";
         return std::nullopt;
       },
       &asyncEnvOffWarnings);
-  check(asyncEnvOffWarnings.empty() && !asyncEnvOffCfg.asyncPresent,
-        "DXMT9_ASYNC_PRESENT=0 must override dxmt9.asyncPresent=True");
+  check(asyncEnvOffWarnings.empty() && !asyncEnvOffCfg.asyncPresent &&
+            !asyncEnvOffCfg.asyncPresentDisplaySync,
+        "DXMT9_ASYNC_PRESENT=0 and DXMT9_ASYNC_PRESENT_DISPLAY_SYNC=0 must override True");
 
   std::vector<std::string> asyncEnvWarnings;
   const auto asyncEnvCfg = dxmt9::util::parseRuntimeConfig(
       "dxmt9.asyncPresent = False\n"
+      "dxmt9.asyncPresentDisplaySync = invalid_bool\n"
       "dxmt9.lowLatencyPacer = invalid_mode\n",
       "", "game.exe",
       [](std::string_view key) -> std::optional<std::string> {
         if (key == "DXMT9_ASYNC_PRESENT") return "1";
+        if (key == "DXMT9_ASYNC_PRESENT_DISPLAY_SYNC") return "1";
         if (key == "DXMT9_LOW_LATENCY_PACER") return "ema";
         return std::nullopt;
       },
       &asyncEnvWarnings);
-  check(asyncEnvCfg.asyncPresent &&
+  check(asyncEnvCfg.asyncPresent && asyncEnvCfg.asyncPresentDisplaySync &&
             asyncEnvCfg.lowLatencyPacer ==
                 static_cast<std::uint8_t>(dxmt9::util::LowLatencyPacerMode::Ema),
-        "DXMT9_ASYNC_PRESENT / DXMT9_LOW_LATENCY_PACER env vars must override ini");
-  check(asyncEnvWarnings.size() == 1u, "invalid lowLatencyPacer ini value must warn");
+        "DXMT9_ASYNC_PRESENT / DXMT9_ASYNC_PRESENT_DISPLAY_SYNC / DXMT9_LOW_LATENCY_PACER env "
+        "vars must override ini");
+  check(asyncEnvWarnings.size() == 2u,
+        "invalid asyncPresentDisplaySync and lowLatencyPacer ini values must warn");
 }
 
 void testCompatWorkaroundsAndSteamOptionalDetection() {

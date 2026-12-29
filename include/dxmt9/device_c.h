@@ -144,7 +144,8 @@ typedef struct D9CRuntimeConfig {
   uint8_t cachedWriteOnlyBuffers;
   uint8_t forceSamplerTypeSpecConstants;
   uint8_t extraFrontbuffer;
-  uint8_t reserved3[3];
+  uint8_t asyncPresentDisplaySync;
+  uint8_t reserved3[2];
   char detectedAppProfileName[48];
   uint64_t exeFileSize;
 } D9CRuntimeConfig;

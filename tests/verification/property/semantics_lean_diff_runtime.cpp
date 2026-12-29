@@ -1256,6 +1256,77 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                    std::to_string(c.maxInFlight));
   }
 
+  struct PresentDisplaySyncHudFpsCase {
+    unsigned p, a, o, d;
+    std::uint64_t frames, elapsedNs;
+  };
+  std::vector<PresentDisplaySyncHudFpsCase> presentDisplaySyncHudFpsCases;
+  const std::pair<std::uint64_t, std::uint64_t> fpsPairs[] = {
+      {0u, 0u},
+      {18u, 0u},
+      {0u, 300'000'000ull},
+      {18u, 300'000'000ull},
+      {25u, 300'000'000ull},
+      {60u, 1'000'000'000ull},
+      {18u, 3'600'000'000'000ull},
+      {18u, 3'600'000'000'001ull},
+      {99'999'999ull, 1'000'000'000ull},
+  };
+  for (unsigned mask = 0u; mask < 16u; ++mask) {
+    const auto& fp = fpsPairs[mask % (sizeof(fpsPairs) / sizeof(fpsPairs[0]))];
+    presentDisplaySyncHudFpsCases.push_back(
+        {mask & 1u, (mask >> 1u) & 1u, (mask >> 2u) & 1u, (mask >> 3u) & 1u, fp.first, fp.second});
+  }
+  for (const auto& fp : fpsPairs) {
+    presentDisplaySyncHudFpsCases.push_back({0u, 1u, 0u, 1u, fp.first, fp.second});
+  }
+  for (const auto& c : presentDisplaySyncHudFpsCases) {
+    cmds.push_back("PRESENT_DISPLAY_SYNC_HUD_FPS " + std::to_string(c.p) + " " +
+                   std::to_string(c.a) + " " + std::to_string(c.o) + " " + std::to_string(c.d) +
+                   " " + std::to_string(c.frames) + " " + std::to_string(c.elapsedNs));
+  }
+
+  struct AsyncPresentDeadlineCase {
+    std::uint64_t nowNs, lastPresentedNs, lastScheduledNs;
+    std::uint64_t nomPeriodNs, curPeriodNs, obsDeltaNs;
+    std::uint64_t curLeadNs, emaBlitNs;
+    unsigned missed;
+  };
+  const std::vector<AsyncPresentDeadlineCase> asyncPresentDeadlineCases{
+      // Unanchored bootstrap (60 Hz)
+      {1'000'000'000ull, 0ull, 0ull, 16'666'666ull, 16'666'666ull, 0ull, 0ull, 0ull, 0u},
+      // 60 Hz early completion -> sleepNs > 0
+      {1'002'000'000ull, 1'000'000'000ull, 1'000'000'000ull, 16'666'666ull, 16'666'666ull,
+       16'683'000ull, 3'000'000ull, 800'000ull, 0u},
+      // 60 Hz inside deadline window -> sleepNs == 0
+      {1'015'000'000ull, 1'000'000'000ull, 1'000'000'000ull, 16'666'666ull, 16'666'666ull,
+       16'666'666ull, 3'000'000ull, 800'000ull, 0u},
+      // 60 Hz missed deadline -> lead bumped
+      {1'020'000'000ull, 1'000'000'000ull, 1'000'000'000ull, 16'666'666ull, 16'666'666ull,
+       16'666'666ull, 4'000'000ull, 800'000ull, 1u},
+      // 60 Hz 2x skipped-frame outlier -> effectivePeriod unchanged
+      {1'035'000'000ull, 1'000'000'000ull, 1'000'000'000ull, 16'666'666ull, 16'666'666ull,
+       33'333'332ull, 4'000'000ull, 800'000ull, 0u},
+      // 120 Hz ProMotion steady-state
+      {2'001'000'000ull, 2'000'000'000ull, 2'000'000'000ull, 8'333'333ull, 8'333'333ull,
+       8'340'000ull, 0ull, 500'000ull, 0u},
+      // 120 Hz ProMotion missed deadline
+      {2'010'000'000ull, 2'000'000'000ull, 2'000'000'000ull, 8'333'333ull, 8'333'333ull,
+       8'333'333ull, 5'500'000ull, 1'200'000ull, 1u},
+      // 144 Hz high-refresh
+      {3'001'000'000ull, 3'000'000'000ull, 3'000'000'000ull, 6'944'444ull, 6'944'444ull,
+       6'944'444ull, 0ull, 400'000ull, 0u},
+      // Zero nomPeriod safe guard
+      {1'000'000ull, 0ull, 0ull, 0ull, 0ull, 0ull, 0ull, 0ull, 0u},
+  };
+  for (const auto& c : asyncPresentDeadlineCases) {
+    cmds.push_back("ASYNC_PRESENT_DEADLINE " + std::to_string(c.nowNs) + " " +
+                   std::to_string(c.lastPresentedNs) + " " + std::to_string(c.lastScheduledNs) +
+                   " " + std::to_string(c.nomPeriodNs) + " " + std::to_string(c.curPeriodNs) + " " +
+                   std::to_string(c.obsDeltaNs) + " " + std::to_string(c.curLeadNs) + " " +
+                   std::to_string(c.emaBlitNs) + " " + std::to_string(c.missed));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -1480,6 +1551,37 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                  : 0u,
              eSplit);
     CHECK_EQ(pipeline::generated::workerGpuInFlightPresentTarget(c.ord, c.maxInFlight), eTarget);
+  }
+
+  for (const auto& c : presentDisplaySyncHudFpsCases) {
+    unsigned eLds = 99u;
+    std::uint64_t eFps = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%u %" SCNu64, &eLds, &eFps), 2);
+    CHECK_EQ(pipeline::generated::resolvePresentLayerDisplaySync(c.p != 0u, c.a != 0u, c.o != 0u,
+                                                                 c.d != 0u)
+                 ? 1u
+                 : 0u,
+             eLds);
+    CHECK_EQ(pipeline::generated::hudActualFpsCenti(c.frames, c.elapsedNs), eFps);
+  }
+
+  for (const auto& c : asyncPresentDeadlineCases) {
+    std::uint64_t eTarget = 0u, eSleep = 0u, eLead = 0u, ePeriod = 0u;
+    CHECK_EQ(std::sscanf(responses[idx++].c_str(), "%" SCNu64 " %" SCNu64 " %" SCNu64 " %" SCNu64,
+                         &eTarget, &eSleep, &eLead, &ePeriod),
+             4);
+    const std::uint64_t period = pipeline::generated::refineAsyncPresentPeriodNs(
+        c.curPeriodNs, c.nomPeriodNs, c.obsDeltaNs);
+    const std::uint64_t lead = pipeline::generated::stepAsyncPresentLeadNs(
+        c.curLeadNs, c.emaBlitNs, period, c.missed != 0u);
+    const std::uint64_t target = pipeline::generated::computeAsyncPresentTargetVsyncNs(
+        c.nowNs, c.lastPresentedNs, c.lastScheduledNs, period);
+    const std::uint64_t sleep =
+        pipeline::generated::computeAsyncPresentSleepNs(c.nowNs, target, lead, period);
+    CHECK_EQ(period, ePeriod);
+    CHECK_EQ(lead, eLead);
+    CHECK_EQ(target, eTarget);
+    CHECK_EQ(sleep, eSleep);
   }
 
   CHECK_EQ(idx, responses.size());

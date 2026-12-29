@@ -59,6 +59,7 @@ DXMT9_CLEAR_SHADER_CACHE=1 wine Game.exe
 | `dxmt9.hdrPaperWhiteNits` / `DXMT9_HDR_PAPER_WHITE_NITS` | float nits (`80..1000`) | `200` | SDR paper-white luminance target used for EDR optical output scaling. |
 | `dxmt9.hdrMaxNits` / `DXMT9_HDR_MAX_NITS` | float nits (`203..10000`) | `1000` | Peak luminance reported in HDR10 `CAEDRMetadata`. |
 | `dxmt9.asyncPresent` / `DXMT9_ASYNC_PRESENT` | `True` / `False` (`0` / `1`) | `True` | Default-on HedgehogWSI-style decoupled 5-slot latest-frame presenter for uncapped `ImmediateUnlocked` presents (no frame cap/clock/capture/mirror). Set `False` / `0` to opt out to synchronous drawable acquire. |
+| `dxmt9.asyncPresentDisplaySync` / `DXMT9_ASYNC_PRESENT_DISPLAY_SYNC` | `True` / `False` (`0` / `1`) | `True` | Paces only the decoupled async presenter's `CAMetalLayer` to display refresh (`displaySyncEnabled = YES`) for smooth frame intervals while keeping rendering unlocked. Set `False` / `0` for unsynced async presentation. |
 | `dxmt9.lowLatencyPacer` / `DXMT9_LOW_LATENCY_PACER` | `off` / `vsync_jit` / `ema` | `off` | Opt-in closed-loop pre-acquire frame pacer (`vsync_jit` shifts residual VSync blocking wait before acquire; `ema` paces CPU ahead of GPU execution). |
 | `d3d9.maxFrameLatency` / `DXMT9_MAX_FRAME_LATENCY` | integer (`0` = default, `1..16`) | `0` (`4` engine default; `1` effective for Immediate) | Limits in-flight presented frames. |
 | `DXMT9_PRESENT_REFRESH_HZ` | positive number (Hz) | display mode | Overrides detected display refresh rate for pacing calculations. |
@@ -132,8 +133,8 @@ Opt-in and DXVK-aligned compatibility flags (defaults match `runtime_config.hpp`
 | `DXMT9_LOG_LEVEL` | `Error` / `Warn` / `Info` / `Debug` / `Trace` | `Info` | Controls log verbosity. Use `Info` when verifying installation or filing bug reports. |
 | `DXMT9_LOG_PATH` | file or directory path | `stderr` | Redirects logs to an explicit `.log`/`.txt` file, or writes `<exe>_dxmt9.log` when given a directory. |
 | `MTL_HUD_ENABLED` | `0` / `1` | `0` | Enables macOS Metal Performance HUD. |
-| `dxmt9.hud` | `True` / `False` | `True` | Shows custom `dxmt9 <version> (Metal4/...)` status labels inside Metal HUD when `MTL_HUD_ENABLED=1`. |
-| `dxmt9.hudDetail` | `minimal` / `full` | `minimal` | `full` adds live draw-call, render-pass, command-buffer, GPU time, and present-wait metrics inside Metal HUD. |
+| `dxmt9.hud` | `True` / `False` | `True` | Shows custom `dxmt9 Metal4/...` status, live `Present` mode, active `Options` summary, and live `Actual FPS` metrics inside Metal HUD `Custom Metrics` when `MTL_HUD_ENABLED=1` (prefers macOS 26+ `FPMTLMetricsServiceInternal` selectors with legacy label fallback). |
+| `dxmt9.hudDetail` | `minimal` / `full` | `minimal` | `minimal` shows backend identity, live `Present` mode, active `Options` summary, and live `Actual FPS` (no perf-counter overhead); `full` adds `Draws / Passes / CB` and `GPU / Present Wait` rows inside Metal HUD. |
 
 ## Image Quality & Upscaling
 

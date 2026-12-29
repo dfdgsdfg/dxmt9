@@ -8,9 +8,11 @@
 // destructor. The present pipeline + sampler are owned here too — dxmt's
 // "fatter" Presenter shape.
 
+#include "present/async/dxmt9_async_presenter.hpp"
+#include "present/hud/dxmt9_hud.hpp"
 #include "present/policy/dxmt9_async_present_ring.hpp"
+#include "present/policy/dxmt9_present_pacer.hpp"
 #include "present/policy/dxmt9_present_policy.hpp"
-#include "present/wsi/dxmt9_hud.hpp"
 #include "present/wsi/dxmt9_presenter_macdrv.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
 #include "resources/pool/dxmt9_resource_pool.hpp"
@@ -267,6 +269,7 @@ public:
     EncodeParams params{};
     DisplayCaps displayCaps{};
     bool hdrActive = false;
+    bool layerDisplaySyncEnabled = false;
     bool applyGamma = false;
     bool sourceIsFloat = false;
     bool metalFxSupported = false;
@@ -380,12 +383,6 @@ private:
   std::shared_future<metal_base::MtlRenderPipelineHandle>& pipelineFor(bool opaqueAlpha,
                                                                        bool applyGamma);
   bool configureLayer(const AcquireParams& params, bool forceNonFramebufferOnly = false);
-  bool ensureAsyncPresentResources(uint32_t width, uint32_t height,
-                                   metal_base::PixelFormat pixelFormat,
-                                   metal4::Metal4LayerResidencyTarget& m4ctx,
-                                   bool* outTimedOut = nullptr);
-  void runAsyncPresentLoop();
-  void shutdownAsyncPresenter();
   metal_base::MtlDrawableHandle takeOrWaitForPrefetchedDrawable();
   void discardPrefetchedDrawable();
   void runPreAcquireLoop();
@@ -449,17 +446,7 @@ private:
   std::uint64_t lastPresentSteadyNs_ = 0;
   PresentClockScheduler clockScheduler_{};
   LowLatencyFramePacer lowLatencyPacer_{};
-  std::shared_ptr<AsyncLatestFrameRingState> asyncRing_{};
-  mutable std::mutex asyncSlotsMutex_{};
-  std::array<metal_base::MtlTextureHandle, AsyncLatestFrameRingState::kSlotCount> asyncSlotTextures_
-      DXMT9_GUARDED_BY(asyncSlotsMutex_){};
-  uint32_t asyncSlotWidth_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
-  uint32_t asyncSlotHeight_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
-  uint32_t asyncSlotFormat_ DXMT9_GUARDED_BY(asyncSlotsMutex_) = 0u;
-  metal_base::RetainedObjC<metal_base::MtlCommandQueueTag> asyncPresentQueue_{};
-  metal4::Metal4LayerResidencyTarget* asyncResidencyOwner_ = nullptr;
-  std::thread asyncPresentThread_{};
-  bool asyncThreadStarted_ = false;
+  AsyncPresenter asyncPresenter_{};
   bool hdrWarnedOnce_ = false;
   std::shared_ptr<DisplayCapsCache> displayCapsCache_{};
   // R-BACK-6.15: lazily allocated Metal 4 MetalFX Spatial scaler cache.

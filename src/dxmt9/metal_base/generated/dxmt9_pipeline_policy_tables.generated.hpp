@@ -469,6 +469,87 @@ enum class ArchiveRemediationAction : std::uint8_t {
   return ((((((((((hasSrc) && (hasDst))) && (hasQueue))) && (((srcW) == (dstW))))) && (((srcH) == (dstH))))) && (((srcFmt) == (dstFmt))));
 }
 
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentLayerDisplaySync
+[[nodiscard]] inline constexpr bool resolvePresentLayerDisplaySync(bool pacingDisplaySync, bool asyncEligible, bool isOffscreen, bool asyncDisplaySync) noexcept {
+  return ((pacingDisplaySync) || (((((asyncEligible) && ((!(isOffscreen))))) && (asyncDisplaySync))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.hudActualFpsCenti
+[[nodiscard]] inline constexpr std::uint64_t hudActualFpsCenti(std::uint64_t frames, std::uint64_t elapsedNs) noexcept {
+  if ((((elapsedNs) == (0ull))) || (((elapsedNs) > (3600000000000ull)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto safeFrames_0 = ((frames) < (10000000ull) ? (frames) : (10000000ull));
+    return static_cast<std::uint64_t>(((static_cast<std::uint64_t>(elapsedNs)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(safeFrames_0) * static_cast<std::uint64_t>(100000000000ull))) + static_cast<std::uint64_t>(((static_cast<std::uint64_t>(2ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(elapsedNs) / static_cast<std::uint64_t>(2ull)))))) / static_cast<std::uint64_t>(elapsedNs))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.computeAsyncPresentTargetVsyncNs
+[[nodiscard]] inline constexpr std::uint64_t computeAsyncPresentTargetVsyncNs(std::uint64_t nowNs, std::uint64_t lastPresentedNs, std::uint64_t lastScheduledVsyncNs, std::uint64_t periodNs) noexcept {
+  if ((periodNs) == (0ull)) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto anchor_0 = ((((lastPresentedNs) > (0ull))) ? (lastPresentedNs) : (lastScheduledVsyncNs));
+    if ((anchor_0) == (0ull)) {
+      return static_cast<std::uint64_t>(0ull);
+    } else {
+      const auto minAfterScheduled_1 = ((((lastScheduledVsyncNs) > (0ull))) ? ((static_cast<std::uint64_t>(lastScheduledVsyncNs) + static_cast<std::uint64_t>(((static_cast<std::uint64_t>(2ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(2ull)))))) : (0ull));
+      const auto floorNs_2 = ((nowNs) > (minAfterScheduled_1) ? (nowNs) : (minAfterScheduled_1));
+      if ((floorNs_2) < (anchor_0)) {
+        return static_cast<std::uint64_t>(anchor_0);
+      } else {
+        const auto steps_3 = (static_cast<std::uint64_t>(((static_cast<std::uint64_t>(periodNs)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(floorNs_2) > static_cast<std::uint64_t>(anchor_0) ? (static_cast<std::uint64_t>(floorNs_2) - static_cast<std::uint64_t>(anchor_0)) : 0ull)) / static_cast<std::uint64_t>(periodNs)))) + static_cast<std::uint64_t>(1ull));
+        return static_cast<std::uint64_t>((static_cast<std::uint64_t>(anchor_0) + static_cast<std::uint64_t>((static_cast<std::uint64_t>(steps_3) * static_cast<std::uint64_t>(periodNs)))));
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.computeAsyncPresentSleepNs
+[[nodiscard]] inline constexpr std::uint64_t computeAsyncPresentSleepNs(std::uint64_t nowNs, std::uint64_t targetVsyncNs, std::uint64_t leadNs, std::uint64_t periodNs) noexcept {
+  if ((((((periodNs) == (0ull))) || (((targetVsyncNs) == (0ull))))) || (((targetVsyncNs) <= (leadNs)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto deadlineNs_0 = (static_cast<std::uint64_t>(targetVsyncNs) > static_cast<std::uint64_t>(leadNs) ? (static_cast<std::uint64_t>(targetVsyncNs) - static_cast<std::uint64_t>(leadNs)) : 0ull);
+    if ((deadlineNs_0) <= (nowNs)) {
+      return static_cast<std::uint64_t>(0ull);
+    } else {
+      return static_cast<std::uint64_t>((((static_cast<std::uint64_t>(deadlineNs_0) > static_cast<std::uint64_t>(nowNs) ? (static_cast<std::uint64_t>(deadlineNs_0) - static_cast<std::uint64_t>(nowNs)) : 0ull)) < (periodNs) ? ((static_cast<std::uint64_t>(deadlineNs_0) > static_cast<std::uint64_t>(nowNs) ? (static_cast<std::uint64_t>(deadlineNs_0) - static_cast<std::uint64_t>(nowNs)) : 0ull)) : (periodNs)));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.stepAsyncPresentLeadNs
+[[nodiscard]] inline constexpr std::uint64_t stepAsyncPresentLeadNs(std::uint64_t curLeadNs, std::uint64_t emaBlitNs, std::uint64_t periodNs, bool missedDeadline) noexcept {
+  if ((periodNs) == (0ull)) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto minLead_0 = ((5000000ull) < (((static_cast<std::uint64_t>(3ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(3ull)))) ? (5000000ull) : (((static_cast<std::uint64_t>(3ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(3ull)))));
+    const auto maxLead_1 = ((minLead_0) > (((static_cast<std::uint64_t>(4ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(periodNs) * static_cast<std::uint64_t>(3ull))) / static_cast<std::uint64_t>(4ull)))) ? (minLead_0) : (((static_cast<std::uint64_t>(4ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(periodNs) * static_cast<std::uint64_t>(3ull))) / static_cast<std::uint64_t>(4ull)))));
+    const auto safetyMargin_2 = ((3500000ull) < (((static_cast<std::uint64_t>(4ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(4ull)))) ? (3500000ull) : (((static_cast<std::uint64_t>(4ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(4ull)))));
+    const auto blitFloor_3 = ((maxLead_1) < (((minLead_0) > ((static_cast<std::uint64_t>(emaBlitNs) + static_cast<std::uint64_t>(safetyMargin_2))) ? (minLead_0) : ((static_cast<std::uint64_t>(emaBlitNs) + static_cast<std::uint64_t>(safetyMargin_2))))) ? (maxLead_1) : (((minLead_0) > ((static_cast<std::uint64_t>(emaBlitNs) + static_cast<std::uint64_t>(safetyMargin_2))) ? (minLead_0) : ((static_cast<std::uint64_t>(emaBlitNs) + static_cast<std::uint64_t>(safetyMargin_2))))));
+    const auto baseCur_4 = ((((curLeadNs) == (0ull))) ? (blitFloor_3) : (curLeadNs));
+    const auto nextRaw_5 = ((missedDeadline) ? ((static_cast<std::uint64_t>(baseCur_4) + static_cast<std::uint64_t>(((2000000ull) < (((static_cast<std::uint64_t>(8ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(8ull)))) ? (2000000ull) : (((static_cast<std::uint64_t>(8ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(periodNs) / static_cast<std::uint64_t>(8ull)))))))) : (((((baseCur_4) > (blitFloor_3))) ? (((blitFloor_3) > ((static_cast<std::uint64_t>(baseCur_4) > static_cast<std::uint64_t>(50000ull) ? (static_cast<std::uint64_t>(baseCur_4) - static_cast<std::uint64_t>(50000ull)) : 0ull)) ? (blitFloor_3) : ((static_cast<std::uint64_t>(baseCur_4) > static_cast<std::uint64_t>(50000ull) ? (static_cast<std::uint64_t>(baseCur_4) - static_cast<std::uint64_t>(50000ull)) : 0ull)))) : (blitFloor_3))));
+    return static_cast<std::uint64_t>(((maxLead_1) < (((minLead_0) > (nextRaw_5) ? (minLead_0) : (nextRaw_5))) ? (maxLead_1) : (((minLead_0) > (nextRaw_5) ? (minLead_0) : (nextRaw_5)))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.refineAsyncPresentPeriodNs
+[[nodiscard]] inline constexpr std::uint64_t refineAsyncPresentPeriodNs(std::uint64_t curPeriodNs, std::uint64_t nomPeriodNs, std::uint64_t observedDeltaNs) noexcept {
+  if ((nomPeriodNs) == (0ull)) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    const auto base_0 = ((((curPeriodNs) == (0ull))) ? (nomPeriodNs) : (curPeriodNs));
+    const auto lowBound_1 = ((static_cast<std::uint64_t>(4ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(nomPeriodNs) * static_cast<std::uint64_t>(3ull))) / static_cast<std::uint64_t>(4ull)));
+    const auto highBound_2 = ((static_cast<std::uint64_t>(20ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>(nomPeriodNs) * static_cast<std::uint64_t>(27ull))) / static_cast<std::uint64_t>(20ull)));
+    if ((((observedDeltaNs) >= (lowBound_1))) && (((observedDeltaNs) <= (highBound_2)))) {
+      return static_cast<std::uint64_t>(((static_cast<std::uint64_t>(8ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(base_0) * static_cast<std::uint64_t>(7ull))) + static_cast<std::uint64_t>(observedDeltaNs))) / static_cast<std::uint64_t>(8ull))));
+    } else {
+      return static_cast<std::uint64_t>(base_0);
+    }
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.shouldRefreshHudNs
 [[nodiscard]] inline constexpr bool shouldRefreshHudNs(std::uint64_t nowNs, std::uint64_t lastRefreshNs, std::uint64_t minIntervalNs) noexcept {
   if ((lastRefreshNs) == (0ull)) {
