@@ -66,13 +66,13 @@ for full ARM64 Wine (FEX) tables and provenance, and
 
 | Workload | API | dxmt9 (CrossOver Preview ARM64) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |
 | --- | --- | ---: | ---: | ---: |
-| 3DMark05 GT3 (`1024×768`) | D3D9 | `251.29` FPS | `194.40` FPS | `114.73` FPS |
-| 3DMark06 HDR1 (`1280×800`) | D3D9 | `173.42` FPS | `146.12` FPS | `40.88` FPS |
-| S.T.A.L.K.E.R.: CoP Rain (`1280×720`) | D3D9 | — | `148.18` avg FPS | `103.96` avg FPS |
-| Unigine Heaven 4.0 High (`1280×720`) | D3D9 | — | `75.40` FPS | `45.87` FPS |
-| UT2003 Demo Antalus (`800×600`) | D3D8.1 | — | `281.50` FPS | `194.17` FPS |
-| Codecreatures Pro (`1440×900` / `1024×768`\*) | D3D8.1 | — | `171.3` avg FPS | `122.3` avg FPS |
-| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | `219.20` HUD FPS | `225.51` HUD FPS | `182.52` HUD FPS |
+| 3DMark05 GT3 (`1024×768`) | D3D9 | `275.42` FPS | `192.87` FPS | `114.73` FPS |
+| 3DMark06 HDR1 (`1280×800`) | D3D9 | `178.26` FPS | `147.54` FPS | `40.88` FPS |
+| S.T.A.L.K.E.R.: CoP Rain (`1280×720`) | D3D9 | — | `164.47` avg FPS | `103.96` avg FPS |
+| Unigine Heaven 4.0 High (`1280×720`) | D3D9 | — | `78.19` FPS | `45.87` FPS |
+| UT2003 Demo Antalus (`800×600`) | D3D8.1 | — | `413.18` FPS | `194.17` FPS |
+| Codecreatures Pro (`1440×900` / `1024×768`\*) | D3D8.1 | — | `178.1` avg FPS | `122.3` avg FPS |
+| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | `194.54` HUD FPS | `193.55` HUD FPS | `182.52` HUD FPS |
 
 \* Codecreatures rendered at `1440×900` on `dxmt9` and `1024×768` on
 `DXVK / KosmicKrisp`.
