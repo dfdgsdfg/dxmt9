@@ -43,15 +43,15 @@ static_assert(static_cast<std::uint32_t>(TernaryKind::Mad) == 0u);
 static_assert(static_cast<std::uint32_t>(TernaryKind::Dp2Add) == 4u);
 static_assert(static_cast<std::uint32_t>(TernaryKind::Select) == 5u);
 
-bool parseEnvBoolDefaultFalse(const char* name) noexcept {
+bool parseEnvBoolDefaultTrue(const char* name) noexcept {
   const auto val = util::getenvOptionalString(name);
-  if (!val || val->empty()) return false;
+  if (!val || val->empty()) return true;
   std::string lower;
   lower.reserve(val->size());
   for (unsigned char c : *val) {
     lower.push_back(static_cast<char>(std::tolower(c)));
   }
-  return lower == "1" || lower == "true" || lower == "on" || lower == "yes";
+  return !(lower == "0" || lower == "false" || lower == "off" || lower == "no");
 }
 
 bool isCmpBinary(BinaryKind op) noexcept {
@@ -458,7 +458,7 @@ void emitIdentityTrace(const IrModule& mod, bool fastMath, const std::vector<u8>
 }  // namespace
 
 bool partialPrecisionFp16Enabled() noexcept {
-  static const bool kEnabled = parseEnvBoolDefaultFalse("DXMT9_PP_FP16");
+  static const bool kEnabled = parseEnvBoolDefaultTrue("DXMT9_PP_FP16");
   return kEnabled;
 }
 

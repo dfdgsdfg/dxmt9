@@ -123,12 +123,12 @@ u64 currentShaderSourceDebugEnvKey() noexcept {
 }
 
 bool shaderSourceDebugEnvIsDefault() noexcept {
-  // Both MSL and Direct AIR are production shader backends separated by
-  // ShaderVariantKey::airBackend in the MTL4Archive; enabling
-  // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence (F-BACK-4.2).
+  // Both MSL and Direct AIR, as well as certified `_pp` selective FP16
+  // narrowing (`DXMT9_PP_FP16`), are production shader modes separated in
+  // MTL4Archive by ShaderVariantKey::airBackend and debugEnvKey; neither
+  // poisons archive persistence (F-BACK-4.2).
   const std::string fragmentMode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
-  return !ir::partialPrecisionFp16Enabled() &&
-         pipeline::generated::isProductionArchiveEligible(
+  return pipeline::generated::isProductionArchiveEligible(
       /*trimUnusedVaryings=*/shaders::vsoutTrimEnabled(),
       /*forceFullscreenVertex=*/util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX"),
       /*flipTranslatedVertexY=*/util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y"),

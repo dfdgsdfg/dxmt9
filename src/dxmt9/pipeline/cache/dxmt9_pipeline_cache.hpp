@@ -59,7 +59,7 @@ using u64 = std::uint64_t;
 // v5: D3DSPDM_PARTIALPRECISION remains decoded metadata but no longer forces
 // an eager float4(half4(...)) destination conversion.
 // v5: certified `_pp` selective FP16 ALU cluster lowering (`DXMT9_PP_FP16`,
-// default OFF; opt-in via `DXMT9_PP_FP16=1`).
+// default ON; set 0 to disable).
 // v4: depth-as-texture fragment resources use Metal depth2d declarations and
 // scalar-to-float4 sample widening (DF16/DF24/INTZ).
 // v3: H228 single-variant alpha test — the fragment alpha-test tail reads the

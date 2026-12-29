@@ -22,7 +22,7 @@ struct PpNarrowResult {
   bool changed = false;
 };
 
-// Reads `DXMT9_PP_FP16` (default OFF; `"1"`, `"true"`, `"on"`, `"yes"` enable).
+// Reads `DXMT9_PP_FP16` (default ON; `"0"`, `"false"`, `"off"`, `"no"` disable).
 bool partialPrecisionFp16Enabled() noexcept;
 
 // Performs certified `_pp` selective FP16 ALU cluster lowering on a verified,

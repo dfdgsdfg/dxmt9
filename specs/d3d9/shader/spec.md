@@ -318,9 +318,9 @@ silently falling back to ordinary `TEX` is not a compatible recovery path.
 > 1. **Format-proven lossless I/O boundaries** (`halfSampleSafeMask` texture
 >    fetches widened when feeding FP32 ALU, and `halfColorOutputMask` `half4`
 >    color outputs for `<= 16-bit` RT formats).
-> 2. **Certified opt-in `_pp` (`D3DSPDM_PARTIALPRECISION`) selective FP16 ALU
+> 2. **Certified `_pp` (`D3DSPDM_PARTIALPRECISION`) selective FP16 ALU
 >    cluster lowering** (`dxmt9_shader_pp_narrow.{hpp,cpp}`, controlled by
->    `DXMT9_PP_FP16`, default `0`; disabled in `strict` float emulation mode).
+>    `DXMT9_PP_FP16`, default `1`; set `0` to disable; disabled in `strict` float emulation mode).
 >    A connected cluster of `_pp`-hinted allowlisted ALU/lane/`Phi`/half-sample
 >    instructions (plus exact IEEE-754 FP16 constants whose live uses are all
 >    narrowed) is lowered to `ScalarType::Float16` only when hazard-free under
@@ -367,7 +367,7 @@ These passes are the minimum set required for a correct default emit
 | Pass | Current control | Status | gap.md row |
 |---|---|---|---|
 | VSOut liveness | `DXMT9_TRIM_UNUSED_VARYINGS` | implemented, default enabled (`1`; `0` opts out) | tracked |
-| Precision policy (§4) | format-proven I/O FP16 + certified opt-in `_pp` selective FP16 ALU (`DXMT9_PP_FP16`, default `0`) | implemented & Lean-certified (`PpNarrowValidator`); `VSOut` FP16 out-of-scope | tracked |
+| Precision policy (§4) | format-proven I/O FP16 + certified `_pp` selective FP16 ALU (`DXMT9_PP_FP16`, default `1`; `0` opts out) | implemented & Lean-certified (`PpNarrowValidator`); `VSOut` FP16 out-of-scope | tracked |
 
 Each optional pass produces a value-type plan and participates in the cache
 key only when enabled (R-CORE-SHADER-4.7). When disabled, the emit must match

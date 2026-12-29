@@ -22,6 +22,7 @@
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/cache/dxmt9_pipeline_cache.hpp"
 #include "pipeline/cache/dxmt9_pipeline_cache_internal.hpp"
+#include "shader/runtime_abi/dxmt9_shader_pp_narrow.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;
@@ -198,14 +199,25 @@ void testPipelineKeyDifferentiatesBlendOps() {
 }
 
 void testShaderSourceDebugEnvDefaultMatchesDefaultVsOutTrim() {
+  check(dxmt9::ir::partialPrecisionFp16Enabled(),
+        "partialPrecisionFp16Enabled must be true by default");
   check(dxmt9::pipeline::shaderSourceDebugEnvIsDefault(),
-        "shaderSourceDebugEnvIsDefault must be true with default-on VSOut trimming");
+        "shaderSourceDebugEnvIsDefault must be true with default-on VSOut trimming and "
+        "DXMT9_PP_FP16");
   const auto keyTrimOn = dxmt9::pipeline::makeShaderSourceDebugEnvKey(
       true, false, false, false, false, false, false, false, {}, false, false, false, false);
   const auto keyTrimOff = dxmt9::pipeline::makeShaderSourceDebugEnvKey(
       false, false, false, false, false, false, false, false, {}, false, false, false, false);
   check(keyTrimOn != keyTrimOff,
         "makeShaderSourceDebugEnvKey distinguishes trimUnusedVaryings on vs off");
+  const auto keyPpOff = dxmt9::pipeline::makeShaderSourceDebugEnvKey(
+      true, false, false, false, false, false, false, false, {}, false, false, false, false, true,
+      false);
+  const auto keyPpOn = dxmt9::pipeline::makeShaderSourceDebugEnvKey(
+      true, false, false, false, false, false, false, false, {}, false, false, false, false, true,
+      true);
+  check(keyPpOff != keyPpOn,
+        "makeShaderSourceDebugEnvKey distinguishes partialPrecisionFp16 off vs on");
 }
 
 void testDisabledBlendCanonicalizesOpsAndFactors() {
