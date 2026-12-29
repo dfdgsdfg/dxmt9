@@ -4,8 +4,7 @@ Measured on **2026-12-29** (`dxmt9` `v0.2.2-70-gf928d7b22`, release ThinLTO,
 default async present for uncapped `ImmediateUnlocked` presents) and
 **2026-12-24–28** (`DXVK` baselines) on Apple M1 using native **ARM64 Wine
 (FEX)**. Each value comes from one run, so treat small differences as
-inconclusive. For **x86_64 Wine (Rosetta 2)** benchmarks (CrossOver 26.3,
-CrossOver Preview x86_64, Gcenx Wine 11.16, and Sikarugir 11.0), see
+inconclusive. For **x86_64 Wine (Rosetta 2)** benchmarks (CrossOver 26.3 and Gcenx Wine 11.16), see
 [performance_x86_64.md](performance_x86_64.md).
 
 ## 3DMark, Street Fighter IV, and Unigine Heaven
@@ -59,8 +58,7 @@ presents). Prior runs measured `85.8645` FPS (`22,379` frames, `495f1e6d5`),
 
 The low DXVK / KosmicKrisp result in Street Fighter IV on Hadron 0.4.1
 (`13.31 FPS`, `App: 7.38GB`, consistent with the 2026-12-16 run) also
-reproduces on Sikarugir 11.0 under Rosetta 2 (see
-[performance_x86_64.md](performance_x86_64.md)); the root cause is unknown.
+reproduced under Rosetta 2; the root cause is unknown.
 
 ## S.T.A.L.K.E.R.: Call of Pripyat
 
@@ -106,8 +104,8 @@ Hadron 0.4.1, the Vulkan baseline (**2026-12-28**) uses **DXVK v3.2.1**
 baseline uses bundled **DXVK cxaddon-1.10.3** + **MoltenVK 0.2.2018**
 (`CX_GRAPHICS_BACKEND=dxvk`, `d3d9.presentInterval = 0`) bridged via
 `dxwrapper D3d8to9` (since stock CrossOver Preview ships no `d3d8.dll` in
-`lib/dxvk/`). For **x86_64 Wine (Rosetta 2)** comparisons (CrossOver 26.3,
-Gcenx Wine 11.16, and Sikarugir 11.0), see
+`lib/dxvk/`). For **x86_64 Wine (Rosetta 2)** comparisons (CrossOver 26.3 and Gcenx Wine
+11.16), see
 [performance_x86_64.md](performance_x86_64.md#direct3d-81-benchmarks-native-d3d8dll--d3d9dll).
 
 | Workload | Resolution | Metric | dxmt9 (CrossOver Preview ARM64) | DXVK / MoltenVK (CrossOver Preview) | dxmt9 (Hadron 0.4.1) | DXVK / KosmicKrisp (Hadron 0.4.1) |

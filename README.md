@@ -98,8 +98,7 @@ for full ARM64 Wine (FEX) tables and provenance, and
 All 17 ARM64 scenes, CrossOver Preview MoltenVK/FEX caveats (`—` cells), and
 full provenance are recorded in
 [docs/performance_arm64.md](docs/performance_arm64.md), and Rosetta 2 x86_64
-results (CrossOver 26.3, CrossOver Preview x86_64, Gcenx Wine 11.16, and
-Sikarugir 11.0) are in
+results (CrossOver 26.3 and Gcenx Wine 11.16) are in
 [docs/performance_x86_64.md](docs/performance_x86_64.md).
 
 ## Requirements
