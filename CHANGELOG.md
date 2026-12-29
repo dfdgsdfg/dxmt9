@@ -5,6 +5,98 @@ All notable changes to **dxmt9** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-30
+
+### Added
+- **Native 32-bit Direct3D 8.1 shim (`d3d8.dll` → `d3d9.dll`) (`2e1835b66`,
+  `ff0f11402`, `955a27bce`, `4c89349e4`, `610e9118d`, `fd40fd517`)**: Shipped a
+  native 32-bit `d3d8.dll` shim delegating to `d3d9.dll` (reading the same
+  `dxmt9.conf` / `DXMT9_*` knobs), backed by Lean 4 `Dxmt9D3d8` proofs (61
+  core-only theorems), TLA+ models, Ephyra fuzzing, a 20-case x86 PE
+  conformance suite, and 4 real-world D3D8.1 benchmark harnesses (`UT2003
+  Demo`, `Codecreatures Pro`, `X2: The Threat Rolling Demo`, `FFXI Bench 3`).
+- **CrossOver `CX_ROOT` overlay, ARM64X builtin & standalone prefix install
+  (`7a529adc6`, `8b3bcd2a2`, `7a3aa774d`, `a68147f0c`)**: Added non-destructive
+  `./install.sh --crossover` bottle overlay support (leaving `CrossOver.app`
+  unmodified), ARM64X hybrid Wine-builtin packaging, standalone
+  `./install.sh --wine-prefix` install/uninstall mode, and automatic
+  `FEX_X87REDUCEDPRECISION=1` setup for FEX WoW64 prefixes.
+- **Zero-config `winehq-owned-layer` fallback (`88f7a38ca`)**: Added an
+  automatic AppKit/Objective-C `WineWindow` layer path for stripped upstream
+  WineHQ, Heroic, Gcenx, and CrossOver 26.x `winemac.so` builds.
+- **Fast Sync (`Async+DSync`) deadline scheduler & enriched Metal HUD
+  (`495f1e6d5`, `5377779a7`, `f521841c4`)**: Added
+  `CAMetalDrawable.presentedTime` deadline scheduling across `60` / `120` /
+  `144+` Hz displays, expanded Metal HUD Custom Metrics (`Actual FPS`, present
+  mode, options, `Draws / Passes / CB`, `GPU / Present Wait`), and added
+  below-refresh hitch bottleneck diagnostics.
+- **Certified `_pp` selective FP16 ALU lowering (`4d349007a`, `ee7f3427b`,
+  `aede5ade7`, `7e2f5e856`, `67afe5d8b`, `a7d82ee59`, `3e5df34a0`)**: Added
+  default-ON `D3DSPDM_PARTIALPRECISION` (`_pp`) FP16 ALU narrowing
+  (`DXMT9_PP_FP16=1`, opt-out via `0`) with `MTL4Archive` persistence,
+  lane-aware backward/forward precision hazard closure, exact-f16 literal
+  constant cloning, and `CastF32ToF16` output elision under a unidirectional
+  Lean SSOT boundary.
+- **Flight recorder, LRU cache pruning & APFS CoW templates (`2fce7fd85`,
+  `2cdcfb06c`, `940b45aca`)**: Added a lock-free always-on flight recorder with
+  automatic `.flight` dump on crash/hang, total-size LRU pruning for shader
+  archives, and default APFS Copy-on-Write cloning from per-runtime `_base`
+  templates.
+- **TLAPS & GenMC concurrency verification (`f4be0d2d8`, `f39609783`,
+  `f740472a5`)**: Added Wave 1 & Wave 2 TLAPS inductive safety proofs and 5
+  Wave 2 GenMC concurrency harnesses.
+
+### Changed
+- **Default async presentation & GPU in-flight pacing (`1524228a1`,
+  `f928d7b22`)**: Enabled `DXMT9_ASYNC_PRESENT=1` (`Async+DSync`) by default
+  for uncapped `ImmediateUnlocked` presents, coalescing scene and present work
+  into a single Metal 4 command buffer with bounded GPU in-flight pacing.
+- **FEX / ARM64 WoW64 PE optimizations (`1ab92901f`, `5c4463e87`, `873bff325`,
+  `1229dcf1f`, `97ee3f270`, `a38497157`, `e2c7d302d`)**: Isolated lock-free hot
+  draw/state paths into `.textnv` stamped with PE `VolatileMetadata`
+  (`.voltbl`), enabled SSE4.1/4.2 codegen (removing hot x87 `long double` and
+  `cmpxchg8b`), added ST/MT dual-vtable dispatch (`F-REC-1.6`), ST epoch-pinned
+  bindings (`F-REC-1.8`), Lean-proved `DynamicMirror` + `DirectRing` rotation,
+  and flat `D3D8WrapperCache`.
+- **Metal 4 TBDR & Direct AIR codegen optimizations (`7cb7a0ef6`, `f979f7edc`,
+  `3e7c1379c`, `5ec942f20`, `e6f259e6f`, `4ee75bdb9`, `edaf53937`)**: Added
+  certified TBDR overwrite kill, lookahead store elision with deferred pass
+  close lookahead behind the L2 formal policy boundary, fused multi-clear
+  coalescing, unified 4-mode `DirectPsoMemo` with dirty-tracked FFP key cache,
+  and Tier-1 self-dot / Tier-2 `fmin`+`rsq` lowering.
+- **Unidirectional architecture stratification (`acf16ab73`, `736692d6b`,
+  `b72e48156`, `708494cc6`)**: Stratified `src/d3d9/pe/` (7 layers),
+  `src/dxmt9/shader/` (6 layers), `src/dxmt9/metal/` (6 layers),
+  `src/dxmt9/present/`, and remaining Unix subsystems into DAGs enforced by
+  static boundary audits, backed by 1,337 core-only Lean 4 theorems and 566
+  TLC model-check configs.
+- **Benchmark docs & refreshed results (`3cc5a5282`, `decf2bead`, `9a4a2f093`,
+  `6a1af0645`, `4cf3226c7`)**: Split benchmark tables into
+  `docs/performance_arm64.md` (all 25 ARM64 `dxmt9` cells refreshed for
+  `3e5df34a0`) and `docs/performance_x86_64.md` (all 17 CrossOver 26.3
+  `CX_ROOT` cells refreshed alongside Gcenx Wine 11.16 and DXVK/KosmicKrisp
+  baselines), keeping ARM64 highlights in `README.md`.
+
+### Fixed
+- **Direct AIR PSO fallback & async deadline-miss detection (`f90b601ef`,
+  `d5a39b4fd`)**: Retried failed Direct AIR PSO builds via the MSL backend and
+  ignored steady composited pipeline offsets in async deadline-miss detection
+  (Lean-proved).
+- **Unsequenced moves & CI verification (`053aac9df`, `8d28ee625`, `2556b9dc7`,
+  `9135a905e`)**: Hoisted
+  hash reads before `std::move` in `dxmt9_shader_request.cpp`, gated
+  early-return `encodePreparedPresentMetal4` presentation status callbacks on
+  `prepareAttempted`, unwrapped two `kCounterTable` rows for diagnostic
+  capture, covered i686-only `src/d3d8/*` sources in `run_clang_tidy_diff.py`
+  via `--pe-x86-build`, and formatted drifted C/C++/ObjC++ sources.
+- **Archive, WSI, observability & template fixes (`01cc15075`, `352e8ae74`,
+  `17072d1fb`, `7f1e6185f`, `f740472a5`, `583f66f9a`, `a84fc4d35`)**: Enforced
+  compacted base archive byte-retention floors, sized borderless fullscreen
+  windows to monitor bounds, switched Win32 file probes to
+  `GetFileAttributesW`, fixed flight-recorder seqlock fences, fixed encoder
+  warm allocation, and stripped wineboot-copied runtime overlay DLLs from
+  `_base` templates.
+
 ## [0.2.2] - 2026-12-26
 
 ### Added
