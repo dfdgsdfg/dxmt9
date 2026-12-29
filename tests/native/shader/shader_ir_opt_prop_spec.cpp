@@ -2932,6 +2932,88 @@ void runPartialPrecisionFp16UnitTests() {
     check(tryEmitRuntimeMslWithTrace(mod, /*fastMath=*/true).has_value(),
           "hint1 elide: tryEmitRuntimeMslWithTrace failed");
   }
+
+  // 10) Regression: lane-aware backward hazard closure isolates `.a` discard
+  // tests from `.rgb` `_pp` clusters across `WriteMaskMerge` and `ConstructVec`.
+  {
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId rgbIn = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                                   PrecisionHint::Full);
+      const ValueId aIn = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
+                                 PrecisionHint::Full);
+      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Add, rgbIn, rgbIn});
+      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Mul, p1, rgbIn});
+      const ValueId p3 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                UnaryOp{UnaryKind::Saturate, p2});
+      const ValueId aOp = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                 BinaryOp{BinaryKind::Add, aIn, aIn});
+      const ValueId merged = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                    WriteMaskMerge{p3, aOp, 0x8u}, PrecisionHint::Full);
+      const ValueId alpha = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{merged, 3u},
+                                   PrecisionHint::Full);
+      const ValueId ref = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.5f},
+                                 PrecisionHint::Full);
+      const ValueId dCond = pushPp(mod, b0, ValueType::boolTy(1u),
+                                   BinaryOp{BinaryKind::Lt, alpha, ref}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), Discard{dCond}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, merged},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      check(verifyIr(mod).has_value(), "hint2 WriteMaskMerge preIr verify failed");
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(res.changed && mod.instructions[p1.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[p2.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[p3.id].type.scalar == ScalarType::Float16,
+            "hint2 WriteMaskMerge: expected .rgb _pp cluster to narrow");
+      check(mod.instructions[aOp.id].type.scalar == ScalarType::Float32,
+            "hint2 WriteMaskMerge: .a producer feeding discard must stay Float32");
+      check(verifyIr(mod).has_value(), "hint2 WriteMaskMerge postIr verify failed");
+    }
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId c0 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                                PrecisionHint::Full);
+      const ValueId c1 = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{2u}},
+                                PrecisionHint::Full);
+      const ValueId sx = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c0, 0u});
+      const ValueId r1 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, sx, sx});
+      const ValueId r2 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, r1, sx});
+      const ValueId r3 = pushPp(mod, b0, ValueType::f32Ty(1u),
+                                UnaryOp{UnaryKind::Saturate, r2});
+      const ValueId sa = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{c1, 3u});
+      const ValueId a1 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, sa, sa});
+      const ValueId a2 = pushPp(mod, b0, ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, a1, sa});
+      const ValueId vec = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                 ConstructVec{{r3, r3, r3, a2}, 4u}, PrecisionHint::Full);
+      const ValueId alpha = pushPp(mod, b0, ValueType::f32Ty(1u), ExtractLane{vec, 3u},
+                                   PrecisionHint::Full);
+      const ValueId ref = pushPp(mod, b0, ValueType::f32Ty(1u), ConstFloat{0.5f},
+                                 PrecisionHint::Full);
+      const ValueId dCond = pushPp(mod, b0, ValueType::boolTy(1u),
+                                   BinaryOp{BinaryKind::Lt, alpha, ref}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), Discard{dCond}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, vec},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      check(verifyIr(mod).has_value(), "hint2 ConstructVec preIr verify failed");
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(res.changed && mod.instructions[r1.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[r2.id].type.scalar == ScalarType::Float16 &&
+                mod.instructions[r3.id].type.scalar == ScalarType::Float16,
+            "hint2 ConstructVec: expected .rgb scalar _pp cluster to narrow");
+      check(mod.instructions[a1.id].type.scalar == ScalarType::Float32 &&
+                mod.instructions[a2.id].type.scalar == ScalarType::Float32,
+            "hint2 ConstructVec: .a producer feeding discard must stay Float32");
+      check(verifyIr(mod).has_value(), "hint2 ConstructVec postIr verify failed");
+    }
+  }
 }
 
 }  // namespace

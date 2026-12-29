@@ -248,12 +248,16 @@ void forEachPayloadOperand(const InstPayload& payload, Fn&& fn) {
 // Mirrors `Dxmt9MslValidator.computePpHazardMask` exactly.
 std::vector<u8> computeHazardMask(const IrModule& mod) {
   const size_t n = mod.instructions.size();
-  std::vector<u8> hazard(n, 0u);
+  std::vector<u8> hazardLanes(n, 0u);
   std::vector<u32> worklist;
-  auto mark = [&](ValueId v) {
-    if (v.valid() && v.id < n && hazard[v.id] == 0u) {
-      hazard[v.id] = 1u;
-      worklist.push_back(v.id);
+  auto mark = [&](ValueId v, u8 laneMask = 0xfu) {
+    const u8 m4 = static_cast<u8>(laneMask & 0xfu);
+    if (m4 != 0u && v.valid() && v.id < n) {
+      const u8 next = static_cast<u8>(hazardLanes[v.id] | m4);
+      if (next != hazardLanes[v.id]) {
+        hazardLanes[v.id] = next;
+        worklist.push_back(v.id);
+      }
     }
   };
   for (const auto& inst : mod.instructions) {
@@ -302,13 +306,100 @@ std::vector<u8> computeHazardMask(const IrModule& mod) {
       mark(cbr->cond);
     }
   }
-  // Transitive backward closure over live instructions.
+  // Lane-aware transitive backward closure over live instructions.
+  // Mirrors `Dxmt9MslValidator.ppBackPropOperands` exactly.
   while (!worklist.empty()) {
     const u32 id = worklist.back();
     worklist.pop_back();
     const auto& inst = mod.instructions[id];
-    if (inst.dead) continue;
-    forEachPayloadOperand(inst.payload, mark);
+    const u8 m4 = static_cast<u8>(hazardLanes[id] & 0xfu);
+    if (inst.dead || m4 == 0u) continue;
+    std::visit(
+        Overloaded{
+            [&](const ExtractLane& ex) { mark(ex.src, static_cast<u8>(1u << (ex.lane & 3u))); },
+            [&](const ConstructVec& cv) {
+              for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
+                if ((m4 & (1u << k)) != 0u) {
+                  mark(cv.elems[k], 0x1u);
+                }
+              }
+            },
+            [&](const WriteMaskMerge& wm) {
+              const u8 w = static_cast<u8>(wm.mask & 0xfu);
+              mark(wm.base, static_cast<u8>(m4 & (0xfu ^ w)));
+              mark(wm.value, static_cast<u8>(m4 & w));
+            },
+            [&](const Swizzle& sw) {
+              u8 srcMask = 0u;
+              for (u8 k = 0u; k < sw.outLanes && k < 4u; ++k) {
+                if ((m4 & (1u << k)) != 0u) {
+                  srcMask |= static_cast<u8>(1u << (sw.lanes[k] & 3u));
+                }
+              }
+              mark(sw.src, srcMask);
+            },
+            [&](const UnaryOp& u) {
+              if (u.op == UnaryKind::Neg || u.op == UnaryKind::Abs ||
+                  u.op == UnaryKind::Saturate || u.op == UnaryKind::CastF32ToF16 ||
+                  u.op == UnaryKind::CastF16ToF32) {
+                mark(u.src, m4);
+              } else {
+                mark(u.src, 0xfu);
+              }
+            },
+            [&](const BinaryOp& b) {
+              switch (b.op) {
+                case BinaryKind::Add:
+                case BinaryKind::Sub:
+                case BinaryKind::Mul:
+                case BinaryKind::Min:
+                case BinaryKind::Max:
+                case BinaryKind::Slt:
+                case BinaryKind::Sge:
+                  mark(b.lhs, m4);
+                  mark(b.rhs, m4);
+                  break;
+                case BinaryKind::Dp2:
+                  mark(b.lhs, 0x3u);
+                  mark(b.rhs, 0x3u);
+                  break;
+                case BinaryKind::Dp3:
+                case BinaryKind::Crs:
+                  mark(b.lhs, 0x7u);
+                  mark(b.rhs, 0x7u);
+                  break;
+                default:
+                  mark(b.lhs, 0xfu);
+                  mark(b.rhs, 0xfu);
+                  break;
+              }
+            },
+            [&](const TernaryOp& t) {
+              if (t.op == TernaryKind::Select) {
+                mark(t.a, 0xfu);
+                mark(t.b, m4);
+                mark(t.c, m4);
+              } else if (t.op == TernaryKind::Dp2Add) {
+                mark(t.a, 0x3u);
+                mark(t.b, 0x3u);
+                mark(t.c, 0x1u);
+              } else {
+                mark(t.a, m4);
+                mark(t.b, m4);
+                mark(t.c, m4);
+              }
+            },
+            [&](const Phi& p) {
+              for (const auto& [bb, v] : p.incoming) {
+                (void)bb;
+                mark(v, m4);
+              }
+            },
+            [&](const auto& other) {
+              forEachPayloadOperand(other, [&](ValueId op) { mark(op, 0xfu); });
+            },
+        },
+        inst.payload);
   }
   // Forward unbounded-magnitude closure from rcp/rsq/exp2/exp/div/pow stopped
   // at range-clamping barriers (saturate/slt/sge).
@@ -338,8 +429,9 @@ std::vector<u8> computeHazardMask(const IrModule& mod) {
       }
     }
   }
+  std::vector<u8> hazard(n, 0u);
   for (u32 i = 0u; i < n; ++i) {
-    if (unbounded[i] != 0u) {
+    if (hazardLanes[i] != 0u || unbounded[i] != 0u) {
       hazard[i] = 1u;
     }
   }

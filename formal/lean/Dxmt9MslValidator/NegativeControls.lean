@@ -1219,4 +1219,95 @@ theorem buggy_pp_elided_cast_non_narrowed_rejected :
     validatePpNarrow .fastMath preIr postIr w = false := by
   decide
 
+-- 48. PP narrowing positive control: lane-aware backward hazard closure keeps
+-- `.rgb` `_pp` cluster narrowable when only `.a` (via `writeMaskMerge(..., 0x8)`
+-- -> `extractLane(_, 3)`) feeds `discard`.
+theorem valid_pp_lane_aware_alpha_discard_accepted :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[
+        { id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none },
+        { id := 1, regIdx := 1, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none }
+      ]
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 1 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 0 0 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .mul 2 0 },
+        { result := 4, ty := ⟨.float32, 4⟩, dead := false, payload := .writeMaskMerge 3 1 8 },
+        { result := 5, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 4 3 },
+        { result := 6, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 7, ty := ⟨.bool, 1⟩, dead := false, payload := .binaryOp .lt 5 6 },
+        { result := 8, ty := ⟨.void, 0⟩, dead := false, payload := .discard (some 7) },
+        { result := 9, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 4 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 0 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 1 },
+        { result := 3, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 1 1 },
+        { result := 4, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .mul 3 1 },
+        { result := 5, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 4 },
+        { result := 6, ty := ⟨.float32, 4⟩, dead := false, payload := .writeMaskMerge 5 2 8 },
+        { result := 7, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 6 3 },
+        { result := 8, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 9, ty := ⟨.bool, 1⟩, dead := false, payload := .binaryOp .lt 7 8 },
+        { result := 10, ty := ⟨.void, 0⟩, dead := false, payload := .discard (some 9) },
+        { result := 11, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 6 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, true, true, false, false, false, false, false, false]
+      narrowedPre := #[false, false, true, true, false, false, false, false, false, false]
+      postToPreVal := #[some 0, none, some 1, some 2, some 3, none, some 4, some 5, some 6, some 7, some 8, some 9] }
+    validatePpNarrow .fastMath preIr postIr w = true := by
+  decide
+
+-- 49. PP narrowing negative control: narrowing the `.a` producer feeding
+-- `writeMaskMerge(..., 0x8)` -> `extractLane(_, 3)` -> `discard` must fail.
+theorem buggy_pp_lane_aware_alpha_producer_narrowed_rejected :
+    let preIr : IrModule := { baseEmptyIr false with
+      inputs := #[
+        { id := 0, regIdx := 0, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none },
+        { id := 1, regIdx := 1, ty := ⟨.float32, 4⟩, kindTag := 0, d3dType := none }
+      ]
+      outputs := #[{ id := 0, ty := ⟨.float32, 4⟩, outFieldIdx := 0, semTag := 2, semIdx := 0 }]
+      outFieldCount := 1
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6, 7, 8], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 1 },
+        { result := 2, ty := ⟨.float32, 4⟩, dead := false, payload := .binaryOp .add 1 1 },
+        { result := 3, ty := ⟨.float32, 4⟩, dead := false, payload := .writeMaskMerge 0 2 8 },
+        { result := 4, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 3 3 },
+        { result := 5, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 6, ty := ⟨.bool, 1⟩, dead := false, payload := .binaryOp .lt 4 5 },
+        { result := 7, ty := ⟨.void, 0⟩, dead := false, payload := .discard (some 6) },
+        { result := 8, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 3 }
+      ] }
+    let postIr : IrModule := { preIr with
+      blocks := #[{ id := 0, insts := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], term := .ret }]
+      insts := #[
+        { result := 0, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 0 },
+        { result := 1, ty := ⟨.float32, 4⟩, dead := false, payload := .loadInput 1 },
+        { result := 2, ty := ⟨.float16, 4⟩, dead := false, payload := .unaryOp .castF32ToF16 1 },
+        { result := 3, ty := ⟨.float16, 4⟩, dead := false, payload := .binaryOp .add 2 2 },
+        { result := 4, ty := ⟨.float32, 4⟩, dead := false, payload := .unaryOp .castF16ToF32 3 },
+        { result := 5, ty := ⟨.float32, 4⟩, dead := false, payload := .writeMaskMerge 0 4 8 },
+        { result := 6, ty := ⟨.float32, 1⟩, dead := false, payload := .extractLane 5 3 },
+        { result := 7, ty := ⟨.float32, 1⟩, dead := false, payload := .constFloat 0x3f000000 },
+        { result := 8, ty := ⟨.bool, 1⟩, dead := false, payload := .binaryOp .lt 6 7 },
+        { result := 9, ty := ⟨.void, 0⟩, dead := false, payload := .discard (some 8) },
+        { result := 10, ty := ⟨.void, 0⟩, dead := false, payload := .storeOutput 0 5 }
+      ] }
+    let w : PpWitness := {
+      ppHints := #[false, false, true, false, false, false, false, false, false]
+      narrowedPre := #[false, false, true, false, false, false, false, false, false]
+      postToPreVal := #[some 0, some 1, none, some 2, none, some 3, some 4, some 5, some 6, some 7, some 8] }
+    validatePpNarrow .fastMath preIr postIr w = false := by
+  decide
+
 end Dxmt9MslValidator

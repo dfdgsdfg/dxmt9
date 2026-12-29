@@ -82,39 +82,88 @@ private def isRangeClampBarrier : IrPayload → Bool
   | .unaryOp .saturate _ | .binaryOp .slt _ _ | .binaryOp .sge _ _ => true
   | _ => false
 
-private def ppSeedHazards (preIr : IrModule) : Array Bool :=
+private def markLaneIds (mask : Array Nat) (pairs : List (Nat × Nat)) : Array Nat :=
+  pairs.foldl (fun acc (id, lm) =>
+    let m4 := lm &&& 0xf
+    if id < acc.size && m4 != 0 then
+      acc.setIfInBounds id ((acc.getD id 0) ||| m4)
+    else acc) mask
+
+private def ppBackPropOperands (p : IrPayload) (m : Nat) : List (Nat × Nat) :=
+  let m4 := m &&& 0xf
+  if m4 == 0 then []
+  else match p with
+    | .extractLane src lane => [(src, 1 <<< (lane &&& 3))]
+    | .constructVec e0 e1 e2 e3 cnt =>
+      let elems := [e0, e1, e2, e3]
+      (List.range (min 4 cnt)).filterMap fun k =>
+        if (m4 &&& (1 <<< k)) != 0 then some (elems.getD k 0, 1) else none
+    | .writeMaskMerge base val wm =>
+      let w := wm &&& 0xf
+      let baseMask := m4 &&& (0xf ^^^ w)
+      let valMask := m4 &&& w
+      (if baseMask != 0 then [(base, baseMask)] else []) ++
+      (if valMask != 0 then [(val, valMask)] else [])
+    | .swizzle src x y z w outLanes =>
+      let lanes := [x, y, z, w]
+      let srcMask := (List.range (min 4 outLanes)).foldl (fun acc k =>
+        if (m4 &&& (1 <<< k)) != 0 then acc ||| (1 <<< ((lanes.getD k 0) &&& 3)) else acc) 0
+      if srcMask != 0 then [(src, srcMask)] else []
+    | .unaryOp op src =>
+      if op == .neg || op == .abs || op == .saturate ||
+         op == .castF32ToF16 || op == .castF16ToF32 then
+        [(src, m4)]
+      else [(src, 0xf)]
+    | .binaryOp op lhs rhs =>
+      match op with
+      | .add | .sub | .mul | .min | .max | .slt | .sge => [(lhs, m4), (rhs, m4)]
+      | .dp2 => [(lhs, 0x3), (rhs, 0x3)]
+      | .dp3 | .crs => [(lhs, 0x7), (rhs, 0x7)]
+      | _ => [(lhs, 0xf), (rhs, 0xf)]
+    | .ternaryOp op a b c =>
+      match op with
+      | .select => [(a, 0xf), (b, m4), (c, m4)]
+      | .dp2Add => [(a, 0x3), (b, 0x3), (c, 0x1)]
+      | _ => [(a, m4), (b, m4), (c, m4)]
+    | .phi incoming => incoming.map fun (_, v) => (v, m4)
+    | _ => (irPayloadOperands p).map fun op => (op, 0xf)
+
+private def ppSeedHazards (preIr : IrModule) : Array Nat :=
   let n := preIr.insts.size
-  let m0 := Array.replicate n false
+  let m0 := Array.replicate n 0
+  let markAll (acc : Array Nat) (ids : List Nat) : Array Nat :=
+    markLaneIds acc (ids.map fun id => (id, 0xf))
   let m1 := preIr.insts.foldl (fun acc inst =>
     if inst.dead then acc
     else match inst.payload with
       | .sampleTex _ _ coord bias ddx ddy _ _ _ bd =>
-        markIds acc (coord :: [bias, ddx, ddy, bd].filterMap id)
+        markAll acc (coord :: [bias, ddx, ddy, bd].filterMap id)
       | .storeOutput oid vid =>
-        if preIr.outputs[oid]?.map (·.semTag) == some 3 then markIds acc [vid] else acc
-      | .discard (some c) => markIds acc [c]
-      | .loadScratch _ idx => markIds acc [idx]
-      | .storeScratch _ idx val _ => markIds acc [idx, val]
-      | .loadConstFloat _ (some rel) => markIds acc [rel]
+        if preIr.outputs[oid]?.map (·.semTag) == some 3 then markAll acc [vid] else acc
+      | .discard (some c) => markAll acc [c]
+      | .loadScratch _ idx => markAll acc [idx]
+      | .storeScratch _ idx val _ => markAll acc [idx, val]
+      | .loadConstFloat _ (some rel) => markAll acc [rel]
       | .unaryOp op src =>
-        if isPrecisionHazardUnary op then markIds acc [src] else acc
+        if isPrecisionHazardUnary op then markAll acc [src] else acc
       | .binaryOp op lhs rhs =>
-        if isPrecisionHazardBinary op then markIds acc [lhs, rhs] else acc
+        if isPrecisionHazardBinary op then markAll acc [lhs, rhs] else acc
       | _ => acc) m0
   preIr.blocks.foldl (fun acc bb =>
     match bb.term with
-    | .condBr c _ _ => markIds acc [c]
+    | .condBr c _ _ => markAll acc [c]
     | _ => acc) m1
 
-private def ppPropagateHazardsOnce (preIr : IrModule) (mask : Array Bool) : Array Bool :=
+private def ppPropagateHazardsOnce (preIr : IrModule) (mask : Array Nat) : Array Nat :=
   (List.range preIr.insts.size).foldl (fun acc i =>
-    if acc.getD i false then
+    let m := acc.getD i 0
+    if m != 0 then
       match preIr.insts[i]? with
-      | some inst => if inst.dead then acc else markIds acc (irPayloadOperands inst.payload)
+      | some inst => if inst.dead then acc else markLaneIds acc (ppBackPropOperands inst.payload m)
       | none => acc
     else acc) mask
 
-private def ppPropagateHazards (preIr : IrModule) : Nat → Array Bool → Array Bool
+private def ppPropagateHazards (preIr : IrModule) : Nat → Array Nat → Array Nat
   | 0, mask => mask
   | fuel + 1, mask =>
     let next := ppPropagateHazardsOnce preIr mask
@@ -143,14 +192,15 @@ private def ppPropagateUnbounded (preIr : IrModule) : Nat → Array Bool → Arr
     let next := ppPropagateUnboundedOnce preIr mask
     if next == mask then mask else ppPropagateUnbounded preIr fuel next
 
-/-- Deterministic hazard mask: transitive backward closure from exact-precision
-    and SFU/div/pow/int-float roots unioned with forward unbounded-magnitude
-    closure from `rcp`/`rsq`/`exp2`/`exp`/`div`/`pow` stopped at `saturate`/`slt`/`sge`. -/
+/-- Deterministic hazard mask: lane-aware transitive backward closure from
+    exact-precision and SFU/div/pow/int-float roots unioned with forward
+    unbounded-magnitude closure from `rcp`/`rsq`/`exp2`/`exp`/`div`/`pow`
+    stopped at `saturate`/`slt`/`sge`. -/
 def computePpHazardMask (preIr : IrModule) : Array Bool :=
-  let bwd := ppPropagateHazards preIr preIr.insts.size (ppSeedHazards preIr)
+  let bwd := ppPropagateHazards preIr (preIr.insts.size * 4) (ppSeedHazards preIr)
   let fwd := ppPropagateUnbounded preIr preIr.insts.size (ppSeedUnbounded preIr)
   (List.range preIr.insts.size).foldl (fun acc i =>
-    if bwd.getD i false || fwd.getD i false then markIds acc [i] else acc)
+    if (bwd.getD i 0 != 0) || fwd.getD i false then markIds acc [i] else acc)
     (Array.replicate preIr.insts.size false)
 
 def isFp16SafeUnary (op : UnaryKind) : Bool :=

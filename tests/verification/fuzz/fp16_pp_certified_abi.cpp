@@ -1057,8 +1057,20 @@ IrModule buildMode0Module(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
     vecPool.push_back(p2);
     vecPool.push_back(p3);
     if (withDiscard) {
-      const ValueId dx = emitInst(mod, bb, ValueType::f32Ty(1u), ExtractLane{c0, 0u},
-                                  PrecisionHint::Full);
+      ValueId discardSrc = c0;
+      u8 discardLane = 0u;
+      if (rng.nextBool()) {
+        // Exercise lane-aware backward hazard closure: `.rgb` stays `_pp` while `.a` feeds Discard.
+        const ValueId alphaOp = emitInst(mod, bb, ValueType::f32Ty(4u),
+                                         BinaryOp{BinaryKind::Add, c1, kInexact},
+                                         PrecisionHint::Full);
+        discardSrc = emitInst(mod, bb, ValueType::f32Ty(4u), WriteMaskMerge{p3, alphaOp, 0x8u},
+                              PrecisionHint::Full);
+        vecPool.push_back(discardSrc);
+        discardLane = 3u;
+      }
+      const ValueId dx = emitInst(mod, bb, ValueType::f32Ty(1u),
+                                  ExtractLane{discardSrc, discardLane}, PrecisionHint::Full);
       const ValueId negTwo = emitInst(mod, bb, ValueType::f32Ty(1u), ConstFloat{-2.0f},
                                       PrecisionHint::Full);
       const ValueId dCond = emitInst(mod, bb, ValueType::boolTy(1u),
@@ -1527,6 +1539,18 @@ Mode2Build buildMode2D3dbc(const Dxmt9Fp16PpCommand& cmd, SplitMix64& rng) {
   w.push_back(dstTokPs(kD3DSPR_TEMP, 2u, 0xfu, 2u));
   w.push_back(srcTokPs(kD3DSPR_TEMP, 3u));
   w.push_back(srcTokPs(kD3DSPR_CONST, 0u));
+
+  // Occasionally isolate `.rgb` `_pp` ops from a full-precision `.w` alpha write
+  // so `alphaTestActive` exercises lane-aware `WriteMaskMerge(..., 0x8)` isolation.
+  if (rng.nextBool()) {
+    w.push_back(opTokPs(kD3DSIO_ADD, 3u));
+    w.push_back(dstTokPs(kD3DSPR_TEMP, 2u, 0x7u, 2u));
+    w.push_back(srcTokPs(kD3DSPR_TEMP, 2u));
+    w.push_back(srcTokPs(kD3DSPR_TEMP, 0u));
+    w.push_back(opTokPs(kD3DSIO_MOV, 2u));
+    w.push_back(dstTokPs(kD3DSPR_TEMP, 2u, 0x8u, 0u));
+    w.push_back(srcTokPs(kD3DSPR_TEMP, 1u));
+  }
 
   auto emitRandAlu = [&](bool insideIf) {
     const u32 ops = std::clamp(cmd.op_count, 4u, 14u) / (insideIf ? 2u : 1u);
