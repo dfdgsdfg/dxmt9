@@ -1170,6 +1170,46 @@ def emitTbdrPassTablesHeader : String :=
          explicitMask : "std::uint8_t", hintMask : "std::uint8_t",
          pendingMask : "std::uint8_t") -> "std::uint8_t"
     , ""
+    , "enum class DeferredCloseReason : std::uint8_t {"
+    , "  NormalFlush = 0u,"
+    , "  OrphanCb = 1u,"
+    , "  CertifyBoundary = 2u,"
+    , "  Conservative = 3u,"
+    , "};"
+    , ""
+    , "struct CarriedDiscardDelta {"
+    , "  std::uint32_t colorCount = 0u;"
+    , "  std::uint32_t depthCount = 0u;"
+    , "  std::uint32_t stencilCount = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.shouldPollDeferredCloseLookahead
+        as "shouldPollDeferredCloseLookahead"
+        (reason : "DeferredCloseReason", tbdr : "bool", passOpen : "bool",
+         hasPendingStore : "bool", resetPending : "bool") -> "bool"
+        ctors (Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.normalFlush => "DeferredCloseReason::NormalFlush",
+               Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.orphanCb => "DeferredCloseReason::OrphanCb",
+               Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.certifyBoundary => "DeferredCloseReason::CertifyBoundary",
+               Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.conservative => "DeferredCloseReason::Conservative")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.canApplyDeferredCloseLookahead
+        as "canApplyDeferredCloseLookahead"
+        (reason : "DeferredCloseReason", tbdr : "bool", dagEnabled : "bool",
+         passOpen : "bool", hasPendingStore : "bool", resetPending : "bool",
+         hasFreshLookahead : "bool") -> "bool"
+        using (Dxmt9Semantics.TbdrPassKernel.shouldPollDeferredCloseLookahead => "shouldPollDeferredCloseLookahead")
+        ctors (Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.normalFlush => "DeferredCloseReason::NormalFlush",
+               Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.orphanCb => "DeferredCloseReason::OrphanCb",
+               Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.certifyBoundary => "DeferredCloseReason::CertifyBoundary",
+               Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason.conservative => "DeferredCloseReason::Conservative")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.countCarriedDiscardDelta
+        as "countCarriedDiscardDelta"
+        (passOpen : "bool", dsDiscardMask : "std::uint8_t", pendingDsMask : "std::uint8_t",
+         colorDiscardMask : "std::uint8_t", pendingColorMask : "std::uint8_t") -> "CarriedDiscardDelta"
+        structs (Dxmt9Semantics.TbdrPassKernel.CarriedDiscardDelta.mk =>
+                   "CarriedDiscardDelta" ["std::uint32_t", "std::uint32_t", "std::uint32_t"])
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.mergedFusionDsDiscardMask
         as "mergedFusionDsDiscardMask"
         (hasInvertedTail : "bool", evDsDiscardMask : "std::uint8_t") -> "std::uint8_t"

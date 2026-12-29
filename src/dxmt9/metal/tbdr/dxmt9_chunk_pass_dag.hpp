@@ -1,6 +1,7 @@
 #pragma once
 
 // @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.DagValidator tla=formal/tla/direct_wire/PassStoreElisionRefinement.tla
+// @formal-binding: domain=pass_lowering lean=Dxmt9TbdrValidator.DagValidator tla=formal/tla/direct_wire/CrossChunkRenderGraph.tla
 
 #include "device_c_chunk_schema.hpp"
 #include "metal/state/dxmt9_direct_encode_state.hpp"
@@ -1755,6 +1756,46 @@ public:
     runBackwardLiveness();
     valid_ = true;
     return true;
+  }
+
+  template <typename ResolveOwningTexIdFn, typename ResolveSampledTexOwningIdFn,
+            typename ResolveSampledMaskFn, typename ResolveClearFactsFn,
+            typename ResolveSurfaceIsMsaaFn = std::nullptr_t,
+            typename ResolveSurfaceIsDiscardableFn = std::nullptr_t,
+            typename ResolveSampledTexIsWritableFn = std::nullptr_t,
+            typename ResolveClearRectsCoverFn = std::nullptr_t,
+            typename ResolveFullscreenOverwriteFn = std::nullptr_t>
+  bool analyzeDeferredCloseLookahead(
+      const DirectEncodeState& initialState, ResolveOwningTexIdFn&& resolveOwningTexId,
+      ResolveSampledTexOwningIdFn&& resolveSampledTexOwningId,
+      ResolveSampledMaskFn&& resolveSampledMaskForShaders,
+      ResolveClearFactsFn&& resolveClearFacts, std::span<const ChunkLookaheadView> lookaheadChunks,
+      ResolveSurfaceIsMsaaFn&& resolveSurfaceIsMsaa = nullptr,
+      ResolveSurfaceIsDiscardableFn&& resolveSurfaceIsDiscardable = nullptr,
+      ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr,
+      bool inPassQuerySupported = false, bool initialOcclusionQueryActive = false,
+      bool inPassClearSupported = false,
+      ResolveClearRectsCoverFn&& resolveClearRectsCover = nullptr,
+      ResolveFullscreenOverwriteFn&& resolveFullscreenOverwrite = nullptr,
+      DirectEncodeState* fsScratch = nullptr) noexcept {
+    if (!initialState.passOpen || lookaheadChunks.empty()) {
+      reset();
+      return false;
+    }
+    return build({}, {}, 0u, initialState, /*omitUnusedDsPass=*/true,
+                 /*perNRecordsEnabled=*/false, /*perNMidChunkCap=*/0u,
+                 /*chunkEndCanDefer=*/false, std::forward<ResolveOwningTexIdFn>(resolveOwningTexId),
+                 std::forward<ResolveSampledTexOwningIdFn>(resolveSampledTexOwningId),
+                 std::forward<ResolveSampledMaskFn>(resolveSampledMaskForShaders),
+                 std::forward<ResolveClearFactsFn>(resolveClearFacts), lookaheadChunks,
+                 std::forward<ResolveSurfaceIsMsaaFn>(resolveSurfaceIsMsaa),
+                 std::forward<ResolveSurfaceIsDiscardableFn>(resolveSurfaceIsDiscardable),
+                 std::forward<ResolveSampledTexIsWritableFn>(resolveSampledTexIsWritable),
+                 inPassQuerySupported, initialOcclusionQueryActive, /*localPrevalidated=*/true,
+                 inPassClearSupported,
+                 std::forward<ResolveClearRectsCoverFn>(resolveClearRectsCover),
+                 std::forward<ResolveFullscreenOverwriteFn>(resolveFullscreenOverwrite),
+                 fsScratch);
   }
 
 private:

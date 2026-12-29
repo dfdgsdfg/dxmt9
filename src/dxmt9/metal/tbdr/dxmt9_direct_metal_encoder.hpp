@@ -3,6 +3,7 @@
 // @formal-binding: domain=pass_lowering lean=Dxmt9Semantics.TbdrPassKernelSemantics tla=formal/tla/direct_wire/InPassClearRefinement.tla
 
 #include "metal/tbdr/dxmt9_chunk_pass_dag.hpp"
+#include "metal/tbdr/dxmt9_deferred_pass_close.hpp"
 #include "metal/state/dxmt9_direct_encode_state.hpp"
 #include "metal/state/dxmt9_direct_wire_storage.hpp"
 #include "metal/tbdr/dxmt9_tbdr_subpass_fusion.hpp"
@@ -33,15 +34,6 @@ enum class MidChunkCommitPolicy : std::uint8_t {
   Off = 0,
   PerRenderPass = 1,
   PerNRecords = 2,
-};
-
-// R-BACK-46.1: Orthogonal pass-lowering policy over the single Metal 4 backend.
-// Conservative: DRAM-persistent control / differential oracle (no cross-pass
-// store elision, no Memoryless, no DS aspect omission, no shadow hoisting, no
-// read-only DS hazard relaxation). Tbdr: default Apple Silicon tile-memory lowering.
-enum class PassLoweringMode : std::uint8_t {
-  Conservative = 0,
-  Tbdr = 1,
 };
 
 inline PassLoweringMode resolvePassLoweringMode(const char* env) noexcept {
@@ -554,21 +546,15 @@ public:
 // R-BACK-43.4: worker-owned, one persistent state machine per device. The queue
 // binds state() to its Encode thread before use. Reset requires FIFO/GPU
 // quiescence; it is not a render-pass close or a completion-retirement operation.
-struct DirectDeferredCloseStats {
-  std::uint32_t discardedColorStores = 0;
-  std::uint32_t discardedDepthStores = 0;
-  std::uint32_t discardedStencilStores = 0;
-};
-
 class DirectMetalEncoder {
 public:
   DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk, DirectMetalBackendOps& ops,
                                           const DirectEncodeChunkOptions& options);
 
-  bool finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass = nullptr,
-                          std::span<const ChunkLookaheadView> lookaheadChunks = {},
-                          PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr,
+  bool finishDeferredPass(DirectMetalBackendOps& ops, const DirectDeferredCloseRequest& request,
+                          bool* outOpenedPass = nullptr,
                           DirectDeferredCloseStats* outStats = nullptr);
+  bool finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass = nullptr);
   void noteExternalRenderPassClosed() noexcept;
 
   DirectEncodeState& state() noexcept { return state_; }

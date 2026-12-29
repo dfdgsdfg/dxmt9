@@ -799,3 +799,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppResolveBoundaryAction_f16_to_f32_never_clones
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppSampleHalfEligible_rejects_depth_and_shadow
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppCanElidePreCast_requires_narrowed_src
+
+-- Deferred Pass Close Lookahead & CountOnce Policy (`QueuedPassContinuation`)
+#print axioms Dxmt9Semantics.TbdrPassKernel.deferredClose_nonNormal_never_polls
+#print axioms Dxmt9Semantics.TbdrPassKernel.deferredClose_resetPending_blocks_lookahead
+#print axioms Dxmt9Semantics.TbdrPassKernel.deferredClose_requires_fresh_lookahead
+#print axioms Dxmt9Semantics.TbdrPassKernel.deferredClose_normal_fresh_eligible
+#print axioms Dxmt9Semantics.TbdrPassKernel.countCarriedDiscardDelta_zero_when_closed
+#print axioms Dxmt9Semantics.TbdrPassKernel.countCarriedDiscardDelta_zero_when_no_pending
+#print axioms Dxmt9Semantics.TbdrPassKernel.countCarriedDiscardDelta_color_le_four
+#print axioms Dxmt9Semantics.TbdrPassKernel.countCarriedDiscardDelta_ds_le_one

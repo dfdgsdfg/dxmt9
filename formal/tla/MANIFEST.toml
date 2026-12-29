@@ -373,7 +373,6 @@ scope = "Surface upload staging ring allocation and completion-gated reuse."
 [[model]]
 name = "CrossChunkRenderGraph"
 domain = "direct_wire"
-unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 axis = "pass_dag"
 refines = "ChunkPassDagRefinement"
 scope = "Cross-chunk lookahead render-graph edge tracking and liveness propagation."
@@ -381,7 +380,6 @@ scope = "Cross-chunk lookahead render-graph edge tracking and liveness propagati
 [[model]]
 name = "QueuedPassContinuation"
 domain = "direct_wire"
-unbound_reason = "Abstract/sub-protocol direct-wire refinement verified by TLC; runtime replay anchored on pass_lowering/direct_wire primary headers (scheduled for Wave 2/3 consolidation)."
 axis = "pass_dag"
 refines = "CrossChunkRenderGraph"
 scope = "Deferred pass continuation across queued chunks without semantic reordering."

@@ -660,6 +660,116 @@ theorem merged_fusion_ds_discard_fails_closed_on_inverted_tail (m : Nat) :
   rfl
 
 -- ============================================================================
+-- Track 3b: Deferred Pass Close Lookahead & CountOnce Policy (`QueuedPassContinuation`)
+-- ============================================================================
+
+inductive DeferredCloseReason where
+  | normalFlush
+  | orphanCb
+  | certifyBoundary
+  | conservative
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+def shouldPollDeferredCloseLookahead
+    (reason : DeferredCloseReason)
+    (tbdr passOpen hasPendingStore resetPending : Bool) : Bool :=
+  (reason == .normalFlush) && tbdr && passOpen && hasPendingStore && !resetPending
+
+def canApplyDeferredCloseLookahead
+    (reason : DeferredCloseReason)
+    (tbdr dagEnabled passOpen hasPendingStore resetPending hasFreshLookahead : Bool) : Bool :=
+  shouldPollDeferredCloseLookahead reason tbdr passOpen hasPendingStore resetPending &&
+    dagEnabled && hasFreshLookahead
+
+structure CarriedDiscardDelta where
+  colorCount : Nat
+  depthCount : Nat
+  stencilCount : Nat
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+def countCarriedDiscardDelta
+    (passOpen : Bool)
+    (dsDiscardMask pendingDsMask colorDiscardMask pendingColorMask : Nat) :
+    CarriedDiscardDelta :=
+  if !passOpen then ⟨0, 0, 0⟩
+  else
+    let ds := dsDiscardMask &&& pendingDsMask
+    let col := colorDiscardMask &&& pendingColorMask
+    let c0 := if (col &&& 1) != 0 then 1 else 0
+    let c1 := if (col &&& 2) != 0 then 1 else 0
+    let c2 := if (col &&& 4) != 0 then 1 else 0
+    let c3 := if (col &&& 8) != 0 then 1 else 0
+    ⟨c0 + c1 + c2 + c3,
+     if (ds &&& 2) != 0 then 1 else 0,
+     if (ds &&& 4) != 0 then 1 else 0⟩
+
+theorem deferredClose_nonNormal_never_polls
+    (reason : DeferredCloseReason)
+    (tbdr passOpen hasPendingStore resetPending : Bool)
+    (h : reason ≠ .normalFlush) :
+    shouldPollDeferredCloseLookahead reason tbdr passOpen hasPendingStore resetPending = false := by
+  cases reason
+  · exact absurd rfl h
+  · rfl
+  · rfl
+  · rfl
+
+theorem deferredClose_resetPending_blocks_lookahead
+    (reason : DeferredCloseReason)
+    (tbdr dagEnabled passOpen hasPendingStore hasFreshLookahead : Bool) :
+    canApplyDeferredCloseLookahead reason tbdr dagEnabled passOpen hasPendingStore true
+      hasFreshLookahead = false := by
+  cases reason <;> cases tbdr <;> cases dagEnabled <;> cases passOpen <;>
+    cases hasPendingStore <;> cases hasFreshLookahead <;> decide
+
+theorem deferredClose_requires_fresh_lookahead
+    (reason : DeferredCloseReason)
+    (tbdr dagEnabled passOpen hasPendingStore resetPending : Bool) :
+    canApplyDeferredCloseLookahead reason tbdr dagEnabled passOpen hasPendingStore resetPending
+      false = false := by
+  cases reason <;> cases tbdr <;> cases dagEnabled <;> cases passOpen <;>
+    cases hasPendingStore <;> cases resetPending <;> decide
+
+theorem deferredClose_normal_fresh_eligible :
+    canApplyDeferredCloseLookahead .normalFlush true true true true false true = true := by
+  decide
+
+theorem countCarriedDiscardDelta_zero_when_closed
+    (dsDiscardMask pendingDsMask colorDiscardMask pendingColorMask : Nat) :
+    countCarriedDiscardDelta false dsDiscardMask pendingDsMask colorDiscardMask pendingColorMask =
+      ⟨0, 0, 0⟩ := by
+  rfl
+
+theorem countCarriedDiscardDelta_zero_when_no_pending
+    (passOpen : Bool) (dsDiscardMask colorDiscardMask : Nat) :
+    countCarriedDiscardDelta passOpen dsDiscardMask 0 colorDiscardMask 0 = ⟨0, 0, 0⟩ := by
+  cases passOpen <;> simp [countCarriedDiscardDelta]
+
+theorem countCarriedDiscardDelta_color_le_four
+    (passOpen : Bool) (dsDiscardMask pendingDsMask colorDiscardMask pendingColorMask : Nat) :
+    (countCarriedDiscardDelta passOpen dsDiscardMask pendingDsMask colorDiscardMask
+      pendingColorMask).colorCount ≤ 4 := by
+  cases passOpen with
+  | false => simp [countCarriedDiscardDelta]
+  | true =>
+    unfold countCarriedDiscardDelta
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    split <;> split <;> split <;> split <;> omega
+
+theorem countCarriedDiscardDelta_ds_le_one
+    (passOpen : Bool) (dsDiscardMask pendingDsMask colorDiscardMask pendingColorMask : Nat) :
+    (countCarriedDiscardDelta passOpen dsDiscardMask pendingDsMask colorDiscardMask
+      pendingColorMask).depthCount ≤ 1 ∧
+    (countCarriedDiscardDelta passOpen dsDiscardMask pendingDsMask colorDiscardMask
+      pendingColorMask).stencilCount ≤ 1 := by
+  cases passOpen with
+  | false => simp [countCarriedDiscardDelta]
+  | true =>
+    unfold countCarriedDiscardDelta
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    constructor <;> (split <;> omega)
+
+-- ============================================================================
 -- Track 4: Geometry / Opaque Predicate Kernels (`dxmt9_tbdr_subpass_fusion.hpp`)
 -- ============================================================================
 

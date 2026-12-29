@@ -107,11 +107,12 @@ struct DirectMetalEncoder::ChunkSession {
       ops.closeRenderPassWithDiscard(discardAspects, colorDiscardMask, reason);
       // QueuedPassContinuation.CountOnce: eager discards were counted at
       // open. A close can change only the still-pending store actions.
-      const auto ds = discardAspects & state.pendingDsStoreMask;
-      if (ds & 2u) ++result.discardedDepthStores;
-      if (ds & 4u) ++result.discardedStencilStores;
-      result.discardedColorStores +=
-          std::popcount(static_cast<unsigned>(colorDiscardMask & state.pendingColorStoreMask));
+      const auto delta =
+          computeCarriedDiscardCloseDelta(state.passOpen, discardAspects, state.pendingDsStoreMask,
+                                          colorDiscardMask, state.pendingColorStoreMask);
+      result.discardedDepthStores += delta.depthCount;
+      result.discardedStencilStores += delta.stencilCount;
+      result.discardedColorStores += delta.colorCount;
     }
     state.onRenderPassClosed();
     state.encoderDirty = encoderDirtyAfterMetal4PassClose();
@@ -1772,23 +1773,27 @@ void DirectMetalEncoder::noteExternalRenderPassClosed() noexcept {
   state_.encoderDirty = kAllEncoderDirtyBits;
 }
 
-bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass,
-                                            std::span<const ChunkLookaheadView> lookaheadChunks,
-                                            PassLoweringMode passLoweringMode,
+bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass) {
+  return finishDeferredPass(
+      ops, DirectDeferredCloseRequest{.reason = DeferredCloseReason::Conservative}, outOpenedPass,
+      nullptr);
+}
+
+bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops,
+                                            const DirectDeferredCloseRequest& request,
+                                            bool* outOpenedPass,
                                             DirectDeferredCloseStats* outStats) {
   if (outOpenedPass) *outOpenedPass = false;
   if (outStats) *outStats = {};
   if (state_.passOpen) {
     bool closedWithHints = false;
-    if (passLoweringMode == PassLoweringMode::Tbdr && chunkPassDagEnabled() &&
-        !lookaheadChunks.empty() && (state_.pendingColorStoreMask || state_.pendingDsStoreMask)) {
+    if (canApplyDeferredCloseLookahead(request, chunkPassDagEnabled(), state_)) {
       if (!inspectScratchState_) {
         inspectScratchState_ = std::make_unique<DirectEncodeState>();
       }
       inspectScratchState_->bindToCurrentThread();
-      const bool built = passDag_.build(
-          {}, {}, 0u, state_, /*omitUnusedDsPass=*/true, /*perNRecordsEnabled=*/false,
-          /*perNMidChunkCap=*/0u, /*chunkEndCanDefer=*/false,
+      const bool built = passDag_.analyzeDeferredCloseLookahead(
+          state_,
           [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
           [&](core::Handle h) { return ops.resolveSampledTextureOwningId(h); },
           [&](core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
@@ -1798,11 +1803,10 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* ou
               const D9CViewport& vp, const D9CRect& sc, bool scEn) {
             return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
           },
-          lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
+          request.freshLookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
           [&](core::Handle h) { return ops.resolveSurfaceCrossFrameDiscardMask(h); },
           [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
-          ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery(), /*localPrevalidated=*/true,
-          ops.supportsInPassClear(),
+          ops.supportsInPassQueries(), ops.hasActiveOcclusionQuery(), ops.supportsInPassClear(),
           [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
               const D9CViewport& vp, const D9CRect& sc, bool scEn,
               std::span<const D9CRect> rects) {
@@ -1820,18 +1824,19 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops, bool* ou
         const auto* hints = passDag_.getPreexistingPassHints();
         const bool hintsValid = hints != nullptr && hints->valid;
         const std::uint8_t dsDiscard = generated::carriedHintsCloseMask(
-            true, 0u, hintsValid, 0u, hintsValid ? hints->dsDiscardMask : 0u,
+            state_.passOpen, 0u, hintsValid, 0u, hintsValid ? hints->dsDiscardMask : 0u,
             state_.pendingDsStoreMask);
         const std::uint8_t colorDiscard = generated::carriedHintsCloseMask(
-            true, 0u, hintsValid, 0u, hintsValid ? hints->colorDiscardMask : 0u,
+            state_.passOpen, 0u, hintsValid, 0u, hintsValid ? hints->colorDiscardMask : 0u,
             state_.pendingColorStoreMask);
         ops.closeRenderPassWithDiscard(dsDiscard, colorDiscard, perf::EncoderSplitReason::Final);
         if (outStats) {
-          const auto ds = static_cast<std::uint8_t>(dsDiscard & state_.pendingDsStoreMask);
-          if ((ds & 2u) != 0u) ++outStats->discardedDepthStores;
-          if ((ds & 4u) != 0u) ++outStats->discardedStencilStores;
-          outStats->discardedColorStores += static_cast<std::uint32_t>(
-              std::popcount(static_cast<unsigned>(colorDiscard & state_.pendingColorStoreMask)));
+          const auto delta = computeCarriedDiscardCloseDelta(
+              state_.passOpen, dsDiscard, state_.pendingDsStoreMask, colorDiscard,
+              state_.pendingColorStoreMask);
+          outStats->discardedColorStores += delta.colorCount;
+          outStats->discardedDepthStores += delta.depthCount;
+          outStats->discardedStencilStores += delta.stencilCount;
         }
         closedWithHints = true;
       }

@@ -1884,8 +1884,13 @@ void testDeferredCloseWithQueuedLookahead() {
             "deferred close lookahead positive: Chunk 0 carry");
     const auto la1 = c1.view();
     DirectDeferredCloseStats stats{};
-    require(enc.finishDeferredPass(ops, nullptr, std::span<const ChunkLookaheadView>(&la1, 1u),
-                                   PassLoweringMode::Tbdr, &stats),
+    const DirectDeferredCloseRequest req{
+        .reason = DeferredCloseReason::NormalFlush,
+        .passLoweringMode = PassLoweringMode::Tbdr,
+        .resetPending = false,
+        .freshLookaheadChunks = std::span<const ChunkLookaheadView>(&la1, 1u),
+    };
+    require(enc.finishDeferredPass(ops, req, nullptr, &stats),
             "deferred close lookahead positive: finishDeferredPass");
     require(!ops.passOpen && stats.discardedColorStores == 1u && stats.discardedDepthStores == 1u,
             "deferred close lookahead positive: expected color and depth discards");
@@ -1912,8 +1917,13 @@ void testDeferredCloseWithQueuedLookahead() {
             "deferred close lookahead neg1: Chunk 0 carry");
     const auto la1 = c1.view();
     DirectDeferredCloseStats stats{};
-    require(enc.finishDeferredPass(ops, nullptr, std::span<const ChunkLookaheadView>(&la1, 1u),
-                                   PassLoweringMode::Tbdr, &stats),
+    const DirectDeferredCloseRequest req{
+        .reason = DeferredCloseReason::NormalFlush,
+        .passLoweringMode = PassLoweringMode::Tbdr,
+        .resetPending = false,
+        .freshLookaheadChunks = std::span<const ChunkLookaheadView>(&la1, 1u),
+    };
+    require(enc.finishDeferredPass(ops, req, nullptr, &stats),
             "deferred close lookahead neg1: finishDeferredPass");
     require(!ops.passOpen && stats.discardedColorStores == 0u && stats.discardedDepthStores == 0u,
             "deferred close lookahead neg1: draw before clear must retain both stores");
@@ -1942,6 +1952,58 @@ void testDeferredCloseWithQueuedLookahead() {
                 ops.sutMem == ops.refMem,
             "deferred close lookahead neg2: conservative close mismatch");
   }
+  // Negative 3: non-normal reasons and resetPending must stay conservative even with lookahead.
+  for (const auto reason :
+       {DeferredCloseReason::OrphanCb, DeferredCloseReason::CertifyBoundary,
+        DeferredCloseReason::NormalFlush}) {
+    const bool resetPending = (reason == DeferredCloseReason::NormalFlush);
+    ChunkBuilder c0(0u, 1u);
+    c0.bindTargets(0u, 4u);
+    c0.draw();
+    c0.seal();
+    ChunkBuilder c1(0u, 2u);
+    c1.clear(3u);
+    c1.draw();
+    c1.seal();
+
+    DirectMetalEncoder enc;
+    CrossChunkOracleOps ops;
+    DirectEncodeChunkOptions carry{};
+    carry.deferEndOfChunkClose = true;
+    require(enc.encodeWireChunk(c0.chunk, ops, carry).succeeded && ops.passOpen,
+            "deferred close policy neg3: Chunk 0 carry");
+    require(!shouldPollDeferredCloseLookahead(reason, PassLoweringMode::Tbdr, enc.state(),
+                                               resetPending),
+            "deferred close policy neg3: must not poll");
+    const auto la1 = c1.view();
+    DirectDeferredCloseStats stats{};
+    const DirectDeferredCloseRequest req{
+        .reason = reason,
+        .passLoweringMode = PassLoweringMode::Tbdr,
+        .resetPending = resetPending,
+        .freshLookaheadChunks = std::span<const ChunkLookaheadView>(&la1, 1u),
+    };
+    require(enc.finishDeferredPass(ops, req, nullptr, &stats),
+            "deferred close policy neg3: finishDeferredPass");
+    require(!ops.passOpen && stats.discardedColorStores == 0u &&
+                stats.discardedDepthStores == 0u && stats.discardedStencilStores == 0u,
+            "deferred close policy neg3: non-normal/reset close must retain all stores");
+    require(enc.encodeWireChunk(c1.chunk, ops, {}).succeeded && ops.sutMem == ops.refMem,
+            "deferred close policy neg3: Chunk 1 memory mismatch");
+  }
+  // CountOnce: closed pass or zero pending masks produce zero discard delta.
+  const auto closedDelta = computeCarriedDiscardCloseDelta(false, 0x6u, 0x6u, 0xfu, 0xfu);
+  const auto noPendingDelta = computeCarriedDiscardCloseDelta(true, 0x6u, 0x0u, 0xfu, 0x0u);
+  const auto fullDelta = computeCarriedDiscardCloseDelta(true, 0x6u, 0x6u, 0xfu, 0x5u);
+  require(closedDelta.colorCount == 0u && closedDelta.depthCount == 0u &&
+              closedDelta.stencilCount == 0u,
+          "CountOnce: closed pass must yield zero delta");
+  require(noPendingDelta.colorCount == 0u && noPendingDelta.depthCount == 0u &&
+              noPendingDelta.stencilCount == 0u,
+          "CountOnce: zero pending mask must yield zero delta");
+  require(fullDelta.colorCount == 2u && fullDelta.depthCount == 1u &&
+              fullDelta.stencilCount == 1u,
+          "CountOnce: expected masked color/depth/stencil counts");
 }
 
 }  // namespace

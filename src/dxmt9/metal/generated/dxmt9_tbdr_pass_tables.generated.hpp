@@ -440,6 +440,44 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
   }
 }
 
+enum class DeferredCloseReason : std::uint8_t {
+  NormalFlush = 0u,
+  OrphanCb = 1u,
+  CertifyBoundary = 2u,
+  Conservative = 3u,
+};
+
+struct CarriedDiscardDelta {
+  std::uint32_t colorCount = 0u;
+  std::uint32_t depthCount = 0u;
+  std::uint32_t stencilCount = 0u;
+};
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.shouldPollDeferredCloseLookahead
+[[nodiscard]] inline constexpr bool shouldPollDeferredCloseLookahead(DeferredCloseReason reason, bool tbdr, bool passOpen, bool hasPendingStore, bool resetPending) noexcept {
+  return ((((((((((reason) == (DeferredCloseReason::NormalFlush))) && (tbdr))) && (passOpen))) && (hasPendingStore))) && ((!(resetPending))));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.canApplyDeferredCloseLookahead
+[[nodiscard]] inline constexpr bool canApplyDeferredCloseLookahead(DeferredCloseReason reason, bool tbdr, bool dagEnabled, bool passOpen, bool hasPendingStore, bool resetPending, bool hasFreshLookahead) noexcept {
+  return ((((shouldPollDeferredCloseLookahead(reason, tbdr, passOpen, hasPendingStore, resetPending)) && (dagEnabled))) && (hasFreshLookahead));
+}
+
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.countCarriedDiscardDelta
+[[nodiscard]] inline constexpr CarriedDiscardDelta countCarriedDiscardDelta(bool passOpen, std::uint8_t dsDiscardMask, std::uint8_t pendingDsMask, std::uint8_t colorDiscardMask, std::uint8_t pendingColorMask) noexcept {
+  if (!(passOpen)) {
+    return CarriedDiscardDelta{static_cast<std::uint32_t>(0u), static_cast<std::uint32_t>(0u), static_cast<std::uint32_t>(0u)};
+  } else {
+    const auto ds_0 = ((dsDiscardMask) & (pendingDsMask));
+    const auto col_1 = ((colorDiscardMask) & (pendingColorMask));
+    const auto c0_2 = ((((((col_1) & (1u))) != (0u))) ? (1u) : (0u));
+    const auto c1_3 = ((((((col_1) & (2u))) != (0u))) ? (1u) : (0u));
+    const auto c2_4 = ((((((col_1) & (4u))) != (0u))) ? (1u) : (0u));
+    const auto c3_5 = ((((((col_1) & (8u))) != (0u))) ? (1u) : (0u));
+    return CarriedDiscardDelta{static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(c0_2) + static_cast<std::uint64_t>(c1_3))) + static_cast<std::uint64_t>(c2_4))) + static_cast<std::uint64_t>(c3_5))), static_cast<std::uint32_t>(((((((ds_0) & (2u))) != (0u))) ? (1u) : (0u))), static_cast<std::uint32_t>(((((((ds_0) & (4u))) != (0u))) ? (1u) : (0u)))};
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.mergedFusionDsDiscardMask
 [[nodiscard]] inline constexpr std::uint8_t mergedFusionDsDiscardMask(bool hasInvertedTail, std::uint8_t evDsDiscardMask) noexcept {
   if (hasInvertedTail) {
