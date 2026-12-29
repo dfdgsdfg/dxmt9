@@ -878,6 +878,54 @@ pub fn d3d8_shim_sequence(commands: &[D3d8ShimCommand]) -> D3d8ShimResult {
     unsafe { dxmt9_ephyra_d3d8_shim(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Fp16PpCommand {
+    pub mode: u32,
+    pub op_count: u32,
+    pub flags: u32,
+    pub aux: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fp16PpResult {
+    pub cases_checked: u64,
+    pub modules_narrowed: u64,
+    pub strict_mode_checks: u64,
+    pub pp_lean_certified: u64,
+    pub pp_negative_rejected: u64,
+    pub msl_lean_certified: u64,
+    pub air_lean_certified: u64,
+    pub abi_lean_certified: u64,
+    pub vm_evals: u64,
+    pub vm_subnormal_hazard_checks: u64,
+    pub split_cond_narrowed: u64,
+    pub d3dbc_pp_lowered: u64,
+    pub total_narrowed_insts: u64,
+    pub total_inserted_casts: u64,
+    pub total_narrowed_alu_ops: u64,
+    pub max_inserted_casts: u64,
+    pub max_cast_to_alu_x100: u64,
+    pub casts_exceeded_alu_count: u64,
+    pub worst_cost_seed: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_fp16_pp_certified")]
+extern "C" {
+    fn dxmt9_ephyra_fp16_pp_certified(
+        commands: *const Fp16PpCommand,
+        count: usize,
+    ) -> Fp16PpResult;
+}
+
+pub fn fp16_pp_certified_sequence(commands: &[Fp16PpCommand]) -> Fp16PpResult {
+    unsafe { dxmt9_ephyra_fp16_pp_certified(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

@@ -17,6 +17,7 @@
 #include "shader/ir/dxmt9_shader_ssa_ir.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -201,10 +202,14 @@ extern "C" Dxmt9ShaderAirFfpResult dxmt9_ephyra_shader_air_ffp(
           dxmt9::air::AirEmitOptions opts{};
           opts.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect;
           auto emit1 = dxmt9::air::emitSsaIrToMetallib(*modOpt, opts);
+          if (std::popcount(key.clipPlaneMask) > 1) {
+            if (emit1.has_value()) return fail(25u, i);
+            break;
+          }
           if (!emit1.has_value()) return fail(24u, i);
           if (!checkValidMetallibBytes(emit1->metallibBytes)) return fail(20u, i);
-          // Determinism check on first few steps + trace certificate check.
-          if ((i & 3u) == 0u) {
+          // Determinism check on every 4th emitted VS + trace certificate check.
+          if ((res.ffp_vs_air_emitted & 3u) == 0u) {
             auto emitTrace = dxmt9::air::emitSsaIrToMetallibWithTrace(*modOpt, opts);
             if (!emitTrace.has_value()) return fail(21u, i);
             if (emitTrace->emit.hash != emit1->hash ||
@@ -269,7 +274,7 @@ extern "C" Dxmt9ShaderAirFfpResult dxmt9_ephyra_shader_air_ffp(
           auto emit1 = dxmt9::air::emitSsaIrToMetallib(*modOpt, opts);
           if (!emit1.has_value()) return fail(34u, i);
           if (!checkValidMetallibBytes(emit1->metallibBytes)) return fail(30u, i);
-          if ((i & 3u) == 0u) {
+          if ((res.ffp_ps_air_emitted & 3u) == 0u) {
             auto emitTrace = dxmt9::air::emitSsaIrToMetallibWithTrace(*modOpt, opts);
             if (!emitTrace.has_value()) return fail(31u, i);
             if (emitTrace->emit.hash != emit1->hash ||

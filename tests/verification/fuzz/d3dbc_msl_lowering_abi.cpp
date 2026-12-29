@@ -512,9 +512,16 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
         key.alphaTestActive = (cmd.flags & 1u) != 0u;
 
         const auto probe = dxmt9::pipeline::makeShaderVariantProbeKey(key);
+        auto expectedProbe = probe;
+        dxmt9::pipeline::finalizeShaderVariantKeyHash(expectedProbe);
+        auto keyAltSrc = key;
+        keyAltSrc.vertexSourceHash ^= 0xdeadbeef01020304ull;
+        keyAltSrc.fragmentSourceHash ^= 0x05060708cafebabeull;
+        const auto probeAlt = dxmt9::pipeline::makeShaderVariantProbeKey(keyAltSrc);
         if (probe.vertexSourceHash != 0u || probe.fragmentSourceHash != 0u ||
-            probe.hash != key.hash || probe.debugEnvKey != key.debugEnvKey ||
-            probe.textured != key.textured || probe.textureMask != key.textureMask ||
+            probe.hash != expectedProbe.hash || probe.hash != probeAlt.hash ||
+            probe.debugEnvKey != key.debugEnvKey || probe.textured != key.textured ||
+            probe.textureMask != key.textureMask ||
             probe.sampledDepthTextureMask != key.sampledDepthTextureMask ||
             probe.fogActive != key.fogActive || probe.alphaTestActive != key.alphaTestActive) {
           res.error = kErrProbeKeyInvariant;

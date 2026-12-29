@@ -1566,7 +1566,8 @@ public:
       trColors.push_back({info->meta.owningId, cLoad, cStore,
                           clearing && pendingClear ? pendingClear->colorClearOpId : 0u,
                           clearing && pendingClear ? pendingClear->colorARGB : 0u,
-                          info->meta.isMemoryless, info->meta.subMask});
+                          info->meta.isMemoryless, info->meta.subMask,
+                          info->meta.isMsaa ? info->meta.owningId : 0u});
     }
     if (dsHasDepth || dsHasStencil) {
       if (writesOut.count < writesOut.owningTextures.size()) {

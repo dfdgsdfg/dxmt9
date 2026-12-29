@@ -359,6 +359,10 @@ struct Session {
         c.op == 1u &&
         ((c.kind == 1u && sut.renderStates[c.slot % 256u] == c.value) ||
          (c.kind == 2u && sut.textures[c.slot % 20u] == handles[0]) ||
+         (c.kind == 4u && (((c.slot % 2u) ? sut.pixelShader : sut.vertexShader) == handles[0])) ||
+         (c.kind == 5u && sut.fvf == c.value &&
+          sut.vertexDeclaration == ((c.selector % 2u) ? handles[0] : core::Handle{})) ||
+         (c.kind == 6u && sut.indexBuffer == handles[0] && sut.indexBufferIndex == 0u) ||
          (c.kind == 13u && sut.textureStageStates[c.slot % 8u][c.selector % 33u] == c.value) ||
          (c.kind == 14u && sut.samplerStates[c.slot % 20u][c.selector % 14u] == c.value));
     if (!suppressedNoop) required |= dirty;

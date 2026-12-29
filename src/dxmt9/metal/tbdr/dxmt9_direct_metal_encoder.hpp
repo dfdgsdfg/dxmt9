@@ -575,7 +575,7 @@ private:
   // and per-island draw inspection (avoids per-chunk/per-island ~45 KiB stack
   // or heap DirectEncodeState instantiation).
   std::unique_ptr<DirectEncodeState> dryRunScratchState_{};
-  std::unique_ptr<DirectEncodeState> inspectScratchState_{};
+  std::unique_ptr<DirectEncodeState> inspectScratchState_{std::make_unique<DirectEncodeState>()};
   std::vector<std::unique_ptr<DirectEncodeState>> passEntryStatePool_{};
 };
 

@@ -508,6 +508,37 @@ d3d8_shim_smoke = executable(
 )
 test('dxmt9-ephyra-d3d8-shim-smoke', d3d8_shim_smoke, suite: ['ephyra', 'cpu'])
 
+fp16_pp_certified = shared_library(
+  'dxmt9_ephyra_fp16_pp_certified',
+  ['fp16_pp_certified_abi.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-fp16-pp-certified', fp16_pp_certified)
+fp16_pp_certified_smoke_source = configure_file(
+  input: 'fp16_pp_certified_abi.h',
+  output: 'fp16_pp_certified_smoke.c',
+  copy: true,
+)
+fp16_pp_certified_smoke = executable(
+  'dxmt9-ephyra-fp16-pp-certified-smoke',
+  fp16_pp_certified_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: fp16_pp_certified,
+  install: false,
+)
+test('dxmt9-ephyra-fp16-pp-certified-smoke', fp16_pp_certified_smoke,
+     env: [
+       'DXMT9_CERTIFY_MSL_VALIDATOR=' + join_paths(meson.project_source_root(),
+                                                   'formal/lean/.lake/build/bin/dxmt9-shader-msl-validator'),
+       'DXMT9_CERTIFY_AIR_VALIDATOR=' + join_paths(meson.project_source_root(),
+                                                   'formal/lean/.lake/build/bin/dxmt9-shader-air-validator'),
+     ],
+     suite: ['ephyra', 'cpu'])
+
 test('dxmt9-ephyra-temporal-hunt', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_temporal_hunt.py'),
             '--native', query_lifecycle, queue_mipmap_tracing, resource_lifetime_reclaim,

@@ -1027,8 +1027,8 @@ struct DirectMetalEncoder::ChunkSession {
 
       if (!inspectScratchState_) {
         inspectScratchState_ = std::make_unique<DirectEncodeState>();
-        inspectScratchState_->bindToCurrentThread();
       }
+      inspectScratchState_->bindToCurrentThread();
       DirectEncodeState& inspectState = *inspectScratchState_;
       inspectState.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
 
@@ -1657,8 +1657,8 @@ struct DirectMetalEncoder::ChunkSession {
           options.deferEndOfChunkClose && !chunk.hasPresent && !chunk.hasReadback;
       if (!enc.inspectScratchState_) {
         enc.inspectScratchState_ = std::make_unique<DirectEncodeState>();
-        enc.inspectScratchState_->bindToCurrentThread();
       }
+      enc.inspectScratchState_->bindToCurrentThread();
       (void)passDag_.build(
           std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
           std::span<const DirectWireHandleRef>(chunk.handles), header.recordCount, state_, true,
