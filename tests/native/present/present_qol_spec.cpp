@@ -202,7 +202,7 @@ void testAsyncLatestFrameRingAndJitPacer() {
   check(asyncPresentEligible(true, true, false, false, false, false, false),
         "opted-in uncapped immediate present must be eligible");
   check(!asyncPresentEligible(false, true, false, false, false, false, false),
-        "default off must never activate async present");
+        "disabled asyncPresent must never activate async present");
   check(!asyncPresentEligible(true, false, false, false, false, false, false),
         "VSync/paced present must never activate async present");
   check(!asyncPresentEligible(true, true, true, false, false, false, false),
@@ -506,6 +506,73 @@ void testPresentBlitAsyncVsSyncFbOnly() {
         "async HDR present must still use the shader path");
 }
 
+void testAsyncRingZeroSkipsUnderGpuInFlightCap() {
+  using dxmt9::AsyncLatestFrameRingState;
+  using dxmt9::pipeline::generated::workerGpuInFlightPresentTarget;
+  struct Submitted {
+    std::uint64_t ordinal = 0u;
+    std::size_t slot = 0u;
+    std::uint64_t serial = 0u;
+    std::uint64_t gen = 0u;
+  };
+  for (const bool anchorPin : {false, true}) {
+    AsyncLatestFrameRingState ring;
+    ring.setAnchorPinningEnabled(anchorPin);
+    std::vector<Submitted> inFlight;
+    std::uint64_t completedOrdinal = 0u;
+    std::optional<std::size_t> presentingSlot;
+    for (std::uint64_t ord = 1u; ord <= 1000u; ++ord) {
+      const std::uint64_t target = workerGpuInFlightPresentTarget(ord, 2u);
+      while (completedOrdinal < target) {
+        const auto done = inFlight.front();
+        inFlight.erase(inFlight.begin());
+        ring.completeSubmitted(done.slot, done.serial, done.gen, true);
+        completedOrdinal = done.ordinal;
+      }
+      if (!presentingSlot && (ord % 3u) == 0u) {
+        std::uint64_t s = 0u, g = 0u;
+        if (const auto claimed = ring.claimFreshestReady(s, g)) {
+          presentingSlot = *claimed;
+        }
+      }
+      std::uint64_t serial = 0u, gen = 0u;
+      const auto slot = ring.acquireFreeSlot(serial, gen);
+      check(slot.has_value(),
+            "enforcing workerGpuInFlightPresentTarget(ord, 2) must prevent async ring skips");
+      ring.markSubmitted(*slot);
+      inFlight.push_back(Submitted{ord, *slot, serial, gen});
+      if (presentingSlot && (ord % 5u) == 0u) {
+        ring.finishPresenting(*presentingSlot, /*promoteToAnchor=*/anchorPin);
+        presentingSlot.reset();
+      }
+    }
+    check(ring.skippedBusyCount() == 0u, "bounded in-flight presents must yield zero ring skips");
+  }
+
+  // Negative control: bypassing the cap on prefix-split frames (>= 3 in flight)
+  // while 1 Presenting + 1 ReadyLatest are held exhausts the 5-slot ring.
+  AsyncLatestFrameRingState overflowRing;
+  std::vector<Submitted> held;
+  auto acquireSubmit = [&](std::uint64_t ord) {
+    std::uint64_t s = 0u, g = 0u;
+    const auto slot = overflowRing.acquireFreeSlot(s, g);
+    if (!slot) return false;
+    overflowRing.markSubmitted(*slot);
+    held.push_back(Submitted{ord, *slot, s, g});
+    return true;
+  };
+  check(acquireSubmit(1u) && acquireSubmit(2u), "neg control initial 2");
+  overflowRing.completeSubmitted(held[0].slot, held[0].serial, held[0].gen, true);
+  std::uint64_t ls = 0u, lg = 0u;
+  check(overflowRing.claimFreshestReady(ls, lg).has_value(), "neg control hold Presenting");
+  overflowRing.completeSubmitted(held[1].slot, held[1].serial, held[1].gen, true);
+  // Now 1 Presenting + 1 ReadyLatest are held; 4 more unpaced submits exceed 5 slots.
+  check(acquireSubmit(3u) && acquireSubmit(4u) && acquireSubmit(5u),
+        "neg control fill remaining 3 slots");
+  check(!acquireSubmit(6u) && overflowRing.skippedBusyCount() == 1u,
+        "negative control: bypassing GPU in-flight cap must trigger async ring skip");
+}
+
 }  // namespace
 
 int main() {
@@ -517,6 +584,7 @@ int main() {
     testAsyncLatestFrameRingAndJitPacer();
     testFrameInterpolationRingAndHalfRefreshPacer();
     testPresentBlitAsyncVsSyncFbOnly();
+    testAsyncRingZeroSkipsUnderGpuInFlightCap();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

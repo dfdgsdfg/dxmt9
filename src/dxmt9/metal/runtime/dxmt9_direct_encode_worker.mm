@@ -469,8 +469,13 @@ void CommandQueue::runDirectWireEncodeLoop() {
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
           !directEncodeQueue_.isFlushRequestedForSeq(chunk.chunkSeqId);
       options.deferEndOfChunkClose = canDefer;
-      if (chunk.hasPresent && !chunk.hasReadback && lastDeferredSeq == 0u &&
-          !ops.hasActiveCommandBuffer() &&
+      // Enforce PresentFrameLatency.tla GpuInFlightPresentBound (<= 2) before
+      // every non-readback present chunk, including frames preceded by a
+      // deferred prefix chunk. Older presents (<= presentOrdinal - 2) were
+      // already committed (hasPresent forces canDefer=false), so waiting here
+      // cannot deadlock and keeps AsyncLatestFrameRingState slot occupancy
+      // <= 3/5 (1 Presenting + 1 ReadyLatest + 1 Submitted) with zero skips.
+      if (chunk.hasPresent && !chunk.hasReadback &&
           !directEncodeResetPending_.load(std::memory_order_acquire)) {
         waitWorkerGpuInFlightPresentLimit(chunk.presentOrdinal, kMaxGpuInFlightPresents);
       }

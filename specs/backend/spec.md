@@ -88,14 +88,16 @@ an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
   (dynamic SPI lookup, 250–500 ms rate limit, `CounterSnapshot` +
   `MTL4CommitFeedback` metrics in `full` mode without requiring a Perfetto SDK
   build).
-- **Opt-in decoupled latest-frame presenter & low-latency pacer (`R-BACK-6.17`–`6.18`):**
-  `src/dxmt9/present/dxmt9_async_present_ring.hpp` and `dxmt9_presenter.mm`
-  implement HedgehogWSI-inspired opt-in `dxmt9.asyncPresent` (5-slot private
-  ring, single `QOS_CLASS_USER_INTERACTIVE` presenter thread, post-`nextDrawable`
-  late-latch, independent `MTLCommandQueue` blit, strict `ImmediateUnlocked`
-  gating) and `dxmt9.lowLatencyPacer` (`off | vsync_jit | ema`, closed-loop
-  residual-wait servo). Both default off and preserve synchronous/Direct-to-Display
-  behavior unless opted in.
+- **Decoupled latest-frame presenter & low-latency pacer (`R-BACK-6.17`–`6.18`):**
+  `src/dxmt9/present/policy/dxmt9_async_present_ring.hpp` and `dxmt9_presenter.mm`
+  implement HedgehogWSI-inspired default-on `dxmt9.asyncPresent` (for uncapped
+  `ImmediateUnlocked` presents; opt-out via `DXMT9_ASYNC_PRESENT=0`, 5-slot
+  private ring, single `QOS_CLASS_USER_INTERACTIVE` presenter thread,
+  post-`nextDrawable` late-latch, independent `MTLCommandQueue` blit, strict
+  `ImmediateUnlocked` gating) and opt-in `dxmt9.lowLatencyPacer`
+  (`off | vsync_jit | ema`, closed-loop residual-wait servo). Paced/VSync,
+  frame-limited, clock-paced, headless, capture, and mirror paths remain on
+  the synchronous presenter.
 - **Metal 4 frame interpolation foundation (`R-BACK-6.19`–`6.21`):**
   [frame-interpolation/spec](frame-interpolation/spec.md) extends
   `AsyncLatestFrameRingState` with opt-in `PrevAnchor` pinning and

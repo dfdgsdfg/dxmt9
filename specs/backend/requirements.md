@@ -741,11 +741,11 @@ HUD updates must be rate-limited (at most once per 250–500 ms on the
 present/finish boundary), skipped completely when disabled, and removed cleanly
 on presenter or device teardown.
 
-**R-BACK-6.17** *(Opt-in decoupled latest-frame asynchronous presentation.)*
-`dxmt9.asyncPresent` (boolean, default `False`; env alias
-`DXMT9_ASYNC_PRESENT=1|true|yes`) must enable a HedgehogWSI-inspired decoupled
-latest-completed-frame presenter strictly for eligible uncapped
-`ImmediateUnlocked` presents:
+**R-BACK-6.17** *(Decoupled latest-frame asynchronous presentation.)*
+`dxmt9.asyncPresent` (boolean, default `True`; env alias
+`DXMT9_ASYNC_PRESENT=0|1|false|true|no|yes`, set `0`/`False` to opt out) must
+enable a HedgehogWSI-inspired decoupled latest-completed-frame presenter
+strictly for eligible uncapped `ImmediateUnlocked` presents:
 - Eligibility gate: `dxmt9.asyncPresent == True`, `SyncInterval == 0` (or
   `DXMT9_DISABLE_VSYNC=1`), `maxFrameRate == 0`, `presentClockHz < 24`,
   non-headless, no active Metal GPU capture (`DXMT9_METAL_CAPTURE_DESTINATION`),
@@ -1159,8 +1159,9 @@ Traceability: `R-BACK-6.17`–`6.18`,
 
 - **F-BACK-6.1 (Async Eligibility & JIT Pacer Bounds — Lean 4)**:
   `asyncPresentEligible` MUST prove that async latest-frame presentation can
-  never activate unless explicitly opted in, `ImmediateUnlocked`, uncapped,
-  non-clock-paced, non-headless, uncaptured, and unmirrored.
+  never activate unless `asyncEnabled == true` (default `True`; opt-out via
+  `dxmt9.asyncPresent = False` / `DXMT9_ASYNC_PRESENT=0`), `ImmediateUnlocked`,
+  uncapped, non-clock-paced, non-headless, uncaptured, and unmirrored.
   `stepJitPacerDelayNs` MUST prove bounded delay (`<= maxDelayNs`), immediate
   zeroing on reset/drop/non-FIFO, and bounded per-frame step-up
   (`<= curDelayNs + maxStepUpNs`).

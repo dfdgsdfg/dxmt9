@@ -727,6 +727,9 @@ bool Presenter::ensureAsyncPresentResources(uint32_t width, uint32_t height,
       }
       desc.storageMode = MTLStorageModePrivate;
       desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      if (util::runtimeConfig().metalFxSpatial) {
+        desc.usage |= MTLTextureUsageShaderWrite;
+      }
       for (std::size_t i = 0u; i < AsyncLatestFrameRingState::kSlotCount; ++i) {
         id<MTLTexture> tex = [mtlDev newTextureWithDescriptor:desc];
         if (!tex) {
