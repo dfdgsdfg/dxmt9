@@ -42,6 +42,21 @@ points, stated plainly:
   heap allocation. Ships for both app-local and Wine-builtin deployment
   across native ARM64 Wine (CrossOver Preview ARM64 / Hadron / ARM64 Wine) and x86_64 Wine
   (Rosetta 2 / Sikarugir).
+- **Fast Sync presentation (`Async+DSync`).** For uncapped `VSync OFF`
+  workloads, a decoupled 5-slot latest-frame presenter coalesces scene and
+  present work into a single Metal 4 command buffer and paces only
+  `CAMetalLayer` to display refresh (`60` / `120` Hz ProMotion / `144+` Hz)
+  using `CAMetalDrawable.presentedTime` deadline late-latching — keeping
+  game/render FPS unlocked while delivering flat, tear-free frame intervals at
+  queue depth `1` (see
+  [Presentation Modes & Pacing Spec](specs/backend/present/spec.md)).
+- **FEX / ARM64 WoW64 PE optimizations.** 32-bit x86 PE DLLs are tuned for FEX
+  software-TSO emulation under native ARM64 Wine: audited lock-free hot draw
+  and binding paths live in a dedicated `.textnv` section stamped with PE
+  `VolatileMetadata` (`.voltbl`) so FEX can safely relax redundant TSO memory
+  barriers, paired with SSE4.1/4.2 codegen (no hot x87 `long double` or
+  `cmpxchg8b`), epoch-pinned single-threaded COM bindings, and automatic
+  `FEX_X87REDUCEDPRECISION=1` prefix setup in `install.sh`.
 - **Lean 4–verified translation validation and TLA+ concurrency models.**
   The D3D9 bytecode → SSA IR → AIR/MSL lowering and TBDR pass-lowering stages
   are backed by **Lean 4–verified translation validators** (with soundness
@@ -50,11 +65,6 @@ points, stated plainly:
   TBDR hazards are model-checked in **TLA+ / TLC** ([`formal/tla/`](formal/tla/)).
   Proofs cover the modeled semantics and validator soundness rather than a
   verified C++ compiler extraction or Apple's GPU driver backend.
-- **Native 32-bit Direct3D 8.1 shim (`d3d8.dll`).** Ships an optional
-  in-process `d3d8.dll` → `d3d9.dll` compatibility shim backed by Lean 4
-  wrapper-cache and translation models in
-  [`formal/lean/Dxmt9D3d8/`](formal/lean/Dxmt9D3d8/) and verified by a
-  20-case x86 PE conformance suite.
 
 ## Performance
 
@@ -230,8 +240,8 @@ the Wine and Apple Silicon communities:
   conformance suite used as our behavioral oracle.
 - **[HedgehogWSI](https://github.com/masterhej/HedgehogWSI)** (Aleksandr
   Oreshkin / `@masterhej`) — for the architectural inspiration behind dxmt9's
-  opt-in decoupled asynchronous presenter (`dxmt9.asyncPresent`) and
-  closed-loop low-latency VSync JIT pacer (`dxmt9.lowLatencyPacer`).
+  decoupled Fast Sync presenter (`dxmt9.asyncPresent`) and opt-in closed-loop
+  low-latency VSync JIT pacer (`dxmt9.lowLatencyPacer`).
 - **[applegpu](https://github.com/dougallj/applegpu)** (Dougall Johnson) —
   for documenting the Apple Silicon AGX GPU ISA and providing the offline
   disassembler used in our shader codegen audits (`subprojects/applegpu`).
