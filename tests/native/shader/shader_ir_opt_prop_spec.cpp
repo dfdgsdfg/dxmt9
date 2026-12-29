@@ -2842,6 +2842,58 @@ void runPartialPrecisionFp16UnitTests() {
             "Saturate barrier and downstream cluster should narrow to Float16");
     }
   }
+
+  // 8) Regression: shared exact-f16 constants (`constHasWideUse != 0`) must charge
+  // an incoming boundary cast during cluster profitability pruning.
+  {
+    // 8a: 2-op _pp cluster reads 1 FP32 input + 1 exact-f16 const ALSO read by a
+    // Full-precision op -> compAlu=2 < compCasts=3 -> cluster must be rejected.
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                               PrecisionHint::Full);
+      const ValueId cHalf = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                   ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}}, PrecisionHint::Full);
+      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Add, x, cHalf});
+      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Mul, p1, cHalf});
+      const ValueId wide = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                  BinaryOp{BinaryKind::Add, p2, cHalf}, PrecisionHint::Full);
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, wide},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      check(verifyIr(mod).has_value(), "shared-const 8a preIr verify failed");
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(!res.changed && res.narrowedInsts == 0u && res.insertedCasts == 0u,
+            "shared exact-f16 const cluster (compAlu=2 < compCasts=3) must not narrow");
+    }
+    // 8b: Same 2-op _pp cluster with NO wide use of cHalf -> compAlu=2 == compCasts=2
+    // -> cluster and cHalf narrow together with <= 2 boundary casts.
+    {
+      IrModule mod = makePsBase();
+      BasicBlock b0{BlockId{0u}, "entry", {}, Return{}};
+      const ValueId x = pushPp(mod, b0, ValueType::f32Ty(4u), LoadInput{InputId{1u}},
+                               PrecisionHint::Full);
+      const ValueId cHalf = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                   ConstFloat4{{0.5f, 0.5f, 0.5f, 0.5f}}, PrecisionHint::Full);
+      const ValueId p1 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Add, x, cHalf});
+      const ValueId p2 = pushPp(mod, b0, ValueType::f32Ty(4u),
+                                BinaryOp{BinaryKind::Mul, p1, cHalf});
+      (void)pushPp(mod, b0, ValueType::voidTy(), StoreOutput{OutputId{0u}, p2},
+                   PrecisionHint::Full);
+      mod.blocks = {std::move(b0)};
+      mod.structuredBody = {BlockNode{BlockId{0u}}};
+      check(verifyIr(mod).has_value(), "exclusive-const 8b preIr verify failed");
+      const auto res = narrowPartialPrecisionFp16(mod, true, /*fastMath=*/true);
+      check(res.changed && res.insertedCasts <= 2u &&
+                mod.instructions[cHalf.id].type.scalar == ScalarType::Float16,
+            "exclusive exact-f16 const cluster (compAlu=2 == compCasts=2) should narrow");
+    }
+  }
 }
 
 }  // namespace

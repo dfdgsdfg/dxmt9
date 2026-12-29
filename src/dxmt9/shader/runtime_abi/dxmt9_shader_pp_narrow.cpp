@@ -501,11 +501,39 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
     }
   }
 
-  // Profit model per component: keep cluster iff `aluOps >= 2 && aluOps >= boundaryCasts`.
-  // Eligible exact-f16 constants add 0 boundary casts when all uses are narrowed,
-  // so they are excluded from boundary-cast counts here and narrowed strictly
-  // afterward when every live use belongs to an accepted cluster.
+  // Profit model per component with monotone fixed-point pruning: keep cluster
+  // iff `aluOps >= 2 && aluOps >= boundaryCasts`. An eligible exact-f16 constant
+  // adds 0 incoming casts only when every live use belongs to an accepted
+  // cluster; shared constants (`constHasWideUse != 0`) stay FP32 and charge
+  // incoming boundary casts to every consuming cluster.
   std::vector<u32> compAlu(preN, 0u);
+  std::vector<u8> clusterAccepted(preN, 0u);
+  for (u32 i = 0u; i < preN; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (!inst.dead && candidate[i] != 0u && isConstCand[i] == 0u && isAluClusterOp(inst)) {
+      ++compAlu[uf.find(i)];
+    }
+  }
+  for (u32 i = 0u; i < preN; ++i) {
+    if (candidate[i] != 0u && isConstCand[i] == 0u) {
+      const u32 root = uf.find(i);
+      if (compAlu[root] >= 2u) {
+        clusterAccepted[root] = 1u;
+      }
+    }
+  }
+  auto isAcceptedNonConst = [&](u32 id) noexcept {
+    return id < preN && candidate[id] != 0u && isConstCand[id] == 0u &&
+           clusterAccepted[uf.find(id)] != 0u;
+  };
+
+  std::vector<u8> constHasLiveUse(preN, 0u);
+  std::vector<u8> constHasWideUse(preN, 0u);
+  auto constNarrowable = [&](u32 id) noexcept {
+    return id < preN && isConstCand[id] != 0u && constHasLiveUse[id] != 0u &&
+           constHasWideUse[id] == 0u;
+  };
+
   std::vector<u32> compCasts(preN, 0u);
   std::unordered_set<u64> seenIncomingCasts;
   std::unordered_set<u64> seenOutgoingCasts;
@@ -521,62 +549,98 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
       ++compCasts[root];
     }
   };
-  for (u32 i = 0u; i < preN; ++i) {
-    const auto& inst = mod.instructions[i];
-    if (inst.dead) continue;
-    if (candidate[i] != 0u && isConstCand[i] == 0u) {
-      const u32 root = uf.find(i);
-      if (isAluClusterOp(inst)) {
-        ++compAlu[root];
-      }
-      // Half-sample `SampleTex` candidates keep coord/bias/grad/bump in FP32
-      // with zero boundary casts; skip operand-cast penalties for them.
-      if (std::holds_alternative<SampleTex>(inst.payload)) {
-        continue;
-      }
-      // Check operand edges entering this non-const candidate from outside.
-      const bool isSelect = std::holds_alternative<TernaryOp>(inst.payload) &&
-                            std::get<TernaryOp>(inst.payload).op == TernaryKind::Select;
-      size_t opIdx = 0u;
+
+  bool pruned = true;
+  while (pruned) {
+    std::fill(constHasLiveUse.begin(), constHasLiveUse.end(), 0u);
+    std::fill(constHasWideUse.begin(), constHasWideUse.end(), 0u);
+    for (u32 i = 0u; i < preN; ++i) {
+      const auto& inst = mod.instructions[i];
+      if (inst.dead) continue;
       forEachPayloadOperand(inst.payload, [&](ValueId op) {
-        const bool isCond = isSelect && opIdx == 0u;
-        ++opIdx;
-        if (isCond || !op.valid() || op.id >= preN) return;
-        const auto& defInst = mod.instructions[op.id];
-        if (defInst.type.scalar != ScalarType::Float32) return;
-        if (isConstCand[op.id] != 0u) return;
-        if (candidate[op.id] == 0u || uf.find(op.id) != root) {
-          addIncomingCast(root, op.id);
-        }
-      });
-    } else {
-      // Check edges leaving a non-const candidate into a non-candidate user.
-      if (const auto* bin = std::get_if<BinaryOp>(&inst.payload);
-          bin != nullptr && isCmpBinary(bin->op)) {
-        const bool lCand = bin->lhs.valid() && bin->lhs.id < preN && candidate[bin->lhs.id] != 0u &&
-                           isConstCand[bin->lhs.id] == 0u;
-        const bool rCand = bin->rhs.valid() && bin->rhs.id < preN && candidate[bin->rhs.id] != 0u &&
-                           isConstCand[bin->rhs.id] == 0u;
-        if (lCand && rCand) {
-          // Both narrowed -> 0 boundary casts.
-          continue;
-        }
-        if (lCand) addOutgoingCast(uf.find(bin->lhs.id), bin->lhs.id);
-        if (rCand) addOutgoingCast(uf.find(bin->rhs.id), bin->rhs.id);
-        continue;
-      }
-      forEachPayloadOperand(inst.payload, [&](ValueId op) {
-        if (op.valid() && op.id < preN && candidate[op.id] != 0u && isConstCand[op.id] == 0u) {
-          addOutgoingCast(uf.find(op.id), op.id);
+        if (op.valid() && op.id < preN && isConstCand[op.id] != 0u) {
+          constHasLiveUse[op.id] = 1u;
+          if (!isAcceptedNonConst(i)) {
+            constHasWideUse[op.id] = 1u;
+          }
         }
       });
     }
-  }
-  for (const auto& bb : mod.blocks) {
-    if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
-      if (cbr->cond.valid() && cbr->cond.id < preN && candidate[cbr->cond.id] != 0u &&
-          isConstCand[cbr->cond.id] == 0u) {
-        addOutgoingCast(uf.find(cbr->cond.id), cbr->cond.id);
+    for (const auto& bb : mod.blocks) {
+      if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+        if (cbr->cond.valid() && cbr->cond.id < preN && isConstCand[cbr->cond.id] != 0u) {
+          constHasLiveUse[cbr->cond.id] = 1u;
+          constHasWideUse[cbr->cond.id] = 1u;
+        }
+      }
+    }
+
+    std::fill(compCasts.begin(), compCasts.end(), 0u);
+    seenIncomingCasts.clear();
+    seenOutgoingCasts.clear();
+    for (u32 i = 0u; i < preN; ++i) {
+      const auto& inst = mod.instructions[i];
+      if (inst.dead) continue;
+      if (isAcceptedNonConst(i)) {
+        const u32 root = uf.find(i);
+        // Half-sample `SampleTex` candidates keep coord/bias/grad/bump in FP32
+        // with zero boundary casts; skip operand-cast penalties for them.
+        if (std::holds_alternative<SampleTex>(inst.payload)) {
+          continue;
+        }
+        // Check operand edges entering this accepted cluster from outside.
+        const bool isSelect = std::holds_alternative<TernaryOp>(inst.payload) &&
+                              std::get<TernaryOp>(inst.payload).op == TernaryKind::Select;
+        size_t opIdx = 0u;
+        forEachPayloadOperand(inst.payload, [&](ValueId op) {
+          const bool isCond = isSelect && opIdx == 0u;
+          ++opIdx;
+          if (isCond || !op.valid() || op.id >= preN) return;
+          const auto& defInst = mod.instructions[op.id];
+          if (defInst.type.scalar != ScalarType::Float32) return;
+          if (!isAcceptedNonConst(op.id) && !constNarrowable(op.id)) {
+            addIncomingCast(root, op.id);
+          }
+        });
+      } else {
+        // Check edges leaving an accepted cluster into a non-accepted user.
+        if (const auto* bin = std::get_if<BinaryOp>(&inst.payload);
+            bin != nullptr && isCmpBinary(bin->op)) {
+          const bool lAcc = bin->lhs.valid() && isAcceptedNonConst(bin->lhs.id);
+          const bool rAcc = bin->rhs.valid() && isAcceptedNonConst(bin->rhs.id);
+          if (lAcc && rAcc) {
+            // Both narrowed -> 0 boundary casts.
+            continue;
+          }
+          if (lAcc) addOutgoingCast(uf.find(bin->lhs.id), bin->lhs.id);
+          if (rAcc) addOutgoingCast(uf.find(bin->rhs.id), bin->rhs.id);
+          continue;
+        }
+        if (const auto* so = std::get_if<StoreOutput>(&inst.payload);
+            so != nullptr && so->output.valid() && so->output.id < mod.outputs.size() &&
+            mod.outputs[so->output.id].type.scalar == ScalarType::Float16) {
+          continue;
+        }
+        forEachPayloadOperand(inst.payload, [&](ValueId op) {
+          if (op.valid() && isAcceptedNonConst(op.id)) {
+            addOutgoingCast(uf.find(op.id), op.id);
+          }
+        });
+      }
+    }
+    for (const auto& bb : mod.blocks) {
+      if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+        if (cbr->cond.valid() && isAcceptedNonConst(cbr->cond.id)) {
+          addOutgoingCast(uf.find(cbr->cond.id), cbr->cond.id);
+        }
+      }
+    }
+
+    pruned = false;
+    for (u32 r = 0u; r < preN; ++r) {
+      if (clusterAccepted[r] != 0u && compAlu[r] < compCasts[r]) {
+        clusterAccepted[r] = 0u;
+        pruned = true;
       }
     }
   }
@@ -584,47 +648,14 @@ PpNarrowResult narrowPartialPrecisionFp16(IrModule& mod, bool enabled, bool fast
   std::vector<u8> narrowedPre(preN, 0u);
   u32 narrowedCount = 0u;
   for (u32 i = 0u; i < preN; ++i) {
-    if (candidate[i] != 0u && isConstCand[i] == 0u) {
-      const u32 root = uf.find(i);
-      if (compAlu[root] >= 2u && compAlu[root] >= compCasts[root]) {
-        narrowedPre[i] = 1u;
-        ++narrowedCount;
-      }
+    if (isAcceptedNonConst(i) || constNarrowable(i)) {
+      narrowedPre[i] = 1u;
+      ++narrowedCount;
     }
   }
   if (narrowedCount == 0u) {
     emitIdentityTrace(mod, fastMath, ppHints, outTrace);
     return {};
-  }
-
-  // Narrow eligible exact-f16 constants only when every live use is narrowed.
-  std::vector<u8> constHasLiveUse(preN, 0u);
-  std::vector<u8> constHasWideUse(preN, 0u);
-  for (u32 i = 0u; i < preN; ++i) {
-    const auto& inst = mod.instructions[i];
-    if (inst.dead) continue;
-    forEachPayloadOperand(inst.payload, [&](ValueId op) {
-      if (op.valid() && op.id < preN && isConstCand[op.id] != 0u) {
-        constHasLiveUse[op.id] = 1u;
-        if (narrowedPre[i] == 0u) {
-          constHasWideUse[op.id] = 1u;
-        }
-      }
-    });
-  }
-  for (const auto& bb : mod.blocks) {
-    if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
-      if (cbr->cond.valid() && cbr->cond.id < preN && isConstCand[cbr->cond.id] != 0u) {
-        constHasLiveUse[cbr->cond.id] = 1u;
-        constHasWideUse[cbr->cond.id] = 1u;
-      }
-    }
-  }
-  for (u32 i = 0u; i < preN; ++i) {
-    if (isConstCand[i] != 0u && constHasLiveUse[i] != 0u && constHasWideUse[i] == 0u) {
-      narrowedPre[i] = 1u;
-      ++narrowedCount;
-    }
   }
 
   // Save pre-IR snapshot for both PP_TRACE_V1 and fail-closed rollback on verifyIr failure.
