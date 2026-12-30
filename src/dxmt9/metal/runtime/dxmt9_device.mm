@@ -6,6 +6,8 @@
 #include "pipeline/archive/dxmt9_archive_prewarm.hpp"
 #include "metal/hal/dxmt9_blit_encoders.hpp"
 #include "perf/dxmt9_flight_recorder.hpp"
+#include "tracing/dxmt9_trace_control.hpp"
+#include "tracing/dxmt9_trace_triggers.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal/abi/dxmt9_query_policy.hpp"
 #include "perf/dxmt9_upload_arena_lock_diag.hpp"
@@ -576,6 +578,15 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9", "dxmt9 version=%s", DXMT9_VERSION_STR);
   logCapabilities(device->capabilities());
   flight::init(util::runtimeConfig().exeBasename, DXMT9_VERSION_STR);
+  static std::once_flag triggerHooksOnce;
+  std::call_once(triggerHooksOnce, [] {
+    tracing::register_flight_dump_hook([](const char* detail) noexcept {
+      return flight::dump(flight::DumpReason::Manual, detail);
+    });
+    tracing::register_trigger_metrics_hook(
+        [](bool active) noexcept { perf::setTriggerMetricsEnabled(active); });
+  });
+  tracing::initialize_triggers_and_control(util::runtimeConfig().exeBasename, DXMT9_VERSION_STR);
   flight::record(flight::EventKind::DeviceInit,
                  static_cast<std::uint64_t>(device->maxFrameLatency()),
                  static_cast<std::uint64_t>(archive_prewarm::resolveMode()), 0u);

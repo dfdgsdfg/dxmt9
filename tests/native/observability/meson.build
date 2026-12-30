@@ -163,6 +163,15 @@ tracing_session_spec = executable(
 )
 test('dxmt9-tracing-session-spec', tracing_session_spec, env: dxmt9_native_test_env, timeout: 30, suite: ['observability', 'cpu'])
 
+tracing_trigger_spec = executable(
+  'dxmt9-tracing-trigger-spec', 'tracing_trigger_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  cpp_args: ['-DDXMT9_TEST_PERFETTO=' + (get_option('dxmt9_perfetto') ? '1' : '0')],
+  dependencies: [dxmt9_trace_dep, dxmt9_util_dep, dependency('threads')],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-tracing-trigger-spec', tracing_trigger_spec, env: dxmt9_native_test_env, timeout: 30, suite: ['observability', 'cpu'])
+
 tracing_relations_spec = executable(
   'dxmt9-tracing-relations-spec', 'tracing_relations_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],

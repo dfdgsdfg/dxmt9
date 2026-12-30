@@ -267,6 +267,8 @@ def attempt_paths(output_dir: Path, run_id: str) -> dict[str, Path]:
         "receipt": root / "trace-receipt.json",
         "pftrace": root / "engine.pftrace",
         "observations": root / "observations.sqlite",
+        "sidecar_receipt": root / "sidecar-receipt.json",
+        "xctrace_trace": root / "sidecar.trace",
     }
 
 
@@ -282,6 +284,8 @@ def artifact_graph(paths: dict[str, Path]) -> list[dict[str, Any]]:
         ("engine-raw-spool", Path(str(paths["pftrace"]) + ".raw.jsonl.spool")),
         ("normalized-bundle", paths["root"] / "normalized-bundle.json"),
         ("trace-processor-receipt", paths["root"] / "trace-processor-receipt.json"),
+        ("sidecar-receipt", paths["sidecar_receipt"]),
+        ("xctrace-toc", Path(str(paths["xctrace_trace"]) + ".toc.xml")),
     )
     graph = []
     for role, path in candidates:
@@ -399,6 +403,8 @@ def make_trace_request(
     gpu_level: str = "command-buffer", gpu_capacity: int = 256,
     drain_mode: str = "deferred", batch_events: int = 64,
     service_interval_ms: int = 10, transport_events: int = 16_384,
+    trigger_spec: str | None = None,
+    control_socket: str | None = None,
 ) -> dict[str, Any]:
     include_metal = include_metal or profile.name == "overview"
     if gpu_level not in ("command-buffer", "encoder-stage"):
@@ -463,6 +469,10 @@ def make_trace_request(
             "required": profile.name == "gpu-detail",
             "calibration": True,
         }
+    if trigger_spec:
+        body["trigger_spec"] = trigger_spec
+    if control_socket:
+        body["control_socket"] = control_socket
     body["config_sha256"] = canonical_digest(body)
     return body
 
@@ -494,7 +504,9 @@ def trace_launch_configuration(profile: TraceProfile | None,
                                request: dict[str, Any] | None, *,
                                request_path: Path | None = None,
                                receipt_path: Path | None = None,
-                               requested_pe: bool | None = None) -> dict[str, Any]:
+                               requested_pe: bool | None = None,
+                               trigger_spec: str | None = None,
+                               control_socket: str | None = None) -> dict[str, Any]:
     if profile is None:
         return {"profile_active": False, "environment": {}, "suppressed_environment": []}
     pe_config = pe_trace_configuration(profile, request, requested=requested_pe)
@@ -506,6 +518,10 @@ def trace_launch_configuration(profile: TraceProfile | None,
             environment["DXMT9_TRACE_CONFIG"] = str(request_path)
         if receipt_path is not None:
             environment["DXMT9_TRACE_RECEIPT"] = str(receipt_path)
+        if trigger_spec:
+            environment["DXMT9_TRACE_TRIGGER"] = trigger_spec
+        if control_socket:
+            environment["DXMT9_TRACE_CONTROL_SOCKET"] = control_socket
     else:
         suppressed = ["DXMT9_TRACE_CONFIG", "DXMT9_TRACE_RECEIPT"]
     return {

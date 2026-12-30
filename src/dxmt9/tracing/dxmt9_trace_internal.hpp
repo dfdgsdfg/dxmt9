@@ -161,6 +161,17 @@ struct Session {
   std::atomic<uint64_t> spool_events{0};
   std::string spool_path;
   int spool_fd = -1;
+  std::atomic<bool> trigger_wait{false};
+  std::atomic<bool> trigger_fired{false};
+  uint32_t trigger_override_duration_ms = 0u;
+  uint64_t fired_trigger_seq = 0u;
+  uint32_t fired_trigger_rule_id = 0u;
+  uint8_t fired_trigger_kind = 0u;
+  std::string base_request_path;
+  std::string base_pftrace_path;
+  std::string base_receipt_path;
+  std::string pending_trigger_spec;
+  uint32_t fire_attempt_counter = 0u;
 };
 
 uint64_t gpu_loss_total(const Session& s) noexcept;

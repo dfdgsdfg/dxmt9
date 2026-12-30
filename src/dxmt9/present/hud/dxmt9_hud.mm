@@ -9,6 +9,7 @@
 #include "metal_base/generated/dxmt9_pipeline_policy_tables.generated.hpp"
 #include "config/config.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "tracing/dxmt9_trace_triggers.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,7 @@ constexpr const char* kMetricOptions = "com.dxmt9.options";
 constexpr const char* kMetricActualFps = "com.dxmt9.actual_fps";
 constexpr const char* kMetricDrawPass = "com.dxmt9.draw_pass";
 constexpr const char* kMetricGpuWait = "com.dxmt9.gpu_wait";
+constexpr const char* kMetricTrace = "com.dxmt9.trace";
 constexpr const char* kLabelMetrics = "com.dxmt9.metrics";
 constexpr std::uint32_t kHudColorWhite = 0xFFFFFFFFu;
 constexpr std::uint32_t kHudVisualTypeLabel = 1u;
@@ -99,6 +101,7 @@ id hudPropertiesInstance() noexcept {
 std::mutex gHudSpiMutex;
 std::uint32_t gHudActiveOwners DXMT9_GUARDED_BY(gHudSpiMutex) = 0u;
 std::uint32_t gHudFullDetailOwners DXMT9_GUARDED_BY(gHudSpiMutex) = 0u;
+std::uint32_t gHudTraceMetricOwners DXMT9_GUARDED_BY(gHudSpiMutex) = 0u;
 
 void hudAddModernLabelMetric(id props, const char* identifier, const char* name) noexcept
     DXMT9_REQUIRES(gHudSpiMutex) {
@@ -629,6 +632,39 @@ void HudOverlay::tickPresent(const HudPresentSnapshot& presentState) noexcept {
       }
       lastSnapshot_ = curr;
     }
+    const tracing::HudTraceStatusSnapshot traceStatus = tracing::read_hud_trace_status();
+    if (traceStatus.active) {
+      const std::string traceLabel = tracing::format_hud_trace_status(traceStatus);
+      if (!traceMetricAdded_) {
+        if (gHudTraceMetricOwners == 0u) {
+          if (spi.hasModernMetrics) {
+            hudAddModernLabelMetric(props, kMetricTrace, "Trace");
+          } else {
+            hudAddLabel(props, kMetricTrace,
+                        detail_ == util::HudDetailMode::Full ? kLabelMetrics : kMetricActualFps);
+          }
+        }
+        ++gHudTraceMetricOwners;
+        traceMetricAdded_ = true;
+      }
+      if (spi.hasModernMetrics) {
+        hudUpdateModernLabelMetric(props, kMetricTrace, traceLabel.c_str());
+      } else {
+        hudUpdateLabel(props, kMetricTrace, ("Trace: " + traceLabel).c_str());
+      }
+    } else if (traceMetricAdded_) {
+      traceMetricAdded_ = false;
+      if (gHudTraceMetricOwners > 0u) {
+        --gHudTraceMetricOwners;
+        if (gHudTraceMetricOwners == 0u) {
+          if (spi.hasModernMetrics) {
+            hudRemoveModernMetric(props, kMetricTrace);
+          } else {
+            hudRemoveLabel(props, kMetricTrace);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -640,6 +676,19 @@ void HudOverlay::shutdown() noexcept {
     std::lock_guard<std::mutex> lock(gHudSpiMutex);
     const HudSpi& spi = resolveHudSpi();
     id props = metal_direct::objcGet<id>(hudProps_);
+    if (traceMetricAdded_) {
+      traceMetricAdded_ = false;
+      if (gHudTraceMetricOwners > 0u) {
+        --gHudTraceMetricOwners;
+        if (gHudTraceMetricOwners == 0u && props) {
+          if (spi.hasModernMetrics) {
+            hudRemoveModernMetric(props, kMetricTrace);
+          } else {
+            hudRemoveLabel(props, kMetricTrace);
+          }
+        }
+      }
+    }
     if (detail_ == util::HudDetailMode::Full && gHudFullDetailOwners > 0u) {
       --gHudFullDetailOwners;
       if (gHudFullDetailOwners == 0u) {

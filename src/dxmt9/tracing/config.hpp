@@ -34,10 +34,15 @@ struct ParsedConfig {
   uint32_t gpu_capacity = 0;
   std::string gpu_level = "command-buffer";
   bool gpu_calibration = false;
+  bool wait_for_trigger = false;
+  std::string trigger_spec;
+  std::string control_socket;
 };
 
 // Parses and validates the bounded runner request. Rejects duplicate keys,
 // malformed types, digest mismatch, path collisions, and existing outputs.
-std::expected<ParsedConfig, std::string> parse_request(const std::string& request_path) noexcept;
+std::expected<ParsedConfig, std::string> parse_request(
+    const std::string& request_path, const char* override_pftrace = nullptr,
+    const char* override_receipt = nullptr, const char* override_raw = nullptr) noexcept;
 
 }  // namespace dxmt9::tracing

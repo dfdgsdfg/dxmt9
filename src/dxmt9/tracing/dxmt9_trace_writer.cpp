@@ -949,7 +949,17 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
         << ",\"sha256\":\"" << (artifact_exists ? sha256_file(s.pftrace_path) : "")
         << "\"},\"raw_artifact\":{\"path\":\"" << escape_json(s.raw_path)
         << "\",\"bytes\":" << (raw_exists ? static_cast<uint64_t>(raw_stat.st_size) : 0)
-        << ",\"sha256\":\"" << (raw_exists ? sha256_file(s.raw_path) : "") << "\"}}\n";
+        << ",\"sha256\":\"" << (raw_exists ? sha256_file(s.raw_path) : "") << "\"}";
+    if (s.trigger_wait.load(std::memory_order_relaxed) || s.fired_trigger_seq != 0u) {
+      const bool fired = s.trigger_fired.load(std::memory_order_relaxed) || s.fired_trigger_seq != 0u;
+      out << ",\"trigger_fired\":" << (fired ? "true" : "false");
+      if (fired) {
+        out << ",\"fired_trigger\":{\"fire_seq\":\"" << s.fired_trigger_seq
+            << "\",\"rule_id\":" << s.fired_trigger_rule_id
+            << ",\"kind\":" << static_cast<uint32_t>(s.fired_trigger_kind) << '}';
+      }
+    }
+    out << "}\n";
     const std::string text = out.str();
     detail::AtomicArtifact artifact(s.receipt_path);
     return artifact.open() && artifact.write(text) && artifact.commit();

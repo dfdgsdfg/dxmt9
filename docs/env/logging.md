@@ -30,6 +30,10 @@ for global notes.
 | `DXMT9_TRACE_CONFIG` | Absolute path to the immutable `dxmt9.trace.request.v1` request written by the catalogue runner. Requires an explicit `-Ddxmt9_perfetto=true` unix build; absent means no session or SDK initialization. |
 | `DXMT9_TRACE_RECEIPT` | Runner-selected receipt destination, bound to the frozen request. A missing or incomplete receipt fails the requested tracing gate independently of workload status. |
 | `DXMT9_TRACE_PE` | Exact value `1` enables bounded PE chunk-boundary batches with QPC and creation identities. The runner sets this only for explicitly requested PE coverage. Disabled paths do not read clocks or cross the bridge. |
+| `DXMT9_TRACE_TRIGGER` | Semicolon-separated declarative trigger rules (e.g. `gpu_ms>16.7:frames=3:duration=5000`, `frame>=1200`, `hitch:cause=gpu_bound`, `metric.pipeline_builds>=5:mode=delta`). Evaluated only at Present/hitch boundaries (`R-HARN-TRACE-20.2`–`20.3`). |
+| `DXMT9_TRACE_CONTROL` | Set `1` to enable the opt-in `AF_UNIX` NDJSON control socket (`dxmt9.trace.control.v1`) under `DXMT9_TRACE_RUNTIME_DIR` or `/tmp/dxmt9-ctl-<uid>/p<pid>.sock` (`0600`). Default off (`0`). |
+| `DXMT9_TRACE_CONTROL_SOCKET` | Explicit `AF_UNIX` socket path (implies control enabled; rejects symlinks and enforces macOS `sun_path` limit). |
+| `DXMT9_TRACE_RUNTIME_DIR` | Override private `0700` directory used by `DXMT9_TRACE_CONTROL=1`, `trace_ctl.py discover`, and `trace_mcp_server.py`. |
 
 Use `run_experiment.py run <app-id> --trace --trace-dry-run`
 to inspect the resolved window and paths. GPU/PE clocks retain their source

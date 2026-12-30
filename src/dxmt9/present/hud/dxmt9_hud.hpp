@@ -107,6 +107,7 @@ public:
 private:
   bool active_ = false;
   bool hasPresentedFrame_ = false;
+  bool traceMetricAdded_ = false;
   util::HudDetailMode detail_ = util::HudDetailMode::Minimal;
   std::uint64_t lastRefreshNs_ = 0;
   std::uint64_t framesSinceRefresh_ = 0;

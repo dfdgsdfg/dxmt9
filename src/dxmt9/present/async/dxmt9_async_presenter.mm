@@ -12,6 +12,7 @@
 #include "perf/dxmt9_flight_recorder.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
+#include "tracing/dxmt9_trace_triggers.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -261,6 +262,9 @@ void AsyncPresenter::runLoop() {
             lastDrawableNilRecordNs = nilNowNs;
             const auto cause = AsyncPresentHitchCause::DrawableNil;
             perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), waitReadyNs);
+            if (tracing::triggers_active()) {
+              tracing::observe_present_hitch(static_cast<std::uint8_t>(cause), waitReadyNs);
+            }
             flight::record(flight::EventKind::PresentHitch,
                            packHitchPairU32(0u, waitReadyNs / 1000u), 0u, 0u,
                            static_cast<std::int32_t>(cause));
@@ -357,6 +361,9 @@ void AsyncPresenter::runLoop() {
                 const std::uint64_t intervalNs =
                     obs.presentedDeltaNs > waitReadyNs ? obs.presentedDeltaNs : waitReadyNs;
                 perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), intervalNs);
+                if (tracing::triggers_active()) {
+                  tracing::observe_present_hitch(static_cast<std::uint8_t>(cause), intervalNs);
+                }
                 flight::record(flight::EventKind::PresentHitch,
                                packHitchPairU32(obs.presentedDeltaNs / 1000u, waitReadyNs / 1000u),
                                packHitchPairU32(gpuExecNs / 1000u, obs.blitNs / 1000u),

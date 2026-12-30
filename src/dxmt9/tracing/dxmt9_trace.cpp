@@ -29,6 +29,18 @@ std::atomic<uint64_t> traceOwnerRegistrationGeneration{0};
 
 namespace {
 
+std::atomic<CaptureStateObserver> capture_state_observer{nullptr};
+std::atomic<TriggerSpecArmObserver> trigger_spec_arm_observer{nullptr};
+
+void emit_capture_state_observer(const char* state_name, uint64_t generation, bool collecting,
+                                 uint32_t duration_ms, bool failed,
+                                 const char* pftrace_path = nullptr,
+                                 const char* receipt_path = nullptr) noexcept {
+  if (auto obs = capture_state_observer.load(std::memory_order_acquire)) {
+    obs(state_name, generation, collecting, duration_ms, failed, pftrace_path, receipt_path);
+  }
+}
+
 void report_start_rejection(const char* reason, const char* detail = nullptr) noexcept {
   dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-tracing", "session start rejected: %s%s%s",
                     reason ? reason : "unknown reason", detail ? ": " : "", detail ? detail : "");
@@ -199,6 +211,8 @@ void publish_completion_proof(Session& s) noexcept {
   s.gpu_active.store(false, std::memory_order_release);
   closeAdmission(s.admission_gate);
   s.state.store(TraceState::Closing, std::memory_order_release);
+  emit_capture_state_observer("Closing", s.generation.load(std::memory_order_acquire), false,
+                              s.duration_ms, false);
   traceEnabled.store(false, std::memory_order_release);
   traceDetailEnabled.store(false, std::memory_order_relaxed);
   s.state.store(TraceState::Draining, std::memory_order_release);
@@ -302,10 +316,16 @@ void publish_completion_proof(Session& s) noexcept {
     ok = decideDiagnosticCompletion(s.outcome, ok, receipt_ok, completed, s.decision_deadline_ns,
                                     s.generation.load(std::memory_order_acquire));
     s.state.store(ok ? TraceState::Sealed : TraceState::Failed, std::memory_order_release);
+    emit_capture_state_observer(ok ? "Sealed" : "Failed",
+                                s.generation.load(std::memory_order_acquire), false, s.duration_ms,
+                                !ok, s.pftrace_path.c_str(), s.receipt_path.c_str());
     s.condition.notify_all();
     return ok;
   } catch (...) {
     s.state.store(TraceState::Failed, std::memory_order_release);
+    emit_capture_state_observer("Failed", s.generation.load(std::memory_order_acquire), false,
+                                s.duration_ms, true, s.pftrace_path.c_str(),
+                                s.receipt_path.c_str());
     s.stopped_ns = now_ns();
     publish_receipt(s, "incomplete", "failed", 0, 0, 0, false);
     return false;
@@ -444,7 +464,9 @@ bool emit_batch_for_generation(std::span<const TraceEvent> inputs, uint64_t requ
 
 }  // namespace
 
-bool prepare_and_start(const TraceConfig& config) noexcept {
+namespace {
+
+bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
   observations::install_diagnostic_consumer();
 #if !DXMT9_HAS_PERFETTO
   (void)config;
@@ -497,7 +519,8 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
       report_start_rejection("session preparation was interrupted");
       return false;
     }
-    auto parsedRes = parse_request(request_path);
+    auto parsedRes =
+        parse_request(request_path, config.pftrace_path, config.receipt_path, config.raw_path);
     if (!parsedRes) {
       report_start_rejection("invalid trace request", parsedRes.error().c_str());
       return false;
@@ -539,6 +562,23 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
     s.pftrace_path = config.pftrace_path ? config.pftrace_path : parsed.pftrace_path;
     s.receipt_path = config.receipt_path ? config.receipt_path : parsed.receipt_path;
     s.raw_path = config.raw_path ? config.raw_path : parsed.raw_path;
+    if (!is_rearm) {
+      s.base_request_path = request_path;
+      s.base_pftrace_path = s.pftrace_path;
+      s.base_receipt_path = s.receipt_path;
+      s.fire_attempt_counter = 0u;
+    }
+    s.trigger_wait.store(parsed.wait_for_trigger, std::memory_order_release);
+    s.trigger_fired.store(false, std::memory_order_release);
+    s.trigger_override_duration_ms = 0u;
+    s.fired_trigger_seq = 0u;
+    s.fired_trigger_rule_id = 0u;
+    s.fired_trigger_kind = 0u;
+    const std::string trigger_spec_to_arm =
+        !is_rearm && !parsed.trigger_spec.empty() ? parsed.trigger_spec : std::string{};
+    if (!is_rearm) {
+      s.pending_trigger_spec = trigger_spec_to_arm;
+    }
     s.max_bytes = std::min(parsed.max_bytes, kMaxBytes);
     s.asynchronous = parsed.drain_mode == "async";
     s.requested_transport_events = parsed.transport_events;
@@ -687,10 +727,26 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
           }
         } completion{s};
         std::unique_lock<std::mutex> lock(s.control);
-        s.condition.wait_for(lock, std::chrono::milliseconds(s.delay_ms),
-                             [&] { return s.stop_requested.load(std::memory_order_acquire); });
+        emit_capture_state_observer("Armed", generation, false, s.duration_ms, false);
+        bool should_collect = false;
+        uint32_t effective_duration_ms = s.duration_ms;
+        if (s.trigger_wait.load(std::memory_order_acquire)) {
+          s.condition.wait(lock, [&] {
+            return s.stop_requested.load(std::memory_order_acquire) ||
+                   s.trigger_fired.load(std::memory_order_acquire);
+          });
+          should_collect = !s.stop_requested.load(std::memory_order_acquire) &&
+                           s.trigger_fired.load(std::memory_order_acquire);
+          if (s.trigger_override_duration_ms > 0u) {
+            effective_duration_ms = std::min(s.trigger_override_duration_ms, 1'800'000u);
+          }
+        } else {
+          s.condition.wait_for(lock, std::chrono::milliseconds(s.delay_ms),
+                               [&] { return s.stop_requested.load(std::memory_order_acquire); });
+          should_collect = !s.stop_requested.load(std::memory_order_acquire);
+        }
         s.started_ns = now_ns();
-        if (!s.stop_requested.load(std::memory_order_acquire)) {
+        if (should_collect) {
           s.capture_started = true;
           s.state.store(TraceState::Collecting, std::memory_order_release);
           if (!openAdmission(s.admission_gate, generation)) {
@@ -700,10 +756,11 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
             return;
           }
 
+          emit_capture_state_observer("Collecting", generation, true, effective_duration_ms, false);
           traceDetailEnabled.store(detail_enabled, std::memory_order_relaxed);
           traceEnabled.store(true, std::memory_order_release);
           const auto collectionEnd =
-              std::chrono::steady_clock::now() + std::chrono::milliseconds(s.duration_ms);
+              std::chrono::steady_clock::now() + std::chrono::milliseconds(effective_duration_ms);
           while (!s.stop_requested.load(std::memory_order_acquire)) {
             const auto now = std::chrono::steady_clock::now();
             if (now >= collectionEnd) break;
@@ -728,6 +785,18 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
       s.state.store(TraceState::Failed, std::memory_order_release);
       return false;
     }
+    lock.unlock();
+    if (!trigger_spec_to_arm.empty()) {
+      if (auto obs = trigger_spec_arm_observer.load(std::memory_order_acquire)) {
+        {
+          std::lock_guard<std::mutex> clear_lock(s.control);
+          if (s.pending_trigger_spec == trigger_spec_to_arm) {
+            s.pending_trigger_spec.clear();
+          }
+        }
+        obs(trigger_spec_to_arm);
+      }
+    }
     return true;
   } catch (...) {
     disable_owner_registration();
@@ -739,6 +808,12 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
     return false;
   }
 #endif
+}
+
+}  // namespace
+
+bool prepare_and_start(const TraceConfig& config) noexcept {
+  return prepare_and_start_impl(config, false);
 }
 
 bool initialize_from_environment() noexcept {
@@ -1253,6 +1328,98 @@ bool stop_and_finalize(uint64_t expectedGeneration) noexcept {
   uint64_t pending = stop_generation << 2;
   s.outcome.compare_exchange_strong(pending, (stop_generation << 2) | 2, std::memory_order_acq_rel);
   return (s.outcome.load(std::memory_order_acquire) & 3) == 1;
+}
+
+bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rule_id,
+                           uint8_t kind) noexcept {
+#if !DXMT9_HAS_PERFETTO
+  (void)duration_ms;
+  (void)fire_seq;
+  (void)rule_id;
+  (void)kind;
+  return false;
+#else
+  Session& s = session();
+  std::string base_req;
+  std::string fire_pftrace;
+  std::string fire_receipt;
+  std::string fire_raw;
+  {
+    std::lock_guard<std::mutex> lock(s.control);
+    const TraceState st = s.state.load(std::memory_order_acquire);
+    if (st == TraceState::Armed) {
+      s.trigger_override_duration_ms = duration_ms;
+      s.fired_trigger_seq = fire_seq;
+      s.fired_trigger_rule_id = rule_id;
+      s.fired_trigger_kind = kind;
+      s.trigger_fired.store(true, std::memory_order_release);
+      s.condition.notify_all();
+      return true;
+    }
+    if (st != TraceState::Sealed || s.base_request_path.empty() ||
+        !mayRearmDiagnostic(s.controller_done.load(std::memory_order_acquire),
+                            s.drain_done.load(std::memory_order_acquire),
+                            admissionWriters(s.admission_gate.load(std::memory_order_acquire)))) {
+      return false;
+    }
+    const uint32_t idx = ++s.fire_attempt_counter;
+    char suffix[32]{};
+    std::snprintf(suffix, sizeof(suffix), ".fire-%03u", idx);
+    auto with_suffix = [&](const std::string& base, const char* ext) {
+      std::string stem = base;
+      const size_t ext_len = std::strlen(ext);
+      if (stem.size() >= ext_len && stem.compare(stem.size() - ext_len, ext_len, ext) == 0) {
+        stem.resize(stem.size() - ext_len);
+      }
+      return stem + suffix + ext;
+    };
+    base_req = s.base_request_path;
+    fire_pftrace = with_suffix(s.base_pftrace_path, ".pftrace");
+    fire_receipt = with_suffix(s.base_receipt_path, ".json");
+    fire_raw = fire_pftrace + ".raw.jsonl";
+  }
+  TraceConfig cfg{};
+  cfg.request_path = base_req.c_str();
+  cfg.pftrace_path = fire_pftrace.c_str();
+  cfg.receipt_path = fire_receipt.c_str();
+  cfg.raw_path = fire_raw.c_str();
+  if (!prepare_and_start_impl(cfg, true)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(s.control);
+  if (s.state.load(std::memory_order_acquire) != TraceState::Armed) {
+    return false;
+  }
+  s.trigger_override_duration_ms = duration_ms;
+  s.fired_trigger_seq = fire_seq;
+  s.fired_trigger_rule_id = rule_id;
+  s.fired_trigger_kind = kind;
+  s.trigger_fired.store(true, std::memory_order_release);
+  s.condition.notify_all();
+  return true;
+#endif
+}
+
+void register_capture_state_observer(CaptureStateObserver observer) noexcept {
+  capture_state_observer.store(observer, std::memory_order_release);
+}
+
+void register_trigger_spec_arm_observer(TriggerSpecArmObserver observer) noexcept {
+  const auto prev = trigger_spec_arm_observer.exchange(observer, std::memory_order_acq_rel);
+  if (!observer || prev == observer) return;
+  std::string pending;
+  {
+    Session& s = session();
+    std::lock_guard<std::mutex> lock(s.control);
+    if (s.state.load(std::memory_order_acquire) == TraceState::Armed &&
+        !s.pending_trigger_spec.empty()) {
+      pending = std::move(s.pending_trigger_spec);
+      s.pending_trigger_spec.clear();
+    }
+  }
+  if (!pending.empty()) {
+    observer(pending);
+  }
 }
 
 }  // namespace dxmt9::tracing

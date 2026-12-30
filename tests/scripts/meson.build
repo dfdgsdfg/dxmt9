@@ -541,12 +541,15 @@ test('dxmt9-symbolicate-xctrace-pe', python3,
      suite: ['scripts', 'cpu'],
      is_parallel: false)
 
-foreach tracing_test : ['harness', 'normalize', 'consumer', 'external', 'store']
+foreach tracing_test : ['harness', 'normalize', 'consumer', 'external', 'store', 'sidecar']
   test('dxmt9-tracing-' + tracing_test, python3,
        args: [join_paths(meson.project_source_root(),
               'tests/scripts/test_tracing_' + tracing_test + '.py')],
        suite: ['scripts', 'cpu'])
 endforeach
+test('dxmt9-trace-mcp-server', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_trace_mcp_server.py')],
+     suite: ['scripts', 'cpu'])
 foreach retention_test : ['retention_archive', 'trace_retention', 'retention_resolver']
   test('dxmt9-' + retention_test.replace('_', '-'), python3,
        args: [join_paths(meson.project_source_root(),

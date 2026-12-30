@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import uuid
@@ -1166,6 +1167,20 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
     if trace_profile is None and (supplemental_bundles or supplemental_artifacts):
         raise ValueError("supplemental observations require --trace")
     trace_run_id = uuid.uuid4().hex if trace_profile is not None else None
+    trace_trigger_list = list(getattr(args, "trace_trigger", None) or [])
+    trace_trigger_spec = ";".join(t.strip() for t in trace_trigger_list if t.strip()) or None
+    trace_sidecar_mode = getattr(args, "trace_sidecar", "off") or "off"
+    trace_sidecar_template = getattr(args, "trace_sidecar_template", "Time Profiler") or "Time Profiler"
+    trace_sidecar_window = int(getattr(args, "trace_sidecar_window", 10) or 10)
+    trace_sidecar_post_ms = int(getattr(args, "trace_sidecar_post_ms", 1000) or 0)
+    trace_sidecar_min_free_mb = getattr(args, "trace_sidecar_min_free_mb", None)
+    trace_require_fire = bool(getattr(args, "trace_require_fire", False))
+    if trace_profile is None and (trace_trigger_spec or trace_sidecar_mode != "off" or trace_require_fire):
+        raise ValueError("--trace-trigger / --trace-sidecar require --trace")
+    trace_control_socket: str | None = None
+    if trace_run_id is not None and (trace_trigger_spec or trace_sidecar_mode != "off"):
+        from scripts.tracing.control_client import run_control_socket_path
+        trace_control_socket = str(run_control_socket_path(trace_run_id))
     effective_trace_timeout = (
         getattr(args, "timeout", None)
         if getattr(args, "timeout", None) is not None else app.run_timeout_sec
@@ -1204,6 +1219,27 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         trace_window_error = "--trace-gpu-capacity requires overview, gpu-detail or --trace-include-metal"
     if gpu_requested and (gpu_capacity < 1 or gpu_capacity > 256):
         trace_window_error = "GPU timing capacity must be between 1 and 256"
+    sidecar_config_summary: dict[str, Any] | None = None
+    if trace_sidecar_mode != "off":
+        from scripts.tracing.tracing_sidecar import DEFAULT_MIN_FREE_MB, preflight_xctrace
+        eff_min_free = DEFAULT_MIN_FREE_MB if trace_sidecar_min_free_mb is None else int(trace_sidecar_min_free_mb)
+        if trace_sidecar_mode == "window-pretrigger":
+            if trace_sidecar_window <= 0:
+                trace_window_error = "--trace-sidecar-window must be positive"
+            elif trace_sidecar_post_ms < 0 or trace_sidecar_post_ms >= trace_sidecar_window * 1000:
+                trace_window_error = "--trace-sidecar-post-ms must satisfy 0 <= post_ms < window * 1000"
+        if eff_min_free < 0:
+            trace_window_error = "--trace-sidecar-min-free-mb must be nonnegative"
+        sidecar_config_summary = {
+            "mode": trace_sidecar_mode,
+            "template": trace_sidecar_template,
+            "window_sec": trace_sidecar_window if trace_sidecar_mode == "window-pretrigger" else None,
+            "post_trigger_ms": trace_sidecar_post_ms if trace_sidecar_mode == "window-pretrigger" else None,
+            "min_free_mb": eff_min_free,
+            "require_fire": trace_require_fire,
+            "pretrigger_recorder_active": trace_sidecar_mode == "window-pretrigger",
+            "control_socket": trace_control_socket,
+        }
     if getattr(args, "trace_dry_run", False):
         if trace_profile is None:
             raise ValueError("--trace-dry-run requires --trace-profile")
@@ -1227,8 +1263,20 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                                       drain_mode=getattr(args, "trace_drain_mode", "deferred"),
                                       batch_events=getattr(args, "trace_batch_events", 64),
                                       service_interval_ms=getattr(args, "trace_service_interval_ms", 10),
-                                      transport_events=getattr(args, "trace_transport_events", 16_384))
+                                      transport_events=getattr(args, "trace_transport_events", 16_384),
+                                      trigger_spec=trace_trigger_spec,
+                                      control_socket=trace_control_socket)
                    if trace_profile.name != "baseline" and not trace_window_error else None)
+        sidecar_preflight = None
+        if sidecar_config_summary is not None and not trace_window_error:
+            from scripts.tracing.tracing_sidecar import preflight_xctrace
+            sidecar_preflight = preflight_xctrace(
+                template=trace_sidecar_template,
+                output_path=paths["xctrace_trace"],
+                min_free_mb=sidecar_config_summary["min_free_mb"],
+            )
+            if not sidecar_preflight["ok"]:
+                trace_window_error = "sidecar preflight failed: " + "; ".join(sidecar_preflight["errors"])
         source = source_identity(REPO_ROOT)
         provenance_error = None
         if not source.get("available") or not source.get("content_identity_complete"):
@@ -1238,6 +1286,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             trace_profile, request, request_path=paths["request"],
             receipt_path=paths["receipt"],
             requested_pe=getattr(args, "trace_include_pe", False),
+            trigger_spec=trace_trigger_spec,
+            control_socket=trace_control_socket,
         )
         print(json.dumps({
             "app": app.name, "profile": trace_profile.frozen_config(),
@@ -1248,6 +1298,9 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             "paths": {name: str(path) for name, path in paths.items()},
             "request": request, "runtime": resolved_runtime,
             "observer_config": launch_trace_config,
+            "trigger_spec": trace_trigger_spec,
+            "sidecar": sidecar_config_summary,
+            "sidecar_preflight": sidecar_preflight,
             "source": source, "will_launch": False,
             "supplemental_bundles": supplemental_bundles,
             "supplemental_artifacts": supplemental_artifacts,
@@ -1315,13 +1368,17 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                                drain_mode=getattr(args, "trace_drain_mode", "deferred"),
                                batch_events=getattr(args, "trace_batch_events", 64),
                                service_interval_ms=getattr(args, "trace_service_interval_ms", 10),
-                               transport_events=getattr(args, "trace_transport_events", 16_384))
+                               transport_events=getattr(args, "trace_transport_events", 16_384),
+                               trigger_spec=trace_trigger_spec,
+                               control_socket=trace_control_socket)
             if trace_profile.name != "baseline" and not trace_window_error else None
         )
         launch_trace_config = trace_launch_configuration(
             trace_profile, trace_request,
             request_path=trace_paths["request"], receipt_path=trace_paths["receipt"],
             requested_pe=getattr(args, "trace_include_pe", False),
+            trigger_spec=trace_trigger_spec,
+            control_socket=trace_control_socket,
         )
         profile_value = trace_profile.frozen_config()
         trace_manifest = {
@@ -1340,6 +1397,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             ).hexdigest(),
             "request": trace_request,
             "observer_config": launch_trace_config,
+            "trigger_spec": trace_trigger_spec,
+            "sidecar": sidecar_config_summary,
             "host": host_identity(),
             "source": trace_source,
             "app": {"name": app.name, "binary": str(binary_path),
@@ -1758,6 +1817,39 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             env=env,
         )
 
+        sidecar_thread: threading.Thread | None = None
+        sidecar_stop = threading.Event()
+        sidecar_receipt_holder: dict[str, Any] = {}
+        if (sidecar_config_summary is not None and trace_paths is not None
+                and trace_control_socket is not None):
+            from scripts.tracing.tracing_sidecar import SidecarConfig, run_sidecar
+            ctl_parent = Path(trace_control_socket).parent
+            ctl_parent.mkdir(parents=True, exist_ok=True)
+            ctl_parent.chmod(0o700)
+            sc_cfg = SidecarConfig(
+                socket_path=Path(trace_control_socket),
+                output_trace=trace_paths["xctrace_trace"],
+                receipt_path=trace_paths["sidecar_receipt"],
+                mode=trace_sidecar_mode,
+                template=trace_sidecar_template,
+                window_sec=trace_sidecar_window,
+                post_trigger_ms=trace_sidecar_post_ms,
+                duration_ms=trace_duration_ms or 5000,
+                min_free_mb=sidecar_config_summary["min_free_mb"],
+                run_id=trace_run_id or "",
+                attempt_id=trace_attempt_id or "",
+                require_fire=trace_require_fire,
+            )
+
+            def _sidecar_worker() -> None:
+                try:
+                    sidecar_receipt_holder["receipt"] = run_sidecar(sc_cfg, stop_event=sidecar_stop)
+                except Exception as exc:  # noqa: BLE001
+                    sidecar_receipt_holder["error"] = str(exc)
+
+            sidecar_thread = threading.Thread(target=_sidecar_worker, daemon=True)
+            sidecar_thread.start()
+
         with log_path.open("wb") as log_fp:
             process_started_at = time.monotonic()
             process = subprocess.Popen(
@@ -1810,6 +1902,9 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             finally:
                 process_finished_at = time.monotonic()
                 log_fp.flush()
+                if sidecar_thread is not None:
+                    sidecar_stop.set()
+                    sidecar_thread.join(timeout=45.0)
 
         if benchmark_result_plan is not None:
             benchmark_result_payload = collect_benchmark_result_files(
@@ -2121,6 +2216,45 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                     "errors": trace_result["errors"] if trace_result else ["receipt_not_verified"],
                     "workload_status_independent": True,
                 })
+            if sidecar_config_summary is not None:
+                sc_receipt = sidecar_receipt_holder.get("receipt")
+                if sc_receipt is not None:
+                    trace_manifest["sidecar"] = sc_receipt  # type: ignore[index]
+                    result["trace"]["sidecar"] = {
+                        "status": sc_receipt.get("status"),
+                        "trigger_outcome": sc_receipt.get("trigger_outcome"),
+                        "collector_status": sc_receipt.get("collector_status"),
+                        "pretrigger_recorder_active": sc_receipt.get("pretrigger_recorder_active"),
+                        "receipt": str(trace_paths["sidecar_receipt"]),
+                    }
+                    if sc_receipt.get("output_trace_sha256"):
+                        trace_manifest["supplemental_artifacts"].append({  # type: ignore[index]
+                            "role": "xctrace-sidecar",
+                            "path": str(trace_paths["xctrace_trace"]),
+                            "sha256": sc_receipt["output_trace_sha256"],
+                            "format": "instruments-trace",
+                            "collector": "xctrace-sidecar",
+                            "reason": "triggered xctrace sidecar capture",
+                        })
+                    sc_ok = sc_receipt.get("status") == "complete" or (
+                        sc_receipt.get("status") == "not_fired" and not trace_require_fire
+                    )
+                    if not sc_ok:
+                        result["trace"]["qualified"] = False
+                        result["failures"].append({
+                            "type": "trace_sidecar",
+                            "status": sc_receipt.get("status"),
+                            "reason": sc_receipt.get("reason") or sidecar_receipt_holder.get("error"),
+                            "workload_status_independent": True,
+                        })
+                else:
+                    result["trace"]["qualified"] = False
+                    result["failures"].append({
+                        "type": "trace_sidecar",
+                        "status": "failed",
+                        "reason": sidecar_receipt_holder.get("error", "sidecar_receipt_missing"),
+                        "workload_status_independent": True,
+                    })
 
         result["status"] = "pass" if not result["failures"] else "fail"
         if trace_manifest is not None and trace_paths is not None:
@@ -2287,6 +2421,20 @@ def main() -> int:
                             help="Asynchronous worker partial-batch service interval.")
     run_parser.add_argument("--trace-transport-events", type=int, default=16_384,
                             help="Bounded asynchronous transport event capacity.")
+    run_parser.add_argument("--trace-trigger", action="append", default=[],
+                            help="Declarative trigger rule string (repeatable; semicolon-joined).")
+    run_parser.add_argument("--trace-sidecar", choices=("off", "attach-on-trigger", "window-pretrigger"),
+                            default="off", help="External xctrace sidecar capture mode.")
+    run_parser.add_argument("--trace-sidecar-template", default="Time Profiler",
+                            help="Instruments template for external xctrace sidecar.")
+    run_parser.add_argument("--trace-sidecar-window", type=int, default=10,
+                            help="Pre-trigger rolling window seconds for window-pretrigger mode.")
+    run_parser.add_argument("--trace-sidecar-post-ms", type=int, default=1000,
+                            help="Post-trigger tail milliseconds before SIGINT in window-pretrigger mode.")
+    run_parser.add_argument("--trace-sidecar-min-free-mb", type=int, default=None,
+                            help="Override minimum free disk space guard in MiB (default 4096).")
+    run_parser.add_argument("--trace-require-fire", action="store_true",
+                            help="Fail tracing gate if no trigger fires before workload exit.")
     run_parser.add_argument("--wine-root", help="Wine runtime root")
     run_parser.add_argument("--wine-bin", help="Wine executable path")
     run_parser.add_argument(

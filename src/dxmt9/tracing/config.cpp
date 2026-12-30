@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "trigger_policy.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include <algorithm>
 #include <cctype>
@@ -394,7 +395,9 @@ bool absolute_path(const std::string& path) {
 }
 }  // namespace
 
-std::expected<ParsedConfig, std::string> parse_request(const std::string& request_path) noexcept {
+std::expected<ParsedConfig, std::string> parse_request(
+    const std::string& request_path, const char* override_pftrace,
+    const char* override_receipt, const char* override_raw) noexcept {
   try {
     ParsedConfig output;
     std::ifstream input(request_path, std::ios::binary);
@@ -491,6 +494,8 @@ std::expected<ParsedConfig, std::string> parse_request(const std::string& reques
         return std::unexpected(std::string("qualification_policy.max_clock_error_ns is invalid"));
       }
     }
+    if (override_pftrace) output.pftrace_path = override_pftrace;
+    if (override_receipt) output.receipt_path = override_receipt;
     if (!absolute_path(output.pftrace_path) || !absolute_path(output.receipt_path)) {
       return std::unexpected(std::string("output paths must be absolute"));
     }
@@ -499,7 +504,7 @@ std::expected<ParsedConfig, std::string> parse_request(const std::string& reques
     };
     output.pftrace_path = normalize(output.pftrace_path);
     output.receipt_path = normalize(output.receipt_path);
-    output.raw_path = output.pftrace_path + ".raw.jsonl";
+    output.raw_path = override_raw ? normalize(override_raw) : (output.pftrace_path + ".raw.jsonl");
     if (output.pftrace_path == output.receipt_path || output.raw_path == output.receipt_path ||
         output.pftrace_path == request_path || output.receipt_path == request_path) {
       return std::unexpected(std::string("request, receipt, raw trace and pftrace paths collide"));
@@ -523,6 +528,28 @@ std::expected<ParsedConfig, std::string> parse_request(const std::string& reques
           !bool_field(*gpu, "calibration", output.gpu_calibration)) {
         return std::unexpected(std::string("gpu timing configuration is missing or invalid"));
       }
+    }
+    if (const Json* trigger_value = field(*object, "trigger_spec")) {
+      const auto* text = std::get_if<std::string>(&trigger_value->value);
+      if (!text || trigger_value->number) {
+        return std::unexpected(std::string("trigger_spec must be a string"));
+      }
+      if (!text->empty()) {
+        std::array<TriggerRule, kMaxTriggerRules> parsed_rules{};
+        size_t rule_count = 0u;
+        if (!parse_trigger_spec_string(*text, parsed_rules, rule_count)) {
+          return std::unexpected(std::string("trigger_spec syntax is invalid"));
+        }
+        output.trigger_spec = *text;
+        output.wait_for_trigger = true;
+      }
+    }
+    if (const Json* socket_value = field(*object, "control_socket")) {
+      const auto* text = std::get_if<std::string>(&socket_value->value);
+      if (!text || socket_value->number || (!text->empty() && !absolute_path(*text))) {
+        return std::unexpected(std::string("control_socket must be an absolute path string"));
+      }
+      output.control_socket = *text;
     }
     return output;
   } catch (...) {

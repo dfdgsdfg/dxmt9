@@ -48,6 +48,21 @@ std::atomic<bool>& hudMetricsFlag() noexcept {
   return value;
 }
 
+std::atomic<bool>& triggerMetricsFlag() noexcept {
+  static std::atomic<bool> value{false};
+  return value;
+}
+
+std::atomic<std::uint64_t>& recentGpuCbPeakNs() noexcept {
+  static std::atomic<std::uint64_t> value{0};
+  return value;
+}
+
+std::atomic<std::uint64_t>& coldAsyncPresentHitches() noexcept {
+  static std::atomic<std::uint64_t> value{0};
+  return value;
+}
+
 std::atomic<std::uint64_t>& coldPipelineBuilds() noexcept {
   static std::atomic<std::uint64_t> value{0};
   return value;
@@ -158,7 +173,8 @@ void ensureRegistered() {
 }
 
 void add(std::atomic<std::uint64_t>& counter, std::uint64_t value = 1) {
-  if (!enabled() && !hudMetricsFlag().load(std::memory_order_relaxed)) {
+  if (!enabled() && !hudMetricsFlag().load(std::memory_order_relaxed) &&
+      !triggerMetricsFlag().load(std::memory_order_relaxed)) {
     return;
   }
   counter.fetch_add(value, std::memory_order_relaxed);
@@ -303,6 +319,21 @@ bool enabled() {
 
 void setHudMetricsEnabled(bool active) noexcept {
   hudMetricsFlag().store(active, std::memory_order_relaxed);
+}
+
+void setTriggerMetricsEnabled(bool active) noexcept {
+  triggerMetricsFlag().store(active, std::memory_order_relaxed);
+  if (!active) {
+    recentGpuCbPeakNs().store(0u, std::memory_order_relaxed);
+  }
+}
+
+std::uint64_t exchangeRecentGpuCbPeakNs() noexcept {
+  return recentGpuCbPeakNs().exchange(0u, std::memory_order_relaxed);
+}
+
+std::uint64_t readColdAsyncPresentHitchCount() noexcept {
+  return coldAsyncPresentHitches().load(std::memory_order_relaxed);
 }
 
 void countStretchBlitCopy() {
@@ -625,6 +656,13 @@ void publishDrawCounters(DrawCounters& delta) {
 }
 
 void countGpuCommandBufferTime(std::uint64_t nanoseconds) {
+  if (triggerMetricsFlag().load(std::memory_order_relaxed)) {
+    auto& peak = recentGpuCbPeakNs();
+    auto current = peak.load(std::memory_order_relaxed);
+    while (current < nanoseconds &&
+           !peak.compare_exchange_weak(current, nanoseconds, std::memory_order_relaxed)) {
+    }
+  }
   add(counters().gpuCommandBufferTimeNs, nanoseconds);
   add(counters().gpuCommandBufferTimeSamples);
   updateMax(counters().gpuCommandBufferTimeMaxNs, nanoseconds);
@@ -1287,6 +1325,7 @@ void countPresentSetPropsWait(std::uint64_t nanoseconds) {
 }
 
 void countAsyncPresentHitch(std::uint8_t causeCode, std::uint64_t intervalNs) noexcept {
+  coldAsyncPresentHitches().fetch_add(1u, std::memory_order_relaxed);
   auto& c = counters();
   add(c.asyncPresentHitches);
   switch (causeCode) {

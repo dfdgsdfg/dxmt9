@@ -25,6 +25,7 @@
 #include "perf/dxmt9_queue.hpp"
 #include "resources/heap/dxmt9_residency_set.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
+#include "tracing/dxmt9_trace_triggers.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
 #include "config/runtime_config.hpp"
@@ -1534,6 +1535,24 @@ Presenter::EncodeResult Presenter::encodePreparedCommandsMetal4(
     }
 
     result.encoded = true;
+    if (tracing::triggers_active()) {
+      const perf::CounterSnapshot curr = perf::snapshot();
+      tracing::TriggerPresentSample sample{};
+      sample.now_ns = tracing::now_ns();
+      sample.frame_ordinal = curr.presentEncoded;
+      sample.cb_gpu_peak_ns = perf::exchangeRecentGpuCbPeakNs();
+      sample.refresh_hz = safeRefreshHzU32(prepared.displayCaps.refreshHz);
+      sample.draw_calls = curr.drawCalls;
+      sample.render_pass_begin = curr.renderPassBegin;
+      sample.command_buffers = curr.commandBuffers;
+      sample.present_encoded = curr.presentEncoded;
+      sample.present_acquire_wait_ns = curr.presentAcquireWaitNs;
+      sample.gpu_cb_time_ns = curr.gpuCommandBufferTimeNs;
+      sample.gpu_cb_errors = curr.gpuCommandBufferErrors;
+      sample.pipeline_builds = perf::readColdPipelineBuildCount();
+      sample.async_present_hitches = perf::readColdAsyncPresentHitchCount();
+      tracing::evaluate_present_triggers(sample);
+    }
     if (hud_.active()) {
       HudPresentSnapshot snap{};
       if (outPresent.usedAsyncLatestFrame) {

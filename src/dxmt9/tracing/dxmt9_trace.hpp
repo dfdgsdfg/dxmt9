@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace dxmt9::trace::gpu {
 struct Calibration;
@@ -257,6 +258,20 @@ bool emit_batch_captured(std::span<const TraceEvent> events, uint64_t generation
 // requires the matching durable completion proof, whose I/O may still be pending.
 bool stop_and_finalize() noexcept;
 bool stop_and_finalize(uint64_t expected_generation) noexcept;
+// Wakes an Armed trigger-waiting session (or rearms a Sealed multi-fire session
+// with unique per-fire output paths when mayRearmDiagnostic permits).
+bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rule_id,
+                           uint8_t kind) noexcept;
+
+// Cold observer registration hooks keep dxmt9_trace strictly below the trigger
+// coordinator and control plane (no upward includes inside Layer 1).
+using CaptureStateObserver = void (*)(const char* state_name, uint64_t generation, bool collecting,
+                                      uint32_t duration_ms, bool failed, const char* pftrace_path,
+                                      const char* receipt_path) noexcept;
+using TriggerSpecArmObserver = void (*)(std::string_view trigger_spec) noexcept;
+void register_capture_state_observer(CaptureStateObserver observer) noexcept;
+void register_trigger_spec_arm_observer(TriggerSpecArmObserver observer) noexcept;
+
 void record_loss(uint32_t reason, uint64_t count = 1) noexcept;
 
 }  // namespace dxmt9::tracing
