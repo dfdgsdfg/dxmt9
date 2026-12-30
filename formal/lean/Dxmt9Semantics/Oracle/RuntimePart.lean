@@ -207,6 +207,27 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{bool01 ca} {bool01 ev} {st.toNat} {hr} {bool01 ok}"
         | _, _, _, _, _, _ => "ERR"
       else "ERR"
+    | "TRACE_TRIG" =>
+      -- TRACE_TRIG <refreshHz> <obs> <thr> <mode> <cbNs> <fires> <maxF> <nowNs> <lastNs> <coolMs> <matched01> <prevStr> <consec> <hasLast01> <lastOrd> <curOrd>
+      --   -> <budgetNs> <cmp01> <ratio01> <canFire01> <nextStr> <nextHitchStr> <shouldFire01>
+      if toks.size == 17 then
+        match toks[1]!.toNat?, toks[2]!.toNat?, toks[3]!.toNat?, toks[4]!.toNat?,
+              toks[5]!.toNat?, toks[6]!.toNat?, toks[7]!.toNat?, toks[8]!.toNat?,
+              toks[9]!.toNat?, toks[10]!.toNat?, toks[11]!.toNat?, toks[12]!.toNat?,
+              toks[13]!.toNat?, toks[14]!.toNat?, toks[15]!.toNat?, toks[16]!.toNat? with
+        | some hz, some obs, some thr, some mode, some cbNs, some fires, some maxF,
+          some nowNs, some lastNs, some coolMs, some matched, some prevStr, some consec,
+          some hasLast, some lastOrd, some curOrd =>
+          let bNs := triggerRefreshBudgetNs hz
+          let cmp := triggerCompareValue obs thr mode
+          let rat := triggerCompareRefreshBudgetRatio cbNs bNs thr
+          let cf := triggerCanFireNow fires maxF nowNs lastNs coolMs
+          let ns := triggerNextStreak (matched != 0) prevStr
+          let nhs := triggerNextHitchStreak (hasLast != 0) lastOrd curOrd prevStr
+          let sf := triggerShouldFireOnStreak ns consec
+          s!"{bNs} {bool01 cmp} {bool01 rat} {bool01 cf} {ns} {nhs} {bool01 sf}"
+        | _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => "ERR"
+      else "ERR"
     | "TBDR_PASS" =>
       -- TBDR_PASS <rects> <scEn01> <scCov01> <vpCov01> <req> <back> <open01> <pres01> <sameDs01> <reason> <hasPend01> <presAtt01> <hzEp> <wtEp> <isW01>
       --   -> <coalesce01> <discardMask> <flush01> <wait01> <vis01>

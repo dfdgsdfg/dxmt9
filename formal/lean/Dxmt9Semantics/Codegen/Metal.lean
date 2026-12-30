@@ -2086,6 +2086,18 @@ def emitTracingPolicyTablesHeader : String :=
         as "triggerShouldFireOnStreak"
         (nextStreak : "std::uint32_t", consecutiveFrames : "std::uint32_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerCompareRefreshBudgetRatio
+        as "triggerCompareRefreshBudgetRatio"
+        (cbGpuPeakNs : "std::uint64_t", budgetNs : "std::uint64_t",
+         thresholdPermille : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerNextHitchStreak
+        as "triggerNextHitchStreak"
+        (hasLastOrdinal : "bool", lastOrdinal : "std::uint64_t",
+         curOrdinal : "std::uint64_t", prevStreak : "std::uint32_t") -> "std::uint32_t"
+        wide64
+    , ""
     , "}  // namespace dxmt9::tracing::generated"
     ]
 

@@ -68,10 +68,39 @@ std::string stripCommentAndQuotes(std::string_view line, bool* unclosedQuote = n
 
 std::string unquoteValue(std::string_view raw) {
   std::string trimmed = trimAscii(raw);
-  if (trimmed.size() >= 2 && trimmed.front() == '"' && trimmed.back() == '"') {
+  if (trimmed.size() >= 2 && ((trimmed.front() == '"' && trimmed.back() == '"') ||
+                              (trimmed.front() == '\'' && trimmed.back() == '\''))) {
     return trimmed.substr(1, trimmed.size() - 2);
   }
   return trimmed;
+}
+
+template <typename Fn>
+void forEachInlineConfigEntry(std::string_view inlineConfig, Fn&& fn) {
+  if (inlineConfig.empty()) return;
+  std::size_t start = 0u;
+  char activeQuote = '\0';
+  bool escaped = false;
+  for (std::size_t i = 0u; i < inlineConfig.size(); ++i) {
+    const char ch = inlineConfig[i];
+    if (activeQuote != '\0') {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == '\\' && activeQuote == '"') {
+        escaped = true;
+      } else if (ch == activeQuote) {
+        activeQuote = '\0';
+      }
+      continue;
+    }
+    if (ch == '"' || ch == '\'') {
+      activeQuote = ch;
+    } else if (ch == ';') {
+      fn(inlineConfig.substr(start, i - start));
+      start = i + 1u;
+    }
+  }
+  fn(inlineConfig.substr(start));
 }
 
 std::optional<bool> parseBoolValue(std::string_view raw) {
@@ -926,22 +955,15 @@ std::string resolveExplicitProfileOverride(const std::vector<IniEntry>& globalEn
   for (const auto& entry : exeEntries) {
     maybeUpdate(entry.key, entry.value);
   }
-  if (!inlineConfig.empty()) {
-    std::size_t pos = 0;
-    while (pos <= inlineConfig.size()) {
-      const auto semi = inlineConfig.find(';', pos);
-      const std::size_t end = (semi == std::string_view::npos) ? inlineConfig.size() : semi;
-      const std::string item = trimAscii(inlineConfig.substr(pos, end - pos));
-      if (!item.empty()) {
-        const auto eq = item.find('=');
-        if (eq != std::string::npos && eq > 0) {
-          maybeUpdate(std::string_view(item).substr(0, eq), std::string_view(item).substr(eq + 1));
-        }
+  forEachInlineConfigEntry(inlineConfig, [&](std::string_view rawItem) {
+    const std::string item = trimAscii(rawItem);
+    if (!item.empty()) {
+      const auto eq = item.find('=');
+      if (eq != std::string::npos && eq > 0) {
+        maybeUpdate(std::string_view(item).substr(0, eq), std::string_view(item).substr(eq + 1));
       }
-      if (semi == std::string_view::npos) break;
-      pos = semi + 1;
     }
-  }
+  });
   if (envLookup) {
     if (const auto envVal = envLookup("DXMT9_APP_PROFILE"); envVal && !envVal->empty()) {
       maybeUpdate("dxmt9.appProfile", *envVal);
@@ -956,11 +978,8 @@ void applyInlineConfig(RuntimeConfig& cfg, std::string_view inlineConfig,
     return;
   }
   std::vector<IniEntry> deferredMaxFrameRate;
-  std::size_t pos = 0;
-  while (pos <= inlineConfig.size()) {
-    const auto semi = inlineConfig.find(';', pos);
-    const std::size_t end = (semi == std::string_view::npos) ? inlineConfig.size() : semi;
-    const std::string item = trimAscii(inlineConfig.substr(pos, end - pos));
+  forEachInlineConfigEntry(inlineConfig, [&](std::string_view rawItem) {
+    const std::string item = trimAscii(rawItem);
     if (!item.empty()) {
       const auto eq = item.find('=');
       if (eq == std::string::npos || eq == 0) {
@@ -975,11 +994,7 @@ void applyInlineConfig(RuntimeConfig& cfg, std::string_view inlineConfig,
         }
       }
     }
-    if (semi == std::string_view::npos) {
-      break;
-    }
-    pos = semi + 1;
-  }
+  });
   for (const auto& entry : deferredMaxFrameRate) {
     applyKeyValue(cfg, entry.key, entry.value, warnings);
   }
@@ -1480,25 +1495,18 @@ std::optional<std::string> lookupAuxiliaryConfigValue(std::string_view key,
     }
   }
   const std::string inlineCfg = getenvString("DXMT9_CONFIG");
-  if (!inlineCfg.empty()) {
-    std::size_t start = 0u;
-    while (start <= inlineCfg.size()) {
-      const std::size_t sep = inlineCfg.find(';', start);
-      const std::string item = trimAscii(
-          inlineCfg.substr(start, sep == std::string::npos ? std::string::npos : sep - start));
-      if (!item.empty()) {
-        const std::size_t eq = item.find('=');
-        if (eq != std::string::npos) {
-          const std::string k = str::toLowerAscii(trimAscii(item.substr(0u, eq)));
-          if (k == keyLower) {
-            result = unquoteValue(item.substr(eq + 1u));
-          }
+  forEachInlineConfigEntry(inlineCfg, [&](std::string_view rawItem) {
+    const std::string item = trimAscii(rawItem);
+    if (!item.empty()) {
+      const std::size_t eq = item.find('=');
+      if (eq != std::string::npos) {
+        const std::string k = str::toLowerAscii(trimAscii(item.substr(0u, eq)));
+        if (k == keyLower) {
+          result = unquoteValue(item.substr(eq + 1u));
         }
       }
-      if (sep == std::string::npos) break;
-      start = sep + 1u;
     }
-  }
+  });
   return result;
 }
 

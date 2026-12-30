@@ -197,14 +197,7 @@ size_t TriggerEvaluator::evaluate_present(const TriggerPresentSample& sample,
   for (size_t i = 0u; i < rule_count_; ++i) {
     const TriggerRule& rule = rules_[i];
     RuleState& state = states_[i];
-    if (rule.kind == TriggerKind::Manual) continue;
-    if (rule.kind == TriggerKind::PresentHitch) {
-      if (!state.hitch_seen_since_present) {
-        state.streak = 0u;
-      }
-      state.hitch_seen_since_present = false;
-      continue;
-    }
+    if (rule.kind == TriggerKind::Manual || rule.kind == TriggerKind::PresentHitch) continue;
     if (!can_fire_now(rule, state, sample.now_ns)) {
       state.streak = 0u;
       continue;
@@ -225,10 +218,13 @@ size_t TriggerEvaluator::evaluate_present(const TriggerPresentSample& sample,
         break;
       case TriggerKind::GpuTimeMs:
         if (rule.comparison_mode == TriggerCompareMode::RefreshBudgetRatioGt) {
-          const __uint128_t lhs = static_cast<__uint128_t>(sample.cb_gpu_peak_ns) * 1000u;
-          const __uint128_t rhs = static_cast<__uint128_t>(budget_ns) * rule.threshold;
-          observed = budget_ns > 0u ? static_cast<uint64_t>(lhs / budget_ns) : 0u;
-          matched = lhs > rhs;
+          observed =
+              budget_ns > 0u
+                  ? static_cast<uint64_t>(
+                        (static_cast<__uint128_t>(sample.cb_gpu_peak_ns) * 1000u) / budget_ns)
+                  : 0u;
+          matched = generated::triggerCompareRefreshBudgetRatio(sample.cb_gpu_peak_ns, budget_ns,
+                                                                rule.threshold);
         } else {
           observed = sample.cb_gpu_peak_ns / 1000ull;
           matched = compare_value(observed, rule.threshold, rule.comparison_mode);
@@ -288,12 +284,17 @@ size_t TriggerEvaluator::evaluate_hitch(uint8_t hitch_cause, uint64_t interval_n
         rule.threshold == 0u || rule.threshold == 0xFFu || (rule.threshold & cause_bit) != 0u;
     if (!mask_matches) {
       state.streak = 0u;
+      state.has_last_hitch_ordinal = false;
       continue;
     }
-    state.streak = generated::triggerNextStreak(true, state.streak);
-    state.hitch_seen_since_present = true;
+    const uint32_t next_streak = generated::triggerNextHitchStreak(
+        state.has_last_hitch_ordinal, state.last_hitch_ordinal, frame_ordinal, state.streak);
+    state.has_last_hitch_ordinal = true;
+    state.last_hitch_ordinal = frame_ordinal;
+    state.streak = next_streak;
     if (!generated::triggerShouldFireOnStreak(state.streak, rule.consecutive_frames)) continue;
     state.streak = 0u;
+    state.has_last_hitch_ordinal = false;
     ++state.fires;
     state.last_fire_ns = now_ns;
     if (fired < out_fires.size()) {

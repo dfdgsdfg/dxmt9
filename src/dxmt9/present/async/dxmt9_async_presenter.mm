@@ -213,6 +213,7 @@ void AsyncPresenter::runLoop() {
   perf::CounterSnapshot prevSnap = perf::snapshot();
   std::uint64_t lastSeenGen = ring->generation();
   std::uint64_t lastDrawableNilRecordNs = 0u;
+  auto presentedOrdinal = std::make_shared<std::atomic<std::uint64_t>>(0u);
   const std::uint64_t traceOwner = tracing::owner_id(this);
   for (;;) {
     const std::uint64_t waitStartNs = static_cast<std::uint64_t>(CACurrentMediaTime() * 1.0e9);
@@ -263,7 +264,9 @@ void AsyncPresenter::runLoop() {
             const auto cause = AsyncPresentHitchCause::DrawableNil;
             perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), waitReadyNs);
             if (tracing::triggers_active()) {
-              tracing::observe_present_hitch(static_cast<std::uint8_t>(cause), waitReadyNs);
+              const std::uint64_t ord =
+                  presentedOrdinal->fetch_add(1u, std::memory_order_relaxed) + 1u;
+              tracing::observe_present_hitch(static_cast<std::uint8_t>(cause), waitReadyNs, ord);
             }
             flight::record(flight::EventKind::PresentHitch,
                            packHitchPairU32(0u, waitReadyNs / 1000u), 0u, 0u,
@@ -345,6 +348,8 @@ void AsyncPresenter::runLoop() {
             const auto obs =
                 deadline->observePresented(static_cast<std::uint64_t>(pt * 1.0e9), targetVsyncNs);
             if (obs.hadAnchor) {
+              const std::uint64_t ord =
+                  presentedOrdinal->fetch_add(1u, std::memory_order_relaxed) + 1u;
               const AsyncPresentHitchSample sample{
                   .periodNs = obs.periodNs,
                   .presentedDeltaNs = obs.presentedDeltaNs,
@@ -362,7 +367,7 @@ void AsyncPresenter::runLoop() {
                     obs.presentedDeltaNs > waitReadyNs ? obs.presentedDeltaNs : waitReadyNs;
                 perf::countAsyncPresentHitch(static_cast<std::uint8_t>(cause), intervalNs);
                 if (tracing::triggers_active()) {
-                  tracing::observe_present_hitch(static_cast<std::uint8_t>(cause), intervalNs);
+                  tracing::observe_present_hitch(static_cast<std::uint8_t>(cause), intervalNs, ord);
                 }
                 flight::record(flight::EventKind::PresentHitch,
                                packHitchPairU32(obs.presentedDeltaNs / 1000u, waitReadyNs / 1000u),

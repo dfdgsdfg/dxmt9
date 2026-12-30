@@ -14,6 +14,7 @@ struct Owner {
 std::array<Owner, 256> owners;
 std::atomic<uint64_t> nextOwner{1};
 std::atomic<uint64_t> nextObservation{1};
+std::atomic<bool> rearmableOwnerTracking{false};
 std::mutex ownerMutex;
 }  // namespace
 
@@ -21,7 +22,7 @@ void register_owner(const void* owner) noexcept {
   if (!owner) return;
   std::lock_guard lock(ownerMutex);
   const uint64_t generation = traceOwnerRegistrationGeneration.load(std::memory_order_acquire);
-  if (!generation) return;
+  if (!generation && !rearmableOwnerTracking.load(std::memory_order_acquire)) return;
   for (auto& entry : owners) {
     if (entry.address.load(std::memory_order_relaxed) == owner) return;
   }
@@ -39,11 +40,13 @@ void register_owner(const void* owner) noexcept {
 
 void enable_owner_registration(uint64_t generation) noexcept {
   std::lock_guard lock(ownerMutex);
+  rearmableOwnerTracking.store(false, std::memory_order_release);
   traceOwnerRegistrationGeneration.store(generation, std::memory_order_release);
 }
 
 void rebind_owners_to_generation(uint64_t generation) noexcept {
   std::lock_guard lock(ownerMutex);
+  rearmableOwnerTracking.store(false, std::memory_order_release);
   traceOwnerRegistrationGeneration.store(generation, std::memory_order_release);
   for (auto& entry : owners) {
     if (entry.address.load(std::memory_order_relaxed) != nullptr) {
@@ -52,8 +55,15 @@ void rebind_owners_to_generation(uint64_t generation) noexcept {
   }
 }
 
+void suspend_owner_registration_for_rearm() noexcept {
+  std::lock_guard lock(ownerMutex);
+  rearmableOwnerTracking.store(true, std::memory_order_release);
+  traceOwnerRegistrationGeneration.store(0, std::memory_order_release);
+}
+
 void disable_owner_registration() noexcept {
   std::lock_guard lock(ownerMutex);
+  rearmableOwnerTracking.store(false, std::memory_order_release);
   traceOwnerRegistrationGeneration.store(0, std::memory_order_release);
 }
 
@@ -73,7 +83,7 @@ void unregister_owner(const void* owner) noexcept {
     last = removed;
     for (auto& entry : owners)
       if (entry.address.load(std::memory_order_relaxed)) last = false;
-    if (last) {
+    if (last && ownerGeneration != 0) {
       uint64_t expected = traceOwnerRegistrationGeneration.load(std::memory_order_acquire);
       if (expected == ownerGeneration)
         (void)traceOwnerRegistrationGeneration.compare_exchange_strong(
@@ -82,7 +92,7 @@ void unregister_owner(const void* owner) noexcept {
   }
   // Called after the device's normal replay/queue teardown, outside its locks.
   // Short workloads close before the duration controller's deadline.
-  if (last) (void)stop_and_finalize(ownerGeneration);
+  if (last && ownerGeneration != 0) (void)stop_and_finalize(ownerGeneration);
 }
 
 uint64_t next_observation_id() noexcept {

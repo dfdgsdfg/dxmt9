@@ -272,6 +272,60 @@ def attempt_paths(output_dir: Path, run_id: str) -> dict[str, Path]:
     }
 
 
+def _stem_without_suffix(name: str, suffix: str) -> str:
+    return name[:-len(suffix)] if name.endswith(suffix) else name
+
+
+def discover_multifire_artifacts(paths: dict[str, Path]) -> list[dict[str, Any]]:
+    """Discover sibling `.fire-NNN.*` multi-fire capture artifacts deterministically."""
+    root = paths["root"]
+    if not root.is_dir():
+        return []
+    pf_stem = _stem_without_suffix(paths["pftrace"].name, ".pftrace")
+    rc_stem = _stem_without_suffix(paths["receipt"].name, ".json")
+    patterns = (
+        (re.compile(rf"^{re.escape(pf_stem)}\.fire-([0-9]{{3,}})\.pftrace$"), "engine-trace-fire", 0),
+        (re.compile(rf"^{re.escape(pf_stem)}\.fire-([0-9]{{3,}})\.pftrace\.raw\.jsonl$"), "engine-raw-events-fire", 1),
+        (re.compile(rf"^{re.escape(pf_stem)}\.fire-([0-9]{{3,}})\.pftrace\.raw\.jsonl\.spool$"), "engine-raw-spool-fire", 2),
+        (re.compile(rf"^{re.escape(rc_stem)}\.fire-([0-9]{{3,}})\.json$"), "receipt-fire", 3),
+        (re.compile(rf"^{re.escape(rc_stem)}\.fire-([0-9]{{3,}})\.json\.completion\.json$"), "completion-proof-fire", 4),
+    )
+    found: list[tuple[int, int, str, Path]] = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            metadata = entry.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(metadata.st_mode):
+            continue
+        for pattern, role_prefix, role_order in patterns:
+            match = pattern.match(entry.name)
+            if match is not None:
+                fire_num = match.group(1)
+                found.append((int(fire_num), role_order, f"{role_prefix}-{fire_num}", entry))
+                break
+    found.sort(key=lambda item: (item[0], item[1], item[3].name))
+    rows: list[dict[str, Any]] = []
+    for _, _, role, path in found:
+        try:
+            metadata = path.lstat()
+            if not stat.S_ISREG(metadata.st_mode):
+                continue
+            rows.append({
+                "role": role,
+                "path": str(path),
+                "bytes": metadata.st_size,
+                "sha256": sha256_file(path),
+            })
+        except OSError:
+            continue
+    return rows
+
+
 def artifact_graph(paths: dict[str, Path]) -> list[dict[str, Any]]:
     """Return the content-addressed graph of artifacts available at seal time."""
     candidates = (
@@ -297,6 +351,7 @@ def artifact_graph(paths: dict[str, Path]) -> list[dict[str, Any]]:
                           "sha256": sha256_file(path)})
         except OSError:
             continue
+    graph.extend(discover_multifire_artifacts(paths))
     return graph
 
 

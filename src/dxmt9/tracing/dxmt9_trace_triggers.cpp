@@ -66,6 +66,7 @@ struct TriggerCoordinatorState {
   bool has_last_fire = false;
   TriggerFireRecord last_fire{};
   uint64_t last_frame_ordinal = 0u;
+  uint64_t fallback_hitch_ordinal = 0u;
   uint64_t last_hitch_notify_ns = 0u;
 
   std::atomic<FlightDumpHook> flight_dump_hook{nullptr};
@@ -284,7 +285,8 @@ void evaluate_present_triggers(const TriggerPresentSample& sample) noexcept {
   }
 }
 
-void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns) noexcept {
+void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns,
+                           uint64_t presented_ordinal) noexcept {
   if (!triggers_active() || cause_code == 0u) return;
   TriggerCoordinatorState& st = coordinator();
   const uint64_t ts = now_ns();
@@ -295,7 +297,10 @@ void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns) noexcept {
   bool emit_hitch_event = false;
   {
     std::lock_guard<std::mutex> lock(st.state_mutex);
-    frame_ordinal = st.last_frame_ordinal;
+    frame_ordinal =
+        presented_ordinal != 0u
+            ? presented_ordinal
+            : (st.last_frame_ordinal != 0u ? st.last_frame_ordinal : ++st.fallback_hitch_ordinal);
     count = st.evaluator.evaluate_hitch(cause_code, interval_ns, ts, frame_ordinal, fires);
     if (count > 0u) {
       st.has_last_fire = true;

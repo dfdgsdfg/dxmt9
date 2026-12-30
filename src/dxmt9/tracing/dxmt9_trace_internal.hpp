@@ -84,6 +84,7 @@ struct GpuLeaseEntry {
 
 struct Session {
   std::atomic<TraceState> state{TraceState::Idle};
+  std::atomic<uint64_t> state_seq{0};
   std::atomic<uint64_t> generation{0};
   // Closed bit, generation and active writer count share one atomic word so a
   // delayed emitter cannot increment after close and write into reused data.

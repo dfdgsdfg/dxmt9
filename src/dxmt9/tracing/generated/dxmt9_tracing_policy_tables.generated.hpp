@@ -59,4 +59,38 @@ namespace dxmt9::tracing::generated {
   return ((nextStreak) >= (((((consecutiveFrames) == (0u))) ? (1u) : (consecutiveFrames))));
 }
 
+// @lean-extracted: Dxmt9Semantics.TracingHresult.triggerCompareRefreshBudgetRatio
+[[nodiscard]] inline constexpr bool triggerCompareRefreshBudgetRatio(std::uint64_t cbGpuPeakNs, std::uint64_t budgetNs, std::uint64_t thresholdPermille) noexcept {
+  if ((budgetNs) == (0ull)) {
+    return false;
+  } else {
+    const auto q_0 = ((static_cast<std::uint64_t>(budgetNs)) == 0ull ? 0ull : (static_cast<std::uint64_t>(cbGpuPeakNs) / static_cast<std::uint64_t>(budgetNs)));
+    const auto r_1 = ((static_cast<std::uint64_t>(budgetNs)) == 0ull ? static_cast<std::uint64_t>(cbGpuPeakNs) : (static_cast<std::uint64_t>(cbGpuPeakNs) % static_cast<std::uint64_t>(budgetNs)));
+    const auto tQ_2 = ((static_cast<std::uint64_t>(1000ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(thresholdPermille) / static_cast<std::uint64_t>(1000ull)));
+    const auto tR_3 = ((static_cast<std::uint64_t>(1000ull)) == 0ull ? static_cast<std::uint64_t>(thresholdPermille) : (static_cast<std::uint64_t>(thresholdPermille) % static_cast<std::uint64_t>(1000ull)));
+    return ((((q_0) > (tQ_2))) || (((((q_0) == (tQ_2))) && ((((static_cast<std::uint64_t>(r_1) * static_cast<std::uint64_t>(1000ull))) > ((static_cast<std::uint64_t>(budgetNs) * static_cast<std::uint64_t>(tR_3))))))));
+  }
+}
+
+// @lean-extracted: Dxmt9Semantics.TracingHresult.triggerNextHitchStreak
+[[nodiscard]] inline constexpr std::uint32_t triggerNextHitchStreak(bool hasLastOrdinal, std::uint64_t lastOrdinal, std::uint64_t curOrdinal, std::uint32_t prevStreak) noexcept {
+  if (!(hasLastOrdinal)) {
+    return static_cast<std::uint32_t>(1ull);
+  } else {
+    if ((curOrdinal) == (lastOrdinal)) {
+      return static_cast<std::uint32_t>(prevStreak);
+    } else {
+      if ((curOrdinal) == ((static_cast<std::uint64_t>(lastOrdinal) + static_cast<std::uint64_t>(1ull)))) {
+        if ((prevStreak) < (4294967295ull)) {
+          return static_cast<std::uint32_t>((static_cast<std::uint64_t>(prevStreak) + static_cast<std::uint64_t>(1ull)));
+        } else {
+          return static_cast<std::uint32_t>(prevStreak);
+        }
+      } else {
+        return static_cast<std::uint32_t>(1ull);
+      }
+    }
+  }
+}
+
 }  // namespace dxmt9::tracing::generated

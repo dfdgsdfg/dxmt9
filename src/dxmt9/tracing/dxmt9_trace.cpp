@@ -31,14 +31,65 @@ namespace {
 
 std::atomic<CaptureStateObserver> capture_state_observer{nullptr};
 std::atomic<TriggerSpecArmObserver> trigger_spec_arm_observer{nullptr};
+struct ObserverDispatchState {
+  std::mutex mutex;
+  uint64_t last_emitted_seq = 0u;
+  uint64_t last_observed_seq = 0u;
+  const char* state_name = nullptr;
+  uint64_t generation = 0u;
+  bool collecting = false;
+  uint32_t duration_ms = 0u;
+  bool failed = false;
+  std::string pftrace_path;
+  std::string receipt_path;
+};
 
-void emit_capture_state_observer(const char* state_name, uint64_t generation, bool collecting,
-                                 uint32_t duration_ms, bool failed,
+ObserverDispatchState& observer_dispatch() {
+  // Intentionally retained for process lifetime to match Session& session()
+  // so atexit teardown cannot destroy synchronization state under exiting threads.
+  static auto* instance = new ObserverDispatchState();
+  return *instance;
+}
+
+uint64_t bump_state_seq(Session& s) noexcept {
+  return s.state_seq.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+}
+
+void emit_capture_state_observer(uint64_t seq, const char* state_name, uint64_t generation,
+                                 bool collecting, uint32_t duration_ms, bool failed,
                                  const char* pftrace_path = nullptr,
                                  const char* receipt_path = nullptr) noexcept {
-  if (auto obs = capture_state_observer.load(std::memory_order_acquire)) {
-    obs(state_name, generation, collecting, duration_ms, failed, pftrace_path, receipt_path);
+  // Lock ordering invariant: never acquire s.control while holding observer_dispatch().mutex.
+  ObserverDispatchState& disp = observer_dispatch();
+  std::lock_guard<std::mutex> lock(disp.mutex);
+  if (seq <= disp.last_observed_seq) return;
+  disp.last_observed_seq = seq;
+  disp.state_name = state_name;
+  disp.generation = generation;
+  disp.collecting = collecting;
+  disp.duration_ms = duration_ms;
+  disp.failed = failed;
+  try {
+    if (pftrace_path) {
+      disp.pftrace_path = pftrace_path;
+    } else {
+      disp.pftrace_path.clear();
+    }
+    if (receipt_path) {
+      disp.receipt_path = receipt_path;
+    } else {
+      disp.receipt_path.clear();
+    }
+  } catch (...) {
+    disp.pftrace_path.clear();
+    disp.receipt_path.clear();
   }
+  auto obs = capture_state_observer.load(std::memory_order_acquire);
+  if (!obs || seq <= disp.last_emitted_seq) return;
+  disp.last_emitted_seq = seq;
+  obs(state_name, generation, collecting, duration_ms, failed,
+      disp.pftrace_path.empty() ? nullptr : disp.pftrace_path.c_str(),
+      disp.receipt_path.empty() ? nullptr : disp.receipt_path.c_str());
 }
 
 void report_start_rejection(const char* reason, const char* detail = nullptr) noexcept {
@@ -200,19 +251,28 @@ void publish_completion_proof(Session& s) noexcept {
                                               std::memory_order_acq_rel);
       if (!session.completion_ns.load(std::memory_order_acquire))
         session.completion_ns.store(now_ns(), std::memory_order_release);
+      if (session.state.load(std::memory_order_acquire) != TraceState::Sealed ||
+          !session.trigger_wait.load(std::memory_order_acquire) || detail::session_quarantined()) {
+        disable_owner_registration();
+      }
       session.condition.notify_all();
       publish_completion_proof(session);
     }
   } finalOwnerGuard{s};
-  disable_owner_registration();
+  if (s.trigger_wait.load(std::memory_order_acquire) && !detail::session_quarantined()) {
+    suspend_owner_registration_for_rearm();
+  } else {
+    disable_owner_registration();
+  }
   s.stopped_ns = now_ns();
   s.decision_deadline_ns =
       s.stopped_ns + uint64_t(s.deadline_ms.load(std::memory_order_acquire)) * 1000000;
   s.gpu_active.store(false, std::memory_order_release);
   closeAdmission(s.admission_gate);
   s.state.store(TraceState::Closing, std::memory_order_release);
-  emit_capture_state_observer("Closing", s.generation.load(std::memory_order_acquire), false,
-                              s.duration_ms, false);
+  emit_capture_state_observer(bump_state_seq(s), "Closing",
+                              s.generation.load(std::memory_order_acquire), false, s.duration_ms,
+                              false);
   traceEnabled.store(false, std::memory_order_release);
   traceDetailEnabled.store(false, std::memory_order_relaxed);
   s.state.store(TraceState::Draining, std::memory_order_release);
@@ -225,16 +285,25 @@ void publish_completion_proof(Session& s) noexcept {
                admissionWriters(s.admission_gate.load(std::memory_order_acquire))) ||
       s.gpu_pending_callbacks.load(std::memory_order_acquire) != 0) {
     s.state.store(TraceState::Failed, std::memory_order_release);
+    emit_capture_state_observer(bump_state_seq(s), "Failed",
+                                s.generation.load(std::memory_order_acquire), false, s.duration_ms,
+                                true, s.pftrace_path.c_str(), s.receipt_path.c_str());
     publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
     return false;
   }
   if (s.gpu_required && !s.gpu_initialized) {
     s.state.store(TraceState::Failed, std::memory_order_release);
+    emit_capture_state_observer(bump_state_seq(s), "Failed",
+                                s.generation.load(std::memory_order_acquire), false, s.duration_ms,
+                                true, s.pftrace_path.c_str(), s.receipt_path.c_str());
     publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
     return false;
   }
   if (s.asynchronous && !finish_async_drain(s, deadline)) {
     s.state.store(TraceState::Failed, std::memory_order_release);
+    emit_capture_state_observer(bump_state_seq(s), "Failed",
+                                s.generation.load(std::memory_order_acquire), false, s.duration_ms,
+                                true, s.pftrace_path.c_str(), s.receipt_path.c_str());
     publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
     return false;
   }
@@ -267,6 +336,9 @@ void publish_completion_proof(Session& s) noexcept {
     });
     if (!assign_gpu_tracks(events, s.generation.load(std::memory_order_relaxed), deadline)) {
       s.state.store(TraceState::Failed, std::memory_order_release);
+      emit_capture_state_observer(
+          bump_state_seq(s), "Failed", s.generation.load(std::memory_order_acquire), false,
+          s.duration_ms, true, s.pftrace_path.c_str(), s.receipt_path.c_str());
       publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
       return false;
     }
@@ -319,17 +391,21 @@ void publish_completion_proof(Session& s) noexcept {
     s.completion_ns.store(completed, std::memory_order_release);
     ok = decideDiagnosticCompletion(s.outcome, ok, receipt_ok, completed, s.decision_deadline_ns,
                                     s.generation.load(std::memory_order_acquire));
+    if (!ok || !s.trigger_wait.load(std::memory_order_acquire) || detail::session_quarantined()) {
+      disable_owner_registration();
+    }
     s.state.store(ok ? TraceState::Sealed : TraceState::Failed, std::memory_order_release);
-    emit_capture_state_observer(ok ? "Sealed" : "Failed",
+    emit_capture_state_observer(bump_state_seq(s), ok ? "Sealed" : "Failed",
                                 s.generation.load(std::memory_order_acquire), false, s.duration_ms,
                                 !ok, s.pftrace_path.c_str(), s.receipt_path.c_str());
     s.condition.notify_all();
     return ok;
   } catch (...) {
+    disable_owner_registration();
     s.state.store(TraceState::Failed, std::memory_order_release);
-    emit_capture_state_observer("Failed", s.generation.load(std::memory_order_acquire), false,
-                                s.duration_ms, true, s.pftrace_path.c_str(),
-                                s.receipt_path.c_str());
+    emit_capture_state_observer(bump_state_seq(s), "Failed",
+                                s.generation.load(std::memory_order_acquire), false, s.duration_ms,
+                                true, s.pftrace_path.c_str(), s.receipt_path.c_str());
     s.stopped_ns = now_ns();
     publish_receipt(s, "incomplete", "failed", 0, 0, 0, false);
     return false;
@@ -512,9 +588,11 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm,
       return false;
     }
     if (detail::session_quarantined()) {
+      disable_owner_registration();
       report_start_rejection("session quarantined after timed-out Perfetto export");
-      emit_capture_state_observer("Quarantined", s.generation.load(std::memory_order_acquire),
-                                  false, s.duration_ms, true);
+      emit_capture_state_observer(bump_state_seq(s), "Quarantined",
+                                  s.generation.load(std::memory_order_acquire), false,
+                                  s.duration_ms, true);
       return false;
     }
     if (s.drain_worker.joinable()) s.drain_worker.join();
@@ -523,8 +601,10 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm,
     struct PreparationGuard {
       Session& session;
       ~PreparationGuard() {
-        if (session.state.load(std::memory_order_acquire) == TraceState::Preparing)
+        if (session.state.load(std::memory_order_acquire) == TraceState::Preparing) {
+          disable_owner_registration();
           session.state.store(TraceState::Failed, std::memory_order_release);
+        }
       }
     } preparationGuard{s};
     std::thread previousController;
@@ -768,7 +848,6 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm,
           }
         } completion{s};
         std::unique_lock<std::mutex> lock(s.control);
-        emit_capture_state_observer("Armed", generation, false, s.duration_ms, false);
         bool should_collect = false;
         uint32_t effective_duration_ms = s.duration_ms;
         if (s.trigger_wait.load(std::memory_order_acquire)) {
@@ -797,7 +876,8 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm,
             return;
           }
 
-          emit_capture_state_observer("Collecting", generation, true, effective_duration_ms, false);
+          emit_capture_state_observer(bump_state_seq(s), "Collecting", generation, true,
+                                      effective_duration_ms, false);
           traceDetailEnabled.store(detail_enabled, std::memory_order_relaxed);
           traceEnabled.store(true, std::memory_order_release);
           const auto collectionEnd =
@@ -826,6 +906,8 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm,
       s.state.store(TraceState::Failed, std::memory_order_release);
       return false;
     }
+    emit_capture_state_observer(bump_state_seq(s), "Armed", generation, false, s.duration_ms,
+                                false);
     lock.unlock();
     if (!trigger_spec_to_arm.empty()) {
       if (auto obs = trigger_spec_arm_observer.load(std::memory_order_acquire)) {
@@ -1409,8 +1491,10 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
                             s.drain_done.load(std::memory_order_acquire),
                             admissionWriters(s.admission_gate.load(std::memory_order_acquire)))) {
       if (detail::session_quarantined()) {
-        emit_capture_state_observer("Quarantined", s.generation.load(std::memory_order_acquire),
-                                    false, s.duration_ms, true);
+        disable_owner_registration();
+        emit_capture_state_observer(bump_state_seq(s), "Quarantined",
+                                    s.generation.load(std::memory_order_acquire), false,
+                                    s.duration_ms, true);
       }
       return false;
     }
@@ -1441,57 +1525,18 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
 }
 
 void register_capture_state_observer(CaptureStateObserver observer) noexcept {
-  const auto prev = capture_state_observer.exchange(observer, std::memory_order_acq_rel);
-  if (!observer || prev == observer) return;
-  const char* state_name = nullptr;
-  uint64_t generation = 0u;
-  bool collecting = false;
-  uint32_t duration_ms = 0u;
-  bool failed = false;
-  std::string pftrace_path;
-  std::string receipt_path;
-  {
-    Session& s = session();
-    std::lock_guard<std::mutex> lock(s.control);
-    const TraceState st = s.state.load(std::memory_order_acquire);
-    switch (st) {
-      case TraceState::Idle:
-        return;
-      case TraceState::Preparing:
-        state_name = "Preparing";
-        break;
-      case TraceState::Armed:
-        state_name = "Armed";
-        break;
-      case TraceState::Collecting:
-        state_name = "Collecting";
-        collecting = true;
-        break;
-      case TraceState::Closing:
-        state_name = "Closing";
-        break;
-      case TraceState::Draining:
-        state_name = "Draining";
-        break;
-      case TraceState::Finalizing:
-        state_name = "Finalizing";
-        break;
-      case TraceState::Sealed:
-        state_name = "Sealed";
-        break;
-      case TraceState::Failed:
-        state_name = "Failed";
-        failed = true;
-        break;
-    }
-    generation = s.generation.load(std::memory_order_acquire);
-    duration_ms = s.duration_ms;
-    pftrace_path = s.pftrace_path;
-    receipt_path = s.receipt_path;
-  }
-  observer(state_name, generation, collecting, duration_ms, failed,
-           pftrace_path.empty() ? nullptr : pftrace_path.c_str(),
-           receipt_path.empty() ? nullptr : receipt_path.c_str());
+  // Single lock under observer_dispatch().mutex (never acquires s.control)
+  // eliminates torn snapshot reads and exchange-to-replay inversion windows.
+  ObserverDispatchState& disp = observer_dispatch();
+  std::lock_guard<std::mutex> obs_lock(disp.mutex);
+  if (capture_state_observer.load(std::memory_order_acquire) == observer) return;
+  capture_state_observer.store(observer, std::memory_order_release);
+  disp.last_emitted_seq = 0u;
+  if (!observer || disp.last_observed_seq == 0u || !disp.state_name) return;
+  disp.last_emitted_seq = disp.last_observed_seq;
+  observer(disp.state_name, disp.generation, disp.collecting, disp.duration_ms, disp.failed,
+           disp.pftrace_path.empty() ? nullptr : disp.pftrace_path.c_str(),
+           disp.receipt_path.empty() ? nullptr : disp.receipt_path.c_str());
 }
 
 std::string configured_control_socket_path() {

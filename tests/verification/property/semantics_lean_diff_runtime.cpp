@@ -443,6 +443,52 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
                    " " + std::to_string(c.rawHr));
   }
 
+  // F-TRACE-2.1: TRACE_TRIG differential batch covering all 7 Lean-extracted trigger functions.
+  struct TraceTrigCase {
+    std::uint32_t hz, mode, fires, maxF, coolMs, matched, prevStr, consec, hasLast;
+    std::uint64_t obs, thr, cbNs, nowNs, lastNs, lastOrd, curOrd;
+  };
+  std::vector<TraceTrigCase> traceTrigCases{
+      {0u, 0u, 0u, 2u, 0u, 1u, 0u, 0u, 0u, 100u, 100u, 16'666'667u, 1000u, 0u, 0u, 1u},
+      {60u, 1u, 1u, 2u, 200u, 1u, 1u, 2u, 1u, 100u, 100u, 16'666'667u, 200'000'000u, 0u, 5u, 5u},
+      {120u, 4u, 1u, 2u, 200u, 1u, 1u, 3u, 1u, 900u, 1000u, 8'333'334u, 100u, 200u, 5u, 6u},
+      {120u, 4u, 0u, 1u, 10u, 0u, 0xFFFFFFFFu, 2u, 1u, 0u, 1000u, 8'333'333u, 50u, 0u, 9u, 10u},
+      {144u, 2u, 2u, 2u, 0u, 1u, 0xFFFFFFFFu, 1u, 1u, 5u, 4u, 1'000'000'000'000u, 99u, 99u, 10u,
+       12u},
+      {240u, 3u, 0u, 5u, 10u, 1u, 2u, 3u, 1u, 5u, 5u, 0u, 500u, 500u, 10u, 8u},
+  };
+  std::mt19937_64 trigRng(0xF7A2E201ULL);
+  for (int i = 0; i < 64; ++i) {
+    traceTrigCases.push_back(TraceTrigCase{
+        .hz = static_cast<std::uint32_t>(trigRng() % 300u),
+        .mode = static_cast<std::uint32_t>(trigRng() % 6u),
+        .fires = static_cast<std::uint32_t>(trigRng() % 4u),
+        .maxF = static_cast<std::uint32_t>(trigRng() % 4u),
+        .coolMs = static_cast<std::uint32_t>(trigRng() % 500u),
+        .matched = static_cast<std::uint32_t>(trigRng() & 1u),
+        .prevStr = static_cast<std::uint32_t>(trigRng() % 6u),
+        .consec = static_cast<std::uint32_t>(trigRng() % 5u),
+        .hasLast = static_cast<std::uint32_t>(trigRng() & 1u),
+        .obs = trigRng() % 50000u,
+        .thr = trigRng() % 5000u,
+        .cbNs = trigRng() % 100'000'000u,
+        .nowNs = trigRng() % 1'000'000'000u,
+        .lastNs = trigRng() % 1'000'000'000u,
+        .lastOrd = trigRng() % 20u,
+        .curOrd = trigRng() % 20u,
+    });
+  }
+  for (const auto& c : traceTrigCases) {
+    cmds.push_back("TRACE_TRIG " + std::to_string(c.hz) + " " + std::to_string(c.obs) + " " +
+                   std::to_string(c.thr) + " " + std::to_string(c.mode) + " " +
+                   std::to_string(c.cbNs) + " " + std::to_string(c.fires) + " " +
+                   std::to_string(c.maxF) + " " + std::to_string(c.nowNs) + " " +
+                   std::to_string(c.lastNs) + " " + std::to_string(c.coolMs) + " " +
+                   std::to_string(c.matched) + " " + std::to_string(c.prevStr) + " " +
+                   std::to_string(c.consec) + " " + std::to_string(c.hasLast) + " " +
+                   std::to_string(c.lastOrd) + " " + std::to_string(c.curOrd));
+  }
+
   const auto responses = queryOracle(oraclePath, cmds, totalQueries);
   std::size_t idx = 0u;
 
@@ -883,6 +929,39 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
     const std::uint32_t roundHr = dxmt9::d3d9::generated::wireStatusToHresult(st);
     CHECK_EQ(roundHr, eHr);
     CHECK_EQ(dxmt9::d3d9::generated::wireHresultSucceeded(roundHr) ? 1u : 0u, eOk);
+  }
+  for (const auto& c : traceTrigCases) {
+    std::uint64_t eBudget = 0u;
+    unsigned eCmp = 99u, eRatio = 99u, eCan = 99u, eShould = 99u;
+    std::uint32_t eNext = 0u, eNextHitch = 0u;
+    CHECK_EQ(
+        std::sscanf(responses[idx++].c_str(), "%" SCNu64 " %u %u %u %" SCNu32 " %" SCNu32 " %u",
+                    &eBudget, &eCmp, &eRatio, &eCan, &eNext, &eNextHitch, &eShould),
+        7);
+    const std::uint64_t budget = dxmt9::tracing::generated::triggerRefreshBudgetNs(c.hz);
+    CHECK_EQ(budget, eBudget);
+    CHECK_EQ(dxmt9::tracing::generated::triggerCompareValue(c.obs, c.thr,
+                                                            static_cast<std::uint8_t>(c.mode))
+                 ? 1u
+                 : 0u,
+             eCmp);
+    CHECK_EQ(dxmt9::tracing::generated::triggerCompareRefreshBudgetRatio(c.cbNs, budget, c.thr)
+                 ? 1u
+                 : 0u,
+             eRatio);
+    CHECK_EQ(
+        dxmt9::tracing::generated::triggerCanFireNow(c.fires, c.maxF, c.nowNs, c.lastNs, c.coolMs)
+            ? 1u
+            : 0u,
+        eCan);
+    const std::uint32_t next =
+        dxmt9::tracing::generated::triggerNextStreak(c.matched != 0u, c.prevStr);
+    CHECK_EQ(next, eNext);
+    CHECK_EQ(dxmt9::tracing::generated::triggerNextHitchStreak(c.hasLast != 0u, c.lastOrd, c.curOrd,
+                                                               c.prevStr),
+             eNextHitch);
+    CHECK_EQ(dxmt9::tracing::generated::triggerShouldFireOnStreak(next, c.consec) ? 1u : 0u,
+             eShould);
   }
 
   CHECK_EQ(idx, responses.size());

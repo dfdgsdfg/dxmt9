@@ -481,7 +481,7 @@ bool CommandQueue::patchManagedBufferPayloadGpu(
   const bool enqueued = directEncodeQueue_.enqueueBufferPatch(std::move(task), waitIfFull);
   if (!enqueued) {
     keepAliveRaw->rolledBack = true;
-    pool_.rollbackManagedGpuPatch(handle.value, rawPayload);
+    pool_.rollbackManagedGpuPatch({}, handle.value, rawPayload);
     if (!waitIfFull && outQueueFull && !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
       *outQueueFull = true;
     }

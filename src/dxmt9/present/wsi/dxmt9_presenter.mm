@@ -1535,18 +1535,20 @@ Presenter::EncodeResult Presenter::encodePreparedCommandsMetal4(
     }
 
     result.encoded = true;
+    static std::atomic<std::uint64_t> gEncodedPresentOrdinal{0u};
+    const std::uint64_t frameOrdinal =
+        gEncodedPresentOrdinal.fetch_add(1u, std::memory_order_relaxed) + 1u;
     if (tracing::triggers_active()) {
       const perf::CounterSnapshot curr = perf::snapshot();
       tracing::TriggerPresentSample sample{};
       sample.now_ns = tracing::now_ns();
-      // countPresentEncoded() executes immediately after encodePreparedCommandsMetal4 returns.
-      sample.frame_ordinal = curr.presentEncoded + 1u;
+      sample.frame_ordinal = frameOrdinal;
       sample.cb_gpu_peak_ns = perf::exchangeRecentGpuCbPeakNs();
       sample.refresh_hz = safeRefreshHzU32(prepared.displayCaps.refreshHz);
       sample.draw_calls = curr.drawCalls;
       sample.render_pass_begin = curr.renderPassBegin;
       sample.command_buffers = curr.commandBuffers;
-      sample.present_encoded = curr.presentEncoded + 1u;
+      sample.present_encoded = frameOrdinal;
       sample.present_acquire_wait_ns = curr.presentAcquireWaitNs;
       sample.gpu_cb_time_ns = curr.gpuCommandBufferTimeNs;
       sample.gpu_cb_errors = curr.gpuCommandBufferErrors;

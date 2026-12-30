@@ -1348,9 +1348,11 @@ using SurfaceHandleCache = HandleEncodeCache<SurfaceRecord>;
 
 // Pool container. The typed arenas are the only production storage path.
 class Pool {
-  friend class ::dxmt9::CommandQueue;
-
 public:
+  class ManagedGpuPatchRollbackKey {
+    friend class ::dxmt9::CommandQueue;
+    constexpr ManagedGpuPatchRollbackKey() noexcept = default;
+  };
   // Apple3 GPU family capability cache. Set once at device init via
   // `setSupportsApple3` so memoryless surface eligibility can gate on a
   // single bool without re-querying Metal.
@@ -1548,6 +1550,8 @@ public:
                               metal_base::MtlBufferHandle& outBuffer, u64& outSubOffset,
                               std::shared_ptr<std::atomic<u32>>& outPendingCounter,
                               std::shared_ptr<std::atomic<bool>>& outCompletedFlag);
+  void rollbackManagedGpuPatch(ManagedGpuPatchRollbackKey, u64 handleValue,
+                               const ManagedPendingPatchPayload* payloadPtr) noexcept;
   void pruneManagedPendingPatches(u64 handleValue) noexcept;
   // Applies pending MANAGED buffer patch slices directly to CPU backing while
   // the encode worker is stopped and the GPU is idle (C24 fail-stop recovery).
@@ -1778,8 +1782,6 @@ private:
   };
   void noteTrimmableRenameBuffer(u64 handleValue);
   void releaseReadbackStagingBuffer(u32 slotIndex, u64 submittedSeq, bool gpuCompleted) noexcept;
-  void rollbackManagedGpuPatch(u64 handleValue,
-                               const ManagedPendingPatchPayload* payloadPtr) noexcept;
   std::shared_ptr<DepthAliasBacking> acquireOrCreateDepthAliasBacking(
       metal_base::MtlDeviceRef device, const core::BackendLimits& limits, u32 width, u32 height,
       u8 bucket);

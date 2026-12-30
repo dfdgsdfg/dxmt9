@@ -10,6 +10,7 @@ void register_owner(const void* owner) noexcept;
 void unregister_owner(const void* owner) noexcept;
 void enable_owner_registration(uint64_t generation) noexcept;
 void rebind_owners_to_generation(uint64_t generation) noexcept;
+void suspend_owner_registration_for_rearm() noexcept;
 void disable_owner_registration() noexcept;
 uint64_t owner_id(const void* owner) noexcept;
 uint64_t next_observation_id() noexcept;

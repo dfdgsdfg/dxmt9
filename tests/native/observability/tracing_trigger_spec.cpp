@@ -215,27 +215,35 @@ void test_evaluator_predicates_and_hysteresis() {
           "gpu_bound hitch fires");
   require(fires[0].hitch_cause == 2u, "hitch cause recorded");
 
-  // M6: hitch consecutive_frames hysteresis & reset on non-hitch Present or wrong cause.
-  require(parse_trigger_spec_string("hitch:cause=gpu_bound:frames=2", rules, count),
+  // Deterministic presented-ordinal hitch consecutive_frames hysteresis:
+  // interleaved evaluate_present never resets streak, duplicate ordinal never
+  // double-counts, ordinal gap resets to 1, wrong cause resets to 0.
+  require(parse_trigger_spec_string("hitch:cause=gpu_bound:frames=3", rules, count),
           "parse hitch consecutive_frames rule");
   require(eval.arm_rules(std::span<const TriggerRule>(rules.data(), count), 3'000'000'000ull),
           "arm hitch consecutive_frames");
   require(eval.evaluate_hitch(2u, 20'000'000ull, 3'010'000'000ull, 1u, fires) == 0u,
-          "hitch streak 1 does not fire");
+          "hitch streak 1 at ordinal 1");
   TriggerPresentSample no_hitch{};
   no_hitch.now_ns = 3'020'000'000ull;
   no_hitch.frame_ordinal = 2u;
   no_hitch.refresh_hz = 60u;
   require(eval.evaluate_present(no_hitch, fires) == 0u, "intervening present 1");
-  require(eval.evaluate_present(no_hitch, fires) == 0u, "intervening hitch-free present resets");
-  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'030'000'000ull, 3u, fires) == 0u,
-          "post-reset hitch streak 1");
-  require(eval.evaluate_hitch(3u, 20'000'000ull, 3'040'000'000ull, 4u, fires) == 0u,
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'025'000'000ull, 1u, fires) == 0u,
+          "duplicate ordinal 1 does not advance streak");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'030'000'000ull, 2u, fires) == 0u,
+          "consecutive ordinal 2 advances streak to 2");
+  // Ordinal gap resets streak back to 1 (does not fire at 3).
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'040'000'000ull, 5u, fires) == 0u,
+          "gap to ordinal 5 resets streak to 1");
+  require(eval.evaluate_hitch(3u, 20'000'000ull, 3'045'000'000ull, 6u, fires) == 0u,
           "wrong hitch cause resets streak");
-  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'050'000'000ull, 5u, fires) == 0u,
-          "post-wrong-cause streak 1");
-  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'060'000'000ull, 6u, fires) == 1u,
-          "2 consecutive gpu_bound hitches fire");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'050'000'000ull, 10u, fires) == 0u,
+          "post-wrong-cause ordinal 10 streak 1");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'060'000'000ull, 11u, fires) == 0u,
+          "post-wrong-cause ordinal 11 streak 2");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'070'000'000ull, 12u, fires) == 1u,
+          "3 consecutive presented-ordinal gpu_bound hitches fire");
 
   // Invalid specs fail closed.
   require(!parse_trigger_spec_string("", rules, count), "empty rejected");
@@ -566,7 +574,11 @@ void test_perfetto_trigger_wakeup() {
   }
 
   TraceConfig cfg{req_path.c_str(), receipt_path.c_str(), raw_path.c_str(), pftrace_path.c_str()};
+  int dev1_owner = 0;
+  int dev2_owner = 0;
   require(prepare_and_start(cfg), "prepare_and_start triggered session");
+  register_owner(&dev1_owner);
+  require(owner_id(&dev1_owner) != 0u, "dev1 owner registered while Armed");
   require(session_configured(), "session configured in Armed");
   require(!enabled(), "not collecting before trigger");
   std::this_thread::sleep_for(std::chrono::milliseconds(40));
@@ -606,6 +618,10 @@ void test_perfetto_trigger_wakeup() {
   require(r1.find("\"trigger_fired\":true") != std::string::npos, "fire #1 trigger_fired true");
   require(r1.find("\"fired_trigger\"") != std::string::npos, "fire #1 fired_trigger metadata");
 
+  // Device #2 created while Sealed must still be tracked and rebound on Fire #2 rearm.
+  register_owner(&dev2_owner);
+  require(owner_id(&dev2_owner) != 0u, "dev2 owner registered while Sealed");
+
   // Fire #2 on frame 6 -> rearms cleanly into .fire-001.* without overwriting Fire #1.
   TriggerPresentSample s2{};
   s2.now_ns = now_ns();
@@ -618,9 +634,11 @@ void test_perfetto_trigger_wakeup() {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   require(enabled(), "fire #2 rearmed and started Collecting");
+  require(owner_id(&dev2_owner) != 0u, "dev2 owner remains valid after rearm");
   ev.timestamp_ns = now_ns();
   ev.work_id = 2u;
-  require(emit(ev), "emit fire #2 encode event");
+  ev.arg0 = owner_id(&dev2_owner);
+  require(emit(ev), "emit fire #2 encode event from dev2");
 
   const std::filesystem::path pftrace2 = dir / "trace.fire-001.pftrace";
   const std::filesystem::path receipt2 = dir / "receipt.fire-001.json";
@@ -636,6 +654,8 @@ void test_perfetto_trigger_wakeup() {
   require(read_file_text(receipt_path) == r1, "fire #1 receipt untouched");
   const std::string r2 = read_file_text(receipt2);
   require(r2.find("\"trigger_fired\":true") != std::string::npos, "fire #2 trigger_fired true");
+  unregister_owner(&dev1_owner);
+  unregister_owner(&dev2_owner);
 
   disarm_runtime_triggers();
   flush_trigger_dispatch_for_test();

@@ -287,6 +287,116 @@ def triggerNextStreak (matched : Bool) (prevStreak : Nat) : Nat :=
 def triggerShouldFireOnStreak (nextStreak consecutiveFrames : Nat) : Bool :=
   nextStreak >= (if consecutiveFrames == 0 then 1 else consecutiveFrames)
 
+def triggerCompareRefreshBudgetRatio (cbGpuPeakNs budgetNs thresholdPermille : Nat) : Bool :=
+  if budgetNs == 0 then false
+  else
+    let q := cbGpuPeakNs / budgetNs
+    let r := cbGpuPeakNs % budgetNs
+    let tQ := thresholdPermille / 1000
+    let tR := thresholdPermille % 1000
+    q > tQ || (q == tQ && r * 1000 > budgetNs * tR)
+
+def triggerNextHitchStreak (hasLastOrdinal : Bool)
+    (lastOrdinal curOrdinal prevStreak : Nat) : Nat :=
+  if !hasLastOrdinal then
+    1
+  else if curOrdinal == lastOrdinal then
+    prevStreak
+  else if curOrdinal == lastOrdinal + 1 then
+    if prevStreak < 0xFFFFFFFF then prevStreak + 1 else prevStreak
+  else
+    1
+
+/-- Theorem (`F-TRACE-2.1`): Overflow-free refresh-budget ratio comparator matches
+    exact cross-multiplication `cbGpuPeakNs * 1000 > budgetNs * thresholdPermille`. -/
+theorem trigger_refresh_budget_ratio_exact
+    (cbGpuPeakNs budgetNs thresholdPermille : Nat) (hPos : 0 < budgetNs) :
+    triggerCompareRefreshBudgetRatio cbGpuPeakNs budgetNs thresholdPermille = true ↔
+    cbGpuPeakNs * 1000 > budgetNs * thresholdPermille := by
+  unfold triggerCompareRefreshBudgetRatio
+  have hne : (budgetNs == 0) = false := by simp; omega
+  simp only [hne, Bool.false_eq_true, ↓reduceIte, Bool.or_eq_true, Bool.and_eq_true,
+    beq_iff_eq, decide_eq_true_eq]
+  have hcb : cbGpuPeakNs = budgetNs * (cbGpuPeakNs / budgetNs) + cbGpuPeakNs % budgetNs :=
+    (Nat.div_add_mod cbGpuPeakNs budgetNs).symm
+  have hrem : cbGpuPeakNs % budgetNs < budgetNs := Nat.mod_lt cbGpuPeakNs hPos
+  have hthr : thresholdPermille = 1000 * (thresholdPermille / 1000) + thresholdPermille % 1000 :=
+    (Nat.div_add_mod thresholdPermille 1000).symm
+  have htrem : thresholdPermille % 1000 < 1000 := Nat.mod_lt thresholdPermille (by decide)
+  have hlhs : cbGpuPeakNs * 1000 =
+      budgetNs * (cbGpuPeakNs / budgetNs * 1000) + cbGpuPeakNs % budgetNs * 1000 := by
+    calc cbGpuPeakNs * 1000
+      _ = (budgetNs * (cbGpuPeakNs / budgetNs) + cbGpuPeakNs % budgetNs) * 1000 := by rw [← hcb]
+      _ = budgetNs * (cbGpuPeakNs / budgetNs) * 1000 + cbGpuPeakNs % budgetNs * 1000 := by
+            rw [Nat.add_mul]
+      _ = budgetNs * (cbGpuPeakNs / budgetNs * 1000) + cbGpuPeakNs % budgetNs * 1000 := by
+            rw [Nat.mul_assoc]
+  have hrhs : budgetNs * thresholdPermille =
+      budgetNs * (thresholdPermille / 1000 * 1000) + budgetNs * (thresholdPermille % 1000) := by
+    calc budgetNs * thresholdPermille
+      _ = budgetNs * (1000 * (thresholdPermille / 1000) + thresholdPermille % 1000) := by rw [← hthr]
+      _ = budgetNs * (1000 * (thresholdPermille / 1000)) + budgetNs * (thresholdPermille % 1000) := by
+            rw [Nat.mul_add]
+      _ = budgetNs * (thresholdPermille / 1000 * 1000) + budgetNs * (thresholdPermille % 1000) := by
+            rw [Nat.mul_comm 1000 (thresholdPermille / 1000)]
+  have hrBound : cbGpuPeakNs % budgetNs * 1000 < budgetNs * 1000 :=
+    Nat.mul_lt_mul_of_pos_right hrem (by decide)
+  have htBound : budgetNs * (thresholdPermille % 1000) < budgetNs * 1000 :=
+    Nat.mul_lt_mul_of_pos_left htrem hPos
+  constructor
+  · intro h
+    rw [hlhs, hrhs]
+    rcases h with hgt | ⟨heq, hrg⟩
+    · have hmul : budgetNs * ((thresholdPermille / 1000 + 1) * 1000) ≤
+          budgetNs * (cbGpuPeakNs / budgetNs * 1000) :=
+        Nat.mul_le_mul_left budgetNs (Nat.mul_le_mul_right 1000 hgt)
+      have hstep : budgetNs * (thresholdPermille / 1000 * 1000) + budgetNs * 1000 ≤
+          budgetNs * (cbGpuPeakNs / budgetNs * 1000) := by
+        rw [Nat.add_mul, Nat.one_mul, Nat.mul_add] at hmul
+        exact hmul
+      exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left htBound _)
+        (Nat.le_trans hstep (Nat.le_add_right _ _))
+    · rw [heq]
+      exact Nat.add_lt_add_left hrg _
+  · intro h
+    rw [hlhs, hrhs] at h
+    by_cases hgt : cbGpuPeakNs / budgetNs > thresholdPermille / 1000
+    · exact Or.inl hgt
+    · by_cases heq : cbGpuPeakNs / budgetNs = thresholdPermille / 1000
+      · rw [heq] at h
+        exact Or.inr ⟨heq, Nat.lt_of_add_lt_add_left h⟩
+      · have hlt : cbGpuPeakNs / budgetNs + 1 ≤ thresholdPermille / 1000 := by omega
+        have hmul : budgetNs * ((cbGpuPeakNs / budgetNs + 1) * 1000) ≤
+            budgetNs * (thresholdPermille / 1000 * 1000) :=
+          Nat.mul_le_mul_left budgetNs (Nat.mul_le_mul_right 1000 hlt)
+        have hstep : budgetNs * (cbGpuPeakNs / budgetNs * 1000) + budgetNs * 1000 ≤
+            budgetNs * (thresholdPermille / 1000 * 1000) := by
+          rw [Nat.add_mul, Nat.one_mul, Nat.mul_add] at hmul
+          exact hmul
+        have hcontra : budgetNs * (cbGpuPeakNs / budgetNs * 1000) + cbGpuPeakNs % budgetNs * 1000 <
+            budgetNs * (thresholdPermille / 1000 * 1000) + budgetNs * (thresholdPermille % 1000) :=
+          Nat.lt_of_lt_of_le (Nat.add_lt_add_left hrBound _)
+            (Nat.le_trans hstep (Nat.le_add_right _ _))
+        exact False.elim (Nat.lt_asymm h hcontra)
+
+/-- Theorem (`F-TRACE-2.1`): Presented-ordinal hitch streak transition is deterministic:
+    first hitch -> 1, duplicate ordinal -> prevStreak, consecutive ordinal -> saturating +1,
+    gap/out-of-order -> 1. -/
+theorem trigger_hitch_streak_exact
+    (hasLastOrdinal : Bool) (lastOrdinal curOrdinal prevStreak : Nat) :
+    (hasLastOrdinal = false → triggerNextHitchStreak false lastOrdinal curOrdinal prevStreak = 1) ∧
+    (curOrdinal = lastOrdinal → triggerNextHitchStreak true lastOrdinal curOrdinal prevStreak = prevStreak) ∧
+    (curOrdinal = lastOrdinal + 1 →
+      triggerNextHitchStreak true lastOrdinal curOrdinal prevStreak =
+        if prevStreak < 0xFFFFFFFF then prevStreak + 1 else prevStreak) ∧
+    (curOrdinal ≠ lastOrdinal → curOrdinal ≠ lastOrdinal + 1 →
+      triggerNextHitchStreak true lastOrdinal curOrdinal prevStreak = 1) := by
+  refine ⟨fun _ => rfl, ?_, ?_, ?_⟩
+  · intro heq; subst heq; simp [triggerNextHitchStreak]
+  · intro heq; subst heq; simp [triggerNextHitchStreak]
+  · intro h1 h2
+    simp [triggerNextHitchStreak, h1, h2]
+
 /-- Negative control: trigger guard omitting cooldown enforcement. -/
 def buggyTriggerCanFireIgnoringCooldown (fires maxFires : Nat) : Bool :=
   fires < maxFires

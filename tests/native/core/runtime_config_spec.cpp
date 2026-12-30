@@ -649,6 +649,50 @@ void testTextureVidmemAccounting() {
   check(accepted == 8192u, "exactly 8192 256 KiB probes must fit in 2048 MiB");
 }
 
+void testQuotedInlineConfigSemicolons() {
+  std::vector<std::string> warnings;
+  const auto cfg = dxmt9::util::parseRuntimeConfig(
+      "", "dxmt9.trace.trigger=\"frame>=10;hitch:cause=gpu_bound\";dxmt9.hud=1", "game.exe",
+      nullptr, &warnings);
+  check(cfg.hud, "trailing key after quoted semicolon must apply");
+  // Unknown auxiliary key dxmt9.trace.trigger emits one warning (or zero if recognized), never a
+  // bogus warning for the split fragment 'hitch:cause=gpu_bound'.
+  for (const auto& w : warnings) {
+    check(w.find("hitch:cause=gpu_bound") == std::string::npos,
+          "quoted semicolon inside DXMT9_CONFIG must not split entry");
+  }
+
+  const char* prevCfg = std::getenv("DXMT9_CONFIG");
+  const std::string savedCfg = prevCfg ? prevCfg : "";
+  const bool hadCfg = prevCfg != nullptr;
+  const char* prevFile = std::getenv("DXMT9_CONFIG_FILE");
+  const std::string savedFile = prevFile ? prevFile : "";
+  const bool hadFile = prevFile != nullptr;
+  ::setenv("DXMT9_CONFIG_FILE", "/nonexistent/dxmt9-test.conf", 1);
+
+  ::setenv("DXMT9_CONFIG", "dxmt9.trace.trigger=\"frame>=10;hitch:cause=gpu_bound\";dxmt9.hud=1",
+           1);
+  const auto dq = dxmt9::util::lookupAuxiliaryConfigValue("dxmt9.trace.trigger", "game.exe");
+  check(dq.has_value() && *dq == "frame>=10;hitch:cause=gpu_bound",
+        "double-quoted semicolon must stay intact in lookupAuxiliaryConfigValue");
+
+  ::setenv("DXMT9_CONFIG", "dxmt9.trace.trigger='gpu_ms>16;elapsed_ms>=1000'", 1);
+  const auto sq = dxmt9::util::lookupAuxiliaryConfigValue("dxmt9.trace.trigger", "game.exe");
+  check(sq.has_value() && *sq == "gpu_ms>16;elapsed_ms>=1000",
+        "single-quoted semicolon must stay intact in lookupAuxiliaryConfigValue");
+
+  if (hadCfg) {
+    ::setenv("DXMT9_CONFIG", savedCfg.c_str(), 1);
+  } else {
+    ::unsetenv("DXMT9_CONFIG");
+  }
+  if (hadFile) {
+    ::setenv("DXMT9_CONFIG_FILE", savedFile.c_str(), 1);
+  } else {
+    ::unsetenv("DXMT9_CONFIG_FILE");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -661,6 +705,7 @@ int main() {
     testHdrAndClockPacingConfig();
     testCompatWorkaroundsAndSteamOptionalDetection();
     testDxvkOptionsAndProfileCatalog();
+    testQuotedInlineConfigSemicolons();
   } catch (const std::exception& ex) {
     std::cerr << "FAIL: " << ex.what() << '\n';
     return 1;

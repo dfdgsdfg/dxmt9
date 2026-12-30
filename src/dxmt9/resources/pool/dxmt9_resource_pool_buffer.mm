@@ -679,7 +679,7 @@ void Pool::pruneManagedPendingPatches(u64 handleValue) noexcept {
                       [](BufferRecord& record) { record.pendingPatchOverlay.pruneCompleted(); });
 }
 
-void Pool::rollbackManagedGpuPatch(u64 handleValue,
+void Pool::rollbackManagedGpuPatch(ManagedGpuPatchRollbackKey, u64 handleValue,
                                    const ManagedPendingPatchPayload* payloadPtr) noexcept {
   if (!payloadPtr) return;
   bufferArena_.update(handleValue, [payloadPtr](BufferRecord& record) {

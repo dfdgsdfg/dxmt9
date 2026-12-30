@@ -579,6 +579,36 @@ class TraceHarnessTests(unittest.TestCase):
             self.assertTrue(ok["qualified"])
             self.assertEqual(ok["status"], "not_fired")
 
+    def test_multifire_artifacts_tracked_and_symlinks_ignored(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = attempt_paths(Path(temporary), "run-mf")
+            paths["root"].mkdir(parents=True)
+            (paths["root"] / "engine.fire-001.pftrace").write_bytes(b"pf1")
+            (paths["root"] / "engine.fire-001.pftrace.raw.jsonl").write_text("{}\n")
+            (paths["root"] / "trace-receipt.fire-001.json").write_text('{"status":"complete"}\n')
+            (paths["root"] / "trace-receipt.fire-001.json.completion.json").write_text("{}\n")
+            symlink_target = paths["root"] / "outside.pftrace"
+            symlink_target.write_bytes(b"secret")
+            (paths["root"] / "engine.fire-002.pftrace").symlink_to(symlink_target)
+
+            manifest = {
+                "run_id": "run-mf",
+                "attempt_id": "att-mf",
+                "validity": {"status": "valid"},
+            }
+            seal_trace_manifest(paths, manifest)
+            roles = {row["role"] for row in manifest["artifacts"]}
+            self.assertIn("engine-trace-fire-001", roles)
+            self.assertIn("engine-raw-events-fire-001", roles)
+            self.assertIn("receipt-fire-001", roles)
+            self.assertIn("completion-proof-fire-001", roles)
+            self.assertNotIn("engine-trace-fire-002", roles)
+            with sqlite3.connect(paths["observations"]) as db:
+                stored_roles = {row[0] for row in db.execute("SELECT role FROM artifact")}
+            self.assertIn("engine-trace-fire-001", stored_roles)
+            self.assertIn("receipt-fire-001", stored_roles)
+            self.assertNotIn("engine-trace-fire-002", stored_roles)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,8 @@ bool invoke_flight_dump_hook(const char* detail) noexcept;
 void ensure_trigger_session_observers() noexcept;
 
 void evaluate_present_triggers(const TriggerPresentSample& sample) noexcept;
-void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns) noexcept;
+void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns,
+                           uint64_t presented_ordinal = 0u) noexcept;
 
 bool arm_runtime_triggers(std::span<const TriggerRule> rules) noexcept;
 void disarm_runtime_triggers() noexcept;
