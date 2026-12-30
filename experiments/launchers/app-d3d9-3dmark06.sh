@@ -272,6 +272,7 @@ schedule_3dmark06_autorun() {
     local settle=${DXMT9_3DMARK06_AUTORUN_SETTLE_SEC:-3}
     local attempts=${DXMT9_3DMARK06_AUTORUN_ATTEMPTS:-12}
     export WINEPREFIX="$DXMT9_EXPERIMENT_PREFIX"
+    export WINEDEBUG=-all
     echo "[3dmark06-autorun] waiting for main window"
     if ! "$wine_bin" "$winctl" wait --window "3DMark06 - " --timeout-ms 120000 >/dev/null 2>&1; then
       echo "[3dmark06-autorun] status=fail stage=main-window reason=timeout action=none" >&2
@@ -281,18 +282,22 @@ schedule_3dmark06_autorun() {
     local observed="unavailable"
     local main_visible=""
     local attempt=0
-    while (( attempt < 4 )); do
+    local last_fail_reason=""
+    while (( attempt < 20 )); do
       attempt=$((attempt + 1))
       local -a found_resolutions=()
-      if ! window_dump=$("$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
-        echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=unavailable status=fail reason=dump-failed attempt=$attempt" >&2
-        exit 1
+      if ! window_dump=$(run_bounded_3dmark06 20 "$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
+        last_fail_reason="dump-failed"
+        sleep 0.5
+        continue
       fi
-      main_visible=$(printf '%s\n' "$window_dump" | sed -nE '1s/.*visible=([01]).*/\1/p')
+      main_visible=$(printf '%s\n' "$window_dump" | sed -nE '/^hwnd=/{s/.*visible=([01]).*/\1/p;q;}')
       if [[ "$main_visible" != "1" ]]; then
-        echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=unavailable status=fail reason=main-window-not-visible attempt=$attempt" >&2
-        exit 1
+        last_fail_reason="main-window-not-visible"
+        sleep 0.5
+        continue
       fi
+      last_fail_reason=""
       while IFS= read -r observed; do
         [[ -n "$observed" ]] && found_resolutions+=("$observed")
       done < <(printf '%s\n' "$window_dump" | sed -nE 's/.*class="Static".*visible=1.*text="([0-9]+)[[:space:]]+x[[:space:]]+([0-9]+)".*/\1x\2/p')
@@ -306,6 +311,10 @@ schedule_3dmark06_autorun() {
       observed=unavailable
       sleep 0.5
     done
+    if [[ -n "$last_fail_reason" ]]; then
+      echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=unavailable status=fail reason=$last_fail_reason attempt=$attempt" >&2
+      exit 1
+    fi
     if [[ "$observed" != "1280x800" ]]; then
       echo "[3dmark06-resolution] source=visible-main-window requested=1280x800 observed=$observed status=fail reason=resolution-mismatch-or-missing" >&2
       exit 1
@@ -340,7 +349,7 @@ schedule_3dmark06_autorun() {
       local head_line=""
       local state_dump=""
       if state_dump=$("$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
-        head_line=${state_dump%%$'\n'*}
+        head_line=$(printf '%s\n' "$state_dump" | grep -m1 '^hwnd=' || printf '%s' "${state_dump%%$'\n'*}")
       elif [[ "$state_dump" == *"no top-level window matching"* ]]; then
         head_line="window-gone"
       else
