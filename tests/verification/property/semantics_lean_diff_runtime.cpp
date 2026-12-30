@@ -1744,10 +1744,20 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
     using pipeline::generated::ArchiveRemediationAction;
     CHECK(!pipeline::generated::shouldEnableSessionCompaction(false, 3u, 4u, 100ull, 4096ull));
     CHECK(pipeline::generated::shouldEnableSessionCompaction(false, 4u, 4u, 100ull, 4096ull));
-    CHECK(pipeline::generated::shouldEnableSessionCompaction(false, 1u, 4u, 4096ull, 4096ull));
+    CHECK(!pipeline::generated::shouldEnableSessionCompaction(false, 1u, 4u, 4096ull, 4096ull));
+    CHECK(pipeline::generated::shouldEnableSessionCompaction(false, 2u, 4u, 4096ull, 4096ull));
     CHECK(pipeline::generated::shouldEnableSessionCompaction(true, 0u, 4u, 0ull, 0ull));
     CHECK(!pipeline::generated::shouldCommitCompactedBase(true, 7ull, 8ull));
     CHECK(pipeline::generated::shouldCommitCompactedBase(true, 8ull, 8ull));
+    CHECK_EQ(pipeline::generated::compactionMinCapturedForCommit(8ull, 100ull, 500ull, 0ull, 0ull,
+                                                                 50ull),
+             250ull);
+    CHECK_EQ(
+        pipeline::generated::compactionMinCapturedForCommit(8ull, 2ull, 2ull, 0ull, 0ull, 50ull),
+        8ull);
+    CHECK_EQ(pipeline::generated::compactionMinCapturedForCommit(8ull, 0ull, 0ull, 356000ull,
+                                                                 896000ull, 50ull),
+             13ull);
     CHECK_EQ(pipeline::generated::compactedBaseMinBytes(0ull, 0ull, 50ull), 0ull);
     CHECK_EQ(pipeline::generated::compactedBaseMinBytes(2460000ull, 0ull, 50ull), 1230000ull);
     CHECK_EQ(pipeline::generated::compactedBaseMinBytes(205808ull, 2097152ull, 50ull), 1048576ull);

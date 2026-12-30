@@ -679,6 +679,32 @@ bool shouldPromoteCompactedBaseBytes(const CompactionPromoteBytesInput& input) n
       input.minRetentionPercent);
 }
 
+std::uint64_t computeCompactionMinCapturedForArchive(const std::string& basePath,
+                                                     std::uint64_t minCapturedBase,
+                                                     std::uint64_t minRetentionPercent) noexcept {
+  if (basePath.empty()) {
+    return minCapturedBase;
+  }
+  const std::uint64_t existingBaseBytes = fileSize(basePath);
+  const std::uint64_t existingBasePsoCount = metal_async::readArchiveMetaPsoCount(basePath);
+  std::uint64_t maxExistingDeltaBytes = 0u;
+  std::uint64_t maxExistingDeltaPsoCount = 0u;
+  for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
+    const std::string deltaPath = basePath + ".delta." + std::to_string(slot);
+    const std::uint64_t dBytes = fileSize(deltaPath);
+    if (dBytes > maxExistingDeltaBytes) {
+      maxExistingDeltaBytes = dBytes;
+    }
+    const std::uint64_t dPso = metal_async::readArchiveMetaPsoCount(deltaPath);
+    if (dPso > maxExistingDeltaPsoCount) {
+      maxExistingDeltaPsoCount = dPso;
+    }
+  }
+  return pipeline::generated::compactionMinCapturedForCommit(
+      minCapturedBase, existingBasePsoCount, maxExistingDeltaPsoCount, existingBaseBytes,
+      maxExistingDeltaBytes, minRetentionPercent);
+}
+
 std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept {
   if (basePath.empty()) {
     return 0u;

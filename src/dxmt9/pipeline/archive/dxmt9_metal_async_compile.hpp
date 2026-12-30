@@ -82,6 +82,10 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
 // `.meta` size + FNV-1a64 sidecar without mutating files.
 bool validateArchiveFileIntegrity(const std::string& archiveFilePath) noexcept;
 
+// Reads the optional 3rd PSO-count field from the `.meta` integrity sidecar
+// (returns 0 when absent or using legacy 2-field `v1`).
+std::uint64_t readArchiveMetaPsoCount(const std::string& archiveFilePath) noexcept;
+
 // Serializes the per-device MTL4PipelineDataSetSerializer binaries atomically
 // via a sibling `.tmp.<pid>` file + rename to `path` (or a rolling
 // `path + ".delta.N"` slot when `writeDelta` is true so existing base entries

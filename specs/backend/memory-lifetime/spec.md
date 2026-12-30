@@ -63,8 +63,12 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
 
 - `planDirectRing` packs buffers of 1 byte through 16 KiB in one allocation
   with a 256-byte aligned stride. The preferred counts are 32 up to 1 MiB,
-  8 through 2 MiB and 4 through 4 MiB. The available address budget can
-  reduce these to two. Larger buffers and insufficient budgets use staging.
+  8 through 2 MiB and 4 through 4 MiB. `planDirectRingWithBudget` governs the
+  global 160 MiB (`kDirectRingGlobalVaBudgetBytes`) low-4GB DirectRing VA pool
+  with pressure-tiered per-buffer slab caps (`32` while `used < 32 MiB` and
+  `avail >= 32 MiB`, `16` while `avail >= 32 MiB`, `8` while `avail >= 16 MiB`,
+  and `4` otherwise) and can reduce further down to two slabs. Larger buffers
+  and insufficient budgets use staging.
 - When rotating off an active `DirectRing` slab, retirement watermarks are
   computed by `directRingOutgoingSlabStampSeq`: `curProducerSeq` when the
   buffer is unreferenced in the open chunk (no open-chunk draw reference, no

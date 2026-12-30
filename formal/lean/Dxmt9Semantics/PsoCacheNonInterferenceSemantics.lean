@@ -349,9 +349,12 @@ theorem buggy_snapshot_cache_ignoring_wrap_epoch_refuted :
 def shouldEnableSessionCompaction (explicitRequest : Bool)
     (populatedDeltaSlots maxDeltaSlots : UInt32)
     (totalDeltaBytes baseBytes : UInt64) : Bool :=
+  let byteTriggerMinSlots : UInt32 :=
+    if maxDeltaSlots >= 2 then maxDeltaSlots / 2 else 1
   if explicitRequest then true
   else if populatedDeltaSlots >= maxDeltaSlots && totalDeltaBytes > 0 then true
-  else if baseBytes > 0 && totalDeltaBytes >= baseBytes then true
+  else if populatedDeltaSlots >= byteTriggerMinSlots &&
+          baseBytes > 0 && totalDeltaBytes >= baseBytes then true
   else false
 
 def shouldCommitCompactedBase (compactionSessionActive : Bool)
@@ -367,6 +370,21 @@ def compactedBaseMinBytes (existingBaseBytes maxExistingDeltaBytes
   else if minRetentionPercent >= 100 then peakExisting
   else (peakExisting / 100) * minRetentionPercent +
        ((peakExisting % 100) * minRetentionPercent) / 100
+
+def compactionMinCapturedForCommit
+    (minCapturedBase existingBasePsoCount maxExistingDeltaPsoCount
+     existingBaseBytes maxExistingDeltaBytes minRetentionPercent : UInt64) : UInt64 :=
+  let peakPso :=
+    if existingBasePsoCount >= maxExistingDeltaPsoCount then existingBasePsoCount
+    else maxExistingDeltaPsoCount
+  let psoFloor :=
+    if peakPso == 0 then
+      compactedBaseMinBytes existingBaseBytes maxExistingDeltaBytes minRetentionPercent / 32768
+    else if minRetentionPercent == 0 then 0
+    else if minRetentionPercent >= 100 then peakPso
+    else (peakPso / 100) * minRetentionPercent +
+         ((peakPso % 100) * minRetentionPercent) / 100
+  if psoFloor > minCapturedBase then psoFloor else minCapturedBase
 
 def shouldPromoteCompactedBaseBytes (candidateBytes existingBaseBytes maxExistingDeltaBytes
     minRetentionPercent : UInt64) : Bool :=
@@ -465,6 +483,51 @@ theorem compacted_base_bytes_blocks_menu_truncation :
     shouldPromoteCompactedBaseBytes 205808 2460000 0 50 = false ∧
     shouldPromoteCompactedBaseBytes 205808 205808 2097152 50 = false ∧
     shouldPromoteCompactedBaseBytes 2100000 205808 2097152 50 = true := by
+  decide
+
+theorem compaction_deferred_below_half_delta_slots
+    (pop maxS : UInt32) (totD baseB : UInt64)
+    (hMax : maxS >= 4) (hPop : pop < maxS / 2) :
+    shouldEnableSessionCompaction false pop maxS totD baseB = false := by
+  unfold shouldEnableSessionCompaction
+  have hge2 : maxS >= 2 := by
+    have : (2 : UInt32) ≤ 4 := by decide
+    exact UInt32.le_trans this hMax
+  have hnotFull : ¬ (pop >= maxS) := by
+    intro h
+    have hHalfLt : maxS / 2 < maxS := by
+      rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_div]
+      have hm : 4 ≤ maxS.toNat := by simpa [UInt32.le_iff_toNat_le] using hMax
+      change maxS.toNat / 2 < maxS.toNat
+      omega
+    have h1 : pop.toNat < maxS.toNat :=
+      Nat.lt_trans (by simpa [UInt32.lt_iff_toNat_lt] using hPop)
+        (by simpa [UInt32.lt_iff_toNat_lt] using hHalfLt)
+    have h2 : maxS.toNat ≤ pop.toNat := by simpa [UInt32.le_iff_toNat_le] using h
+    omega
+  have hnotHalf : ¬ (pop >= maxS / 2) := by
+    intro h
+    have h1 : pop.toNat < (maxS / 2).toNat := by simpa [UInt32.lt_iff_toNat_lt] using hPop
+    have h2 : (maxS / 2).toNat ≤ pop.toNat := by simpa [UInt32.le_iff_toNat_le] using h
+    omega
+  simp [hge2, hnotFull, hnotHalf]
+
+private theorem u64_max_ge_right (a b : UInt64) :
+    (if a > b then a else b) >= b := by
+  by_cases h : a > b
+  · simp only [h, ↓reduceIte]; exact UInt64.le_of_lt h
+  · simp only [h, ↓reduceIte]; exact UInt64.le_refl b
+
+theorem compaction_min_captured_ge_base
+    (minBase bp dp bb db pct : UInt64) :
+    compactionMinCapturedForCommit minBase bp dp bb db pct >= minBase := by
+  unfold compactionMinCapturedForCommit
+  exact u64_max_ge_right _ minBase
+
+theorem compaction_min_captured_scales_with_pso_count :
+    compactionMinCapturedForCommit 8 100 500 0 0 50 = 250 ∧
+    compactionMinCapturedForCommit 8 2 2 0 0 50 = 8 ∧
+    compactionMinCapturedForCommit 8 0 0 356000 896000 50 = 13 := by
   decide
 
 theorem remediation_never_quarantines_missing_file

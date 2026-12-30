@@ -169,6 +169,25 @@ struct PackedDirectRingLayout {
 }
 
 inline constexpr std::uint32_t kDirectRingMaxSlabs = 32u;
+inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes = 167772160ull;
+
+// @lean-extracted: Dxmt9Rings.RenameRing.directRingBudgetSlabCap
+[[nodiscard]] inline constexpr std::uint32_t directRingBudgetSlabCap(std::uint64_t usedBytes, std::uint64_t budgetBytes) noexcept {
+  const auto avail_0 = ((((usedBytes) <= (budgetBytes))) ? ((static_cast<std::uint64_t>(budgetBytes) > static_cast<std::uint64_t>(usedBytes) ? (static_cast<std::uint64_t>(budgetBytes) - static_cast<std::uint64_t>(usedBytes)) : 0ull)) : (0ull));
+  if ((((usedBytes) < ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(32ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))))) && (((avail_0) >= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(32ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull)))))) {
+    return static_cast<std::uint32_t>(32ull);
+  } else {
+    if ((avail_0) >= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(32ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull)))) {
+      return static_cast<std::uint32_t>(16ull);
+    } else {
+      if ((avail_0) >= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(16ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull)))) {
+        return static_cast<std::uint32_t>(8ull);
+      } else {
+        return static_cast<std::uint32_t>(4ull);
+      }
+    }
+  }
+}
 inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = 8388608ull;
 inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
 

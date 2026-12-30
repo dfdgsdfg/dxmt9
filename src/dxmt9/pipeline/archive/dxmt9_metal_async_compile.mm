@@ -79,7 +79,8 @@ bool computeFileSizeAndFnv1a64(const std::string& filePath, std::uint64_t& outSi
   return true;
 }
 
-void writeArchiveIntegritySidecar(const std::string& archiveFilePath) noexcept {
+void writeArchiveIntegritySidecar(const std::string& archiveFilePath,
+                                  std::uint64_t psoCount = 0u) noexcept {
   static std::atomic<std::uint64_t> sMetaTempSeq{0u};
   std::uint64_t size = 0u;
   std::uint64_t hash = 0u;
@@ -92,7 +93,8 @@ void writeArchiveIntegritySidecar(const std::string& archiveFilePath) noexcept {
                               std::to_string(sMetaTempSeq.fetch_add(1u, std::memory_order_relaxed));
   FILE* fp = std::fopen(tmpPath.c_str(), "w");
   if (!fp) return;
-  const int wrote = std::fprintf(fp, "v1 %" PRIu64 " %016" PRIx64 "\n", size, hash);
+  const int wrote =
+      std::fprintf(fp, "v1 %" PRIu64 " %016" PRIx64 " %" PRIu64 "\n", size, hash, psoCount);
   const int flushed = std::fflush(fp);
   std::fclose(fp);
   if (wrote > 0 && flushed == 0 && ::rename(tmpPath.c_str(), metaPath.c_str()) == 0) {
@@ -655,6 +657,24 @@ bool validateArchiveFileIntegrity(const std::string& archiveFilePath) noexcept {
   return true;
 }
 
+std::uint64_t readArchiveMetaPsoCount(const std::string& archiveFilePath) noexcept {
+  if (archiveFilePath.empty()) return 0u;
+  const std::string metaPath = archiveMetaPath(archiveFilePath);
+  struct stat st{};
+  if (::stat(metaPath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    return 0u;
+  }
+  FILE* fp = std::fopen(metaPath.c_str(), "r");
+  if (!fp) return 0u;
+  std::uint64_t expectedSize = 0u;
+  std::uint64_t expectedHash = 0u;
+  std::uint64_t psoCount = 0u;
+  const int parsed = std::fscanf(fp, "v1 %" PRIu64 " %" PRIx64 " %" PRIu64, &expectedSize,
+                                 &expectedHash, &psoCount);
+  std::fclose(fp);
+  return parsed == 3 ? psoCount : 0u;
+}
+
 bool useDirectAsyncMetalCompile() noexcept {
   static const bool enabled =
       !util::getenvFlag("MTL_CAPTURE_ENABLED") && !util::getenvFlag("METAL_CAPTURE_ENABLED") &&
@@ -885,11 +905,16 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
           return {};
         }
         NSError* compileError = nil;
-        id<MTLRenderPipelineState> compiledPso =
-            [bundle->compiler.get() newRenderPipelineStateWithDescriptor:meshDesc.get()
-                                                     compilerTaskOptions:nil
-                                                                   error:&compileError];
-        if (!compiledPso && compileError) {
+        id<MTLRenderPipelineState> compiledPso = nil;
+        {
+          SerializerReadGuard readGuard(bundle->serializerGate);
+          compiledPso = [bundle->compiler.get() newRenderPipelineStateWithDescriptor:meshDesc.get()
+                                                                 compilerTaskOptions:nil
+                                                                               error:&compileError];
+        }
+        if (compiledPso) {
+          bundle->capturedPipelines.fetch_add(1u, std::memory_order_release);
+        } else if (compileError) {
           NSString* errDesc = [compileError localizedDescription];
           util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler", "mesh PSO compile failed: %s",
                      errDesc ? errDesc.UTF8String : "unknown");
@@ -1057,8 +1082,10 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           return std::unexpected(std::string("atomic archive rename failed: ") +
                                  std::strerror(savedErrno));
         }
+        const std::uint64_t flushedPsoCount =
+            capturedNow >= lastFlushed ? (capturedNow - lastFlushed) : 0u;
         bundle->lastFlushedCaptured.store(capturedNow, std::memory_order_release);
-        writeArchiveIntegritySidecar(targetPath);
+        writeArchiveIntegritySidecar(targetPath, flushedPsoCount);
         if (writeDelta) {
           markSessionDeltaSlotWritten(path, chosenDeltaSlot);
         } else {

@@ -734,6 +734,9 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_poisoned_never_saves
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.milestone_save_bounded_at_two
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.compacted_base_requires_active_and_coverage
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.compaction_deferred_below_half_delta_slots
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.compaction_min_captured_ge_base
+#print axioms Dxmt9Semantics.PsoCacheNonInterference.compaction_min_captured_scales_with_pso_count
 #print axioms Dxmt9Semantics.PsoCacheNonInterference.remediation_never_quarantines_missing_file
 
 -- Wave 3: Float-RT one-fill non-interference & unified regular/fused pass engine kernels

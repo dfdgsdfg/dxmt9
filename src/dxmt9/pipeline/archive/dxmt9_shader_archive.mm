@@ -152,10 +152,12 @@ Archive::~Archive() {
   }
   const auto devRef = metal_base::MtlDeviceRef{device_.handle};
   const std::uint64_t pendingCount = metal_async::metal4SerializerPendingCount(devRef);
+  const std::uint64_t minCaptured = archive_prewarm::computeCompactionMinCapturedForArchive(path_);
   const bool commitCompactedBase =
       archive_prewarm::shouldCommitCompactedBase(archive_prewarm::CompactionCommitInput{
           .compactionSessionActive = compactionActive,
           .capturedPipelines = pendingCount,
+          .minCapturedForCommit = minCaptured,
       });
   if (archive_prewarm::archiveEntriesCompiledForDevice(devRef) == 0u &&
       archive_prewarm::archiveEntriesCompiledTotal() == 0u && !commitCompactedBase) {
@@ -233,15 +235,23 @@ void Archive::notePresent() {
     return;
   }
   if (compactionActive) {
+    // Never run a second destructive compaction attempt after the serializer
+    // was already drained by an earlier milestone compaction attempt.
+    if (milestone_.savesPerformed != 0u) {
+      return;
+    }
     // Games that exit without calling IDirect3DDevice9::Release() (e.g. Wine
     // TerminateProcess paths) never run ~Archive(). Promote the compacted base
-    // at milestone quiescence once the coverage guard is met, then clear
+    // at milestone quiescence once the scaled coverage guard is met, then clear
     // compaction so subsequent lookups resume direct MTL4Archive fast hits.
     const auto devRef = metal_base::MtlDeviceRef{device_.handle};
     const std::uint64_t pendingCount = metal_async::metal4SerializerPendingCount(devRef);
+    const std::uint64_t minCaptured =
+        archive_prewarm::computeCompactionMinCapturedForArchive(path_);
     if (!archive_prewarm::shouldCommitCompactedBase(archive_prewarm::CompactionCommitInput{
             .compactionSessionActive = true,
             .capturedPipelines = pendingCount,
+            .minCapturedForCommit = minCaptured,
         })) {
       return;
     }
@@ -294,6 +304,10 @@ void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
           if (forceCompactedBase && ref_) {
             metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
           }
+        } else if (!ok && forceCompactedBase && ref_) {
+          // serializeAsArchiveAndFlushToURL: already drained the serializer on
+          // rejection; resume fast direct lookups against intact base+deltas.
+          metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
         }
         dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
                           "mid-session save: path=\"%s\" delta=%u reason=%s ok=%u", path_.c_str(),

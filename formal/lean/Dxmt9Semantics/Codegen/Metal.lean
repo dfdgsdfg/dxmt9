@@ -415,6 +415,12 @@ def emitPolicyTablesHeader : String :=
         wide64
     , ""
     , s!"inline constexpr std::uint32_t kDirectRingMaxSlabs = {Dxmt9Rings.RenameRing.kDirectRingMaxSlabs}u;"
+    , s!"inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes = {Dxmt9Rings.RenameRing.kDirectRingGlobalVaBudgetBytes}ull;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.directRingBudgetSlabCap
+        as "directRingBudgetSlabCap"
+        (usedBytes : "std::uint64_t", budgetBytes : "std::uint64_t") -> "std::uint32_t"
+        wide64
     , s!"inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxBytes}ull;"
     , s!"inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxEntries}u;"
     , ""
@@ -1853,6 +1859,14 @@ def emitPipelinePolicyTablesHeader : String :=
         (candidateBytes : "std::uint64_t", existingBaseBytes : "std::uint64_t",
          maxExistingDeltaBytes : "std::uint64_t",
          minRetentionPercent : "std::uint64_t") -> "bool"
+        using (Dxmt9Semantics.PsoCacheNonInterference.compactedBaseMinBytes => "compactedBaseMinBytes")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.compactionMinCapturedForCommit
+        as "compactionMinCapturedForCommit"
+        (minCapturedBase : "std::uint64_t", existingBasePsoCount : "std::uint64_t",
+         maxExistingDeltaPsoCount : "std::uint64_t", existingBaseBytes : "std::uint64_t",
+         maxExistingDeltaBytes : "std::uint64_t",
+         minRetentionPercent : "std::uint64_t") -> "std::uint64_t"
         using (Dxmt9Semantics.PsoCacheNonInterference.compactedBaseMinBytes => "compactedBaseMinBytes")
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.shouldMilestoneSave

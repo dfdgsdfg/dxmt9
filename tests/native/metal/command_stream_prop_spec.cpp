@@ -238,6 +238,33 @@ void testSlabs(std::mt19937& random) {
       }
     }
   }
+  // Pressure-tiered global-budget DirectRing planner checks (GT2 32 slabs,
+  // FFXI 16/8/4 step-down inside 160 MiB global VA budget).
+  {
+    constexpr std::uint64_t kBudget = resources::kDirectRingGlobalVaBudgetBytes;
+    constexpr std::uint64_t kMiB = 1024ull * 1024ull;
+    const auto gt2Plan = resources::planDirectRingWithBudget(768ull * 1024ull, 0ull, kBudget);
+    check(gt2Plan.slabs == kMaxSlabs);
+    check(gt2Plan.vaBytes == 24ull * kMiB);
+    const auto modPlan =
+        resources::planDirectRingWithBudget(768ull * 1024ull, 32ull * kMiB, kBudget);
+    check(modPlan.slabs == 16u);
+    const auto highPlan =
+        resources::planDirectRingWithBudget(256ull * 1024ull, kBudget - 20ull * kMiB, kBudget);
+    check(highPlan.slabs == 8u);
+    const auto critPlan =
+        resources::planDirectRingWithBudget(64ull * 1024ull, kBudget - 8ull * kMiB, kBudget);
+    check(critPlan.slabs == 4u);
+    // Simulate 297 FFXI-style 24 KiB dynamic buffers (already 111.5 MiB at 16 slabs).
+    std::uint64_t used = 0ull;
+    for (unsigned bufIdx = 0u; bufIdx < 297u; ++bufIdx) {
+      const auto p = resources::planDirectRingWithBudget(24ull * 1024ull, used, kBudget);
+      check(p.slabs >= 2u);
+      check(used + p.vaBytes <= kBudget);
+      used += p.vaBytes;
+    }
+    check(used < kBudget);
+  }
   for (unsigned count = 2; count <= kMaxSlabs; ++count) {
     std::array<std::uint64_t, kMaxSlabs> uses{};
     unsigned active = 0;

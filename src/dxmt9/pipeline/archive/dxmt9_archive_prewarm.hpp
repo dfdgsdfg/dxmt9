@@ -216,6 +216,13 @@ bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept;
 // byte-retention floor relative to the existing base and delta files.
 bool shouldPromoteCompactedBaseBytes(const CompactionPromoteBytesInput& input) noexcept;
 
+// Computes the scaled minimum captured PSO count required before committing a
+// compacted replacement base archive, using `.meta` PSO counts when present
+// and falling back to existing archive byte sizes otherwise.
+std::uint64_t computeCompactionMinCapturedForArchive(
+    const std::string& basePath, std::uint64_t minCapturedBase = kDefaultCompactionMinCaptured,
+    std::uint64_t minRetentionPercent = kDefaultCompactionMinRetentionPercent) noexcept;
+
 // Sums the on-disk byte size of `basePath` plus any populated `.delta.0..3`
 // companion files. Missing/unreadable files contribute 0.
 std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept;

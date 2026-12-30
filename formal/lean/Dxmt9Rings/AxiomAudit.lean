@@ -101,6 +101,10 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.RenameRing.computePackedDirectRingLayout_valid
 #print axioms Dxmt9Rings.RenameRing.preferredDirectRingSlabs_bounds
 #print axioms Dxmt9Rings.RenameRing.planDirectRing_valid
+#print axioms Dxmt9Rings.RenameRing.directRingBudgetSlabCap_bounds
+#print axioms Dxmt9Rings.RenameRing.planDirectRingWithBudget_valid
+#print axioms Dxmt9Rings.RenameRing.planDirectRingWithBudget_preserves_budget
+#print axioms Dxmt9Rings.RenameRing.planDirectRingWithBudget_moderate_pressure_caps_16
 #print axioms Dxmt9Rings.RenameRing.computeRenameRingTrimCount_safe
 #print axioms Dxmt9Rings.RenameRing.isDirectRingRetiredSlab_safe
 #print axioms Dxmt9Rings.RenameRing.planManagedUmaLockActionCode_eq

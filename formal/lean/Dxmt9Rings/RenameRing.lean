@@ -16,6 +16,10 @@ Pure Lean 4 formalization of `src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp`:
 def kPackedDirectRingSubAlign : Nat := 256
 def kPackedDirectRingPageBytes : Nat := 16384
 def kDirectRingMaxSlabs : Nat := 32
+def kDirectRingGlobalVaBudgetBytes : Nat := 160 * 1024 * 1024
+def kDirectRingLowPressureUsedLimitBytes : Nat := 32 * 1024 * 1024
+def kDirectRingModerateAvailFloorBytes : Nat := 32 * 1024 * 1024
+def kDirectRingHighAvailFloorBytes : Nat := 16 * 1024 * 1024
 def kDirectRingMaxSize : Nat := 4 * 1024 * 1024
 def kRenameRingKeepMinSlots : Nat := 4
 def kRenameRingTrimTtlSeqs : Nat := 300
@@ -396,6 +400,125 @@ theorem planDirectRing_valid (size available : Nat) :
     rcases hslabs with h0 | ⟨h2, hle⟩
     · exact Or.inl h0
     · exact Or.inr ⟨h2, Nat.le_trans hle hpref⟩
+
+/-- Pressure-tiered per-buffer slab cap inside the global DirectRing VA budget.
+    Low-pressure workloads (`used < 32 MiB` and `avail ≥ 32 MiB`, e.g. GT2/UT2003/X2)
+    keep the full 32-slab ceiling; moderate/high/critical pressure steps down to
+    16/8/4 slabs so dynamic-buffer-heavy titles (e.g. FFXI) do not exhaust the
+    global budget and fall back to CPU copies. -/
+def directRingBudgetSlabCap (usedBytes budgetBytes : Nat) : Nat :=
+  let avail := if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0
+  if usedBytes < kDirectRingLowPressureUsedLimitBytes &&
+      avail ≥ kDirectRingLowPressureUsedLimitBytes then
+    kDirectRingMaxSlabs
+  else if avail ≥ kDirectRingModerateAvailFloorBytes then
+    16
+  else if avail ≥ kDirectRingHighAvailFloorBytes then
+    8
+  else
+    4
+
+def planDirectRingWithBudget (size usedBytes budgetBytes : Nat) : DirectRingPlan :=
+  if size == 0 || size > kDirectRingMaxSize then
+    { slabs := 0, vaBytes := 0, packed := { packed := false, subStride := 0, totalBackingBytes := 0 } }
+  else
+    let avail := if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0
+    let aligned := alignUpConst size kPackedDirectRingPageBytes
+    let cap := min (preferredDirectRingSlabs size) (directRingBudgetSlabCap usedBytes budgetBytes)
+    planDirectRingLoop size aligned avail cap
+
+theorem directRingBudgetSlabCap_bounds (usedBytes budgetBytes : Nat) :
+    4 ≤ directRingBudgetSlabCap usedBytes budgetBytes ∧
+    directRingBudgetSlabCap usedBytes budgetBytes ≤ kDirectRingMaxSlabs := by
+  unfold directRingBudgetSlabCap kDirectRingMaxSlabs
+  dsimp only
+  generalize (if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0) = avail
+  split
+  · omega
+  · split
+    · omega
+    · split <;> omega
+
+theorem planDirectRingWithBudget_valid (size usedBytes budgetBytes : Nat) :
+    let p := planDirectRingWithBudget size usedBytes budgetBytes
+    let avail := if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0
+    p.vaBytes ≤ avail ∧
+    (p.slabs = 0 ∨
+      (2 ≤ p.slabs ∧
+       p.slabs ≤ min (preferredDirectRingSlabs size) (directRingBudgetSlabCap usedBytes budgetBytes))) := by
+  unfold planDirectRingWithBudget
+  split
+  · exact ⟨Nat.zero_le _, Or.inl rfl⟩
+  · dsimp only
+    exact planDirectRingLoop_valid size (alignUpConst size kPackedDirectRingPageBytes)
+      (if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0)
+      (min (preferredDirectRingSlabs size) (directRingBudgetSlabCap usedBytes budgetBytes))
+
+theorem planDirectRingWithBudget_preserves_budget (size usedBytes budgetBytes : Nat)
+    (hpos : (planDirectRingWithBudget size usedBytes budgetBytes).slabs > 0) :
+    usedBytes + (planDirectRingWithBudget size usedBytes budgetBytes).vaBytes ≤ budgetBytes := by
+  have hvalid := (planDirectRingWithBudget_valid size usedBytes budgetBytes).1
+  by_cases hle : usedBytes ≤ budgetBytes
+  · simp only [hle, ↓reduceIte] at hvalid
+    omega
+  · unfold planDirectRingWithBudget at hpos
+    split at hpos
+    · change 0 > 0 at hpos; omega
+    · rename_i hnz
+      have hsz_pos : 0 < size := by
+        simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hnz
+        omega
+      have hfail : ∀ c,
+          (planDirectRingLoop size (alignUpConst size kPackedDirectRingPageBytes) 0 c).slabs = 0 := by
+        intro c
+        induction c with
+        | zero => unfold planDirectRingLoop; simp
+        | succ n ih =>
+          unfold planDirectRingLoop
+          dsimp only
+          split
+          · rfl
+          · have hbytes_pos :
+                0 < ringPlanBytes (computePackedDirectRingLayout size (n + 1))
+                  (alignUpConst size kPackedDirectRingPageBytes) (n + 1) := by
+              unfold ringPlanBytes
+              split
+              · rename_i hpacked
+                have hvp := computePackedDirectRingLayout_valid hpacked
+                have hsub : 0 < (computePackedDirectRingLayout size (n + 1)).subStride := by
+                  have := hvp.2.1; omega
+                have hmul : 0 < (computePackedDirectRingLayout size (n + 1)).subStride * (n + 1) :=
+                  Nat.mul_pos hsub (Nat.succ_pos n)
+                have htot := hvp.2.2.2.2.1
+                omega
+              · have hal_pos : 0 < alignUpConst size kPackedDirectRingPageBytes := by
+                  have := alignUpConst_ge size kPackedDirectRingPageBytes (by decide)
+                  omega
+                exact Nat.mul_pos hal_pos (Nat.succ_pos n)
+            have hnotle : ¬ (ringPlanBytes (computePackedDirectRingLayout size (n + 1))
+                (alignUpConst size kPackedDirectRingPageBytes) (n + 1) ≤ 0) := by omega
+            simp only [hnotle, ↓reduceIte, Nat.add_sub_cancel]
+            exact ih
+      dsimp only at hpos
+      rw [hfail] at hpos
+      omega
+
+theorem planDirectRingWithBudget_moderate_pressure_caps_16 (size usedBytes budgetBytes : Nat)
+    (hmod : kDirectRingLowPressureUsedLimitBytes ≤ usedBytes) :
+    (planDirectRingWithBudget size usedBytes budgetBytes).slabs ≤ 16 := by
+  have hcap : directRingBudgetSlabCap usedBytes budgetBytes ≤ 16 := by
+    unfold directRingBudgetSlabCap
+    dsimp only
+    generalize (if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0) = avail
+    have hnotlow : decide (usedBytes < kDirectRingLowPressureUsedLimitBytes) = false := by
+      simp; omega
+    simp only [hnotlow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    split
+    · omega
+    · split <;> omega
+  rcases (planDirectRingWithBudget_valid size usedBytes budgetBytes).2 with h0 | ⟨_, hle⟩
+  · omega
+  · omega
 
 /-! ### Rename Ring TTL Trim & Managed Partial GPU Patch -/
 

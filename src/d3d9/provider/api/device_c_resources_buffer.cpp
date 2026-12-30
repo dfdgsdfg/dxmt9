@@ -228,7 +228,8 @@ std::atomic<std::size_t>& directDynamicRingVaBudgetUsed() noexcept {
   static std::atomic<std::size_t> used{0u};
   return used;
 }
-constexpr std::size_t kDirectDynamicRingVaBudgetMax = 128u * 1024u * 1024u;
+constexpr std::size_t kDirectDynamicRingVaBudgetMax =
+    static_cast<std::size_t>(dxmt9::resources::kDirectRingGlobalVaBudgetBytes);
 }  // namespace
 
 extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
@@ -1525,9 +1526,8 @@ bool installDirectRing(D9CBuffer& buffer) {
   std::size_t prevUsed = budget.load(std::memory_order_relaxed);
   dxmt9::resources::DirectRingPlan plan;
   do {
-    const auto available =
-        kDirectDynamicRingVaBudgetMax - std::min(prevUsed, kDirectDynamicRingVaBudgetMax);
-    plan = dxmt9::resources::planDirectRing(desc.size, available);
+    plan = dxmt9::resources::planDirectRingWithBudget(desc.size, prevUsed,
+                                                      kDirectDynamicRingVaBudgetMax);
     if (plan.slabs < 2u) {
       upper->kickThrottleFlush();
       return false;

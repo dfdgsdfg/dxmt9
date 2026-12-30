@@ -235,13 +235,32 @@ void testCompactionTriggerAndCommitPolicy() {
             .explicitRequest = false,
         }),
         "max populated rolling delta slots must trigger session compaction");
-  check(shouldEnableSessionCompaction(CompactionTriggerInput{
-            .populatedDeltaSlots = 1u,
+  check(!shouldEnableSessionCompaction(CompactionTriggerInput{
+            .populatedDeltaSlots = (kMaxDeltaArchiveSlots / 2u) - 1u,
             .totalDeltaBytes = 4096u,
             .baseBytes = 4096u,
             .explicitRequest = false,
         }),
-        "delta bytes >= base bytes must trigger session compaction");
+        "delta bytes >= base bytes below half delta slots must defer compaction");
+  check(shouldEnableSessionCompaction(CompactionTriggerInput{
+            .populatedDeltaSlots = kMaxDeltaArchiveSlots / 2u,
+            .totalDeltaBytes = 4096u,
+            .baseBytes = 4096u,
+            .explicitRequest = false,
+        }),
+        "delta bytes >= base bytes at half delta slots must trigger session compaction");
+  check(dxmt9::pipeline::generated::compactionMinCapturedForCommit(
+            kDefaultCompactionMinCaptured, 100u, 500u, 0u, 0u,
+            kDefaultCompactionMinRetentionPercent) == 250u,
+        "compaction min captured scales to 50% of peak PSO count");
+  check(dxmt9::pipeline::generated::compactionMinCapturedForCommit(
+            kDefaultCompactionMinCaptured, 2u, 2u, 0u, 0u, kDefaultCompactionMinRetentionPercent) ==
+            kDefaultCompactionMinCaptured,
+        "compaction min captured never drops below base threshold");
+  check(dxmt9::pipeline::generated::compactionMinCapturedForCommit(
+            kDefaultCompactionMinCaptured, 0u, 0u, 356000u, 896000u,
+            kDefaultCompactionMinRetentionPercent) == 13u,
+        "compaction min captured falls back to byte estimate for legacy v1 sidecars");
   check(shouldEnableSessionCompaction(CompactionTriggerInput{
             .populatedDeltaSlots = 0u,
             .totalDeltaBytes = 0u,

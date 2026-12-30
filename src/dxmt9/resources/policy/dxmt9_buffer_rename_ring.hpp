@@ -77,6 +77,8 @@ constexpr bool requiresChunkSealBeforeStagedLock(bool isDiscard,
 inline constexpr std::uint32_t kPackedDirectRingSubAlign = 256u;
 inline constexpr std::uint64_t kPackedDirectRingPageBytes = 16384u;
 inline constexpr std::uint32_t kDirectRingMaxSlabs = convert::generated::kDirectRingMaxSlabs;
+inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes =
+    convert::generated::kDirectRingGlobalVaBudgetBytes;
 inline constexpr std::uint64_t kDirectRingMaxSize = 4u * 1024u * 1024u;
 
 using PackedDirectRingLayout = convert::generated::PackedDirectRingLayout;
@@ -96,6 +98,11 @@ struct DirectRingPlan {
   return convert::generated::preferredDirectRingSlabs(size);
 }
 
+[[nodiscard]] constexpr std::uint32_t directRingBudgetSlabCap(std::uint64_t usedBytes,
+                                                              std::uint64_t budgetBytes) noexcept {
+  return convert::generated::directRingBudgetSlabCap(usedBytes, budgetBytes);
+}
+
 // The reservation covers all immutable mappings for this buffer. A reduced
 // count changes pressure only. DISCARD still needs a different, retired slot.
 [[nodiscard]] constexpr DirectRingPlan planDirectRing(std::uint64_t size,
@@ -104,6 +111,28 @@ struct DirectRingPlan {
   const auto page = kPackedDirectRingPageBytes;
   const auto aligned = (size + page - 1u) & ~(page - 1u);
   for (auto count = preferredDirectRingSlabs(size); count >= 2u; --count) {
+    const auto packed = computePackedDirectRingLayout(size, count);
+    const auto bytes = packed.packed ? packed.totalBackingBytes : aligned * count;
+    if (bytes <= available) return {count, bytes, packed};
+  }
+  return {};
+}
+
+// Pressure-tiered global-budget DirectRing planner (Lean SSOT:
+// Dxmt9Rings.RenameRing.planDirectRingWithBudget). Keeps the full 32-slab
+// ceiling under low pressure (used < 32 MiB, avail >= 32 MiB) and steps down
+// to 16/8/4 slabs as global usage grows so multi-buffer titles keep zero-copy
+// DirectRings instead of exhausting the global budget.
+[[nodiscard]] constexpr DirectRingPlan planDirectRingWithBudget(
+    std::uint64_t size, std::uint64_t usedBytes,
+    std::uint64_t budgetBytes = kDirectRingGlobalVaBudgetBytes) noexcept {
+  if (size == 0u || size > kDirectRingMaxSize) return {};
+  const auto available = usedBytes <= budgetBytes ? (budgetBytes - usedBytes) : 0u;
+  const auto page = kPackedDirectRingPageBytes;
+  const auto aligned = (size + page - 1u) & ~(page - 1u);
+  const auto pref = preferredDirectRingSlabs(size);
+  const auto cap = directRingBudgetSlabCap(usedBytes, budgetBytes);
+  for (auto count = pref < cap ? pref : cap; count >= 2u; --count) {
     const auto packed = computePackedDirectRingLayout(size, count);
     const auto bytes = packed.packed ? packed.totalBackingBytes : aligned * count;
     if (bytes <= available) return {count, bytes, packed};
