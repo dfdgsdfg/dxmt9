@@ -76,7 +76,7 @@ constexpr bool requiresChunkSealBeforeStagedLock(bool isDiscard,
 // for the entire ring. Each logical slot starts at a 256-byte boundary.
 inline constexpr std::uint32_t kPackedDirectRingSubAlign = 256u;
 inline constexpr std::uint64_t kPackedDirectRingPageBytes = 16384u;
-inline constexpr std::uint32_t kDirectRingMaxSlabs = 16u;
+inline constexpr std::uint32_t kDirectRingMaxSlabs = convert::generated::kDirectRingMaxSlabs;
 inline constexpr std::uint64_t kDirectRingMaxSize = 4u * 1024u * 1024u;
 
 using PackedDirectRingLayout = convert::generated::PackedDirectRingLayout;

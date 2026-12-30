@@ -62,7 +62,7 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
 ### 3.2 Dynamic Rename & `NOOVERWRITE` Rules (`R-BACK-48.4`–`48.5`)
 
 - `planDirectRing` packs buffers of 1 byte through 16 KiB in one allocation
-  with a 256-byte aligned stride. The preferred counts are 16 up to 1 MiB,
+  with a 256-byte aligned stride. The preferred counts are 32 up to 1 MiB,
   8 through 2 MiB and 4 through 4 MiB. The available address budget can
   reduce these to two. Larger buffers and insufficient budgets use staging.
 - When rotating off an active `DirectRing` slab, retirement watermarks are

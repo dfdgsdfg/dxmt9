@@ -414,6 +414,7 @@ def emitPolicyTablesHeader : String :=
         (size : "std::uint64_t") -> "std::uint32_t"
         wide64
     , ""
+    , s!"inline constexpr std::uint32_t kDirectRingMaxSlabs = {Dxmt9Rings.RenameRing.kDirectRingMaxSlabs}u;"
     , s!"inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxBytes}ull;"
     , s!"inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxEntries}u;"
     , ""

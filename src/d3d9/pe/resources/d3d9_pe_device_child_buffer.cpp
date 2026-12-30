@@ -557,7 +557,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
 
   bool stampedActiveDirectSlab = false;
   // Direct-mapped multi-slab GPU-visible UMA ring for DEFAULT+DYNAMIC buffers.
-  // Adaptive packing admits sub-256 B buffers and 2..16 slots under pressure.
+  // Adaptive packing admits sub-256 B buffers and 2..32 slots under pressure.
   // NOOVERWRITE writes into the active slab with no staging copy or wire record
   // and zero Unix lock; DISCARD switches in-stream to the next GPU-retired slab
   // with zero chunk flush; SyncWrite rotates to a retired slab and copies only

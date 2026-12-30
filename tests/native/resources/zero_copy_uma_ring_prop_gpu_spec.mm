@@ -260,19 +260,27 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
   }());
   require(dev != nullptr, "device creation succeeded");
 
-  // 1) <= 256 KiB D3DUSAGE_DYNAMIC WITHOUT D3DUSAGE_WRITEONLY (0x200) -> 16 slabs!
+  using dxmt9::resources::kDirectRingMaxSlabs;
+  using dxmt9::resources::preferredDirectRingSlabs;
+
+  // 1) <= 256 KiB D3DUSAGE_DYNAMIC WITHOUT D3DUSAGE_WRITEONLY (0x200) -> max direct slabs
+  constexpr std::uint32_t kSmallSize = 64u * 1024u;
+  constexpr std::uint32_t kExpectedSmallSlabs = preferredDirectRingSlabs(kSmallSize);
+  require(kExpectedSmallSlabs == kDirectRingMaxSlabs,
+          "64 KiB tier must match Lean kDirectRingMaxSlabs");
   D9CBuffer* smallBuf =
-      dxmt9c_device_create_vertex_buffer_shared(dev, 64u * 1024u, 0x200u, 0u, 0u, nullptr, nullptr);
+      dxmt9c_device_create_vertex_buffer_shared(dev, kSmallSize, 0x200u, 0u, 0u, nullptr, nullptr);
   require(smallBuf != nullptr, "64 KiB dynamic (non-WriteOnly) VB created");
   D9CBufferDirectRingDesc smallRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(smallBuf, &smallRing) == 0,
           "enableDirectRing succeeded for non-WriteOnly 64 KiB dynamic VB");
-  require(smallRing.slabCount == 16u, "64 KiB dynamic VB must allocate 16 direct slabs");
+  require(smallRing.slabCount == kExpectedSmallSlabs,
+          "64 KiB dynamic VB must match preferredDirectRingSlabs");
   for (std::uint32_t i = 0u; i < smallRing.slabCount; ++i) {
     require(smallRing.slabAddrs[i] != 0u, "each direct ring slab address must be non-null");
     for (std::uint32_t j = 0u; j < i; ++j) {
       require(smallRing.slabAddrs[i] != smallRing.slabAddrs[j],
-              "all 16 direct ring slab addresses must be distinct");
+              "all direct ring slab addresses must be distinct");
     }
     auto* ptr =
         reinterpret_cast<std::uint32_t*>(static_cast<std::uintptr_t>(smallRing.slabAddrs[i]));
@@ -281,35 +289,41 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
   for (std::uint32_t i = 0u; i < smallRing.slabCount; ++i) {
     const auto* ptr =
         reinterpret_cast<const std::uint32_t*>(static_cast<std::uintptr_t>(smallRing.slabAddrs[i]));
-    require(ptr[0] == 0x10000000u + i, "all 16 direct ring slabs preserve independent UMA backing");
+    require(ptr[0] == 0x10000000u + i, "all direct ring slabs preserve independent UMA backing");
   }
 
-  // 2) <= 1 MiB dynamic VB -> 16 slabs!
-  D9CBuffer* medBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 512u * 1024u, 0x208u, 0u, 0u,
-                                                                nullptr, nullptr);
+  // 2) <= 1 MiB dynamic VB -> preferredDirectRingSlabs(512 KiB)
+  constexpr std::uint32_t kMedSize = 512u * 1024u;
+  D9CBuffer* medBuf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, kMedSize, 0x208u, 0u, 0u, nullptr, nullptr);
   require(medBuf != nullptr, "512 KiB dynamic VB created");
   D9CBufferDirectRingDesc medRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(medBuf, &medRing) == 0,
           "enableDirectRing succeeded for 512 KiB dynamic VB");
-  require(medRing.slabCount == 16u, "512 KiB dynamic VB must allocate 16 direct slabs");
+  require(medRing.slabCount == preferredDirectRingSlabs(kMedSize),
+          "512 KiB dynamic VB must match preferredDirectRingSlabs");
 
-  // 3) <= 2 MiB dynamic VB -> 8 slabs!
-  D9CBuffer* largeBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 2u * 1024u * 1024u, 0x208u,
-                                                                  0u, 0u, nullptr, nullptr);
+  // 3) <= 2 MiB dynamic VB -> preferredDirectRingSlabs(2 MiB)
+  constexpr std::uint32_t kLargeSize = 2u * 1024u * 1024u;
+  D9CBuffer* largeBuf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, kLargeSize, 0x208u, 0u, 0u, nullptr, nullptr);
   require(largeBuf != nullptr, "2 MiB dynamic VB created");
   D9CBufferDirectRingDesc largeRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(largeBuf, &largeRing) == 0,
           "enableDirectRing succeeded for 2 MiB dynamic VB");
-  require(largeRing.slabCount == 8u, "2 MiB dynamic VB must allocate 8 direct slabs");
+  require(largeRing.slabCount == preferredDirectRingSlabs(kLargeSize),
+          "2 MiB dynamic VB must match preferredDirectRingSlabs");
 
-  // 4) <= 4 MiB dynamic VB -> 4 slabs!
-  D9CBuffer* xlargeBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 3u * 1024u * 1024u, 0x208u,
-                                                                   0u, 0u, nullptr, nullptr);
+  // 4) <= 4 MiB dynamic VB -> preferredDirectRingSlabs(3 MiB)
+  constexpr std::uint32_t kXLargeSize = 3u * 1024u * 1024u;
+  D9CBuffer* xlargeBuf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, kXLargeSize, 0x208u, 0u, 0u, nullptr, nullptr);
   require(xlargeBuf != nullptr, "3 MiB dynamic VB created");
   D9CBufferDirectRingDesc xlargeRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(xlargeBuf, &xlargeRing) == 0,
           "enableDirectRing succeeded for 3 MiB dynamic VB");
-  require(xlargeRing.slabCount == 4u, "3 MiB dynamic VB must allocate 4 direct slabs");
+  require(xlargeRing.slabCount == preferredDirectRingSlabs(kXLargeSize),
+          "3 MiB dynamic VB must match preferredDirectRingSlabs");
 
   dxmt9c_buffer_release(xlargeBuf);
   dxmt9c_buffer_release(largeBuf);

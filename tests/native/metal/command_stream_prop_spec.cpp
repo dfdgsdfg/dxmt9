@@ -211,12 +211,13 @@ void testLiveConstants(std::mt19937& random) {
 }
 
 void testSlabs(std::mt19937& random) {
+  constexpr auto kMaxSlabs = resources::kDirectRingMaxSlabs;
   for (auto size : {0u, 1u, 6u, 255u, 256u, 4096u, 4097u, 16383u, 16384u, 16385u, 262144u, 262145u,
                     1048576u, 1048577u, 2097152u, 2097153u, 4194304u, 4194305u}) {
-    for (unsigned pages = 0; pages < 1100u; ++pages) {
+    for (unsigned pages = 0; pages < (kMaxSlabs * 1024u * 1024u) / 16384u + 64u; ++pages) {
       const auto available = std::uint64_t{pages} * 16384u;
       const auto plan = resources::planDirectRing(size, available);
-      const auto want = size <= 1048576u ? 16u : size <= 2097152u ? 8u : 4u;
+      const auto want = size <= 1048576u ? kMaxSlabs : size <= 2097152u ? 8u : 4u;
       unsigned best = 0u;
       if (size && size <= 4194304u) {
         for (unsigned count = 2u; count <= want; ++count) {
@@ -237,8 +238,8 @@ void testSlabs(std::mt19937& random) {
       }
     }
   }
-  for (unsigned count = 2; count <= 16u; ++count) {
-    std::array<std::uint64_t, 16> uses{};
+  for (unsigned count = 2; count <= kMaxSlabs; ++count) {
+    std::array<std::uint64_t, kMaxSlabs> uses{};
     unsigned active = 0;
     bool mapped = true;
     std::uint64_t completed = 0;

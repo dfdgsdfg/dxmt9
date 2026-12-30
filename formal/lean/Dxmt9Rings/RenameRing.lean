@@ -15,7 +15,7 @@ Pure Lean 4 formalization of `src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp`:
 
 def kPackedDirectRingSubAlign : Nat := 256
 def kPackedDirectRingPageBytes : Nat := 16384
-def kDirectRingMaxSlabs : Nat := 16
+def kDirectRingMaxSlabs : Nat := 32
 def kDirectRingMaxSize : Nat := 4 * 1024 * 1024
 def kRenameRingKeepMinSlots : Nat := 4
 def kRenameRingTrimTtlSeqs : Nat := 300
@@ -321,7 +321,7 @@ def preferredDirectRingSlabs (size : Nat) : Nat :=
 theorem preferredDirectRingSlabs_bounds (size : Nat) :
     4 ≤ preferredDirectRingSlabs size ∧
     preferredDirectRingSlabs size ≤ kDirectRingMaxSlabs ∧
-    (size ≤ kDirectRingMaxSize → size * preferredDirectRingSlabs size ≤ 16 * 1024 * 1024) := by
+    (size ≤ kDirectRingMaxSize → size * preferredDirectRingSlabs size ≤ 32 * 1024 * 1024) := by
   unfold preferredDirectRingSlabs kDirectRingMaxSlabs kDirectRingMaxSize
   split
   · refine ⟨by omega, by omega, ?_⟩

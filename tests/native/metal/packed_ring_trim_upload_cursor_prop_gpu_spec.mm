@@ -185,14 +185,19 @@ void testPureProperties() {
     const auto p4097 = computePackedDirectRingLayout(4097u, 16u);
     require(p4097.packed && p4097.subStride == 4352u && p4097.totalBackingBytes == 81920u,
             "4097 B x 16 packs with 256 B strides and page-rounded storage");
+    const auto p512Max = computePackedDirectRingLayout(512u, kDirectRingMaxSlabs);
+    require(
+        p512Max.packed && p512Max.subStride == 512u &&
+            p512Max.totalBackingBytes == ((512u * kDirectRingMaxSlabs + 16383u) / 16384u) * 16384u,
+        "512 B x kDirectRingMaxSlabs packs into aligned backing");
     const auto pTiny = computePackedDirectRingLayout(1u, 2u);
     require(pTiny.packed && pTiny.subStride == 256u && pTiny.totalBackingBytes == 16384u,
             "two tiny logical slots share a page");
-    require(computePackedDirectRingLayout(16384u, 16u).packed &&
-                !computePackedDirectRingLayout(16385u, 16u).packed,
+    require(computePackedDirectRingLayout(16384u, kDirectRingMaxSlabs).packed &&
+                !computePackedDirectRingLayout(16385u, kDirectRingMaxSlabs).packed,
             "a logical slot can occupy at most one page in a packed mapping");
     require(!computePackedDirectRingLayout(512u, 1u).packed &&
-                !computePackedDirectRingLayout(512u, 17u).packed,
+                !computePackedDirectRingLayout(512u, kDirectRingMaxSlabs + 1u).packed,
             "logical slot count respects the bridge bounds");
 
     const auto pZero = computePackedDirectRingLayout(0u, 16u);
@@ -699,26 +704,28 @@ void testLiveMetal4Oracles() {
     wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, std::move(secs)));
   };
 
-  // --- Oracle A: Priority 1A — Single-Page Packed Direct Dynamic VB (512 B x 16) ---
+  // --- Oracle A: Priority 1A — Single-Page Packed Direct Dynamic VB (512 B x preferred) ---
+  const std::uint32_t expectedSlabs = preferredDirectRingSlabs(512u);
   D9CBuffer* packedVb = dxmt9c_device_create_vertex_buffer_shared(
       dev, 512u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr, nullptr);
   require(packedVb != nullptr, "packed dynamic VB created");
   D9CBufferDirectRingDesc ringDesc{};
   require(dxmt9c_buffer_try_enable_direct_ring(packedVb, &ringDesc) == 0,
           "enable direct ring on 512 B VB must succeed");
-  require(ringDesc.slabCount == 16u && ringDesc.slabSize == 512u, "16 slabs of 512 B");
-  for (std::uint32_t i = 0u; i < 16u; ++i) {
+  require(ringDesc.slabCount == expectedSlabs && ringDesc.slabSize == 512u,
+          "packed direct ring slabCount must match preferredDirectRingSlabs(512)");
+  for (std::uint32_t i = 0u; i < expectedSlabs; ++i) {
     require(ringDesc.slabAddrs[i] == ringDesc.slabAddrs[0] + static_cast<std::uint64_t>(i) * 512u,
-            "all 16 packed slab addresses must lie contiguously inside ONE 16 KiB page");
+            "all packed slab addresses must lie contiguously inside ONE 16 KiB page");
   }
   {
     const auto* rec = queue->pool().findBuffer(packedVb->obj->handle().value);
-    require(rec != nullptr && rec->directRingPackedPage && rec->renameRing.size() == 16u,
-            "Pool BufferRecord must mark directRingPackedPage=true with 16 entries");
+    require(rec != nullptr && rec->directRingPackedPage && rec->renameRing.size() == expectedSlabs,
+            "Pool BufferRecord must mark directRingPackedPage=true with preferred entries");
     const auto sharedHandle = rec->renameRing[0].buffer.handle;
-    for (std::uint32_t i = 0u; i < 16u; ++i) {
+    for (std::uint32_t i = 0u; i < expectedSlabs; ++i) {
       require(rec->renameRing[i].buffer.handle == sharedHandle,
-              "all 16 packed entries must share ONE MTLBuffer handle");
+              "all packed entries must share ONE MTLBuffer handle");
       require(rec->renameRing[i].subOffset == static_cast<std::uint64_t>(i) * 512u,
               "each packed entry must carry distinct subOffset");
     }
@@ -782,7 +789,7 @@ void testLiveMetal4Oracles() {
             "Oracle A (slab 5): expected GREEN pixel from packed subOffset=2560");
   }
   std::printf(
-      "  [PASS] Oracle A: single-page packed direct dynamic VB (16 slabs in 1 MTLBuffer)\n");
+      "  [PASS] Oracle A: single-page packed direct dynamic VB (preferred slabs in 1 MTLBuffer)\n");
 
   // --- Oracle B: Priority 1B — renameRing TTL Trim & Direct-Ring Exemption ---
   {
@@ -832,7 +839,7 @@ void testLiveMetal4Oracles() {
       require(rec != nullptr && rec->renameRing.size() == kRenameRingKeepMinSlots,
               "growVb must shrink back to 4 slots");
       const auto* packedRec = queue->pool().findBuffer(packedVb->obj->handle().value);
-      require(packedRec != nullptr && packedRec->renameRing.size() == 16u,
+      require(packedRec != nullptr && packedRec->renameRing.size() == expectedSlabs,
               "packed direct-ring VB must remain completely exempt from TTL trim");
     }
     dxmt9c_buffer_release(growVb);

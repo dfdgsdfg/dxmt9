@@ -146,7 +146,7 @@ struct PackedDirectRingLayout {
 
 // @lean-extracted: Dxmt9Rings.RenameRing.computePackedDirectRingLayout
 [[nodiscard]] inline constexpr PackedDirectRingLayout computePackedDirectRingLayout(std::uint64_t descSize, std::uint32_t requestedSlabs) noexcept {
-  if ((((((((descSize) == (0ull))) || (((descSize) > (16384ull))))) || (((requestedSlabs) < (2ull))))) || (((requestedSlabs) > (16ull)))) {
+  if ((((((((descSize) == (0ull))) || (((descSize) > (16384ull))))) || (((requestedSlabs) < (2ull))))) || (((requestedSlabs) > (32ull)))) {
     return PackedDirectRingLayout{static_cast<bool>(false), static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)};
   } else {
     const auto stride_0 = (static_cast<std::uint64_t>(((static_cast<std::uint64_t>(256ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(descSize) + static_cast<std::uint64_t>(256ull))) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(descSize) + static_cast<std::uint64_t>(256ull))) - static_cast<std::uint64_t>(1ull)) : 0ull)) / static_cast<std::uint64_t>(256ull)))) * static_cast<std::uint64_t>(256ull));
@@ -158,7 +158,7 @@ struct PackedDirectRingLayout {
 // @lean-extracted: Dxmt9Rings.RenameRing.preferredDirectRingSlabs
 [[nodiscard]] inline constexpr std::uint32_t preferredDirectRingSlabs(std::uint64_t size) noexcept {
   if ((size) <= ((static_cast<std::uint64_t>(1024ull) * static_cast<std::uint64_t>(1024ull)))) {
-    return static_cast<std::uint32_t>(16ull);
+    return static_cast<std::uint32_t>(32ull);
   } else {
     if ((size) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull)))) {
       return static_cast<std::uint32_t>(8ull);
@@ -168,6 +168,7 @@ struct PackedDirectRingLayout {
   }
 }
 
+inline constexpr std::uint32_t kDirectRingMaxSlabs = 32u;
 inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = 8388608ull;
 inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
 

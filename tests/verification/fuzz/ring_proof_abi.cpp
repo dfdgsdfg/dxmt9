@@ -611,7 +611,7 @@ extern "C" Dxmt9RingProofResult dxmt9_ephyra_ring_proof(const Dxmt9RingProofComm
       }
       case 41u: {  // REN_PACKED_PLAN
         const uint64_t descSize = 1u + (cmd.a % 20480u);
-        const uint32_t reqSlabs = 2u + (cmd.b % 15u);
+        const uint32_t reqSlabs = 2u + (cmd.b % (D9C_BUFFER_DIRECT_RING_MAX_SLABS - 1u));
         const auto layout = computePackedDirectRingLayout(descSize, reqSlabs);
         if (layout.packed) {
           if (layout.subStride < descSize || (layout.subStride % kPackedDirectRingSubAlign) != 0u ||

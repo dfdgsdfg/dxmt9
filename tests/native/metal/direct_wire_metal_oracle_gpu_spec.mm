@@ -445,7 +445,8 @@ void directRingMappingOracle() {
     auto guard = pool.beginReplayToken();
     const auto captured = pool.captureChunkBufferBinding(handle, guard.token()).snapshot;
     D9CBufferDirectRingDesc desc{};
-    check(dxmt9c_buffer_try_enable_direct_ring(vb, &desc) == 0 && desc.slabCount == 16u &&
+    check(dxmt9c_buffer_try_enable_direct_ring(vb, &desc) == 0 &&
+              desc.slabCount == resources::preferredDirectRingSlabs(size) &&
               desc.slabSize == size && *reinterpret_cast<std::uint8_t*>(desc.slabAddrs[0]) == 0xb7u,
           "retry uses a fresh plan and preserves the latest write");
     const auto* rec = pool.findBuffer(handle.value);

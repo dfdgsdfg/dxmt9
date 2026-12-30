@@ -973,7 +973,8 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
     // computePackedDirectRingLayout & planDirectRing & shouldUseManagedPartialGpuPatch
     {
       const std::uint64_t descSize = (i % 13 == 0) ? 0u : (rng() % 24576u);
-      const std::uint32_t reqSlabs = static_cast<std::uint32_t>(rng() % 20u);
+      const std::uint32_t reqSlabs =
+          static_cast<std::uint32_t>(rng() % (dxmt9::resources::kDirectRingMaxSlabs + 4u));
       const auto layout = computePackedDirectRingLayout(descSize, reqSlabs);
       const std::string lLocal = bool01(layout.packed) + " " + std::to_string(layout.subStride) +
                                  " " + std::to_string(layout.totalBackingBytes);
@@ -982,7 +983,8 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
           lLocal);
 
       const std::uint64_t sz = (i % 11 == 0) ? 0u : (rng() % (5u * 1024u * 1024u));
-      const std::uint64_t avail = rng() % (20u * 1024u * 1024u);
+      const std::uint64_t avail =
+          rng() % ((std::uint64_t{dxmt9::resources::kDirectRingMaxSlabs} + 4u) * 1024u * 1024u);
       const auto plan = planDirectRing(sz, avail);
       const std::string pLocal = std::to_string(plan.slabs) + " " + std::to_string(plan.vaBytes) +
                                  " " + bool01(plan.packed.packed) + " " +
