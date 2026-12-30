@@ -570,6 +570,67 @@ class TracingSidecarTests(unittest.TestCase):
             fail_digest = verify_engine_receipt(paths["receipt"], req, paths["pftrace"], require_fire=False)
             self.assertFalse(fail_digest["qualified"])
 
+    def test_pgid_cleared_before_toc_export_and_control_client_oserror(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory(prefix="dxmt9-pgid-") as tmp:
+            tdir = Path(tmp)
+            fake = _write_fake_xctrace(tdir / "fake_xctrace.py")
+            sock_path = tdir / "ctl.sock"
+            srv = _MockControlServer(sock_path)
+            pgid_log: list[int | None] = []
+            pgid_at_toc: list[int | None] = []
+
+            def spy_export_toc(config: SidecarConfig, stderr_path: Path) -> tuple[bool, Path | None]:
+                pgid_at_toc.append(pgid_log[-1] if pgid_log else -1)
+                return False, None
+
+            try:
+                holder: dict[str, object] = {}
+                cfg = SidecarConfig(
+                    socket_path=sock_path,
+                    output_trace=tdir / "attach.trace",
+                    receipt_path=tdir / "attach.receipt.json",
+                    mode="attach-on-trigger",
+                    template="Time Profiler",
+                    duration_ms=100,
+                    min_free_mb=0,
+                    xctrace_cmd=(sys.executable, str(fake)),
+                )
+                with mock.patch("scripts.tracing.tracing_sidecar._export_toc", side_effect=spy_export_toc):
+                    t = threading.Thread(
+                        target=lambda: holder.setdefault(
+                            "r", run_sidecar(cfg, on_recorder_pgid=pgid_log.append)
+                        )
+                    )
+                    t.start()
+                    time.sleep(0.25)
+                    srv.emit_event({
+                        "schema": "dxmt9.trace.control.v1",
+                        "type": "trigger_fired",
+                        "fire": {"fire_seq": "1", "rule_id": 1, "kind": "gpu_time_ms", "duration_ms": 100},
+                    })
+                    t.join(timeout=10.0)
+                self.assertEqual(pgid_at_toc, [None])
+            finally:
+                srv.close()
+
+            # ControlClient maps ConnectionResetError from recv() to ControlError.
+            class _ResetSock:
+                def recv(self, _n: int) -> bytes:
+                    raise ConnectionResetError("boom")
+
+                def close(self) -> None:
+                    pass
+
+            fake_sock = _ResetSock()
+            client = ControlClient(tdir / "unused.sock")
+            client._sock = fake_sock  # type: ignore[assignment]
+            with mock.patch("scripts.tracing.control_client.select.select", return_value=([fake_sock], [], [])):
+                with self.assertRaises(ControlError):
+                    client._read_message(1.0)
+            self.assertTrue(client.is_closed)
+
 
 if __name__ == "__main__":
     unittest.main()

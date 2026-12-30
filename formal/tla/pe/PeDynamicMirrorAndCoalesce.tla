@@ -602,10 +602,12 @@ TerminalIdle ==
   /\ UNCHANGED vars
 
 \* CapacityPre flush while a DirectSlabSwitch is staged:
-\* - Safe mode (~AllowCapacityPreWithoutSlabFlush): materializes the staged
-\*   switch into the open chunk before reading producerSeq (H7 fix).
-\* - Fault mode (AllowCapacityPreWithoutSlabFlush): flushes the open chunk
-\*   first, shifting the switch to prodSeq + 2 while slabLastSeq stays stale.
+\* - Safe mode (~AllowCapacityPreWithoutSlabFlush): flushes the open chunk
+\*   (prodSeq' = nextProd), materializes the staged switch into the next open
+\*   chunk (chunkHasInStreamCommit' = TRUE), and re-reads prodSeq to stamp
+\*   slabLastSeq[stagedVal] = nextProd + 1 (matching C++ H7 semantics).
+\* - Fault mode (AllowCapacityPreWithoutSlabFlush): shifts the switch to
+\*   prodSeq + 2 while slabLastSeq stays stale.
 CapacityPreFlush ==
   /\ opsLeft > 0
   /\ lockKind = "none"
@@ -623,23 +625,27 @@ CapacityPreFlush ==
                   slabInFlight[sl] \/ sl = stagedVal \/ slabOpenChunkRef[sl]]
              /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
              /\ slabLastSeq' = slabLastSeq
+             /\ chunkHasInStreamCommit' = FALSE
+             /\ chunkCommittedSlab' = 0
              /\ stagedOp' = "none"
              /\ stagedVal' = 0
            ELSE
              /\ slabSubmittedSeq' = [sl \in Slabs |->
-                  IF sl = stagedVal \/ slabOpenChunkRef[sl] THEN nextProd
+                  IF slabOpenChunkRef[sl] THEN nextProd
                   ELSE slabSubmittedSeq[sl]]
              /\ slabInFlight' = [sl \in Slabs |->
                   slabInFlight[sl] \/ sl = stagedVal \/ slabOpenChunkRef[sl]]
-             /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+             /\ slabOpenChunkRef' = [sl \in Slabs |-> sl = stagedVal]
              /\ slabLastSeq' = [slabLastSeq EXCEPT ![stagedVal] =
-                  IF slabLastSeq[stagedVal] >= nextProd THEN slabLastSeq[stagedVal] ELSE nextProd]
+                  IF slabLastSeq[stagedVal] >= nextProd + 1
+                  THEN slabLastSeq[stagedVal]
+                  ELSE nextProd + 1]
+             /\ chunkHasInStreamCommit' = TRUE
+             /\ chunkCommittedSlab' = stagedVal
              /\ stagedOp' = "none"
              /\ stagedVal' = 0
         /\ backendVal' = slabVal[stagedVal]
-        /\ chunkHasInStreamCommit' = FALSE
         /\ chunkSlotPinned' = -1
-        /\ chunkCommittedSlab' = 0
         /\ opsLeft' = opsLeft - 1
   /\ UNCHANGED <<refVal, drEnabled, drActive, drActiveSlab, slabVal,
                  mirrorValid, mirrorVal, lockKind, nestedWritten, activeLocks,

@@ -467,6 +467,68 @@ void testManagedPendingPatchOverlayOrderingAndRollback() {
         "overlapping payloads sorted oldest -> newest by orderSeq");
 }
 
+void testManagedResetOrderAndLivePatchTokenProtection() {
+  using namespace dxmt9::resources;
+  // Sealed deferred payload (0x11) is strictly older than unsealed dirty (0x22).
+  ManagedDirtyRangeMerger tracker;
+  std::array<std::uint8_t, 16> backing{};
+  std::array<std::uint8_t, 16> oldBytes{};
+  oldBytes.fill(0x11u);
+  std::array<std::uint8_t, 16> newBytes{};
+  newBytes.fill(0x22u);
+  tracker.addRange(0u, oldBytes);
+  auto deferred = tracker.takeCoalescedPayload();
+  check(deferred != nullptr, "sealed deferred payload created");
+  tracker.addRange(0u, newBytes);
+  auto dirty = tracker.takeCoalescedPayload();
+  check(dirty != nullptr, "unsealed dirty payload created");
+
+  auto applyPayload = [](std::array<std::uint8_t, 16>& dst,
+                         const std::shared_ptr<const ManagedPendingPatchPayload>& p) {
+    for (const auto& sl : p->slices) {
+      std::memcpy(dst.data() + sl.dstOffset, p->bytes.data() + sl.srcOffset, sl.size);
+    }
+  };
+  backing.fill(0u);
+  applyPayload(backing, deferred);
+  applyPayload(backing, dirty);
+  check(std::memcmp(backing.data(), newBytes.data(), backing.size()) == 0,
+        "chronological reset order (deferred then dirty) keeps newer bytes 0x22");
+  backing.fill(0u);
+  applyPayload(backing, dirty);
+  applyPayload(backing, deferred);
+  check(std::memcmp(backing.data(), oldBytes.data(), backing.size()) == 0,
+        "reversed reset order reproduces stale 0x11 regression");
+
+  // Failed encode keeps completionToken alive (gpuCompleted == false) so
+  // overlay serves newer bytes until post-idle CPU apply finishes.
+  ManagedPendingPatchOverlay overlay;
+  auto completedFlag = std::make_shared<std::atomic<bool>>(false);
+  overlay.push(dirty, completedFlag);
+  overlay.pruneCompleted();
+  check(!dirty->gpuCompleted.load(std::memory_order_acquire),
+        "live uncompleted patch stays active across pruneCompleted");
+  std::uint32_t liveCount = 0u;
+  std::uint64_t liveBytes = 0u;
+  bool overlaps = false;
+  std::vector<std::shared_ptr<const ManagedPendingPatchPayload>> overlapping;
+  appendUniqueOrderedManagedPayloads(overlay, {}, 0u, 16u, liveCount, liveBytes, overlaps,
+                                     &overlapping);
+  checkEq(liveCount, 1u, "live patch remains visible in overlay");
+  check(overlaps && overlapping.size() == 1u, "overlay catches lock overlapping live patch");
+  std::array<std::uint8_t, 16> seeded{};
+  std::array<std::uint8_t, 16> staleBacking{};
+  staleBacking.fill(0x11u);
+  seedManagedLockRangeDataRaceFree(0u, 16u, seeded.data(), staleBacking.data(), staleBacking.size(),
+                                   overlapping);
+  check(std::memcmp(seeded.data(), newBytes.data(), seeded.size()) == 0,
+        "overlay serves 0x22 while completionToken remains held");
+  completedFlag->store(true, std::memory_order_release);
+  overlay.pruneCompleted();
+  check(dirty->gpuCompleted.load(std::memory_order_acquire),
+        "patch retires only after completionToken releases");
+}
+
 }  // namespace
 
 int main() {
@@ -480,6 +542,7 @@ int main() {
     testEncodePresentRejectsMissingSourceWithoutStatusCallback();
     testEncodePresentRejectsSourceWithoutTexture();
     testManagedPendingPatchOverlayOrderingAndRollback();
+    testManagedResetOrderAndLivePatchTokenProtection();
   } catch (const TestFailure& e) {
     std::cerr << "resource_hazard_spec failed: " << e.what() << '\n';
     return EXIT_FAILURE;

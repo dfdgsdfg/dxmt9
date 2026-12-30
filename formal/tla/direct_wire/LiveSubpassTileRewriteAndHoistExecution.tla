@@ -92,12 +92,6 @@ VARIABLES
   fusedChainHasInvertedTail,
   islandHasNonZeroOffsetOrOpenPass,
   psAffineCoordAndStoreKeepSafe,
-  islandContainsInStreamUpload,
-  islandUploadIsPureBufferInOrder,
-  islandHasSharedUp,
-  islandHoistedOrMissingUmaRing,
-  dryRunReadsPendingUploadedBuffer,
-  dryRunUsesVirtualizedUploadOverlay,
   stepCount,
   hoistHazardOrStateDriftFault,
   unsafeTileInputRewriteFault,
@@ -112,26 +106,28 @@ VARIABLES
   umaPassOrder,
   umaCursorRetired,
   islandHasHoistableShadow,
+  islandHoistActive,
   islandHasPureBufferUpload,
   islandHasTextureUpload,
+  activeBackingGen,
+  hasB0Copy,
+  b0CopyVal,
+  hasB1Copy,
+  b1CopyVal,
   backingBufVal,
-  pendingCopyVal,
-  pendingHasNonZcDiscard,
   dryRunReadVal
 
 vars == <<
   hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
   stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail, islandHasNonZeroOffsetOrOpenPass,
-  psAffineCoordAndStoreKeepSafe, islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-  islandHasSharedUp, islandHoistedOrMissingUmaRing, dryRunReadsPendingUploadedBuffer,
-  dryRunUsesVirtualizedUploadOverlay, stepCount,
+  psAffineCoordAndStoreKeepSafe, stepCount,
   hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault,
   msaaStretchLivenessLossFault, hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
   psAffineOrStoreKeepFault, uploadCrossingIslandFault, sharedUpCursorRetirementFault,
   staleDryRunGeometryReadFault,
-  umaPassOrder, umaCursorRetired, islandHasHoistableShadow,
-  islandHasPureBufferUpload, islandHasTextureUpload,
-  backingBufVal, pendingCopyVal, pendingHasNonZcDiscard, dryRunReadVal
+  umaPassOrder, umaCursorRetired,
+  islandHasHoistableShadow, islandHoistActive, islandHasPureBufferUpload, islandHasTextureUpload,
+  activeBackingGen, hasB0Copy, b0CopyVal, hasB1Copy, b1CopyVal, backingBufVal, dryRunReadVal
 >>
 
 Init ==
@@ -142,12 +138,6 @@ Init ==
   /\ fusedChainHasInvertedTail \in BOOLEAN
   /\ islandHasNonZeroOffsetOrOpenPass \in BOOLEAN
   /\ psAffineCoordAndStoreKeepSafe \in BOOLEAN
-  /\ islandContainsInStreamUpload \in BOOLEAN
-  /\ islandUploadIsPureBufferInOrder \in BOOLEAN
-  /\ islandHasSharedUp \in BOOLEAN
-  /\ islandHoistedOrMissingUmaRing \in BOOLEAN
-  /\ dryRunReadsPendingUploadedBuffer \in BOOLEAN
-  /\ dryRunUsesVirtualizedUploadOverlay \in BOOLEAN
   /\ stepCount = 0
   /\ hoistHazardOrStateDriftFault = FALSE
   /\ unsafeTileInputRewriteFault = FALSE
@@ -162,11 +152,15 @@ Init ==
   /\ umaPassOrder = 0
   /\ umaCursorRetired = 0
   /\ islandHasHoistableShadow = FALSE
+  /\ islandHoistActive = FALSE
   /\ islandHasPureBufferUpload = FALSE
   /\ islandHasTextureUpload = FALSE
+  /\ activeBackingGen = 0
+  /\ hasB0Copy = FALSE
+  /\ b0CopyVal = 1
+  /\ hasB1Copy = FALSE
+  /\ b1CopyVal = 1
   /\ backingBufVal = 1
-  /\ pendingCopyVal = 1
-  /\ pendingHasNonZcDiscard = FALSE
   /\ dryRunReadVal = 1
 
 TypeOK ==
@@ -177,12 +171,6 @@ TypeOK ==
   /\ fusedChainHasInvertedTail \in BOOLEAN
   /\ islandHasNonZeroOffsetOrOpenPass \in BOOLEAN
   /\ psAffineCoordAndStoreKeepSafe \in BOOLEAN
-  /\ islandContainsInStreamUpload \in BOOLEAN
-  /\ islandUploadIsPureBufferInOrder \in BOOLEAN
-  /\ islandHasSharedUp \in BOOLEAN
-  /\ islandHoistedOrMissingUmaRing \in BOOLEAN
-  /\ dryRunReadsPendingUploadedBuffer \in BOOLEAN
-  /\ dryRunUsesVirtualizedUploadOverlay \in BOOLEAN
   /\ stepCount \in 0..MaxStep
   /\ hoistHazardOrStateDriftFault \in BOOLEAN
   /\ unsafeTileInputRewriteFault \in BOOLEAN
@@ -197,17 +185,23 @@ TypeOK ==
   /\ umaPassOrder \in 0..MaxStep
   /\ umaCursorRetired \in 0..MaxStep
   /\ islandHasHoistableShadow \in BOOLEAN
+  /\ islandHoistActive \in BOOLEAN
   /\ islandHasPureBufferUpload \in BOOLEAN
   /\ islandHasTextureUpload \in BOOLEAN
+  /\ activeBackingGen \in 0..1
+  /\ hasB0Copy \in BOOLEAN
+  /\ b0CopyVal \in 1..2
+  /\ hasB1Copy \in BOOLEAN
+  /\ b1CopyVal \in 1..2
   /\ backingBufVal \in 1..2
-  /\ pendingCopyVal \in 1..2
-  /\ pendingHasNonZcDiscard \in BOOLEAN
   /\ dryRunReadVal \in 1..2
 
 ExtraUnchanged ==
-  UNCHANGED <<umaPassOrder, umaCursorRetired, islandHasHoistableShadow,
+  UNCHANGED <<umaPassOrder, umaCursorRetired,
+              islandHasHoistableShadow, islandHoistActive,
               islandHasPureBufferUpload, islandHasTextureUpload,
-              backingBufVal, pendingCopyVal, pendingHasNonZcDiscard, dryRunReadVal>>
+              activeBackingGen, hasB0Copy, b0CopyVal, hasB1Copy, b1CopyVal,
+              backingBufVal, dryRunReadVal>>
 
 AttemptLiveHoistedReplay ==
   /\ stepCount < MaxStep
@@ -219,9 +213,6 @@ AttemptLiveHoistedReplay ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault,
                     msaaStretchLivenessLossFault, hoistThenFuseLivenessFault,
                     islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
@@ -239,9 +230,6 @@ AttemptTileInputSamplerRewrite ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, uploadedTextureLivenessLossFault,
                     msaaStretchLivenessLossFault, hoistThenFuseLivenessFault,
                     islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
@@ -259,9 +247,6 @@ ProcessTextureSubresourceUpload ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     msaaStretchLivenessLossFault, hoistThenFuseLivenessFault,
                     islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
@@ -280,9 +265,6 @@ ProcessStretchRectSourceLiveness ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, hoistThenFuseLivenessFault,
                     islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
@@ -301,9 +283,6 @@ AttemptHoistThenFuseStoreElision ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
                     islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
@@ -321,9 +300,6 @@ AttemptMidChunkIslandFusion ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
                     hoistThenFuseLivenessFault, psAffineOrStoreKeepFault,
@@ -342,9 +318,6 @@ AttemptPsAffineOrStoreKeepingFusion ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
                     hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
@@ -352,49 +325,57 @@ AttemptPsAffineOrStoreKeepingFusion ==
                     staleDryRunGeometryReadFault>>
      /\ ExtraUnchanged
 
+\* #8: Nondeterministic per-step island extension covering HoistableShadow,
+\* PureBufferUpload (breaks island when hoist is active under enforcement), and
+\* TextureUpload (always forbidden inside any island under enforcement).
 AttemptUploadFreeIslandPartition ==
   /\ stepCount < MaxStep
-  /\ LET nextPure == islandHasPureBufferUpload \/ (islandContainsInStreamUpload /\ islandUploadIsPureBufferInOrder)
-         nextTex == islandHasTextureUpload \/ (islandContainsInStreamUpload /\ ~islandUploadIsPureBufferInOrder)
-         nextHoist == islandHasHoistableShadow \/ hoistPreconditionsMet
-         hoistCancelled == EnforceUploadFreeIslandBoundary /\ islandHasHoistableShadow /\ nextPure
-         allowIsland ==
-           IF EnforceUploadFreeIslandBoundary
-           THEN (~nextTex /\ ~hoistCancelled)
-           ELSE TRUE
-         bad == allowIsland /\ nextTex
+  /\ \E recKind \in {"Pass", "HoistableShadow", "PureBufferUpload", "TextureUpload"} :
+     LET wantsHoist == (recKind = "HoistableShadow")
+         isPureBuf == (recKind = "PureBufferUpload")
+         isTexUp == (recKind = "TextureUpload")
+         breakBefore ==
+           EnforceUploadFreeIslandBoundary /\
+           (isTexUp \/ (isPureBuf /\ (islandHasHoistableShadow \/ islandHoistActive)))
+         nextHoistable == IF breakBefore THEN FALSE ELSE (islandHasHoistableShadow \/ wantsHoist)
+         nextHoistAct ==
+           IF breakBefore THEN FALSE
+           ELSE IF EnforceUploadFreeIslandBoundary /\ (isPureBuf \/ islandHasPureBufferUpload)
+                THEN FALSE
+           ELSE (islandHoistActive \/ wantsHoist)
+         nextPure == IF breakBefore THEN FALSE ELSE (islandHasPureBufferUpload \/ isPureBuf)
+         nextTex == IF breakBefore THEN FALSE ELSE (islandHasTextureUpload \/ isTexUp)
+         bad == nextTex \/ (nextHoistAct /\ nextPure)
      IN
-     /\ islandHasPureBufferUpload' = IF EnforceUploadFreeIslandBoundary /\ nextPure /\ islandHasHoistableShadow
-                                     THEN islandHasPureBufferUpload ELSE nextPure
+     /\ islandHasHoistableShadow' = nextHoistable
+     /\ islandHoistActive' = nextHoistAct
+     /\ islandHasPureBufferUpload' = nextPure
      /\ islandHasTextureUpload' = nextTex
-     /\ islandHasHoistableShadow' = nextHoist
      /\ uploadCrossingIslandFault' = (uploadCrossingIslandFault \/ bad)
      /\ stepCount' = stepCount + 1
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
                     hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
                     psAffineOrStoreKeepFault, sharedUpCursorRetirementFault,
                     staleDryRunGeometryReadFault,
                     umaPassOrder, umaCursorRetired,
-                    backingBufVal, pendingCopyVal, pendingHasNonZcDiscard, dryRunReadVal>>
+                    activeBackingGen, hasB0Copy, b0CopyVal, hasB1Copy, b1CopyVal,
+                    backingBufVal, dryRunReadVal>>
 
+\* #9: Nondeterministic per-step UMA shared-UP replay. In-order execution with
+\* a bound UMA ring advances cursor retirement monotonically; hoisting or
+\* missing a bound ring stalls cursor retirement when Enforce is FALSE.
 AttemptSharedUpIslandReplay ==
   /\ stepCount < MaxStep
-  /\ LET nextOrder == IF umaPassOrder < MaxStep THEN umaPassOrder + 1 ELSE umaPassOrder
-         allow ==
-           IF EnforceSharedUpInOrderMonotonicRetirement
-           THEN (~islandHasSharedUp \/ ~islandHoistedOrMissingUmaRing)
-           ELSE TRUE
-         retireVal == IF allow /\ islandHasSharedUp /\ islandHoistedOrMissingUmaRing
-                      THEN umaCursorRetired
-                      ELSE nextOrder
-         bad == allow /\ islandHasSharedUp /\ islandHoistedOrMissingUmaRing /\ (retireVal < nextOrder)
+  /\ \E stepHasSharedUp \in BOOLEAN, stepHasUmaRing \in BOOLEAN, stepHoistAttempt \in BOOLEAN :
+     LET nextOrder == IF umaPassOrder < MaxStep THEN umaPassOrder + 1 ELSE umaPassOrder
+         unsafeCombo == stepHasSharedUp /\ (stepHoistAttempt \/ ~stepHasUmaRing)
+         allow == IF EnforceSharedUpInOrderMonotonicRetirement THEN ~unsafeCombo ELSE TRUE
+         retireVal == IF allow /\ unsafeCombo THEN umaCursorRetired ELSE nextOrder
+         bad == allow /\ unsafeCombo /\ (retireVal < nextOrder)
      IN
      /\ umaPassOrder' = IF allow THEN nextOrder ELSE umaPassOrder
      /\ umaCursorRetired' = IF allow THEN retireVal ELSE umaCursorRetired
@@ -403,45 +384,62 @@ AttemptSharedUpIslandReplay ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
                     hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
                     psAffineOrStoreKeepFault, uploadCrossingIslandFault,
                     staleDryRunGeometryReadFault,
-                    islandHasHoistableShadow, islandHasPureBufferUpload, islandHasTextureUpload,
-                    backingBufVal, pendingCopyVal, pendingHasNonZcDiscard, dryRunReadVal>>
+                    islandHasHoistableShadow, islandHoistActive,
+                    islandHasPureBufferUpload, islandHasTextureUpload,
+                    activeBackingGen, hasB0Copy, b0CopyVal, hasB1Copy, b1CopyVal,
+                    backingBufVal, dryRunReadVal>>
 
+\* #10: H2 B0-filter address-matching semantics (`dxmt9_direct_metal_prefetch.mm`).
+\* Copies into backing B0 remain safe to filter out after a non-ZC DISCARD rotates
+\* the active backing to B1; reading a B0 copy for B1 or reading stale pre-upload
+\* bytes without a matching B1 copy sets staleDryRunGeometryReadFault.
 AttemptPendingUploadGeometryRead ==
   /\ stepCount < MaxStep
-  /\ LET newPendingVal == IF dryRunReadsPendingUploadedBuffer THEN 2 ELSE pendingCopyVal
-         newNonZc == pendingHasNonZcDiscard \/ (dryRunReadsPendingUploadedBuffer /\ ~dryRunUsesVirtualizedUploadOverlay)
-         allow ==
-           IF EnforcePendingUploadGeometryReadSafety
-           THEN (~dryRunReadsPendingUploadedBuffer \/ (dryRunUsesVirtualizedUploadOverlay /\ ~newNonZc))
-           ELSE TRUE
-         readVal == IF dryRunUsesVirtualizedUploadOverlay THEN newPendingVal ELSE backingBufVal
-         bad == allow /\ dryRunReadsPendingUploadedBuffer /\ (readVal # newPendingVal \/ newNonZc)
+  /\ \E op \in {"CopyB0", "NonZcDiscardRotateToB1", "CopyB1", "DryRunRead"} :
+     LET nextGen == IF op = "NonZcDiscardRotateToB1" THEN 1 ELSE activeBackingGen
+         nextHasB0 == IF op = "CopyB0" THEN TRUE ELSE hasB0Copy
+         nextB0Val == IF op = "CopyB0" THEN 2 ELSE b0CopyVal
+         nextHasB1 == IF op = "CopyB1" THEN TRUE ELSE hasB1Copy
+         nextB1Val == IF op = "CopyB1" THEN 2 ELSE b1CopyVal
+         expectedRead ==
+           IF nextGen = 1 THEN (IF nextHasB1 THEN nextB1Val ELSE 0)
+           ELSE IF nextHasB0 THEN nextB0Val ELSE backingBufVal
+         readResult ==
+           IF op # "DryRunRead" THEN dryRunReadVal
+           ELSE IF EnforcePendingUploadGeometryReadSafety
+                THEN IF nextGen = 1
+                     THEN IF nextHasB1 THEN nextB1Val ELSE 0 \* filtered B0, fail-closed on missing B1
+                     ELSE IF nextHasB0 THEN nextB0Val ELSE backingBufVal
+                ELSE IF nextGen = 1 /\ nextHasB0 /\ ~nextHasB1
+                     THEN nextB0Val \* stale B0 copy mistakenly matched B1
+                     ELSE IF nextGen = 1 /\ ~nextHasB1
+                     THEN backingBufVal \* stale pre-upload backing
+                     ELSE expectedRead
+         bad == (op = "DryRunRead") /\ (nextGen = 1) /\ (readResult # expectedRead)
      IN
-     /\ pendingCopyVal' = newPendingVal
-     /\ pendingHasNonZcDiscard' = newNonZc
-     /\ dryRunReadVal' = IF allow THEN readVal ELSE dryRunReadVal
+     /\ activeBackingGen' = nextGen
+     /\ hasB0Copy' = nextHasB0
+     /\ b0CopyVal' = nextB0Val
+     /\ hasB1Copy' = nextHasB1
+     /\ b1CopyVal' = nextB1Val
+     /\ dryRunReadVal' = IF op = "DryRunRead" /\ readResult > 0 THEN readResult ELSE dryRunReadVal
      /\ staleDryRunGeometryReadFault' = (staleDryRunGeometryReadFault \/ bad)
      /\ stepCount' = stepCount + 1
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
-                    islandContainsInStreamUpload, islandUploadIsPureBufferInOrder,
-                    islandHasSharedUp, islandHoistedOrMissingUmaRing,
-                    dryRunReadsPendingUploadedBuffer, dryRunUsesVirtualizedUploadOverlay,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
                     hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
                     psAffineOrStoreKeepFault, uploadCrossingIslandFault,
                     sharedUpCursorRetirementFault,
-                    umaPassOrder, umaCursorRetired, islandHasHoistableShadow,
+                    umaPassOrder, umaCursorRetired,
+                    islandHasHoistableShadow, islandHoistActive,
                     islandHasPureBufferUpload, islandHasTextureUpload, backingBufVal>>
 
 Done ==

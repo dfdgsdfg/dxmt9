@@ -553,6 +553,32 @@ class TraceHarnessTests(unittest.TestCase):
             self.assertFalse(verified["qualified"])
             self.assertIn("event_loss_or_missing_loss_table", verified["errors"])
 
+    def test_unfired_incomplete_receipt_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = attempt_paths(Path(temporary), "run-nf")
+            paths["root"].mkdir(parents=True)
+            request = make_trace_request(
+                TRACE_PROFILES["timeline"], run_id="run-nf", attempt_id="att-nf",
+                paths=paths, trigger_spec="frame>=999999",
+            )
+            base = {
+                "schema": "dxmt9.trace.receipt.v1",
+                "run_id": request["run_id"],
+                "attempt_id": request["attempt_id"],
+                "profile_id": request["profile_id"],
+                "config_sha256": request["config_sha256"],
+                "trigger_fired": False,
+            }
+            paths["receipt"].write_text(json.dumps(dict(base, status="incomplete")))
+            failed = verify_engine_receipt(paths["receipt"], request, paths["pftrace"], require_fire=False)
+            self.assertFalse(failed["qualified"])
+            self.assertEqual(failed["status"], "failed")
+
+            paths["receipt"].write_text(json.dumps(dict(base, status="not_fired")))
+            ok = verify_engine_receipt(paths["receipt"], request, paths["pftrace"], require_fire=False)
+            self.assertTrue(ok["qualified"])
+            self.assertEqual(ok["status"], "not_fired")
+
 
 if __name__ == "__main__":
     unittest.main()

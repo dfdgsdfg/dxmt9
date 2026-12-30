@@ -77,6 +77,8 @@ VARIABLES
   ringConsSeq,
   unIngestedChunks,    \* sequence of [seq |-> Nat, expected |-> Vals]
   orderedPatches,      \* sequence of [afterSeq |-> Nat, val |-> Vals]
+  unsealedDirty,       \* 0 (empty) or Vals (newest unsealed MANAGED write)
+  unsealedAfterSeq,    \* 0..MaxSeq (producerSeq when unsealedDirty was recorded)
   gpuQueuedHi,         \* Vals (value visible on GPU after queued patches)
   stepCount
 
@@ -85,8 +87,8 @@ vars == <<seqCounter, completedSeq,
           isDirectRing, ringLen, activeSlot, trimSlotLastUsed, trimSlotReplayRes, trimFault,
           uploadRing, prodCursor, consCursor, deferredInFlight, pendingNonDeferred, uploadFault,
           managedMemLo, managedMemHi, managedLogicalHi, pendingPatches, managedCoherenceFault,
-          ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi,
-          stepCount>>
+          ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, unsealedDirty,
+          unsealedAfterSeq, gpuQueuedHi, stepCount>>
 
 Max2(a, b) == IF a >= b THEN a ELSE b
 Min2(a, b) == IF a <= b THEN a ELSE b
@@ -140,7 +142,9 @@ TypeInvariant ==
   /\ ringConsSeq \in 0..MaxSeq
   /\ ringConsSeq <= ringProdSeq
   /\ Len(unIngestedChunks) <= 2
-  /\ Len(orderedPatches) + Len(pendingPatches) <= 3
+  /\ Len(orderedPatches) + Len(pendingPatches) + (IF unsealedDirty # 0 THEN 1 ELSE 0) <= 3
+  /\ unsealedDirty \in 0..2
+  /\ unsealedAfterSeq \in 0..MaxSeq
   /\ gpuQueuedHi \in Vals
   /\ stepCount \in 0..MaxSteps
 
@@ -172,6 +176,8 @@ Init ==
   /\ ringConsSeq = 0
   /\ unIngestedChunks = << >>
   /\ orderedPatches = << >>
+  /\ unsealedDirty = 0
+  /\ unsealedAfterSeq = 0
   /\ gpuQueuedHi = 1
   /\ stepCount = 0
 
@@ -193,7 +199,8 @@ PackedDraw(s) ==
                        trimFault, uploadRing, prodCursor, consCursor, deferredInFlight,
                        pendingNonDeferred, uploadFault, managedMemLo, managedMemHi,
                        managedLogicalHi, pendingPatches, managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 PackedWriteIdleSlot(s, v) ==
   /\ stepCount < MaxSteps
@@ -207,7 +214,8 @@ PackedWriteIdleSlot(s, v) ==
                        trimFault, uploadRing, prodCursor, consCursor, deferredInFlight,
                        pendingNonDeferred, uploadFault, managedMemLo, managedMemHi,
                        managedLogicalHi, pendingPatches, managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 GpuAdvanceWaterline ==
   /\ stepCount < MaxSteps
@@ -224,7 +232,8 @@ GpuAdvanceWaterline ==
                        trimFault, uploadRing, prodCursor, consCursor, deferredInFlight,
                        pendingNonDeferred, uploadFault, managedMemLo, managedMemHi,
                        managedLogicalHi, pendingPatches, managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 \* ---------------------------------------------------------------------------
 \* Priority 1B: Tail-Only renameRing TTL Trim
@@ -243,7 +252,8 @@ TouchTrimSlot(s) ==
                        uploadRing, prodCursor, consCursor, deferredInFlight, pendingNonDeferred,
                        uploadFault, managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
                        managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 TrimTailSlot ==
   /\ stepCount < MaxSteps
@@ -265,7 +275,8 @@ TrimTailSlot ==
                        uploadRing, prodCursor, consCursor, deferredInFlight, pendingNonDeferred,
                        uploadFault, managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
                        managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 \* ---------------------------------------------------------------------------
 \* Priority 2: SharedUploadRing 64-bit Monotonic Cursor + Tracker
@@ -289,7 +300,8 @@ ProduceDeferredUpload(v) ==
                        trimSlotReplayRes, trimFault, consCursor, pendingNonDeferred,
                        managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
                        managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 ProduceAndCompleteNonDeferredUpload(v) ==
   /\ stepCount < MaxSteps
@@ -318,7 +330,8 @@ ProduceAndCompleteNonDeferredUpload(v) ==
                        trimSlotReplayRes, trimFault, deferredInFlight,
                        managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
                        managedCoherenceFault,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 CompleteDeferredUpload ==
   /\ stepCount < MaxSteps
@@ -341,7 +354,8 @@ CompleteDeferredUpload ==
                          trimSlotReplayRes, trimFault, uploadRing, prodCursor,
                          managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
                          managedCoherenceFault,
-                         ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                         ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                         unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 \* ---------------------------------------------------------------------------
 \* Priority 3A: Large MANAGED Small Partial-Lock GPU Patch + Bounded FIFO Overlay
@@ -350,6 +364,7 @@ SubmitManagedPartialPatch(v) ==
   /\ stepCount < MaxSteps
   /\ Len(orderedPatches) = 0
   /\ Len(unIngestedChunks) = 0
+  /\ unsealedDirty = 0
   /\ Len(pendingPatches) < 3
   /\ LET cpuObserved ==
            IF Len(pendingPatches) = 0 \/ FaultPartialPatchSkipWait
@@ -369,7 +384,8 @@ SubmitManagedPartialPatch(v) ==
                        trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
                        deferredInFlight, pendingNonDeferred, uploadFault,
                        managedMemLo, managedMemHi,
-                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches>>
+                       ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                       unsealedDirty, unsealedAfterSeq>>
 
 PePublishChunkForManaged ==
   /\ stepCount < MaxSteps
@@ -385,13 +401,15 @@ PePublishChunkForManaged ==
                        trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
                        deferredInFlight, pendingNonDeferred, uploadFault, managedMemLo,
                        managedMemHi, managedLogicalHi, pendingPatches, managedCoherenceFault,
-                       ringConsSeq, orderedPatches, gpuQueuedHi>>
+                       ringConsSeq, orderedPatches, unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 SubmitOrderedManagedPartialPatch(v) ==
   /\ stepCount < MaxSteps
-  /\ Len(orderedPatches) + Len(pendingPatches) < 3
+  /\ Len(orderedPatches) + Len(pendingPatches) + (IF unsealedDirty # 0 THEN 1 ELSE 0) < 3
   /\ LET newestKnown ==
-           IF Len(orderedPatches) > 0
+           IF unsealedDirty # 0
+           THEN unsealedDirty
+           ELSE IF Len(orderedPatches) > 0
            THEN orderedPatches[Len(orderedPatches)].val
            ELSE IF Len(pendingPatches) > 0
            THEN pendingPatches[Len(pendingPatches)]
@@ -401,6 +419,8 @@ SubmitOrderedManagedPartialPatch(v) ==
            THEN Head(pendingPatches)
            ELSE IF Len(orderedPatches) > 0
            THEN Head(orderedPatches).val
+           ELSE IF unsealedDirty # 0
+           THEN unsealedDirty
            ELSE managedMemHi
          cpuObserved ==
            IF FaultPartialPatchSkipWait
@@ -411,9 +431,15 @@ SubmitOrderedManagedPartialPatch(v) ==
            THEN oldestKnown
            ELSE newestKnown
          dataRace == (FaultPartialPatchSkipWait /\
-                      (Len(pendingPatches) > 0 \/ Len(orderedPatches) > 0))
+                      (Len(pendingPatches) > 0 \/ Len(orderedPatches) > 0 \/ unsealedDirty # 0))
          sawStale == (cpuObserved # managedLogicalHi)
-     IN /\ orderedPatches' = Append(orderedPatches, [afterSeq |-> ringProdSeq, val |-> v])
+         nextOrdered ==
+           IF unsealedDirty # 0
+           THEN Append(orderedPatches, [afterSeq |-> unsealedAfterSeq, val |-> unsealedDirty])
+           ELSE orderedPatches
+     IN /\ orderedPatches' = nextOrdered
+        /\ unsealedDirty' = v
+        /\ unsealedAfterSeq' = ringProdSeq
         /\ managedLogicalHi' = v
         /\ managedCoherenceFault' = (managedCoherenceFault \/ sawStale \/ dataRace)
         /\ stepCount' = stepCount + 1
@@ -430,12 +456,23 @@ WorkerIngestOrderedChunk ==
   /\ LET chunk == Head(unIngestedChunks)
          flushCount == FlushOrderedCount(orderedPatches, chunk.seq, FaultFlushPatchAheadOfChunk)
          flushedVals == TakeOrderedVals(orderedPatches, flushCount)
-         nextPending == pendingPatches \o flushedVals
+         flushUnsealed ==
+           (unsealedDirty # 0) /\
+           (FaultFlushPatchAheadOfChunk \/ unsealedAfterSeq < chunk.seq)
+         nextPending ==
+           pendingPatches \o flushedVals \o (IF flushUnsealed THEN <<unsealedDirty>> ELSE << >>)
          nextOrdered == DropSeq(orderedPatches, flushCount)
-         nextGpuQueued == IF flushCount > 0 THEN flushedVals[flushCount] ELSE gpuQueuedHi
+         nextUnsealed == IF flushUnsealed THEN 0 ELSE unsealedDirty
+         nextUnsealedSeq == IF flushUnsealed THEN 0 ELSE unsealedAfterSeq
+         nextGpuQueued ==
+           IF flushUnsealed THEN unsealedDirty
+           ELSE IF flushCount > 0 THEN flushedVals[flushCount]
+           ELSE gpuQueuedHi
          staleChunkRead == (nextGpuQueued # chunk.expected)
      IN /\ pendingPatches' = nextPending
         /\ orderedPatches' = nextOrdered
+        /\ unsealedDirty' = nextUnsealed
+        /\ unsealedAfterSeq' = nextUnsealedSeq
         /\ unIngestedChunks' = Tail(unIngestedChunks)
         /\ ringConsSeq' = chunk.seq
         /\ gpuQueuedHi' = nextGpuQueued
@@ -446,6 +483,56 @@ WorkerIngestOrderedChunk ==
                        trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
                        deferredInFlight, pendingNonDeferred, uploadFault, managedMemLo,
                        managedMemHi, managedLogicalHi, ringProdSeq>>
+
+\* C1/H9: Roll back the newest unsubmitted GPU patch without marking gpuCompleted,
+\* keeping its payload ahead of newer deferred entries for Reset/retry.
+RollbackManagedGpuPatch ==
+  /\ stepCount < MaxSteps
+  /\ Len(pendingPatches) > 0
+  /\ Len(orderedPatches) + Len(pendingPatches) + (IF unsealedDirty # 0 THEN 1 ELSE 0) <= 3
+  /\ LET rolled == pendingPatches[Len(pendingPatches)]
+     IN /\ pendingPatches' = SubSeq(pendingPatches, 1, Len(pendingPatches) - 1)
+        /\ orderedPatches' = <<[afterSeq |-> ringConsSeq, val |-> rolled]>> \o orderedPatches
+        /\ stepCount' = stepCount + 1
+        /\ UNCHANGED <<seqCounter, completedSeq, packedVal, packedLastUsed, packedInFlight,
+                       packedFault, isDirectRing, ringLen, activeSlot, trimSlotLastUsed,
+                       trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
+                       deferredInFlight, pendingNonDeferred, uploadFault, managedMemLo,
+                       managedMemHi, managedLogicalHi, managedCoherenceFault,
+                       ringProdSeq, ringConsSeq, unIngestedChunks,
+                       unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
+
+\* H9: Fail-stop Reset drops unIngestedChunks (ring rebase), waits for GPU idle,
+\* and applies pendingPatches -> orderedPatches -> unsealedDirty in strict
+\* chronological order (matches fixed prepareDeviceForReset).
+FailStopResetRecover ==
+  /\ stepCount < MaxSteps
+  /\ (Len(pendingPatches) > 0 \/ Len(orderedPatches) > 0 \/ unsealedDirty # 0)
+  /\ LET afterPending == IF Len(pendingPatches) > 0
+                         THEN pendingPatches[Len(pendingPatches)]
+                         ELSE managedMemHi
+         afterOrdered == IF Len(orderedPatches) > 0
+                         THEN orderedPatches[Len(orderedPatches)].val
+                         ELSE afterPending
+         finalSafe == IF unsealedDirty # 0 THEN unsealedDirty ELSE afterOrdered
+         finalVal == IF FaultNonAtomicOverlayHandoff /\ Len(orderedPatches) > 0 /\ unsealedDirty # 0
+                     THEN afterOrdered
+                     ELSE finalSafe
+     IN /\ managedMemHi' = finalVal
+        /\ gpuQueuedHi' = finalVal
+        /\ pendingPatches' = << >>
+        /\ orderedPatches' = << >>
+        /\ unIngestedChunks' = << >>
+        /\ ringConsSeq' = ringProdSeq
+        /\ unsealedDirty' = 0
+        /\ unsealedAfterSeq' = 0
+        /\ managedCoherenceFault' = (managedCoherenceFault \/ (finalVal # managedLogicalHi))
+        /\ stepCount' = stepCount + 1
+        /\ UNCHANGED <<seqCounter, completedSeq, packedVal, packedLastUsed, packedInFlight,
+                       packedFault, isDirectRing, ringLen, activeSlot, trimSlotLastUsed,
+                       trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
+                       deferredInFlight, pendingNonDeferred, uploadFault, managedMemLo,
+                       managedLogicalHi, ringProdSeq>>
 
 GpuCompleteManagedPatch ==
   /\ stepCount < MaxSteps
@@ -458,21 +545,24 @@ GpuCompleteManagedPatch ==
                  trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
                  deferredInFlight, pendingNonDeferred, uploadFault,
                  managedMemLo, managedLogicalHi, managedCoherenceFault,
-                 ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                 ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                 unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 CpuReadManagedBuffer ==
   /\ stepCount < MaxSteps
-  /\ (FaultPartialPatchSkipWait \/ (Len(pendingPatches) = 0 /\ Len(orderedPatches) = 0))
+  /\ (FaultPartialPatchSkipWait \/
+      (Len(pendingPatches) = 0 /\ Len(orderedPatches) = 0 /\ unsealedDirty = 0))
   /\ managedCoherenceFault' =
        (managedCoherenceFault \/ (managedMemHi # managedLogicalHi) \/
-        (Len(pendingPatches) > 0) \/ (Len(orderedPatches) > 0))
+        (Len(pendingPatches) > 0) \/ (Len(orderedPatches) > 0) \/ (unsealedDirty # 0))
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<seqCounter, completedSeq, packedVal, packedLastUsed, packedInFlight,
                  packedFault, isDirectRing, ringLen, activeSlot, trimSlotLastUsed,
                  trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
                  deferredInFlight, pendingNonDeferred, uploadFault,
                  managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
-                 ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                 ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                 unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 CpuReadDisjointManagedBuffer ==
   /\ stepCount < MaxSteps
@@ -483,7 +573,8 @@ CpuReadDisjointManagedBuffer ==
                  trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
                  deferredInFlight, pendingNonDeferred, uploadFault,
                  managedMemLo, managedMemHi, managedLogicalHi, pendingPatches,
-                 ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches, gpuQueuedHi>>
+                 ringProdSeq, ringConsSeq, unIngestedChunks, orderedPatches,
+                 unsealedDirty, unsealedAfterSeq, gpuQueuedHi>>
 
 Done ==
   /\ stepCount = MaxSteps
@@ -502,6 +593,8 @@ Next ==
   \/ PePublishChunkForManaged
   \/ \E v \in Vals : SubmitOrderedManagedPartialPatch(v)
   \/ WorkerIngestOrderedChunk
+  \/ RollbackManagedGpuPatch
+  \/ FailStopResetRecover
   \/ GpuCompleteManagedPatch
   \/ CpuReadManagedBuffer
   \/ CpuReadDisjointManagedBuffer
@@ -515,6 +608,7 @@ DeferredUploadBytesIntact == ~uploadFault
 ManagedPatchCoherent ==
   /\ ~managedCoherenceFault
   /\ managedMemLo = 1
-  /\ ((Len(pendingPatches) = 0 /\ Len(orderedPatches) = 0) => managedMemHi = managedLogicalHi)
+  /\ ((Len(pendingPatches) = 0 /\ Len(orderedPatches) = 0 /\ unsealedDirty = 0) =>
+        managedMemHi = managedLogicalHi)
 
 ====

@@ -108,7 +108,7 @@ TypeOK ==
   /\ consumerSleeping \in BOOLEAN
   /\ doorbellPending \in BOOLEAN
   /\ Len(encodeQueue) <= MaxQueue
-  /\ workerPc \in {"Idle", "SawEmpty", "ArmSleep", "Sleeping"}
+  /\ workerPc \in {"Idle", "Backpressured", "SawEmpty", "ArmSleep", "Sleeping"}
   /\ lastIngestedSeq \in 0..MaxSeq
   /\ barrierSawGap \in BOOLEAN
   /\ requestedFlushSeq \in 0..MaxSeq
@@ -167,16 +167,28 @@ WorkerIngest ==
                        doorbellPending, workerPc, barrierSawGap, requestedFlushSeq,
                        ackFlushSeq, prematureOpenPassSplit, explicitFlushReq>>
 
-\* H3: When pending shared commands exist but encodeQueue is full, skip spin
-\* and mark backpressured until GpuRetire frees space and wakes retry.
+\* H3: When pending shared commands exist but encodeQueue is full, skip spin,
+\* enter Backpressured state, and wait until GpuRetire frees space.
 WorkerIngestBackpressure ==
   /\ workerPc = "Idle"
   /\ consumerSeq < producerSeq
   /\ Len(encodeQueue) = MaxQueue
   /\ ~backpressured
   /\ backpressured' = TRUE
+  /\ workerPc' = "Backpressured"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
-                 consumerSleeping, doorbellPending, encodeQueue, workerPc,
+                 consumerSleeping, doorbellPending, encodeQueue,
+                 lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
+                 deferredOpen, deferredPassOpen, waitPhase, prematureOpenPassSplit,
+                 explicitFlushReq>>
+
+WorkerBackpressureWake ==
+  /\ workerPc = "Backpressured"
+  /\ Len(encodeQueue) < MaxQueue
+  /\ backpressured' = FALSE
+  /\ workerPc' = "Idle"
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 consumerSleeping, doorbellPending, encodeQueue,
                  lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
                  deferredOpen, deferredPassOpen, waitPhase, prematureOpenPassSplit,
                  explicitFlushReq>>
@@ -218,8 +230,7 @@ WorkerArmSleep ==
 WorkerRecheckOrSleep ==
   /\ workerPc = "ArmSleep"
   /\ IF (EnableDekkerRecheck /\ producerSeq > consumerSeq) \/
-        (EnableFlushDekkerRecheck /\
-         ((deferredOpen /\ requestedFlushSeq > ackFlushSeq) \/ explicitFlushReq))
+        (EnableFlushDekkerRecheck /\ deferredOpen /\ requestedFlushSeq > ackFlushSeq)
        THEN /\ consumerSleeping' = FALSE
             /\ workerPc' = "Idle"
        ELSE /\ consumerSleeping' = consumerSleeping
@@ -273,12 +284,11 @@ GpuRetire ==
      IN /\ head.seq = completedSeq + 1
         /\ completedSeq' = head.seq
         /\ encodeQueue' = Tail(encodeQueue)
-        /\ backpressured' = FALSE
         /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq,
                        consumerSleeping, doorbellPending, workerPc,
                        lastIngestedSeq, barrierSawGap, requestedFlushSeq,
                        ackFlushSeq, deferredOpen, deferredPassOpen, waitPhase,
-                       prematureOpenPassSplit, explicitFlushReq>>
+                       prematureOpenPassSplit, backpressured, explicitFlushReq>>
 
 BarrierAction ==
   /\ RequireBarrierIngest => (consumerSeq = producerSeq)
@@ -294,6 +304,7 @@ Next ==
   \/ PeRequestFlush
   \/ WorkerIngest
   \/ WorkerIngestBackpressure
+  \/ WorkerBackpressureWake
   \/ WorkerSyncFlush
   \/ WorkerSeeEmpty
   \/ WorkerArmSleep
@@ -332,6 +343,9 @@ NoBarrierBypass == ~barrierSawGap
 
 NoPrematureOpenPassSplit == ~prematureOpenPassSplit
 
+BackpressureMatchesState ==
+  (workerPc = "Backpressured") <=> backpressured
+
 Safety ==
   /\ TypeOK
   /\ StrictFifoIngestion
@@ -340,10 +354,12 @@ Safety ==
   /\ NoLostFlushWakeup
   /\ NoBarrierBypass
   /\ NoPrematureOpenPassSplit
+  /\ BackpressureMatchesState
 
 FairSpec ==
   /\ Spec
   /\ WF_vars(WorkerIngest)
+  /\ WF_vars(WorkerBackpressureWake)
   /\ WF_vars(WorkerSyncFlush)
   /\ WF_vars(WorkerSeeEmpty)
   /\ WF_vars(WorkerArmSleep)

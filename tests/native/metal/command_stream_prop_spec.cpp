@@ -82,6 +82,21 @@ void testPrefix() {
   cadence.onPresentPublished(6u);
   cadence.reset();
   check(cadence.consecutiveGpuIdlePresents == 0u && !cadence.pendingSampleValid);
+
+  // Sync barrier suppresses only the barrier frame, then clears so clean
+  // Presents advance back to CPU-bound suppression.
+  cadence.snapshotBeforePresentPublish(0u);
+  cadence.onPresentPublished(0u);
+  cadence.snapshotBeforePresentPublish(1u);
+  cadence.onPresentPublished(1u);
+  cadence.noteSyncBarrier();
+  cadence.snapshotBeforePresentPublish(2u);
+  check(!cadence.pendingSampleValid);
+  cadence.onPresentPublished(2u);
+  check(!cadence.frameHadSyncBarrier && cadence.consecutiveGpuIdlePresents == 1u);
+  cadence.snapshotBeforePresentPublish(3u);
+  cadence.onPresentPublished(3u);
+  check(cadence.consecutiveGpuIdlePresents == 2u && cadence.isCpuBoundSuppressed());
 }
 
 void testDeferredCbPolicy() {

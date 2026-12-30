@@ -357,6 +357,43 @@ void test_control_socket_and_bounds() {
     const std::string stop_resp = c1.send_and_recv("{\"id\":11,\"type\":\"stop_capture\"}");
     require(stop_resp.find("\"ok\":true") != std::string::npos, "async stop_capture resp");
 
+    // Coalesced multi-request stop_capture with half-close must retain client
+    // until async stop response is written before EOF.
+    {
+      int sc1 = connect_unix(sock_path);
+      int sc2 = connect_unix(sock_path);
+      const char* req1 = "{\"id\":21,\"type\":\"stop_capture\"}\n";
+      const char* req2 = "{\"id\":22,\"type\":\"stop_capture\"}\n";
+      require(::write(sc1, req1, std::strlen(req1)) == static_cast<ssize_t>(std::strlen(req1)),
+              "coalesced stop write 1");
+      require(::shutdown(sc1, SHUT_WR) == 0, "coalesced stop half-close 1");
+      require(::write(sc2, req2, std::strlen(req2)) == static_cast<ssize_t>(std::strlen(req2)),
+              "coalesced stop write 2");
+      require(::shutdown(sc2, SHUT_WR) == 0, "coalesced stop half-close 2");
+      auto read_all = [](int fd) {
+        std::string resp;
+        std::array<char, 1024> tmp{};
+        const auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < dl) {
+          struct pollfd pfd{fd, POLLIN, 0};
+          if (::poll(&pfd, 1, 50) <= 0) continue;
+          const ssize_t rn = ::read(fd, tmp.data(), tmp.size());
+          if (rn <= 0) break;
+          resp.append(tmp.data(), static_cast<size_t>(rn));
+        }
+        ::close(fd);
+        return resp;
+      };
+      const std::string r1 = read_all(sc1);
+      const std::string r2 = read_all(sc2);
+      require(
+          r1.find("\"id\":21") != std::string::npos && r1.find("\"ok\":true") != std::string::npos,
+          "half-closed coalesced stop 1 received response");
+      require(
+          r2.find("\"id\":22") != std::string::npos && r2.find("\"ok\":true") != std::string::npos,
+          "half-closed coalesced stop 2 received response");
+    }
+
     // POLLHUP|POLLIN half-close: request sent then SHUT_WR must still receive full response.
     {
       int hc = connect_unix(sock_path);
@@ -402,17 +439,46 @@ void test_control_socket_and_bounds() {
     ::close(c3);
     ::close(c2);
 
-    // Server still responsive on c1.
+    // Server still responsive on c1 and exposes dispatch_drops.
     const std::string st_resp = c1.send_and_recv("{\"id\":6,\"type\":\"status\"}");
     require(st_resp.find("\"ok\":true") != std::string::npos, "status ok");
+    require(st_resp.find("\"dispatch_drops\":") != std::string::npos, "dispatch_drops in status");
     require(st_resp.find("\"ARMED (WIN)\"") != std::string::npos, "hud status in resp");
 
-    const std::string disarm = c1.send_and_recv("{\"id\":7,\"type\":\"disarm_triggers\"}");
+    // HUD collecting elapsed time stays bounded relative to start timestamp.
+    notify_capture_state_changed("Collecting", 9u, true, 500u, false, nullptr, nullptr);
+    const HudTraceStatusSnapshot hud_coll = read_hud_trace_status();
+    require(hud_coll.collecting && hud_coll.elapsed_collecting_ms < 10000u,
+            "HUD elapsed_collecting_ms bounded after Collecting publish");
+    notify_capture_state_changed("Sealed", 9u, false, 500u, false, nullptr, nullptr);
+
+    // Note: notify_capture_state_changed above enqueues a control event on c1;
+    // drain push events until we read the response to id=7.
+    const std::string wire7 = "{\"id\":7,\"type\":\"disarm_triggers\"}\n";
+    require(::write(c1.fd, wire7.data(), wire7.size()) == static_cast<ssize_t>(wire7.size()),
+            "write disarm_triggers");
+    std::string disarm;
+    for (int i = 0; i < 8; ++i) {
+      disarm = c1.recv_line();
+      if (disarm.find("\"id\":7") != std::string::npos) break;
+    }
     require(disarm.find("\"armed_count\":0") != std::string::npos, "disarm ok");
     require(!triggers_active(), "triggers disarmed");
     require(!metrics_hook_state.load(std::memory_order_acquire), "metrics hook disabled");
   }
   stop_control_server_for_test();
+  // Permanent dispatch shutdown latch rejects late manual fires until test reset.
+  {
+    reset_trigger_state_for_test();
+    shutdown_trigger_dispatch(true);
+    const uint64_t drops_before = read_trigger_runtime_snapshot().dispatch_drops;
+    require(fire_manual_trigger(100u, 0u, trigger_action::kControlEvent, "post_shutdown"),
+            "manual fire accepted while evaluator disarmed");
+    const uint64_t drops_after = read_trigger_runtime_snapshot().dispatch_drops;
+    require(drops_after > drops_before,
+            "permanent shutdown latch drops dispatch without restarting worker");
+    reset_trigger_state_for_test();
+  }
   // Live socket non-hijack: second server refuses to unlink/replace an active socket.
   {
     const std::string other_sock = dir + "/other.sock";
@@ -723,7 +789,50 @@ void test_perfetto_stage2_session_contracts() {
     flush_trigger_dispatch_for_test();
   }
 
-  std::filesystem::remove_all(dir);
+  // 3. Timer-armed session (delay_ms > 0, no trigger_spec) must reject trigger_armed_session.
+  {
+    const auto req = dir / "timer.json";
+    const auto pf = dir / "timer.pftrace";
+    const auto rc = dir / "timer.receipt.json";
+    const auto raw = dir / "timer.pftrace.raw.jsonl";
+    const std::string canonical =
+        std::string("{\"attempt_id\":\"a3\",\"categories\":[\"encode\"],") +
+        "\"limits\":{\"finalize_timeout_ms\":5000,\"max_bytes\":16777216,\"max_events\":1024}," +
+        "\"optional_collectors\":[],\"output\":{\"pftrace\":\"" + json_esc_test(pf.string()) +
+        "\",\"receipt\":\"" + json_esc_test(rc.string()) +
+        "\"},\"profile_id\":\"timeline\",\"qualification_policy\":{\"max_clock_error_ns\":1000}," +
+        "\"question\":\"timer armed non-hijack\",\"required_categories\":[\"encode\"]," +
+        "\"required_collectors\":[\"engine-perfetto\"],\"run_id\":\"r3\",\"schema\":\"dxmt9.trace."
+        "request.v1\",\"window\":{\"delay_ms\":500,\"duration_ms\":100,\"mode\":\"duration\"}}";
+    const std::string digest = sha256_hex(canonical);
+    std::ofstream out(req, std::ios::binary);
+    out << canonical.substr(0u, canonical.size() - 1u) << ",\"config_sha256\":\"" << digest
+        << "\"}";
+    out.close();
+    TraceConfig cfg{req.c_str(), rc.c_str(), raw.c_str(), pf.c_str()};
+    bool started = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!started && std::chrono::steady_clock::now() < deadline) {
+      started = prepare_and_start(cfg);
+      if (!started) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(started, "timer prepare_and_start");
+    require(!trigger_armed_session(100u, 777u, 1u, static_cast<uint8_t>(TriggerKind::Manual)),
+            "timer-armed session refuses trigger hijack");
+    (void)stop_and_finalize();
+    // Wait for completion proof before remove_all so late proof writes do not race cleanup.
+    const std::filesystem::path timer_proof = dir / "timer.receipt.json.completion.json";
+    const auto proof_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!std::filesystem::exists(timer_proof) &&
+           std::chrono::steady_clock::now() < proof_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    disarm_runtime_triggers();
+    flush_trigger_dispatch_for_test();
+  }
+
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
 }
 #endif
 

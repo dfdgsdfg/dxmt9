@@ -311,7 +311,7 @@ class TraceMcpServerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     srv.call_tool("trace_inspect_xctrace", {"trace_path": str(trace_bundle)})
 
-                # SQL hardening.
+                # SQL hardening (including quoted-identifier bypasses and Perfetto extensions).
                 for bad_sql in (
                     "SELECT 1 -- comment",
                     "SELECT /* comment */ 1",
@@ -319,11 +319,29 @@ class TraceMcpServerTests(unittest.TestCase):
                     "PRAGMA table_info(slice)",
                     "SELECT 1) UNION SELECT (2",
                     "SELECT 1; SELECT 2",
+                    "SELECT \"'\" ) ; ATTACH DATABASE '/tmp/pwn.db' AS p ; CREATE TABLE p.t AS SELECT 1 ; SELECT * FROM ( SELECT \"'\"",
+                    "SELECT \"'\" ) ; INCLUDE PERFETTO MODULE android.startup ; SELECT * FROM ( SELECT \"'\"",
+                    "SELECT `'`, 1; DROP TABLE x; SELECT `'`",
+                    "SELECT [']; PRAGMA writable_schema=1; SELECT [']",
+                    "SELECT 1 AS \"'\"; IMPORT foo",
+                    "SELECT RUN_METRIC('x')",
                 ):
                     with self.assertRaises(ValueError, msg=bad_sql):
                         srv.call_tool("trace_query_observations", {"db_path": str(db_path), "sql": bad_sql})
+                    with self.assertRaises(ValueError, msg=bad_sql):
+                        srv.call_tool("trace_query_pftrace", {"pftrace_path": str(pftrace), "sql": bad_sql})
                 with self.assertRaises(ValueError):
                     srv.call_tool("trace_query_pftrace", {"pftrace_path": str(pftrace), "sql": "EXPLAIN SELECT 1"})
+
+                # Legitimate quoted identifiers and string literals remain accepted.
+                for good_sql in (
+                    "SELECT 1 AS \"'\"",
+                    "SELECT \"dur\" FROM \"slice\"",
+                    "SELECT `dur` FROM `slice`",
+                    "SELECT [dur] FROM [slice]",
+                ):
+                    ok_pf = srv.call_tool("trace_query_pftrace", {"pftrace_path": str(pftrace), "sql": good_sql})
+                    self.assertEqual(ok_pf["status"], "ok")
 
                 # Literal containing comment/semicolon tokens still allowed; CTE works under authorizer.
                 lit = srv.call_tool("trace_query_observations", {
@@ -336,6 +354,37 @@ class TraceMcpServerTests(unittest.TestCase):
                     "sql": "WITH c AS (SELECT name FROM slice) SELECT name FROM c",
                 })
                 self.assertEqual(cte["data"]["rows"], [["Encode"]])
+
+                # Flight extension and byte-size cap checks.
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_read_flight", {"flight_path": str(pftrace)})
+                from unittest import mock
+                with mock.patch("scripts.tracing.trace_mcp_server.MAX_FLIGHT_BYTES", 4):
+                    with self.assertRaises(ValueError):
+                        srv.call_tool("trace_read_flight", {"flight_path": str(_flight)})
+
+                # Non-dict params returns JSON-RPC -32602 instead of crashing.
+                bad_params = srv.handle_message({"jsonrpc": "2.0", "id": 99, "method": "ping", "params": [1, 2]})
+                assert bad_params is not None
+                self.assertEqual(bad_params["error"]["code"], -32602)
+
+                # Content-Length framing bounds and multi-header support.
+                import io
+                from scripts.tracing.trace_mcp_server import _read_stdio_message
+                with self.assertRaises(ValueError):
+                    _read_stdio_message(io.BytesIO(b"Content-Length: -1\r\n\r\n"))
+                with self.assertRaises(ValueError):
+                    _read_stdio_message(io.BytesIO(b"Content-Length: 999999999\r\n\r\n"))
+                body = b'{"jsonrpc":"2.0","id":7,"method":"ping"}'
+                msg, framed = _read_stdio_message(
+                    io.BytesIO(
+                        b"Content-Type: application/json\r\n"
+                        + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                        + body
+                    )
+                )
+                self.assertTrue(framed)
+                self.assertEqual(msg, {"jsonrpc": "2.0", "id": 7, "method": "ping"})
             finally:
                 s.close()
 

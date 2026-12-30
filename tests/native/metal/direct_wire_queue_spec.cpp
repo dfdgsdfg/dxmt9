@@ -634,6 +634,92 @@ void failStopBlocksAdvanceAndColdRetireUpdatesProducerSeq() {
   require(queue.advanceWaterlineAndRetire(seq1, 0u));
   queue.clearSharedCommandIngestCallback();
 }
+
+void enterFailStopWithoutFailedSeqBlocksAdvanceAndAtomicWaterline() {
+  std::atomic<unsigned> releases{0};
+  {
+    DirectWireSlabPool pool1;
+    DirectEncodeQueue queue;
+    std::uint64_t seq1 = 0u, seq2 = 0u;
+    require(queue.enqueueWireChunk(chunk(pool1, releases), false, nullptr, nullptr, &seq1));
+    require(queue.enqueueWireChunk(chunk(pool1, releases), false, nullptr, nullptr, &seq2));
+
+    DirectQueueItem item;
+    require(queue.dequeueNext(item, false));
+    auto comp1 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+    require(comp1.has_value());
+    require(queue.markItemEncoded(item.fifoOrdinal));
+    require(queue.dequeueNext(item, false));
+    auto comp2 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+    require(comp2.has_value());
+    require(queue.markItemEncoded(item.fifoOrdinal));
+
+    require(queue.recordPendingCompletion(std::move(*comp1)));
+    require(queue.advanceWaterlineAndRetire(seq1, 0u));
+    require(queue.completedSeqIdFast() == seq1);
+
+    // Enter fail-stop with failedSeqId == 0: advancing past seq1 must fail,
+    // while same-waterline drain still succeeds.
+    queue.enterFailStop();
+    require(!queue.advanceWaterlineAndRetire(seq2, 0u));
+    require(queue.completedSeqIdFast() == seq1);
+    require(queue.advanceWaterlineAndRetire(seq1, 0u));
+    // Retire comp2 cleanly before resetAfterFailStop and pool1 teardown.
+    require(queue.recordPendingCompletion(std::move(*comp2)));
+    queue.markFailedPrefixDrainedFrom(seq2);
+    require(queue.advanceWaterlineAndRetire(seq1, 0u));
+    require(queue.progress().pendingCompletions == 0u);
+    require(queue.resetAfterFailStop());
+  }
+  {
+    DirectWireSlabPool pool2;
+    DirectEncodeQueue queue;
+    std::uint64_t seq1 = 0u, seq2 = 0u, seq3 = 0u;
+    require(queue.enqueueWireChunk(chunk(pool2, releases, true), false, nullptr, nullptr, &seq1));
+    require(queue.enqueueWireChunk(chunk(pool2, releases, true), false, nullptr, nullptr, &seq2));
+    require(queue.enqueueWireChunk(chunk(pool2, releases, true), false, nullptr, nullptr, &seq3));
+
+    DirectQueueItem item;
+    require(queue.dequeueNext(item, false));
+    auto comp1 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+    require(comp1.has_value());
+    require(queue.markItemEncoded(item.fifoOrdinal));
+    require(queue.dequeueNext(item, false));
+    auto comp2 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+    require(comp2.has_value());
+    require(queue.markItemEncoded(item.fifoOrdinal));
+    require(queue.dequeueNext(item, false));
+    auto comp3 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+    require(comp3.has_value());
+    require(queue.markItemEncoded(item.fifoOrdinal));
+
+    require(queue.recordPendingCompletion(std::move(*comp1)));
+    comp2->terminalFailure = true;
+    require(queue.recordPendingCompletion(std::move(*comp2)));
+
+    // Atomic rejection: completedSeqId == seq2 >= failedSeqId must not
+    // partially advance completedSeqIdFast() or presentCompletedSeqIdFast().
+    require(!queue.advanceWaterlineAndRetire(seq2, seq1));
+    require(queue.completedSeqIdFast() == 0u);
+    require(queue.presentCompletedSeqIdFast() == 0u);
+    require(!queue.advanceWaterlineAndRetire(seq2, seq2));
+    require(queue.completedSeqIdFast() == 0u);
+    require(queue.presentCompletedSeqIdFast() == 0u);
+
+    // Prefix retirement strictly below failedSeqId (seq1 < seq2) still succeeds.
+    require(queue.advanceWaterlineAndRetire(seq1, seq1));
+    require(queue.completedSeqIdFast() == seq1);
+    require(queue.presentCompletedSeqIdFast() == seq1);
+
+    // Drain remaining completion records before resetAfterFailStop and pool2 teardown.
+    require(queue.recordPendingCompletion(std::move(*comp3)));
+    queue.markFailedPrefixDrainedFrom(seq2);
+    require(queue.advanceWaterlineAndRetire(seq1, seq1));
+    require(queue.progress().pendingCompletions == 0u);
+    require(queue.resetAfterFailStop());
+  }
+  require(releases.load() == 5u);
+}
 }  // namespace
 
 int main() {
@@ -654,5 +740,6 @@ int main() {
   adaptiveSpinBackoffWiring();
   resetAfterFailStopWithPriorWork();
   failStopBlocksAdvanceAndColdRetireUpdatesProducerSeq();
+  enterFailStopWithoutFailedSeqBlocksAdvanceAndAtomicWaterline();
   std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
 }

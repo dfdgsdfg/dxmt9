@@ -425,6 +425,17 @@ void zeroWorkEventElisionRefinement() {
     check(streak == 0u && dw::sharedRingSpinWindowUs(streak) == 25u,
           "hit restores burst spin window");
   }
+
+  // Occlusion-query visibility-test bounding-box draws (ColorWrite=0, ZWrite=0,
+  // ZEnable=1) must remain alive whenever an occlusion query is active.
+  check(dw::isDeadDrawState(/*tbdr=*/true, /*rtMask=*/1u, /*hasDs=*/true, /*colorMask=*/0u,
+                            /*zEnable=*/true, /*zWrite=*/false, /*writesStencil=*/false,
+                            /*hasActiveOcclusionQuery=*/false),
+        "color/depth/stencil-silent draw is dead without occlusion query");
+  check(!dw::isDeadDrawState(/*tbdr=*/true, /*rtMask=*/1u, /*hasDs=*/true, /*colorMask=*/0u,
+                             /*zEnable=*/true, /*zWrite=*/false, /*writesStencil=*/false,
+                             /*hasActiveOcclusionQuery=*/true),
+        "active occlusion query preserves visibility-test draw");
 }
 }  // namespace
 
