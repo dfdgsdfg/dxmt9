@@ -832,6 +832,33 @@ enum class TbdrHazardKind : std::uint8_t {
   }
 }
 
+// @lean-extracted: Dxmt9Pass.isPureBufferUpload
+[[nodiscard]] inline constexpr bool tbdrIsPureBufferUpload(bool hasTextureUpload) noexcept {
+  return (!(hasTextureUpload));
+}
+
+// @lean-extracted: Dxmt9Pass.canBridgeUploadGapInOrder
+[[nodiscard]] inline constexpr bool tbdrCanBridgeUploadGapInOrder(bool prevFeedsCur, bool gapOnlyStateOrPureBufUpload) noexcept {
+  return ((prevFeedsCur) && (gapOnlyStateOrPureBufUpload));
+}
+
+// @lean-extracted: Dxmt9Pass.evalPendingUploadRangeLookup
+[[nodiscard]] inline constexpr std::uint8_t tbdrEvalPendingUploadRangeLookup(std::uint64_t byteOffset, std::uint64_t copyDst, std::uint64_t copySize, bool isDiscardFull) noexcept {
+  if ((((((copySize) > (0ull))) && (((byteOffset) >= (copyDst))))) && (((byteOffset) < ((static_cast<std::uint64_t>(copyDst) + static_cast<std::uint64_t>(copySize)))))) {
+    return static_cast<std::uint8_t>(0ull);
+  } else {
+    if (isDiscardFull) {
+      return static_cast<std::uint8_t>(1ull);
+    } else {
+      if ((((copySize) > (0ull))) && (((byteOffset) < (copyDst)))) {
+        return static_cast<std::uint8_t>(2ull);
+      } else {
+        return static_cast<std::uint8_t>(3ull);
+      }
+    }
+  }
+}
+
 enum class ShadowBufferBindAction : std::uint8_t {
   Skip = 0u,
   SetBuffer = 1u,

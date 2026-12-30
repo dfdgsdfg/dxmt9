@@ -4,8 +4,8 @@
 [counts]
 safety = 127
 progress = 33
-counterexample = 429
-total = 589
+counterexample = 430
+total = 590
 
 [generated]
 dir = "generated"
@@ -2589,6 +2589,12 @@ model = "LiveSubpassTileRewriteAndHoistExecution"
 domain = "direct_wire"
 suffix = ".shared_up_hoist_or_no_ring.counterexample"
 expected = "Invariant NoSharedUpCursorRetirementFault is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".stale_dry_run_geometry_read.counterexample"
+expected = "Invariant NoStaleDryRunGeometryReadFault is violated"
 
 [[counterexample]]
 model = "ConstBankSliceCacheRetention"

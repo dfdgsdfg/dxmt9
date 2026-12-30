@@ -233,13 +233,93 @@ struct DirectMetalEncoder::ChunkSession {
     return true;
   }
 
-  bool hasUploadInRange(std::uint32_t beginRec, std::uint32_t endRec) const noexcept {
-    if (chunk.inStreamUploads.empty() || beginRec >= endRec) return false;
-    auto it = std::lower_bound(chunk.inStreamUploads.begin(), chunk.inStreamUploads.end(), beginRec,
-                               [](const DirectInStreamUpload& u, std::uint32_t target) noexcept {
-                                 return u.recordIndex < target;
-                               });
-    return it != chunk.inStreamUploads.end() && it->recordIndex < endRec;
+  std::span<const DirectInStreamUpload> subspanUploadsInRange(std::uint32_t beginRec,
+                                                              std::uint32_t endRec) const noexcept {
+    if (chunk.inStreamUploads.empty() || beginRec >= endRec) return {};
+    auto cmp = [](const DirectInStreamUpload& u, std::uint32_t target) noexcept {
+      return u.recordIndex < target;
+    };
+    auto first =
+        std::lower_bound(chunk.inStreamUploads.begin(), chunk.inStreamUploads.end(), beginRec, cmp);
+    if (first == chunk.inStreamUploads.end() || first->recordIndex >= endRec) return {};
+    auto last = std::lower_bound(first, chunk.inStreamUploads.end(), endRec, cmp);
+    if (first == last) return {};
+    return std::span<const DirectInStreamUpload>(&*first, static_cast<std::size_t>(last - first));
+  }
+
+  bool allUploadsInRangeArePureBuffer(std::uint32_t beginRec, std::uint32_t endRec) const noexcept {
+    const auto ups = subspanUploadsInRange(beginRec, endRec);
+    for (const auto& u : ups) {
+      if (!generated::tbdrIsPureBufferUpload(!u.textureUploads.empty())) return false;
+    }
+    return true;
+  }
+
+  bool gapOnlyStateOrPureBufferUpload(std::uint32_t beginRec, std::uint32_t endRec,
+                                      bool& outHasUpload) const noexcept {
+    outHasUpload = false;
+    if (beginRec >= endRec || endRec > header.recordCount) return false;
+    for (std::uint32_t r = beginRec; r < endRec; ++r) {
+      const auto rec =
+          load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() + header.recordTableOffset +
+                                                r * sizeof(D9CCommandChunkWireRecordHeader));
+      const auto rKind = classifyDirectWireOpcode(rec.type);
+      if (rKind == DirectWireOpcodeClass::ConstantUpload ||
+          rKind == DirectWireOpcodeClass::ApplyState) {
+        continue;
+      }
+      if (rKind == DirectWireOpcodeClass::UploadCommit &&
+          rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
+        const auto ups = subspanUploadsInRange(r, r + 1u);
+        if (ups.size() != 1u ||
+            !generated::tbdrIsPureBufferUpload(!ups[0].textureUploads.empty())) {
+          return false;
+        }
+        outHasUpload = true;
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  bool applyBufferUploadCommit(std::uint32_t recIdx, const DirectInStreamUpload*& outUpload) {
+    outUpload = nullptr;
+    if (nextInStreamUploadIdx >= chunk.inStreamUploads.size() ||
+        chunk.inStreamUploads[nextInStreamUploadIdx].recordIndex != recIdx) {
+      return false;
+    }
+    const auto& upload = chunk.inStreamUploads[nextInStreamUploadIdx++];
+    for (const auto& c : upload.copies) {
+      if (c.size != 0u) {
+        std::memcpy(c.dst, upload.ringData + c.srcOffset, c.size);
+      }
+    }
+    if (!upload.overrides.empty()) {
+      ops.applyInStreamBufferOverrides(upload.overrides, enc.state_);
+    }
+    outUpload = &upload;
+    return true;
+  }
+
+  void finishUploadConsumerAdvance(const DirectInStreamUpload& upload) const noexcept {
+    if (upload.deferConsumerAdvanceToGpu &&
+        upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance && upload.consumerTracker) {
+      upload.consumerTracker->noteDeferredUpload(upload.advanceConsumerCursor);
+    } else if (!upload.deferConsumerAdvanceToGpu &&
+               upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance && upload.ringHeader) {
+      if (upload.consumerTracker) {
+        upload.consumerTracker->completeNonDeferredUpload(upload.advanceConsumerCursor,
+                                                          upload.ringHeader);
+      } else {
+        std::uint64_t prev = __atomic_load_n(&upload.ringHeader->consumerCursor, __ATOMIC_RELAXED);
+        while (upload.advanceConsumerCursor > prev &&
+               !__atomic_compare_exchange_n(&upload.ringHeader->consumerCursor, &prev,
+                                            upload.advanceConsumerCursor, /*weak=*/true,
+                                            __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        }
+      }
+    }
   }
 
   bool resolveUpData(const D9CCommandChunkWireDrawHeader& dr, std::span<const std::byte> pay,
@@ -275,43 +355,14 @@ struct DirectMetalEncoder::ChunkSession {
     if (kind == DirectWireOpcodeClass::ConstantUpload) {
       if (!state_.applyConstantRecord(record.type, payload)) return false;
     } else if (kind == DirectWireOpcodeClass::UploadCommit) {
-      if (nextInStreamUploadIdx >= chunk.inStreamUploads.size() ||
-          chunk.inStreamUploads[nextInStreamUploadIdx].recordIndex != i) {
-        return false;
-      }
-      const auto& upload = chunk.inStreamUploads[nextInStreamUploadIdx++];
-      for (const auto& c : upload.copies) {
-        if (c.size != 0u) {
-          std::memcpy(c.dst, upload.ringData + c.srcOffset, c.size);
-        }
-      }
-      if (!upload.overrides.empty()) {
-        ops.applyInStreamBufferOverrides(upload.overrides, state_);
-      }
-      if (!upload.textureUploads.empty()) {
+      const DirectInStreamUpload* upload = nullptr;
+      if (!applyBufferUploadCommit(i, upload)) return false;
+      if (!upload->textureUploads.empty()) {
         closeWithCarriedHints(Split::Upload);
         if (!flushClear(i)) return false;
-        if (!ops.encodeUmaTextureUploads(upload)) return false;
+        if (!ops.encodeUmaTextureUploads(*upload)) return false;
       }
-      if (upload.deferConsumerAdvanceToGpu &&
-          upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance && upload.consumerTracker) {
-        upload.consumerTracker->noteDeferredUpload(upload.advanceConsumerCursor);
-      } else if (!upload.deferConsumerAdvanceToGpu &&
-                 upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance &&
-                 upload.ringHeader) {
-        if (upload.consumerTracker) {
-          upload.consumerTracker->completeNonDeferredUpload(upload.advanceConsumerCursor,
-                                                            upload.ringHeader);
-        } else {
-          std::uint64_t prev =
-              __atomic_load_n(&upload.ringHeader->consumerCursor, __ATOMIC_RELAXED);
-          while (upload.advanceConsumerCursor > prev &&
-                 !__atomic_compare_exchange_n(&upload.ringHeader->consumerCursor, &prev,
-                                              upload.advanceConsumerCursor, /*weak=*/true,
-                                              __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
-          }
-        }
-      }
+      finishUploadConsumerAdvance(*upload);
     } else if (kind == DirectWireOpcodeClass::ApplyState || kind == DirectWireOpcodeClass::Draw) {
       const auto draw = load<D9CCommandChunkWireDrawHeader>(payload.data());
       const bool indexedList = repeatIndexed && !anyOrderHints &&
@@ -812,7 +863,7 @@ struct DirectMetalEncoder::ChunkSession {
     auto isSelfContainedPass = [&](const ChunkPassDag::DagEvent& ev) noexcept -> bool {
       return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.hasInPassClear &&
              !ev.splitByPerN && boundedSubpassSegment(ev, header.recordCount) &&
-             !hasUploadInRange(ev.firstSegmentRecordIndex, ev.endSegmentRecordIndex);
+             allUploadsInRangeArePureBuffer(ev.firstSegmentRecordIndex, ev.endSegmentRecordIndex);
     };
 
     std::uint32_t evCursor = 0u;
@@ -822,12 +873,62 @@ struct DirectMetalEncoder::ChunkSession {
         ++evCursor;
         continue;
       }
+      const bool ev0HasUpload = !subspanUploadsInRange(allEvents[evCursor].firstSegmentRecordIndex,
+                                                       allEvents[evCursor].endSegmentRecordIndex)
+                                     .empty();
+      if (ev0HasUpload) {
+        bool feedsNext = false;
+        if (evCursor + 1u < chunkEvCount && isSelfContainedPass(allEvents[evCursor + 1u]) &&
+            subpassFeedsTexture(allEvents[evCursor], allEvents[evCursor + 1u])) {
+          const std::uint32_t gapBegin = allEvents[evCursor].endSegmentRecordIndex;
+          const std::uint32_t gapEnd = allEvents[evCursor + 1u].firstSegmentRecordIndex;
+          if (gapEnd == gapBegin) {
+            feedsNext = true;
+          } else {
+            bool gapHasUp = false;
+            const bool gapSafe = gapOnlyStateOrPureBufferUpload(gapBegin, gapEnd, gapHasUp);
+            feedsNext = generated::tbdrCanBridgeUploadGapInOrder(true, gapSafe && gapHasUp);
+          }
+        }
+        if (!feedsNext) {
+          ++evCursor;
+          continue;
+        }
+      }
+      std::array<std::uint32_t, ChunkPassDag::kMaxEvents> segBeginRec{};
       const std::uint32_t islandBegin = evCursor;
       const std::uint32_t islandStartRec = allEvents[islandBegin].firstSegmentRecordIndex;
-      std::uint32_t expectedRec = islandStartRec;
-      while (evCursor < chunkEvCount && isSelfContainedPass(allEvents[evCursor]) &&
-             allEvents[evCursor].firstSegmentRecordIndex == expectedRec) {
-        expectedRec = allEvents[evCursor].endSegmentRecordIndex;
+      bool islandHasPureBufferUpload = ev0HasUpload;
+      segBeginRec[0] = islandStartRec;
+      std::uint32_t expectedRec = allEvents[islandBegin].endSegmentRecordIndex;
+      ++evCursor;
+      while (evCursor < chunkEvCount && isSelfContainedPass(allEvents[evCursor])) {
+        const auto& prevEv = allEvents[evCursor - 1u];
+        const auto& curEv = allEvents[evCursor];
+        const bool curHasUpload =
+            !subspanUploadsInRange(curEv.firstSegmentRecordIndex, curEv.endSegmentRecordIndex)
+                 .empty();
+        const std::uint32_t curLen = evCursor - islandBegin;
+        if (curLen >= ChunkPassDag::kMaxEvents) break;
+        const bool feeds = subpassFeedsTexture(prevEv, curEv);
+        if (curEv.firstSegmentRecordIndex != expectedRec) {
+          bool gapHasUp = false;
+          const bool gapSafe =
+              gapOnlyStateOrPureBufferUpload(expectedRec, curEv.firstSegmentRecordIndex, gapHasUp);
+          if (!generated::tbdrCanBridgeUploadGapInOrder(feeds, gapSafe && gapHasUp)) {
+            break;
+          }
+          if (curLen >= 2u && !islandHasPureBufferUpload && !feeds) break;
+          segBeginRec[curLen] = expectedRec;
+          islandHasPureBufferUpload = true;
+        } else {
+          if (curLen >= 2u && !islandHasPureBufferUpload && curHasUpload && !feeds) {
+            break;
+          }
+          segBeginRec[curLen] = curEv.firstSegmentRecordIndex;
+          islandHasPureBufferUpload = islandHasPureBufferUpload || curHasUpload;
+        }
+        expectedRec = curEv.endSegmentRecordIndex;
         ++evCursor;
       }
       const std::uint32_t islandLen = evCursor - islandBegin;
@@ -839,10 +940,12 @@ struct DirectMetalEncoder::ChunkSession {
       const bool islandHasShUp = islandHasSharedUp(islandEvents);
       auto activeOrder = planShadowPassHoist(islandEvents);
       // Never reorder passes across an island that references the shared UMA
-      // ring (constant banks or UMA_UP snapshots): strict in-order execution
-      // keeps mid-chunk CB retirement watermarks monotonic (proven in
+      // ring (constant banks, UMA_UP snapshots, or in-order pure-buffer
+      // UploadCommits): strict in-order execution keeps mid-chunk CB retirement
+      // watermarks monotonic and pending upload overlays exact (proven in
       // Dxmt9Pass.inOrder_split_preserves_cursor_order).
-      const bool useHoist = generated::tbdrAllowIslandHoistEx(islandHasUma, islandHasShUp, false) &&
+      const bool useHoist = generated::tbdrAllowIslandHoistEx(islandHasUma, islandHasShUp,
+                                                              islandHasPureBufferUpload) &&
                             activeOrder.hoistedPassCount > 0u &&
                             verifyPassReorderSafety(islandEvents, activeOrder);
       if (activeOrder.hoistedPassCount > 0u && !useHoist) {
@@ -982,6 +1085,7 @@ struct DirectMetalEncoder::ChunkSession {
       };
 
       auto dryRunWindow = [&](std::span<const ChunkPassDag::DagEvent> winEvents,
+                              std::span<const std::uint32_t> winSegBegin,
                               DirectEncodeState& scratch) -> bool {
         const std::uint32_t winLen = static_cast<std::uint32_t>(winEvents.size());
         scratch.bindToCurrentThread();
@@ -1004,7 +1108,7 @@ struct DirectMetalEncoder::ChunkSession {
           snap.copyLogicalStateFrom(scratch);
           const auto& ev = winEvents[e];
           bool sawDrawInSeg = false;
-          for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+          for (std::uint32_t r = winSegBegin[e]; r < ev.endSegmentRecordIndex; ++r) {
             const auto rec =
                 load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() + header.recordTableOffset +
                                                       r * sizeof(D9CCommandChunkWireRecordHeader));
@@ -1013,6 +1117,13 @@ struct DirectMetalEncoder::ChunkSession {
             const auto rKind = classifyDirectWireOpcode(rec.type);
             if (rKind == DirectWireOpcodeClass::ConstantUpload) {
               if (!scratch.applyConstantRecord(rec.type, pay)) {
+                dryRunOk = false;
+                break;
+              }
+            } else if (rKind == DirectWireOpcodeClass::UploadCommit) {
+              const auto ups = subspanUploadsInRange(r, r + 1u);
+              if (rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE || ups.size() != 1u ||
+                  !generated::tbdrIsPureBufferUpload(!ups[0].textureUploads.empty())) {
                 dryRunOk = false;
                 break;
               }
@@ -1082,6 +1193,7 @@ struct DirectMetalEncoder::ChunkSession {
       };
 
       auto tryFuseAt = [&](std::span<const ChunkPassDag::DagEvent> winEvents,
+                           std::span<const std::uint32_t> winSegBegin,
                            std::span<const std::uint16_t> winOrder, std::uint32_t winGlobalBase,
                            std::uint32_t pos, bool& fusedThisPos, std::uint32_t& outFusedLen,
                            bool& outFatal) -> bool {
@@ -1256,7 +1368,7 @@ struct DirectMetalEncoder::ChunkSession {
               bool sawConsumerDraw = false;
               SubpassDrawFusionCheck stageCheck{};
               SubpassFusionDiagReason drawRejectReason = SubpassFusionDiagReason::None;
-              for (std::uint32_t r = candEv.firstSegmentRecordIndex;
+              for (std::uint32_t r = winSegBegin[candOrig];
                    r < candEv.endSegmentRecordIndex && allDrawsEligible; ++r) {
                 const auto rec = load<D9CCommandChunkWireRecordHeader>(
                     chunk.slab.data() + header.recordTableOffset +
@@ -1267,6 +1379,14 @@ struct DirectMetalEncoder::ChunkSession {
                 const auto rKind = classifyDirectWireOpcode(rec.type);
                 if (rKind == DirectWireOpcodeClass::ConstantUpload) {
                   if (!inspectState.applyConstantRecord(rec.type, pay)) {
+                    allDrawsEligible = false;
+                    drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+                  }
+                } else if (rKind == DirectWireOpcodeClass::UploadCommit) {
+                  const auto ups = subspanUploadsInRange(r, r + 1u);
+                  if (rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE ||
+                      ups.size() != 1u ||
+                      !generated::tbdrIsPureBufferUpload(!ups[0].textureUploads.empty())) {
                     allDrawsEligible = false;
                     drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
                   }
@@ -1293,6 +1413,9 @@ struct DirectMetalEncoder::ChunkSession {
                         break;
                       }
                     }
+                    const auto pendingUps = islandHasPureBufferUpload
+                                                ? subspanUploadsInRange(winSegBegin[0], r)
+                                                : std::span<const DirectInStreamUpload>{};
                     const auto chk = ops.inspectSubpassDrawFusion(
                         inspectState, rec.type, dr,
                         std::span<const DirectWireHandleRef>(chunk.handles),
@@ -1300,7 +1423,7 @@ struct DirectMetalEncoder::ChunkSession {
                         upData.vertex, upData.index,
                         std::span<const std::uint64_t>(earlierWrittenOwning.data(),
                                                        earlierWrittenCount),
-                        refW, refH);
+                        refW, refH, pendingUps);
                     if (!chk.eligible || chk.tileInputCount == 0u) {
                       allDrawsEligible = false;
                       drawRejectReason = (chk.rejectReason != SubpassFusionDiagReason::None)
@@ -1417,8 +1540,7 @@ struct DirectMetalEncoder::ChunkSession {
               const auto& ev = winEvents[origIdx];
               if (!passEntryStatePool_[origIdx]) continue;
               inspectState.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
-              for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
-                   ++r) {
+              for (std::uint32_t r = winSegBegin[origIdx]; r < ev.endSegmentRecordIndex; ++r) {
                 const auto rec = load<D9CCommandChunkWireRecordHeader>(
                     chunk.slab.data() + header.recordTableOffset +
                     r * sizeof(D9CCommandChunkWireRecordHeader));
@@ -1428,6 +1550,9 @@ struct DirectMetalEncoder::ChunkSession {
                 const auto rKind = classifyDirectWireOpcode(rec.type);
                 if (rKind == DirectWireOpcodeClass::ConstantUpload) {
                   if (!inspectState.applyConstantRecord(rec.type, pay)) break;
+                  continue;
+                }
+                if (rKind == DirectWireOpcodeClass::UploadCommit) {
                   continue;
                 }
                 if (rKind == DirectWireOpcodeClass::ApplyState ||
@@ -1446,9 +1571,13 @@ struct DirectMetalEncoder::ChunkSession {
                         rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
                       if (!resolveUpData(dr, pay, upData)) break;
                     }
+                    const auto pendingUps = islandHasPureBufferUpload
+                                                ? subspanUploadsInRange(winSegBegin[0], r)
+                                                : std::span<const DirectInStreamUpload>{};
                     stageOverwriteMasks[sp] = ops.computeFullscreenOpaqueOverwriteMask(
                         inspectState, rec.type, dr, chunk.bufferSnapshots, upData.vertex,
-                        upData.index, bestClears[sp].has_value() ? &*bestClears[sp] : nullptr);
+                        upData.index, bestClears[sp].has_value() ? &*bestClears[sp] : nullptr,
+                        pendingUps);
                     break;
                   }
                 }
@@ -1527,9 +1656,13 @@ struct DirectMetalEncoder::ChunkSession {
                   state_.drawPredicatesDirty = true;
                   state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::DepthStencil |
                                         DirectDirtyMask::Pipeline;
+                  if (islandHasPureBufferUpload) {
+                    state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::Streams |
+                                          DirectDirtyMask::IndexBuffer;
+                    state_.dirtyStreamMask = 0xffffu;
+                  }
                 }
-                for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
-                     ++r) {
+                for (std::uint32_t r = winSegBegin[origIdx]; r < ev.endSegmentRecordIndex; ++r) {
                   i = r;
                   const auto rec = load<D9CCommandChunkWireRecordHeader>(
                       chunk.slab.data() + header.recordTableOffset +
@@ -1543,6 +1676,18 @@ struct DirectMetalEncoder::ChunkSession {
                       outFatal = true;
                       return false;
                     }
+                  } else if (rKind == DirectWireOpcodeClass::UploadCommit) {
+                    const DirectInStreamUpload* upload = nullptr;
+                    if (rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE ||
+                        !applyBufferUploadCommit(r, upload)) {
+                      outFatal = true;
+                      return false;
+                    }
+                    if (!generated::tbdrIsPureBufferUpload(!upload->textureUploads.empty())) {
+                      outFatal = true;
+                      return false;
+                    }
+                    finishUploadConsumerAdvance(*upload);
                   } else if (rKind == DirectWireOpcodeClass::Clear) {
                     if (!segInfo[origIdx].isFusedClearRecord(r)) {
                       outFatal = true;
@@ -1684,7 +1829,7 @@ struct DirectMetalEncoder::ChunkSession {
                                             : preReject);
             }
             const auto& ev = islandEvents[pos];
-            for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+            for (std::uint32_t r = segBeginRec[pos]; r < ev.endSegmentRecordIndex; ++r) {
               const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
                                 (islandEndRec < header.recordCount);
               if (!encodeSingleRecord(r, more, /*anyOrderHints=*/usedAnyIslandReplay)) {
@@ -1705,18 +1850,20 @@ struct DirectMetalEncoder::ChunkSession {
             ++winLen;
           }
           const auto winEvents = islandEvents.subspan(pos, winLen);
-          if (!dryRunWindow(winEvents, scratch)) {
+          const auto winSegBegin = std::span<const std::uint32_t>(segBeginRec.data() + pos, winLen);
+          if (!dryRunWindow(winEvents, winSegBegin, scratch)) {
             if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
           } else {
             if (diagFusion) {
-              const std::uint32_t winRecs = winEvents[winLen - 1u].endSegmentRecordIndex -
-                                            winEvents[0].firstSegmentRecordIndex;
+              const std::uint32_t winRecs =
+                  winEvents[winLen - 1u].endSegmentRecordIndex - winSegBegin[0];
               ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunRecords, winRecs);
             }
             bool fusedThisPos = false;
             std::uint32_t fusedLen = 0u;
             bool fatal = false;
-            if (!tryFuseAt(winEvents, std::span<const std::uint16_t>(identityOrder.data(), winLen),
+            if (!tryFuseAt(winEvents, winSegBegin,
+                           std::span<const std::uint16_t>(identityOrder.data(), winLen),
                            islandBegin + pos, 0u, fusedThisPos, fusedLen, fatal) ||
                 fatal) {
               return false;
@@ -1727,7 +1874,7 @@ struct DirectMetalEncoder::ChunkSession {
             }
           }
           const auto& ev = islandEvents[pos];
-          for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+          for (std::uint32_t r = segBeginRec[pos]; r < ev.endSegmentRecordIndex; ++r) {
             const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
                               (islandEndRec < header.recordCount);
             if (!encodeSingleRecord(r, more, /*anyOrderHints=*/usedAnyIslandReplay)) {
@@ -1740,7 +1887,8 @@ struct DirectMetalEncoder::ChunkSession {
         continue;
       }
 
-      if (!dryRunWindow(islandEvents, scratch)) {
+      const auto islandSegBegin = std::span<const std::uint32_t>(segBeginRec.data(), islandLen);
+      if (!dryRunWindow(islandEvents, islandSegBegin, scratch)) {
         if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
         continue;
       }
@@ -1758,7 +1906,7 @@ struct DirectMetalEncoder::ChunkSession {
         bool fusedThisPos = false;
         std::uint32_t fusedLen = 0u;
         bool fatal = false;
-        if (!tryFuseAt(islandEvents,
+        if (!tryFuseAt(islandEvents, islandSegBegin,
                        std::span<const std::uint16_t>(activeOrder.order.data(), islandLen),
                        islandBegin, pos, fusedThisPos, fusedLen, fatal) ||
             fatal) {
@@ -1775,7 +1923,7 @@ struct DirectMetalEncoder::ChunkSession {
           state_.pendingClear.reset();
         }
         const auto& ev = islandEvents[origIdx];
-        for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+        for (std::uint32_t r = islandSegBegin[origIdx]; r < ev.endSegmentRecordIndex; ++r) {
           const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
                             (islandEndRec < header.recordCount);
           if (!encodeSingleRecord(r, more, /*anyOrderHints=*/true)) {
@@ -1899,13 +2047,27 @@ struct DirectMetalEncoder::ChunkSession {
             !subpassFeedsTexture(a, b))
           continue;
         ++counts[static_cast<std::size_t>(Reason::AdjacentPairs)];
-        const bool upload = a.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
-                            b.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
-                            hasUploadInRange(a.firstSegmentRecordIndex, b.endSegmentRecordIndex);
+        const bool bounded = a.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
+                             b.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex;
+        bool gapHasUp = false;
+        const bool gapContiguous =
+            bounded && a.endSegmentRecordIndex < b.firstSegmentRecordIndex &&
+            generated::tbdrCanBridgeUploadGapInOrder(
+                true, gapOnlyStateOrPureBufferUpload(a.endSegmentRecordIndex,
+                                                     b.firstSegmentRecordIndex, gapHasUp) &&
+                          gapHasUp);
+        const bool anyUp =
+            bounded &&
+            !subspanUploadsInRange(a.firstSegmentRecordIndex, b.endSegmentRecordIndex).empty();
+        const bool blockingUpload =
+            bounded &&
+            !allUploadsInRangeArePureBuffer(a.firstSegmentRecordIndex, b.endSegmentRecordIndex);
         // Preserve the historical overlapping upload count for older reports.
-        if (upload) ++counts[static_cast<std::size_t>(Reason::ChunkSkipInStreamUpload)];
-        const auto gate =
-            subpassPairGate(a, b, header.recordCount, scanIslands, upload, hasUmaConstRing);
+        if (anyUp || blockingUpload) {
+          ++counts[static_cast<std::size_t>(Reason::ChunkSkipInStreamUpload)];
+        }
+        const auto gate = subpassPairGate(a, b, header.recordCount, scanIslands, blockingUpload,
+                                          hasUmaConstRing, gapContiguous);
         ++counts[static_cast<std::size_t>(gate)];
       }
       for (std::size_t idx = 0u; idx < counts.size(); ++idx)

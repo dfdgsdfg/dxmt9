@@ -284,19 +284,21 @@ public:
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
-      std::uint32_t rtHeight) override;
+      std::uint32_t rtHeight, std::span<const DirectInStreamUpload> pendingUploads = {}) override;
   std::uint8_t computeFullscreenOpaqueOverwriteMask(
       const DirectEncodeState& state, std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-      const PendingClearState* pendingClear) override;
+      const PendingClearState* pendingClear,
+      std::span<const DirectInStreamUpload> pendingUploads = {}) override;
   std::uint8_t computeFullscreenOpaqueOverwriteMaskWithWitness(
       const DirectEncodeState& state, std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) override;
+      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness,
+      std::span<const DirectInStreamUpload> pendingUploads = {}) override;
   bool openFusedSubpassRenderPass(
       const MultiSubpassFusionPlan& plan,
       const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
@@ -1087,13 +1089,15 @@ private:
       const std::array<std::uint8_t, kMaxTileReadsPerSubpass>& tileInputSamplers);
   void resolveReadableBufferForGeometryProof(
       core::Handle h, std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-      std::uint64_t byteOffset, const std::byte*& outPtr, std::size_t& outSize) const noexcept;
+      std::uint64_t byteOffset, const std::byte*& outPtr, std::size_t& outSize,
+      std::span<const DirectInStreamUpload> pendingUploads = {}) const noexcept;
   std::uint8_t computeFullscreenOpaqueOverwriteMaskImpl(
       const DirectEncodeState& state, std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness);
+      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness,
+      std::span<const DirectInStreamUpload> pendingUploads = {});
 
   void emitTraceBarrierPlan(const CbBarrierPlan& plan) noexcept;
   void recordTracedDraw(const DirectEncodeState& state, std::uint32_t recordType,

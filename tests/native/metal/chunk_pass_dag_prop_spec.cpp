@@ -1224,7 +1224,8 @@ void testLookaheadBufferSnapshotsAndUploadHandleFilter() {
     std::uint8_t computeFullscreenOpaqueOverwriteMask(
         const DirectEncodeState& state, std::uint32_t, const D9CCommandChunkWireDrawHeader&,
         std::span<const DirectWireBufferSnapshot> bufferSnapshots, std::span<const std::byte>,
-        std::span<const std::byte>, const PendingClearState*) override {
+        std::span<const std::byte>, const PendingClearState*,
+        std::span<const DirectInStreamUpload> = {}) override {
       if (state.streams[0].handle.value != 88u) return 0u;
       for (const auto& snap : bufferSnapshots) {
         if (snap.buffer.value == 88u && snap.contentsAddress != 0u) {
@@ -1370,8 +1371,8 @@ void testMultiClearProducerSubpassFusion() {
         const DirectEncodeState& state, std::uint32_t, const D9CCommandChunkWireDrawHeader&,
         std::span<const DirectWireHandleRef>, std::span<const DirectWireBufferSnapshot>,
         std::span<const std::byte>, std::span<const std::byte>,
-        std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t,
-        std::uint32_t) override {
+        std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t, std::uint32_t,
+        std::span<const DirectInStreamUpload> = {}) override {
       SubpassDrawFusionCheck chk{};
       if ((state.nonNullTextureMask & 1u) == 0u) return chk;
       const std::uint64_t texOwn = resolveSampledTextureOwningId(state.textures[0]);

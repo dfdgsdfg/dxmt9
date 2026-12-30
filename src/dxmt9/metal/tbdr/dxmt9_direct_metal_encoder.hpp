@@ -154,11 +154,12 @@ inline bool boundedSubpassSegment(const ChunkPassDag::DagEvent& ev,
 inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
                                                const ChunkPassDag::DagEvent& b,
                                                std::uint32_t recordCount, bool scanChunk,
-                                               bool upload, bool hasUmaConstRing = false) noexcept {
+                                               bool upload, bool hasUmaConstRing = false,
+                                               bool gapContiguous = false) noexcept {
   using Reason = SubpassFusionDiagReason;
-  const bool boundedContiguous = boundedSubpassSegment(a, recordCount) &&
-                                 boundedSubpassSegment(b, recordCount) &&
-                                 a.endSegmentRecordIndex == b.firstSegmentRecordIndex;
+  const bool boundedContiguous =
+      boundedSubpassSegment(a, recordCount) && boundedSubpassSegment(b, recordCount) &&
+      (a.endSegmentRecordIndex == b.firstSegmentRecordIndex || gapContiguous);
   switch (generated::tbdrSubpassPairGateOrd(
       scanChunk, a.splitByPerN || b.splitByPerN,
       a.hitQuery || b.hitQuery || a.hasInPassClear || b.hasInPassClear,
@@ -484,7 +485,7 @@ public:
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
-      std::uint32_t rtHeight) {
+      std::uint32_t rtHeight, std::span<const DirectInStreamUpload> pendingUploads = {}) {
     (void)state;
     (void)recordType;
     (void)drawHeader;
@@ -495,6 +496,7 @@ public:
     (void)earlierWrittenOwningIds;
     (void)rtWidth;
     (void)rtHeight;
+    (void)pendingUploads;
     return {};
   }
   // Returns bitmask (bits 0..3 -> RT0..RT3) of bound color render targets that are
@@ -505,7 +507,8 @@ public:
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-      const PendingClearState* pendingClear) {
+      const PendingClearState* pendingClear,
+      std::span<const DirectInStreamUpload> pendingUploads = {}) {
     (void)state;
     (void)recordType;
     (void)drawHeader;
@@ -513,6 +516,7 @@ public:
     (void)upVertexBytes;
     (void)upIndexBytes;
     (void)pendingClear;
+    (void)pendingUploads;
     return 0u;
   }
   virtual std::uint8_t computeFullscreenOpaqueOverwriteMaskWithWitness(
@@ -520,10 +524,12 @@ public:
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) {
+      const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness,
+      std::span<const DirectInStreamUpload> pendingUploads = {}) {
     (void)outWitness;
     return computeFullscreenOpaqueOverwriteMask(state, recordType, drawHeader, bufferSnapshots,
-                                                upVertexBytes, upIndexBytes, pendingClear);
+                                                upVertexBytes, upIndexBytes, pendingClear,
+                                                pendingUploads);
   }
   virtual bool openFusedSubpassRenderPass(
       const MultiSubpassFusionPlan& plan,

@@ -1500,6 +1500,20 @@ def emitTbdrPassTablesHeader : String :=
         (feedsRt : "bool", prodOpenAtEnd : "bool", anySrgb : "bool", dsConflict : "bool",
          surfacesCompatible : "bool", consumerShaderPreRejectOrd : "std::uint8_t") -> "std::uint8_t"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.isPureBufferUpload
+        as "tbdrIsPureBufferUpload"
+        (hasTextureUpload : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.canBridgeUploadGapInOrder
+        as "tbdrCanBridgeUploadGapInOrder"
+        (prevFeedsCur : "bool", gapOnlyStateOrPureBufUpload : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.evalPendingUploadRangeLookup
+        as "tbdrEvalPendingUploadRangeLookup"
+        (byteOffset : "std::uint64_t", copyDst : "std::uint64_t",
+         copySize : "std::uint64_t", isDiscardFull : "bool") -> "std::uint8_t"
+        wide64
+    , ""
     , "enum class ShadowBufferBindAction : std::uint8_t {"
     , "  Skip = 0u,"
     , "  SetBuffer = 1u,"

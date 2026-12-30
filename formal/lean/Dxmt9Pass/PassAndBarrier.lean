@@ -348,6 +348,58 @@ theorem evalFusionPairPreFilterOrd_requires_all_static_checks
   · simp [h2] at h
   exact ⟨rfl, rfl, rfl, rfl, rfl, h1, h2⟩
 
+/-! ### In-Order Pure Buffer Upload Bridging & Non-Mutating Range Overlay Lookup -/
+
+/-- Only buffer-only `UploadCommit` records (zero texture uploads) may stay inside an
+in-order subpass island without closing the Metal render pass. -/
+def isPureBufferUpload (hasTextureUpload : Bool) : Bool := !hasTextureUpload
+
+/-- Allow an inter-pass gap to be bridged inside an in-order island only when the preceding
+pass feeds the next pass and the gap contains strictly state/constant or pure-buffer uploads. -/
+def canBridgeUploadGapInOrder (prevFeedsCur gapOnlyStateOrPureBufUpload : Bool) : Bool :=
+  prevFeedsCur && gapOnlyStateOrPureBufUpload
+
+/-- Non-mutating reverse-order geometry-proof range lookup outcome against a pending upload:
+`0 = HitSlice`, `1 = FailClosed`, `2 = ClampAndContinue`, `3 = DisjointContinue`. -/
+def evalPendingUploadRangeLookup
+    (byteOffset copyDst copySize : Nat) (isDiscardFull : Bool) : Nat :=
+  if copySize > 0 && byteOffset >= copyDst && byteOffset < copyDst + copySize then 0
+  else if isDiscardFull then 1
+  else if copySize > 0 && byteOffset < copyDst then 2
+  else 3
+
+theorem isPureBufferUpload_rejects_texture :
+    isPureBufferUpload true = false := by
+  rfl
+
+theorem canBridgeUploadGapInOrder_requires_feed_and_pure_gap
+    (prevFeedsCur gapSafe : Bool)
+    (h : canBridgeUploadGapInOrder prevFeedsCur gapSafe = true) :
+    prevFeedsCur = true ∧ gapSafe = true := by
+  unfold canBridgeUploadGapInOrder at h
+  cases prevFeedsCur <;> cases gapSafe <;> simp_all
+
+theorem pendingUploadLookup_discard_never_falls_through
+    (off dst sz : Nat) :
+    evalPendingUploadRangeLookup off dst sz true ≠ 2 ∧
+    evalPendingUploadRangeLookup off dst sz true ≠ 3 := by
+  unfold evalPendingUploadRangeLookup
+  split <;> simp
+
+theorem pendingUploadLookup_prefix_clamps
+    (off dst sz : Nat) (hSz : sz > 0) (hLt : off < dst) :
+    evalPendingUploadRangeLookup off dst sz false = 2 := by
+  unfold evalPendingUploadRangeLookup
+  have hNotGe : ¬(off ≥ dst) := Nat.not_le_of_gt hLt
+  simp [hSz, hLt, hNotGe]
+
+theorem pendingUploadLookup_hit_in_range
+    (off dst sz : Nat) (d : Bool) (hSz : sz > 0)
+    (hGe : dst ≤ off) (hLt : off < dst + sz) :
+    evalPendingUploadRangeLookup off dst sz d = 0 := by
+  unfold evalPendingUploadRangeLookup
+  simp [hSz, hGe, hLt]
+
 /-- Non-decreasing list of UMA ring cursors across passes in original chunk order. -/
 def nonDecreasing : List Nat → Prop
   | [] => True

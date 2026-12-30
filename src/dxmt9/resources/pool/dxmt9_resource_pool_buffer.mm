@@ -1076,6 +1076,8 @@ bool Pool::uploadBufferDataRangesImpl(
         if (outOffloadCopies) {
           outOffloadCopies->push_back(direct_wire::DirectBufferUploadCopy{
               .dst = contents + dstOffset,
+              .buffer = core::Handle{r.handleValue},
+              .dstOffset = static_cast<std::uint32_t>(dstOffset),
               .srcOffset = r.srcOffset,
               .size = r.size,
           });
@@ -1203,6 +1205,8 @@ bool Pool::uploadBufferDataRangesImpl(
               if (outOffloadCopies) {
                 outOffloadCopies->push_back(direct_wire::DirectBufferUploadCopy{
                     .dst = contents + dstOffset,
+                    .buffer = core::Handle{r.handleValue},
+                    .dstOffset = static_cast<std::uint32_t>(dstOffset),
                     .srcOffset = r.srcOffset,
                     .size = r.size,
                 });

@@ -155,6 +155,14 @@ private def handleLine (st : OracleState) (line : String) :
           (st, some s!"{ord}")
         | _, _, _, _, _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
+    | "pass_upload_lookup" =>
+      if toks.size == 5 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with
+        | some off, some dst, some sz, some disc =>
+          let ord := Dxmt9Pass.evalPendingUploadRangeLookup off dst sz (disc != 0)
+          (st, some s!"{ord}")
+        | _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "pass_alpha_always" =>
       if toks.size == 3 then
         match parseNat? toks[1]!, parseNat? toks[2]! with

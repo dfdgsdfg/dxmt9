@@ -326,7 +326,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     std::span<const DirectWireBufferSnapshot> bufferSnapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
     std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
-    std::uint32_t rtHeight) {
+    std::uint32_t rtHeight, std::span<const DirectInStreamUpload> pendingUploads) {
   (void)resolvedHandles;
   SubpassDrawFusionCheck out{};
   auto reject = [&](SubpassFusionDiagReason r) noexcept -> SubpassDrawFusionCheck {
@@ -575,10 +575,11 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     return reject(SubpassFusionDiagReason::RejectPrimCount);
   }
 
-  // Resolve readable buffer slice helper (overrides -> snapshot -> immutable pool record).
+  // Resolve readable buffer slice helper (pendingUploads -> overrides -> snapshot -> immutable).
   auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
                                    const std::byte*& outPtr, std::size_t& outSize) noexcept {
-    resolveReadableBufferForGeometryProof(h, bufferSnapshots, byteOffset, outPtr, outSize);
+    resolveReadableBufferForGeometryProof(h, bufferSnapshots, byteOffset, outPtr, outSize,
+                                          pendingUploads);
   };
 
   // Resolve stream-0 vertex bytes and optional index bytes for geometry 1:1 proof.
@@ -763,10 +764,102 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
 
 void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
     core::Handle h, std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-    std::uint64_t byteOffset, const std::byte*& outPtr, std::size_t& outSize) const noexcept {
+    std::uint64_t byteOffset, const std::byte*& outPtr, std::size_t& outSize,
+    std::span<const DirectInStreamUpload> pendingUploads) const noexcept {
   outPtr = nullptr;
   outSize = 0u;
   if (!h) return;
+  std::uint64_t maxSafeEnd = std::numeric_limits<std::uint64_t>::max();
+  auto clampOutSize = [&]() noexcept {
+    if (outPtr != nullptr && maxSafeEnd != std::numeric_limits<std::uint64_t>::max()) {
+      if (byteOffset >= maxSafeEnd) {
+        outPtr = nullptr;
+        outSize = 0u;
+      } else {
+        outSize = std::min<std::size_t>(outSize, static_cast<std::size_t>(maxSafeEnd - byteOffset));
+      }
+    }
+  };
+  for (std::size_t ui = pendingUploads.size(); ui > 0u; --ui) {
+    const auto& up = pendingUploads[ui - 1u];
+    bool hasAnyZcOverride = false;
+    bool hasAnyOverrideForH = false;
+    for (const auto& ov : up.overrides) {
+      if (ov.buffer == h) {
+        hasAnyOverrideForH = true;
+        if (ov.zeroCopyRing) hasAnyZcOverride = true;
+      }
+    }
+    if (hasAnyZcOverride && !up.copies.empty()) {
+      for (const auto& c : up.copies) {
+        if (!c.buffer || c.buffer == h) return;
+      }
+    }
+    for (std::size_t ci = up.copies.size(); ci > 0u; --ci) {
+      const auto& c = up.copies[ci - 1u];
+      if (!c.buffer) {
+        if (up.touchedBuffers.empty() ||
+            std::find(up.touchedBuffers.begin(), up.touchedBuffers.end(), h) !=
+                up.touchedBuffers.end()) {
+          return;
+        }
+        continue;
+      }
+      if (c.buffer != h) continue;
+      const std::uint8_t act = generated::tbdrEvalPendingUploadRangeLookup(
+          byteOffset, c.dstOffset, c.size, /*isDiscardFull=*/false);
+      if (act == 0u) {
+        if (!up.ringData || c.srcOffset > up.ringCapacity ||
+            c.size > up.ringCapacity - c.srcOffset) {
+          return;
+        }
+        const std::uint64_t delta = byteOffset - c.dstOffset;
+        outPtr = reinterpret_cast<const std::byte*>(up.ringData + c.srcOffset + delta);
+        outSize = static_cast<std::size_t>(c.size - delta);
+        clampOutSize();
+        return;
+      }
+      if (act == 2u) {
+        maxSafeEnd = std::min<std::uint64_t>(maxSafeEnd, c.dstOffset);
+      }
+    }
+    if (hasAnyOverrideForH) {
+      for (std::size_t oi = up.overrides.size(); oi > 0u; --oi) {
+        const auto& ov = up.overrides[oi - 1u];
+        if (ov.buffer != h) continue;
+        if (!ov.isSliceOverride) {
+          if (ov.zeroCopyRing && ov.contentsAddress != 0u && byteOffset <= ov.size) {
+            outPtr = reinterpret_cast<const std::byte*>(
+                         static_cast<std::uintptr_t>(ov.contentsAddress)) +
+                     byteOffset;
+            outSize = static_cast<std::size_t>(ov.size - byteOffset);
+            clampOutSize();
+          }
+          // Fail closed on non-zero-copy full replacement / DISCARD (never read stale backing).
+          return;
+        }
+        const std::uint8_t act = generated::tbdrEvalPendingUploadRangeLookup(
+            byteOffset, ov.dstOffset, ov.size, ov.isDiscard);
+        if (act == 0u) {
+          if (ov.contentsAddress == 0u) return;
+          const std::uint64_t delta = byteOffset - ov.dstOffset;
+          outPtr =
+              reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(ov.contentsAddress)) +
+              delta;
+          outSize = static_cast<std::size_t>(ov.size - delta);
+          clampOutSize();
+          return;
+        }
+        if (act == 1u) {
+          // Zero-copy DISCARD slice: never fall through to stale pre-DISCARD data.
+          return;
+        }
+        if (act == 2u) {
+          maxSafeEnd = std::min<std::uint64_t>(maxSafeEnd, ov.dstOffset);
+        }
+      }
+    }
+  }
   for (std::size_t idx = inStreamBufferOverrides_.size(); idx > 0u; --idx) {
     const auto& ov = inStreamBufferOverrides_[idx - 1u];
     if (ov.buffer != h) continue;
@@ -776,6 +869,7 @@ void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
             reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(ov.contentsAddress)) +
             byteOffset;
         outSize = static_cast<std::size_t>(ov.size - byteOffset);
+        clampOutSize();
       }
       return;
     }
@@ -785,6 +879,7 @@ void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
       outPtr = reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(ov.contentsAddress)) +
                delta;
       outSize = static_cast<std::size_t>(ov.size - delta);
+      clampOutSize();
       return;
     }
     // Fail closed instead of reading stale snapshot/pool data past a slice override.
@@ -797,6 +892,7 @@ void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
           reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
           byteOffset;
       outSize = static_cast<std::size_t>(snap.size - byteOffset);
+      clampOutSize();
     }
     return;
   }
@@ -805,6 +901,7 @@ void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
       (bufRec->desc.usage & core::UsageDynamic) == 0u && bufRec->desc.size >= byteOffset) {
     outPtr = static_cast<const std::byte*>(bufRec->contents) + byteOffset;
     outSize = static_cast<std::size_t>(bufRec->desc.size - byteOffset);
+    clampOutSize();
   }
 }
 
@@ -813,10 +910,10 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     const D9CCommandChunkWireDrawHeader& drawHeader,
     std::span<const DirectWireBufferSnapshot> bufferSnapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-    const PendingClearState* pendingClear) {
+    const PendingClearState* pendingClear, std::span<const DirectInStreamUpload> pendingUploads) {
   return computeFullscreenOpaqueOverwriteMaskImpl(s, recordType, drawHeader, bufferSnapshots,
                                                   upVertexBytes, upIndexBytes, pendingClear,
-                                                  nullptr);
+                                                  nullptr, pendingUploads);
 }
 
 std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskWithWitness(
@@ -824,10 +921,11 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskWithWitn
     const D9CCommandChunkWireDrawHeader& drawHeader,
     std::span<const DirectWireBufferSnapshot> bufferSnapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-    const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) {
+    const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness,
+    std::span<const DirectInStreamUpload> pendingUploads) {
   return computeFullscreenOpaqueOverwriteMaskImpl(s, recordType, drawHeader, bufferSnapshots,
                                                   upVertexBytes, upIndexBytes, pendingClear,
-                                                  outWitness);
+                                                  outWitness, pendingUploads);
 }
 
 std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
@@ -835,7 +933,8 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
     const D9CCommandChunkWireDrawHeader& drawHeader,
     std::span<const DirectWireBufferSnapshot> bufferSnapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-    const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness) {
+    const PendingClearState* pendingClear, TbdrFullscreenWitness* outWitness,
+    std::span<const DirectInStreamUpload> pendingUploads) {
   if (outWitness) *outWitness = {};
   if (passLoweringMode_ != PassLoweringMode::Tbdr) return 0u;
   // Fast O(1) render-state rejection delegated to Lean-extracted SSOT kernel.
@@ -1053,7 +1152,8 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMaskImpl(
   // Resolve readable vertex/index bytes.
   auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
                                    const std::byte*& outPtr, std::size_t& outSize) noexcept {
-    resolveReadableBufferForGeometryProof(h, bufferSnapshots, byteOffset, outPtr, outSize);
+    resolveReadableBufferForGeometryProof(h, bufferSnapshots, byteOffset, outPtr, outSize,
+                                          pendingUploads);
   };
 
   const std::byte* vertexBytes = nullptr;

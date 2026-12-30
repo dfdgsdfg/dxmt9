@@ -530,10 +530,12 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
             upData = {};
           }
         }
+        const auto pendingUploads =
+            std::span<const DirectInStreamUpload>(chunk.inStreamUploads.data(), nextUploadIdx);
         TbdrFullscreenWitness fw{};
         const std::uint8_t overwriteMask = ops.computeFullscreenOpaqueOverwriteMaskWithWitness(
             scratch, rec.type, draw, chunk.bufferSnapshots, upData.vertex, upData.index,
-            /*pendingClear=*/nullptr, &fw);
+            /*pendingClear=*/nullptr, &fw, pendingUploads);
 
         TbdrD3d9Op d{};
         d.kind = TbdrD3d9Op::Kind::Draw;

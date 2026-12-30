@@ -8,6 +8,8 @@ namespace dxmt9::direct_wire {
 
 struct DirectBufferUploadCopy {
   std::uint8_t* dst = nullptr;
+  core::Handle buffer{};
+  std::uint32_t dstOffset = 0u;
   std::uint32_t srcOffset = 0u;
   std::uint32_t size = 0u;
 };

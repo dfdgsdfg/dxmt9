@@ -1561,6 +1561,29 @@ void testChunkPassDagAndFusionDifferential(LeanOracleClient& oracle) {
           std::to_string(ord));
     }
   }
+  CHECK(generated::tbdrIsPureBufferUpload(false));
+  CHECK(!generated::tbdrIsPureBufferUpload(true));
+  CHECK(!generated::tbdrCanBridgeUploadGapInOrder(false, false));
+  CHECK(!generated::tbdrCanBridgeUploadGapInOrder(false, true));
+  CHECK(!generated::tbdrCanBridgeUploadGapInOrder(true, false));
+  CHECK(generated::tbdrCanBridgeUploadGapInOrder(true, true));
+  const std::array<std::uint64_t, 7> lookupOffsets = {0u, 4u, 15u, 16u, 31u, 32u, 64u};
+  const std::array<std::uint64_t, 3> lookupDsts = {0u, 16u, 32u};
+  const std::array<std::uint64_t, 3> lookupSizes = {0u, 16u, 32u};
+  for (std::uint64_t off : lookupOffsets) {
+    for (std::uint64_t dst : lookupDsts) {
+      for (std::uint64_t sz : lookupSizes) {
+        for (int disc = 0; disc <= 1; ++disc) {
+          const std::uint8_t act =
+              generated::tbdrEvalPendingUploadRangeLookup(off, dst, sz, disc != 0);
+          CHECK_EQ(
+              oracle.query("pass_upload_lookup " + std::to_string(off) + " " + std::to_string(dst) +
+                           " " + std::to_string(sz) + " " + std::to_string(disc)),
+              std::to_string(act));
+        }
+      }
+    }
+  }
   for (int i = 0; i < 100; ++i) {
     const std::uint32_t aEn = static_cast<std::uint32_t>(rng() % 2u);
     const std::uint32_t aFn = static_cast<std::uint32_t>(1u + (rng() % 8u));

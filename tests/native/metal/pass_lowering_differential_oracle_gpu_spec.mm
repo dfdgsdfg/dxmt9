@@ -3075,6 +3075,200 @@ int main() {
           "scene29 misaligned UMA_UP must fail closed without fusing");
   }
 
+  // Scene 30: Pure-buffer in-stream `UploadCommit` across in-order subpass fusion (Track 2).
+  //   - InterPassDiscardAligned: pre-populated misaligned VB replaced by aligned DISCARD in gap.
+  //   - InterPassDiscardMisaligned: pre-populated aligned VB replaced by misaligned DISCARD in gap.
+  //   - InPassNoOverwriteCopyAligned: non-discard partial copy placed inside Pass 1 after Clear.
+  {
+    enum class Scene30Variant : std::uint8_t {
+      InterPassDiscardAligned = 0,
+      InterPassDiscardMisaligned = 1,
+      InPassNoOverwriteCopyAligned = 2,
+    };
+    auto runScene30 = [&](PassLoweringMode mode, Scene30Variant variant) -> SceneOutput {
+      ModeFixture f(mode);
+      check(f.device->sharedUploadRing != nullptr && f.device->sharedUploadRing->data != nullptr &&
+                f.device->sharedUploadRing->header != nullptr,
+            "scene30 requires active sharedUploadRing");
+      constexpr std::uint32_t kSlotBytes = 256u;
+      D9CBuffer* dynVb = dxmt9c_device_create_vertex_buffer_shared(
+          f.device, kSlotBytes * 2u, 0x208u, 0u, 0u, nullptr, nullptr);
+      check(dynVb != nullptr, "scene30 dynamic VB created");
+
+      const auto inter = f.createRtTexture();
+      D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
+      const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+          {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      };
+
+      const auto alignedVerts = fullscreen1To1QuadVertices(0.5f, 0xffffffffu, 0.0f);
+      const auto misalignedVerts = fullscreen1To1QuadVertices(0.5f, 0xffffffffu, 0.25f);
+      const std::uint32_t p1Bytes = static_cast<std::uint32_t>(sizeof(alignedVerts));
+      check(p1Bytes <= kSlotBytes, "scene30 vertex payload fits slot");
+
+      // Pre-populate dynVb backing opposite to the pending upload so stale reads fail loudly.
+      const auto& initVerts =
+          (variant == Scene30Variant::InterPassDiscardMisaligned) ? alignedVerts : misalignedVerts;
+      const auto& uploadVerts =
+          (variant == Scene30Variant::InterPassDiscardMisaligned) ? misalignedVerts : alignedVerts;
+      std::memcpy(f.device->sharedUploadRing->data + 0u, initVerts.data(), p1Bytes);
+      std::memcpy(f.device->sharedUploadRing->data + kSlotBytes, uploadVerts.data(), p1Bytes);
+      f.device->sharedUploadRing->consumerTracker.reset();
+      __atomic_store_n(&f.device->sharedUploadRing->header->consumerCursor, 0u, __ATOMIC_RELEASE);
+
+      auto emitBufUploadCommit = [&](Wire& w, std::uint32_t dstOff, std::uint32_t ringSrcOff,
+                                     std::uint32_t flags, std::uint64_t newProdCursor) {
+        struct UploadPayload {
+          D9CCommandRecordCommitSharedUploadRanges hdr{};
+          D9CBufferRangeUpload range{};
+        };
+        UploadPayload p{};
+        p.hdr.rangeCount = 1u;
+        p.hdr.reserved0 = 0u;
+        p.hdr.newProducerCursor = newProdCursor;
+        p.range.objectId = dynVb->wireIdentity.objectId;
+        p.range.generation = dynVb->wireIdentity.generation;
+        p.range.dstOffset = dstOff;
+        p.range.srcOffset = ringSrcOff;
+        p.range.size = p1Bytes;
+        p.range.flags = flags;
+        std::vector<std::byte> bytes(sizeof(p));
+        std::memcpy(bytes.data(), &p, sizeof(p));
+        w.record(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, bytes);
+      };
+
+      const std::uint32_t initDstOff =
+          (variant == Scene30Variant::InPassNoOverwriteCopyAligned) ? kSlotBytes : 0u;
+      // Commit initial state in a separate chunk so snapshots/backing hold the opposite UVs.
+      {
+        Wire wInit;
+        emitBufUploadCommit(wInit, initDstOff, 0u, D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD,
+                            kSlotBytes);
+        f.submit(wInit);
+      }
+
+      const std::uint32_t drawDstOff =
+          (variant == Scene30Variant::InPassNoOverwriteCopyAligned) ? kSlotBytes : 0u;
+      const std::uint32_t uploadFlags = (variant == Scene30Variant::InPassNoOverwriteCopyAligned)
+                                            ? D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE
+                                            : D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD;
+      const std::uint64_t endCursor = kSlotBytes * 2u;
+
+      Wire w;
+      // Pass 0 (Producer): draw left half into `inter`.
+      emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitClear(w, 1u, 0xff204060u);
+      emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff804020u);
+
+      if (variant != Scene30Variant::InPassNoOverwriteCopyAligned) {
+        // Gap pure-buffer DISCARD upload between Pass 0 and Pass 1.
+        emitBufUploadCommit(w, drawDstOff, kSlotBytes, uploadFlags, endCursor);
+      }
+
+      // Pass 1 (Consumer): bind `dynVb` stream 0 and sample `inter`.
+      {
+        std::vector<Section> sections;
+        const unsigned rtIdx = w.handle(f.backbuffer->wireIdentity);
+        sections.push_back(arraySection(
+            D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+            std::array<D9CCommandChunkWireRenderTargetBinding, 4>{{{0u, 1u, rtIdx, 0u},
+                                                                   {1u, 1u, kNull, 0u},
+                                                                   {2u, 1u, kNull, 0u},
+                                                                   {3u, 1u, kNull, 0u}}}));
+        sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
+                                   D9CCommandChunkWireDepthStencilBinding{1u, kNull}));
+        sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT,
+                                   D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}));
+        const unsigned texIdx = w.handle(inter.tex->wireIdentity);
+        sections.push_back(
+            arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                         std::array<D9CCommandChunkWireTextureBinding, 4>{{{0u, 1u, texIdx, 0u},
+                                                                           {1u, 1u, kNull, 0u},
+                                                                           {2u, 1u, kNull, 0u},
+                                                                           {3u, 1u, kNull, 0u}}}));
+        const unsigned vbIdx = w.handle(dynVb->wireIdentity);
+        sections.push_back(section(
+            D9C_COMMAND_CHUNK_SECTION_STREAM,
+            D9CCommandChunkWireStreamBinding{0u, 1u, vbIdx, drawDstOff, sizeof(VertexUv), 1u, 0u}));
+        const unsigned psIdx = w.handle(psPost->wireIdentity);
+        sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_SHADER,
+                                        std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                            {{0u, 1u, kNull, 0u}, {1u, 1u, psIdx, 0u}}}));
+        sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+                                   D9CCommandChunkWireVertexInput{1u, 0u, 0x144u, kNull}));
+        Section rsSec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
+                      sizeof(D9CCommandChunkWireRenderState),
+                      static_cast<unsigned>(baseRs.size()),
+                      {}};
+        for (const auto& rs : baseRs)
+          append(rsSec.bytes, rs);
+        sections.push_back(std::move(rsSec));
+        w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, std::move(sections)));
+      }
+      emitClear(w, 1u, 0xff000000u);
+      if (variant == Scene30Variant::InPassNoOverwriteCopyAligned) {
+        // Pure-buffer non-discard copy INSIDE Pass 1's segment after Clear.
+        emitBufUploadCommit(w, drawDstOff, kSlotBytes, uploadFlags, endCursor);
+      }
+      {
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4u;
+        h.startVertex = 0u;
+        h.primitiveCount = 2u;
+        w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, makeStatePayload(h, {}));
+      }
+
+      // Trailing clear proves `inter` is dead after Pass 1.
+      emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+
+      f.submit(w);
+      auto pixels = f.readback(f.backbuffer);
+      auto stats = f.stats();
+      const std::uint64_t retired =
+          __atomic_load_n(&f.device->sharedUploadRing->header->consumerCursor, __ATOMIC_ACQUIRE);
+      check(retired == endCursor,
+            "scene30 sharedUploadRing consumerCursor advanced past all UploadCommits");
+      dxmt9c_buffer_release(dynVb);
+      return {std::move(pixels), stats};
+    };
+
+    const auto consDiscOk =
+        runScene30(PassLoweringMode::Conservative, Scene30Variant::InterPassDiscardAligned);
+    const auto tbdrDiscOk =
+        runScene30(PassLoweringMode::Tbdr, Scene30Variant::InterPassDiscardAligned);
+    checkExactParity("scene30a-interpass-discard-aligned", consDiscOk, tbdrDiscOk);
+    check(tbdrDiscOk.stats.fusedSubpasses == 1u,
+          "scene30a TBDR must fuse across inter-pass DISCARD buffer upload");
+    check(tbdrDiscOk.stats.elidedSubpassStores == 1u,
+          "scene30a TBDR must elide intermediate RT store");
+    check(tbdrDiscOk.stats.hoistedShadowPasses == 0u,
+          "scene30a TBDR must keep upload-bridged island strictly in-order");
+
+    const auto consDiscBad =
+        runScene30(PassLoweringMode::Conservative, Scene30Variant::InterPassDiscardMisaligned);
+    const auto tbdrDiscBad =
+        runScene30(PassLoweringMode::Tbdr, Scene30Variant::InterPassDiscardMisaligned);
+    checkExactParity("scene30b-interpass-discard-misaligned", consDiscBad, tbdrDiscBad);
+    check(tbdrDiscBad.stats.fusedSubpasses == 0u,
+          "scene30b TBDR must fail closed on pending misaligned DISCARD upload");
+
+    const auto consNoOv =
+        runScene30(PassLoweringMode::Conservative, Scene30Variant::InPassNoOverwriteCopyAligned);
+    const auto tbdrNoOv =
+        runScene30(PassLoweringMode::Tbdr, Scene30Variant::InPassNoOverwriteCopyAligned);
+    checkExactParity("scene30c-inpass-nooverwrite-copy-aligned", consNoOv, tbdrNoOv);
+    check(tbdrNoOv.stats.fusedSubpasses == 1u,
+          "scene30c TBDR must fuse across in-pass pure-buffer copy after Clear");
+    check(tbdrNoOv.stats.elidedSubpassStores == 1u,
+          "scene30c TBDR must elide intermediate RT store");
+    check(tbdrNoOv.stats.hoistedShadowPasses == 0u,
+          "scene30c TBDR must keep in-pass upload island strictly in-order");
+  }
+
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {
     const auto crossStats = dxmt9::direct_wire::runtimeCrossCertifyStats();
     check(

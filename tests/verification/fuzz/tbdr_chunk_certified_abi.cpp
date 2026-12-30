@@ -1291,8 +1291,8 @@ public:
       const DirectEncodeState& state, std::uint32_t, const D9CCommandChunkWireDrawHeader&,
       std::span<const DirectWireHandleRef>, std::span<const DirectWireBufferSnapshot>,
       std::span<const std::byte>, std::span<const std::byte>,
-      std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t,
-      std::uint32_t) override {
+      std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t, std::uint32_t,
+      std::span<const DirectInStreamUpload> = {}) override {
     SubpassDrawFusionCheck chk{};
     if (state.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u || !state.textures[0]) return chk;
     const std::uint64_t tid = resolveSampledTextureOwningId(state.textures[0]);
@@ -1311,15 +1311,17 @@ public:
       const DirectEncodeState& s, std::uint32_t recordType, const D9CCommandChunkWireDrawHeader& dr,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
-      const PendingClearState* pendingClear) override {
-    return computeFullscreenOpaqueOverwriteMaskWithWitness(
-        s, recordType, dr, bufferSnapshots, upVertexBytes, upIndexBytes, pendingClear, nullptr);
+      const PendingClearState* pendingClear,
+      std::span<const DirectInStreamUpload> pendingUploads = {}) override {
+    return computeFullscreenOpaqueOverwriteMaskWithWitness(s, recordType, dr, bufferSnapshots,
+                                                           upVertexBytes, upIndexBytes,
+                                                           pendingClear, nullptr, pendingUploads);
   }
   std::uint8_t computeFullscreenOpaqueOverwriteMaskWithWitness(
       const DirectEncodeState& s, std::uint32_t, const D9CCommandChunkWireDrawHeader& dr,
       std::span<const DirectWireBufferSnapshot>, std::span<const std::byte>,
       std::span<const std::byte>, const PendingClearState* pendingClear,
-      TbdrFullscreenWitness* outWitness) override {
+      TbdrFullscreenWitness* outWitness, std::span<const DirectInStreamUpload> = {}) override {
     if (outWitness) *outWitness = {};
     if (dr.flags != 0xf5u || !s.renderTargets[0]) return 0u;
     if (pendingClear && (pendingClear->aspects & 1u) != 0u) return 0u;
