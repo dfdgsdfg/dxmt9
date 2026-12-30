@@ -996,6 +996,29 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
                             std::to_string(lockSz) + " " + bool01(ro) + " " + bool01(busy) + " " +
                             std::to_string(pCnt) + " " + std::to_string(pBytes) + " " + bool01(ov)),
                std::to_string(static_cast<std::uint32_t>(umaAction)));
+
+      const bool adm = (rng() & 1u) != 0u;
+      const bool mgr = (rng() & 1u) != 0u;
+      const bool ns = (rng() & 1u) != 0u;
+      const bool ncs = (rng() & 1u) != 0u;
+      const bool deferIngest =
+          dxmt9::resources::canDeferManagedLockRingIngest(adm, mgr, ns, ncs, ro, bufSz, lockSz);
+      CHECK_EQ(oracle.query("ren_defer_managed_ingest " + bool01(adm) + " " + bool01(mgr) + " " +
+                            bool01(ns) + " " + bool01(ncs) + " " + bool01(ro) + " " +
+                            std::to_string(bufSz) + " " + std::to_string(lockSz)),
+               bool01(deferIngest));
+
+      const std::uint64_t afterSeq =
+          (i % 13 == 0) ? 0u : ((i % 17 == 0) ? 100u : static_cast<std::uint64_t>(rng() % 20u));
+      const std::uint64_t nextSeq =
+          (i % 11 == 0)
+              ? afterSeq
+              : ((i % 19 == 0) ? (afterSeq + 1u) : static_cast<std::uint64_t>(rng() % 20u));
+      const bool flushBefore =
+          dxmt9::resources::shouldFlushOrderedManagedPatchBeforeSlot(afterSeq, nextSeq);
+      CHECK_EQ(oracle.query("ren_flush_ordered_patch " + std::to_string(afterSeq) + " " +
+                            std::to_string(nextSeq)),
+               bool01(flushBefore));
     }
   }
 }

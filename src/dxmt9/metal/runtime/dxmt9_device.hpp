@@ -211,9 +211,11 @@ public:
   // `bufferHasVersionedBacking` returning false makes the shared admission
   // predicate reject, which is the same answer the mode-off rollback gives.
   virtual bool bufferHasVersionedBacking(core::BufferHandle) { return false; }
-  virtual bool acquireDirectManagedUmaLock(core::BufferHandle /*handle*/, std::uint64_t /*offset*/,
-                                           std::uint64_t /*size*/, bool /*readOnly*/,
-                                           resources::DirectManagedUmaLockResult& /*out*/) {
+  virtual bool acquireDirectManagedUmaLock(
+      core::BufferHandle /*handle*/, std::uint64_t /*offset*/, std::uint64_t /*size*/,
+      bool /*readOnly*/, resources::DirectManagedUmaLockResult& /*out*/, bool /*forceBusy*/ = false,
+      std::span<const std::shared_ptr<const resources::ManagedPendingPatchPayload>>
+      /*extraPendingPayloads*/ = {}) {
     return false;
   }
   virtual bool patchManagedBufferRangeGpu(core::BufferHandle /*handle*/, std::uint64_t /*offset*/,
@@ -239,6 +241,12 @@ public:
                                            std::span<const std::uint8_t> /*patchBytes*/,
                                            bool /*waitIfFull*/ = true,
                                            bool* /*outQueueFull*/ = nullptr) {
+    return false;
+  }
+  virtual bool patchManagedBufferPayloadGpu(
+      core::BufferHandle /*handle*/,
+      std::shared_ptr<const resources::ManagedPendingPatchPayload> /*payload*/,
+      bool /*waitIfFull*/ = true, bool* /*outQueueFull*/ = nullptr) {
     return false;
   }
   virtual bool applyManagedBufferPatchCpu(core::BufferHandle /*handle*/,

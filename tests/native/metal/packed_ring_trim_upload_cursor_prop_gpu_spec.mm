@@ -312,6 +312,54 @@ void testPureProperties() {
     overlay.pruneCompleted();
     require(overlay.pendingCount() == 1u && overlay.pendingBytes() == 16u,
             "pruneCompleted must drop finished patch entries");
+
+    // Priority 3B: SharedCommandRing-ordered MANAGED patch predicates & dedup merge.
+    require(canDeferManagedLockRingIngest(true, true, true, true, false, 131072u, 96u),
+            "writable small partial MANAGED lock can defer ring ingest");
+    require(!canDeferManagedLockRingIngest(false, true, true, true, false, 131072u, 96u),
+            "allowDirect=false cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, false, true, true, false, 131072u, 96u),
+            "non-MANAGED cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, false, true, false, 131072u, 96u),
+            "shared buffer cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, true, false, false, 131072u, 96u),
+            "cpu-storage buffer cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, true, true, true, 131072u, 96u),
+            "READONLY lock cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, 131072u, 0u),
+            "0-byte lock cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, 131072u, 32768u),
+            ">1/8 partial lock cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, 32768u, 64u),
+            "<64 KiB buffer cannot defer ring ingest");
+
+    require(shouldFlushOrderedManagedPatchBeforeSlot(0u, 1u), "after=0 flushes before slot=1");
+    require(!shouldFlushOrderedManagedPatchBeforeSlot(1u, 1u), "after=1 waits past slot=1");
+    require(!shouldFlushOrderedManagedPatchBeforeSlot(2u, 1u), "after=2 waits past slot=1");
+    require(shouldFlushOrderedManagedPatchBeforeSlot(1u, 2u), "after=1 flushes before slot=2");
+
+    // Deduplicate identical shared_ptr between live overlay and extra ordered queue
+    // and preserve strict FIFO order [overlay..., unique extra...].
+    const std::array<std::uint8_t, 16u> p3Bytes = []() {
+      std::array<std::uint8_t, 16u> a{};
+      a.fill(0xD4u);
+      return a;
+    }();
+    const std::array<ManagedPatchSlice, 1u> s3{
+        {ManagedPatchSlice{.dstOffset = 20u, .srcOffset = 0u, .size = 16u}}};
+    auto payload3 = buildManagedPendingPatchPayload(s3, p3Bytes);
+    require(payload3 != nullptr, "build payload3");
+    const std::array<std::shared_ptr<const ManagedPendingPatchPayload>, 3u> extraOrdered{
+        {payload2, payload3, payload3}};
+    std::uint32_t dedupCount = 0u;
+    std::uint64_t dedupBytes = 0u;
+    bool dedupOverlaps = false;
+    std::vector<std::shared_ptr<const ManagedPendingPatchPayload>> merged;
+    appendUniqueOrderedManagedPayloads(overlay, extraOrdered, 16u, 32u, dedupCount, dedupBytes,
+                                       dedupOverlaps, &merged);
+    require(dedupCount == 2u && dedupBytes == 32u && dedupOverlaps && merged.size() == 2u &&
+                merged[0].get() == payload2.get() && merged[1].get() == payload3.get(),
+            "dedup merge must count payload2+payload3 once each in FIFO order");
   }
 
   // Priority 2: SharedUploadRingAllocator (cached consumer + monotonic 64-bit wrap)
@@ -881,6 +929,186 @@ void testLiveMetal4Oracles() {
     dxmt9c_buffer_release(managedVb);
   }
   std::printf("  [PASS] Oracle C: 128 KiB MANAGED small partial-lock GPU patch + RMW coherence\n");
+
+  // --- Oracle C2: SharedCommandRing-ordered MANAGED partial patches (no lock-time ingest wait) ---
+  {
+    require(dev->sharedCommandRing != nullptr && dev->sharedCommandRing->header != nullptr &&
+                dev->sharedCommandRing->data != nullptr,
+            "Oracle C2: sharedCommandRing available");
+    auto* orderedVb = dxmt9c_device_create_vertex_buffer_shared(dev, 131072u, 0u, 0u,
+                                                                1u /*MANAGED*/, nullptr, nullptr);
+    require(orderedVb != nullptr, "Oracle C2: create 128 KiB MANAGED VB");
+    D9CWireObjectIdentity orderedVbId{};
+    require(dxmt9c_buffer_get_wire_identity(orderedVb, &orderedVbId) == 0, "Oracle C2: vb id");
+    void* initPtr = nullptr;
+    require(dxmt9c_buffer_lock(orderedVb, 0u, 131072u, &initPtr, 0u) == 0 && initPtr != nullptr,
+            "Oracle C2: initial full lock");
+    std::memset(initPtr, 0x5A, 131072u);
+    const auto redTri = makeTri(1.0f, 0.0f, 0.0f, 1.0f);
+    std::memcpy(initPtr, redTri.data(), sizeof(redTri));
+    require(dxmt9c_buffer_unlock(orderedVb) == 0, "Oracle C2: initial full unlock");
+    require(drainDirectQueue(dev, "oracle-c2-init"), "Oracle C2: drain init");
+
+    // Defense-in-depth: forceBusy=true must reject DirectMap even on an idle buffer.
+    {
+      DirectManagedUmaLockResult fbRes{};
+      const bool fbOk = queue->pool().acquireDirectManagedUmaLock(
+          queue->device(), orderedVb->obj->handle().value, 0u, 65536u, false,
+          queue->completedSeqIdAcquire(), fbRes, /*forceBusy=*/true, {});
+      require(!fbOk && fbRes.needsPendingPatchDrain,
+              "Oracle C2: forceBusy=true must reject DirectMap and request drain");
+    }
+
+    D9CSurface* rt1 =
+        dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr, nullptr);
+    D9CSurface* rt2 =
+        dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr, nullptr);
+    D9CSurface* rt3 =
+        dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr, nullptr);
+    require(rt1 && rt2 && rt3, "Oracle C2: RTs created");
+    D9CWireObjectIdentity rt1Id{}, rt2Id{}, rt3Id{};
+    require(dxmt9c_surface_get_wire_identity(rt1, &rt1Id) == 0 &&
+                dxmt9c_surface_get_wire_identity(rt2, &rt2Id) == 0 &&
+                dxmt9c_surface_get_wire_identity(rt3, &rt3Id) == 0,
+            "Oracle C2: RT ids");
+
+    auto& cmdRing = *dev->sharedCommandRing;
+    auto* cmdHdr = cmdRing.header;
+    auto* encQ = dev->coreDev->upperDevice()->directEncodeQueue();
+    require(encQ != nullptr, "Oracle C2: encode queue available");
+    auto publishDrawToRt = [&](D9CWireObjectIdentity targetId) -> std::uint64_t {
+      WireBuilder wb;
+      const unsigned hRt = wb.addHandle(targetId);
+      const unsigned hVb = wb.addHandle(orderedVbId);
+      const unsigned hVd = wb.addHandle(vdId);
+      const unsigned hVs = wb.addHandle(vsId);
+      const unsigned hPs = wb.addHandle(psId);
+      const std::array<D9CCommandChunkWireRenderState, 2> rs = {{
+          {7u /*ZENABLE*/, 0u},
+          {22u /*CULLMODE*/, 1u /*NONE*/},
+      }};
+      const std::array<D9CCommandChunkWireShaderBinding, 2> sh = {{
+          {0u, 1u, hVs, 0u},
+          {1u, 1u, hPs, 0u},
+      }};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      std::vector<SectionSpec> secs;
+      secs.push_back(
+          makeArraySec<D9CCommandChunkWireRenderState>(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, rs));
+      secs.push_back(makeSec(
+          D9C_COMMAND_CHUNK_SECTION_STREAM,
+          D9CCommandChunkWireStreamBinding{0u, 1u, hVb, 0u, sizeof(PosColorVertex), 1u, 0u}));
+      secs.push_back(
+          makeArraySec<D9CCommandChunkWireShaderBinding>(D9C_COMMAND_CHUNK_SECTION_SHADER, sh));
+      secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+                             D9CCommandChunkWireVertexInput{1u, 1u, 0u, hVd}));
+      secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+                             D9CCommandChunkWireRenderTargetBinding{0u, 1u, hRt, 0u}));
+      secs.push_back(
+          makeSec(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0u, 0u, 16u, 16u, 0.0f, 1.0f}));
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, std::move(secs)));
+      const auto blob = wb.finalize();
+      const std::uint64_t seq = __atomic_load_n(&cmdHdr->producerSeq, __ATOMIC_ACQUIRE) + 1u;
+      const std::uint32_t slotIdx = static_cast<std::uint32_t>((seq - 1u) % cmdRing.slotCount);
+      std::memcpy(cmdRing.data + static_cast<std::size_t>(slotIdx) * cmdRing.slotCapacity,
+                  blob.data(), blob.size());
+      auto& meta = cmdHdr->slots[slotIdx];
+      meta.byteSize = static_cast<std::uint32_t>(blob.size());
+      meta.recordCount = static_cast<std::uint32_t>(wb.records.size());
+      meta.handleCount = static_cast<std::uint32_t>(wb.handles.size());
+      meta.seqToken = seq;
+      meta.flags = 0u;
+      meta.producerIdentity = {};
+      __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
+      __atomic_store_n(&cmdHdr->producerSeq, seq, __ATOMIC_SEQ_CST);
+      return seq;
+    };
+    auto readSurface00 = [&](D9CSurface* s) -> std::array<std::uint8_t, 4> {
+      dxmt9::core::ReadbackPixels px{};
+      require(dev->coreDev->upperDevice()->readbackSurface({.source = s->obj->handle()}, px),
+              "Oracle C2: readbackSurface");
+      std::array<std::uint8_t, 4> bgra{};
+      std::memcpy(bgra.data(), px.bytes.data(), 4u);
+      return bgra;
+    };
+
+    const std::uint64_t baseCons = __atomic_load_n(&cmdHdr->consumerSeq, __ATOMIC_ACQUIRE);
+    encQ->clearSharedCommandIngestCallback();
+
+    // Chunk 1 expects RED (before Patch 1).
+    const std::uint64_t seq1 = publishDrawToRt(rt1Id);
+
+    // Partial Lock+Unlock 1 (MAGENTA) while Chunk 1 is un-ingested: must NOT wait for ingestion.
+    void* p1 = nullptr;
+    require(dxmt9c_buffer_lock(orderedVb, 0u, sizeof(PosColorVertex) * 3u, &p1, 0u) == 0 &&
+                p1 != nullptr,
+            "Oracle C2: lock 1");
+    require(
+        orderedVb->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch,
+        "Oracle C2: lock 1 must use ManagedPartialPatch");
+    const auto magentaTri = makeTri(1.0f, 0.0f, 1.0f, 1.0f);
+    std::memcpy(p1, magentaTri.data(), sizeof(magentaTri));
+    require(dxmt9c_buffer_unlock(orderedVb) == 0, "Oracle C2: unlock 1");
+    require(__atomic_load_n(&cmdHdr->consumerSeq, __ATOMIC_ACQUIRE) == baseCons,
+            "Oracle C2: lock/unlock 1 must NOT ingest Chunk 1");
+    require(orderedVb->managedDirtyAfterProducerSeq == seq1,
+            "Oracle C2: lock 1 must stamp afterProducerSeq == seq1");
+
+    // Chunk 2 expects MAGENTA (after Patch 1, before Patch 2).
+    const std::uint64_t seq2 = publishDrawToRt(rt2Id);
+
+    // Overlapping Lock+Unlock 2 while Chunk 1 & 2 are still un-ingested:
+    // must seal Patch 1 at seq1, seed MAGENTA from Patch 1's ordered payload,
+    // modify G -> 0.5, and stamp Patch 2 at seq2 with zero ring ingest wait.
+    void* p2 = nullptr;
+    require(dxmt9c_buffer_lock(orderedVb, 0u, sizeof(PosColorVertex) * 3u, &p2, 0u) == 0 &&
+                p2 != nullptr,
+            "Oracle C2: lock 2");
+    require(
+        orderedVb->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch,
+        "Oracle C2: lock 2 must use ManagedPartialPatch");
+    auto* v2 = static_cast<PosColorVertex*>(p2);
+    require(v2[0].r == 1.0f && v2[0].g == 0.0f && v2[0].b == 1.0f && v2[0].a == 1.0f,
+            "Oracle C2: lock 2 must RMW-seed MAGENTA from Patch 1 ordered payload");
+    for (int i = 0; i < 3; ++i) {
+      v2[i].g = 0.5f;
+    }
+    require(dxmt9c_buffer_unlock(orderedVb) == 0, "Oracle C2: unlock 2");
+    require(__atomic_load_n(&cmdHdr->consumerSeq, __ATOMIC_ACQUIRE) == baseCons,
+            "Oracle C2: lock/unlock 2 must NOT ingest Chunks 1/2");
+    require(orderedVb->managedDirtyAfterProducerSeq == seq2,
+            "Oracle C2: lock 2 must stamp afterProducerSeq == seq2");
+
+    // Chunk 3 expects (1.0, 0.5, 1.0, 1.0) (after Patch 2).
+    (void)publishDrawToRt(rt3Id);
+
+    // Re-enable worker ingestion and drain all 3 chunks + ordered patches.
+    encQ->setSharedCommandIngestCallback(&dxmt9::d3d9::ingestSharedCommandRingFromWorker, dev,
+                                         cmdHdr);
+    require(dxmt9::d3d9::waitForSharedCommandRingIngested(dev) == 0,
+            "Oracle C2: wait for worker ingestion");
+    require(drainDirectQueue(dev, "oracle-c2-final"), "Oracle C2: final drain");
+    dev->coreDev->upperDevice()->flush();
+
+    const auto c1 = readSurface00(rt1);
+    const auto c2 = readSurface00(rt2);
+    const auto c3 = readSurface00(rt3);
+    require(c1[0] == 0 && c1[1] == 0 && c1[2] == 255 && c1[3] == 255,
+            "Oracle C2: rt1 must be RED (Patch 1 must NOT overtake Chunk 1)");
+    require(c2[0] == 255 && c2[1] == 0 && c2[2] == 255 && c2[3] == 255,
+            "Oracle C2: rt2 must be MAGENTA (Patch 1 before Chunk 2, Patch 2 after Chunk 2)");
+    require(c3[0] == 255 && std::abs(int(c3[1]) - 128) <= 1 && c3[2] == 255 && c3[3] == 255,
+            "Oracle C2: rt3 must be (255, 128, 255, 255) (Patch 2 before Chunk 3)");
+
+    dxmt9c_surface_release(rt3);
+    dxmt9c_surface_release(rt2);
+    dxmt9c_surface_release(rt1);
+    dxmt9c_buffer_release(orderedVb);
+  }
+  std::printf(
+      "  [PASS] Oracle C2: SharedCommandRing-ordered MANAGED partial patches (no ingest wait)\n");
 
   // --- Oracle D: Monotonic ReplayWaterline protects live-replay backing & destroy reclaim ---
   {

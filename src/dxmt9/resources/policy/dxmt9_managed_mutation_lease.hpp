@@ -41,6 +41,19 @@ inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
       lockOverlapsPending));
 }
 
+[[nodiscard]] inline constexpr bool canDeferManagedLockRingIngest(
+    bool allowDirectMapping, bool isManaged, bool notShared, bool noCpuStorage, bool isReadOnly,
+    std::uint64_t bufferSize, std::uint64_t lockSize) noexcept {
+  return convert::generated::canDeferManagedLockRingIngest(
+      allowDirectMapping, isManaged, notShared, noCpuStorage, isReadOnly, bufferSize, lockSize);
+}
+
+[[nodiscard]] inline constexpr bool shouldFlushOrderedManagedPatchBeforeSlot(
+    std::uint64_t patchAfterProducerSeq, std::uint64_t nextSlotSeq) noexcept {
+  return convert::generated::shouldFlushOrderedManagedPatchBeforeSlot(patchAfterProducerSeq,
+                                                                      nextSlotSeq);
+}
+
 struct ManagedPatchSlice {
   std::uint64_t dstOffset = 0u;
   std::uint32_t srcOffset = 0u;
@@ -177,6 +190,19 @@ public:
     }
   }
 
+  [[nodiscard]] bool containsPayload(const ManagedPendingPatchPayload* ptr) const noexcept {
+    if (!ptr) return false;
+    for (const auto& e : entries_) {
+      if (!e.payload || !e.completed || e.completed->load(std::memory_order_acquire)) {
+        continue;
+      }
+      if (e.payload.get() == ptr) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void snapshotOverlapping(
       std::uint64_t offset, std::uint64_t size,
       std::vector<std::shared_ptr<const ManagedPendingPatchPayload>>& out) const {
@@ -194,6 +220,47 @@ private:
   std::vector<Entry> entries_;
   std::uint64_t totalBytes_ = 0u;
 };
+
+inline void appendUniqueOrderedManagedPayloads(
+    const ManagedPendingPatchOverlay& overlay,
+    std::span<const std::shared_ptr<const ManagedPendingPatchPayload>> extraOrderedPayloads,
+    std::uint64_t lockOffset, std::uint64_t lockSize, std::uint32_t& outLiveCount,
+    std::uint64_t& outLiveBytes, bool& outOverlaps,
+    std::vector<std::shared_ptr<const ManagedPendingPatchPayload>>* outOverlapping) {
+  overlay.liveSummary(lockOffset, lockSize, outLiveCount, outLiveBytes, outOverlaps);
+  if (outOverlapping != nullptr) {
+    overlay.snapshotOverlapping(lockOffset, lockSize, *outOverlapping);
+  }
+  for (std::size_t i = 0u; i < extraOrderedPayloads.size(); ++i) {
+    const auto& payload = extraOrderedPayloads[i];
+    if (!payload || overlay.containsPayload(payload.get())) {
+      continue;
+    }
+    bool dupInExtra = false;
+    for (std::size_t j = 0u; j < i; ++j) {
+      if (extraOrderedPayloads[j].get() == payload.get()) {
+        dupInExtra = true;
+        break;
+      }
+    }
+    if (dupInExtra) {
+      continue;
+    }
+    if (outLiveCount < std::numeric_limits<std::uint32_t>::max()) {
+      ++outLiveCount;
+    }
+    outLiveBytes =
+        (payload->totalSliceBytes > std::numeric_limits<std::uint64_t>::max() - outLiveBytes)
+            ? std::numeric_limits<std::uint64_t>::max()
+            : (outLiveBytes + payload->totalSliceBytes);
+    if (payload->overlaps(lockOffset, lockSize)) {
+      outOverlaps = true;
+      if (outOverlapping != nullptr) {
+        outOverlapping->push_back(payload);
+      }
+    }
+  }
+}
 
 struct DirectManagedUmaLockResult {
   bool ok = false;

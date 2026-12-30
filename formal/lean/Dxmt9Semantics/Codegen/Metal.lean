@@ -885,6 +885,20 @@ def emitStateTablesHeader : String :=
         using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest
+        as "canDeferManagedLockRingIngest"
+        (allowDirectMapping : "bool", isManaged : "bool",
+         notShared : "bool", noCpuStorage : "bool",
+         isReadOnly : "bool", bufferSize : "std::uint64_t",
+         lockSize : "std::uint64_t") -> "bool"
+        using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.shouldFlushOrderedManagedPatchBeforeSlot
+        as "shouldFlushOrderedManagedPatchBeforeSlot"
+        (patchAfterProducerSeq : "std::uint64_t", nextSlotSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
     , "}  // namespace dxmt9::convert::generated"
     ]
 

@@ -644,4 +644,54 @@ theorem planManagedUmaLockAction_chained_no_drain
   simp only [Bool.false_eq_true, ↓reduceIte, decide_eq_true hPos, Bool.or_true,
     hPatch, hCnt, decide_true, hLock, hBytes, Bool.and_self]
 
+def canDeferManagedLockRingIngest
+    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly : Bool)
+    (bufferSize lockSize : Nat) : Bool :=
+  allowDirectMapping && isManaged && notShared && noCpuStorage && !isReadOnly &&
+  shouldUseManagedPartialGpuPatch bufferSize lockSize true
+
+def shouldFlushOrderedManagedPatchBeforeSlot
+    (patchAfterProducerSeq nextSlotSeq : Nat) : Bool :=
+  patchAfterProducerSeq < nextSlotSeq
+
+theorem canDeferManagedLockRingIngest_never_readonly_or_empty
+    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly : Bool)
+    (bufferSize lockSize : Nat)
+    (h : isReadOnly = true ∨ lockSize = 0) :
+    canDeferManagedLockRingIngest allowDirectMapping isManaged notShared noCpuStorage
+      isReadOnly bufferSize lockSize = false := by
+  rcases h with hro | hempty
+  · subst hro
+    simp [canDeferManagedLockRingIngest]
+  · subst hempty
+    simp [canDeferManagedLockRingIngest, shouldUseManagedPartialGpuPatch]
+
+theorem canDeferManagedLockRingIngest_selects_partialPatch_when_unIngested
+    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly activeBusy
+      ringUnIngested overlaps : Bool)
+    (bufferSize lockSize pendingPatchCount pendingPatchBytes : Nat)
+    (hDefer : canDeferManagedLockRingIngest allowDirectMapping isManaged notShared noCpuStorage
+      isReadOnly bufferSize lockSize = true)
+    (hUnIngested : ringUnIngested = true)
+    (hCnt : pendingPatchCount < kManagedPartialPatchOverlayMaxEntries)
+    (hLock : lockSize ≤ kManagedPartialPatchOverlayMaxBytes)
+    (hBytes : pendingPatchBytes ≤ kManagedPartialPatchOverlayMaxBytes - lockSize) :
+    planManagedUmaLockAction bufferSize lockSize isReadOnly (activeBusy || ringUnIngested)
+      pendingPatchCount pendingPatchBytes overlaps = .partialPatch := by
+  unfold canDeferManagedLockRingIngest at hDefer
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hDefer
+  rcases hDefer with ⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hro⟩, hPatch⟩
+  subst hro
+  subst hUnIngested
+  unfold planManagedUmaLockAction
+  simp only [Bool.false_eq_true, ↓reduceIte, Bool.or_true, Bool.true_or,
+    hPatch, hCnt, decide_true, hLock, hBytes, Bool.and_self]
+
+theorem shouldFlushOrderedManagedPatchBeforeSlot_strict_order
+    (patchAfterProducerSeq nextSlotSeq : Nat) :
+    shouldFlushOrderedManagedPatchBeforeSlot patchAfterProducerSeq nextSlotSeq = true ↔
+    patchAfterProducerSeq < nextSlotSeq := by
+  unfold shouldFlushOrderedManagedPatchBeforeSlot
+  exact decide_eq_true_iff
+
 end Dxmt9Rings.RenameRing

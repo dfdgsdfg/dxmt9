@@ -4,8 +4,8 @@
 [counts]
 safety = 124
 progress = 30
-counterexample = 414
-total = 568
+counterexample = 415
+total = 569
 
 [generated]
 dir = "generated"
@@ -2989,6 +2989,12 @@ expected = "Invariant ManagedPatchCoherent is violated"
 model = "PackedSuballocTrimAndUploadCursor"
 domain = "rings"
 suffix = ".overlay-reads-oldest.counterexample"
+expected = "Invariant ManagedPatchCoherent is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".flush-ahead-of-chunk.counterexample"
 expected = "Invariant ManagedPatchCoherent is violated"
 
 [[counterexample]]

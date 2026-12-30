@@ -234,9 +234,12 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         // C24: apply any deferred MANAGED buffer patches to CPU backing while
         // the worker is stopped and GPU is idle instead of discarding writes.
         for (const auto& pf : dev->deferredManagedPatchFlushes) {
-          if (!pf.obj || pf.slices.empty() || pf.bytes.empty()) continue;
+          if (!pf.obj || !pf.payload || pf.payload->slices.empty() || pf.payload->bytes.empty()) {
+            continue;
+          }
           if (const auto u = pf.obj->backend()) {
-            (void)u->applyManagedBufferPatchCpu(pf.obj->handle(), pf.slices, pf.bytes);
+            (void)u->applyManagedBufferPatchCpu(pf.obj->handle(), pf.payload->slices,
+                                                pf.payload->bytes);
           }
         }
         dev->deferredManagedPatchFlushes.clear();

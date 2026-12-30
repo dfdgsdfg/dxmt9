@@ -8035,8 +8035,11 @@ int main(int argc, char** argv) {
           {
             D9CDevice::PendingManagedPatchFlush deferred{};
             deferred.obj = vb->obj;
-            deferred.slices.push_back({.dstOffset = 16u, .srcOffset = 0u, .size = 8u});
-            deferred.bytes.assign(8u, 0xabu);
+            const std::array<resources::ManagedPatchSlice, 1> dSlices{
+                {{.dstOffset = 16u, .srcOffset = 0u, .size = 8u}}};
+            const std::vector<std::uint8_t> dBytes(8u, 0xabu);
+            deferred.payload = resources::buildManagedPendingPatchPayload(dSlices, dBytes);
+            check(deferred.payload != nullptr, "C24 build deferred payload");
             std::lock_guard lock(c24Fx.device->dirtyManagedPatchesMutex);
             c24Fx.device->deferredManagedPatchFlushes.push_back(std::move(deferred));
           }

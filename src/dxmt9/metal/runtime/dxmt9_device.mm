@@ -376,20 +376,24 @@ public:
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);
   }
-  bool acquireDirectManagedUmaLock(core::BufferHandle handle, std::uint64_t offset,
-                                   std::uint64_t size, bool readOnly,
-                                   resources::DirectManagedUmaLockResult& out) override {
+  bool acquireDirectManagedUmaLock(
+      core::BufferHandle handle, std::uint64_t offset, std::uint64_t size, bool readOnly,
+      resources::DirectManagedUmaLockResult& out, bool forceBusy = false,
+      std::span<const std::shared_ptr<const resources::ManagedPendingPatchPayload>>
+          extraPendingPayloads = {}) override {
     if (queue_.pool().acquireDirectManagedUmaLock(metalDevice_, handle.value, offset, size,
-                                                  readOnly, queue_.completedSeqIdAcquire(), out)) {
+                                                  readOnly, queue_.completedSeqIdAcquire(), out,
+                                                  forceBusy, extraPendingPayloads)) {
       return true;
     }
-    if (out.needsPendingPatchDrain) {
+    if (out.needsPendingPatchDrain && !forceBusy) {
       if (!queue_.drainDirectEncodeQueue()) {
         out = {};
         return false;
       }
       return queue_.pool().acquireDirectManagedUmaLock(
-          metalDevice_, handle.value, offset, size, readOnly, queue_.completedSeqIdAcquire(), out);
+          metalDevice_, handle.value, offset, size, readOnly, queue_.completedSeqIdAcquire(), out,
+          /*forceBusy=*/false, extraPendingPayloads);
     }
     return false;
   }
@@ -434,6 +438,13 @@ public:
                                    std::span<const std::uint8_t> patchBytes, bool waitIfFull = true,
                                    bool* outQueueFull = nullptr) override {
     return queue_.patchManagedBufferRangesGpu(handle, slices, patchBytes, waitIfFull, outQueueFull);
+  }
+  bool patchManagedBufferPayloadGpu(
+      core::BufferHandle handle,
+      std::shared_ptr<const resources::ManagedPendingPatchPayload> payload, bool waitIfFull = true,
+      bool* outQueueFull = nullptr) override {
+    return queue_.patchManagedBufferPayloadGpu(handle, std::move(payload), waitIfFull,
+                                               outQueueFull);
   }
   bool applyManagedBufferPatchCpu(core::BufferHandle handle,
                                   std::span<const resources::ManagedPatchSlice> slices,

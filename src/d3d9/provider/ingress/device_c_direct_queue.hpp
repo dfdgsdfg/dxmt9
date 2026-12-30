@@ -2,6 +2,8 @@
 
 #include "provider/wire/device_c_common.hpp"
 
+#include <limits>
+
 namespace dxmt9::d3d9 {
 
 struct DirectQueueFailure {
@@ -14,9 +16,10 @@ struct DirectQueueFailure {
 };
 
 bool drainDirectQueue(D9CDevice* device);
-bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull = true,
-                                    std::size_t* outFlushedCount = nullptr,
-                                    bool* outQueueFull = nullptr) noexcept;
+bool flushDirtyManagedBufferPatches(
+    D9CDevice* device, bool waitIfFull = true, std::size_t* outFlushedCount = nullptr,
+    bool* outQueueFull = nullptr,
+    std::uint64_t maxAfterProducerSeq = std::numeric_limits<std::uint64_t>::max()) noexcept;
 bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept;
 bool flushDrawTimeUploadBuffers(D9CDevice* device) noexcept;
 bool directQueueTerminal(D9CDevice* device) noexcept;

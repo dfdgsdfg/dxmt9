@@ -492,9 +492,10 @@ std::optional<BufferBackingSelection> rotateBufferBacking(metal_base::MtlDeviceR
 }
 }  // namespace
 
-bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
-                                       u64 size, bool readOnly, u64 completedSeqId,
-                                       DirectManagedUmaLockResult& out) {
+bool Pool::acquireDirectManagedUmaLock(
+    metal_base::MtlDeviceRef device, u64 handleValue, u64 offset, u64 size, bool readOnly,
+    u64 completedSeqId, DirectManagedUmaLockResult& out, bool forceBusy,
+    std::span<const std::shared_ptr<const ManagedPendingPatchPayload>> extraPendingPayloads) {
   out = {};
   if (readOnly) {
     bufferArena_.inspect(handleValue, [&](const BufferRecord& record) {
@@ -503,18 +504,17 @@ bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 hand
           !record.buffer || offset > record.desc.size || size > record.desc.size - offset) {
         return;
       }
-      if (record.pendingGpuPatchCounter &&
-          record.pendingGpuPatchCounter->load(std::memory_order_acquire) != 0u) {
-        u32 liveCount = 0u;
-        u64 liveBytes = 0u;
-        bool overlaps = false;
-        record.pendingPatchOverlay.liveSummary(offset, size, liveCount, liveBytes, overlaps);
-        if (planManagedUmaLockAction(record.desc.size, size, /*readOnly=*/true,
-                                     /*activeBusy=*/false, liveCount, liveBytes,
-                                     overlaps) == ManagedUmaLockAction::DrainAndRetry) {
-          out.needsPendingPatchDrain = true;
-          return;
-        }
+      u32 liveCount = 0u;
+      u64 liveBytes = 0u;
+      bool overlaps = false;
+      appendUniqueOrderedManagedPayloads(record.pendingPatchOverlay, extraPendingPayloads, offset,
+                                         size, liveCount, liveBytes, overlaps, nullptr);
+      if (liveCount > 0u &&
+          planManagedUmaLockAction(record.desc.size, size, /*readOnly=*/true,
+                                   /*activeBusy=*/false, liveCount, liveBytes,
+                                   overlaps) == ManagedUmaLockAction::DrainAndRetry) {
+        out.needsPendingPatchDrain = true;
+        return;
       }
       const auto& active = record.renameRing[record.renameActiveIndex];
       out.ok = true;
@@ -533,16 +533,19 @@ bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 hand
       return;
     }
     record.pendingPatchOverlay.pruneCompleted();
-    const u32 liveCount = record.pendingPatchOverlay.pendingCount();
-    const u64 liveBytes = record.pendingPatchOverlay.pendingBytes();
-    const bool overlaps = (liveCount > 0u) && record.pendingPatchOverlay.overlaps(offset, size);
+    u32 liveCount = 0u;
+    u64 liveBytes = 0u;
+    bool overlaps = false;
+    appendUniqueOrderedManagedPayloads(record.pendingPatchOverlay, extraPendingPayloads, offset,
+                                       size, liveCount, liveBytes, overlaps, nullptr);
     const u32 prevIdx = record.renameActiveIndex;
     const auto& curActive = record.renameRing[prevIdx];
     const u64 replayCompleted = replayWaterline_.completedWaterline();
     const bool activeBusy = !convert::generated::isResourceRetired(
         curActive.lastUsedSeqId, completedSeqId, curActive.replayResident(replayCompleted));
+    const bool effectiveBusy = activeBusy || forceBusy;
     const auto action = planManagedUmaLockAction(record.desc.size, size, /*readOnly=*/false,
-                                                 activeBusy, liveCount, liveBytes, overlaps);
+                                                 effectiveBusy, liveCount, liveBytes, overlaps);
     if (action == ManagedUmaLockAction::DrainAndRetry) {
       out.needsPendingPatchDrain = true;
       return;
@@ -550,12 +553,16 @@ bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 hand
     if (action == ManagedUmaLockAction::PartialPatch) {
       if (curActive.contents != nullptr && curActive.buffer) {
         if (liveCount > 0u) {
-          record.pendingPatchOverlay.snapshotOverlapping(offset, size,
-                                                         out.overlappingPendingPatches);
+          u32 dummyCount = 0u;
+          u64 dummyBytes = 0u;
+          bool dummyOv = false;
+          appendUniqueOrderedManagedPayloads(record.pendingPatchOverlay, extraPendingPayloads,
+                                             offset, size, dummyCount, dummyBytes, dummyOv,
+                                             &out.overlappingPendingPatches);
         }
         out.ok = true;
         out.partialPatch = true;
-        out.hasAnyPendingPatches = (liveCount > 0u);
+        out.hasAnyPendingPatches = (liveCount > 0u) || forceBusy;
         out.contents = curActive.contents;
         out.metalHandle = curActive.buffer.handle;
         out.allocatedBytes = curActive.allocatedBytes ? curActive.allocatedBytes : record.desc.size;
@@ -563,10 +570,14 @@ bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 hand
         out.rotated = false;
         return;
       }
-      if (liveCount > 0u) {
+      if (liveCount > 0u || forceBusy) {
         out.needsPendingPatchDrain = true;
         return;
       }
+    }
+    if (forceBusy) {
+      out.needsPendingPatchDrain = true;
+      return;
     }
     DXMT9_ASSERT(record.pendingPatchOverlay.empty());
     void* prevPtr = curActive.contents;

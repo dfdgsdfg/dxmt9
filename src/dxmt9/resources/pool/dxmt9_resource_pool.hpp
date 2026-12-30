@@ -1486,9 +1486,10 @@ public:
   // and preserving untouched prefix/suffix bytes if the active backing is
   // currently in-flight or replay-resident, or selecting the partial GPU patch
   // path for small partial locks of large GPU-busy MANAGED buffers).
-  bool acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
-                                   u64 size, bool readOnly, u64 completedSeqId,
-                                   DirectManagedUmaLockResult& out);
+  bool acquireDirectManagedUmaLock(
+      metal_base::MtlDeviceRef device, u64 handleValue, u64 offset, u64 size, bool readOnly,
+      u64 completedSeqId, DirectManagedUmaLockResult& out, bool forceBusy = false,
+      std::span<const std::shared_ptr<const ManagedPendingPatchPayload>> extraPendingPayloads = {});
 
   // Prepares an ordered GPU partial-patch blit into the active backing of a
   // D3DPOOL_MANAGED buffer, retaining the active Metal buffer and tracking the

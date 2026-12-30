@@ -409,6 +409,16 @@ bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
   if (!payload) {
     return false;
   }
+  return patchManagedBufferPayloadGpu(handle, std::move(payload), waitIfFull, outQueueFull);
+}
+
+bool CommandQueue::patchManagedBufferPayloadGpu(
+    core::BufferHandle handle, std::shared_ptr<const resources::ManagedPendingPatchPayload> payload,
+    bool waitIfFull, bool* outQueueFull) {
+  if (outQueueFull) *outQueueFull = false;
+  if (!handle || !metal4_ || !payload || payload->slices.empty() || payload->bytes.empty()) {
+    return false;
+  }
   metal_base::MtlBufferHandle dstBuffer;
   std::uint64_t dstSubOffset = 0u;
   std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;

@@ -1410,8 +1410,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
       std::size_t flushedPatches = 0u;
       bool patchesQueueFull = false;
-      const bool ok =
-          flushDirtyManagedBufferPatches(device, waitIfFull, &flushedPatches, &patchesQueueFull);
+      const bool ok = flushDirtyManagedBufferPatches(
+          device, waitIfFull, &flushedPatches, &patchesQueueFull,
+          /*maxAfterProducerSeq=*/expectedSeq > 0u ? (expectedSeq - 1u) : 0u);
       if (flushedPatches > 0u && outIngestedCount) {
         *outIngestedCount += flushedPatches;
       }
@@ -1799,11 +1800,6 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
 extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
   if (!d) return dxmt9::core::D3DERR_INVALIDCALL;
   dxmt9::d3d9::promoteRenderThreadQosOnce();
-  if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
-    if (!dxmt9::d3d9::flushDirtyManagedBufferPatches(d)) {
-      return dxmt9::core::D3DERR_DEVICELOST;
-    }
-  }
   if (d->hasDrawTimeUploadBuffers.load(std::memory_order_acquire)) {
     if (!dxmt9::d3d9::flushDrawTimeUploadBuffers(d)) {
       return dxmt9::core::D3DERR_DEVICELOST;
@@ -1815,6 +1811,16 @@ extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
   const auto hr = dxmt9::d3d9::ringDirectWireSharedCommandDoorbell(
       d, mode, *upper->directEncodeQueue(), &presentOrdinal);
   if (hr == dxmt9::core::D3D_OK && mode == D9C_SHARED_COMMAND_RING_DOORBELL_SYNC) {
+    if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+      const std::uint64_t maxSeq =
+          (d->sharedCommandRing && d->sharedCommandRing->header)
+              ? __atomic_load_n(&d->sharedCommandRing->header->consumerSeq, __ATOMIC_ACQUIRE)
+              : std::numeric_limits<std::uint64_t>::max();
+      if (!dxmt9::d3d9::flushDirtyManagedBufferPatches(d, /*waitIfFull=*/true, nullptr, nullptr,
+                                                       maxSeq)) {
+        return dxmt9::core::D3DERR_DEVICELOST;
+      }
+    }
     const auto rbHr = waitAndMaterializePendingReadbacks(d, *upper);
     if (rbHr != dxmt9::core::D3D_OK) return rbHr;
   }

@@ -303,9 +303,9 @@ struct D9CDevice {
   void registerUploadSync(const std::shared_ptr<struct TextureUploadSyncState>& sync) noexcept;
   void wakeUploadWaitersOnFailStop() noexcept;
   struct PendingManagedPatchFlush {
+    std::uint64_t afterProducerSeq = 0u;
     std::shared_ptr<dxmt9::core::Buffer> obj;
-    std::vector<dxmt9::resources::ManagedPatchSlice> slices;
-    std::vector<std::uint8_t> bytes;
+    std::shared_ptr<const dxmt9::resources::ManagedPendingPatchPayload> payload;
   };
   // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
   // Fast-path guarded by atomic `hasDirtyManagedPatches` (zero cost when empty).
@@ -622,6 +622,7 @@ struct D9CBuffer {
   bool managedPartialPatchHasPendingGpuPatches = false;
   const std::uint8_t* directUmaManagedBackingPtr = nullptr;
   dxmt9::resources::ManagedDirtyRangeMerger managedDirtyRanges{};
+  std::uint64_t managedDirtyAfterProducerSeq = 0u;
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
   dxmt9::d3d9::devicec::Low4GBAllocation managedPartialPatchLow4{};
   std::vector<std::uint8_t> managedPartialPatchHeap{};

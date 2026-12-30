@@ -943,4 +943,14 @@ struct PackedDirectRingLayout {
   }
 }
 
+// @lean-extracted: Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest
+[[nodiscard]] inline constexpr bool canDeferManagedLockRingIngest(bool allowDirectMapping, bool isManaged, bool notShared, bool noCpuStorage, bool isReadOnly, std::uint64_t bufferSize, std::uint64_t lockSize) noexcept {
+  return ((((((((((allowDirectMapping) && (isManaged))) && (notShared))) && (noCpuStorage))) && ((!(isReadOnly))))) && (shouldUseManagedPartialGpuPatch(bufferSize, lockSize, true)));
+}
+
+// @lean-extracted: Dxmt9Rings.RenameRing.shouldFlushOrderedManagedPatchBeforeSlot
+[[nodiscard]] inline constexpr bool shouldFlushOrderedManagedPatchBeforeSlot(std::uint64_t patchAfterProducerSeq, std::uint64_t nextSlotSeq) noexcept {
+  return ((patchAfterProducerSeq) < (nextSlotSeq));
+}
+
 }  // namespace dxmt9::convert::generated

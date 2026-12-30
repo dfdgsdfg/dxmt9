@@ -28,6 +28,9 @@ bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex, std::uint32_t 
 
 bool drainDirectQueue(D9CDevice* device) {
   if (!device || !device->coreDev) return true;
+  if (waitForSharedCommandRingIngested(device) != core::D3D_OK) {
+    return false;
+  }
   if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
     if (!flushDirtyManagedBufferPatches(device)) {
       return false;
@@ -37,9 +40,6 @@ bool drainDirectQueue(D9CDevice* device) {
     if (!flushDrawTimeUploadBuffers(device)) {
       return false;
     }
-  }
-  if (waitForSharedCommandRingIngested(device) != core::D3D_OK) {
-    return false;
   }
   const auto upper = device->dev().upperDevice();
   return upper && upper->directEncodeQueue() && upper->drainDirectEncodeQueue();
@@ -73,6 +73,13 @@ bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
 
 bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   if (!b || !b->device) return true;
+  if (b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch) {
+    if (b->device->sharedCommandRing && b->device->sharedCommandRing->header &&
+        __atomic_load_n(&b->device->sharedCommandRing->header->failStop, __ATOMIC_ACQUIRE) != 0u) {
+      return false;
+    }
+    return !directQueueTerminal(b->device);
+  }
   if (waitForSharedCommandRingIngested(b->device) != core::D3D_OK) {
     return false;
   }

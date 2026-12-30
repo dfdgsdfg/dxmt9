@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <unordered_map>
@@ -28,6 +29,50 @@ using namespace dxmt9::d3d9::devicec;
 using resources_detail::allocateSharedHandleLocked;
 using resources_detail::clearShadowLockState;
 using resources_detail::expandP8SubresourceToBackend;
+
+namespace {
+
+void insertOrderedManagedPatchLocked(D9CDevice* device, D9CDevice::PendingManagedPatchFlush pf)
+    DXMT9_REQUIRES(device->dirtyManagedPatchesMutex) {
+  auto it = device->deferredManagedPatchFlushes.end();
+  while (it != device->deferredManagedPatchFlushes.begin() &&
+         std::prev(it)->afterProducerSeq > pf.afterProducerSeq) {
+    --it;
+  }
+  device->deferredManagedPatchFlushes.insert(it, std::move(pf));
+  device->hasDirtyManagedPatches.store(true, std::memory_order_release);
+}
+
+bool sealBufferDirtyRangesLocked(D9CDevice* device, D9CBuffer* buffer) noexcept
+    DXMT9_REQUIRES(device->dirtyManagedPatchesMutex) {
+  if (buffer->inDeviceDirtyManagedList) {
+    auto& list = device->dirtyManagedPatchBuffers;
+    list.erase(std::remove(list.begin(), list.end(), buffer), list.end());
+    buffer->inDeviceDirtyManagedList = false;
+  }
+  if (buffer->managedDirtyRanges.empty() || !buffer->obj) {
+    return true;
+  }
+  std::vector<dxmt9::resources::ManagedPatchSlice> slices;
+  std::vector<std::uint8_t> bytes;
+  buffer->managedDirtyRanges.takeCoalesced(slices, bytes);
+  if (slices.empty() || bytes.empty()) {
+    return true;
+  }
+  auto payload = dxmt9::resources::buildManagedPendingPatchPayload(slices, bytes);
+  if (!payload) {
+    return false;
+  }
+  insertOrderedManagedPatchLocked(device,
+                                  D9CDevice::PendingManagedPatchFlush{
+                                      .afterProducerSeq = buffer->managedDirtyAfterProducerSeq,
+                                      .obj = buffer->obj,
+                                      .payload = std::move(payload),
+                                  });
+  return true;
+}
+
+}  // namespace
 using resources_detail::initPalettizedTexture;
 using resources_detail::isDxmtSharedHandle;
 using resources_detail::isPalettizedD3DFormat;
@@ -250,7 +295,37 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   } else {
     flags = dxmt9::util::generated::effectiveBufferLockFlags(flags, rtCfg.allowDiscard);
   }
-  if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
+  bool deferRingIngest = false;
+  std::uint64_t sampledRingProducerSeq = 0u;
+  std::uint64_t sampledRingConsumerSeq = 0u;
+  if (b && b->device && b->device->sharedCommandRing && b->device->sharedCommandRing->header) {
+    const auto* ringHdr = b->device->sharedCommandRing->header;
+    sampledRingProducerSeq = __atomic_load_n(&ringHdr->producerSeq, __ATOMIC_ACQUIRE);
+    sampledRingConsumerSeq = __atomic_load_n(&ringHdr->consumerSeq, __ATOMIC_ACQUIRE);
+  }
+  const bool ringHasUnIngested = sampledRingConsumerSeq < sampledRingProducerSeq;
+  if (b && b->obj) {
+    const auto& preDesc = b->obj->desc();
+    const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+    const bool lockBoundsOk = offset <= preDesc.size && (rtCfg.ignoreLockBounds || size == 0u ||
+                                                         size <= preDesc.size - offset);
+    const std::uint32_t preActualSize =
+        lockBoundsOk ? dxmt9::util::generated::effectiveBufferLockSize(preDesc.size, offset, size,
+                                                                       rtCfg.ignoreLockBounds)
+                     : 0u;
+    deferRingIngest =
+        ringHasUnIngested &&
+        dxmt9::resources::canDeferManagedLockRingIngest(
+            rtCfg.allowDirectBufferMapping, preDesc.pool == dxmt9::core::Pool::Managed,
+            !b->sharedOpened, !b->obj->hasCpuStorage(), isReadOnly, preDesc.size, preActualSize);
+  }
+  if (deferRingIngest) {
+    if (__atomic_load_n(&b->device->sharedCommandRing->header->failStop, __ATOMIC_ACQUIRE) != 0u ||
+        dxmt9::d3d9::directQueueTerminal(b->device)) {
+      if (data) *data = nullptr;
+      return dxmt9::core::D3DERR_DEVICELOST;
+    }
+  } else if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
     if (data) *data = nullptr;
     return dxmt9::core::D3DERR_DEVICELOST;
   }
@@ -334,16 +409,39 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
       !b->sharedOpened && !b->obj->hasCpuStorage() && actualSize > 0u) {
     if (const auto upper = b->obj->backend()) {
       const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+      std::uint64_t lockProducerSeq = sampledRingProducerSeq;
+      if (b->device && b->device->sharedCommandRing && b->device->sharedCommandRing->header) {
+        lockProducerSeq =
+            __atomic_load_n(&b->device->sharedCommandRing->header->producerSeq, __ATOMIC_ACQUIRE);
+      }
       if (b->device) {
         bool needFlushStaged = false;
         {
           std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
           if (!b->managedDirtyRanges.empty()) {
+            const bool seqAdvanced = b->managedDirtyAfterProducerSeq < lockProducerSeq;
             const bool tooLargeForCoalesce =
-                isReadOnly || (b->managedDirtyRanges.totalBytes() + actualSize > desc.size / 4u) ||
+                isReadOnly || seqAdvanced ||
+                (b->managedDirtyRanges.totalBytes() + actualSize > desc.size / 4u) ||
                 (b->managedDirtyRanges.spanCount() >=
                  dxmt9::resources::ManagedDirtyRangeMerger::kMaxSpans);
-            needFlushStaged = tooLargeForCoalesce;
+            if (deferRingIngest) {
+              if (tooLargeForCoalesce) {
+                if (!sealBufferDirtyRangesLocked(b->device, b)) {
+                  return dxmt9::core::D3DERR_DEVICELOST;
+                }
+              }
+            } else {
+              needFlushStaged = tooLargeForCoalesce;
+            }
+          }
+          if (!deferRingIngest && isReadOnly && !needFlushStaged) {
+            for (const auto& pf : b->device->deferredManagedPatchFlushes) {
+              if (pf.obj.get() == b->obj.get() && pf.payload) {
+                needFlushStaged = true;
+                break;
+              }
+            }
           }
         }
         if (needFlushStaged) {
@@ -352,16 +450,40 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
           }
         }
       }
-      dxmt9::resources::DirectManagedUmaLockResult umaRes{};
-      bool umaOk = upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize,
-                                                      isReadOnly, umaRes);
-      if (!umaOk && umaRes.needsPendingPatchDrain && b->device) {
-        if (!dxmt9::d3d9::drainDirectQueue(b->device)) {
-          return dxmt9::core::D3DERR_DEVICELOST;
+      std::vector<std::shared_ptr<const dxmt9::resources::ManagedPendingPatchPayload>>
+          localOrderedPayloads;
+      auto snapshotOrderedPayloads = [&]() {
+        localOrderedPayloads.clear();
+        if (!b->device) return;
+        std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+        for (const auto& pf : b->device->deferredManagedPatchFlushes) {
+          if (pf.obj.get() == b->obj.get() && pf.payload) {
+            localOrderedPayloads.push_back(pf.payload);
+          }
         }
+      };
+      snapshotOrderedPayloads();
+      dxmt9::resources::DirectManagedUmaLockResult umaRes{};
+      bool umaOk = upper->acquireDirectManagedUmaLock(
+          b->obj->handle(), offset, actualSize, isReadOnly, umaRes,
+          /*forceBusy=*/deferRingIngest, localOrderedPayloads);
+      if (!umaOk && (umaRes.needsPendingPatchDrain || deferRingIngest) && b->device) {
+        if (deferRingIngest) {
+          if (!dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
+            return dxmt9::core::D3DERR_DEVICELOST;
+          }
+          deferRingIngest = false;
+        }
+        if (umaRes.needsPendingPatchDrain) {
+          if (!dxmt9::d3d9::drainDirectQueue(b->device)) {
+            return dxmt9::core::D3DERR_DEVICELOST;
+          }
+        }
+        snapshotOrderedPayloads();
         umaRes = {};
-        umaOk = upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize, isReadOnly,
-                                                   umaRes);
+        umaOk =
+            upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize, isReadOnly,
+                                               umaRes, /*forceBusy=*/false, localOrderedPayloads);
       }
       if (umaOk && umaRes.ok && umaRes.contents != nullptr) {
         if (!umaRes.partialPatch && b->device) {
@@ -369,15 +491,25 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
           {
             std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
             hasStaged = !b->managedDirtyRanges.empty();
+            if (!hasStaged) {
+              for (const auto& pf : b->device->deferredManagedPatchFlushes) {
+                if (pf.obj.get() == b->obj.get() && pf.payload) {
+                  hasStaged = true;
+                  break;
+                }
+              }
+            }
           }
           if (hasStaged) {
             if (!dxmt9::d3d9::flushManagedBufferDirtyPatches(b) ||
                 !dxmt9::d3d9::drainDirectQueue(b->device)) {
               return dxmt9::core::D3DERR_DEVICELOST;
             }
+            snapshotOrderedPayloads();
             umaRes = {};
             umaOk = upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize,
-                                                       isReadOnly, umaRes);
+                                                       isReadOnly, umaRes, /*forceBusy=*/false,
+                                                       localOrderedPayloads);
           }
         }
       }
@@ -415,7 +547,8 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             }
             b->managedPartialPatchSrc = static_cast<const std::uint8_t*>(patchPtr);
             b->managedPartialPatchBackingPtr = backingBytes;
-            b->managedPartialPatchHasPendingGpuPatches = umaRes.hasAnyPendingPatches;
+            b->managedPartialPatchHasPendingGpuPatches =
+                umaRes.hasAnyPendingPatches || deferRingIngest;
             b->directUmaManagedBackingPtr = backingBytes;
             b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
             *data = patchPtr;
@@ -509,6 +642,10 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
         }
       }
     }
+  }
+  if (deferRingIngest && !dxmt9::d3d9::drainDirectQueueForBufferLock(b, flags)) {
+    if (data) *data = nullptr;
+    return dxmt9::core::D3DERR_DEVICELOST;
   }
   if (desc.pool == dxmt9::core::Pool::Default && (desc.usage & dxmt9::core::UsageDynamic) != 0u &&
       (flags & kD3DLockDiscard) == 0u) {
@@ -666,11 +803,34 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
             // Stage and coalesce into this buffer's dirty-range list; the merged
             // spans upload as one batched GPU patch right before the next draw.
             // Never read `backingPtr` for gap-bridging while GPU blits are active.
+            std::uint64_t unlockProducerSeq = 0u;
+            std::uint64_t unlockConsumerSeq = 0u;
+            if (b->device->sharedCommandRing && b->device->sharedCommandRing->header) {
+              const auto* ringHdr = b->device->sharedCommandRing->header;
+              unlockProducerSeq = __atomic_load_n(&ringHdr->producerSeq, __ATOMIC_ACQUIRE);
+              unlockConsumerSeq = __atomic_load_n(&ringHdr->consumerSeq, __ATOMIC_ACQUIRE);
+            }
             std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+            if (!b->managedDirtyRanges.empty() &&
+                b->managedDirtyAfterProducerSeq != unlockProducerSeq) {
+              (void)sealBufferDirtyRangesLocked(b->device, b);
+            }
+            if (b->managedDirtyRanges.empty()) {
+              b->managedDirtyAfterProducerSeq = unlockProducerSeq;
+            }
+            bool hasDeferredForBuffer = false;
+            for (const auto& pf : b->device->deferredManagedPatchFlushes) {
+              if (pf.obj.get() == b->obj.get() && pf.payload) {
+                hasDeferredForBuffer = true;
+                break;
+              }
+            }
+            const bool forbidBackingRead = hadPendingGpuPatches || hasDeferredForBuffer ||
+                                           (unlockConsumerSeq < unlockProducerSeq);
             b->managedDirtyRanges.addRange(b->lastLockOffset,
                                            std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
-                                           hadPendingGpuPatches ? nullptr : backingPtr,
-                                           hadPendingGpuPatches ? 0u : b->obj->desc().size);
+                                           forbidBackingRead ? nullptr : backingPtr,
+                                           forbidBackingRead ? 0u : b->obj->desc().size);
             if (!b->inDeviceDirtyManagedList) {
               b->device->dirtyManagedPatchBuffers.push_back(b);
               b->inDeviceDirtyManagedList = true;
@@ -1409,63 +1569,35 @@ bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept {
     return true;
   }
   D9CDevice* device = buffer->device;
-  std::unique_lock<std::mutex> flushLock(device->managedPatchFlushMutex);
-  ManagedPatchFlushWakeGuard wakeGuard{device, &flushLock};
-  for (;;) {
-    D9CDevice::PendingManagedPatchFlush deferred{};
-    bool hasDeferred = false;
-    {
-      std::lock_guard lock(device->dirtyManagedPatchesMutex);
-      if (!device->deferredManagedPatchFlushes.empty()) {
-        deferred = std::move(device->deferredManagedPatchFlushes.front());
-        device->deferredManagedPatchFlushes.pop_front();
-        hasDeferred = true;
-      }
-    }
-    if (!hasDeferred) break;
-    if (!deferred.obj || deferred.slices.empty() || deferred.bytes.empty()) continue;
-    const auto upper = deferred.obj->backend();
-    if (!upper ||
-        !upper->patchManagedBufferRangesGpu(deferred.obj->handle(), deferred.slices, deferred.bytes,
-                                            /*waitIfFull=*/true)) {
-      std::lock_guard lock(device->dirtyManagedPatchesMutex);
-      device->deferredManagedPatchFlushes.push_front(std::move(deferred));
-      device->hasDirtyManagedPatches.store(true, std::memory_order_release);
-      return false;
-    }
-  }
-  std::shared_ptr<core::Buffer> obj;
-  std::vector<resources::ManagedPatchSlice> slices;
-  std::vector<std::uint8_t> bytes;
+  std::uint64_t targetMaxSeq = 0u;
+  bool anyForBuffer = false;
   {
     std::lock_guard lock(device->dirtyManagedPatchesMutex);
-    if (buffer->inDeviceDirtyManagedList) {
-      auto& list = device->dirtyManagedPatchBuffers;
-      list.erase(std::remove(list.begin(), list.end(), buffer), list.end());
-      buffer->inDeviceDirtyManagedList = false;
-    }
     if (!buffer->managedDirtyRanges.empty()) {
-      obj = buffer->obj;
-      buffer->managedDirtyRanges.takeCoalesced(slices, bytes);
+      if (!sealBufferDirtyRangesLocked(device, buffer)) {
+        return false;
+      }
+    }
+    for (const auto& pf : device->deferredManagedPatchFlushes) {
+      if (pf.obj.get() == buffer->obj.get() && pf.payload) {
+        if (!anyForBuffer || pf.afterProducerSeq > targetMaxSeq) {
+          targetMaxSeq = pf.afterProducerSeq;
+          anyForBuffer = true;
+        }
+      }
     }
   }
-  if (obj && !slices.empty() && !bytes.empty()) {
-    const auto upper = obj->backend();
-    if (!upper ||
-        !upper->patchManagedBufferRangesGpu(obj->handle(), slices, bytes, /*waitIfFull=*/true)) {
-      std::lock_guard lock(device->dirtyManagedPatchesMutex);
-      device->deferredManagedPatchFlushes.push_front(
-          D9CDevice::PendingManagedPatchFlush{std::move(obj), std::move(slices), std::move(bytes)});
-      device->hasDirtyManagedPatches.store(true, std::memory_order_release);
-      return false;
-    }
+  if (!anyForBuffer) {
+    clearHasDirtyManagedPatchesIfEmpty(device);
+    return true;
   }
-  clearHasDirtyManagedPatchesIfEmpty(device);
-  return true;
+  return flushDirtyManagedBufferPatches(device, /*waitIfFull=*/true, nullptr, nullptr,
+                                        targetMaxSeq);
 }
 
 bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull,
-                                    std::size_t* outFlushedCount, bool* outQueueFull) noexcept {
+                                    std::size_t* outFlushedCount, bool* outQueueFull,
+                                    std::uint64_t maxAfterProducerSeq) noexcept {
   if (outFlushedCount) *outFlushedCount = 0u;
   if (outQueueFull) *outQueueFull = false;
   if (!device || !device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
@@ -1490,48 +1622,71 @@ bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull,
     bool haveBatch = false;
     {
       std::lock_guard lock(device->dirtyManagedPatchesMutex);
-      if (!device->deferredManagedPatchFlushes.empty()) {
-        pf = std::move(device->deferredManagedPatchFlushes.front());
-        device->deferredManagedPatchFlushes.pop_front();
-        haveBatch = true;
-      } else {
-        auto& list = device->dirtyManagedPatchBuffers;
-        while (!list.empty()) {
-          D9CBuffer* b = list.front();
-          list.erase(list.begin());
-          if (!b) continue;
-          b->inDeviceDirtyManagedList = false;
-          if (b->managedDirtyRanges.empty() || !b->obj) continue;
-          pf.obj = b->obj;
-          b->managedDirtyRanges.takeCoalesced(pf.slices, pf.bytes);
-          if (!pf.slices.empty() && !pf.bytes.empty()) {
-            haveBatch = true;
-            break;
-          }
-          pf = {};
+      auto& list = device->dirtyManagedPatchBuffers;
+      for (std::size_t i = 0u; i < list.size();) {
+        D9CBuffer* b = list[i];
+        if (!b || !b->obj || b->managedDirtyRanges.empty()) {
+          if (b) b->inDeviceDirtyManagedList = false;
+          list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+          continue;
         }
+        if (b->managedDirtyAfterProducerSeq <= maxAfterProducerSeq) {
+          if (!sealBufferDirtyRangesLocked(device, b)) {
+            return false;
+          }
+          continue;
+        }
+        ++i;
       }
-      if (!haveBatch) {
-        // Only clear after every prior patchManagedBufferRangesGpu has completed
-        // while holding `managedPatchFlushMutex` so workers cannot jump ahead.
-        device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+      if (device->deferredManagedPatchFlushes.empty() ||
+          device->deferredManagedPatchFlushes.front().afterProducerSeq > maxAfterProducerSeq) {
+        if (device->deferredManagedPatchFlushes.empty() &&
+            device->dirtyManagedPatchBuffers.empty()) {
+          device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+        }
         break;
       }
+      // Peek without popping so concurrent acquireDirectManagedUmaLock sees the
+      // live payload until patchManagedBufferPayloadGpu registers it in the
+      // pool overlay (deduplicated by shared_ptr identity).
+      pf = device->deferredManagedPatchFlushes.front();
+      haveBatch = true;
     }
-    if (!pf.obj || pf.slices.empty() || pf.bytes.empty()) {
+    if (!haveBatch || !pf.obj || !pf.payload || pf.payload->slices.empty() ||
+        pf.payload->bytes.empty()) {
+      std::lock_guard lock(device->dirtyManagedPatchesMutex);
+      auto& dq = device->deferredManagedPatchFlushes;
+      for (auto it = dq.begin(); it != dq.end(); ++it) {
+        if (it->payload.get() == pf.payload.get() && it->obj.get() == pf.obj.get()) {
+          dq.erase(it);
+          break;
+        }
+      }
       continue;
     }
     const auto upper = pf.obj->backend();
     bool qFull = false;
-    const bool ok = upper && upper->patchManagedBufferRangesGpu(pf.obj->handle(), pf.slices,
-                                                                pf.bytes, waitIfFull, &qFull);
+    const bool ok = upper && upper->patchManagedBufferPayloadGpu(pf.obj->handle(), pf.payload,
+                                                                 waitIfFull, &qFull);
     if (ok) {
+      {
+        std::lock_guard lock(device->dirtyManagedPatchesMutex);
+        auto& dq = device->deferredManagedPatchFlushes;
+        for (auto it = dq.begin(); it != dq.end(); ++it) {
+          if (it->payload.get() == pf.payload.get() && it->obj.get() == pf.obj.get()) {
+            dq.erase(it);
+            break;
+          }
+        }
+        if (dq.empty() && device->dirtyManagedPatchBuffers.empty()) {
+          device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+        }
+      }
       if (outFlushedCount) ++(*outFlushedCount);
       continue;
     }
     {
       std::lock_guard lock(device->dirtyManagedPatchesMutex);
-      device->deferredManagedPatchFlushes.push_front(std::move(pf));
       device->hasDirtyManagedPatches.store(true, std::memory_order_release);
     }
     if (qFull && !waitIfFull) {

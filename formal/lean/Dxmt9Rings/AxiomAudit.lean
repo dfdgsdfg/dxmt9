@@ -92,3 +92,6 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.RenameRing.planManagedUmaLockAction_readonly_directMap_safe
 #print axioms Dxmt9Rings.RenameRing.planManagedUmaLockAction_partialPatch_bounds
 #print axioms Dxmt9Rings.RenameRing.planManagedUmaLockAction_chained_no_drain
+#print axioms Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest_never_readonly_or_empty
+#print axioms Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest_selects_partialPatch_when_unIngested
+#print axioms Dxmt9Rings.RenameRing.shouldFlushOrderedManagedPatchBeforeSlot_strict_order
