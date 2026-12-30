@@ -126,7 +126,7 @@ baseline uses bundled **DXVK cxaddon-1.10.3** + **MoltenVK 0.2.2018**
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
 | UT2003 Demo (Antalus Flyby) | 800×600 | `benchmark.log` avg FPS (`Score`) | — | — | `546.64` (`546.84`)‖ | `194.17` (`201.20`)\* |
 | Codecreatures Benchmark Pro | 1440×900 / 1024×768† | `usb.ccb` avg / max FPS | — | — | `179.3` / `250` (`3.62 ms` avg GPU) | `122.3` / `186` (`5.17 ms` HUD GPU) |
-| X2: The Threat Rolling Demo | 1024×768 | `Actual FPS` (`GPU` / `Metal 4`) | `115.82 pres/s` (`0.27 ms` / `129.81 MB`)‡ | — | `523.54` (`0.70 ms` / `184.06 MB`)§ | `182.52` (`1.53 ms` / `286.65 MB`) |
+| X2: The Threat Rolling Demo | 1024×768 | `Actual FPS` (`GPU` / `Metal 4`) | —‡ | — | `523.54` (`0.70 ms` / `184.06 MB`)§ | `182.52` (`1.53 ms` / `286.65 MB`) |
 | Final Fantasy XI Benchmark 3 | 1024×768 | `Actual FPS` (`GPU` / `App`) | — | — | `57.93` (`2.56 ms` / `599.13 MB`)§ | `58.16` (`4.37 ms` / `830.94 MB`) |
 
 ‖ From `avgfps-2026-12-30-05-44-49.log` (`25.60` / `546.64` / `2875.28` FPS,
@@ -145,14 +145,15 @@ showing `Actual FPS 154.24` / `GPU 4.5 ms`; prior `f928d7b22`: `178.1` / `263`
 FPS), while DXVK ran at `1024×768` (`45.5M` avg / `82.1M` max polys/s,
 `16,002` frames, `157.30 s`, exit `0`, HUD `110.28 FPS`).
 
-‡ On CrossOver Preview ARM64, `dxmt9` rendered `20,340` presents
-(`115.82 pres/s` over `175.61 s`, `0.273 ms` median / `0.281 ms` avg GPU,
-`App: 334.91 MB`, `comp_miss=0`, `skip=0`, zero GPU/pipeline errors) before
-stalling in the same intro-to-demo transition and exiting at the `150 s`
-timeout. Because `actual.png` landed on the static Harry Anderson quote screen
-(`Draws/Passes/CB = 15/2/1`, Custom Metrics `Actual FPS 2669.90`,
-`GPU 0.3 ms`, top HUD `60.00 FPS`), the table reports `pres/s` instead of the
-static-screen `Actual FPS`.
+‡ On CrossOver Preview ARM64, `X2` never entered the 3D demo
+(`pipeline_builds=4`, `const_written=0`, `Draws/Passes/CB = 15/2/1`) and stalled
+in the intro-to-demo transition before exiting at the `150 s` timeout (`20,340`
+presents / `115.82 pres/s` over `175.61 s`, `0.273 ms` median / `0.281 ms` avg
+GPU, `Metal: 129.81 MB`, `App: 334.91 MB`, `comp_miss=0`, `skip=0`, zero
+GPU/pipeline errors). Because `actual.png` only captured the static 2D Harry
+Anderson quote screen (Custom Metrics `Actual FPS 2669.90`, `GPU 0.3 ms`, top
+HUD `60.00 FPS`), the cell is marked `—` rather than compared against
+Hadron 0.4.1's 3D scene (`523.54` Actual FPS).
 
 § Under `Async+DSync 60 Hz` on Hadron 0.4.1, Custom Metrics `Actual FPS` was
 `523.54` (`Draws/Passes/CB = 613/2/1`, `GPU 0.7 ms`, `App: 542.99 MB`, top HUD
@@ -170,7 +171,9 @@ failures on macOS 27.0.1:
 - `dxmt9`: **UT2003** hits the same `wow64.dll+0x1c2d4` stack overflow
   (`0x6f793c4fc2d4`) right after loading `winemac.drv`/`uxtheme.dll` (pre-D3D9);
   **Codecreatures** exits `53` because CrossOver Preview cannot map the
-  unaligned `.sdata` shared section in `SHW32.DLL` (`c000007b`); **FFXI** hits
+  unaligned `.sdata` shared section in `SHW32.DLL` (`c000007b`); **X2** stalls
+  at the static 2D intro quote screen without entering the 3D demo (see
+  footnote ‡); **FFXI** hits
   `wow64.dll+0x1c2d4` (`0x6f2b7fe4c2d4`) after the first `Clear` (zero frames
   presented).
 - `DXVK / MoltenVK` (bundled `cxaddon-1.10.3-1-25-g737aacd` + `MoltenVK

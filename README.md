@@ -90,16 +90,17 @@ for full ARM64 Wine (FEX) tables and provenance, and
 | Unigine Heaven 4.0 High (`1280×720`) | D3D9 | — | `86.70` FPS | `45.87` FPS |
 | UT2003 Demo Antalus (`800×600`) | D3D8.1 | — | `546.64` FPS | `194.17` FPS |
 | Codecreatures Pro (`1440×900` / `1024×768`\*) | D3D8.1 | — | `179.3` avg FPS | `122.3` avg FPS |
-| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | `115.82` pres/s† | `523.54` Actual FPS | `182.52` HUD FPS |
+| X2: The Threat Rolling Demo (`1024×768`) | D3D8.1 | —† | `523.54` Actual FPS | `182.52` HUD FPS |
 
 \* Codecreatures rendered at `1440×900` on `dxmt9` and `1024×768` on
 `DXVK / KosmicKrisp`.
 
-† On CrossOver Preview ARM64, `X2` stalled at the static quote screen after
-`20,340` presents (`0.27 ms` median GPU; see
+† On CrossOver Preview ARM64, `X2` stalled at the static quote screen before
+entering the 3D demo (`20,340` presents, static-screen `2669.90` Actual FPS,
+`0.27 ms` median GPU; see
 [docs/performance_arm64.md](docs/performance_arm64.md)).
 
-All 17 ARM64 scenes (25 populated `dxmt9` cells), CrossOver Preview
+All 17 ARM64 scenes (24 populated `dxmt9` cells), CrossOver Preview
 MoltenVK/FEX caveats (`—` cells), and full provenance are recorded in
 [docs/performance_arm64.md](docs/performance_arm64.md), and Rosetta 2 x86_64
 results (CrossOver 26.3 and Gcenx Wine 11.16) are in
