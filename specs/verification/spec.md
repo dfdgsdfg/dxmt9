@@ -250,6 +250,13 @@ automation and observations. An attempted hint is distinct from publication,
 and record distance has no time unit. Use [clean paired measurements](../benchmarks/spec.md#comparison-eligibility)
 to test a latency hypothesis.
 
+For cross-family policy screening before live wild A/B runs, the
+[policy screening](policy-screening/spec.md) contract splits work into Track A
+(`R-VERIF-8.15`, deterministic discrete structural cost accounting directly
+against production C++ call sites under `tests/verification/hunt/`) and Track B
+(`R-VERIF-8.16`, non-gating interval-based time-axis break-even sensitivity
+analysis under `experiments/analysis/policy-screening/`).
+
 ### Workload shape from recorded counters
 
 [Offline capture comparison](../../tests/verification/fuzz/README.md#compare-a-captures-workload-shape)

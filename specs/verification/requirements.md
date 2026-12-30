@@ -360,6 +360,38 @@ lightweight Python **`z3-solver`** oracle (zero LLVM/Alive2 dependency):
   key collision into a minimized, toolchain-free regression in `tests/native/`
   (`R-VERIF-8.5`–`8.8`).
 
+**R-VERIF-8.15 (Discrete structural cost policy screening)**
+Policy screening over chunk-cut, query-flush, spin-wait, rename-ring, and
+deferred-CB knobs MUST execute deterministically against production C++ call
+sites (never Python re-implementations of abstract Lean helpers) across
+orthogonal synthetic workload families (`heavy_occlusion`, `cpu_bound_discard`,
+`pass_fusion_sensitive`, `micro_burst_poll`, and `tiny_chunk_readback`) under
+`tests/verification/hunt/`. Screening MUST enforce the semantic oracle and hard
+invariants (`query_underflush_events == 0` and zero warm-path C++ heap
+allocations per `R-VERIF-8.10`) before reporting exact paired structural deltas
+(chunk cuts, wake/sync doorbells, state/constant re-emission,
+`D3DLOCK_DISCARD` copy bytes, render-pass opens, lost store elisions, CB
+commits, elided zero-work CBs, query wait record distance, and deterministic
+spin-window budget sums with zero wall-clock sleeps) in
+`dxmt9.structural-screen.v1`. Structural counts MUST NOT substitute for clean
+release benchmark timing (`R-VERIF-8.10`, `R-BENCH-1.3`); detailed contract in
+[policy-screening spec](policy-screening/spec.md).
+
+**R-VERIF-8.16 (Offline time-axis break-even and regime sensitivity screening)**
+An optional non-gating time-axis sensitivity screener MAY live strictly under
+`experiments/analysis/policy-screening/` (never inside `tests/` PASS/FAIL
+correctness gates or `src/` builds), consuming `dxmt9.structural-screen.v1`
+deltas from `R-VERIF-8.15` and sweeping explicit bounded uncertainty intervals
+for host/runtime timing parameters to classify workload regimes
+(`strictly_positive | regime_sensitive | strictly_negative | structural_veto`)
+and expose break-even sign-flip boundaries in `dxmt9.sensitivity-screen.v1`.
+The screener MUST NOT emit single-point `+-0.5%` to `+-1%` FPS optimization
+claims, MUST NOT replay incomplete or observer-ON `engine.pftrace.raw.jsonl`
+event joins as counterfactual chunk-split timelines
+(`agents/rules/trace_perfetto.rules.md`), and MUST NOT substitute for matched
+observer-OFF multi-title wild A/B measurements (`R-VERIF-1.8`). Detailed
+contract in [policy-screening spec](policy-screening/spec.md).
+
 ---
 
 ## 9. Offline AGX Machine-Code Verification (Apple G13 Disassembly)
