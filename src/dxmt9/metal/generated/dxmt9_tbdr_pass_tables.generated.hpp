@@ -877,7 +877,7 @@ enum class TbdrHazardKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Pass.evalPendingUploadRangeLookup
 [[nodiscard]] inline constexpr std::uint8_t tbdrEvalPendingUploadRangeLookup(std::uint64_t byteOffset, std::uint64_t copyDst, std::uint64_t copySize, bool isDiscardFull) noexcept {
-  if ((((((copySize) > (0ull))) && (((byteOffset) >= (copyDst))))) && (((byteOffset) < ((static_cast<std::uint64_t>(copyDst) + static_cast<std::uint64_t>(copySize)))))) {
+  if ((((((copySize) > (0ull))) && (((byteOffset) >= (copyDst))))) && ((((static_cast<std::uint64_t>(byteOffset) > static_cast<std::uint64_t>(copyDst) ? (static_cast<std::uint64_t>(byteOffset) - static_cast<std::uint64_t>(copyDst)) : 0ull)) < (copySize)))) {
     return static_cast<std::uint8_t>(0ull);
   } else {
     if (isDiscardFull) {

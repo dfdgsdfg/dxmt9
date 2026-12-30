@@ -303,16 +303,18 @@ extern "C" Dxmt9ComSlotsLeaseResult dxmt9_ephyra_com_slots_lease(
             return fail(54u, i);
           }
         } else {
-          // takeCoalesced applied onto `backing` MUST equal `expected` across ALL 4096 bytes!
-          std::vector<ManagedPatchSlice> slices;
-          std::vector<uint8_t> bytes;
-          merger.takeCoalesced(slices, bytes);
+          // takeCoalescedPayload applied onto `backing` MUST equal `expected` across ALL 4096 bytes!
+          auto payload = merger.takeCoalescedPayload();
           if (!merger.empty() || merger.totalBytes() != 0u) return fail(55u, i);
-          for (const auto& sl : slices) {
-            if (sl.dstOffset + sl.size > kBackingBytes || sl.srcOffset + sl.size > bytes.size()) {
-              return fail(56u, i);
+          if (payload) {
+            for (const auto& sl : payload->slices) {
+              if (sl.dstOffset + sl.size > kBackingBytes ||
+                  sl.srcOffset + sl.size > payload->bytes.size()) {
+                return fail(56u, i);
+              }
+              std::memcpy(backing.data() + sl.dstOffset, payload->bytes.data() + sl.srcOffset,
+                          sl.size);
             }
-            std::memcpy(backing.data() + sl.dstOffset, bytes.data() + sl.srcOffset, sl.size);
           }
           if (backing != expected) return fail(57u, i);
           ++res.lease_coalesced_verified;

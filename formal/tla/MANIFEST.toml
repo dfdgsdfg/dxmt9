@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 127
-progress = 33
-counterexample = 430
-total = 590
+safety = 128
+progress = 34
+counterexample = 437
+total = 599
 
 [generated]
 dir = "generated"
@@ -30,6 +30,12 @@ name = "TracingSessionLifecycle"
 domain = "tracing"
 axis = "lifecycle"
 scope = "Perfetto tracing session start/flush/stop state transitions."
+
+[[model]]
+name = "TracingTriggerSidecar"
+domain = "tracing"
+axis = "lifecycle"
+scope = "Triggered capture rearm, SessionQuarantine gating, and external xctrace window-pretrigger save finalization."
 
 [[model]]
 name = "TracingBatchTransport"
@@ -959,6 +965,11 @@ domain = "tracing"
 config = "TracingSessionLifecycle.progress.cfg"
 
 [[progress]]
+model = "TracingTriggerSidecar"
+domain = "tracing"
+config = "TracingTriggerSidecar.progress.cfg"
+
+[[progress]]
 model = "TracingBatchTransport"
 domain = "tracing"
 config = "TracingBatchTransport.progress.cfg"
@@ -1485,6 +1496,24 @@ model = "TracingSessionLifecycle"
 domain = "tracing"
 suffix = ".stale-generation.counterexample"
 expected = "Invariant NoStaleGenerationAdmission is violated"
+
+[[counterexample]]
+model = "TracingTriggerSidecar"
+domain = "tracing"
+suffix = ".double-fire.counterexample"
+expected = "Invariant NoDoubleFireOrDoubleArm is violated"
+
+[[counterexample]]
+model = "TracingTriggerSidecar"
+domain = "tracing"
+suffix = ".rearm-while-quarantined.counterexample"
+expected = "Invariant NoRearmWhileQuarantined is violated"
+
+[[counterexample]]
+model = "TracingTriggerSidecar"
+domain = "tracing"
+suffix = ".complete-after-interrupted-trim.counterexample"
+expected = "Invariant NoCompleteAfterInterruptedTrim is violated"
 
 [[counterexample]]
 model = "QueryInitializerFence"
@@ -3029,6 +3058,18 @@ suffix = ".ignore-init-upload.counterexample"
 expected = "Invariant NoEarlyBeforeOrphanOrInit is violated"
 
 [[counterexample]]
+model = "ZeroWorkEventElision"
+domain = "queries"
+suffix = ".ignore-uma-const-span.counterexample"
+expected = "Invariant NoEarlyBeforeOrphanOrInit is violated"
+
+[[counterexample]]
+model = "ZeroWorkEventElision"
+domain = "queries"
+suffix = ".advance-on-queue-failstop.counterexample"
+expected = "Invariant FailedDepNeverAdvancesZeroWork is violated"
+
+[[counterexample]]
 model = "PeConstCutAndEventStallKick"
 domain = "pe"
 suffix = ".cut_drops_high_dirty.counterexample"
@@ -3098,6 +3139,12 @@ expected = "Invariant ManagedPatchCoherent is violated"
 model = "PackedSuballocTrimAndUploadCursor"
 domain = "rings"
 suffix = ".flush-ahead-of-chunk.counterexample"
+expected = "Invariant ManagedPatchCoherent is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".non-atomic-overlay-handoff.counterexample"
 expected = "Invariant ManagedPatchCoherent is violated"
 
 [[counterexample]]
@@ -3579,6 +3626,12 @@ model = "PeDynamicMirrorAndCoalesce"
 domain = "pe"
 suffix = ".drop-oom-needs-advance.counterexample"
 expected = "Temporal propert(ies were|y EventuallyRingSpaceReclaimed was) violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".capacity-pre-slab-shift.counterexample"
+expected = "Invariant NoInFlightSlabReuse is violated"
 
 [[counterexample]]
 model = "PeDualVtableDispatch"

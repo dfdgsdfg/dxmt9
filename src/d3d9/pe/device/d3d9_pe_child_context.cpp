@@ -218,8 +218,8 @@ bool D3D9PeQueryContext::RequestSharedRingFlushForQueryForChild() noexcept {
   return device && device->RequestSharedRingFlushForQueryForChild();
 }
 
-void D3D9PeQueryContext::TryPrePublishPendingChunkForQueryForChild() noexcept {
-  if (device) device->TryPrePublishPendingChunkForQueryForChild();
+HRESULT D3D9PeQueryContext::TryPrePublishPendingChunkForQueryForChild() noexcept {
+  return device ? device->TryPrePublishPendingChunkForQueryForChild() : S_OK;
 }
 
 HRESULT D3D9PeQueryContext::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,

@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=tracing lean=Dxmt9Semantics.TracingHresultSemantics tla=formal/tla/tracing/TracingTriggerSidecar.tla
+
 #include <array>
 #include <cstddef>
 #include <cstdint>

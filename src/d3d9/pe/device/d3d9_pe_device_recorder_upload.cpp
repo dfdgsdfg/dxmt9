@@ -186,18 +186,18 @@ bool D3D9DeviceImpl::RequestSharedRingFlushForQueryForChild() noexcept {
   return requestSharedRingFlushThroughSeq(dev_, sr, targetSeq);
 }
 
-void D3D9DeviceImpl::TryPrePublishPendingChunkForQueryForChild() noexcept {
+[[nodiscard]] HRESULT D3D9DeviceImpl::TryPrePublishPendingChunkForQueryForChild() noexcept {
   assertRecorderThreadConfined();
   auto* const sr = semanticRecorderState_.get();
   auto* const owner = semanticBatchOwner();
   if (!sr || !owner || recorderState_.stateBlockTransaction.isRecording() ||
       recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.retryable() || dxmt9PeRecorderFaultsEnabled()) {
-    return;
+    return S_OK;
   }
   const auto pendingCount = owner->size();
   if (pendingCount < dxmt9::d3d9::generated::kQueryPrePublishMinRecords) {
-    return;
+    return S_OK;
   }
   auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
   const bool ringActive = sr->sharedCommandRingActive.load(std::memory_order_acquire) && hdr;
@@ -206,12 +206,12 @@ void D3D9DeviceImpl::TryPrePublishPendingChunkForQueryForChild() noexcept {
           /*isFlushPoll=*/true, /*queryRefInPending=*/false, owner->hasQueryIssue(),
           owner->hasPresentOrReadback(), sr->occlusionHintBudget.groupPending(), ringActive,
           owner->hasDirectRingSlot(), ringFailStop, static_cast<std::uint32_t>(pendingCount))) {
-    return;
+    return S_OK;
   }
   // Publish without raising requestedFlushProducerSeq so the encode worker
   // overlaps encoding this unrelated chunk behind in-flight GPU work without
   // forcing an extra CB commit.
-  (void)flushPendingCommandChunk(PeRecorderFlushReason::Child);
+  return flushPendingCommandChunk(PeRecorderFlushReason::Child);
 }
 
 void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
@@ -303,6 +303,30 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
         return D3DERR_DEVICELOST;
       }
       state.cadenceBytes = payloadBytesBefore + payloadBytes;
+      for (const auto& r : stagedRanges) {
+        if (r.objectId == 0u || state.openChunkStagedUploadOverflow) {
+          continue;
+        }
+        const D9CWireObjectIdentity id{
+            .kind = 0u,
+            .generation = r.generation,
+            .objectId = r.objectId,
+        };
+        bool found = false;
+        for (const auto& existing : state.openChunkStagedUploadBuffers) {
+          if (existing.objectId == id.objectId && existing.generation == id.generation) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          try {
+            state.openChunkStagedUploadBuffers.push_back(id);
+          } catch (...) {
+            state.openChunkStagedUploadOverflow = true;
+          }
+        }
+      }
       stagedRanges.clear();
       state.sharedUploadRingNeedsConsumerAdvance = (activeLocks > 0u);
       state.chunkHasInStreamUploadCommit = true;
@@ -356,6 +380,8 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
   } else if (state.chunkHasInStreamUploadCommit &&
              (!semanticBatchOwner() || semanticBatchOwner()->size() == 0u)) {
     state.chunkHasInStreamUploadCommit = false;
+    state.openChunkStagedUploadBuffers.clear();
+    state.openChunkStagedUploadOverflow = false;
   }
   if (stagedRanges.empty()) {
     if (activeLocks == 0u && state.sharedUploadRingNeedsConsumerAdvance) {
@@ -648,8 +674,6 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
-  outClock.producerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
-  outClock.completedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
   bool hasPendingStagedRef = false;
   if (buffer.valid()) {
     for (const auto& r : state.peStagedUploadRanges) {
@@ -659,9 +683,35 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
       }
     }
   }
+  if (hasPendingStagedRef) {
+    // Materialize any pending staged switch/upload into the exact open chunk
+    // (after any CapacityPre flush) before reading producerSeq so the returned
+    // clock matches the chunk seq that carries this buffer reference.
+    const HRESULT emitHr = maybeEmitInStreamSharedUploadRangesLocked(
+        /*allowFlushBeforeDiscard=*/true);
+    if (emitHr != S_OK) {
+      return false;
+    }
+    hdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
+    if (!state.sharedCommandRingActive.load(std::memory_order_acquire) || !hdr ||
+        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+      return false;
+    }
+  }
+  outClock.producerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+  outClock.completedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
+  bool hasOpenChunkStagedRef = state.openChunkStagedUploadOverflow;
+  if (!hasOpenChunkStagedRef && buffer.valid()) {
+    for (const auto& id : state.openChunkStagedUploadBuffers) {
+      if (id.objectId == buffer.identity.objectId && id.generation == buffer.identity.generation) {
+        hasOpenChunkStagedRef = true;
+        break;
+      }
+    }
+  }
   const auto* const owner = semanticBatchOwner();
   outClock.openChunkReferencesBuffer =
-      !owner || !buffer.valid() || owner->referencesBuffer(buffer) || hasPendingStagedRef;
+      !owner || !buffer.valid() || owner->referencesBuffer(buffer) || hasOpenChunkStagedRef;
   outClock.lastCommitUsedSharedRing = state.lastCommitUsedSharedCommandRing;
   return true;
 }

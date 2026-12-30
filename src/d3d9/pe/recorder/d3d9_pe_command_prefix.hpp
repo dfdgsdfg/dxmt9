@@ -34,17 +34,45 @@ inline constexpr std::uint32_t kPrefixCpuBoundSuppressStreak = 2u;
       completedPresentOrdinal, cpuIdleStreak);
 }
 
+static_assert(!shouldPublishCommandPrefix(true, kCommandPrefixRecords - 1u, false, true, false, 8u,
+                                          8u, 1u, 1u, 0u),
+              "kCommandPrefixRecords must match Lean-generated threshold");
+static_assert(shouldPublishCommandPrefix(true, kCommandPrefixRecords, false, true, false, 8u, 8u,
+                                         1u, 1u, 0u),
+              "kCommandPrefixRecords must match Lean-generated threshold");
+static_assert(shouldPublishCommandPrefix(true, kCommandPrefixRecords, false, true, false, 8u, 8u,
+                                         1u, 1u, kPrefixCpuBoundSuppressStreak - 1u),
+              "kPrefixCpuBoundSuppressStreak must match Lean-generated threshold");
+static_assert(!shouldPublishCommandPrefix(true, kCommandPrefixRecords, false, true, false, 8u, 8u,
+                                          1u, 1u, kPrefixCpuBoundSuppressStreak),
+              "kPrefixCpuBoundSuppressStreak must match Lean-generated threshold");
+static_assert(stepPrefixGpuIdleStreak(kPrefixCpuBoundSuppressStreak, 5u, 5u) ==
+                  kPrefixCpuBoundSuppressStreak,
+              "kPrefixCpuBoundSuppressStreak must match Lean-generated saturation cap");
+
 struct PeCommandPrefixCadence {
   std::uint32_t consecutiveGpuIdlePresents = 0u;
   std::uint64_t pendingCompletedOrdinal = 0u;
   bool pendingSampleValid = false;
+  bool frameHadSyncBarrier = false;
+
+  void noteSyncBarrier() noexcept { frameHadSyncBarrier = true; }
 
   void snapshotBeforePresentPublish(std::uint64_t completedPresentOrdinal) noexcept {
+    if (frameHadSyncBarrier) {
+      pendingSampleValid = false;
+      return;
+    }
     pendingCompletedOrdinal = completedPresentOrdinal;
     pendingSampleValid = true;
   }
 
   void onPresentPublished(std::uint64_t prevSubmittedPresentOrdinal) noexcept {
+    if (frameHadSyncBarrier) {
+      clearPendingSample();
+      frameHadSyncBarrier = false;
+      return;
+    }
     if (pendingSampleValid) {
       consecutiveGpuIdlePresents = stepPrefixGpuIdleStreak(
           consecutiveGpuIdlePresents, prevSubmittedPresentOrdinal, pendingCompletedOrdinal);
@@ -60,6 +88,7 @@ struct PeCommandPrefixCadence {
     consecutiveGpuIdlePresents = 0u;
     pendingCompletedOrdinal = 0u;
     pendingSampleValid = false;
+    frameHadSyncBarrier = false;
   }
 
   [[nodiscard]] bool isCpuBoundSuppressed() const noexcept {

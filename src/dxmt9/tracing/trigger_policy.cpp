@@ -1,5 +1,7 @@
 #include "trigger_policy.hpp"
 
+#include "generated/dxmt9_tracing_policy_tables.generated.hpp"
+
 #include <cctype>
 #include <cstdio>
 #include <limits>
@@ -134,28 +136,13 @@ uint64_t TriggerEvaluator::read_metric(const TriggerPresentSample& sample,
 
 bool TriggerEvaluator::compare_value(uint64_t observed, uint64_t threshold,
                                      TriggerCompareMode mode) noexcept {
-  switch (mode) {
-    case TriggerCompareMode::Gt:
-    case TriggerCompareMode::DeltaGt:
-    case TriggerCompareMode::RefreshBudgetRatioGt:
-      return observed > threshold;
-    case TriggerCompareMode::Ge:
-    case TriggerCompareMode::DeltaGe:
-      return observed >= threshold;
-  }
-  return false;
+  return generated::triggerCompareValue(observed, threshold, static_cast<uint8_t>(mode));
 }
 
 bool TriggerEvaluator::can_fire_now(const TriggerRule& rule, const RuleState& state,
                                     uint64_t now_ns) const noexcept {
-  if (state.fires >= rule.max_fires) return false;
-  if (state.fires > 0u && rule.cooldown_ms > 0u) {
-    const uint64_t cooldown_ns = static_cast<uint64_t>(rule.cooldown_ms) * kNsPerMs;
-    if (now_ns < state.last_fire_ns || (now_ns - state.last_fire_ns) < cooldown_ns) {
-      return false;
-    }
-  }
-  return true;
+  return generated::triggerCanFireNow(state.fires, rule.max_fires, now_ns, state.last_fire_ns,
+                                      rule.cooldown_ms);
 }
 
 TriggerFireRecord TriggerEvaluator::make_fire(const TriggerRule& rule, uint8_t hitch_cause,
@@ -206,8 +193,7 @@ void TriggerEvaluator::disarm() noexcept {
 size_t TriggerEvaluator::evaluate_present(const TriggerPresentSample& sample,
                                           std::span<TriggerFireRecord> out_fires) noexcept {
   size_t fired = 0u;
-  const uint32_t hz = sample.refresh_hz > 0u ? sample.refresh_hz : 60u;
-  const uint64_t budget_ns = 1'000'000'000ull / hz;
+  const uint64_t budget_ns = generated::triggerRefreshBudgetNs(sample.refresh_hz);
   for (size_t i = 0u; i < rule_count_; ++i) {
     const TriggerRule& rule = rules_[i];
     RuleState& state = states_[i];
@@ -270,9 +256,9 @@ size_t TriggerEvaluator::evaluate_present(const TriggerPresentSample& sample,
       case TriggerKind::PresentHitch:
         break;
     }
+    state.streak = generated::triggerNextStreak(matched, state.streak);
     if (matched) {
-      if (state.streak < std::numeric_limits<uint32_t>::max()) ++state.streak;
-      if (state.streak >= rule.consecutive_frames) {
+      if (generated::triggerShouldFireOnStreak(state.streak, rule.consecutive_frames)) {
         state.streak = 0u;
         ++state.fires;
         state.last_fire_ns = sample.now_ns;
@@ -280,8 +266,6 @@ size_t TriggerEvaluator::evaluate_present(const TriggerPresentSample& sample,
           out_fires[fired++] = make_fire(rule, 0u, sample.now_ns, sample.frame_ordinal, observed);
         }
       }
-    } else {
-      state.streak = 0u;
     }
   }
   prev_sample_ = sample;
@@ -306,9 +290,9 @@ size_t TriggerEvaluator::evaluate_hitch(uint8_t hitch_cause, uint64_t interval_n
       state.streak = 0u;
       continue;
     }
-    if (state.streak < std::numeric_limits<uint32_t>::max()) ++state.streak;
+    state.streak = generated::triggerNextStreak(true, state.streak);
     state.hitch_seen_since_present = true;
-    if (state.streak < rule.consecutive_frames) continue;
+    if (!generated::triggerShouldFireOnStreak(state.streak, rule.consecutive_frames)) continue;
     state.streak = 0u;
     ++state.fires;
     state.last_fire_ns = now_ns;

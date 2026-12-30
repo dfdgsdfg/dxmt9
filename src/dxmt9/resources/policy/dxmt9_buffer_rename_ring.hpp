@@ -2,7 +2,7 @@
 
 // @formal-binding: domain=resources lean=Dxmt9Lifetime.Lifetime tla=formal/tla/resources/BufferBackingVersioning.tla
 
-#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_policy_tables.generated.hpp"
 
 #include <cstdint>
 #include <span>

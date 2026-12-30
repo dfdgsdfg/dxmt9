@@ -173,6 +173,8 @@
 
 namespace dxmt9 {
 
+class CommandQueue;
+
 // Same-process D3D9Ex shared-resource backing. These records retain the
 // concrete Metal allocations while each importing device receives its own
 // pool handle. Cross-process handle transport is intentionally kept out of
@@ -1346,6 +1348,8 @@ using SurfaceHandleCache = HandleEncodeCache<SurfaceRecord>;
 
 // Pool container. The typed arenas are the only production storage path.
 class Pool {
+  friend class ::dxmt9::CommandQueue;
+
 public:
   // Apple3 GPU family capability cache. Set once at device init via
   // `setSupportsApple3` so memoryless surface eligibility can gate on a
@@ -1448,7 +1452,6 @@ public:
 
   ReadbackStagingLease acquireReadbackStagingBuffer(metal_base::MtlDeviceRef device,
                                                     u64 requestedBytes, u64 metal4CompletedSeq);
-  void releaseReadbackStagingBuffer(u32 slotIndex, u64 submittedSeq, bool gpuCompleted) noexcept;
   void reclaimRetiredReadbackStaging(u64 metal4CompletedSeq) noexcept;
   ReadbackStagingPoolStats readbackStagingPoolStatsForTest() const noexcept;
 
@@ -1546,8 +1549,6 @@ public:
                               std::shared_ptr<std::atomic<u32>>& outPendingCounter,
                               std::shared_ptr<std::atomic<bool>>& outCompletedFlag);
   void pruneManagedPendingPatches(u64 handleValue) noexcept;
-  void rollbackManagedGpuPatch(u64 handleValue,
-                               const ManagedPendingPatchPayload* payloadPtr) noexcept;
   // Applies pending MANAGED buffer patch slices directly to CPU backing while
   // the encode worker is stopped and the GPU is idle (C24 fail-stop recovery).
   bool applyManagedBufferPatchCpu(u64 handleValue, std::span<const ManagedPatchSlice> slices,
@@ -1776,6 +1777,9 @@ private:
     u64 capacityBytes = 0u;
   };
   void noteTrimmableRenameBuffer(u64 handleValue);
+  void releaseReadbackStagingBuffer(u32 slotIndex, u64 submittedSeq, bool gpuCompleted) noexcept;
+  void rollbackManagedGpuPatch(u64 handleValue,
+                               const ManagedPendingPatchPayload* payloadPtr) noexcept;
   std::shared_ptr<DepthAliasBacking> acquireOrCreateDepthAliasBacking(
       metal_base::MtlDeviceRef device, const core::BackendLimits& limits, u32 width, u32 height,
       u8 bucket);

@@ -29,8 +29,10 @@ enum class ManagedUmaLockAction : std::uint8_t {
   DrainAndRetry = 2u,
 };
 
-inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = 8u * 1024u * 1024u;
-inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
+inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes =
+    convert::generated::kManagedPartialPatchOverlayMaxBytes;
+inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries =
+    convert::generated::kManagedPartialPatchOverlayMaxEntries;
 
 [[nodiscard]] inline constexpr ManagedUmaLockAction planManagedUmaLockAction(
     std::uint64_t bufferSize, std::uint64_t lockSize, bool readOnly, bool activeBusy,
@@ -43,9 +45,10 @@ inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
 
 [[nodiscard]] inline constexpr bool canDeferManagedLockRingIngest(
     bool allowDirectMapping, bool isManaged, bool notShared, bool noCpuStorage, bool isReadOnly,
-    std::uint64_t bufferSize, std::uint64_t lockSize) noexcept {
-  return convert::generated::canDeferManagedLockRingIngest(
-      allowDirectMapping, isManaged, notShared, noCpuStorage, isReadOnly, bufferSize, lockSize);
+    bool notDrawTimeUpload, std::uint64_t bufferSize, std::uint64_t lockSize) noexcept {
+  return convert::generated::canDeferManagedLockRingIngest(allowDirectMapping, isManaged, notShared,
+                                                           noCpuStorage, isReadOnly,
+                                                           notDrawTimeUpload, bufferSize, lockSize);
 }
 
 [[nodiscard]] inline constexpr bool shouldFlushOrderedManagedPatchBeforeSlot(
@@ -531,6 +534,10 @@ public:
           .size = sz,
       });
       payload->bytes = std::move(s.data);
+      if (payload->bytes.capacity() > payload->bytes.size() * 2u &&
+          payload->bytes.capacity() > 4096u) {
+        payload->bytes.shrink_to_fit();
+      }
       payload->minOffset = dstOffset;
       payload->maxEnd = dstOffset + sz;
       payload->totalSliceBytes = sz;

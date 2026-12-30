@@ -645,33 +645,35 @@ theorem planManagedUmaLockAction_chained_no_drain
     hPatch, hCnt, decide_true, hLock, hBytes, Bool.and_self]
 
 def canDeferManagedLockRingIngest
-    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly : Bool)
+    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly notDrawTimeUpload : Bool)
     (bufferSize lockSize : Nat) : Bool :=
   allowDirectMapping && isManaged && notShared && noCpuStorage && !isReadOnly &&
-  shouldUseManagedPartialGpuPatch bufferSize lockSize true
+  notDrawTimeUpload && shouldUseManagedPartialGpuPatch bufferSize lockSize true
 
 def shouldFlushOrderedManagedPatchBeforeSlot
     (patchAfterProducerSeq nextSlotSeq : Nat) : Bool :=
   patchAfterProducerSeq < nextSlotSeq
 
 theorem canDeferManagedLockRingIngest_never_readonly_or_empty
-    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly : Bool)
+    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly notDrawTimeUpload : Bool)
     (bufferSize lockSize : Nat)
-    (h : isReadOnly = true ∨ lockSize = 0) :
+    (h : isReadOnly = true ∨ notDrawTimeUpload = false ∨ lockSize = 0) :
     canDeferManagedLockRingIngest allowDirectMapping isManaged notShared noCpuStorage
-      isReadOnly bufferSize lockSize = false := by
-  rcases h with hro | hempty
+      isReadOnly notDrawTimeUpload bufferSize lockSize = false := by
+  rcases h with hro | hdtu | hempty
   · subst hro
+    simp [canDeferManagedLockRingIngest]
+  · subst hdtu
     simp [canDeferManagedLockRingIngest]
   · subst hempty
     simp [canDeferManagedLockRingIngest, shouldUseManagedPartialGpuPatch]
 
 theorem canDeferManagedLockRingIngest_selects_partialPatch_when_unIngested
-    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly activeBusy
+    (allowDirectMapping isManaged notShared noCpuStorage isReadOnly notDrawTimeUpload activeBusy
       ringUnIngested overlaps : Bool)
     (bufferSize lockSize pendingPatchCount pendingPatchBytes : Nat)
     (hDefer : canDeferManagedLockRingIngest allowDirectMapping isManaged notShared noCpuStorage
-      isReadOnly bufferSize lockSize = true)
+      isReadOnly notDrawTimeUpload bufferSize lockSize = true)
     (hUnIngested : ringUnIngested = true)
     (hCnt : pendingPatchCount < kManagedPartialPatchOverlayMaxEntries)
     (hLock : lockSize ≤ kManagedPartialPatchOverlayMaxBytes)
@@ -680,7 +682,7 @@ theorem canDeferManagedLockRingIngest_selects_partialPatch_when_unIngested
       pendingPatchCount pendingPatchBytes overlaps = .partialPatch := by
   unfold canDeferManagedLockRingIngest at hDefer
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hDefer
-  rcases hDefer with ⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hro⟩, hPatch⟩
+  rcases hDefer with ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hro⟩, _⟩, hPatch⟩
   subst hro
   subst hUnIngested
   unfold planManagedUmaLockAction

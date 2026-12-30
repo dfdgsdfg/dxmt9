@@ -196,6 +196,22 @@ core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsag
   return resolveShaderUsage(ref, vertex).constants;
 }
 
+namespace {
+template <typename Usage>
+void extractPsTileCoordMasks(const Usage& usage, std::uint32_t psSamp, std::uint16_t& outValidMask,
+                             std::uint16_t& outVPosMask) noexcept {
+  outValidMask = 0u;
+  outVPosMask = 0u;
+  for (std::uint32_t s = 0u; s < kMaxFragmentSamplers; ++s) {
+    if ((psSamp & (1u << s)) == 0u) continue;
+    if (usage.psTileCoordProofs[s].isValid()) {
+      outValidMask |= static_cast<std::uint16_t>(1u << s);
+      if (usage.psTileCoordProofs[s].isVPos()) outVPosMask |= static_cast<std::uint16_t>(1u << s);
+    }
+  }
+}
+}  // namespace
+
 std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
     core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
   constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
@@ -232,18 +248,8 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
     if (isVs) {
       slot.vsPosTransformValid = usage.vsPosTransform.isValid();
     } else {
-      std::uint16_t validMask = 0u;
-      std::uint16_t vPosMask = 0u;
       const std::uint32_t psSamp = usage.samplerMask & 0xffffu;
-      for (std::uint32_t s = 0u; s < kMaxFragmentSamplers; ++s) {
-        if ((psSamp & (1u << s)) == 0u) continue;
-        if (usage.psTileCoordProofs[s].isValid()) {
-          validMask |= static_cast<std::uint16_t>(1u << s);
-          if (usage.psTileCoordProofs[s].isVPos()) vPosMask |= static_cast<std::uint16_t>(1u << s);
-        }
-      }
-      slot.psValidTileCoordMask = validMask;
-      slot.psVPosTileCoordMask = vPosMask;
+      extractPsTileCoordMasks(usage, psSamp, slot.psValidTileCoordMask, slot.psVPosTileCoordMask);
       slot.psHasAnySampler = (psSamp != 0u);
     }
     return usage.samplerMask;
@@ -294,17 +300,7 @@ FusionConsumerShaderPreInfo MetalDirectBackendOps::resolveShadersFusionConsumerP
   std::uint16_t psVPosMask = 0xffffu;
   if (usageCacheCurrent && ps == cachedPsHandle_ && cachedPsUsage_) {
     psSamp = cachedPsUsage_->samplerMask & 0xffffu;
-    psValidMask = 0u;
-    psVPosMask = 0u;
-    for (std::uint32_t s = 0u; s < kMaxFragmentSamplers; ++s) {
-      if ((psSamp & (1u << s)) == 0u) continue;
-      if (cachedPsUsage_->psTileCoordProofs[s].isValid()) {
-        psValidMask |= static_cast<std::uint16_t>(1u << s);
-        if (cachedPsUsage_->psTileCoordProofs[s].isVPos()) {
-          psVPosMask |= static_cast<std::uint16_t>(1u << s);
-        }
-      }
-    }
+    extractPsTileCoordMasks(*cachedPsUsage_, psSamp, psValidMask, psVPosMask);
     hasPs = true;
   } else {
     const std::uint64_t taggedPs = (ps.value << 1u);

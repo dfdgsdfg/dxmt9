@@ -1018,11 +1018,12 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
       const bool mgr = (rng() & 1u) != 0u;
       const bool ns = (rng() & 1u) != 0u;
       const bool ncs = (rng() & 1u) != 0u;
-      const bool deferIngest =
-          dxmt9::resources::canDeferManagedLockRingIngest(adm, mgr, ns, ncs, ro, bufSz, lockSz);
+      const bool ndtu = (rng() & 1u) != 0u;
+      const bool deferIngest = dxmt9::resources::canDeferManagedLockRingIngest(
+          adm, mgr, ns, ncs, ro, ndtu, bufSz, lockSz);
       CHECK_EQ(oracle.query("ren_defer_managed_ingest " + bool01(adm) + " " + bool01(mgr) + " " +
-                            bool01(ns) + " " + bool01(ncs) + " " + bool01(ro) + " " +
-                            std::to_string(bufSz) + " " + std::to_string(lockSz)),
+                            bool01(ns) + " " + bool01(ncs) + " " + bool01(ro) + " " + bool01(ndtu) +
+                            " " + std::to_string(bufSz) + " " + std::to_string(lockSz)),
                bool01(deferIngest));
 
       const std::uint64_t afterSeq =

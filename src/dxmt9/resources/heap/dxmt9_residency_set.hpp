@@ -275,4 +275,46 @@ private:
   std::vector<obj_handle_t> overflowHandles_{};
 };
 
+// RAII pin for static Metal 4 allocations (textures/heaps) that must remain
+// resident in the static residency set until GPU completion.
+class ScopedStaticResidencyPin {
+public:
+  explicit ScopedStaticResidencyPin(ResidencySetTracker* tracker) noexcept : tracker_(tracker) {}
+  ~ScopedStaticResidencyPin() { releaseAll(); }
+  ScopedStaticResidencyPin(const ScopedStaticResidencyPin&) = delete;
+  ScopedStaticResidencyPin& operator=(const ScopedStaticResidencyPin&) = delete;
+
+  void pin(obj_handle_t handle) noexcept {
+    if (!tracker_ || !handle) return;
+    tracker_->addAllocation(handle);
+    if (inlineCount_ < inlineHandles_.size()) {
+      inlineHandles_[inlineCount_++] = handle;
+    } else {
+      overflowHandles_.push_back(handle);
+    }
+  }
+
+  void releaseAll() noexcept {
+    if (!tracker_) {
+      inlineCount_ = 0u;
+      overflowHandles_.clear();
+      return;
+    }
+    for (std::uint8_t i = 0u; i < inlineCount_; ++i) {
+      tracker_->removeAllocation(inlineHandles_[i]);
+    }
+    for (obj_handle_t h : overflowHandles_) {
+      tracker_->removeAllocation(h);
+    }
+    inlineCount_ = 0u;
+    overflowHandles_.clear();
+  }
+
+private:
+  ResidencySetTracker* tracker_ = nullptr;
+  std::array<obj_handle_t, 8> inlineHandles_{};
+  std::uint8_t inlineCount_ = 0u;
+  std::vector<obj_handle_t> overflowHandles_{};
+};
+
 }  // namespace dxmt9

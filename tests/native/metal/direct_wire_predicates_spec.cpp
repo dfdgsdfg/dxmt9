@@ -1,4 +1,5 @@
-#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
+#include "metal/abi/dxmt9_shared_ring_spin_policy.hpp"
+#include "metal/abi/dxmt9_zero_work_elision_policy.hpp"
 #include "metal/abi/dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9/device_c.h"
 

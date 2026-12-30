@@ -291,7 +291,7 @@ schedule_3dmark06_autorun() {
         sleep 0.5
         continue
       fi
-      main_visible=$(printf '%s\n' "$window_dump" | sed -nE '/^hwnd=/{s/.*visible=([01]).*/\1/p;q;}')
+      main_visible=$(sed -nE '/^hwnd=/{s/.*visible=([01]).*/\1/p;q;}' <<< "$window_dump")
       if [[ "$main_visible" != "1" ]]; then
         last_fail_reason="main-window-not-visible"
         sleep 0.5
@@ -300,7 +300,7 @@ schedule_3dmark06_autorun() {
       last_fail_reason=""
       while IFS= read -r observed; do
         [[ -n "$observed" ]] && found_resolutions+=("$observed")
-      done < <(printf '%s\n' "$window_dump" | sed -nE 's/.*class="Static".*visible=1.*text="([0-9]+)[[:space:]]+x[[:space:]]+([0-9]+)".*/\1x\2/p')
+      done < <(sed -nE 's/.*class="Static".*visible=1.*text="([0-9]+)[[:space:]]+x[[:space:]]+([0-9]+)".*/\1x\2/p' <<< "$window_dump")
       if (( ${#found_resolutions[@]} == 1 )); then
         observed=${found_resolutions[0]}
         break
@@ -349,7 +349,7 @@ schedule_3dmark06_autorun() {
       local head_line=""
       local state_dump=""
       if state_dump=$("$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
-        head_line=$(printf '%s\n' "$state_dump" | grep -m1 '^hwnd=' || printf '%s' "${state_dump%%$'\n'*}")
+        head_line=$(grep -m1 '^hwnd=' <<< "$state_dump" || printf '%s' "${state_dump%%$'\n'*}")
       elif [[ "$state_dump" == *"no top-level window matching"* ]]; then
         head_line="window-gone"
       else

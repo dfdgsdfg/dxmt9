@@ -1,7 +1,7 @@
 // @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireEncodeLifecycle.tla
 #include "d3d9_shared_ring_abi.hpp"
 #include "metal/state/dxmt9_direct_encode_queue.hpp"
-#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
+#include "metal/abi/dxmt9_shared_ring_spin_policy.hpp"
 #include "metal/abi/dxmt9_progress_ledger.hpp"
 #include "dxmt9/assert.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
@@ -725,7 +725,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       continue;
     }
     if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
-        spinHdr != nullptr) {
+        spinHdr != nullptr && !sharedCommandsPending(*spinHdr)) {
       if (spinWaitSharedCommandRing(spinHdr, false)) {
         missedSpin = false;
         continue;
@@ -906,7 +906,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       return DequeueStatus::Timeout;
     }
     if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
-        spinHdr != nullptr) {
+        spinHdr != nullptr && !sharedCommandsPending(*spinHdr)) {
       if (spinWaitSharedCommandRing(spinHdr, true)) {
         missedSpin = false;
         continue;

@@ -314,23 +314,25 @@ void testPureProperties() {
             "pruneCompleted must drop finished patch entries");
 
     // Priority 3B: SharedCommandRing-ordered MANAGED patch predicates & dedup merge.
-    require(canDeferManagedLockRingIngest(true, true, true, true, false, 131072u, 96u),
+    require(canDeferManagedLockRingIngest(true, true, true, true, false, true, 131072u, 96u),
             "writable small partial MANAGED lock can defer ring ingest");
-    require(!canDeferManagedLockRingIngest(false, true, true, true, false, 131072u, 96u),
+    require(!canDeferManagedLockRingIngest(false, true, true, true, false, true, 131072u, 96u),
             "allowDirect=false cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, false, true, true, false, 131072u, 96u),
+    require(!canDeferManagedLockRingIngest(true, false, true, true, false, true, 131072u, 96u),
             "non-MANAGED cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, true, false, true, false, 131072u, 96u),
+    require(!canDeferManagedLockRingIngest(true, true, false, true, false, true, 131072u, 96u),
             "shared buffer cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, true, true, false, false, 131072u, 96u),
+    require(!canDeferManagedLockRingIngest(true, true, true, false, false, true, 131072u, 96u),
             "cpu-storage buffer cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, true, true, true, true, 131072u, 96u),
+    require(!canDeferManagedLockRingIngest(true, true, true, true, true, true, 131072u, 96u),
             "READONLY lock cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, true, true, true, false, 131072u, 0u),
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, false, 131072u, 96u),
+            "drawTimeUpload buffer cannot defer ring ingest");
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, true, 131072u, 0u),
             "0-byte lock cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, true, true, true, false, 131072u, 32768u),
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, true, 131072u, 32768u),
             ">1/8 partial lock cannot defer ring ingest");
-    require(!canDeferManagedLockRingIngest(true, true, true, true, false, 32768u, 64u),
+    require(!canDeferManagedLockRingIngest(true, true, true, true, false, true, 32768u, 64u),
             "<64 KiB buffer cannot defer ring ingest");
 
     require(shouldFlushOrderedManagedPatchBeforeSlot(0u, 1u), "after=0 flushes before slot=1");

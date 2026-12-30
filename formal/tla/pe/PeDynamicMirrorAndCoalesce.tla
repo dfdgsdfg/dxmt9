@@ -32,7 +32,8 @@ CONSTANTS
   AllowSkipExitSlabStamp,
   AllowStampCurSeqWhenOpenRef,
   AllowSkipNestedMirrorInvalidate,
-  AllowDropOomNeedsAdvance
+  AllowDropOomNeedsAdvance,
+  AllowCapacityPreWithoutSlabFlush
 
 Slabs == {1, 2}
 Vals == {1, 2}
@@ -600,6 +601,52 @@ TerminalIdle ==
   /\ ~needsConsumerAdvance
   /\ UNCHANGED vars
 
+\* CapacityPre flush while a DirectSlabSwitch is staged:
+\* - Safe mode (~AllowCapacityPreWithoutSlabFlush): materializes the staged
+\*   switch into the open chunk before reading producerSeq (H7 fix).
+\* - Fault mode (AllowCapacityPreWithoutSlabFlush): flushes the open chunk
+\*   first, shifting the switch to prodSeq + 2 while slabLastSeq stays stale.
+CapacityPreFlush ==
+  /\ opsLeft > 0
+  /\ lockKind = "none"
+  /\ stagedOp = "slab_switch"
+  /\ stagedVal \in Slabs
+  /\ prodSeq + 2 <= MaxSeq
+  /\ LET nextProd == prodSeq + 1
+     IN /\ prodSeq' = nextProd
+        /\ IF AllowCapacityPreWithoutSlabFlush THEN
+             /\ slabSubmittedSeq' = [sl \in Slabs |->
+                  IF sl = stagedVal THEN nextProd + 1
+                  ELSE IF slabOpenChunkRef[sl] THEN nextProd
+                  ELSE slabSubmittedSeq[sl]]
+             /\ slabInFlight' = [sl \in Slabs |->
+                  slabInFlight[sl] \/ sl = stagedVal \/ slabOpenChunkRef[sl]]
+             /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+             /\ slabLastSeq' = slabLastSeq
+             /\ stagedOp' = "none"
+             /\ stagedVal' = 0
+           ELSE
+             /\ slabSubmittedSeq' = [sl \in Slabs |->
+                  IF sl = stagedVal \/ slabOpenChunkRef[sl] THEN nextProd
+                  ELSE slabSubmittedSeq[sl]]
+             /\ slabInFlight' = [sl \in Slabs |->
+                  slabInFlight[sl] \/ sl = stagedVal \/ slabOpenChunkRef[sl]]
+             /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+             /\ slabLastSeq' = [slabLastSeq EXCEPT ![stagedVal] =
+                  IF slabLastSeq[stagedVal] >= nextProd THEN slabLastSeq[stagedVal] ELSE nextProd]
+             /\ stagedOp' = "none"
+             /\ stagedVal' = 0
+        /\ backendVal' = slabVal[stagedVal]
+        /\ chunkHasInStreamCommit' = FALSE
+        /\ chunkSlotPinned' = -1
+        /\ chunkCommittedSlab' = 0
+        /\ opsLeft' = opsLeft - 1
+  /\ UNCHANGED <<refVal, drEnabled, drActive, drActiveSlab, slabVal,
+                 mirrorValid, mirrorVal, lockKind, nestedWritten, activeLocks,
+                 ringWrite, ringConsumed, needsConsumerAdvance, stagedSlot,
+                 chunkCommittedVal, compSeq, staleSeedFault,
+                 overwriteInFlightFault, slabReuseFault>>
+
 Next ==
   \/ \E v \in Vals : LockDirectRingSyncWrite(v)
   \/ \E noow \in BOOLEAN : EnterDynamicMirrorLock(noow)
@@ -613,6 +660,7 @@ Next ==
   \/ AbortStaged
   \/ EmitDrawToChunk
   \/ SubmitOpenChunk
+  \/ CapacityPreFlush
   \/ GpuCompleteOne
   \/ ReclaimPendingAdvance
   \/ TerminalIdle

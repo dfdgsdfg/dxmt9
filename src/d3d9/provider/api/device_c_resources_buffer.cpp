@@ -53,17 +53,21 @@ bool sealBufferDirtyRangesLocked(D9CDevice* device, D9CBuffer* buffer) noexcept
   if (buffer->managedDirtyRanges.empty() || !buffer->obj) {
     return true;
   }
-  auto payload = buffer->managedDirtyRanges.takeCoalescedPayload();
-  if (!payload) {
+  try {
+    auto payload = buffer->managedDirtyRanges.takeCoalescedPayload();
+    if (!payload) {
+      return false;
+    }
+    insertOrderedManagedPatchLocked(device,
+                                    D9CDevice::PendingManagedPatchFlush{
+                                        .afterProducerSeq = buffer->managedDirtyAfterProducerSeq,
+                                        .obj = buffer->obj,
+                                        .payload = std::move(payload),
+                                    });
+    return true;
+  } catch (...) {
     return false;
   }
-  insertOrderedManagedPatchLocked(device,
-                                  D9CDevice::PendingManagedPatchFlush{
-                                      .afterProducerSeq = buffer->managedDirtyAfterProducerSeq,
-                                      .obj = buffer->obj,
-                                      .payload = std::move(payload),
-                                  });
-  return true;
 }
 
 }  // namespace
@@ -307,11 +311,16 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
         lockBoundsOk ? dxmt9::util::generated::effectiveBufferLockSize(preDesc.size, offset, size,
                                                                        rtCfg.ignoreLockBounds)
                      : 0u;
+    const bool preDtuIsDynamic = (preDesc.usage & 0x00000200u) != 0u;
+    const bool preDtuIsWriteOnly = (preDesc.usage & 0x00000008u) != 0u;
+    const bool preNotDrawTimeUpload = !dxmt9::util::generated::usesDrawTimeUpload(
+        rtCfg.drawTimeUpload, preDtuIsDynamic, preDtuIsWriteOnly, b->sharedOpened);
     deferRingIngest =
         ringHasUnIngested &&
         dxmt9::resources::canDeferManagedLockRingIngest(
             rtCfg.allowDirectBufferMapping, preDesc.pool == dxmt9::core::Pool::Managed,
-            !b->sharedOpened, !b->obj->hasCpuStorage(), isReadOnly, preDesc.size, preActualSize);
+            !b->sharedOpened, !b->obj->hasCpuStorage(), isReadOnly, preNotDrawTimeUpload,
+            preDesc.size, preActualSize);
   }
   if (deferRingIngest) {
     if (__atomic_load_n(&b->device->sharedCommandRing->header->failStop, __ATOMIC_ACQUIRE) != 0u ||
@@ -805,32 +814,37 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
               unlockConsumerSeq = __atomic_load_n(&ringHdr->consumerSeq, __ATOMIC_ACQUIRE);
             }
             std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+            bool sealOk = true;
             if (!b->managedDirtyRanges.empty() &&
                 b->managedDirtyAfterProducerSeq != unlockProducerSeq) {
-              (void)sealBufferDirtyRangesLocked(b->device, b);
+              sealOk = sealBufferDirtyRangesLocked(b->device, b);
             }
-            if (b->managedDirtyRanges.empty()) {
-              b->managedDirtyAfterProducerSeq = unlockProducerSeq;
-            }
-            bool hasDeferredForBuffer = false;
-            for (const auto& pf : b->device->deferredManagedPatchFlushes) {
-              if (pf.obj.get() == b->obj.get() && pf.payload) {
-                hasDeferredForBuffer = true;
-                break;
+            if (!sealOk) {
+              patchOk = false;
+            } else {
+              if (b->managedDirtyRanges.empty()) {
+                b->managedDirtyAfterProducerSeq = unlockProducerSeq;
               }
+              bool hasDeferredForBuffer = false;
+              for (const auto& pf : b->device->deferredManagedPatchFlushes) {
+                if (pf.obj.get() == b->obj.get() && pf.payload) {
+                  hasDeferredForBuffer = true;
+                  break;
+                }
+              }
+              const bool forbidBackingRead = hadPendingGpuPatches || hasDeferredForBuffer ||
+                                             (unlockConsumerSeq < unlockProducerSeq);
+              b->managedDirtyRanges.addRange(
+                  b->lastLockOffset, std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
+                  forbidBackingRead ? nullptr : backingPtr,
+                  forbidBackingRead ? 0u : b->obj->desc().size);
+              if (!b->inDeviceDirtyManagedList) {
+                b->device->dirtyManagedPatchBuffers.push_back(b);
+                b->inDeviceDirtyManagedList = true;
+              }
+              b->device->hasDirtyManagedPatches.store(true, std::memory_order_release);
+              patchOk = true;
             }
-            const bool forbidBackingRead = hadPendingGpuPatches || hasDeferredForBuffer ||
-                                           (unlockConsumerSeq < unlockProducerSeq);
-            b->managedDirtyRanges.addRange(b->lastLockOffset,
-                                           std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
-                                           forbidBackingRead ? nullptr : backingPtr,
-                                           forbidBackingRead ? 0u : b->obj->desc().size);
-            if (!b->inDeviceDirtyManagedList) {
-              b->device->dirtyManagedPatchBuffers.push_back(b);
-              b->inDeviceDirtyManagedList = true;
-            }
-            b->device->hasDirtyManagedPatches.store(true, std::memory_order_release);
-            patchOk = true;
           } else if (const auto upper = b->obj->backend()) {
             patchOk = upper->patchManagedBufferRangeGpu(
                 b->obj->handle(), b->lastLockOffset,
@@ -1561,7 +1575,7 @@ struct ManagedPatchFlushWakeGuard {
     if (lock && lock->owns_lock()) {
       lock->unlock();
     }
-    if (device && device->managedPatchFlushContended.exchange(false, std::memory_order_acq_rel)) {
+    if (device && device->managedPatchFlushContended.exchange(false, std::memory_order_seq_cst)) {
       if (device->coreDev) {
         if (const auto u = device->dev().upperDevice(); u && u->directEncodeQueue()) {
           u->directEncodeQueue()->notifyConsumer();
@@ -1624,12 +1638,12 @@ bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull,
     flushLock.lock();
   } else {
     if (!flushLock.try_lock()) {
-      device->managedPatchFlushContended.store(true, std::memory_order_release);
+      device->managedPatchFlushContended.store(true, std::memory_order_seq_cst);
       if (!flushLock.try_lock()) {
         if (outQueueFull) *outQueueFull = true;
         return true;
       }
-      device->managedPatchFlushContended.store(false, std::memory_order_relaxed);
+      device->managedPatchFlushContended.store(false, std::memory_order_seq_cst);
     }
   }
   ManagedPatchFlushWakeGuard wakeGuard{device, &flushLock};
@@ -1646,7 +1660,11 @@ bool flushDirtyManagedBufferPatches(D9CDevice* device, bool waitIfFull,
           list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
           continue;
         }
-        if (b->managedDirtyAfterProducerSeq <= maxAfterProducerSeq) {
+        const bool shouldFlushBefore =
+            maxAfterProducerSeq == std::numeric_limits<std::uint64_t>::max() ||
+            dxmt9::resources::shouldFlushOrderedManagedPatchBeforeSlot(
+                b->managedDirtyAfterProducerSeq, maxAfterProducerSeq + 1u);
+        if (shouldFlushBefore) {
           if (!sealBufferDirtyRangesLocked(device, b)) {
             return false;
           }

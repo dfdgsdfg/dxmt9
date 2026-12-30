@@ -579,6 +579,7 @@ bool Pool::acquireDirectManagedUmaLock(
       out.needsPendingPatchDrain = true;
       return;
     }
+    record.pendingPatchOverlay.pruneCompleted();
     DXMT9_ASSERT(record.pendingPatchOverlay.empty());
     void* prevPtr = curActive.contents;
     const auto selection = rotateBufferBacking(device, record, completedSeqId, replayCompleted,

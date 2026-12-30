@@ -366,17 +366,15 @@ def d3dbcVsPosTransformFacts (prog : DecodedD3dbc) : VsPosTransform × List Int 
         | some dstTok =>
           let dKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) true
           let dIdx := d3dbcDecodeRegisterIndex dstTok.toNat
-          if dKind == kRegKindConstFloat && dIdx < 256 then
+          if dKind == kRegKindConstFloat && dIdx < 256 && inst.operands.size >= 5 then
             let hasDef' := if st.hasDef.contains dIdx then st.hasDef else dIdx :: st.hasDef
             let defBits' :=
-              if inst.operands.size >= 5 then
-                (dIdx, [
-                  (inst.operands.getD 1 0).toNat,
-                  (inst.operands.getD 2 0).toNat,
-                  (inst.operands.getD 3 0).toNat,
-                  (inst.operands.getD 4 0).toNat
-                ]) :: st.defBits
-              else st.defBits
+              (dIdx, [
+                (inst.operands.getD 1 0).toNat,
+                (inst.operands.getD 2 0).toNat,
+                (inst.operands.getD 3 0).toNat,
+                (inst.operands.getD 4 0).toNat
+              ]) :: st.defBits
             { st with hasDef := hasDef', defBits := defBits' }
           else st
         | none => st

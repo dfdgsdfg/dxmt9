@@ -420,7 +420,7 @@ def canBridgeUploadGapInOrder (prevFeedsCur gapOnlyStateOrPureBufUpload : Bool) 
 `0 = HitSlice`, `1 = FailClosed`, `2 = ClampAndContinue`, `3 = DisjointContinue`. -/
 def evalPendingUploadRangeLookup
     (byteOffset copyDst copySize : Nat) (isDiscardFull : Bool) : Nat :=
-  if copySize > 0 && byteOffset >= copyDst && byteOffset < copyDst + copySize then 0
+  if copySize > 0 && byteOffset >= copyDst && byteOffset - copyDst < copySize then 0
   else if isDiscardFull then 1
   else if copySize > 0 && byteOffset < copyDst then 2
   else 3
@@ -455,7 +455,8 @@ theorem pendingUploadLookup_hit_in_range
     (hGe : dst ≤ off) (hLt : off < dst + sz) :
     evalPendingUploadRangeLookup off dst sz d = 0 := by
   unfold evalPendingUploadRangeLookup
-  simp [hSz, hGe, hLt]
+  have hSub : off - dst < sz := by omega
+  simp [hSz, hGe, hSub]
 
 /-! ### Vertex Shader Position Transform Kind Classification -/
 

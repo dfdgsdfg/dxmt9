@@ -258,6 +258,97 @@ theorem hresult_codec_roundtrip_and_fail_closed (s : Dxmt9Status) (raw : Nat) :
     repeat (split; · decide)
     decide
 
+-- ============================================================================
+-- F-TRACE-2.1: Trigger Hysteresis, Cooldown, Budget & Non-Interference
+-- ============================================================================
+
+def triggerRefreshBudgetNs (refreshHz : Nat) : Nat :=
+  1000000000 / (if refreshHz == 0 then 60 else refreshHz)
+
+def triggerCompareValue (observed threshold modeCode : Nat) : Bool :=
+  if modeCode == 0 || modeCode == 2 || modeCode == 4 then
+    observed > threshold
+  else if modeCode == 1 || modeCode == 3 then
+    observed >= threshold
+  else
+    false
+
+def triggerCanFireNow (fires maxFires nowNs lastFireNs cooldownMs : Nat) : Bool :=
+  fires < maxFires &&
+    (fires == 0 || cooldownMs == 0 ||
+      (nowNs >= lastFireNs && nowNs - lastFireNs >= cooldownMs * 1000000))
+
+def triggerNextStreak (matched : Bool) (prevStreak : Nat) : Nat :=
+  if matched then
+    if prevStreak < 0xFFFFFFFF then prevStreak + 1 else prevStreak
+  else
+    0
+
+def triggerShouldFireOnStreak (nextStreak consecutiveFrames : Nat) : Bool :=
+  nextStreak >= (if consecutiveFrames == 0 then 1 else consecutiveFrames)
+
+/-- Negative control: trigger guard omitting cooldown enforcement. -/
+def buggyTriggerCanFireIgnoringCooldown (fires maxFires : Nat) : Bool :=
+  fires < maxFires
+
+/-- Theorem 7 (`F-TRACE-2.1`): Firing a trigger rule never exceeds `maxFires`. -/
+theorem trigger_never_exceeds_max_fires
+    (fires maxFires nowNs lastFireNs cooldownMs : Nat)
+    (h : triggerCanFireNow fires maxFires nowNs lastFireNs cooldownMs = true) :
+    fires + 1 ≤ maxFires := by
+  unfold triggerCanFireNow at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  omega
+
+/-- Theorem 8 (`F-TRACE-2.1`): After the first fire, a rule with positive cooldown
+    never fires inside `cooldownMs` milliseconds (or if the clock moved backwards). -/
+theorem trigger_respects_cooldown
+    (fires maxFires nowNs lastFireNs cooldownMs : Nat)
+    (hFired : 0 < fires) (hCool : 0 < cooldownMs)
+    (h : triggerCanFireNow fires maxFires nowNs lastFireNs cooldownMs = true) :
+    lastFireNs ≤ nowNs ∧ cooldownMs * 1000000 ≤ nowNs - lastFireNs := by
+  unfold triggerCanFireNow at h
+  have hf0 : (fires == 0) = false := by simp; omega
+  have hc0 : (cooldownMs == 0) = false := by simp; omega
+  simp only [hf0, hc0, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.2.1, h.2.2⟩
+
+/-- Theorem 9 (`F-TRACE-2.1`): A non-matching sample resets the hysteresis streak to 0,
+    and `triggerShouldFireOnStreak` never fires on a zero streak. -/
+theorem trigger_hysteresis_resets_on_mismatch (prevStreak consecutiveFrames : Nat) :
+    triggerNextStreak false prevStreak = 0 ∧
+    triggerShouldFireOnStreak (triggerNextStreak false prevStreak) consecutiveFrames = false := by
+  refine ⟨rfl, ?_⟩
+  unfold triggerNextStreak triggerShouldFireOnStreak
+  cases consecutiveFrames <;> simp
+
+/-- Theorem 10 (`F-TRACE-2.1`): Refresh budget is strictly positive for all sane refresh
+    rates (<= 1,000,000,000 Hz, including 0 fallback to 60 Hz), and trigger evaluation
+    never interferes with engine state transitions (`runObserved`). -/
+theorem trigger_refresh_budget_positive_and_non_interference {E Ev : Type}
+    (refreshHz : Nat) (hHz : refreshHz ≤ 1000000000)
+    (stepEngine : E → Ev → E) (e0 : E) (obs1 obs2 : ObserverState) (evs : List Ev) :
+    0 < triggerRefreshBudgetNs refreshHz ∧
+    (runObserved stepEngine (e0, obs1) evs).1 = (runObserved stepEngine (e0, obs2) evs).1 := by
+  constructor
+  · unfold triggerRefreshBudgetNs
+    split
+    · decide
+    · rename_i hne
+      have hpos : 0 < refreshHz := by
+        cases refreshHz with
+        | zero => simp at hne
+        | succ n => omega
+      exact Nat.div_pos hHz hpos
+  · exact (tracing_observer_non_interference stepEngine e0 obs1 obs2 evs).2
+
+/-- Theorem 11 (`F-TRACE-2.1` negative control): Omitting cooldown lets a rule refire
+    immediately at `nowNs = lastFireNs` while `triggerCanFireNow` rejects it. -/
+theorem buggy_trigger_ignoring_cooldown_refuted :
+    triggerCanFireNow 1 2 5000000 5000000 10 = false ∧
+    buggyTriggerCanFireIgnoringCooldown 1 2 = true := by
+  decide
+
 /-- Theorem 7 (`F-CORE-4.2`): Failed `HRESULT` calls leave both shadow state and caller
     out-pointer completely untouched (fail-closed atomicity). -/
 theorem fail_closed_api_preserves_state_and_out_ptr {S : Type}

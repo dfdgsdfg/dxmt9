@@ -1,5 +1,7 @@
 #pragma once
 
+// @formal-binding: domain=tracing tla=formal/tla/tracing/TracingTriggerSidecar.tla
+
 #include "trigger_policy.hpp"
 
 #include <atomic>

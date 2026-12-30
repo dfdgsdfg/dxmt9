@@ -631,24 +631,27 @@ Traceability: `R-HARN-TRACE-2.1`–`2.3`, `R-HARN-TRACE-3.1`–`3.4`,
   *Exclusions:* Disk I/O faults, OS clock drift jitter, and Perfetto protobuf
   wire bytes remain in native/script tests.
 
-### 19.2 Trigger Hysteresis, Control-Plane Isolation & Sidecar Lifecycle (`F-TRACE-2`, planned)
+### 19.2 Trigger Hysteresis, Control-Plane Isolation & Sidecar Lifecycle (`F-TRACE-2`)
 
 Traceability: `R-HARN-TRACE-20.2`–`20.4`, `R-HARN-TRACE-20.6`,
 [triggers spec](triggers/spec.md).
 
 - **F-TRACE-2.1 (Trigger Hysteresis, Cooldown, Budget & Non-Interference)**:
-  A planned Lean 4 specification and generated predicate table MUST formalize
-  trigger evaluation (`consecutive_frames`, `cooldown_ms`, `max_fires`,
-  `refresh_budget_ratio_gt`) and prove that firing a rule never exceeds
-  `max_fires`, never fires inside `cooldown_ms`, resets hysteresis on a
+  Verified Lean 4 specification (`Dxmt9Semantics.TracingHresultSemantics`) and
+  generated predicate header
+  (`src/dxmt9/tracing/generated/dxmt9_tracing_policy_tables.generated.hpp`)
+  formalizing trigger evaluation (`consecutive_frames`, `cooldown_ms`,
+  `max_fires`, `refresh_budget_ratio_gt`) and proving that firing a rule never
+  exceeds `max_fires`, never fires inside `cooldown_ms`, resets hysteresis on a
   non-matching sample, and never mutates rendering/Present outcomes.
   *Exclusions:* OS clock jitter, GPU driver callback timing, and socket I/O
   remain in native/script tests.
 - **F-TRACE-2.2 (Triggered Session Rearm & Windowed Sidecar Save Safety)**:
-  A planned TLA+ model (with named negative controls) MUST verify triggered
-  `Armed -> Collecting` transitions, multi-fire rearm quiescence alongside
-  `SessionQuarantine`, and external `xctrace` `window-pretrigger` states so no
-  append-after-seal, double-arm, or `complete` seal after an interrupted
+  Verified TLA+ model (`formal/tla/tracing/TracingTriggerSidecar.tla`, with 3
+  named negative controls) checking triggered `Armed -> Collecting -> Closing -> Sealed`
+  transitions, multi-fire rearm quiescence alongside `SessionQuarantine`, and
+  external `xctrace` `window-pretrigger` states so no append-after-seal,
+  double-fire, rearm while quarantined, or `complete` seal after an interrupted
   `SIGINT` trim is reachable.
   *Exclusions:* `xctrace` internal trim latency and macOS scheduler timing
   remain in sidecar integration tests.

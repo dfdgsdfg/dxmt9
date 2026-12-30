@@ -231,8 +231,19 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         std::lock_guard flushLock(dev->managedPatchFlushMutex);
         dev->managedPatchFlushContended.store(false, std::memory_order_release);
         std::lock_guard dirtyLock(dev->dirtyManagedPatchesMutex);
-        // C24: apply any deferred MANAGED buffer patches to CPU backing while
-        // the worker is stopped and GPU is idle instead of discarding writes.
+        // C24/H9: apply both sealed deferred and unsealed dirty MANAGED buffer
+        // patches to CPU backing while the worker is stopped and GPU is idle.
+        for (D9CBuffer* b : dev->dirtyManagedPatchBuffers) {
+          if (!b) continue;
+          b->inDeviceDirtyManagedList = false;
+          if (!b->obj || b->managedDirtyRanges.empty()) continue;
+          const auto payload = b->managedDirtyRanges.takeCoalescedPayload();
+          if (!payload || payload->slices.empty() || payload->bytes.empty()) continue;
+          if (const auto u = b->obj->backend()) {
+            (void)u->applyManagedBufferPatchCpu(b->obj->handle(), payload->slices, payload->bytes);
+          }
+        }
+        dev->dirtyManagedPatchBuffers.clear();
         for (const auto& pf : dev->deferredManagedPatchFlushes) {
           if (!pf.obj || !pf.payload || pf.payload->slices.empty() || pf.payload->bytes.empty()) {
             continue;
@@ -243,8 +254,7 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
           }
         }
         dev->deferredManagedPatchFlushes.clear();
-        dev->hasDirtyManagedPatches.store(!dev->dirtyManagedPatchBuffers.empty(),
-                                          std::memory_order_release);
+        dev->hasDirtyManagedPatches.store(false, std::memory_order_release);
       }
       auto* cmdHdr = dev->sharedCommandRing ? dev->sharedCommandRing->header : nullptr;
       auto* uploadHdr = dev->sharedUploadRing ? dev->sharedUploadRing->header : nullptr;

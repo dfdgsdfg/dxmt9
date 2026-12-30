@@ -609,6 +609,13 @@ lean_module = "Dxmt9Semantics.D3dbcTexSampleSemantics"
 requirements = ["F-SHADER-2.1"]
 
 [[generated_header]]
+key = "policy_tables"
+target = "src/dxmt9/metal_base/generated/dxmt9_policy_tables.generated.hpp"
+domain = "resources"
+lean_module = "Dxmt9Lifetime.Lifetime"
+requirements = ["R-VERIF-10.6", "R-VERIF-10.7", "R-VERIF-18.3"]
+
+[[generated_header]]
 key = "state_tables"
 target = "src/dxmt9/metal_base/generated/dxmt9_state_tables.generated.hpp"
 domain = "formats"
@@ -634,7 +641,7 @@ key = "tracing_policy_tables"
 target = "src/dxmt9/tracing/generated/dxmt9_tracing_policy_tables.generated.hpp"
 domain = "tracing"
 lean_module = "Dxmt9Semantics.TracingHresultSemantics"
-requirements = ["F-TRACE-1.2", "F-TRACE-1.3"]
+requirements = ["F-TRACE-1.2", "F-TRACE-1.3", "F-TRACE-2.1"]
 
 [[generated_header]]
 key = "sm3_varying"
@@ -956,6 +963,8 @@ bound_sources = [
   "src/d3d9/wire/d3d9_uma_const_ring.hpp",
   "src/dxmt9/metal/abi/dxmt9_bump_ring_policy.hpp",
   "src/dxmt9/metal/abi/dxmt9_deferred_cb_policy.hpp",
+  "src/dxmt9/metal/abi/dxmt9_shared_ring_spin_policy.hpp",
+  "src/dxmt9/metal/abi/dxmt9_zero_work_elision_policy.hpp",
   "src/dxmt9/resources/policy/dxmt9_managed_mutation_lease.hpp",
   "src/d3d9/pe/recorder/d3d9_pe_command_prefix.hpp",
 ]
@@ -1314,7 +1323,7 @@ exclusions = ["BCn hardware decode precision", "MSAA sample placement"]
 [[domain]]
 name = "tracing"
 spec = "specs/tracing/requirements.md"
-requirements = ["F-TRACE-1.1", "F-TRACE-1.2", "F-TRACE-1.3", "F-CORE-4.2", "R-HARN-TRACE-1"]
+requirements = ["F-TRACE-1.1", "F-TRACE-1.2", "F-TRACE-1.3", "F-TRACE-2.1", "F-TRACE-2.2", "F-CORE-4.2", "R-HARN-TRACE-1"]
 lean_modules = ["Dxmt9Semantics.TracingHresultSemantics"]
 tla_domain = "tracing"
 generated_headers = ["src/dxmt9/tracing/generated/dxmt9_tracing_policy_tables.generated.hpp"]
@@ -1322,6 +1331,8 @@ bound_sources = [
   "src/dxmt9/tracing/gpu_retirement_state.hpp",
   "src/dxmt9/tracing/session_state.hpp",
   "src/dxmt9/tracing/batch_transport.hpp",
+  "src/dxmt9/tracing/trigger_policy.hpp",
+  "src/dxmt9/tracing/dxmt9_trace_triggers.hpp",
 ]
 verification_tests = ["dxmt9-tracing-lifecycle-binding", "dxmt9-tracing-gpu-retirement-binding", "dxmt9-semantics-lean-differential-spec"]
 gpu_oracles = []

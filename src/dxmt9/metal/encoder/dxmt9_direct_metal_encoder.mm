@@ -1,7 +1,7 @@
 #import <Metal/Metal.h>
 
 #include "metal/encoder/dxmt9_direct_metal_backend_internal.hpp"
-#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
+#include "metal/abi/dxmt9_zero_work_elision_policy.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "present/wsi/dxmt9_presenter.hpp"
 #include "metal/abi/dxmt9_direct_wire_error.hpp"
@@ -117,6 +117,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
     cachedPsRef_ = nullptr;
     cachedVsUsage_ = nullptr;
     cachedPsUsage_ = nullptr;
+    shaderSamplerMaskCache_.fill({});
     cachedShaderUsageGen_ = shaderUsageCache_.generation();
     cachedDeclSnapshot_ = {};
     cachedDeclPreTransformed_ = false;

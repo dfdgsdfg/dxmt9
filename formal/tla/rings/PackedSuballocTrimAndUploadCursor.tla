@@ -25,7 +25,8 @@ CONSTANTS
   FaultNonDeferredOvertakesDeferred,
   FaultPartialPatchSkipWait,
   FaultOverlayReadsOldest,
-  FaultFlushPatchAheadOfChunk
+  FaultFlushPatchAheadOfChunk,
+  FaultNonAtomicOverlayHandoff
 
 ASSUME UploadCap \in Nat /\ UploadCap >= 2
 ASSUME MaxSeq \in Nat /\ MaxSeq >= 3
@@ -37,6 +38,7 @@ ASSUME FaultNonDeferredOvertakesDeferred \in BOOLEAN
 ASSUME FaultPartialPatchSkipWait \in BOOLEAN
 ASSUME FaultOverlayReadsOldest \in BOOLEAN
 ASSUME FaultFlushPatchAheadOfChunk \in BOOLEAN
+ASSUME FaultNonAtomicOverlayHandoff \in BOOLEAN
 
 PackedSlots == {0, 1}
 TrimSlots == {0, 1, 2}
@@ -403,11 +405,13 @@ SubmitOrderedManagedPartialPatch(v) ==
          cpuObserved ==
            IF FaultPartialPatchSkipWait
            THEN managedMemHi
+           ELSE IF FaultNonAtomicOverlayHandoff /\ Len(orderedPatches) > 0
+           THEN IF Len(pendingPatches) > 0 THEN pendingPatches[Len(pendingPatches)] ELSE managedMemHi
            ELSE IF FaultOverlayReadsOldest
            THEN oldestKnown
            ELSE newestKnown
-         dataRace == FaultPartialPatchSkipWait /\
-                     (Len(pendingPatches) > 0 \/ Len(orderedPatches) > 0)
+         dataRace == (FaultPartialPatchSkipWait /\
+                      (Len(pendingPatches) > 0 \/ Len(orderedPatches) > 0))
          sawStale == (cpuObserved # managedLogicalHi)
      IN /\ orderedPatches' = Append(orderedPatches, [afterSeq |-> ringProdSeq, val |-> v])
         /\ managedLogicalHi' = v

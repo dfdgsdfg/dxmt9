@@ -98,7 +98,7 @@ struct D3D9PeQueryContext {
   const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
   bool RequestSharedRingFlushForChild() noexcept;
   bool RequestSharedRingFlushForQueryForChild() noexcept;
-  void TryPrePublishPendingChunkForQueryForChild() noexcept;
+  [[nodiscard]] HRESULT TryPrePublishPendingChunkForQueryForChild() noexcept;
   HRESULT TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
                                    std::uint32_t issueEpoch) noexcept;
   HRESULT AppendQueryIssueForChild(std::uint32_t, const dxmt9::d3d9::pe::QueryRef&,

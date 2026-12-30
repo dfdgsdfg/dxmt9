@@ -56,38 +56,6 @@ Metal4SyncSubmitResult submitMetal4AndWait(CommandQueue& queue,
   };
 }
 
-class ScopedStaticResidencyPin {
-public:
-  explicit ScopedStaticResidencyPin(ResidencySetTracker* tracker) noexcept : tracker_(tracker) {}
-  ~ScopedStaticResidencyPin() noexcept { releaseAll(); }
-  ScopedStaticResidencyPin(const ScopedStaticResidencyPin&) = delete;
-  ScopedStaticResidencyPin& operator=(const ScopedStaticResidencyPin&) = delete;
-
-  void pin(obj_handle_t handle) noexcept {
-    if (!tracker_ || !handle) return;
-    tracker_->addAllocation(handle);
-    if (count_ < handles_.size()) {
-      handles_[count_++] = handle;
-    }
-  }
-
-  void releaseAll() noexcept {
-    if (!tracker_) {
-      count_ = 0u;
-      return;
-    }
-    for (std::uint8_t i = 0u; i < count_; ++i) {
-      tracker_->removeAllocation(handles_[i]);
-    }
-    count_ = 0u;
-  }
-
-private:
-  ResidencySetTracker* tracker_ = nullptr;
-  std::array<obj_handle_t, 4> handles_{};
-  std::uint8_t count_ = 0u;
-};
-
 }  // namespace
 
 std::optional<metal_base::ScissorRect> clipClearRect(const core::Rect& rect, u32 width,
@@ -118,7 +86,7 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
   bool hasResolve = false;
   bool aliasUsesParentTexture = false;
   bool parentIsHeapBacked = false;
-  obj_handle_t parentHeapHandle = kNullObjHandle;
+  metal_base::MtlHeapHandle parentHeap{};
   {
     auto* surface = pool.findSurface(desc.source.value);
     if (!surface || !surface->texture) {
@@ -142,7 +110,7 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
       if (const auto* parentTex = pool.findTexture(surface->aliasTexture.value)) {
         aliasUsesParentTexture = (parentTex->texture.handle == sourceTexture.handle);
         parentIsHeapBacked = parentTex->isHeapBacked;
-        parentHeapHandle = parentTex->heap.handle;
+        parentHeap = parentTex->heap;
       }
     }
     format = surface->desc.format;
@@ -189,7 +157,7 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
 
   const auto srcResMode = resources::classifyReadbackSourceResidencyMode(
       isAlias, hasResolve, aliasUsesParentTexture, parentIsHeapBacked,
-      parentHeapHandle != kNullObjHandle);
+      parentHeap.handle != kNullObjHandle);
   ScopedStaticResidencyPin staticPin(&queue.residencySet());
   ScopedResidencyPin transientPin(&queue.residencySet());
   switch (srcResMode) {
@@ -197,12 +165,12 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
       staticPin.pin(sourceTexture.handle);
       break;
     case resources::ReadbackSourceResidencyMode::StaticHeap:
-      staticPin.pin(parentHeapHandle);
+      staticPin.pin(parentHeap.handle);
       break;
     case resources::ReadbackSourceResidencyMode::TransientView:
       transientPin.pin(sourceTexture.handle);
-      if (parentIsHeapBacked && parentHeapHandle != kNullObjHandle) {
-        staticPin.pin(parentHeapHandle);
+      if (parentIsHeapBacked && parentHeap.handle != kNullObjHandle) {
+        staticPin.pin(parentHeap.handle);
       }
       break;
   }

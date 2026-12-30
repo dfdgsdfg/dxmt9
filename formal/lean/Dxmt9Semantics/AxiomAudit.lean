@@ -798,6 +798,13 @@ import Dxmt9Semantics
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppSafeBinary_disjoint_unbounded
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppWriteMaskMergeBackprop_disjoint_and_partition
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppSwizzleBackpropMask_zero_on_empty
+
+-- F-TRACE-2.1: Trigger Hysteresis, Cooldown, Budget & Non-Interference
+#print axioms Dxmt9Semantics.TracingHresult.trigger_never_exceeds_max_fires
+#print axioms Dxmt9Semantics.TracingHresult.trigger_respects_cooldown
+#print axioms Dxmt9Semantics.TracingHresult.trigger_hysteresis_resets_on_mismatch
+#print axioms Dxmt9Semantics.TracingHresult.trigger_refresh_budget_positive_and_non_interference
+#print axioms Dxmt9Semantics.TracingHresult.buggy_trigger_ignoring_cooldown_refuted
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppResolveBoundaryAction_exactF16_zero_cast
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppResolveBoundaryAction_same_scalar_keep
 #print axioms Dxmt9Semantics.PpNarrowPolicy.ppResolveBoundaryAction_f16_to_f32_never_clones

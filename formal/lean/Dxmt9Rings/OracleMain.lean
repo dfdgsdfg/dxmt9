@@ -371,14 +371,14 @@ private def handleLine (cmdState : CommandRing.State) (line : String) :
         | _, _, _, _, _, _, _ => (cmdState, some "error bad_args")
       else (cmdState, some "error bad_args")
     | "ren_defer_managed_ingest" =>
-      if toks.size == 8 then
+      if toks.size == 9 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
               parseNat? toks[4]!, parseNat? toks[5]!, parseNat? toks[6]!,
-              parseNat? toks[7]! with
-        | some adm, some mgr, some ns, some ncs, some ro, some bSz, some lSz =>
+              parseNat? toks[7]!, parseNat? toks[8]! with
+        | some adm, some mgr, some ns, some ncs, some ro, some ndtu, some bSz, some lSz =>
           (cmdState, some (boolTo01 (RenameRing.canDeferManagedLockRingIngest
-            (adm != 0) (mgr != 0) (ns != 0) (ncs != 0) (ro != 0) bSz lSz)))
-        | _, _, _, _, _, _, _ => (cmdState, some "error bad_args")
+            (adm != 0) (mgr != 0) (ns != 0) (ncs != 0) (ro != 0) (ndtu != 0) bSz lSz)))
+        | _, _, _, _, _, _, _, _ => (cmdState, some "error bad_args")
       else (cmdState, some "error bad_args")
     | "ren_flush_ordered_patch" =>
       if toks.size == 3 then

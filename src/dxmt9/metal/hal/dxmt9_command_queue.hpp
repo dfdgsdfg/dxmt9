@@ -6,7 +6,7 @@
 #include "metal/state/dxmt9_direct_encode_queue.hpp"
 #include "metal/state/dxmt9_direct_encode_state.hpp"
 #include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
-#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
+#include "metal/abi/dxmt9_zero_work_elision_policy.hpp"
 #include "metal/abi/dxmt9_direct_wire_draw_adapter.hpp"
 #include "metal/abi/dxmt9_direct_wire_query_adapter.hpp"
 #include "metal/hal/dxmt9_metal4_backend.hpp"

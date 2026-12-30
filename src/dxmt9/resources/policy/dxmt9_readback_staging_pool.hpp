@@ -6,7 +6,7 @@
 // buffer pooling and source residency classification. Zero ObjC++, Apple, or
 // Metal runtime header dependencies.
 
-#include "metal_base/generated/dxmt9_state_tables.generated.hpp"
+#include "metal_base/generated/dxmt9_policy_tables.generated.hpp"
 
 #include <array>
 #include <cstddef>
@@ -174,6 +174,27 @@ public:
       plan.slotIndex = bestIdx;
       plan.bucketBytes = slot.capacityBytes;
       return plan;
+    }
+
+    // Pre-check whether evicting completed idle slots can satisfy the budget
+    // before removing any warm idle slot (M2 / TLA+ ReadbackStagingBufferPool).
+    if (!readbackStagingFitsBudget(liveSlotCount_, totalPooledBytes_, bucketBytes)) {
+      std::uint32_t evictableSlots = 0u;
+      std::uint64_t evictableBytes = 0u;
+      for (std::uint32_t i = 0u; i < kReadbackStagingMaxSlots; ++i) {
+        const auto& slot = slots_[i];
+        if (!readbackStagingCanEvictSlot(slot.state, slot.lastUsedSeq, completedSeq)) {
+          continue;
+        }
+        ++evictableSlots;
+        evictableBytes += slot.capacityBytes;
+      }
+      if (evictableSlots > liveSlotCount_ || evictableBytes > totalPooledBytes_ ||
+          !readbackStagingFitsBudget(liveSlotCount_ - evictableSlots,
+                                     totalPooledBytes_ - evictableBytes, bucketBytes)) {
+        ++stats_.transientFallbacks;
+        return plan;
+      }
     }
 
     // Evict oldest completed idle slots until the requested bucket fits within

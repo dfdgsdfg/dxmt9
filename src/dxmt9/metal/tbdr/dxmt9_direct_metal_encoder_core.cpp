@@ -918,11 +918,12 @@ struct DirectMetalEncoder::ChunkSession {
           if (!generated::tbdrCanBridgeUploadGapInOrder(feeds, gapSafe && gapHasUp)) {
             break;
           }
-          if (curLen >= 2u && !islandHasPureBufferUpload && !feeds) break;
           segBeginRec[curLen] = expectedRec;
           islandHasPureBufferUpload = true;
         } else {
-          if (curLen >= 2u && !islandHasPureBufferUpload && curHasUpload && !feeds) {
+          if (curLen >= 2u && !islandHasPureBufferUpload && curHasUpload &&
+              (!feeds ||
+               planShadowPassHoist(allEvents.subspan(islandBegin, curLen)).hoistedPassCount > 0u)) {
             break;
           }
           segBeginRec[curLen] = curEv.firstSegmentRecordIndex;
@@ -1402,6 +1403,36 @@ struct DirectMetalEncoder::ChunkSession {
                     break;
                   }
                   if (rKind == DirectWireOpcodeClass::Draw) {
+                    std::uint8_t inspectRtMask = 0u;
+                    for (std::size_t rtIdx = 0u; rtIdx < inspectState.renderTargets.size();
+                         ++rtIdx) {
+                      if (inspectState.renderTargets[rtIdx]) {
+                        inspectRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
+                      }
+                    }
+                    const std::uint8_t inspectColorMask = computeDrawColorWriteMask(
+                        inspectRtMask, inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE],
+                        inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE1],
+                        inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE2],
+                        inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE3]);
+                    const bool inspectWritesStencil = drawWritesStencilState(
+                        inspectState.renderStates[core::RS_STENCIL_ENABLE] != 0u,
+                        inspectState.renderStates[core::RS_STENCIL_WRITEMASK],
+                        inspectState.renderStates[core::RS_STENCIL_FAIL],
+                        inspectState.renderStates[core::RS_STENCIL_ZFAIL],
+                        inspectState.renderStates[core::RS_STENCIL_PASS],
+                        inspectState.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+                        inspectState.renderStates[core::RS_STENCIL_CCW_FAIL],
+                        inspectState.renderStates[core::RS_STENCIL_CCW_ZFAIL],
+                        inspectState.renderStates[core::RS_STENCIL_CCW_PASS],
+                        inspectState.renderStates[core::RS_CULL_MODE]);
+                    if (isDeadDrawState(
+                            tbdr, inspectRtMask, static_cast<bool>(inspectState.depthStencil),
+                            inspectColorMask, inspectState.renderStates[core::RS_Z_ENABLE] != 0u,
+                            inspectState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
+                            inspectWritesStencil, false)) {
+                      continue;
+                    }
                     if (islandHasUma) {
                       (void)inspectState.materializeAllUmaBanksToShadow(0u);
                       (void)inspectState.materializeAllUmaBanksToShadow(1u);
@@ -1564,6 +1595,36 @@ struct DirectMetalEncoder::ChunkSession {
                           pay, std::span<const DirectWireHandleRef>(chunk.handles)))
                     break;
                   if (rKind == DirectWireOpcodeClass::Draw) {
+                    std::uint8_t inspectRtMask = 0u;
+                    for (std::size_t rtIdx = 0u; rtIdx < inspectState.renderTargets.size();
+                         ++rtIdx) {
+                      if (inspectState.renderTargets[rtIdx]) {
+                        inspectRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
+                      }
+                    }
+                    const std::uint8_t inspectColorMask = computeDrawColorWriteMask(
+                        inspectRtMask, inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE],
+                        inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE1],
+                        inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE2],
+                        inspectState.renderStates[core::RS_COLOR_WRITE_ENABLE3]);
+                    const bool inspectWritesStencil = drawWritesStencilState(
+                        inspectState.renderStates[core::RS_STENCIL_ENABLE] != 0u,
+                        inspectState.renderStates[core::RS_STENCIL_WRITEMASK],
+                        inspectState.renderStates[core::RS_STENCIL_FAIL],
+                        inspectState.renderStates[core::RS_STENCIL_ZFAIL],
+                        inspectState.renderStates[core::RS_STENCIL_PASS],
+                        inspectState.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+                        inspectState.renderStates[core::RS_STENCIL_CCW_FAIL],
+                        inspectState.renderStates[core::RS_STENCIL_CCW_ZFAIL],
+                        inspectState.renderStates[core::RS_STENCIL_CCW_PASS],
+                        inspectState.renderStates[core::RS_CULL_MODE]);
+                    if (isDeadDrawState(
+                            tbdr, inspectRtMask, static_cast<bool>(inspectState.depthStencil),
+                            inspectColorMask, inspectState.renderStates[core::RS_Z_ENABLE] != 0u,
+                            inspectState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
+                            inspectWritesStencil, false)) {
+                      continue;
+                    }
                     if (islandHasUma) {
                       (void)inspectState.materializeAllUmaBanksToShadow(0u);
                       (void)inspectState.materializeAllUmaBanksToShadow(1u);
@@ -1844,9 +1905,18 @@ struct DirectMetalEncoder::ChunkSession {
           std::uint32_t winLen = 2u;
           const std::uint32_t maxWin = std::min<std::uint32_t>(kMaxFusedSubpasses, islandLen - pos);
           while (winLen < maxWin) {
-            SubpassFusionDiagReason nextRej = SubpassFusionDiagReason::None;
-            if (!preFilterFusionPair(islandEvents[pos + winLen - 1u], islandEvents[pos + winLen],
-                                     nextRej)) {
+            bool anyFeedsAndEligible = false;
+            for (std::uint32_t k = 0u; k < winLen; ++k) {
+              if (!subpassFeedsTexture(islandEvents[pos + k], islandEvents[pos + winLen])) {
+                continue;
+              }
+              SubpassFusionDiagReason nextRej = SubpassFusionDiagReason::None;
+              if (preFilterFusionPair(islandEvents[pos + k], islandEvents[pos + winLen], nextRej)) {
+                anyFeedsAndEligible = true;
+                break;
+              }
+            }
+            if (!anyFeedsAndEligible) {
               break;
             }
             ++winLen;

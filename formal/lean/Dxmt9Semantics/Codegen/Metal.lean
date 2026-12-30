@@ -316,6 +316,178 @@ private def emitPixelFormatCase (name : String) (f : D3dFormat) : List String :=
     , s!"                                          : {cppPixelFormat pfFF};"
     ]
 
+def emitPolicyTablesHeader : String :=
+  joinLines <|
+    banner "formal/lean/Dxmt9{Lifetime/Lifetime,Rings/{RenameRing,CommandRing},Query/ReplayReceipt}.lean" ++
+    [ ""
+    , "#include <cstdint>"
+    , ""
+    , "namespace dxmt9::convert::generated {"
+    , ""
+    , "// W1.4: Unified resource retirement predicates (Dxmt9Lifetime.Lifetime)."
+    , dxmt9_cpp_fn% Dxmt9Lifetime.isResourceRetired
+        as "isResourceRetired"
+        (lastUsedSeqId : "std::uint64_t", completedSeqId : "std::uint64_t",
+         replayResident : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.canReclaimRetiredRecord
+        as "canReclaimRetiredRecord"
+        (destroyPending : "bool", lastUsedSeqId : "std::uint64_t",
+         completedSeqId : "std::uint64_t", replayResident : "bool") -> "bool"
+        using (Dxmt9Lifetime.isResourceRetired => "isResourceRetired")
+    , ""
+    , "// Readback staging buffer pool & source residency policy (Dxmt9Lifetime.Lifetime)."
+    , s!"inline constexpr std::uint64_t kReadbackStagingMinSlotBytes = {Dxmt9Lifetime.kReadbackStagingMinSlotBytes}ull;"
+    , s!"inline constexpr std::uint64_t kReadbackStagingMaxPooledBytes = {Dxmt9Lifetime.kReadbackStagingMaxPooledBytes}ull;"
+    , s!"inline constexpr std::uint64_t kReadbackStagingMaxTotalBytes = {Dxmt9Lifetime.kReadbackStagingMaxTotalBytes}ull;"
+    , s!"inline constexpr std::uint32_t kReadbackStagingMaxSlots = {Dxmt9Lifetime.kReadbackStagingMaxSlots}u;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingBucketBytes
+        as "readbackStagingBucketBytes"
+        (requestedBytes : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingSlotCanReuse
+        as "readbackStagingSlotCanReuse"
+        (stateCode : "std::uint32_t", slotCapacityBytes : "std::uint64_t",
+         bucketBytes : "std::uint64_t", lastUsedSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingReleaseNextState
+        as "readbackStagingReleaseNextState"
+        (submittedSeq : "std::uint64_t", gpuCompleted : "bool") -> "std::uint8_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingCanReclaimRetired
+        as "readbackStagingCanReclaimRetired"
+        (stateCode : "std::uint32_t", retireAfterSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingCanEvictSlot
+        as "readbackStagingCanEvictSlot"
+        (stateCode : "std::uint32_t", lastUsedSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingFitsBudget
+        as "readbackStagingFitsBudget"
+        (liveSlots : "std::uint32_t", totalPooledBytes : "std::uint64_t",
+         bucketBytes : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackSourceResidencyMode
+        as "readbackSourceResidencyMode"
+        (isAlias : "bool", hasResolve : "bool", aliasUsesParentTexture : "bool",
+         parentIsHeapBacked : "bool", hasParentHeap : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.canCoalesceStagedRangeFlat
+        as "canCoalesceStagedRange"
+        (prevObj : "std::uint64_t", prevGen : "std::uint32_t",
+         prevDstOff : "std::uint32_t", prevSrcOff : "std::uint32_t",
+         prevSize : "std::uint32_t",
+         nextObj : "std::uint64_t", nextGen : "std::uint32_t",
+         nextDstOff : "std::uint32_t", nextSrcOff : "std::uint32_t",
+         nextFlags : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.requiresChunkSealBeforeStagedLock
+        as "requiresChunkSealBeforeStagedLock"
+        (isDiscard : "bool", referencedInPendingChunk : "bool") -> "bool"
+    , ""
+    , "struct PackedDirectRingLayout {"
+    , "  bool packed = false;"
+    , "  std::uint32_t subStride = 0u;"
+    , "  std::uint64_t totalBackingBytes = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.computePackedDirectRingLayout
+        as "computePackedDirectRingLayout"
+        (descSize : "std::uint64_t", requestedSlabs : "std::uint32_t") -> "PackedDirectRingLayout"
+        structs (Dxmt9Rings.RenameRing.PackedDirectRingLayout.mk => "PackedDirectRingLayout"
+                   ["bool", "std::uint32_t", "std::uint64_t"])
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.preferredDirectRingSlabs
+        as "preferredDirectRingSlabs"
+        (size : "std::uint64_t") -> "std::uint32_t"
+        wide64
+    , ""
+    , s!"inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxBytes}ull;"
+    , s!"inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxEntries}u;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch
+        as "shouldUseManagedPartialGpuPatch"
+        (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",
+         activeBusy : "bool") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.planManagedUmaLockActionCode
+        as "planManagedUmaLockActionCode"
+        (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",
+         readOnly : "bool", activeBusy : "bool",
+         pendingPatchCount : "std::uint32_t", pendingPatchBytes : "std::uint64_t",
+         lockOverlapsPending : "bool") -> "std::uint8_t"
+        using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest
+        as "canDeferManagedLockRingIngest"
+        (allowDirectMapping : "bool", isManaged : "bool",
+         notShared : "bool", noCpuStorage : "bool",
+         isReadOnly : "bool", notDrawTimeUpload : "bool",
+         bufferSize : "std::uint64_t", lockSize : "std::uint64_t") -> "bool"
+        using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.shouldFlushOrderedManagedPatchBeforeSlot
+        as "shouldFlushOrderedManagedPatchBeforeSlot"
+        (patchAfterProducerSeq : "std::uint64_t", nextSlotSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.deferredCbWaitTimeoutMs
+        as "deferredCbWaitTimeoutMs"
+        (hasDeferredChunk : "bool", hasOpenRenderPass : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode
+        as "classifyDeferredCbPostChunkActionCode"
+        (passOpen : "bool", passesInOpenCb : "std::uint32_t",
+         inPassQueriesInOpenCb : "std::uint32_t", hasNextWireChunkReady : "bool",
+         hasInFlightGpuPresents : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.stepSpinMissStreak
+        as "stepSpinMissStreak"
+        (streak : "std::uint32_t", hit : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.sharedRingSpinWindowUs
+        as "sharedRingSpinWindowUs"
+        (streak : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.canElideZeroWorkTailCb
+        as "canElideZeroWorkTailCb"
+        (isTail : "bool", hasPresent : "bool", stagedPresentPending : "bool",
+         renderPassOpen : "bool", activeCbHasEncodedWork : "bool",
+         hasPendingCommitBatch : "bool", hasDeferredResources : "bool",
+         hasPendingInitializerUploads : "bool", hasInFlightOrphanBlit : "bool",
+         hasPendingRingSpans : "bool") -> "bool"
+    , ""
+    , "struct ZeroWorkWaterlineStep {"
+    , "  bool canAdvanceNow = false;"
+    , "  std::uint64_t nextCompletedSeq = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.resolveZeroWorkWaterlineStep
+        as "resolveZeroWorkWaterlineStep"
+        (completedSeq : "std::uint64_t", depSeq : "std::uint64_t",
+         targetSeq : "std::uint64_t", terminalFailed : "bool") -> "ZeroWorkWaterlineStep"
+        structs (Dxmt9Query.ZeroWorkWaterlineStep.mk => "ZeroWorkWaterlineStep"
+                   ["bool", "std::uint64_t"])
+        wide64
+    , ""
+    , "}  // namespace dxmt9::convert::generated"
+    ]
+
 def emitStateTablesHeader : String :=
   let compareRows : List String :=
     (List.range 9).map fun i =>
@@ -390,6 +562,7 @@ def emitStateTablesHeader : String :=
     [ ""
     , "#include \"dxmt9/core_constants.hpp\""
     , "#include \"metal_base/dxmt9_metal_types.hpp\""
+    , "#include \"metal_base/generated/dxmt9_policy_tables.generated.hpp\""
     , ""
     , "#include <algorithm>"
     , "#include <array>"
@@ -602,64 +775,6 @@ def emitStateTablesHeader : String :=
                Dxmt9Semantics.Coord.MetalDepthFmt.depth32Float => "metal_base::PixelFormat::Depth32Float",
                Dxmt9Semantics.Coord.MetalDepthFmt.depth32FloatStencil8 => "metal_base::PixelFormat::Depth32Float_Stencil8")
         default "0u"
-    , ""
-    , "// W1.4: Unified resource retirement predicates (Dxmt9Lifetime.Lifetime)."
-    , dxmt9_cpp_fn% Dxmt9Lifetime.isResourceRetired
-        as "isResourceRetired"
-        (lastUsedSeqId : "std::uint64_t", completedSeqId : "std::uint64_t",
-         replayResident : "bool") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.canReclaimRetiredRecord
-        as "canReclaimRetiredRecord"
-        (destroyPending : "bool", lastUsedSeqId : "std::uint64_t",
-         completedSeqId : "std::uint64_t", replayResident : "bool") -> "bool"
-        using (Dxmt9Lifetime.isResourceRetired => "isResourceRetired")
-    , ""
-    , "// Readback staging buffer pool & source residency policy (Dxmt9Lifetime.Lifetime)."
-    , s!"inline constexpr std::uint64_t kReadbackStagingMinSlotBytes = {Dxmt9Lifetime.kReadbackStagingMinSlotBytes}ull;"
-    , s!"inline constexpr std::uint64_t kReadbackStagingMaxPooledBytes = {Dxmt9Lifetime.kReadbackStagingMaxPooledBytes}ull;"
-    , s!"inline constexpr std::uint64_t kReadbackStagingMaxTotalBytes = {Dxmt9Lifetime.kReadbackStagingMaxTotalBytes}ull;"
-    , s!"inline constexpr std::uint32_t kReadbackStagingMaxSlots = {Dxmt9Lifetime.kReadbackStagingMaxSlots}u;"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingBucketBytes
-        as "readbackStagingBucketBytes"
-        (requestedBytes : "std::uint64_t") -> "std::uint64_t"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingSlotCanReuse
-        as "readbackStagingSlotCanReuse"
-        (stateCode : "std::uint32_t", slotCapacityBytes : "std::uint64_t",
-         bucketBytes : "std::uint64_t", lastUsedSeq : "std::uint64_t",
-         completedSeq : "std::uint64_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingReleaseNextState
-        as "readbackStagingReleaseNextState"
-        (submittedSeq : "std::uint64_t", gpuCompleted : "bool") -> "std::uint8_t"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingCanReclaimRetired
-        as "readbackStagingCanReclaimRetired"
-        (stateCode : "std::uint32_t", retireAfterSeq : "std::uint64_t",
-         completedSeq : "std::uint64_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingCanEvictSlot
-        as "readbackStagingCanEvictSlot"
-        (stateCode : "std::uint32_t", lastUsedSeq : "std::uint64_t",
-         completedSeq : "std::uint64_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingFitsBudget
-        as "readbackStagingFitsBudget"
-        (liveSlots : "std::uint32_t", totalPooledBytes : "std::uint64_t",
-         bucketBytes : "std::uint64_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackSourceResidencyMode
-        as "readbackSourceResidencyMode"
-        (isAlias : "bool", hasResolve : "bool", aliasUsesParentTexture : "bool",
-         parentIsHeapBacked : "bool", hasParentHeap : "bool") -> "std::uint8_t"
     , ""
     , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
     , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
@@ -884,106 +999,6 @@ def emitStateTablesHeader : String :=
         as "isPooledSegmentExpired"
         (completedSeq : "std::uint64_t", retiredSeq : "std::uint64_t",
          idleTtlSeqs : "std::uint64_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.canCoalesceStagedRangeFlat
-        as "canCoalesceStagedRange"
-        (prevObj : "std::uint64_t", prevGen : "std::uint32_t",
-         prevDstOff : "std::uint32_t", prevSrcOff : "std::uint32_t",
-         prevSize : "std::uint32_t",
-         nextObj : "std::uint64_t", nextGen : "std::uint32_t",
-         nextDstOff : "std::uint32_t", nextSrcOff : "std::uint32_t",
-         nextFlags : "std::uint32_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.requiresChunkSealBeforeStagedLock
-        as "requiresChunkSealBeforeStagedLock"
-        (isDiscard : "bool", referencedInPendingChunk : "bool") -> "bool"
-    , ""
-    , "struct PackedDirectRingLayout {"
-    , "  bool packed = false;"
-    , "  std::uint32_t subStride = 0u;"
-    , "  std::uint64_t totalBackingBytes = 0u;"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.computePackedDirectRingLayout
-        as "computePackedDirectRingLayout"
-        (descSize : "std::uint64_t", requestedSlabs : "std::uint32_t") -> "PackedDirectRingLayout"
-        structs (Dxmt9Rings.RenameRing.PackedDirectRingLayout.mk => "PackedDirectRingLayout"
-                   ["bool", "std::uint32_t", "std::uint64_t"])
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.preferredDirectRingSlabs
-        as "preferredDirectRingSlabs"
-        (size : "std::uint64_t") -> "std::uint32_t"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch
-        as "shouldUseManagedPartialGpuPatch"
-        (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",
-         activeBusy : "bool") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.planManagedUmaLockActionCode
-        as "planManagedUmaLockActionCode"
-        (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",
-         readOnly : "bool", activeBusy : "bool",
-         pendingPatchCount : "std::uint32_t", pendingPatchBytes : "std::uint64_t",
-         lockOverlapsPending : "bool") -> "std::uint8_t"
-        using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest
-        as "canDeferManagedLockRingIngest"
-        (allowDirectMapping : "bool", isManaged : "bool",
-         notShared : "bool", noCpuStorage : "bool",
-         isReadOnly : "bool", bufferSize : "std::uint64_t",
-         lockSize : "std::uint64_t") -> "bool"
-        using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.shouldFlushOrderedManagedPatchBeforeSlot
-        as "shouldFlushOrderedManagedPatchBeforeSlot"
-        (patchAfterProducerSeq : "std::uint64_t", nextSlotSeq : "std::uint64_t") -> "bool"
-        wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.deferredCbWaitTimeoutMs
-        as "deferredCbWaitTimeoutMs"
-        (hasDeferredChunk : "bool", hasOpenRenderPass : "bool") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode
-        as "classifyDeferredCbPostChunkActionCode"
-        (passOpen : "bool", passesInOpenCb : "std::uint32_t",
-         inPassQueriesInOpenCb : "std::uint32_t", hasNextWireChunkReady : "bool",
-         hasInFlightGpuPresents : "bool") -> "std::uint8_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.stepSpinMissStreak
-        as "stepSpinMissStreak"
-        (streak : "std::uint32_t", hit : "bool") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.sharedRingSpinWindowUs
-        as "sharedRingSpinWindowUs"
-        (streak : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Query.canElideZeroWorkTailCb
-        as "canElideZeroWorkTailCb"
-        (isTail : "bool", hasPresent : "bool", stagedPresentPending : "bool",
-         renderPassOpen : "bool", activeCbHasEncodedWork : "bool",
-         hasPendingCommitBatch : "bool", hasDeferredResources : "bool",
-         hasPendingInitializerUploads : "bool", hasInFlightOrphanBlit : "bool",
-         hasPendingRingSpans : "bool") -> "bool"
-    , ""
-    , "struct ZeroWorkWaterlineStep {"
-    , "  bool canAdvanceNow = false;"
-    , "  std::uint64_t nextCompletedSeq = 0u;"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Query.resolveZeroWorkWaterlineStep
-        as "resolveZeroWorkWaterlineStep"
-        (completedSeq : "std::uint64_t", depSeq : "std::uint64_t",
-         targetSeq : "std::uint64_t", terminalFailed : "bool") -> "ZeroWorkWaterlineStep"
-        structs (Dxmt9Query.ZeroWorkWaterlineStep.mk => "ZeroWorkWaterlineStep"
-                   ["bool", "std::uint64_t"])
         wide64
     , ""
     , "}  // namespace dxmt9::convert::generated"
@@ -2030,7 +2045,7 @@ def emitPipelinePolicyTablesHeader : String :=
 
 def emitTracingPolicyTablesHeader : String :=
   joinLines <|
-    banner "Dxmt9Semantics.TracingHresultSemantics (F-TRACE-1.2..1.3)" ++
+    banner "Dxmt9Semantics.TracingHresultSemantics (F-TRACE-1.2..1.3, F-TRACE-2.1)" ++
     [ ""
     , "#include <cstdint>"
     , ""
@@ -2044,6 +2059,31 @@ def emitTracingPolicyTablesHeader : String :=
     , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.canEvictTraceArtifact
         as "canEvictTraceArtifact"
         (refCount : "std::uint32_t", liveOwner : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerRefreshBudgetNs
+        as "triggerRefreshBudgetNs"
+        (refreshHz : "std::uint32_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerCompareValue
+        as "triggerCompareValue"
+        (observed : "std::uint64_t", threshold : "std::uint64_t",
+         modeCode : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerCanFireNow
+        as "triggerCanFireNow"
+        (fires : "std::uint32_t", maxFires : "std::uint32_t",
+         nowNs : "std::uint64_t", lastFireNs : "std::uint64_t",
+         cooldownMs : "std::uint32_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerNextStreak
+        as "triggerNextStreak"
+        (matched : "bool", prevStreak : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.TracingHresult.triggerShouldFireOnStreak
+        as "triggerShouldFireOnStreak"
+        (nextStreak : "std::uint32_t", consecutiveFrames : "std::uint32_t") -> "bool"
     , ""
     , "}  // namespace dxmt9::tracing::generated"
     ]

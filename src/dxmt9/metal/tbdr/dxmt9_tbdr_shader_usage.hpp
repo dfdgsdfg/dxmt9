@@ -130,6 +130,7 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
     std::array<bool, 256> hasDef{};
     std::array<std::array<std::uint32_t, 4>, 256> defBits{};
     bool vsHasControlFlow = false;
+    bool vsHasTextureSample = false;
     bool vsPosTouched = false;
     VsPosTransform vsPosXform{};
     RowAcc posRow{};
@@ -321,12 +322,11 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
       if (instruction.opcode == kD3DSIO_DEF) {
         if (!instruction.operands.empty()) {
           const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
-          if (dst.kind == D3DRegisterKind::ConstFloat && dst.index < 256u) {
+          if (dst.kind == D3DRegisterKind::ConstFloat && dst.index < 256u &&
+              instruction.operands.size() >= 5u) {
             hasDef[dst.index] = true;
-            if (instruction.operands.size() >= 5u) {
-              for (std::size_t c = 0u; c < 4u; ++c) {
-                defBits[dst.index][c] = instruction.operands[1u + c];
-              }
+            for (std::size_t c = 0u; c < 4u; ++c) {
+              defBits[dst.index][c] = instruction.operands[1u + c];
             }
           }
         }
@@ -584,13 +584,14 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
         }
       }
       if (!isTextureSampleOpcode(instruction.opcode)) continue;
+      vsHasTextureSample = true;
       const u32 s = textureSamplerIndex(instruction, module.stage);
       if (s < core::kMaxVertexTextureSamplers) {
         samplerMask |= (1u << (core::kVertexTextureSampler0 + s));
       }
     }
-    if (!vsHasControlFlow && !out.vertexInputs.indexedInputRead && samplerMask == 0u &&
-        vsPosXform.isValid()) {
+    if (!vsHasControlFlow && !out.vertexInputs.indexedInputRead && !vsHasTextureSample &&
+        samplerMask == 0u && vsPosXform.isValid()) {
       out.vsPosTransform = vsPosXform;
       out.vsIsDirectNdcPassThrough = (vsPosXform.kind == VsPosTransformKind::DirectNdc);
       for (std::size_t t = 0u; t < 8u; ++t) {

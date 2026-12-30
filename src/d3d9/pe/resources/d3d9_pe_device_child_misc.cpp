@@ -478,14 +478,16 @@ public:
             if (!dxmt9::d3d9::pe::needsQueryFlush(flags == D3DGETDATA_FLUSH,
                                                   flushedForCurrentIssue_)) {
               if (flags == D3DGETDATA_FLUSH && context_) {
-                context_->TryPrePublishPendingChunkForQueryForChild();
+                const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
+                if (FAILED(preHr)) return preHr;
               }
               noteSharedPending(flags);
               return S_FALSE;
             }
             if (context_ && context_->RequestSharedRingFlushForQueryForChild()) {
               flushedForCurrentIssue_ = true;
-              context_->TryPrePublishPendingChunkForQueryForChild();
+              const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
+              if (FAILED(preHr)) return preHr;
               noteSharedPending(flags);
               return S_FALSE;
             }
@@ -493,13 +495,15 @@ public:
         } else if (!dxmt9::d3d9::pe::needsQueryFlush(flags == D3DGETDATA_FLUSH,
                                                      flushedForCurrentIssue_)) {
           if (flags == D3DGETDATA_FLUSH && context_) {
-            context_->TryPrePublishPendingChunkForQueryForChild();
+            const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
+            if (FAILED(preHr)) return preHr;
           }
           noteSharedPending(flags);
           return S_FALSE;
         } else if (context_ && context_->RequestSharedRingFlushForQueryForChild()) {
           flushedForCurrentIssue_ = true;
-          context_->TryPrePublishPendingChunkForQueryForChild();
+          const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
+          if (FAILED(preHr)) return preHr;
           noteSharedPending(flags);
           return S_FALSE;
         }

@@ -249,6 +249,8 @@ struct PeProductionSemanticRecorderState {
   std::atomic<bool> sharedCommandRingActive{false};
   bool lastCommitUsedSharedCommandRing = false;
   bool chunkHasInStreamUploadCommit = false;
+  std::vector<D9CWireObjectIdentity> openChunkStagedUploadBuffers{};
+  bool openChunkStagedUploadOverflow = false;
   dxmt9::d3d9::pe::PeOcclusionHintBudget occlusionHintBudget{};
   dxmt9::d3d9::pe::PeCommandPrefixCadence prefixCadence{};
   bool chunkUsedPayloadFirst = false;

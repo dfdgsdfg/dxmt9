@@ -962,7 +962,9 @@ private:
       return r.cbHasSpan || r.cbReusedSpanCount != 0u || !r.currentCbSpans.empty() ||
              !r.currentCbRetired.empty();
     };
-    return ringBusy(constRing_) || ringBusy(texUploadRing_) || activeCbMaxUmaConstCursor_ != 0u;
+    return ringBusy(constRing_) || ringBusy(texUploadRing_) || activeCbMaxUmaConstCursor_ != 0u ||
+           (activeEncodeState_ &&
+            activeEncodeState_->umaConstRingHighWater > umaConstRingHighWater_);
   }
   std::uint64_t activeSeqId_ = 0;
   bool activeChunkHasPresent_ = false;

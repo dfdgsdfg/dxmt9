@@ -229,8 +229,11 @@ def readbackStagingBucketBytes (requestedBytes : Nat) : Nat :=
 /-- Slot states: `0=Empty`, `1=Idle`, `2=CheckedOut`, `3=Retired`. -/
 def readbackStagingSlotCanReuse (stateCode slotCapacityBytes bucketBytes
     lastUsedSeq completedSeq : Nat) : Bool :=
-  stateCode == 1 && bucketBytes > 0 && slotCapacityBytes ≥ bucketBytes &&
-  slotCapacityBytes ≤ bucketBytes * 2 && decide (lastUsedSeq ≤ completedSeq)
+  stateCode == 1 && bucketBytes > 0 &&
+  bucketBytes ≤ kReadbackStagingMaxPooledBytes &&
+  slotCapacityBytes ≥ bucketBytes &&
+  slotCapacityBytes - bucketBytes ≤ bucketBytes &&
+  decide (lastUsedSeq ≤ completedSeq)
 
 /-- Fail-closed release transition: unsubmitted (`submittedSeq == 0`) or confirmed
     GPU completion returns to `Idle (1)`; otherwise `Retired (3)`. -/
@@ -246,7 +249,8 @@ def readbackStagingCanEvictSlot (stateCode lastUsedSeq completedSeq : Nat) : Boo
 def readbackStagingFitsBudget (liveSlots totalPooledBytes bucketBytes : Nat) : Bool :=
   bucketBytes > 0 && bucketBytes ≤ kReadbackStagingMaxPooledBytes &&
   liveSlots < kReadbackStagingMaxSlots &&
-  totalPooledBytes + bucketBytes ≤ kReadbackStagingMaxTotalBytes
+  bucketBytes ≤ kReadbackStagingMaxTotalBytes &&
+  totalPooledBytes ≤ kReadbackStagingMaxTotalBytes - bucketBytes
 
 /-- Source residency pinning mode for `readbackSurface`:
     `0=StaticDirect`, `1=StaticHeap`, `2=TransientView`. -/
@@ -329,7 +333,7 @@ theorem readbackStagingSlotCanReuse_sound {stateCode cap bucket lastUsed complet
     stateCode = 1 ∧ bucket > 0 ∧ cap ≥ bucket ∧ cap ≤ bucket * 2 ∧ lastUsed ≤ completed := by
   unfold readbackStagingSlotCanReuse at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.2, by omega, h.2⟩
 
 theorem readbackStagingReleaseNextState_failClosed {submittedSeq : Nat} {gpuCompleted : Bool}
     (hSub : submittedSeq > 0) (hInc : gpuCompleted = false) :
@@ -359,7 +363,7 @@ theorem readbackStagingFitsBudget_bounds {liveSlots totalBytes bucketBytes : Nat
     totalBytes + bucketBytes ≤ kReadbackStagingMaxTotalBytes := by
   unfold readbackStagingFitsBudget at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, by omega⟩
 
 theorem readbackSourceResidencyMode_view_transient
     {isAlias hasResolve aliasUsesParent parentIsHeap hasParentHeap : Bool}

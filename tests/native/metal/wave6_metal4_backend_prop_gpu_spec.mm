@@ -1858,19 +1858,18 @@ void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
         std::memcpy(expected.data() + off, staged.data(), len);
         merger.addRange(off, staged, backing.data(), kBufSize);
       }
-      std::vector<resources::ManagedPatchSlice> slices;
-      std::vector<std::uint8_t> packed;
-      merger.takeCoalesced(slices, packed);
-      check(!slices.empty() && slices.size() <= resources::ManagedDirtyRangeMerger::kMaxSpans,
+      auto payload = merger.takeCoalescedPayload();
+      check(payload != nullptr && !payload->slices.empty() &&
+                payload->slices.size() <= resources::ManagedDirtyRangeMerger::kMaxSpans,
             "Suite 13 coalesced slice count must stay within kMaxSpans");
       std::vector<std::uint8_t> gpuCopy = backing;
       std::uint32_t prevEnd = 0u;
-      for (const auto& sl : slices) {
+      for (const auto& sl : payload->slices) {
         check(sl.dstOffset >= prevEnd,
               "Suite 13 coalesced slices must be sorted & non-overlapping");
-        check(sl.srcOffset + sl.size <= packed.size() && sl.dstOffset + sl.size <= kBufSize,
+        check(sl.srcOffset + sl.size <= payload->bytes.size() && sl.dstOffset + sl.size <= kBufSize,
               "Suite 13 slice bounds");
-        std::memcpy(gpuCopy.data() + sl.dstOffset, packed.data() + sl.srcOffset, sl.size);
+        std::memcpy(gpuCopy.data() + sl.dstOffset, payload->bytes.data() + sl.srcOffset, sl.size);
         prevEnd = sl.dstOffset + sl.size;
       }
       check(gpuCopy == expected, "Suite 13 coalesced GPU patch must match byte oracle exactly");

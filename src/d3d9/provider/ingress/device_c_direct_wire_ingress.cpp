@@ -1347,10 +1347,11 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       }
       std::uint64_t slotPresentOrdinal = 0u;
       std::uint64_t observedPresentOrd = 0u;
-      const auto retryStatus =
-          submitPreservedChunk(deferred->owned, deferred->queryIssues, deferred->touchedWarmSlots,
-                               0u, queue, waitIfFull, &slotPresentOrdinal, &device->warmPinCache,
-                               &observedPresentOrd, &device->lastAdmittedReadbackSeqId);
+      std::uint64_t admittedChunkSeqId = 0u;
+      const auto retryStatus = submitPreservedChunk(
+          deferred->owned, deferred->queryIssues, deferred->touchedWarmSlots, 0u, queue, waitIfFull,
+          &slotPresentOrdinal, &device->warmPinCache, &observedPresentOrd,
+          &device->lastAdmittedReadbackSeqId, &admittedChunkSeqId);
       if (retryStatus != DirectWireIngressStatus::Accepted) {
         if (retryStatus == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
             !queue.isStoppedOrFailStoppedFast()) {
@@ -1367,6 +1368,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (slotPresentOrdinal != 0u) {
         device->lastIngestedPresentOrdinal.store(slotPresentOrdinal, std::memory_order_release);
       }
+      queue.recordSharedSlotChunkSeq(completedToken, admittedChunkSeqId);
       releaseSharedCommandSlot(ring.get(), completedSlotIndex);
       __atomic_store_n(&hdr->consumerSeq, completedToken, __ATOMIC_SEQ_CST);
       notifyIngestWaiters();

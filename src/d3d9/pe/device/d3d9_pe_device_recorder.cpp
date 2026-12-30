@@ -782,6 +782,8 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->chunkRetainedStreamMask = 0u;
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
     semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+    semanticRecorderState_->openChunkStagedUploadBuffers.clear();
+    semanticRecorderState_->openChunkStagedUploadOverflow = false;
     semanticRecorderState_->firstWriterAfterPresent = false;
     semanticRecorderState_->prefixCadence.clearPendingSample();
     semanticRecorderState_->occlusionHintBudget.onWriterClosed(false);
@@ -873,6 +875,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         nextSeq);
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;
+    if (hasReadback || syncRequired) {
+      sr->prefixCadence.noteSyncBarrier();
+    }
     if (hasPresent) {
       sr->prefixCadence.snapshotBeforePresentPublish(
           __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_ACQUIRE));
@@ -1386,6 +1391,8 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
       semanticRecorderState_->chunkRetainedStreamMask = 0u;
       semanticRecorderState_->chunkRetainedIndexBuffer = false;
       semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+      semanticRecorderState_->openChunkStagedUploadBuffers.clear();
+      semanticRecorderState_->openChunkStagedUploadOverflow = false;
       semanticRecorderState_->chunkUsedPayloadFirst = false;
       semanticRecorderState_->cadenceBytes = 0u;
       semanticRecorderState_->syncPublishedProducerSeq();

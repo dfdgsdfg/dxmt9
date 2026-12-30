@@ -375,6 +375,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
         if (passesInOpenCb >= kMaxPassesPerCb) {
           if (!flushDeferred()) return;
         }
+      } else if (!succeeded && bufPatch->buffer && bufPatch->payload &&
+                 !bufPatch->payload->slices.empty() && !bufPatch->payload->bytes.empty()) {
+        (void)pool_.applyManagedBufferPatchCpu(bufPatch->buffer.value, bufPatch->payload->slices,
+                                               bufPatch->payload->bytes);
       }
     } else {
       ops.syncSharedConstRingBinding();

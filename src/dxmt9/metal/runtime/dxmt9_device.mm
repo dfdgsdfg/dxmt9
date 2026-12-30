@@ -383,21 +383,9 @@ public:
       resources::DirectManagedUmaLockResult& out, bool forceBusy = false,
       std::span<const std::shared_ptr<const resources::ManagedPendingPatchPayload>>
           extraPendingPayloads = {}) override {
-    if (queue_.pool().acquireDirectManagedUmaLock(metalDevice_, handle.value, offset, size,
-                                                  readOnly, queue_.completedSeqIdAcquire(), out,
-                                                  forceBusy, extraPendingPayloads)) {
-      return true;
-    }
-    if (out.needsPendingPatchDrain && !forceBusy) {
-      if (!queue_.drainDirectEncodeQueue()) {
-        out = {};
-        return false;
-      }
-      return queue_.pool().acquireDirectManagedUmaLock(
-          metalDevice_, handle.value, offset, size, readOnly, queue_.completedSeqIdAcquire(), out,
-          /*forceBusy=*/false, extraPendingPayloads);
-    }
-    return false;
+    return queue_.pool().acquireDirectManagedUmaLock(metalDevice_, handle.value, offset, size,
+                                                     readOnly, queue_.completedSeqIdAcquire(), out,
+                                                     forceBusy, extraPendingPayloads);
   }
   bool patchManagedBufferRangeGpu(core::BufferHandle handle, std::uint64_t offset,
                                   std::span<const std::uint8_t> patchBytes) override {
