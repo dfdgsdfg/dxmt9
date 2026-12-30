@@ -411,6 +411,62 @@ void testHandleArenaSlotPointerStableAcrossInserts() {
         "first slot's contents survive inserts unchanged");
 }
 
+void testManagedPendingPatchOverlayOrderingAndRollback() {
+  using namespace dxmt9::resources;
+  const std::array<ManagedPatchSlice, 1> slice{{{.dstOffset = 0u, .srcOffset = 0u, .size = 4u}}};
+  const std::array<std::uint8_t, 4> bytesOld{{0x11u, 0x11u, 0x11u, 0x11u}};
+  const std::array<std::uint8_t, 4> bytesNew{{0x22u, 0x22u, 0x22u, 0x22u}};
+  auto p1 = buildManagedPendingPatchPayload(slice, bytesOld);
+  auto p2 = buildManagedPendingPatchPayload(slice, bytesNew);
+  check(p1 && p2 && p1->orderSeq < p2->orderSeq, "managed patch orderSeq strictly monotonic");
+
+  // Simulate C1: PE snapshotted [p1, p2], worker pushed both, GPU completed p1,
+  // pruneCompleted() removed p1 from overlay while p1 still sits in extra.
+  ManagedPendingPatchOverlay overlay;
+  auto c1 = std::make_shared<std::atomic<bool>>(false);
+  auto c2 = std::make_shared<std::atomic<bool>>(false);
+  overlay.push(p1, c1);
+  overlay.push(p2, c2);
+  c1->store(true, std::memory_order_release);
+  overlay.pruneCompleted();
+  check(p1->gpuCompleted.load(std::memory_order_acquire),
+        "pruneCompleted marks retired payload gpuCompleted");
+
+  std::vector<std::shared_ptr<const ManagedPendingPatchPayload>> extra{p1, p2};
+  std::uint32_t liveCount = 0u;
+  std::uint64_t liveBytes = 0u;
+  bool overlaps = false;
+  std::vector<std::shared_ptr<const ManagedPendingPatchPayload>> overlapping;
+  appendUniqueOrderedManagedPayloads(overlay, extra, 0u, 4u, liveCount, liveBytes, overlaps,
+                                     &overlapping);
+  checkEq(liveCount, 1u, "completed p1 must not be re-added from stale extra snapshot");
+  checkEq(overlapping.size(), 1u, "only live p2 overlaps lock range");
+  std::array<std::uint8_t, 4> backing{};
+  std::array<std::uint8_t, 4> seeded{};
+  seedManagedLockRangeDataRaceFree(0u, 4u, seeded.data(), backing.data(), backing.size(),
+                                   overlapping);
+  check(std::memcmp(seeded.data(), bytesNew.data(), 4u) == 0,
+        "RMW seed observes newest patch p2, never stale p1");
+
+  // Simulate rollback on enqueue failure: must remove from overlay without
+  // marking gpuCompleted, so subsequent retry/snapshot still observes p3.
+  const std::array<std::uint8_t, 4> bytesRetry{{0x33u, 0x33u, 0x33u, 0x33u}};
+  auto p3 = buildManagedPendingPatchPayload(slice, bytesRetry);
+  auto c3 = std::make_shared<std::atomic<bool>>(false);
+  overlay.push(p3, c3);
+  overlay.rollback(p3.get());
+  check(!p3->gpuCompleted.load(std::memory_order_acquire),
+        "rollback must not falsely mark payload gpuCompleted");
+  std::vector<std::shared_ptr<const ManagedPendingPatchPayload>> retryExtra{p3};
+  overlapping.clear();
+  appendUniqueOrderedManagedPayloads(overlay, retryExtra, 0u, 4u, liveCount, liveBytes, overlaps,
+                                     &overlapping);
+  checkEq(liveCount, 2u, "rolled-back p3 remains visible via extra snapshot");
+  checkEq(overlapping.size(), 2u, "both p2 and p3 overlap in FIFO order");
+  check(overlapping[0].get() == p2.get() && overlapping[1].get() == p3.get(),
+        "overlapping payloads sorted oldest -> newest by orderSeq");
+}
+
 }  // namespace
 
 int main() {
@@ -423,6 +479,7 @@ int main() {
     testPresentSourceSelectionPrefersExplicitSourceOverCurrentBackBuffer();
     testEncodePresentRejectsMissingSourceWithoutStatusCallback();
     testEncodePresentRejectsSourceWithoutTexture();
+    testManagedPendingPatchOverlayOrderingAndRollback();
   } catch (const TestFailure& e) {
     std::cerr << "resource_hazard_spec failed: " << e.what() << '\n';
     return EXIT_FAILURE;

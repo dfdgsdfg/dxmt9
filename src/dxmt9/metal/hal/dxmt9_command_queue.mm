@@ -431,14 +431,21 @@ bool CommandQueue::patchManagedBufferPayloadGpu(
   struct ManagedPatchKeepAlive {
     metal_base::MtlBufferHandle dstBuffer;
     ResidencySetTracker* residency = nullptr;
+    std::shared_ptr<const resources::ManagedPendingPatchPayload> payloadRef;
     std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
     std::shared_ptr<std::atomic<bool>> completedFlag;
+    bool rolledBack = false;
     ~ManagedPatchKeepAlive() {
       if (dstBuffer && residency) {
         residency->removeAllocation(dstBuffer.handle);
       }
-      if (completedFlag) {
-        completedFlag->store(true, std::memory_order_release);
+      if (!rolledBack) {
+        if (payloadRef) {
+          payloadRef->gpuCompleted.store(true, std::memory_order_release);
+        }
+        if (completedFlag) {
+          completedFlag->store(true, std::memory_order_release);
+        }
       }
       if (pendingCounter) {
         pendingCounter->fetch_sub(1u, std::memory_order_acq_rel);
@@ -450,6 +457,7 @@ bool CommandQueue::patchManagedBufferPayloadGpu(
   residencySet_.addAllocation(dstMetalHandle);
   keepAlive->dstBuffer = std::move(dstBuffer);
   keepAlive->residency = &residencySet_;
+  keepAlive->payloadRef = payload;
   keepAlive->pendingCounter = std::move(pendingCounter);
   keepAlive->completedFlag = std::move(completedFlag);
 
@@ -460,10 +468,12 @@ bool CommandQueue::patchManagedBufferPayloadGpu(
   task.dstOffset = dstSubOffset + payload->slices.front().dstOffset;
   task.payload = std::move(payload);
   task.completionToken = std::move(keepAlive);
+  const auto* rawPayload = task.payload.get();
+  const auto keepAliveRaw = std::static_pointer_cast<ManagedPatchKeepAlive>(task.completionToken);
   const bool enqueued = directEncodeQueue_.enqueueBufferPatch(std::move(task), waitIfFull);
   if (!enqueued) {
-    task = {};
-    pool_.pruneManagedPendingPatches(handle.value);
+    keepAliveRaw->rolledBack = true;
+    pool_.rollbackManagedGpuPatch(handle.value, rawPayload);
     if (!waitIfFull && outQueueFull && !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
       *outQueueFull = true;
     }
@@ -697,11 +707,23 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   return !directEncodeQueue_.isStoppedOrFailStoppedFast() && completedSeqIdAcquire() >= waitSeq;
 }
 
+bool CommandQueue::canAcceptZeroWorkElision(std::uint64_t targetSeq,
+                                            std::uint64_t depSeq) const noexcept {
+  std::lock_guard lock(completionMutex_);
+  if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
+      directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+    return false;
+  }
+  const auto step = direct_wire::resolveZeroWorkWaterlineStep(
+      completedSeqId_.load(std::memory_order_acquire), depSeq, targetSeq, false);
+  return step.canAdvanceNow || zeroWorkPiggyback_.canEnqueue(depSeq, targetSeq);
+}
+
 bool CommandQueue::completeOrPiggybackZeroWorkSeq(std::uint64_t targetSeq, std::uint64_t depSeq) {
   std::uint64_t advanceNow = 0u;
   {
     std::lock_guard lock(completionMutex_);
-    if (queryPendingTerminal_.load(std::memory_order_acquire) ||
+    if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
         directEncodeQueue_.isStoppedOrFailStoppedFast()) {
       return false;
     }
@@ -723,6 +745,8 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
                      tracing::owner_id(&directEncodeQueue_), seq);
   }
   if (!succeeded) {
+    queryPendingTerminal_.store(true, std::memory_order_seq_cst);
+    directEncodeQueue_.enterFailStop();
     {
       std::lock_guard lock(completionMutex_);
       zeroWorkPiggyback_.clear();
@@ -730,11 +754,13 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
                  "completion failed seq=%llu present=%u ordinal=%llu",
                  static_cast<unsigned long long>(seq), present,
                  static_cast<unsigned long long>(ordinal));
-      queryPendingTerminal_.store(true, std::memory_order_release);
       presentOrdinalAborted_ = true;
     }
-    directEncodeQueue_.enterFailStop();
     presentCompletedCv_.notify_all();
+    return;
+  }
+  if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
+      directEncodeQueue_.isStoppedOrFailStoppedFast()) {
     return;
   }
   if (!directEncodeQueue_.advanceWaterlineAndRetire(
@@ -744,13 +770,17 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   std::uint64_t piggySeq = seq;
   {
     std::lock_guard lock(completionMutex_);
+    if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
+        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      return;
+    }
     std::uint64_t cur = completedSeqId_.load(std::memory_order_acquire);
     while (seq > cur && !completedSeqId_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
                                                                std::memory_order_acquire)) {
     }
     const std::uint64_t bestSeq = completedSeqId_.load(std::memory_order_acquire);
     piggySeq = zeroWorkPiggyback_.drainEligible(
-        bestSeq, queryPendingTerminal_.load(std::memory_order_acquire));
+        bestSeq, queryPendingTerminal_.load(std::memory_order_seq_cst));
     if (present) {
       perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ =
@@ -767,13 +797,18 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   }
   std::uint64_t reclaimSeq = seq;
   while (piggySeq > reclaimSeq) {
+    if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
+        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      break;
+    }
     if (!directEncodeQueue_.advanceWaterlineAndRetire(
             piggySeq, directEncodeQueue_.presentCompletedSeqIdFast())) {
       break;
     }
     reclaimSeq = piggySeq;
     std::lock_guard lock(completionMutex_);
-    if (queryPendingTerminal_.load(std::memory_order_acquire)) {
+    if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
+        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
       break;
     }
     std::uint64_t piggyCur = completedSeqId_.load(std::memory_order_acquire);

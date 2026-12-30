@@ -203,9 +203,9 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
                                            << kVertexTextureSampler0;
   // Query a small direct-mapped cache keyed by (handle, isVs) so ChunkPassDag
   // lookahead scans never clobber the hot draw-path cachedVsHandle_/cachedPsHandle_.
-  const bool usageCacheCurrent = (cachedShaderUsageGen_ == shaderUsageCache_.generation());
   auto lookupMask = [&](core::Handle h, bool isVs, std::uint32_t fallbackMask) -> std::uint32_t {
     if (!h) return 0u;
+    const bool usageCacheCurrent = (cachedShaderUsageGen_ == shaderUsageCache_.generation());
     if (usageCacheCurrent && isVs && h == cachedVsHandle_ && cachedVsUsage_) {
       return cachedVsUsage_->samplerMask;
     }
@@ -817,13 +817,18 @@ void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
     const auto& up = pendingUploads[ui - 1u];
     bool hasAnyZcOverride = false;
     bool hasAnyOverrideForH = false;
+    const DirectBufferUploadOverride* lastOverrideForH = nullptr;
     for (const auto& ov : up.overrides) {
       if (ov.buffer == h) {
         hasAnyOverrideForH = true;
+        lastOverrideForH = &ov;
         if (ov.zeroCopyRing) hasAnyZcOverride = true;
       }
     }
-    if (hasAnyZcOverride && !up.copies.empty()) {
+    const bool latestIsNonZcFullRotation =
+        hasAnyOverrideForH && !hasAnyZcOverride && lastOverrideForH != nullptr &&
+        !lastOverrideForH->isSliceOverride && lastOverrideForH->contentsAddress != 0u;
+    if (hasAnyOverrideForH && !latestIsNonZcFullRotation && !up.copies.empty()) {
       for (const auto& c : up.copies) {
         if (!c.buffer || c.buffer == h) return;
       }
@@ -839,6 +844,14 @@ void MetalDirectBackendOps::resolveReadableBufferForGeometryProof(
         continue;
       }
       if (c.buffer != h) continue;
+      if (latestIsNonZcFullRotation) {
+        const std::uintptr_t dstAddr = reinterpret_cast<std::uintptr_t>(c.dst);
+        if (c.dst == nullptr || dstAddr < lastOverrideForH->contentsAddress ||
+            (dstAddr - lastOverrideForH->contentsAddress) != c.dstOffset) {
+          // Skip copies targeting an earlier discarded backing B0.
+          continue;
+        }
+      }
       const std::uint8_t act = generated::tbdrEvalPendingUploadRangeLookup(
           byteOffset, c.dstOffset, c.size, /*isDiscardFull=*/false);
       if (act == 0u) {

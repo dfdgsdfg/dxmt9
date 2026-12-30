@@ -199,6 +199,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
       return false;
     }
     directEncodeQueue_.markSeqCommitted(committedSeq);
+    std::uint64_t elidedSeq = 0u;
+    std::uint64_t elidedDep = 0u;
+    if (ops.takePendingZeroWorkElision(elidedSeq, elidedDep)) {
+      (void)completeOrPiggybackZeroWorkSeq(elidedSeq, elidedDep);
+    }
     return true;
   };
   auto flushDeferredTrampoline = [](void* ctx) -> bool {
@@ -677,6 +682,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
       return;
     }
     if (encodedSeq) directEncodedSeqId_.store(encodedSeq, std::memory_order_release);
+    std::uint64_t elidedSeq = 0u;
+    std::uint64_t elidedDep = 0u;
+    if (ops.takePendingZeroWorkElision(elidedSeq, elidedDep)) {
+      (void)completeOrPiggybackZeroWorkSeq(elidedSeq, elidedDep);
+    }
   }
   (void)flushDeferred();
   if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {

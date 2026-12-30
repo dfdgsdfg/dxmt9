@@ -959,15 +959,11 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
   const bool isDirectUmaMode =
       b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::DirectUmaManaged ||
       b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
-  // C27 / A28: flush pending MANAGED patches and drain the DirectWire queue
-  // before reading active GPU-visible contents so queued/in-flight patches and
-  // DYNAMIC DISCARD/NOOVERWRITE slab switches are visible to ProcessVertices.
+  // C27 / A28: drain the DirectWire queue (which ingests SharedCommandRing,
+  // flushes deferred MANAGED patches in chronological order, and waits for GPU
+  // completion) before reading active GPU-visible contents.
   if (b->device != nullptr && desc.pool != dxmt9::core::Pool::SystemMem) {
-    if (desc.pool == dxmt9::core::Pool::Managed && !isDirectUmaMode && !b->obj->locked()) {
-      if (!dxmt9::d3d9::flushManagedBufferDirtyPatches(b)) {
-        return dxmt9::core::D3DERR_DEVICELOST;
-      }
-    }
+    (void)isDirectUmaMode;
     if (!dxmt9::d3d9::drainDirectQueue(b->device, "dxmt9c_buffer_read_subrange")) {
       return dxmt9::core::D3DERR_DEVICELOST;
     }
@@ -1135,10 +1131,14 @@ bool prepareSharedUploadRingChunkBatchForIngress(
     }
 
     const bool ringHwReady = ring->metalBufferHandle != 0u && ring->metalGpuAddress != 0u;
+    constexpr std::size_t kNoOverridePlaceholder = std::numeric_limits<std::size_t>::max();
+    thread_local std::vector<std::size_t> copySpecOverrideSlot;
     batchedCopySpecs.clear();
     copySpecOwnerRec.clear();
+    copySpecOverrideSlot.clear();
     batchedCopySpecs.reserve(totalRanges);
     copySpecOwnerRec.reserve(totalRanges);
+    copySpecOverrideSlot.reserve(totalRanges);
 
     const std::size_t baseOutIdx = outUploads.size();
     outUploads.resize(baseOutIdx + nRecs);
@@ -1188,6 +1188,8 @@ bool prepareSharedUploadRingChunkBatchForIngress(
           }
           batchedCopySpecs.push_back(s);
           copySpecOwnerRec.push_back(static_cast<std::uint32_t>(ri));
+          copySpecOverrideSlot.push_back(up.overrides.size());
+          up.overrides.emplace_back();
           dxmt9::perf::countUmaRingBufZeroCopyHit();
           continue;
         }
@@ -1215,6 +1217,12 @@ bool prepareSharedUploadRingChunkBatchForIngress(
         } else {
           batchedCopySpecs.push_back(s);
           copySpecOwnerRec.push_back(static_cast<std::uint32_t>(ri));
+          if (isDiscard) {
+            copySpecOverrideSlot.push_back(up.overrides.size());
+            up.overrides.emplace_back();
+          } else {
+            copySpecOverrideSlot.push_back(kNoOverridePlaceholder);
+          }
           dxmt9::perf::countUmaRingBufCopyFallback(s.size, isDiscard, !canZc);
         }
       }
@@ -1233,7 +1241,7 @@ bool prepareSharedUploadRingChunkBatchForIngress(
         return false;
       }
       // Distribute copies and DISCARD overrides back to their originating upload records
-      // in exact API order (1:1 with non-zero-size specs and DISCARD specs respectively).
+      // in exact API chronological order using reserved override placeholder slots.
       std::size_t copyIdx = 0u;
       std::size_t ovIdx = 0u;
       for (std::size_t si = 0u; si < batchedCopySpecs.size(); ++si) {
@@ -1243,7 +1251,12 @@ bool prepareSharedUploadRingChunkBatchForIngress(
                         D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH)) != 0u &&
             ovIdx < allPoolOverrides.size() &&
             allPoolOverrides[ovIdx].buffer.value == s.handleValue) {
-          dstUp.overrides.push_back(std::move(allPoolOverrides[ovIdx++]));
+          const std::size_t slotIdx = copySpecOverrideSlot[si];
+          if (slotIdx != kNoOverridePlaceholder && slotIdx < dstUp.overrides.size()) {
+            dstUp.overrides[slotIdx] = std::move(allPoolOverrides[ovIdx++]);
+          } else {
+            dstUp.overrides.push_back(std::move(allPoolOverrides[ovIdx++]));
+          }
         }
         if (s.size > 0u && copyIdx < allCopies.size() &&
             allCopies[copyIdx].srcOffset == s.srcOffset && allCopies[copyIdx].size == s.size) {
@@ -1259,6 +1272,15 @@ bool prepareSharedUploadRingChunkBatchForIngress(
         outUploads[baseOutIdx + copySpecOwnerRec.back()].totalBytes += allCopies[copyIdx].size;
         outUploads[baseOutIdx + copySpecOwnerRec.back()].copies.push_back(
             std::move(allCopies[copyIdx++]));
+      }
+      // Drop any unfilled override placeholders in case a spec did not emit a pool override.
+      for (std::size_t ri = 0u; ri < nRecs; ++ri) {
+        auto& ovs = outUploads[baseOutIdx + ri].overrides;
+        ovs.erase(std::remove_if(ovs.begin(), ovs.end(),
+                                 [](const dxmt9::direct_wire::DirectBufferUploadOverride& ov) {
+                                   return !ov.buffer;
+                                 }),
+                  ovs.end());
       }
       allCopies.clear();
       allPoolOverrides.clear();

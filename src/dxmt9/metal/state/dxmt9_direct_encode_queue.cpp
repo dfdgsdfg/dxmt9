@@ -667,6 +667,10 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem& item, bool waitIfFull,
 }
 
 bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
+  const auto stoppedOrFailStoppedSeqCst = [&]() noexcept {
+    return stoppedAtomic_.load(std::memory_order_seq_cst) ||
+           failStopAtomic_.load(std::memory_order_seq_cst);
+  };
   const auto hasReady = [&]() noexcept {
     const std::uint64_t h = spscHead_.load(std::memory_order_relaxed);
     return spscRing_[static_cast<std::size_t>(h & kSpscRingMask)].seq.load(
@@ -756,7 +760,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       consumerWaitingAtomic_.store(true, std::memory_order_seq_cst);
       const auto prod2 = __atomic_load_n(&hdr->producerSeq, __ATOMIC_SEQ_CST);
       const auto cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST);
-      if (prod2 > cons2 || hasReady() || isStoppedOrFailStoppedFast()) {
+      if (prod2 > cons2 || hasReady() || stoppedOrFailStoppedSeqCst()) {
         consumerWaitingAtomic_.store(false, std::memory_order_release);
         __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
         continue;
@@ -764,7 +768,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       auto waitScope =
           queueWaitScope(tracing::EventId::WorkerWaitBegin, tracing::EventId::WorkerWaitEnd, this);
       consumerCv_.wait(lock, [&] {
-        return isStoppedOrFailStoppedFast() || hasReady() ||
+        return stoppedOrFailStoppedSeqCst() || hasReady() ||
                __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
                sharedCommandsPending(*hdr) ||
                sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
@@ -774,11 +778,11 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       continue;
     }
     consumerWaitingAtomic_.store(true, std::memory_order_seq_cst);
-    if (!hasReady() && !isStoppedOrFailStoppedFast()) {
+    if (!hasReady() && !stoppedOrFailStoppedSeqCst()) {
       auto waitScope =
           queueWaitScope(tracing::EventId::WorkerWaitBegin, tracing::EventId::WorkerWaitEnd, this);
       consumerCv_.wait(lock, [&] {
-        return isStoppedOrFailStoppedFast() || hasReady() ||
+        return stoppedOrFailStoppedSeqCst() || hasReady() ||
                sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
       });
     }
@@ -929,6 +933,15 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       return DequeueStatus::FlushRequested;
     }
     bool timedOut = false;
+    const auto stoppedOrFailStoppedSeqCst = [&]() noexcept {
+      return stoppedAtomic_.load(std::memory_order_seq_cst) ||
+             failStopAtomic_.load(std::memory_order_seq_cst);
+    };
+    const auto seqFlushPendingSeqCst = [&]() noexcept {
+      const std::uint64_t fts = flushThroughSeqAtomic_.load(std::memory_order_seq_cst);
+      return fts > committedSeqAtomic_.load(std::memory_order_seq_cst) &&
+             fts > completedSeqAtomic_.load(std::memory_order_seq_cst);
+    };
     if (hdr != nullptr && executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u) {
       const auto prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
       const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
@@ -939,10 +952,10 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
                                         tracing::EventId::WorkerWaitEnd, this, lastDeferredSeq);
         timedOut = !consumerCv_.wait_until(lock, wakeDeadline, [&] {
-          return isStoppedOrFailStoppedFast() ||
-                 flushRequestedAtomic_.load(std::memory_order_acquire) ||
-                 (seqFlushPendingFast() &&
-                  (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire) ||
+          return stoppedOrFailStoppedSeqCst() ||
+                 flushRequestedAtomic_.load(std::memory_order_seq_cst) ||
+                 (seqFlushPendingSeqCst() &&
+                  (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_seq_cst) ||
                    !hasReady())) ||
                  hasReady() ||
                  __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
@@ -960,9 +973,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       const auto reqFlush2 = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_SEQ_CST);
       if (prod2 > cons2 ||
           reqFlush2 > acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire) ||
-          isStoppedOrFailStoppedFast() || flushRequestedAtomic_.load(std::memory_order_acquire) ||
-          (seqFlushPendingFast() &&
-           (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire) ||
+          stoppedOrFailStoppedSeqCst() || flushRequestedAtomic_.load(std::memory_order_seq_cst) ||
+          (seqFlushPendingSeqCst() &&
+           (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_seq_cst) ||
             !hasReady())) ||
           hasReady()) {
         consumerWaitingAtomic_.store(false, std::memory_order_release);
@@ -972,10 +985,10 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
                                       tracing::EventId::WorkerWaitEnd, this, lastDeferredSeq);
       timedOut = !consumerCv_.wait_until(lock, deadline, [&] {
-        return isStoppedOrFailStoppedFast() ||
-               flushRequestedAtomic_.load(std::memory_order_acquire) ||
-               (seqFlushPendingFast() &&
-                (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire) ||
+        return stoppedOrFailStoppedSeqCst() ||
+               flushRequestedAtomic_.load(std::memory_order_seq_cst) ||
+               (seqFlushPendingSeqCst() &&
+                (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_seq_cst) ||
                  !hasReady())) ||
                hasReady() || __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
                sharedCommandsPending(*hdr) ||
@@ -990,10 +1003,10 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
                                       tracing::EventId::WorkerWaitEnd, this, lastDeferredSeq);
       timedOut = !consumerCv_.wait_until(lock, deadline, [&] {
-        return isStoppedOrFailStoppedFast() ||
-               flushRequestedAtomic_.load(std::memory_order_acquire) ||
-               (seqFlushPendingFast() &&
-                (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire) ||
+        return stoppedOrFailStoppedSeqCst() ||
+               flushRequestedAtomic_.load(std::memory_order_seq_cst) ||
+               (seqFlushPendingSeqCst() &&
+                (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_seq_cst) ||
                  !hasReady())) ||
                hasReady() || sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
       });
@@ -1280,7 +1293,13 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
     }
   }
   if (shouldRetire) {
+    const std::uint64_t prodSeq = immediateRetire.producerSeq;
     const bool ok = immediateRetire.retire(completed);
+    if (prodSeq != 0u) {
+      if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+        fetchMaxRaw(&hdr->completedProducerSeq, prodSeq);
+      }
+    }
     retiringCompletionsAtomic_.fetch_sub(1u, std::memory_order_release);
     return ok;
   }
@@ -1367,12 +1386,16 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
       presentCompletedSeqId < presentCompletedSeqAtomic_.load(std::memory_order_acquire)) {
     return false;
   }
-  // Atomically advance waterlines without regression.
+  // Atomically advance waterlines without regression or crossing failedSeqIdAtomic_.
   {
     std::uint64_t curComp = completedSeqAtomic_.load(std::memory_order_seq_cst);
     while (completedSeqId > curComp) {
       const std::uint64_t curFail = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
       if (curFail != 0u && completedSeqId >= curFail) {
+        return false;
+      }
+      if (curFail == 0u && (failStopAtomic_.load(std::memory_order_seq_cst) ||
+                            stoppedAtomic_.load(std::memory_order_seq_cst))) {
         return false;
       }
       if (completedSeqAtomic_.compare_exchange_weak(
@@ -1389,10 +1412,20 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
   }
   {
     std::uint64_t curPres = presentCompletedSeqAtomic_.load(std::memory_order_seq_cst);
-    while (presentCompletedSeqId > curPres &&
-           !presentCompletedSeqAtomic_.compare_exchange_weak(curPres, presentCompletedSeqId,
-                                                             std::memory_order_seq_cst,
-                                                             std::memory_order_seq_cst)) {
+    while (presentCompletedSeqId > curPres) {
+      const std::uint64_t curFail = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
+      if (curFail != 0u && presentCompletedSeqId >= curFail) {
+        return false;
+      }
+      if (curFail == 0u && (failStopAtomic_.load(std::memory_order_seq_cst) ||
+                            stoppedAtomic_.load(std::memory_order_seq_cst))) {
+        return false;
+      }
+      if (presentCompletedSeqAtomic_.compare_exchange_weak(curPres, presentCompletedSeqId,
+                                                           std::memory_order_seq_cst,
+                                                           std::memory_order_seq_cst)) {
+        break;
+      }
     }
     if (presentCompletedSeqId < curPres) {
       return false;

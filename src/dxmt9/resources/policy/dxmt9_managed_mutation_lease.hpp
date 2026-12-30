@@ -66,6 +66,8 @@ struct ManagedPendingPatchPayload {
   std::uint64_t minOffset = 0u;
   std::uint64_t maxEnd = 0u;
   std::uint64_t totalSliceBytes = 0u;
+  std::uint64_t orderSeq = 0u;
+  mutable std::atomic<bool> gpuCompleted{false};
 
   [[nodiscard]] bool overlaps(std::uint64_t offset, std::uint64_t size) const noexcept {
     if (size == 0u || slices.empty()) return false;
@@ -81,6 +83,11 @@ struct ManagedPendingPatchPayload {
     return false;
   }
 };
+
+[[nodiscard]] inline std::uint64_t nextManagedPatchOrderSeq() noexcept {
+  static std::atomic<std::uint64_t> seq{1u};
+  return seq.fetch_add(1u, std::memory_order_relaxed);
+}
 
 [[nodiscard]] inline std::shared_ptr<ManagedPendingPatchPayload> buildManagedPendingPatchPayload(
     std::span<const ManagedPatchSlice> slices, std::span<const std::uint8_t> patchBytes) {
@@ -112,6 +119,7 @@ struct ManagedPendingPatchPayload {
   payload->minOffset = minOff;
   payload->maxEnd = maxEnd;
   payload->totalSliceBytes = totalSliceBytes;
+  payload->orderSeq = nextManagedPatchOrderSeq();
   return payload;
 }
 
@@ -127,10 +135,38 @@ public:
     std::uint64_t totalBytes = 0u;
     for (std::size_t i = 0u; i < entries_.size(); ++i) {
       auto& e = entries_[i];
-      if (!e.payload || !e.completed || e.completed->load(std::memory_order_acquire)) {
+      const bool done = !e.payload || !e.completed ||
+                        e.completed->load(std::memory_order_acquire) ||
+                        e.payload->gpuCompleted.load(std::memory_order_acquire);
+      if (done) {
+        if (e.payload && e.completed && e.completed->load(std::memory_order_acquire)) {
+          e.payload->gpuCompleted.store(true, std::memory_order_release);
+        }
         continue;
       }
       totalBytes += e.payload->totalSliceBytes;
+      if (writeIdx != i) {
+        entries_[writeIdx] = std::move(e);
+      }
+      ++writeIdx;
+    }
+    entries_.resize(writeIdx);
+    totalBytes_ = totalBytes;
+  }
+
+  // Remove a prepared entry when enqueue fails without marking it GPU-completed.
+  void rollback(const ManagedPendingPatchPayload* ptr) noexcept {
+    if (!ptr) return;
+    std::size_t writeIdx = 0u;
+    std::uint64_t totalBytes = 0u;
+    for (std::size_t i = 0u; i < entries_.size(); ++i) {
+      auto& e = entries_[i];
+      if (e.payload.get() == ptr) {
+        continue;
+      }
+      if (e.payload) {
+        totalBytes += e.payload->totalSliceBytes;
+      }
       if (writeIdx != i) {
         entries_[writeIdx] = std::move(e);
       }
@@ -203,6 +239,16 @@ public:
     return false;
   }
 
+  [[nodiscard]] bool containsPayloadAnyState(const ManagedPendingPatchPayload* ptr) const noexcept {
+    if (!ptr) return false;
+    for (const auto& e : entries_) {
+      if (e.payload && e.payload.get() == ptr) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void snapshotOverlapping(
       std::uint64_t offset, std::uint64_t size,
       std::vector<std::shared_ptr<const ManagedPendingPatchPayload>>& out) const {
@@ -216,6 +262,8 @@ public:
     }
   }
 
+  [[nodiscard]] std::span<const Entry> entries() const noexcept { return entries_; }
+
 private:
   std::vector<Entry> entries_;
   std::uint64_t totalBytes_ = 0u;
@@ -227,13 +275,36 @@ inline void appendUniqueOrderedManagedPayloads(
     std::uint64_t lockOffset, std::uint64_t lockSize, std::uint32_t& outLiveCount,
     std::uint64_t& outLiveBytes, bool& outOverlaps,
     std::vector<std::shared_ptr<const ManagedPendingPatchPayload>>* outOverlapping) {
-  overlay.liveSummary(lockOffset, lockSize, outLiveCount, outLiveBytes, outOverlaps);
-  if (outOverlapping != nullptr) {
-    overlay.snapshotOverlapping(lockOffset, lockSize, *outOverlapping);
+  outLiveCount = 0u;
+  outLiveBytes = 0u;
+  outOverlaps = false;
+  for (const auto& e : overlay.entries()) {
+    if (!e.payload || !e.completed) {
+      continue;
+    }
+    if (e.completed->load(std::memory_order_acquire) ||
+        e.payload->gpuCompleted.load(std::memory_order_acquire)) {
+      e.payload->gpuCompleted.store(true, std::memory_order_release);
+      continue;
+    }
+    if (outLiveCount < std::numeric_limits<std::uint32_t>::max()) {
+      ++outLiveCount;
+    }
+    outLiveBytes =
+        (e.payload->totalSliceBytes > std::numeric_limits<std::uint64_t>::max() - outLiveBytes)
+            ? std::numeric_limits<std::uint64_t>::max()
+            : (outLiveBytes + e.payload->totalSliceBytes);
+    if (e.payload->overlaps(lockOffset, lockSize)) {
+      outOverlaps = true;
+      if (outOverlapping != nullptr) {
+        outOverlapping->push_back(e.payload);
+      }
+    }
   }
   for (std::size_t i = 0u; i < extraOrderedPayloads.size(); ++i) {
     const auto& payload = extraOrderedPayloads[i];
-    if (!payload || overlay.containsPayload(payload.get())) {
+    if (!payload || payload->gpuCompleted.load(std::memory_order_acquire) ||
+        overlay.containsPayloadAnyState(payload.get())) {
       continue;
     }
     bool dupInExtra = false;
@@ -259,6 +330,11 @@ inline void appendUniqueOrderedManagedPayloads(
         outOverlapping->push_back(payload);
       }
     }
+  }
+  if (outOverlapping != nullptr && outOverlapping->size() > 1u) {
+    std::stable_sort(
+        outOverlapping->begin(), outOverlapping->end(),
+        [](const auto& a, const auto& b) noexcept { return a->orderSeq < b->orderSeq; });
   }
 }
 
@@ -458,6 +534,7 @@ public:
       payload->minOffset = dstOffset;
       payload->maxEnd = dstOffset + sz;
       payload->totalSliceBytes = sz;
+      payload->orderSeq = nextManagedPatchOrderSeq();
       clear();
       return payload;
     }
@@ -499,6 +576,7 @@ public:
     payload->minOffset = minOff;
     payload->maxEnd = maxEnd;
     payload->totalSliceBytes = totalSliceBytes;
+    payload->orderSeq = nextManagedPatchOrderSeq();
     return payload;
   }
 

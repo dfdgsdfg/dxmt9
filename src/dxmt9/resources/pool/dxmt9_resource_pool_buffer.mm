@@ -678,6 +678,14 @@ void Pool::pruneManagedPendingPatches(u64 handleValue) noexcept {
                       [](BufferRecord& record) { record.pendingPatchOverlay.pruneCompleted(); });
 }
 
+void Pool::rollbackManagedGpuPatch(u64 handleValue,
+                                   const ManagedPendingPatchPayload* payloadPtr) noexcept {
+  if (!payloadPtr) return;
+  bufferArena_.update(handleValue, [payloadPtr](BufferRecord& record) {
+    record.pendingPatchOverlay.rollback(payloadPtr);
+  });
+}
+
 bool Pool::applyManagedBufferPatchCpu(u64 handleValue, std::span<const ManagedPatchSlice> slices,
                                       std::span<const std::uint8_t> bytes) {
   if (slices.empty() || bytes.empty()) {

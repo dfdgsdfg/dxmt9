@@ -137,6 +137,7 @@ public:
   void runDirectWireEncodeLoop();
   void completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                bool succeeded);
+  bool canAcceptZeroWorkElision(std::uint64_t targetSeq, std::uint64_t depSeq) const noexcept;
   bool completeOrPiggybackZeroWorkSeq(std::uint64_t targetSeq, std::uint64_t depSeq);
   void recordDirectWireGpuExecutionNs(std::uint64_t ns) noexcept {
     gpuExecutionTimeNs_.fetch_add(ns, std::memory_order_relaxed);

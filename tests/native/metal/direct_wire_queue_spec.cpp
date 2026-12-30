@@ -577,6 +577,63 @@ void adaptiveSpinBackoffWiring() {
     queue.clearSharedCommandIngestCallback();
   }
 }
+
+void failStopBlocksAdvanceAndColdRetireUpdatesProducerSeq() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  D9CSharedCommandRingHeader hdr{};
+  DirectEncodeQueue queue;
+  queue.setSharedCommandIngestCallback([](void*) noexcept { return false; }, &hdr, &hdr);
+
+  // Enqueue and encode chunk 1 (producerSeq=7) and chunk 2 (producerSeq=8).
+  std::uint64_t seq1 = 0u, seq2 = 0u;
+  auto c1 = chunk(pool, releases);
+  c1.producerSeq = 7u;
+  require(queue.enqueueWireChunk(std::move(c1), false, nullptr, nullptr, &seq1));
+  auto c2 = chunk(pool, releases);
+  c2.producerSeq = 8u;
+  require(queue.enqueueWireChunk(std::move(c2), false, nullptr, nullptr, &seq2));
+
+  DirectQueueItem item;
+  require(queue.dequeueNext(item, false));
+  auto comp1 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+  require(comp1.has_value());
+  require(queue.markItemEncoded(item.fifoOrdinal));
+
+  require(queue.dequeueNext(item, false));
+  auto comp2 = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+  require(comp2.has_value());
+  require(queue.markItemEncoded(item.fifoOrdinal));
+
+  // Advance waterline to seq1, then enter fail-stop: advancing to seq2 must fail
+  // while same-waterline retireFailed drain succeeds.
+  require(queue.recordPendingCompletion(std::move(*comp1)));
+  require(queue.advanceWaterlineAndRetire(seq1, 0u));
+  require(__atomic_load_n(&hdr.completedProducerSeq, __ATOMIC_ACQUIRE) == 7u);
+
+  // Late cold-path completion with seq <= completed must update completedProducerSeq.
+  auto c0 = chunk(pool, releases);
+  c0.producerSeq = 9u;
+  require(queue.enqueueWireChunk(std::move(c0), false));
+  require(queue.dequeueNext(item, false));
+  auto compLate = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+  require(compLate.has_value());
+  require(queue.markItemEncoded(item.fifoOrdinal));
+  // Push a terminal record first so coldPendingActiveAtomic_ > 0 routes into cold path.
+  comp2->terminalFailure = true;
+  require(queue.recordPendingCompletion(std::move(*comp2)));
+  compLate->chunkSeqId = seq1;
+  compLate->producerSeq = 9u;
+  require(queue.recordPendingCompletion(std::move(*compLate)));
+  require(__atomic_load_n(&hdr.completedProducerSeq, __ATOMIC_ACQUIRE) == 9u);
+
+  // Fail-stop rejects advancing past seq1, but allows same-waterline drain.
+  require(!queue.advanceWaterlineAndRetire(seq2, 0u));
+  require(queue.completedSeqIdFast() == seq1);
+  queue.markFailedPrefixDrainedFrom(seq2);
+  require(queue.advanceWaterlineAndRetire(seq1, 0u));
+  queue.clearSharedCommandIngestCallback();
+}
 }  // namespace
 
 int main() {
@@ -596,5 +653,6 @@ int main() {
   exactPerSlotSharedFlushAck();
   adaptiveSpinBackoffWiring();
   resetAfterFailStopWithPriorWork();
+  failStopBlocksAdvanceAndColdRetireUpdatesProducerSeq();
   std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
 }

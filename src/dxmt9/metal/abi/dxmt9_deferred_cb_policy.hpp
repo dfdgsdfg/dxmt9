@@ -80,6 +80,17 @@ public:
     std::uint64_t targetSeq = 0u;
   };
 
+  [[nodiscard]] bool canEnqueue(std::uint64_t depSeq, std::uint64_t targetSeq) const noexcept {
+    if (targetSeq == 0u) return false;
+    if (count_ > 0u) {
+      const std::size_t backIdx = (head_ + count_ - 1u) % kCapacity;
+      if (depSeq <= entries_[backIdx].depSeq) {
+        return true;
+      }
+    }
+    return count_ < kCapacity;
+  }
+
   [[nodiscard]] bool tryEnqueue(std::uint64_t depSeq, std::uint64_t targetSeq) noexcept {
     if (targetSeq == 0u) return false;
     if (count_ > 0u) {

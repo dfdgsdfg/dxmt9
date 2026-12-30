@@ -155,6 +155,8 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
   committedSubCbs_ = 0;
   activeChunkHasPresent_ = false;
   stagedPresentPending_ = false;
+  pendingZeroWorkElideSeq_ = 0u;
+  pendingZeroWorkElideDepSeq_ = 0u;
   failed_ = false;
   if (!deferredTailSeq_) {
     if (!activeMetal4_.valid()) {
@@ -1200,11 +1202,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                              activeCbHasEncodedWork_, pendingCommitBatchCount_ > 0u,
                              hasDeferredResources, queue_.hasPendingInitializerUploads(),
                              queue_.hasInFlightOrphanBlits(), hasPendingRingSpans())) {
-    if (queue_.completeOrPiggybackZeroWorkSeq(seq, lastSubmittedRealTailSeq_)) {
+    if (queue_.canAcceptZeroWorkElision(seq, lastSubmittedRealTailSeq_)) {
       if (auto* m4Elide = queue_.metal4(); m4Elide && activeMetal4_.valid()) {
         m4Elide->abortCommandBuffer(activeMetal4_);
         activeMetal4_ = {};
       }
+      pendingZeroWorkElideSeq_ = seq;
+      pendingZeroWorkElideDepSeq_ = lastSubmittedRealTailSeq_;
       activeCbTraceId_ = 0u;
       activeCbLastMemberSeq_ = 0u;
       deferredTailSeq_ = 0u;
@@ -1561,6 +1565,8 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   deferredTailSeq_ = 0;
   deferTailCommit_ = false;
   lastSubmittedRealTailSeq_ = 0;
+  pendingZeroWorkElideSeq_ = 0u;
+  pendingZeroWorkElideDepSeq_ = 0u;
   for (const auto& c : occlusionContributions_) {
     c.scope->fail();
     for (std::size_t i = 0; i < c.scope->count; ++i)

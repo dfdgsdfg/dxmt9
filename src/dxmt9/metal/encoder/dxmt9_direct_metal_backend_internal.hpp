@@ -155,6 +155,14 @@ public:
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
   bool hasOpenRenderPass() const noexcept { return renderPassOpen_; }
   bool flushDeferredTail(std::uint64_t seq);
+  bool takePendingZeroWorkElision(std::uint64_t& outSeq, std::uint64_t& outDepSeq) noexcept {
+    if (pendingZeroWorkElideSeq_ == 0u) return false;
+    outSeq = pendingZeroWorkElideSeq_;
+    outDepSeq = pendingZeroWorkElideDepSeq_;
+    pendingZeroWorkElideSeq_ = 0u;
+    pendingZeroWorkElideDepSeq_ = 0u;
+    return true;
+  }
   bool commitOrphanActiveCommandBuffer();
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
   bool hasActiveCommandBuffer() const noexcept { return activeMetal4_.valid(); }
@@ -946,6 +954,8 @@ private:
   bool deferTailCommit_ = false;
   std::uint64_t deferredTailSeq_ = 0;
   std::uint64_t lastSubmittedRealTailSeq_ = 0;
+  std::uint64_t pendingZeroWorkElideSeq_ = 0u;
+  std::uint64_t pendingZeroWorkElideDepSeq_ = 0u;
   std::uint32_t committedSubCbs_ = 0;
   [[nodiscard]] bool hasPendingRingSpans() const noexcept {
     auto ringBusy = [](const SharedBumpRingState& r) noexcept {

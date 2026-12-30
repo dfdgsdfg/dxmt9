@@ -1546,6 +1546,8 @@ public:
                               std::shared_ptr<std::atomic<u32>>& outPendingCounter,
                               std::shared_ptr<std::atomic<bool>>& outCompletedFlag);
   void pruneManagedPendingPatches(u64 handleValue) noexcept;
+  void rollbackManagedGpuPatch(u64 handleValue,
+                               const ManagedPendingPatchPayload* payloadPtr) noexcept;
   // Applies pending MANAGED buffer patch slices directly to CPU backing while
   // the encode worker is stopped and the GPU is idle (C24 fail-stop recovery).
   bool applyManagedBufferPatchCpu(u64 handleValue, std::span<const ManagedPatchSlice> slices,

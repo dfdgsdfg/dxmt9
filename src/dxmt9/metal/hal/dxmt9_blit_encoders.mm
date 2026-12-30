@@ -241,6 +241,8 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
     return false;
   }
   const auto submitRes = submitMetal4AndWait(queue, rec);
+  transientPin.releaseAll();
+  staticPin.releaseAll();
   if (!submitRes.ok) {
     staging.release(submitRes.seq, /*gpuCompleted=*/false);
     return false;
