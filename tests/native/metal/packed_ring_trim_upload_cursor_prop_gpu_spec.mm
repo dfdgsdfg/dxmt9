@@ -360,6 +360,73 @@ void testPureProperties() {
     require(dedupCount == 2u && dedupBytes == 32u && dedupOverlaps && merged.size() == 2u &&
                 merged[0].get() == payload2.get() && merged[1].get() == payload3.get(),
             "dedup merge must count payload2+payload3 once each in FIFO order");
+
+    // Zero-copy single-span and multi-span takeCoalescedPayload() checks.
+    ManagedDirtyRangeMerger emptyMerger{};
+    require(emptyMerger.takeCoalescedPayload() == nullptr,
+            "empty merger takeCoalescedPayload must return nullptr");
+
+    ManagedDirtyRangeMerger singleMerger{};
+    const std::array<std::uint8_t, 48u> singleBytes = []() {
+      std::array<std::uint8_t, 48u> a{};
+      for (std::size_t i = 0u; i < a.size(); ++i)
+        a[i] = static_cast<std::uint8_t>(0x30u + i);
+      return a;
+    }();
+    singleMerger.addRange(128u, singleBytes, nullptr, 0u);
+    require(singleMerger.spanCount() == 1u, "singleMerger must hold one span");
+    const std::uint8_t* origSinglePtr = singleMerger.spans()[0].data.data();
+    auto singlePayload = singleMerger.takeCoalescedPayload();
+    require(singleMerger.empty(), "takeCoalescedPayload must clear singleMerger");
+    require(
+        singlePayload != nullptr && singlePayload->slices.size() == 1u &&
+            singlePayload->slices[0].dstOffset == 128u &&
+            singlePayload->slices[0].srcOffset == 0u &&
+            singlePayload->slices[0].size == singleBytes.size() &&
+            singlePayload->minOffset == 128u &&
+            singlePayload->maxEnd == 128u + singleBytes.size() &&
+            singlePayload->totalSliceBytes == singleBytes.size() &&
+            singlePayload->bytes.size() == singleBytes.size() &&
+            singlePayload->bytes.data() == origSinglePtr &&
+            std::memcmp(singlePayload->bytes.data(), singleBytes.data(), singleBytes.size()) == 0,
+        "single-span takeCoalescedPayload must move backing buffer with zero copy");
+
+    ManagedDirtyRangeMerger multiA{};
+    ManagedDirtyRangeMerger multiB{};
+    const std::array<std::uint8_t, 20u> spanA = []() {
+      std::array<std::uint8_t, 20u> a{};
+      a.fill(0x5Au);
+      return a;
+    }();
+    const std::array<std::uint8_t, 12u> spanB = []() {
+      std::array<std::uint8_t, 12u> a{};
+      a.fill(0x7Bu);
+      return a;
+    }();
+    multiA.addRange(32u, spanA, nullptr, 0u);
+    multiA.addRange(256u, spanB, nullptr, 0u);
+    multiB.addRange(32u, spanA, nullptr, 0u);
+    multiB.addRange(256u, spanB, nullptr, 0u);
+    require(multiA.spanCount() == 2u && multiB.spanCount() == 2u,
+            "non-adjacent spans with null backing must stay separate");
+    std::vector<ManagedPatchSlice> refSlices;
+    std::vector<std::uint8_t> refBytes;
+    multiA.takeCoalesced(refSlices, refBytes);
+    auto refPayload = buildManagedPendingPatchPayload(refSlices, refBytes);
+    auto packedPayload = multiB.takeCoalescedPayload();
+    require(multiB.empty() && refPayload != nullptr && packedPayload != nullptr &&
+                packedPayload->minOffset == refPayload->minOffset &&
+                packedPayload->maxEnd == refPayload->maxEnd &&
+                packedPayload->totalSliceBytes == refPayload->totalSliceBytes &&
+                packedPayload->bytes == refPayload->bytes &&
+                packedPayload->slices.size() == refPayload->slices.size(),
+            "multi-span takeCoalescedPayload must match reference payload");
+    for (std::size_t i = 0u; i < refPayload->slices.size(); ++i) {
+      require(packedPayload->slices[i].dstOffset == refPayload->slices[i].dstOffset &&
+                  packedPayload->slices[i].srcOffset == refPayload->slices[i].srcOffset &&
+                  packedPayload->slices[i].size == refPayload->slices[i].size,
+              "multi-span takeCoalescedPayload slice metadata must match reference");
+    }
   }
 
   // Priority 2: SharedUploadRingAllocator (cached consumer + monotonic 64-bit wrap)

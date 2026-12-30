@@ -53,13 +53,7 @@ bool sealBufferDirtyRangesLocked(D9CDevice* device, D9CBuffer* buffer) noexcept
   if (buffer->managedDirtyRanges.empty() || !buffer->obj) {
     return true;
   }
-  std::vector<dxmt9::resources::ManagedPatchSlice> slices;
-  std::vector<std::uint8_t> bytes;
-  buffer->managedDirtyRanges.takeCoalesced(slices, bytes);
-  if (slices.empty() || bytes.empty()) {
-    return true;
-  }
-  auto payload = dxmt9::resources::buildManagedPendingPatchPayload(slices, bytes);
+  auto payload = buffer->managedDirtyRanges.takeCoalescedPayload();
   if (!payload) {
     return false;
   }

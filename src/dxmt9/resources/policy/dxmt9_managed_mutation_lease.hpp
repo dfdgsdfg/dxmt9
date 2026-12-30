@@ -433,6 +433,75 @@ public:
     clear();
   }
 
+  // Seal coalesced dirty ranges directly into an immutable GPU patch payload.
+  // Moves the backing vector with zero copy on the common single-span path.
+  [[nodiscard]] std::shared_ptr<const ManagedPendingPatchPayload> takeCoalescedPayload() {
+    if (spans_.empty()) {
+      return nullptr;
+    }
+    if (spans_.size() == 1u) {
+      auto& s = spans_.front();
+      if (s.data.empty() || s.data.size() > std::numeric_limits<std::uint32_t>::max() ||
+          s.offset > std::numeric_limits<std::uint64_t>::max() - s.data.size()) {
+        clear();
+        return nullptr;
+      }
+      const std::uint32_t sz = static_cast<std::uint32_t>(s.data.size());
+      const std::uint64_t dstOffset = s.offset;
+      auto payload = std::make_shared<ManagedPendingPatchPayload>();
+      payload->slices.push_back(ManagedPatchSlice{
+          .dstOffset = dstOffset,
+          .srcOffset = 0u,
+          .size = sz,
+      });
+      payload->bytes = std::move(s.data);
+      payload->minOffset = dstOffset;
+      payload->maxEnd = dstOffset + sz;
+      payload->totalSliceBytes = sz;
+      clear();
+      return payload;
+    }
+    auto payload = std::make_shared<ManagedPendingPatchPayload>();
+    payload->slices.reserve(spans_.size());
+    if (totalBytes_ > payload->bytes.max_size()) {
+      clear();
+      return nullptr;
+    }
+    payload->bytes.reserve(static_cast<std::size_t>(totalBytes_));
+    std::uint64_t minOff = std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t maxEnd = 0u;
+    std::uint64_t totalSliceBytes = 0u;
+    for (const auto& s : spans_) {
+      if (s.data.empty()) continue;
+      if (s.data.size() > std::numeric_limits<std::uint32_t>::max() ||
+          payload->bytes.size() > std::numeric_limits<std::uint32_t>::max() - s.data.size() ||
+          s.offset > std::numeric_limits<std::uint64_t>::max() - s.data.size()) {
+        clear();
+        return nullptr;
+      }
+      const std::uint32_t srcOff = static_cast<std::uint32_t>(payload->bytes.size());
+      const std::uint32_t sz = static_cast<std::uint32_t>(s.data.size());
+      const std::uint64_t slEnd = s.offset + sz;
+      minOff = std::min(minOff, s.offset);
+      maxEnd = std::max(maxEnd, slEnd);
+      totalSliceBytes += sz;
+      payload->slices.push_back(ManagedPatchSlice{
+          .dstOffset = s.offset,
+          .srcOffset = srcOff,
+          .size = sz,
+      });
+      payload->bytes.insert(payload->bytes.end(), s.data.begin(), s.data.end());
+    }
+    clear();
+    if (totalSliceBytes == 0u) {
+      return nullptr;
+    }
+    payload->minOffset = minOff;
+    payload->maxEnd = maxEnd;
+    payload->totalSliceBytes = totalSliceBytes;
+    return payload;
+  }
+
 private:
   std::vector<Span> spans_;
   std::uint64_t totalBytes_ = 0u;
