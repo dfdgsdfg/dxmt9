@@ -20,6 +20,18 @@ class ExperimentCounterTests(unittest.TestCase):
             log.write_text("[sfiv] launch=auto\n[sfiv] menu-enter=sent\n")
             self.assertEqual(run_experiment.scan_log_for_failures(log), [])
 
+    def test_sfiv_result_save_failure_is_flagged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "dxmt9.log"
+            for line in (
+                "[sfiv-result] status=saved file=sfiv_result.txt bytes=229\n",
+                "[sfiv-result] status=skipped reason=window-not-foreground\n",
+            ):
+                log.write_text(line)
+                self.assertEqual(run_experiment.scan_log_for_failures(log), [])
+            log.write_text("[sfiv-result] status=fail stage=save reason=result-file-missing\n")
+            self.assertEqual(run_experiment.scan_log_for_failures(log), ["SFIV result save failed"])
+
     def test_tlr_autorun_requires_a_confirmed_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "dxmt9.log"

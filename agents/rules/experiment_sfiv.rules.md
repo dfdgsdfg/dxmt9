@@ -105,16 +105,39 @@ DXMT9_SFIV_LAUNCH=auto DXMT9_EXPERIMENT_PROFILE=perf DXMT9_PERF_FRAME_SAMPLING=1
 and sends one Enter only to a unique foreground Wine window matching the
 title and executable in that prefix. Leave Start Benchmark selected. Check
 `[sfiv] menu-enter=sent` in the log. It confirms input delivery only.
+Once the benchmark reaches the result screen (`BmResult`, detected from
+`[dxmt9-perf]` snapshots settling at ~33.0 draws/frame after `present_encoded >= 5000`),
+`auto` mode automatically presses `X` (`VK_X = 0x58` via `tool-winctl sendkey`),
+drives the English Wine `"Save As"` dialog (`LC_ALL=en_US.UTF-8`), writes a unique
+file under `drive_c/`, copies it atomically to `<output_dir>/sfiv_result.txt`,
+and deletes the temporary `drive_c/` copy. Control this behavior with:
+
+- `DXMT9_SFIV_SAVE_RESULT` (default `1` in `auto` mode; `0` disables auto-save).
+- `DXMT9_SFIV_CLOSE_AFTER_SAVE` (default `0` so `run_experiment.py` can capture
+  `actual.png` at `--capture-delay-sec`; `1` closes the window after saving).
+- `DXMT9_SFIV_SAVE_DELAY_SEC` (optional positive-integer wait override; when
+  unset, uses `[dxmt9-perf]` detection with a 150-second fallback when perf
+  counters are absent).
+- `DXMT9_SFIV_SAVE_TIMEOUT_SEC` (default `600`, valid range `1..7200`).
+
+If the window is not in the foreground when `BmResult` is detected, the helper
+logs `[sfiv-result] status=skipped reason=window-not-foreground` without failing
+the run. Any `[sfiv-result] status=fail` marker is treated as a log failure.
 If the title takes longer or focus changes, use `DXMT9_SFIV_LAUNCH=menu`
 and select Start Benchmark manually. The capture delay starts at process
 launch and the timeout starts after capture. Verify the score, average and
-rank in `actual.png`. A timeout or a successful input event alone cannot
+rank in `actual.png` and, when saved, in `sfiv_result.txt` /
+`result.json:sfiv_result`. A timeout or a successful input event alone cannot
 establish that the game reached its result screen.
 
 ## FPS extraction and validity
 
 SFIV does not expose an authoritative `.3dr` result through this launcher.
-Report the game's final AVERAGE separately from renderer frame sampling.
+When auto-save captures `sfiv_result.txt`, `run_experiment.py` parses `SCORE:`
+and `AVERAGE:` into `result.json:sfiv_result` and mirrors them into
+`performance.sfiv_score` / `performance.sfiv_average_fps` without overwriting
+`performance.fps`. Report the game's final AVERAGE separately from renderer
+frame sampling.
 Treat positive `wall_ms` `[dxmt9-perf-frame]` records in `dxmt9.log` as the
 renderer-side observation and compute:
 
@@ -174,8 +197,9 @@ shader-dump, or GPU-capture instrumentation on the baseline itself.
 
 The run directory is
 `experiments/output/app-d3d9-sfiv-benchmark-<suffix>/`. Preserve
-`result.json`, `dxmt9.log`, `actual.png`/`actual.bmp` when captured, and the
-staged-build identity together. The generic runner's future `.3dr` discovery
-must remain scoped to products that request a result file; SFIV must not be
+`result.json`, `dxmt9.log`, `sfiv_result.txt` when saved, `actual.png`/`actual.bmp`
+when captured, and the staged-build identity together. `sfiv_result.txt` is
+parsed separately from `.3dr` discovery; the generic runner's `.3dr` discovery
+must remain scoped to products that request a result file, and SFIV must not be
 declared to have a benchmark-owned `.3dr` merely because another workload's
 file is present in its prefix or working directory.

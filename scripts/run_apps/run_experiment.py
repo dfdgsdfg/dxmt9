@@ -723,6 +723,8 @@ def scan_log_for_failures(log_path: Path) -> list[str]:
         failures.append("Heaven benchmark start was not confirmed")
     if "[3dmark06-result] status=fail" in content:
         failures.append("3DMark06 score save failed")
+    if "[sfiv-result] status=fail" in content:
+        failures.append("SFIV result save failed")
     return failures
 
 
@@ -883,6 +885,66 @@ def extract_dxmt9_bridge_counters(log_path: Path) -> dict[str, int | float | str
         for key, value in PERF_COUNTER_VALUE_PATTERN.findall(match.group(1)):
             counters[key] = parse_perf_counter_value(value)
     return counters
+
+
+def parse_sfiv_result_text(text: str, *, file_name: str = "sfiv_result.txt") -> dict[str, Any] | None:
+    """Parse SFIV's saved result text into structured score and average FPS fields."""
+    fields: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key_clean = key.strip().upper()
+        value_clean = value.strip()
+        if key_clean and value_clean:
+            fields[key_clean] = value_clean
+
+    raw_score = fields.get("SCORE")
+    raw_average = fields.get("AVERAGE")
+    if raw_score is None or raw_average is None:
+        return None
+    try:
+        score = int(raw_score)
+    except ValueError:
+        return None
+    if raw_average.upper().endswith("FPS"):
+        raw_average = raw_average[:-3].strip()
+    try:
+        average_fps = float(raw_average)
+    except ValueError:
+        return None
+    if score <= 0 or not math.isfinite(average_fps) or average_fps <= 0.0:
+        return None
+
+    parsed: dict[str, Any] = {
+        "file": file_name,
+        "score": score,
+        "average_fps": average_fps,
+    }
+    optional_keys = (
+        ("OS", "os"),
+        ("CPU", "cpu"),
+        ("MEMORY", "memory"),
+        ("GRAPHICS CARD", "graphics_card"),
+        ("DISPLAY SETTING", "display_setting"),
+    )
+    for src_key, dst_key in optional_keys:
+        if src_key in fields:
+            parsed[dst_key] = fields[src_key]
+    return parsed
+
+
+def extract_sfiv_result(output_dir: Path) -> dict[str, Any] | None:
+    """Read and parse `output_dir/sfiv_result.txt` if it is a regular non-symlink file."""
+    result_path = output_dir / "sfiv_result.txt"
+    try:
+        if result_path.is_symlink() or not result_path.is_file():
+            return None
+        text = result_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return parse_sfiv_result_text(text, file_name=result_path.name)
 
 
 def extract_dxmt9_pe_recorder_counters(log_path: Path) -> dict[str, int | float | str]:
@@ -2123,6 +2185,12 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                     "type": "benchmark_result_capture",
                     "errors": benchmark_result_payload["errors"],
                 })
+        if app.name == "app-d3d9-sfiv-benchmark":
+            sfiv_result = extract_sfiv_result(output_dir)
+            if sfiv_result is not None:
+                result["sfiv_result"] = sfiv_result
+                performance["sfiv_score"] = sfiv_result["score"]
+                performance["sfiv_average_fps"] = sfiv_result["average_fps"]
         conditions = benchmark_conditions(app.name, log_path, env, benchmark_result_payload)
         if conditions is not None:
             result["benchmark_conditions"] = conditions
@@ -2375,6 +2443,9 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         )
         if "ssim" in result:
             print(f"ssim: {result['ssim']:.4f}")
+        if "sfiv_result" in result:
+            sr = result["sfiv_result"]
+            print(f"sfiv_result: score={sr['score']} average_fps={sr['average_fps']:.2f} ({sr['file']})")
         if result["failures"]:
             print("failures:")
             for failure in result["failures"]:

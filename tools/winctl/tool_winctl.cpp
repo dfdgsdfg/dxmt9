@@ -13,6 +13,8 @@
 //                                            the child control tree
 //   wait   --window SUBSTR [--timeout-ms N]  poll until a matching window exists
 //   enter  --window TITLE --exe BASENAME     one Enter in the verified foreground app
+//   sendkey --window TITLE --exe BASENAME --vk N
+//                                            one key press in the verified foreground app
 //   click  --window SUBSTR (--button TEXT | --control-id N)
 //                                            BM_CLICK on a standard control
 //   clickxy --window SUBSTR --x N --y N      WM_LBUTTONDOWN/UP at client
@@ -217,11 +219,12 @@ bool hasArg(int argc, char** argv, const char* name) {
 
 int usage() {
   std::fprintf(stderr,
-               "usage: tool-winctl <dump|wait|enter|click|clickxy|click-controlxy|settext|"
+               "usage: tool-winctl <dump|wait|enter|sendkey|click|clickxy|click-controlxy|settext|"
                "command|key|close> [options]\n"
                "  dump    [--window SUBSTR]\n"
                "  wait    --window SUBSTR [--timeout-ms N]\n"
                "  enter   --window TITLE --exe BASENAME\n"
+               "  sendkey --window TITLE --exe BASENAME --vk N\n"
                "  click   --window SUBSTR (--button TEXT | --control-id N)\n"
                "  clickxy --window SUBSTR --x N --y N\n"
                "  click-controlxy --window SUBSTR --control-id N --x N --y N\n"
@@ -234,7 +237,7 @@ int usage() {
 
 // SendInput follows keyboard focus. Never activate a window or pick the first
 // substring match for a game that polls the keyboard through DirectInput.
-bool enterForeground(const std::wstring& title, const std::wstring& exe) {
+bool sendKeyForeground(const std::wstring& title, const std::wstring& exe, UINT vk) {
   const auto matches = findTopWindows(title);
   if (matches.size() != 1) return false;
   HWND window = matches.front();
@@ -253,8 +256,8 @@ bool enterForeground(const std::wstring& title, const std::wstring& exe) {
   if (!base || lowered(base + 1) != lowered(exe) || window != GetForegroundWindow()) return false;
   INPUT key{};
   key.type = INPUT_KEYBOARD;
-  key.ki.wVk = VK_RETURN;
-  key.ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC));
+  key.ki.wVk = static_cast<WORD>(vk);
+  key.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
   if (SendInput(1, &key, sizeof(key)) != 1) return false;
   Sleep(120);
   key.ki.dwFlags = KEYEVENTF_KEYUP;
@@ -327,8 +330,20 @@ int main(int argc, char** argv) {
   if (cmd == "enter") {
     const auto exe = widen(argValue(argc, argv, "--exe"));
     if (needle.empty() || exe.empty()) return usage();
-    if (enterForeground(needle, exe)) return 0;
+    if (sendKeyForeground(needle, exe, VK_RETURN)) return 0;
     std::fprintf(stderr, "error: Enter requires a unique matching foreground window and process\n");
+    return 1;
+  }
+  if (cmd == "sendkey") {
+    const auto exe = widen(argValue(argc, argv, "--exe"));
+    const char* vkArg = argValue(argc, argv, "--vk");
+    if (needle.empty() || exe.empty() || !vkArg || !*vkArg) return usage();
+    char* end = nullptr;
+    const unsigned long vk = std::strtoul(vkArg, &end, 0);
+    if (!end || *end != '\0' || vk == 0 || vk > 0xFF) return usage();
+    if (sendKeyForeground(needle, exe, static_cast<UINT>(vk))) return 0;
+    std::fprintf(stderr,
+                 "error: sendkey requires a unique matching foreground window and process\n");
     return 1;
   }
   HWND top = requireWindow(needle);
