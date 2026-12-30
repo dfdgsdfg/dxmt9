@@ -233,6 +233,121 @@ theorem subpassReplayGate_uma_with_ring_allows_no_hoist :
     evalSubpassReplayGate false true true = .allow ∧ allowIslandHoist true = false := by
   exact ⟨rfl, rfl⟩
 
+/-! ### Cohesive Island Policy Boundary (`hasUmaConst`, `hasSharedUp`, `hasInOrderUpload`) -/
+
+/-- Whether an island requires a live shared UMA ring binding for scratch replay. -/
+def islandRequiresUmaRing (hasUmaConst hasSharedUp : Bool) : Bool :=
+  hasUmaConst || hasSharedUp
+
+/-- Whether an island must stay strictly in producer order (shadow-pass hoisting disabled). -/
+def islandNeedsInOrder (hasUmaConst hasSharedUp hasInOrderUpload : Bool) : Bool :=
+  hasUmaConst || hasSharedUp || hasInOrderUpload
+
+/-- Extended hoist gate covering UMA constant banks, shared `UMA_UP` snapshots, and
+in-order pure buffer uploads. -/
+def allowIslandHoistEx (hasUmaConst hasSharedUp hasInOrderUpload : Bool) : Bool :=
+  !(islandNeedsInOrder hasUmaConst hasSharedUp hasInOrderUpload)
+
+/-- Extended island replay gate requiring a live UMA ring whenever either `UMA_CONST_BANK`
+or `UMA_UP` appears in the island. -/
+def evalSubpassReplayGateEx (hasQuery hasUmaConst hasSharedUp hasUmaRing : Bool) :
+    SubpassReplayGate :=
+  evalSubpassReplayGate hasQuery (islandRequiresUmaRing hasUmaConst hasSharedUp) hasUmaRing
+
+/-- Pair-admission diagnostic bucket ordinal matching `SubpassFusionDiagReason`:
+`0 = PairBlockedChunk`, `1 = PairBlockedQuery`, `2 = PairBlockedSharedUp`,
+`3 = PairBlockedSegment`, `4 = PairBlockedUpload`, `5 = PairReady`. -/
+def evalSubpassPairGateOrd
+    (scanChunk splitByPerN hitQueryOrInPassClear hasSharedUp hasUmaRing
+     boundedContiguous hasBlockingUpload : Bool) : Nat :=
+  if !scanChunk || splitByPerN then 0
+  else if hitQueryOrInPassClear then 1
+  else if hasSharedUp && !hasUmaRing then 2
+  else if !boundedContiguous then 3
+  else if hasBlockingUpload then 4
+  else 5
+
+theorem allowIslandHoistEx_uma_eq (hasUma : Bool) :
+    allowIslandHoistEx hasUma false false = allowIslandHoist hasUma := by
+  cases hasUma <;> rfl
+
+theorem allowIslandHoistEx_sharedUp_false (hasUma hasUp : Bool) :
+    allowIslandHoistEx hasUma true hasUp = false := by
+  cases hasUma <;> cases hasUp <;> rfl
+
+theorem allowIslandHoistEx_upload_false (hasUma hasShared : Bool) :
+    allowIslandHoistEx hasUma hasShared true = false := by
+  cases hasUma <;> cases hasShared <;> rfl
+
+theorem evalSubpassReplayGateEx_sharedUp_without_ring_blocks (hasUma : Bool) :
+    evalSubpassReplayGateEx false hasUma true false = .blockedUmaNoRing := by
+  cases hasUma <;> rfl
+
+theorem evalSubpassReplayGateEx_sharedUp_with_ring_allows_no_hoist (hasUma hasUp : Bool) :
+    evalSubpassReplayGateEx false hasUma true true = .allow ∧
+    allowIslandHoistEx hasUma true hasUp = false := by
+  cases hasUma <;> cases hasUp <;> exact ⟨rfl, rfl⟩
+
+theorem evalSubpassPairGateOrd_sharedUp_requires_ring
+    (hasBlockingUpload : Bool) :
+    evalSubpassPairGateOrd true false false true false true hasBlockingUpload = 2 := by
+  cases hasBlockingUpload <;> rfl
+
+theorem evalSubpassPairGateOrd_sharedUp_with_ring_ready :
+    evalSubpassPairGateOrd true false false true true true false = 5 := by
+  rfl
+
+/-! ### In-Order Lazy Replay Window & Static Pair Pre-Filter Policy -/
+
+/-- Close any preexisting open pass before entering an island only when pass hoisting is active;
+in-order islands execute unfused passes directly on the live state without splitting. -/
+def shouldClosePassBeforeIsland (useHoist : Bool) : Bool := useHoist
+
+/-- Restore logical state snapshots before unfused island passes only when pass hoisting is active;
+in-order islands stream unfused passes directly in producer order. -/
+def shouldCopyStateBeforeUnfusedPass (useHoist : Bool) : Bool := useHoist
+
+/-- O(1) static pair pre-filter ordinal before entering dry-run/scratch replay:
+`0 = NotFeeding`, `1 = RejectSrgb`, `2 = RejectProdOpenAtEnd`, `3 = RejectDsMismatch`,
+`4 = RejectSurfaceIncompatible`, `5 = RejectPsCoord`, `6 = RejectVsNotPassthrough`,
+`7 = EligibleForDryRun`. -/
+def evalFusionPairPreFilterOrd
+    (feedsRt prodOpenAtEnd anySrgb dsConflict surfacesCompatible : Bool)
+    (consumerShaderPreRejectOrd : Nat) : Nat :=
+  if !feedsRt then 0
+  else if anySrgb then 1
+  else if prodOpenAtEnd then 2
+  else if dsConflict then 3
+  else if !surfacesCompatible then 4
+  else if consumerShaderPreRejectOrd == 1 then 5
+  else if consumerShaderPreRejectOrd == 2 then 6
+  else 7
+
+theorem inOrder_island_skips_preClose_and_unfusedCopy :
+    shouldClosePassBeforeIsland false = false ∧
+    shouldCopyStateBeforeUnfusedPass false = false := by
+  exact ⟨rfl, rfl⟩
+
+theorem evalFusionPairPreFilterOrd_requires_all_static_checks
+    (feedsRt prodOpenAtEnd anySrgb dsConflict surfacesCompatible : Bool)
+    (consumerShaderPreRejectOrd : Nat)
+    (h : evalFusionPairPreFilterOrd feedsRt prodOpenAtEnd anySrgb dsConflict
+           surfacesCompatible consumerShaderPreRejectOrd = 7) :
+    feedsRt = true ∧ prodOpenAtEnd = false ∧ anySrgb = false ∧
+    dsConflict = false ∧ surfacesCompatible = true ∧
+    consumerShaderPreRejectOrd ≠ 1 ∧ consumerShaderPreRejectOrd ≠ 2 := by
+  unfold evalFusionPairPreFilterOrd at h
+  cases feedsRt <;> simp at h
+  cases anySrgb <;> simp at h
+  cases prodOpenAtEnd <;> simp at h
+  cases dsConflict <;> simp at h
+  cases surfacesCompatible <;> simp at h
+  by_cases h1 : consumerShaderPreRejectOrd = 1
+  · simp [h1] at h
+  by_cases h2 : consumerShaderPreRejectOrd = 2
+  · simp [h2] at h
+  exact ⟨rfl, rfl, rfl, rfl, rfl, h1, h2⟩
+
 /-- Non-decreasing list of UMA ring cursors across passes in original chunk order. -/
 def nonDecreasing : List Nat → Prop
   | [] => True

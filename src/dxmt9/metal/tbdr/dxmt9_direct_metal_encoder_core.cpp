@@ -242,20 +242,22 @@ struct DirectMetalEncoder::ChunkSession {
     return it != chunk.inStreamUploads.end() && it->recordIndex < endRec;
   }
 
-  static void extractUpSpans(const D9CCommandChunkWireDrawHeader& dr,
-                             std::span<const std::byte> pay, std::span<const std::byte>& outVertex,
-                             std::span<const std::byte>& outIndex) {
-    outVertex = {};
-    outIndex = {};
+  bool resolveUpData(const D9CCommandChunkWireDrawHeader& dr, std::span<const std::byte> pay,
+                     DirectUpData& outUpData) const {
+    outUpData = {};
     for (unsigned sec = 0u; sec < dr.sectionCount; ++sec) {
       const auto desc = load<D9CCommandChunkWireSectionDesc>(
           pay.data() + dr.sectionTableOffset + sec * sizeof(D9CCommandChunkWireSectionDesc));
       if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
-        outVertex = pay.subspan(desc.payloadOffset, desc.byteSize);
+        outUpData.vertex = pay.subspan(desc.payloadOffset, desc.byteSize);
       } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
-        outIndex = pay.subspan(desc.payloadOffset, desc.byteSize);
+        outUpData.index = pay.subspan(desc.payloadOffset, desc.byteSize);
+      } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+        const auto up = load<D9CCommandChunkWireUmaUp>(pay.data() + desc.payloadOffset);
+        if (!ops.resolveSharedUp(up, outUpData)) return false;
       }
     }
+    return true;
   }
 
   bool encodeSingleRecord(std::uint32_t recIdx, bool more, bool anyOrderHints) {
@@ -454,19 +456,7 @@ struct DirectMetalEncoder::ChunkSession {
         DirectUpData upData{};
         if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
             record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-          for (unsigned section = 0; section < draw.sectionCount; ++section) {
-            const auto desc = load<D9CCommandChunkWireSectionDesc>(
-                payload.data() + draw.sectionTableOffset +
-                section * sizeof(D9CCommandChunkWireSectionDesc));
-            if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
-              upData.vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
-            } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
-              upData.index = payload.subspan(desc.payloadOffset, desc.byteSize);
-            } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
-              const auto up = load<D9CCommandChunkWireUmaUp>(payload.data() + desc.payloadOffset);
-              if (!ops.resolveSharedUp(up, upData)) return false;
-            }
-          }
+          if (!resolveUpData(draw, payload, upData)) return false;
         }
         if (!state_.passOpen) {
           ActivePassWriteTextures writes;
@@ -820,10 +810,8 @@ struct DirectMetalEncoder::ChunkSession {
     }
 
     auto isSelfContainedPass = [&](const ChunkPassDag::DagEvent& ev) noexcept -> bool {
-      // Shared UP snapshots must retire in producer order. Never speculate
-      // across such a pass or submit a later slice ahead of an earlier use.
       return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.hasInPassClear &&
-             !ev.splitByPerN && !ev.hasSharedUp && boundedSubpassSegment(ev, header.recordCount) &&
+             !ev.splitByPerN && boundedSubpassSegment(ev, header.recordCount) &&
              !hasUploadInRange(ev.firstSegmentRecordIndex, ev.endSegmentRecordIndex);
     };
 
@@ -848,11 +836,13 @@ struct DirectMetalEncoder::ChunkSession {
 
       const auto islandEvents = allEvents.subspan(islandBegin, islandLen);
       const bool islandHasUma = islandHasUmaConstBank(islandEvents);
+      const bool islandHasShUp = islandHasSharedUp(islandEvents);
       auto activeOrder = planShadowPassHoist(islandEvents);
-      // Never reorder passes across an island that references the UMA constant
-      // ring: strict in-order execution keeps mid-chunk CB retirement watermarks
-      // monotonic (proven in Dxmt9Pass.inOrder_split_preserves_cursor_order).
-      const bool useHoist = generated::tbdrAllowIslandHoist(islandHasUma) &&
+      // Never reorder passes across an island that references the shared UMA
+      // ring (constant banks or UMA_UP snapshots): strict in-order execution
+      // keeps mid-chunk CB retirement watermarks monotonic (proven in
+      // Dxmt9Pass.inOrder_split_preserves_cursor_order).
+      const bool useHoist = generated::tbdrAllowIslandHoistEx(islandHasUma, islandHasShUp, false) &&
                             activeOrder.hoistedPassCount > 0u &&
                             verifyPassReorderSafety(islandEvents, activeOrder);
       if (activeOrder.hoistedPassCount > 0u && !useHoist) {
@@ -861,6 +851,8 @@ struct DirectMetalEncoder::ChunkSession {
         }
       }
 
+      // Check whether this island contains any feeding pair before linearizing
+      // preceding records or touching scratch state.
       bool hasFusionCandidate = false;
       if (canFuse) {
         for (std::uint32_t pos = 0u; pos + 1u < islandLen && !hasFusionCandidate; ++pos) {
@@ -908,21 +900,6 @@ struct DirectMetalEncoder::ChunkSession {
         continue;
       }
 
-      if (!dryRunScratchState_) {
-        dryRunScratchState_ = std::make_unique<DirectEncodeState>();
-      }
-      auto& scratch = *dryRunScratchState_;
-      scratch.bindToCurrentThread();
-      scratch.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
-      scratch.umaConstRingHighWater = state_.umaConstRingHighWater;
-      scratch.copyLogicalStateFrom(state_);
-      if (passEntryStatePool_.size() < islandLen) {
-        passEntryStatePool_.reserve(islandLen);
-        while (passEntryStatePool_.size() < islandLen) {
-          passEntryStatePool_.push_back(std::make_unique<DirectEncodeState>());
-        }
-      }
-
       struct SegmentClearInfo {
         std::optional<PendingClearState> clear{};
         std::array<std::uint32_t, 4> clearRecordIndices{};
@@ -938,79 +915,832 @@ struct DirectMetalEncoder::ChunkSession {
       };
       std::array<SegmentClearInfo, ChunkPassDag::kMaxEvents> segInfo{};
 
-      bool dryRunOk = true;
-      for (std::uint32_t e = 0u; e < islandLen && dryRunOk; ++e) {
-        auto& snap = *passEntryStatePool_[e];
-        snap.bindToCurrentThread();
-        snap.copyLogicalStateFrom(scratch);
-        const auto& ev = islandEvents[e];
-        bool sawDrawInSeg = false;
-        for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
-          const auto rec =
-              load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() + header.recordTableOffset +
-                                                    r * sizeof(D9CCommandChunkWireRecordHeader));
-          const std::span<const std::byte> pay(
-              chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset, rec.payloadSize);
-          const auto rKind = classifyDirectWireOpcode(rec.type);
-          if (rKind == DirectWireOpcodeClass::ConstantUpload) {
-            if (!scratch.applyConstantRecord(rec.type, pay)) {
-              dryRunOk = false;
-              break;
+      auto preFilterFusionPair = [&](const ChunkPassDag::DagEvent& prodEv,
+                                     const ChunkPassDag::DagEvent& consEv,
+                                     SubpassFusionDiagReason& outRejectReason) -> bool {
+        outRejectReason = SubpassFusionDiagReason::None;
+        const bool feedsRt = subpassFeedsTexture(prodEv, consEv);
+        if (!feedsRt) return false;
+        const bool anySrgb = prodEv.srgbWriteEnable || consEv.srgbWriteEnable;
+        const bool dsConflict =
+            (prodEv.dsHandle != 0u && consEv.dsHandle != 0u && prodEv.dsHandle != consEv.dsHandle);
+        bool surfacesCompatible = true;
+        SubpassFusionDiagReason surfReject = SubpassFusionDiagReason::RejectSurfaceIneligible;
+        std::uint32_t refW = 0u, refH = 0u;
+        auto checkPassRts = [&](const ChunkPassDag::DagEvent& ev) {
+          for (std::uint8_t s = 0u; s < 4u && surfacesCompatible; ++s) {
+            if (ev.rtHandles[s] == 0u) continue;
+            SubpassSurfaceMeta meta{};
+            if (!ops.resolveSubpassSurfaceMeta(core::Handle{ev.rtHandles[s]}, meta)) {
+              surfacesCompatible = false;
+              surfReject = SubpassFusionDiagReason::RejectSurfaceIneligible;
+              return;
             }
-          } else if (rKind == DirectWireOpcodeClass::ApplyState ||
-                     rKind == DirectWireOpcodeClass::Draw) {
-            if (!scratch.applyValidatedSparseSections(
-                    pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
-              dryRunOk = false;
-              break;
+            if (refW == 0u) {
+              refW = meta.width;
+              refH = meta.height;
+            } else if (meta.width != refW || meta.height != refH) {
+              surfacesCompatible = false;
+              surfReject = SubpassFusionDiagReason::RejectSizeMismatch;
+              return;
             }
-            if (rKind == DirectWireOpcodeClass::Draw) {
-              sawDrawInSeg = true;
-              if (scratch.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u) {
-                segInfo[e].hasSrgbWrite = true;
+          }
+        };
+        checkPassRts(prodEv);
+        checkPassRts(consEv);
+        if (surfacesCompatible && (refW == 0u || refH == 0u)) {
+          surfacesCompatible = false;
+          surfReject = SubpassFusionDiagReason::RejectSurfaceIneligible;
+        }
+        const std::uint8_t ord = generated::tbdrFusionPairPreFilterOrd(
+            feedsRt, prodEv.openAtChunkEnd, anySrgb, dsConflict, surfacesCompatible,
+            consEv.consumerShaderPreReject);
+        switch (ord) {
+          case 1u:
+            outRejectReason = SubpassFusionDiagReason::RejectSrgb;
+            return false;
+          case 2u:
+            outRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+            return false;
+          case 3u:
+            outRejectReason = SubpassFusionDiagReason::RejectDsMismatch;
+            return false;
+          case 4u:
+            outRejectReason = surfReject;
+            return false;
+          case 5u:
+            outRejectReason = SubpassFusionDiagReason::RejectPsCoord;
+            return false;
+          case 6u:
+            outRejectReason = SubpassFusionDiagReason::RejectVsNotPassthrough;
+            return false;
+          case 7u:
+            return true;
+          default:
+            return false;
+        }
+      };
+
+      auto dryRunWindow = [&](std::span<const ChunkPassDag::DagEvent> winEvents,
+                              DirectEncodeState& scratch) -> bool {
+        const std::uint32_t winLen = static_cast<std::uint32_t>(winEvents.size());
+        scratch.bindToCurrentThread();
+        scratch.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
+        scratch.umaConstRingHighWater = state_.umaConstRingHighWater;
+        scratch.copyLogicalStateFrom(state_);
+        if (passEntryStatePool_.size() < winLen) {
+          passEntryStatePool_.reserve(winLen);
+          while (passEntryStatePool_.size() < winLen) {
+            passEntryStatePool_.push_back(std::make_unique<DirectEncodeState>());
+          }
+        }
+        for (std::uint32_t e = 0u; e < winLen; ++e) {
+          segInfo[e] = {};
+        }
+        bool dryRunOk = true;
+        for (std::uint32_t e = 0u; e < winLen && dryRunOk; ++e) {
+          auto& snap = *passEntryStatePool_[e];
+          snap.bindToCurrentThread();
+          snap.copyLogicalStateFrom(scratch);
+          const auto& ev = winEvents[e];
+          bool sawDrawInSeg = false;
+          for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+            const auto rec =
+                load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() + header.recordTableOffset +
+                                                      r * sizeof(D9CCommandChunkWireRecordHeader));
+            const std::span<const std::byte> pay(
+                chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset, rec.payloadSize);
+            const auto rKind = classifyDirectWireOpcode(rec.type);
+            if (rKind == DirectWireOpcodeClass::ConstantUpload) {
+              if (!scratch.applyConstantRecord(rec.type, pay)) {
+                dryRunOk = false;
+                break;
               }
-              scratch.pendingClear.reset();
-            }
-          } else if (rKind == DirectWireOpcodeClass::Clear) {
-            const auto cl = load<D9CCommandChunkWireClear>(pay.data());
-            const bool scEn = scratch.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
-            auto facts = ops.resolveAttachmentClearFacts(
-                scratch.renderTargets, scratch.depthStencil, cl.flags, scratch.viewport,
-                scratch.scissorRect, scEn);
-            facts.rectCount = cl.rectCount;
-            facts.activePassOpen = false;
-            if (!sawDrawInSeg && cl.rectCount == 0u && canCoalescePendingClear(facts) &&
-                segInfo[e].clearRecordCount < segInfo[e].clearRecordIndices.size()) {
-              PendingClearState pc = segInfo[e].clear.value_or(PendingClearState{});
-              if (pc.canCoalesce(facts, scratch.renderTargets, scratch.depthStencil) &&
-                  pc.coalesce(facts, cl, scratch.renderTargets, scratch.depthStencil,
-                              options.traceLowering ? (options.traceOpIdBase + r) : 0u)) {
-                segInfo[e].clear = pc;
-                segInfo[e].clearRecordIndices[segInfo[e].clearRecordCount++] = r;
+            } else if (rKind == DirectWireOpcodeClass::ApplyState ||
+                       rKind == DirectWireOpcodeClass::Draw) {
+              if (!scratch.applyValidatedSparseSections(
+                      pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
+                dryRunOk = false;
+                break;
+              }
+              if (rKind == DirectWireOpcodeClass::Draw) {
+                if (islandHasShUp && (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                                      rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP)) {
+                  const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
+                  DirectUpData probe{};
+                  if (!resolveUpData(dr, pay, probe)) {
+                    dryRunOk = false;
+                    break;
+                  }
+                }
+                sawDrawInSeg = true;
+                if (scratch.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u) {
+                  segInfo[e].hasSrgbWrite = true;
+                }
+                scratch.pendingClear.reset();
+              }
+            } else if (rKind == DirectWireOpcodeClass::Clear) {
+              const auto cl = load<D9CCommandChunkWireClear>(pay.data());
+              const bool scEn = scratch.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
+              auto facts = ops.resolveAttachmentClearFacts(
+                  scratch.renderTargets, scratch.depthStencil, cl.flags, scratch.viewport,
+                  scratch.scissorRect, scEn);
+              facts.rectCount = cl.rectCount;
+              facts.activePassOpen = false;
+              if (!sawDrawInSeg && cl.rectCount == 0u && canCoalescePendingClear(facts) &&
+                  segInfo[e].clearRecordCount < segInfo[e].clearRecordIndices.size()) {
+                PendingClearState pc = segInfo[e].clear.value_or(PendingClearState{});
+                if (pc.canCoalesce(facts, scratch.renderTargets, scratch.depthStencil) &&
+                    pc.coalesce(facts, cl, scratch.renderTargets, scratch.depthStencil,
+                                options.traceLowering ? (options.traceOpIdBase + r) : 0u)) {
+                  segInfo[e].clear = pc;
+                  segInfo[e].clearRecordIndices[segInfo[e].clearRecordCount++] = r;
+                } else {
+                  segInfo[e].complexClear = true;
+                }
               } else {
                 segInfo[e].complexClear = true;
               }
             } else {
-              segInfo[e].complexClear = true;
+              dryRunOk = false;
+              break;
             }
-          } else {
-            dryRunOk = false;
-            break;
           }
         }
-      }
-      for (std::uint32_t e = 0u; e < islandLen; ++e) {
-        if (!segInfo[e].clear.has_value()) continue;
-        const auto& pc = *segInfo[e].clear;
-        const auto& ev = islandEvents[e];
-        bool same =
-            (pc.aspects & 6u) == 0u || !pc.depthStencil || pc.depthStencil.value == ev.dsHandle;
-        for (std::size_t s = 0u; s < 4u && (pc.aspects & 1u) != 0u; ++s) {
-          same = same && (!pc.renderTargets[s] || pc.renderTargets[s].value == ev.rtHandles[s]);
+        for (std::uint32_t e = 0u; e < winLen; ++e) {
+          if (!segInfo[e].clear.has_value()) continue;
+          const auto& pc = *segInfo[e].clear;
+          const auto& ev = winEvents[e];
+          bool same =
+              (pc.aspects & 6u) == 0u || !pc.depthStencil || pc.depthStencil.value == ev.dsHandle;
+          for (std::size_t s = 0u; s < 4u && (pc.aspects & 1u) != 0u; ++s) {
+            same = same && (!pc.renderTargets[s] || pc.renderTargets[s].value == ev.rtHandles[s]);
+          }
+          if (!same) segInfo[e].complexClear = true;
         }
-        if (!same) segInfo[e].complexClear = true;
+        return dryRunOk;
+      };
+
+      auto tryFuseAt = [&](std::span<const ChunkPassDag::DagEvent> winEvents,
+                           std::span<const std::uint16_t> winOrder, std::uint32_t winGlobalBase,
+                           std::uint32_t pos, bool& fusedThisPos, std::uint32_t& outFusedLen,
+                           bool& outFatal) -> bool {
+        fusedThisPos = false;
+        outFusedLen = 0u;
+        outFatal = false;
+        const std::uint32_t winLen = static_cast<std::uint32_t>(winEvents.size());
+        if (!canFuse || pos + 1u >= winLen) return true;
+        if (!inspectScratchState_) {
+          inspectScratchState_ = std::make_unique<DirectEncodeState>();
+        }
+        inspectScratchState_->bindToCurrentThread();
+        DirectEncodeState& inspectState = *inspectScratchState_;
+        inspectState.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
+
+        const std::uint16_t orig0 = winOrder[pos];
+        const auto& ev0 = winEvents[orig0];
+        const auto& evNext = winEvents[winOrder[pos + 1u]];
+        const bool pairFeedsRt = subpassFeedsTexture(ev0, evNext);
+        SubpassFusionDiagReason pairRejectReason = SubpassFusionDiagReason::None;
+        if (segInfo[orig0].complexClear || segInfo[orig0].hasSrgbWrite || ev0.openAtChunkEnd) {
+          if (pairFeedsRt) {
+            pairRejectReason = segInfo[orig0].hasSrgbWrite
+                                   ? SubpassFusionDiagReason::RejectSrgb
+                                   : (segInfo[orig0].complexClear
+                                          ? SubpassFusionDiagReason::RejectComplexClear
+                                          : SubpassFusionDiagReason::RejectSurfaceIneligible);
+          }
+        } else {
+          MultiSubpassFusionPlan bestPlan{};
+          std::uint8_t bestLen = 0u;
+          bool bestHasInvertedTail = false;
+          std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> bestClears{};
+          std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
+              bestSamplers{};
+          for (auto& row : bestSamplers)
+            row.fill(0xffu);
+
+          MultiSubpassFusionRequest req{};
+          bool stage0Valid = true;
+          SubpassFusionDiagReason stage0FailReason =
+              SubpassFusionDiagReason::RejectSurfaceIneligible;
+          std::uint32_t refW = 0u, refH = 0u;
+          std::array<std::uint64_t, kMaxPhysicalColorAttachments> earlierWrittenOwning{};
+          std::uint8_t earlierWrittenCount = 0u;
+          auto addEarlierWritten = [&](std::uint64_t id) {
+            if (id == 0u) return;
+            for (std::uint8_t k = 0u; k < earlierWrittenCount; ++k) {
+              if (earlierWrittenOwning[k] == id) return;
+            }
+            if (earlierWrittenCount < earlierWrittenOwning.size()) {
+              earlierWrittenOwning[earlierWrittenCount++] = id;
+            }
+          };
+
+          req.stages[0].pass = ev0;
+          req.stages[0].hasSrgbWrite = segInfo[orig0].hasSrgbWrite;
+          for (std::uint8_t s = 0u; s < 4u; ++s) {
+            if (ev0.rtHandles[s] == 0u) continue;
+            SubpassSurfaceMeta meta{};
+            if (!ops.resolveSubpassSurfaceMeta(core::Handle{ev0.rtHandles[s]}, meta)) {
+              stage0Valid = false;
+              stage0FailReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+              break;
+            }
+            if (refW == 0u) {
+              refW = meta.width;
+              refH = meta.height;
+            } else if (meta.width != refW || meta.height != refH) {
+              stage0Valid = false;
+              stage0FailReason = SubpassFusionDiagReason::RejectSizeMismatch;
+              break;
+            }
+            req.stages[0].rts[s] = meta;
+            addEarlierWritten(meta.owningTex);
+          }
+          if (!stage0Valid && pairFeedsRt) {
+            pairRejectReason = stage0FailReason;
+          }
+          if (stage0Valid && refW > 0u && refH > 0u && earlierWrittenCount > 0u) {
+            std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> curClears{};
+            std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
+                curSamplers{};
+            for (auto& row : curSamplers)
+              row.fill(0xffu);
+            curClears[0] = segInfo[orig0].clear;
+            req.stages[0].clearAspects = curClears[0].has_value() ? curClears[0]->aspects : 0u;
+            core::Handle chainDs = core::Handle{ev0.dsHandle};
+
+            const std::uint8_t maxLen = static_cast<std::uint8_t>(
+                std::min<std::uint32_t>(kMaxFusedSubpasses, winLen - pos));
+            for (std::uint8_t len = 2u; len <= maxLen; ++len) {
+              const std::uint8_t sp = static_cast<std::uint8_t>(len - 1u);
+              const std::uint16_t candOrig = winOrder[pos + sp];
+              const auto& candEv = winEvents[candOrig];
+              if (segInfo[candOrig].complexClear || segInfo[candOrig].hasSrgbWrite) {
+                if (len == 2u && pairFeedsRt) {
+                  pairRejectReason = segInfo[candOrig].hasSrgbWrite
+                                         ? SubpassFusionDiagReason::RejectSrgb
+                                         : SubpassFusionDiagReason::RejectComplexClear;
+                }
+                break;
+              }
+              if (candEv.dsHandle != 0u) {
+                if (chainDs && chainDs.value != candEv.dsHandle) {
+                  if (len == 2u && pairFeedsRt) {
+                    pairRejectReason = SubpassFusionDiagReason::RejectDsMismatch;
+                  }
+                  break;
+                }
+                chainDs = core::Handle{candEv.dsHandle};
+              }
+              // Reject consumer clear on DS or on any RT already written by earlier subpasses.
+              if (segInfo[candOrig].clear.has_value()) {
+                const auto& pc = *segInfo[candOrig].clear;
+                if ((pc.aspects & (2u | 4u)) != 0u) {
+                  if (len == 2u && pairFeedsRt) {
+                    pairRejectReason = SubpassFusionDiagReason::RejectDsMismatch;
+                  }
+                  break;
+                }
+                bool clearsEarlierRt = false;
+                for (std::uint8_t s = 0u; s < 4u; ++s) {
+                  if (!pc.renderTargets[s]) continue;
+                  const std::uint64_t own = ops.resolveOwningTextureId(pc.renderTargets[s]);
+                  for (std::uint8_t k = 0u; k < earlierWrittenCount; ++k) {
+                    if (earlierWrittenOwning[k] == own) {
+                      clearsEarlierRt = true;
+                      break;
+                    }
+                  }
+                }
+                if (clearsEarlierRt) {
+                  if (len == 2u && pairFeedsRt) {
+                    pairRejectReason = SubpassFusionDiagReason::RejectComplexClear;
+                  }
+                  break;
+                }
+              }
+
+              bool rtsValid = true;
+              SubpassFusionDiagReason rtFailReason =
+                  SubpassFusionDiagReason::RejectSurfaceIneligible;
+              req.stages[sp] = {};
+              req.stages[sp].pass = candEv;
+              req.stages[sp].hasSrgbWrite = segInfo[candOrig].hasSrgbWrite;
+              for (std::uint8_t s = 0u; s < 4u; ++s) {
+                if (candEv.rtHandles[s] == 0u) continue;
+                SubpassSurfaceMeta meta{};
+                if (!ops.resolveSubpassSurfaceMeta(core::Handle{candEv.rtHandles[s]}, meta)) {
+                  rtsValid = false;
+                  rtFailReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+                  break;
+                }
+                if (meta.width != refW || meta.height != refH) {
+                  rtsValid = false;
+                  rtFailReason = SubpassFusionDiagReason::RejectSizeMismatch;
+                  break;
+                }
+                req.stages[sp].rts[s] = meta;
+              }
+              if (!rtsValid) {
+                if (len == 2u && pairFeedsRt) {
+                  pairRejectReason = rtFailReason;
+                }
+                break;
+              }
+
+              // Inspect EVERY draw in candidate consumer pass for exact 1:1 pixel alignment.
+              inspectState.copyLogicalStateFrom(*passEntryStatePool_[candOrig]);
+              bool allDrawsEligible = true;
+              bool sawConsumerDraw = false;
+              SubpassDrawFusionCheck stageCheck{};
+              SubpassFusionDiagReason drawRejectReason = SubpassFusionDiagReason::None;
+              for (std::uint32_t r = candEv.firstSegmentRecordIndex;
+                   r < candEv.endSegmentRecordIndex && allDrawsEligible; ++r) {
+                const auto rec = load<D9CCommandChunkWireRecordHeader>(
+                    chunk.slab.data() + header.recordTableOffset +
+                    r * sizeof(D9CCommandChunkWireRecordHeader));
+                const std::span<const std::byte> pay(
+                    chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
+                    rec.payloadSize);
+                const auto rKind = classifyDirectWireOpcode(rec.type);
+                if (rKind == DirectWireOpcodeClass::ConstantUpload) {
+                  if (!inspectState.applyConstantRecord(rec.type, pay)) {
+                    allDrawsEligible = false;
+                    drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+                  }
+                } else if (rKind == DirectWireOpcodeClass::ApplyState ||
+                           rKind == DirectWireOpcodeClass::Draw) {
+                  const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
+                  if (!inspectState.applyValidatedSparseSections(
+                          pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
+                    allDrawsEligible = false;
+                    drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+                    break;
+                  }
+                  if (rKind == DirectWireOpcodeClass::Draw) {
+                    if (islandHasUma) {
+                      (void)inspectState.materializeAllUmaBanksToShadow(0u);
+                      (void)inspectState.materializeAllUmaBanksToShadow(1u);
+                    }
+                    DirectUpData upData{};
+                    if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                        rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+                      if (!resolveUpData(dr, pay, upData)) {
+                        allDrawsEligible = false;
+                        drawRejectReason = SubpassFusionDiagReason::RejectUnreadableBuffer;
+                        break;
+                      }
+                    }
+                    const auto chk = ops.inspectSubpassDrawFusion(
+                        inspectState, rec.type, dr,
+                        std::span<const DirectWireHandleRef>(chunk.handles),
+                        std::span<const DirectWireBufferSnapshot>(chunk.bufferSnapshots),
+                        upData.vertex, upData.index,
+                        std::span<const std::uint64_t>(earlierWrittenOwning.data(),
+                                                       earlierWrittenCount),
+                        refW, refH);
+                    if (!chk.eligible || chk.tileInputCount == 0u) {
+                      allDrawsEligible = false;
+                      drawRejectReason = (chk.rejectReason != SubpassFusionDiagReason::None)
+                                             ? chk.rejectReason
+                                             : SubpassFusionDiagReason::RejectSurfaceIneligible;
+                      break;
+                    }
+                    if (!sawConsumerDraw) {
+                      stageCheck = chk;
+                      sawConsumerDraw = true;
+                    } else if (chk.tileInputCount != stageCheck.tileInputCount ||
+                               chk.tileInputSamplers != stageCheck.tileInputSamplers ||
+                               chk.tileInputOwningIds != stageCheck.tileInputOwningIds) {
+                      allDrawsEligible = false;
+                      drawRejectReason = SubpassFusionDiagReason::RejectMultiDrawMismatch;
+                      break;
+                    }
+                  }
+                } else if (rKind == DirectWireOpcodeClass::Clear) {
+                  if (!segInfo[candOrig].isFusedClearRecord(r)) {
+                    allDrawsEligible = false;
+                    drawRejectReason = SubpassFusionDiagReason::RejectComplexClear;
+                  }
+                } else {
+                  allDrawsEligible = false;
+                  drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+                }
+              }
+              if (!allDrawsEligible || !sawConsumerDraw) {
+                if (len == 2u && pairFeedsRt) {
+                  pairRejectReason = (drawRejectReason != SubpassFusionDiagReason::None)
+                                         ? drawRejectReason
+                                         : SubpassFusionDiagReason::RejectSurfaceIneligible;
+                }
+                break;
+              }
+
+              req.stages[sp].tileReadCount = stageCheck.tileInputCount;
+              req.stages[sp].tileReadOwningIds = stageCheck.tileInputOwningIds;
+              req.stages[sp].readsOnlyPixelAligned1To1 = true;
+              req.stages[sp].usesVertexSampleOnFused = false;
+              curSamplers[sp] = stageCheck.tileInputSamplers;
+              curClears[sp] = segInfo[candOrig].clear;
+              req.stages[sp].clearAspects = curClears[sp].has_value() ? curClears[sp]->aspects : 0u;
+              req.stageCount = len;
+
+              bool hasInvertedTail = false;
+              for (std::uint32_t tp = pos + len; tp < winLen; ++tp) {
+                if (winOrder[tp] < candOrig) {
+                  hasInvertedTail = true;
+                  break;
+                }
+              }
+              const std::uint32_t globalCandEventIdx = winGlobalBase + candOrig;
+              for (std::uint8_t stIdx = 0u; stIdx < len; ++stIdx) {
+                for (std::uint8_t s = 0u; s < 4u; ++s) {
+                  if (req.stages[stIdx].pass.rtHandles[s] == 0u) continue;
+                  const std::uint64_t own = req.stages[stIdx].rts[s].owningTex;
+                  const bool live =
+                      hasInvertedTail || passDag_.isColorLiveAfterEvent(globalCandEventIdx, own);
+                  req.stages[stIdx].rts[s].liveAfterConsumer = live;
+                }
+              }
+
+              const MultiSubpassFusionPlan candPlan = planMultiSubpassTbdrFusion(req);
+              if (candPlan.eligible && verifyMultiSubpassFusionPlan(req, candPlan)) {
+                bestPlan = candPlan;
+                bestLen = len;
+                bestHasInvertedTail = hasInvertedTail;
+                bestClears = curClears;
+                bestSamplers = curSamplers;
+                for (std::uint8_t s = 0u; s < 4u; ++s) {
+                  if (candEv.rtHandles[s] != 0u) {
+                    addEarlierWritten(req.stages[sp].rts[s].owningTex);
+                  }
+                }
+              } else {
+                if (len == 2u && pairFeedsRt) {
+                  pairRejectReason = candPlan.rejectedByWarAlias
+                                         ? SubpassFusionDiagReason::RejectWarAlias
+                                         : SubpassFusionDiagReason::RejectPlannerOther;
+                }
+                break;
+              }
+            }
+          }
+
+          if (bestLen >= 2u) {
+            if (state_.passOpen) {
+              closeWithCarriedHints(Split::Island);
+              if (!split(true, true)) {
+                outFatal = true;
+                return false;
+              }
+            }
+            PassDagHints mergedHints{};
+            mergedHints.valid = true;
+            mergedHints.passUsesDepth = false;
+            mergedHints.passUsesStencil = false;
+            mergedHints.passWritesDepth = false;
+            mergedHints.passWritesStencil = false;
+            core::Handle sharedDs{};
+            for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
+              const auto& ev = winEvents[winOrder[pos + sp]];
+              if (ev.dsHandle != 0u) {
+                sharedDs = core::Handle{ev.dsHandle};
+              }
+              mergeFusedPassDagHints(mergedHints, ev, bestHasInvertedTail);
+            }
+
+            std::array<std::uint8_t, kMaxFusedSubpasses> stageOverwriteMasks{};
+            for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
+              const std::uint16_t origIdx = winOrder[pos + sp];
+              const auto& ev = winEvents[origIdx];
+              if (!passEntryStatePool_[origIdx]) continue;
+              inspectState.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
+              for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
+                   ++r) {
+                const auto rec = load<D9CCommandChunkWireRecordHeader>(
+                    chunk.slab.data() + header.recordTableOffset +
+                    r * sizeof(D9CCommandChunkWireRecordHeader));
+                const std::span<const std::byte> pay(
+                    chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
+                    rec.payloadSize);
+                const auto rKind = classifyDirectWireOpcode(rec.type);
+                if (rKind == DirectWireOpcodeClass::ConstantUpload) {
+                  if (!inspectState.applyConstantRecord(rec.type, pay)) break;
+                  continue;
+                }
+                if (rKind == DirectWireOpcodeClass::ApplyState ||
+                    rKind == DirectWireOpcodeClass::Draw) {
+                  const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
+                  if (!inspectState.applyValidatedSparseSections(
+                          pay, std::span<const DirectWireHandleRef>(chunk.handles)))
+                    break;
+                  if (rKind == DirectWireOpcodeClass::Draw) {
+                    if (islandHasUma) {
+                      (void)inspectState.materializeAllUmaBanksToShadow(0u);
+                      (void)inspectState.materializeAllUmaBanksToShadow(1u);
+                    }
+                    DirectUpData upData{};
+                    if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                        rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+                      if (!resolveUpData(dr, pay, upData)) break;
+                    }
+                    stageOverwriteMasks[sp] = ops.computeFullscreenOpaqueOverwriteMask(
+                        inspectState, rec.type, dr, chunk.bufferSnapshots, upData.vertex,
+                        upData.index, bestClears[sp].has_value() ? &*bestClears[sp] : nullptr);
+                    break;
+                  }
+                }
+              }
+            }
+            std::uint8_t physOverwriteMask = 0u;
+            for (std::uint8_t p = 0u; p < bestPlan.physicalColorCount; ++p) {
+              for (std::uint8_t sp = 0u; sp < bestPlan.stageCount; ++sp) {
+                bool writtenHere = false;
+                for (std::uint8_t l = 0u; l < 4u; ++l) {
+                  if (bestPlan.logicalToPhysical[sp][l] == p) {
+                    writtenHere = true;
+                    const bool stageClearing = bestClears[sp].has_value() &&
+                                               (bestClears[sp]->aspects & 1u) != 0u &&
+                                               bestClears[sp]->renderTargets[l] ==
+                                                   core::Handle{bestPlan.physicalRtHandles[p]};
+                    if (!stageClearing &&
+                        (stageOverwriteMasks[sp] & static_cast<std::uint8_t>(1u << l)) != 0u) {
+                      physOverwriteMask |= static_cast<std::uint8_t>(1u << p);
+                    }
+                    break;
+                  }
+                }
+                if (writtenHere) break;
+              }
+            }
+            mergedHints.colorLoadDontCareMask = physOverwriteMask;
+            mergedHints.depthLoadDontCare =
+                (stageOverwriteMasks[0] & 0x10u) != 0u &&
+                !(bestClears[0].has_value() && (bestClears[0]->aspects & 2u) != 0u &&
+                  bestClears[0]->depthStencil == sharedDs);
+
+            ActivePassWriteTextures writes{};
+            bool stencilAttached = false;
+            bool depthAttached = false;
+            if (ops.openFusedSubpassRenderPass(bestPlan, bestClears, sharedDs, mergedHints, writes,
+                                               stencilAttached, &depthAttached)) {
+              result.fullscreenOverwriteDontCareLoads +=
+                  static_cast<std::uint32_t>(std::popcount(physOverwriteMask));
+              std::array<core::Handle, 4> sub0Rts{};
+              for (std::uint8_t s = 0u; s < 4u; ++s) {
+                sub0Rts[s] = core::Handle{ev0.rtHandles[s]};
+              }
+              state_.onRenderPassOpened(sub0Rts, sharedDs, writes,
+                                        {.depth = depthAttached, .stencil = stencilAttached},
+                                        ops.preservesMetal4TablesOnPassOpen());
+              cachedOpenRtsMatch = true;
+              ++result.openedPasses;
+              const std::uint32_t elidedCount =
+                  static_cast<std::uint32_t>(std::popcount(bestPlan.elidedStorePhysicalMask));
+              result.elidedSubpassStores += elidedCount;
+              result.discardedColorStores += elidedCount;
+              if (depthAttached && (mergedHints.dsDiscardMask & 2u) != 0u) {
+                ++result.discardedDepthStores;
+              }
+              if (stencilAttached && (mergedHints.dsDiscardMask & 4u) != 0u) {
+                ++result.discardedStencilStores;
+              }
+
+              for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
+                const std::uint16_t origIdx = winOrder[pos + sp];
+                const auto& ev = winEvents[origIdx];
+                state_.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
+                state_.pendingClear.reset();
+                if (sp > 0u) {
+                  std::array<core::Handle, 4> logicalRts{};
+                  for (std::uint8_t s = 0u; s < 4u; ++s) {
+                    logicalRts[s] = core::Handle{ev.rtHandles[s]};
+                  }
+                  if (!ops.advanceFusedSubpass(sp, bestPlan, logicalRts, bestSamplers[sp])) {
+                    outFatal = true;
+                    return false;
+                  }
+                  state_.openRts = logicalRts;
+                  cachedOpenRtsMatch = (state_.openRts == state_.renderTargets);
+                  state_.drawPredicatesDirty = true;
+                  state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::DepthStencil |
+                                        DirectDirtyMask::Pipeline;
+                }
+                for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
+                     ++r) {
+                  i = r;
+                  const auto rec = load<D9CCommandChunkWireRecordHeader>(
+                      chunk.slab.data() + header.recordTableOffset +
+                      r * sizeof(D9CCommandChunkWireRecordHeader));
+                  const std::span<const std::byte> pay(
+                      chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
+                      rec.payloadSize);
+                  const auto rKind = classifyDirectWireOpcode(rec.type);
+                  if (rKind == DirectWireOpcodeClass::ConstantUpload) {
+                    if (!state_.applyConstantRecord(rec.type, pay)) {
+                      outFatal = true;
+                      return false;
+                    }
+                  } else if (rKind == DirectWireOpcodeClass::Clear) {
+                    if (!segInfo[origIdx].isFusedClearRecord(r)) {
+                      outFatal = true;
+                      return false;
+                    }
+                    ++result.pendingClearsFused;
+                  } else if (rKind == DirectWireOpcodeClass::ApplyState ||
+                             rKind == DirectWireOpcodeClass::Draw) {
+                    const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
+                    const auto oldVs = state_.vertexShader, oldPs = state_.pixelShader;
+                    const auto oldDecl = state_.vertexDeclaration;
+                    const auto oldFvf = state_.fvf;
+                    if (!state_.applyValidatedSparseSections(
+                            pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
+                      outFatal = true;
+                      return false;
+                    }
+                    applyDirectStateTransitionDirtyRules(state_, oldVs, oldPs, oldDecl, oldFvf);
+                    if (rKind == DirectWireOpcodeClass::Draw) {
+                      std::uint8_t fusedRtMask = 0u;
+                      for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
+                        if (state_.renderTargets[rtIdx])
+                          fusedRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
+                      }
+                      const std::uint8_t fusedColorMask = computeDrawColorWriteMask(
+                          fusedRtMask, state_.renderStates[core::RS_COLOR_WRITE_ENABLE],
+                          state_.renderStates[core::RS_COLOR_WRITE_ENABLE1],
+                          state_.renderStates[core::RS_COLOR_WRITE_ENABLE2],
+                          state_.renderStates[core::RS_COLOR_WRITE_ENABLE3]);
+                      const bool fusedWritesStencil = drawWritesStencilState(
+                          state_.renderStates[core::RS_STENCIL_ENABLE] != 0u,
+                          state_.renderStates[core::RS_STENCIL_WRITEMASK],
+                          state_.renderStates[core::RS_STENCIL_FAIL],
+                          state_.renderStates[core::RS_STENCIL_ZFAIL],
+                          state_.renderStates[core::RS_STENCIL_PASS],
+                          state_.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
+                          state_.renderStates[core::RS_STENCIL_CCW_FAIL],
+                          state_.renderStates[core::RS_STENCIL_CCW_ZFAIL],
+                          state_.renderStates[core::RS_STENCIL_CCW_PASS],
+                          state_.renderStates[core::RS_CULL_MODE]);
+                      if (isDeadDrawState(tbdr, fusedRtMask, static_cast<bool>(state_.depthStencil),
+                                          fusedColorMask,
+                                          state_.renderStates[core::RS_Z_ENABLE] != 0u,
+                                          state_.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
+                                          fusedWritesStencil, false)) {
+                        ++result.deadDrawsSkipped;
+                        continue;
+                      }
+                      DirectUpData upData{};
+                      if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                          rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+                        if (!resolveUpData(dr, pay, upData)) {
+                          outFatal = true;
+                          return false;
+                        }
+                      }
+                      if (options.traceLowering) {
+                        ops.noteActiveTraceOpId(options.traceOpIdBase + r);
+                      }
+                      if (!ops.flushDirtyBindingsAndDraw(state_, rec.type, dr, chunk.handles,
+                                                         chunk.bufferSnapshots, upData)) {
+                        outFatal = true;
+                        return false;
+                      }
+                      ++result.encodedDraws;
+                      ++recordsInWindow;
+                      if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                          rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+                        state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::Streams;
+                        state_.dirtyStreamMask |= 1;
+                        if (rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+                          state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::IndexBuffer;
+                        }
+                      }
+                    }
+                  } else {
+                    outFatal = true;
+                    return false;
+                  }
+                }
+              }
+
+              close(Split::Island);
+              const std::uint32_t fusedDelta = static_cast<std::uint32_t>(bestLen - 1u);
+              result.fusedSubpasses += fusedDelta;
+              if (diagFusion) {
+                ops.noteSubpassFusionDiag(SubpassFusionDiagReason::FusedSubpasses, fusedDelta);
+                ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ElidedStores, elidedCount);
+              }
+              const std::uint32_t islandPos = (winGlobalBase - islandBegin) + pos;
+              const bool moreAfterChain =
+                  (islandPos + bestLen < islandLen) || (islandEndRec < header.recordCount);
+              if (!split(moreAfterChain, true)) {
+                outFatal = true;
+                return false;
+              }
+              outFusedLen = bestLen;
+              fusedThisPos = true;
+            }
+          }
+        }
+        if (diagFusion && pairFeedsRt) {
+          ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AttemptedPairs);
+          if (fusedThisPos) {
+            ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AcceptedPairs);
+          } else {
+            ops.noteSubpassFusionDiag(pairRejectReason == SubpassFusionDiagReason::None
+                                          ? SubpassFusionDiagReason::RejectPlannerOther
+                                          : pairRejectReason);
+          }
+        }
+        return true;
+      };
+
+      if (!dryRunScratchState_) {
+        dryRunScratchState_ = std::make_unique<DirectEncodeState>();
       }
-      if (!dryRunOk) {
+      auto& scratch = *dryRunScratchState_;
+
+      if (!useHoist) {
+        // Lazy in-order window: avoid whole-island dry-run, pre-island
+        // Split::Island closes, and unfused state snapshots.
+        std::array<std::uint16_t, kMaxFusedSubpasses> identityOrder{};
+        for (std::uint16_t k = 0u; k < kMaxFusedSubpasses; ++k)
+          identityOrder[k] = k;
+        std::uint32_t pos = 0u;
+        while (pos < islandLen) {
+          SubpassFusionDiagReason preReject = SubpassFusionDiagReason::None;
+          const bool pairFeedsRt = (pos + 1u < islandLen) &&
+                                   subpassFeedsTexture(islandEvents[pos], islandEvents[pos + 1u]);
+          const bool preOk =
+              pairFeedsRt && state_.pendingClear.aspects == 0u &&
+              preFilterFusionPair(islandEvents[pos], islandEvents[pos + 1u], preReject);
+          if (!preOk) {
+            if (diagFusion && pairFeedsRt && state_.pendingClear.aspects == 0u) {
+              ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AttemptedPairs);
+              ops.noteSubpassFusionDiag(preReject == SubpassFusionDiagReason::None
+                                            ? SubpassFusionDiagReason::RejectPlannerOther
+                                            : preReject);
+            }
+            const auto& ev = islandEvents[pos];
+            for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+              const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
+                                (islandEndRec < header.recordCount);
+              if (!encodeSingleRecord(r, more, /*anyOrderHints=*/usedAnyIslandReplay)) {
+                return false;
+              }
+            }
+            ++pos;
+            continue;
+          }
+          std::uint32_t winLen = 2u;
+          const std::uint32_t maxWin = std::min<std::uint32_t>(kMaxFusedSubpasses, islandLen - pos);
+          while (winLen < maxWin) {
+            SubpassFusionDiagReason nextRej = SubpassFusionDiagReason::None;
+            if (!preFilterFusionPair(islandEvents[pos + winLen - 1u], islandEvents[pos + winLen],
+                                     nextRej)) {
+              break;
+            }
+            ++winLen;
+          }
+          const auto winEvents = islandEvents.subspan(pos, winLen);
+          if (!dryRunWindow(winEvents, scratch)) {
+            if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
+          } else {
+            if (diagFusion) {
+              const std::uint32_t winRecs = winEvents[winLen - 1u].endSegmentRecordIndex -
+                                            winEvents[0].firstSegmentRecordIndex;
+              ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunRecords, winRecs);
+            }
+            bool fusedThisPos = false;
+            std::uint32_t fusedLen = 0u;
+            bool fatal = false;
+            if (!tryFuseAt(winEvents, std::span<const std::uint16_t>(identityOrder.data(), winLen),
+                           islandBegin + pos, 0u, fusedThisPos, fusedLen, fatal) ||
+                fatal) {
+              return false;
+            }
+            if (fusedThisPos) {
+              pos += fusedLen;
+              continue;
+            }
+          }
+          const auto& ev = islandEvents[pos];
+          for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+            const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
+                              (islandEndRec < header.recordCount);
+            if (!encodeSingleRecord(r, more, /*anyOrderHints=*/usedAnyIslandReplay)) {
+              return false;
+            }
+          }
+          ++pos;
+        }
+        recCursor = islandEndRec;
+        continue;
+      }
+
+      if (!dryRunWindow(islandEvents, scratch)) {
         if (diagFusion) ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunFailedIslands);
         continue;
       }
@@ -1018,585 +1748,32 @@ struct DirectMetalEncoder::ChunkSession {
         ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunRecords,
                                   islandEndRec - islandStartRec);
 
-      // Close any preceding open pass (including a deferred pass from the prior chunk)
-      // before entering structured replay of this self-contained pass island.
-      if (state_.passOpen) {
+      if (generated::tbdrShouldClosePassBeforeIsland(useHoist) && state_.passOpen) {
         closeWithCarriedHints(Split::Island);
         if (!split(true, true)) return false;
       }
 
-      if (!inspectScratchState_) {
-        inspectScratchState_ = std::make_unique<DirectEncodeState>();
-      }
-      inspectScratchState_->bindToCurrentThread();
-      DirectEncodeState& inspectState = *inspectScratchState_;
-      inspectState.setUmaConstRing(state_.umaConstRingCpuData, state_.umaConstRingCapacity);
-
       std::uint32_t pos = 0u;
       while (pos < islandLen) {
-        // Try greedy Metal 4 TBDR Subpass Fusion starting at `pos`.
         bool fusedThisPos = false;
-        if (canFuse && pos + 1u < islandLen) {
-          const std::uint16_t orig0 = activeOrder.order[pos];
-          const auto& ev0 = islandEvents[orig0];
-          const auto& evNext = islandEvents[activeOrder.order[pos + 1u]];
-          const bool pairFeedsRt = subpassFeedsTexture(ev0, evNext);
-          SubpassFusionDiagReason pairRejectReason = SubpassFusionDiagReason::None;
-          if (segInfo[orig0].complexClear || segInfo[orig0].hasSrgbWrite || ev0.openAtChunkEnd) {
-            if (pairFeedsRt) {
-              pairRejectReason = segInfo[orig0].hasSrgbWrite
-                                     ? SubpassFusionDiagReason::RejectSrgb
-                                     : (segInfo[orig0].complexClear
-                                            ? SubpassFusionDiagReason::RejectComplexClear
-                                            : SubpassFusionDiagReason::RejectSurfaceIneligible);
-            }
-          } else {
-            MultiSubpassFusionPlan bestPlan{};
-            std::uint8_t bestLen = 0u;
-            bool bestHasInvertedTail = false;
-            std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> bestClears{};
-            std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
-                bestSamplers{};
-            for (auto& row : bestSamplers)
-              row.fill(0xffu);
-
-            MultiSubpassFusionRequest req{};
-            bool stage0Valid = true;
-            SubpassFusionDiagReason stage0FailReason =
-                SubpassFusionDiagReason::RejectSurfaceIneligible;
-            std::uint32_t refW = 0u, refH = 0u;
-            std::array<std::uint64_t, kMaxPhysicalColorAttachments> earlierWrittenOwning{};
-            std::uint8_t earlierWrittenCount = 0u;
-            auto addEarlierWritten = [&](std::uint64_t id) {
-              if (id == 0u) return;
-              for (std::uint8_t k = 0u; k < earlierWrittenCount; ++k) {
-                if (earlierWrittenOwning[k] == id) return;
-              }
-              if (earlierWrittenCount < earlierWrittenOwning.size()) {
-                earlierWrittenOwning[earlierWrittenCount++] = id;
-              }
-            };
-
-            req.stages[0].pass = ev0;
-            req.stages[0].hasSrgbWrite = segInfo[orig0].hasSrgbWrite;
-            for (std::uint8_t s = 0u; s < 4u; ++s) {
-              if (ev0.rtHandles[s] == 0u) continue;
-              SubpassSurfaceMeta meta{};
-              if (!ops.resolveSubpassSurfaceMeta(core::Handle{ev0.rtHandles[s]}, meta)) {
-                stage0Valid = false;
-                stage0FailReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
-                break;
-              }
-              if (refW == 0u) {
-                refW = meta.width;
-                refH = meta.height;
-              } else if (meta.width != refW || meta.height != refH) {
-                stage0Valid = false;
-                stage0FailReason = SubpassFusionDiagReason::RejectSizeMismatch;
-                break;
-              }
-              req.stages[0].rts[s] = meta;
-              addEarlierWritten(meta.owningTex);
-            }
-            if (!stage0Valid && pairFeedsRt) {
-              pairRejectReason = stage0FailReason;
-            }
-            if (stage0Valid && refW > 0u && refH > 0u && earlierWrittenCount > 0u) {
-              std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> curClears{};
-              std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
-                  curSamplers{};
-              for (auto& row : curSamplers)
-                row.fill(0xffu);
-              curClears[0] = segInfo[orig0].clear;
-              req.stages[0].clearAspects = curClears[0].has_value() ? curClears[0]->aspects : 0u;
-              core::Handle chainDs = core::Handle{ev0.dsHandle};
-
-              const std::uint8_t maxLen = static_cast<std::uint8_t>(
-                  std::min<std::uint32_t>(kMaxFusedSubpasses, islandLen - pos));
-              for (std::uint8_t len = 2u; len <= maxLen; ++len) {
-                const std::uint8_t sp = static_cast<std::uint8_t>(len - 1u);
-                const std::uint16_t candOrig = activeOrder.order[pos + sp];
-                const auto& candEv = islandEvents[candOrig];
-                if (segInfo[candOrig].complexClear || segInfo[candOrig].hasSrgbWrite) {
-                  if (len == 2u && pairFeedsRt) {
-                    pairRejectReason = segInfo[candOrig].hasSrgbWrite
-                                           ? SubpassFusionDiagReason::RejectSrgb
-                                           : SubpassFusionDiagReason::RejectComplexClear;
-                  }
-                  break;
-                }
-                if (candEv.dsHandle != 0u) {
-                  if (chainDs && chainDs.value != candEv.dsHandle) {
-                    if (len == 2u && pairFeedsRt) {
-                      pairRejectReason = SubpassFusionDiagReason::RejectDsMismatch;
-                    }
-                    break;
-                  }
-                  chainDs = core::Handle{candEv.dsHandle};
-                }
-                // Reject consumer clear on DS or on any RT already written by earlier subpasses.
-                if (segInfo[candOrig].clear.has_value()) {
-                  const auto& pc = *segInfo[candOrig].clear;
-                  if ((pc.aspects & (2u | 4u)) != 0u) {
-                    if (len == 2u && pairFeedsRt) {
-                      pairRejectReason = SubpassFusionDiagReason::RejectDsMismatch;
-                    }
-                    break;
-                  }
-                  bool clearsEarlierRt = false;
-                  for (std::uint8_t s = 0u; s < 4u; ++s) {
-                    if (!pc.renderTargets[s]) continue;
-                    const std::uint64_t own = ops.resolveOwningTextureId(pc.renderTargets[s]);
-                    for (std::uint8_t k = 0u; k < earlierWrittenCount; ++k) {
-                      if (earlierWrittenOwning[k] == own) {
-                        clearsEarlierRt = true;
-                        break;
-                      }
-                    }
-                  }
-                  if (clearsEarlierRt) {
-                    if (len == 2u && pairFeedsRt) {
-                      pairRejectReason = SubpassFusionDiagReason::RejectComplexClear;
-                    }
-                    break;
-                  }
-                }
-
-                bool rtsValid = true;
-                SubpassFusionDiagReason rtFailReason =
-                    SubpassFusionDiagReason::RejectSurfaceIneligible;
-                req.stages[sp] = {};
-                req.stages[sp].pass = candEv;
-                req.stages[sp].hasSrgbWrite = segInfo[candOrig].hasSrgbWrite;
-                for (std::uint8_t s = 0u; s < 4u; ++s) {
-                  if (candEv.rtHandles[s] == 0u) continue;
-                  SubpassSurfaceMeta meta{};
-                  if (!ops.resolveSubpassSurfaceMeta(core::Handle{candEv.rtHandles[s]}, meta)) {
-                    rtsValid = false;
-                    rtFailReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
-                    break;
-                  }
-                  if (meta.width != refW || meta.height != refH) {
-                    rtsValid = false;
-                    rtFailReason = SubpassFusionDiagReason::RejectSizeMismatch;
-                    break;
-                  }
-                  req.stages[sp].rts[s] = meta;
-                }
-                if (!rtsValid) {
-                  if (len == 2u && pairFeedsRt) {
-                    pairRejectReason = rtFailReason;
-                  }
-                  break;
-                }
-
-                // Inspect EVERY draw in candidate consumer pass for exact 1:1 pixel alignment.
-                inspectState.copyLogicalStateFrom(*passEntryStatePool_[candOrig]);
-                bool allDrawsEligible = true;
-                bool sawConsumerDraw = false;
-                SubpassDrawFusionCheck stageCheck{};
-                SubpassFusionDiagReason drawRejectReason = SubpassFusionDiagReason::None;
-                for (std::uint32_t r = candEv.firstSegmentRecordIndex;
-                     r < candEv.endSegmentRecordIndex && allDrawsEligible; ++r) {
-                  const auto rec = load<D9CCommandChunkWireRecordHeader>(
-                      chunk.slab.data() + header.recordTableOffset +
-                      r * sizeof(D9CCommandChunkWireRecordHeader));
-                  const std::span<const std::byte> pay(
-                      chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
-                      rec.payloadSize);
-                  const auto rKind = classifyDirectWireOpcode(rec.type);
-                  if (rKind == DirectWireOpcodeClass::ConstantUpload) {
-                    if (!inspectState.applyConstantRecord(rec.type, pay)) {
-                      allDrawsEligible = false;
-                      drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
-                    }
-                  } else if (rKind == DirectWireOpcodeClass::ApplyState ||
-                             rKind == DirectWireOpcodeClass::Draw) {
-                    const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
-                    if (!inspectState.applyValidatedSparseSections(
-                            pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
-                      allDrawsEligible = false;
-                      drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
-                      break;
-                    }
-                    if (rKind == DirectWireOpcodeClass::Draw) {
-                      // Materialize any live UMA constant banks into shadow
-                      // vsConstF/psConstF so 1:1 coordinate proofs and
-                      // fullscreen-overwrite checks read live constant values.
-                      if (islandHasUma) {
-                        (void)inspectState.materializeAllUmaBanksToShadow(0u);
-                        (void)inspectState.materializeAllUmaBanksToShadow(1u);
-                      }
-                      std::span<const std::byte> upV, upI;
-                      if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
-                          rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-                        extractUpSpans(dr, pay, upV, upI);
-                      }
-                      const auto chk = ops.inspectSubpassDrawFusion(
-                          inspectState, rec.type, dr,
-                          std::span<const DirectWireHandleRef>(chunk.handles),
-                          std::span<const DirectWireBufferSnapshot>(chunk.bufferSnapshots), upV,
-                          upI,
-                          std::span<const std::uint64_t>(earlierWrittenOwning.data(),
-                                                         earlierWrittenCount),
-                          refW, refH);
-                      if (!chk.eligible || chk.tileInputCount == 0u) {
-                        allDrawsEligible = false;
-                        drawRejectReason = (chk.rejectReason != SubpassFusionDiagReason::None)
-                                               ? chk.rejectReason
-                                               : SubpassFusionDiagReason::RejectSurfaceIneligible;
-                        break;
-                      }
-                      if (!sawConsumerDraw) {
-                        stageCheck = chk;
-                        sawConsumerDraw = true;
-                      } else if (chk.tileInputCount != stageCheck.tileInputCount ||
-                                 chk.tileInputSamplers != stageCheck.tileInputSamplers ||
-                                 chk.tileInputOwningIds != stageCheck.tileInputOwningIds) {
-                        allDrawsEligible = false;
-                        drawRejectReason = SubpassFusionDiagReason::RejectMultiDrawMismatch;
-                        break;
-                      }
-                    }
-                  } else if (rKind == DirectWireOpcodeClass::Clear) {
-                    if (!segInfo[candOrig].isFusedClearRecord(r)) {
-                      allDrawsEligible = false;
-                      drawRejectReason = SubpassFusionDiagReason::RejectComplexClear;
-                    }
-                  } else {
-                    allDrawsEligible = false;
-                    drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
-                  }
-                }
-                if (!allDrawsEligible || !sawConsumerDraw) {
-                  if (len == 2u && pairFeedsRt) {
-                    pairRejectReason = (drawRejectReason != SubpassFusionDiagReason::None)
-                                           ? drawRejectReason
-                                           : SubpassFusionDiagReason::RejectSurfaceIneligible;
-                  }
-                  break;
-                }
-
-                req.stages[sp].tileReadCount = stageCheck.tileInputCount;
-                req.stages[sp].tileReadOwningIds = stageCheck.tileInputOwningIds;
-                req.stages[sp].readsOnlyPixelAligned1To1 = true;
-                req.stages[sp].usesVertexSampleOnFused = false;
-                curSamplers[sp] = stageCheck.tileInputSamplers;
-                curClears[sp] = segInfo[candOrig].clear;
-                req.stages[sp].clearAspects =
-                    curClears[sp].has_value() ? curClears[sp]->aspects : 0u;
-                req.stageCount = len;
-
-                // Compute exact post-chain color liveness from ChunkPassDag using the
-                // GLOBAL event index `islandBegin + candOrig`. Fail conservatively live
-                // if any hoisted event after the chain had an earlier original index.
-                bool hasInvertedTail = false;
-                for (std::uint32_t tp = pos + len; tp < islandLen; ++tp) {
-                  if (activeOrder.order[tp] < candOrig) {
-                    hasInvertedTail = true;
-                    break;
-                  }
-                }
-                const std::uint32_t globalCandEventIdx = islandBegin + candOrig;
-                for (std::uint8_t stIdx = 0u; stIdx < len; ++stIdx) {
-                  for (std::uint8_t s = 0u; s < 4u; ++s) {
-                    if (req.stages[stIdx].pass.rtHandles[s] == 0u) continue;
-                    const std::uint64_t own = req.stages[stIdx].rts[s].owningTex;
-                    const bool live =
-                        hasInvertedTail || passDag_.isColorLiveAfterEvent(globalCandEventIdx, own);
-                    req.stages[stIdx].rts[s].liveAfterConsumer = live;
-                  }
-                }
-
-                const MultiSubpassFusionPlan candPlan = planMultiSubpassTbdrFusion(req);
-                if (candPlan.eligible && verifyMultiSubpassFusionPlan(req, candPlan)) {
-                  bestPlan = candPlan;
-                  bestLen = len;
-                  bestHasInvertedTail = hasInvertedTail;
-                  bestClears = curClears;
-                  bestSamplers = curSamplers;
-                  for (std::uint8_t s = 0u; s < 4u; ++s) {
-                    if (candEv.rtHandles[s] != 0u) {
-                      addEarlierWritten(req.stages[sp].rts[s].owningTex);
-                    }
-                  }
-                } else {
-                  if (len == 2u && pairFeedsRt) {
-                    pairRejectReason = candPlan.rejectedByWarAlias
-                                           ? SubpassFusionDiagReason::RejectWarAlias
-                                           : SubpassFusionDiagReason::RejectPlannerOther;
-                  }
-                  break;
-                }
-              }
-            }
-
-            if (bestLen >= 2u) {
-              if (state_.passOpen) {
-                close(Split::Island);
-                if (!split(true, true)) return false;
-              }
-              // Merge DAG hints across fused subpasses for DS and external sampled reads.
-              PassDagHints mergedHints{};
-              mergedHints.valid = true;
-              mergedHints.passUsesDepth = false;
-              mergedHints.passUsesStencil = false;
-              mergedHints.passWritesDepth = false;
-              mergedHints.passWritesStencil = false;
-              core::Handle sharedDs{};
-              for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
-                const auto& ev = islandEvents[activeOrder.order[pos + sp]];
-                if (ev.dsHandle != 0u) {
-                  sharedDs = core::Handle{ev.dsHandle};
-                }
-                mergeFusedPassDagHints(mergedHints, ev, bestHasInvertedTail);
-              }
-
-              // Compute proven fullscreen opaque overwrite masks per fused subpass so
-              // physical attachments whose first writer overwrites 100% of pixels get
-              // MTLLoadActionDontCare instead of MTLLoadActionLoad.
-              std::array<std::uint8_t, kMaxFusedSubpasses> stageOverwriteMasks{};
-              for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
-                const std::uint16_t origIdx = activeOrder.order[pos + sp];
-                const auto& ev = islandEvents[origIdx];
-                if (!passEntryStatePool_[origIdx]) continue;
-                inspectState.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
-                for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
-                     ++r) {
-                  const auto rec = load<D9CCommandChunkWireRecordHeader>(
-                      chunk.slab.data() + header.recordTableOffset +
-                      r * sizeof(D9CCommandChunkWireRecordHeader));
-                  const std::span<const std::byte> pay(
-                      chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
-                      rec.payloadSize);
-                  const auto rKind = classifyDirectWireOpcode(rec.type);
-                  if (rKind == DirectWireOpcodeClass::ConstantUpload) {
-                    if (!inspectState.applyConstantRecord(rec.type, pay)) break;
-                    continue;
-                  }
-                  if (rKind == DirectWireOpcodeClass::ApplyState ||
-                      rKind == DirectWireOpcodeClass::Draw) {
-                    const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
-                    if (!inspectState.applyValidatedSparseSections(
-                            pay, std::span<const DirectWireHandleRef>(chunk.handles)))
-                      break;
-                    if (rKind == DirectWireOpcodeClass::Draw) {
-                      // Materialize any live UMA constant banks into shadow
-                      // vsConstF/psConstF so 1:1 coordinate proofs and
-                      // fullscreen-overwrite checks read live constant values.
-                      if (islandHasUma) {
-                        (void)inspectState.materializeAllUmaBanksToShadow(0u);
-                        (void)inspectState.materializeAllUmaBanksToShadow(1u);
-                      }
-                      std::span<const std::byte> upV, upI;
-                      if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
-                          rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-                        extractUpSpans(dr, pay, upV, upI);
-                      }
-                      stageOverwriteMasks[sp] = ops.computeFullscreenOpaqueOverwriteMask(
-                          inspectState, rec.type, dr, chunk.bufferSnapshots, upV, upI,
-                          bestClears[sp].has_value() ? &*bestClears[sp] : nullptr);
-                      break;
-                    }
-                  }
-                }
-              }
-              std::uint8_t physOverwriteMask = 0u;
-              for (std::uint8_t p = 0u; p < bestPlan.physicalColorCount; ++p) {
-                for (std::uint8_t sp = 0u; sp < bestPlan.stageCount; ++sp) {
-                  bool writtenHere = false;
-                  for (std::uint8_t l = 0u; l < 4u; ++l) {
-                    if (bestPlan.logicalToPhysical[sp][l] == p) {
-                      writtenHere = true;
-                      const bool stageClearing = bestClears[sp].has_value() &&
-                                                 (bestClears[sp]->aspects & 1u) != 0u &&
-                                                 bestClears[sp]->renderTargets[l] ==
-                                                     core::Handle{bestPlan.physicalRtHandles[p]};
-                      if (!stageClearing &&
-                          (stageOverwriteMasks[sp] & static_cast<std::uint8_t>(1u << l)) != 0u) {
-                        physOverwriteMask |= static_cast<std::uint8_t>(1u << p);
-                      }
-                      break;
-                    }
-                  }
-                  if (writtenHere) break;
-                }
-              }
-              mergedHints.colorLoadDontCareMask = physOverwriteMask;
-              mergedHints.depthLoadDontCare =
-                  (stageOverwriteMasks[0] & 0x10u) != 0u &&
-                  !(bestClears[0].has_value() && (bestClears[0]->aspects & 2u) != 0u &&
-                    bestClears[0]->depthStencil == sharedDs);
-
-              ActivePassWriteTextures writes{};
-              bool stencilAttached = false;
-              bool depthAttached = false;
-              if (ops.openFusedSubpassRenderPass(bestPlan, bestClears, sharedDs, mergedHints,
-                                                 writes, stencilAttached, &depthAttached)) {
-                result.fullscreenOverwriteDontCareLoads +=
-                    static_cast<std::uint32_t>(std::popcount(physOverwriteMask));
-                std::array<core::Handle, 4> sub0Rts{};
-                for (std::uint8_t s = 0u; s < 4u; ++s) {
-                  sub0Rts[s] = core::Handle{ev0.rtHandles[s]};
-                }
-                state_.onRenderPassOpened(sub0Rts, sharedDs, writes,
-                                          {.depth = depthAttached, .stencil = stencilAttached},
-                                          ops.preservesMetal4TablesOnPassOpen());
-                cachedOpenRtsMatch = true;
-                ++result.openedPasses;
-                const std::uint32_t elidedCount =
-                    static_cast<std::uint32_t>(std::popcount(bestPlan.elidedStorePhysicalMask));
-                result.elidedSubpassStores += elidedCount;
-                result.discardedColorStores += elidedCount;
-                if (depthAttached && (mergedHints.dsDiscardMask & 2u) != 0u) {
-                  ++result.discardedDepthStores;
-                }
-                if (stencilAttached && (mergedHints.dsDiscardMask & 4u) != 0u) {
-                  ++result.discardedStencilStores;
-                }
-
-                for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
-                  const std::uint16_t origIdx = activeOrder.order[pos + sp];
-                  const auto& ev = islandEvents[origIdx];
-                  state_.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
-                  state_.pendingClear.reset();
-                  if (sp > 0u) {
-                    std::array<core::Handle, 4> logicalRts{};
-                    for (std::uint8_t s = 0u; s < 4u; ++s) {
-                      logicalRts[s] = core::Handle{ev.rtHandles[s]};
-                    }
-                    if (!ops.advanceFusedSubpass(sp, bestPlan, logicalRts, bestSamplers[sp])) {
-                      return false;
-                    }
-                    state_.openRts = logicalRts;
-                    cachedOpenRtsMatch = (state_.openRts == state_.renderTargets);
-                    state_.drawPredicatesDirty = true;
-                    // Force DepthStencil & Pipeline re-validation across subpass boundaries
-                    // (e.g. when switching between a DS==null stage and a DS!=null stage).
-                    state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::DepthStencil |
-                                          DirectDirtyMask::Pipeline;
-                  }
-                  for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
-                       ++r) {
-                    i = r;
-                    const auto rec = load<D9CCommandChunkWireRecordHeader>(
-                        chunk.slab.data() + header.recordTableOffset +
-                        r * sizeof(D9CCommandChunkWireRecordHeader));
-                    const std::span<const std::byte> pay(
-                        chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
-                        rec.payloadSize);
-                    const auto rKind = classifyDirectWireOpcode(rec.type);
-                    if (rKind == DirectWireOpcodeClass::ConstantUpload) {
-                      if (!state_.applyConstantRecord(rec.type, pay)) return false;
-                    } else if (rKind == DirectWireOpcodeClass::Clear) {
-                      if (!segInfo[origIdx].isFusedClearRecord(r)) return false;
-                      ++result.pendingClearsFused;
-                    } else if (rKind == DirectWireOpcodeClass::ApplyState ||
-                               rKind == DirectWireOpcodeClass::Draw) {
-                      const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
-                      const auto oldVs = state_.vertexShader, oldPs = state_.pixelShader;
-                      const auto oldDecl = state_.vertexDeclaration;
-                      const auto oldFvf = state_.fvf;
-                      if (!state_.applyValidatedSparseSections(
-                              pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
-                        return false;
-                      }
-                      applyDirectStateTransitionDirtyRules(state_, oldVs, oldPs, oldDecl, oldFvf);
-                      if (rKind == DirectWireOpcodeClass::Draw) {
-                        std::uint8_t fusedRtMask = 0u;
-                        for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
-                          if (state_.renderTargets[rtIdx])
-                            fusedRtMask |= static_cast<std::uint8_t>(1u << rtIdx);
-                        }
-                        const std::uint8_t fusedColorMask = computeDrawColorWriteMask(
-                            fusedRtMask, state_.renderStates[core::RS_COLOR_WRITE_ENABLE],
-                            state_.renderStates[core::RS_COLOR_WRITE_ENABLE1],
-                            state_.renderStates[core::RS_COLOR_WRITE_ENABLE2],
-                            state_.renderStates[core::RS_COLOR_WRITE_ENABLE3]);
-                        const bool fusedWritesStencil = drawWritesStencilState(
-                            state_.renderStates[core::RS_STENCIL_ENABLE] != 0u,
-                            state_.renderStates[core::RS_STENCIL_WRITEMASK],
-                            state_.renderStates[core::RS_STENCIL_FAIL],
-                            state_.renderStates[core::RS_STENCIL_ZFAIL],
-                            state_.renderStates[core::RS_STENCIL_PASS],
-                            state_.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u,
-                            state_.renderStates[core::RS_STENCIL_CCW_FAIL],
-                            state_.renderStates[core::RS_STENCIL_CCW_ZFAIL],
-                            state_.renderStates[core::RS_STENCIL_CCW_PASS],
-                            state_.renderStates[core::RS_CULL_MODE]);
-                        if (isDeadDrawState(tbdr, fusedRtMask,
-                                            static_cast<bool>(state_.depthStencil), fusedColorMask,
-                                            state_.renderStates[core::RS_Z_ENABLE] != 0u,
-                                            state_.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
-                                            fusedWritesStencil, false)) {
-                          ++result.deadDrawsSkipped;
-                          continue;
-                        }
-                        std::span<const std::byte> vertex, index;
-                        if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
-                            rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-                          extractUpSpans(dr, pay, vertex, index);
-                        }
-                        if (options.traceLowering) {
-                          ops.noteActiveTraceOpId(options.traceOpIdBase + r);
-                        }
-                        if (!ops.flushDirtyBindingsAndDraw(state_, rec.type, dr, chunk.handles,
-                                                           chunk.bufferSnapshots,
-                                                           {vertex, index})) {
-                          return false;
-                        }
-                        ++result.encodedDraws;
-                        ++recordsInWindow;
-                        if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
-                            rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-                          state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::Streams;
-                          state_.dirtyStreamMask |= 1;
-                          if (rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-                            state_.encoderDirty =
-                                state_.encoderDirty | DirectDirtyMask::IndexBuffer;
-                          }
-                        }
-                      }
-                    } else {
-                      return false;
-                    }
-                  }
-                }
-
-                close(Split::Island);
-                const std::uint32_t fusedDelta = static_cast<std::uint32_t>(bestLen - 1u);
-                result.fusedSubpasses += fusedDelta;
-                if (diagFusion) {
-                  ops.noteSubpassFusionDiag(SubpassFusionDiagReason::FusedSubpasses, fusedDelta);
-                  ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ElidedStores, elidedCount);
-                }
-                const bool moreAfterChain =
-                    (pos + bestLen < islandLen) || (islandEndRec < header.recordCount);
-                if (!split(moreAfterChain, true)) return false;
-                pos += bestLen;
-                fusedThisPos = true;
-              }
-            }
-          }
-          if (diagFusion && pairFeedsRt) {
-            // Each visited leading edge has exactly one outcome. An accepted
-            // chain may include other edges that are never visited as leaders.
-            ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AttemptedPairs);
-            if (fusedThisPos) {
-              ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AcceptedPairs);
-            } else {
-              ops.noteSubpassFusionDiag(pairRejectReason == SubpassFusionDiagReason::None
-                                            ? SubpassFusionDiagReason::RejectPlannerOther
-                                            : pairRejectReason);
-            }
-          }
+        std::uint32_t fusedLen = 0u;
+        bool fatal = false;
+        if (!tryFuseAt(islandEvents,
+                       std::span<const std::uint16_t>(activeOrder.order.data(), islandLen),
+                       islandBegin, pos, fusedThisPos, fusedLen, fatal) ||
+            fatal) {
+          return false;
+        }
+        if (fusedThisPos) {
+          pos += fusedLen;
+          continue;
         }
 
-        if (fusedThisPos) continue;
-
         const std::uint16_t origIdx = activeOrder.order[pos];
-        state_.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
-        state_.pendingClear.reset();
+        if (generated::tbdrShouldCopyStateBeforeUnfusedPass(useHoist)) {
+          state_.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
+          state_.pendingClear.reset();
+        }
         const auto& ev = islandEvents[origIdx];
         for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
           const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
@@ -1688,7 +1865,18 @@ struct DirectMetalEncoder::ChunkSession {
             return ops.computeFullscreenOpaqueOverwriteMask(fsState, recType, drawHdr, snaps, upV,
                                                             upI, pend);
           },
-          enc.inspectScratchState_.get(), chunk.bufferSnapshots, chunk.inStreamUploads);
+          enc.inspectScratchState_.get(), chunk.bufferSnapshots, chunk.inStreamUploads,
+          [&](const D9CCommandChunkWireUmaUp& up, std::span<const std::byte>& outV,
+              std::span<const std::byte>& outI) {
+            DirectUpData tmp{};
+            if (!ops.resolveSharedUp(up, tmp)) return false;
+            outV = tmp.vertex;
+            outI = tmp.index;
+            return true;
+          },
+          [&](core::Handle vs, core::Handle ps) {
+            return ops.resolveShadersFusionConsumerPreReject(vs, ps);
+          });
     }
     ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                  std::span<const DirectWireHandleRef>(chunk.handles),
@@ -1701,6 +1889,8 @@ struct DirectMetalEncoder::ChunkSession {
       const auto evs = passDag_.events();
       // One publication per nonempty bucket, regardless of the number of draws.
       std::array<std::uint32_t, static_cast<std::size_t>(Reason::PairReady) + 1u> counts{};
+      const bool hasUmaConstRing = state_.umaConstRingCpuData != nullptr &&
+                                   d3d9::umaConstRingCapacityValid(state_.umaConstRingCapacity);
       for (std::size_t idx = 1u; idx < evs.size(); ++idx) {
         const auto& a = evs[idx - 1u];
         const auto& b = evs[idx];
@@ -1714,7 +1904,8 @@ struct DirectMetalEncoder::ChunkSession {
                             hasUploadInRange(a.firstSegmentRecordIndex, b.endSegmentRecordIndex);
         // Preserve the historical overlapping upload count for older reports.
         if (upload) ++counts[static_cast<std::size_t>(Reason::ChunkSkipInStreamUpload)];
-        const auto gate = subpassPairGate(a, b, header.recordCount, scanIslands, upload);
+        const auto gate =
+            subpassPairGate(a, b, header.recordCount, scanIslands, upload, hasUmaConstRing);
         ++counts[static_cast<std::size_t>(gate)];
       }
       for (std::size_t idx = 0u; idx < counts.size(); ++idx)

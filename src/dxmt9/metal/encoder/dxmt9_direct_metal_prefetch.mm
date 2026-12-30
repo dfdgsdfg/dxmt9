@@ -226,14 +226,84 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
     if (!ok) {
       return fallbackMask;
     }
-    const std::uint32_t mask = resolveShaderUsage(ref, isVs).samplerMask;
+    const auto& usage = resolveShaderUsage(ref, isVs);
     slot.taggedHandle = tagged;
-    slot.samplerMask = mask;
-    return mask;
+    slot.samplerMask = usage.samplerMask;
+    if (isVs) {
+      slot.vsPosTransformValid = usage.vsPosTransform.isValid();
+    } else {
+      std::uint16_t validMask = 0u;
+      bool anyVPos = false;
+      const std::uint32_t psSamp = usage.samplerMask & 0xffffu;
+      for (std::uint32_t s = 0u; s < kMaxFragmentSamplers; ++s) {
+        if ((psSamp & (1u << s)) == 0u) continue;
+        if (usage.psTileCoordProofs[s].isValid()) {
+          validMask |= static_cast<std::uint16_t>(1u << s);
+          if (usage.psTileCoordProofs[s].isVPos()) anyVPos = true;
+        }
+      }
+      slot.psValidTileCoordMask = validMask;
+      slot.psHasAnyVPosProof = anyVPos;
+      slot.psHasAnySampler = (psSamp != 0u);
+    }
+    return usage.samplerMask;
   };
   const std::uint32_t fragMask = ps ? lookupMask(ps, false, kAllFragmentMask) : ffpStageMask;
   const std::uint32_t vertMask = vs ? lookupMask(vs, true, kAllVertexMask) : 0u;
   return fragMask | vertMask;
+}
+
+std::uint8_t MetalDirectBackendOps::resolveShadersFusionConsumerPreReject(
+    core::Handle vs, core::Handle ps) const noexcept {
+  if (!ps) return 0u;
+  const bool usageCacheCurrent = (cachedShaderUsageGen_ == shaderUsageCache_.generation());
+  bool hasPs = false;
+  bool psHasAnySampler = true;
+  std::uint16_t psValidMask = 0xffffu;
+  bool psHasAnyVPos = true;
+  if (usageCacheCurrent && ps == cachedPsHandle_ && cachedPsUsage_) {
+    const std::uint32_t psSamp = cachedPsUsage_->samplerMask & 0xffffu;
+    psHasAnySampler = (psSamp != 0u);
+    psValidMask = 0u;
+    psHasAnyVPos = false;
+    for (std::uint32_t s = 0u; s < kMaxFragmentSamplers; ++s) {
+      if ((psSamp & (1u << s)) == 0u) continue;
+      if (cachedPsUsage_->psTileCoordProofs[s].isValid()) {
+        psValidMask |= static_cast<std::uint16_t>(1u << s);
+        if (cachedPsUsage_->psTileCoordProofs[s].isVPos()) psHasAnyVPos = true;
+      }
+    }
+    hasPs = true;
+  } else {
+    const std::uint64_t taggedPs = (ps.value << 1u);
+    const auto& slotPs = shaderSamplerMaskCache_[taggedPs & (kSamplerMaskCacheSize - 1u)];
+    if (slotPs.taggedHandle == taggedPs) {
+      psHasAnySampler = slotPs.psHasAnySampler;
+      psValidMask = slotPs.psValidTileCoordMask;
+      psHasAnyVPos = slotPs.psHasAnyVPosProof;
+      hasPs = true;
+    }
+  }
+  if (!hasPs) return 0u;
+  if (!psHasAnySampler) return 0u;
+  if (psValidMask == 0u) return 1u;  // RejectPsCoord
+  if (vs && !psHasAnyVPos) {
+    bool hasVs = false;
+    bool vsValid = true;
+    if (usageCacheCurrent && vs == cachedVsHandle_ && cachedVsUsage_) {
+      vsValid = cachedVsUsage_->vsPosTransform.isValid();
+      hasVs = true;
+    } else {
+      const std::uint64_t taggedVs = (vs.value << 1u) | 1ull;
+      const auto& slotVs = shaderSamplerMaskCache_[taggedVs & (kSamplerMaskCacheSize - 1u)];
+      if (slotVs.taggedHandle == taggedVs) {
+        vsValid = slotVs.vsPosTransformValid;
+        hasVs = true;
+      }
+    }
+    if (hasVs && !vsValid) return 2u;  // RejectVsNotPassthrough
+  }
+  return 0u;
 }
 
 std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncodeState& s) {

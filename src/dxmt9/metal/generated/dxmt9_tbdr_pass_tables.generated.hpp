@@ -754,6 +754,84 @@ enum class TbdrHazardKind : std::uint8_t {
   return (!(hasUma));
 }
 
+// @lean-extracted: Dxmt9Pass.islandRequiresUmaRing
+[[nodiscard]] inline constexpr bool tbdrIslandRequiresUmaRing(bool hasUmaConst, bool hasSharedUp) noexcept {
+  return ((hasUmaConst) || (hasSharedUp));
+}
+
+// @lean-extracted: Dxmt9Pass.allowIslandHoistEx
+[[nodiscard]] inline constexpr bool tbdrAllowIslandHoistEx(bool hasUmaConst, bool hasSharedUp, bool hasInOrderUpload) noexcept {
+  return (!(((((hasUmaConst) || (hasSharedUp))) || (hasInOrderUpload))));
+}
+
+// @lean-extracted: Dxmt9Pass.evalSubpassPairGateOrd
+[[nodiscard]] inline constexpr std::uint8_t tbdrSubpassPairGateOrd(bool scanChunk, bool splitByPerN, bool hitQueryOrInPassClear, bool hasSharedUp, bool hasUmaRing, bool boundedContiguous, bool hasBlockingUpload) noexcept {
+  if (((!(scanChunk))) || (splitByPerN)) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    if (hitQueryOrInPassClear) {
+      return static_cast<std::uint8_t>(1u);
+    } else {
+      if ((hasSharedUp) && ((!(hasUmaRing)))) {
+        return static_cast<std::uint8_t>(2u);
+      } else {
+        if (!(boundedContiguous)) {
+          return static_cast<std::uint8_t>(3u);
+        } else {
+          if (hasBlockingUpload) {
+            return static_cast<std::uint8_t>(4u);
+          } else {
+            return static_cast<std::uint8_t>(5u);
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Pass.shouldClosePassBeforeIsland
+[[nodiscard]] inline constexpr bool tbdrShouldClosePassBeforeIsland(bool useHoist) noexcept {
+  return useHoist;
+}
+
+// @lean-extracted: Dxmt9Pass.shouldCopyStateBeforeUnfusedPass
+[[nodiscard]] inline constexpr bool tbdrShouldCopyStateBeforeUnfusedPass(bool useHoist) noexcept {
+  return useHoist;
+}
+
+// @lean-extracted: Dxmt9Pass.evalFusionPairPreFilterOrd
+[[nodiscard]] inline constexpr std::uint8_t tbdrFusionPairPreFilterOrd(bool feedsRt, bool prodOpenAtEnd, bool anySrgb, bool dsConflict, bool surfacesCompatible, std::uint8_t consumerShaderPreRejectOrd) noexcept {
+  if (!(feedsRt)) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    if (anySrgb) {
+      return static_cast<std::uint8_t>(1u);
+    } else {
+      if (prodOpenAtEnd) {
+        return static_cast<std::uint8_t>(2u);
+      } else {
+        if (dsConflict) {
+          return static_cast<std::uint8_t>(3u);
+        } else {
+          if (!(surfacesCompatible)) {
+            return static_cast<std::uint8_t>(4u);
+          } else {
+            if ((consumerShaderPreRejectOrd) == (1u)) {
+              return static_cast<std::uint8_t>(5u);
+            } else {
+              if ((consumerShaderPreRejectOrd) == (2u)) {
+                return static_cast<std::uint8_t>(6u);
+              } else {
+                return static_cast<std::uint8_t>(7u);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 enum class ShadowBufferBindAction : std::uint8_t {
   Skip = 0u,
   SetBuffer = 1u,

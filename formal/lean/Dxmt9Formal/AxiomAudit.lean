@@ -17,6 +17,15 @@ import Dxmt9Formal
 #print axioms Dxmt9Pass.subpassReplayGate_query_always_blocks
 #print axioms Dxmt9Pass.subpassReplayGate_uma_without_ring_blocks
 #print axioms Dxmt9Pass.subpassReplayGate_uma_with_ring_allows_no_hoist
+#print axioms Dxmt9Pass.allowIslandHoistEx_uma_eq
+#print axioms Dxmt9Pass.allowIslandHoistEx_sharedUp_false
+#print axioms Dxmt9Pass.allowIslandHoistEx_upload_false
+#print axioms Dxmt9Pass.evalSubpassReplayGateEx_sharedUp_without_ring_blocks
+#print axioms Dxmt9Pass.evalSubpassReplayGateEx_sharedUp_with_ring_allows_no_hoist
+#print axioms Dxmt9Pass.evalSubpassPairGateOrd_sharedUp_requires_ring
+#print axioms Dxmt9Pass.evalSubpassPairGateOrd_sharedUp_with_ring_ready
+#print axioms Dxmt9Pass.inOrder_island_skips_preClose_and_unfusedCopy
+#print axioms Dxmt9Pass.evalFusionPairPreFilterOrd_requires_all_static_checks
 #print axioms Dxmt9Pass.inOrder_split_preserves_cursor_order
 #print axioms Dxmt9Pass.alphaTestIsAlwaysPass_sound
 #print axioms Dxmt9Pass.stencilTestIsAlwaysPass_sound

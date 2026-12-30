@@ -2979,6 +2979,102 @@ int main() {
           "scene28b TBDR elided intermediate RT store on ColMajorMat4 subpass fusion");
   }
 
+  // Scene 29: Shared `UMA_UP` in-order subpass fusion (Track 1).
+  //   Positive: Pass 0 & Pass 1 vertices live in sharedConstRing (`UMA_UP`);
+  //   TBDR fuses subpasses in producer order (hoist disabled), elides inter store,
+  //   matches Conservative bit-exactly, and retires `gpuCompletedCursor` past both slices.
+  //   Negative: Misaligned UVs in `UMA_UP` fail closed (`fusedSubpasses == 0`).
+  {
+    auto runScene29 = [&](PassLoweringMode mode, bool misalignedUmaUp) -> SceneOutput {
+      ModeFixture f(mode);
+      check(f.device->sharedConstRing && f.device->sharedConstRing->data &&
+                f.device->sharedConstRing->header && f.device->sharedConstRing->capacity >= 8192u,
+            "scene29 requires active UMA constant ring");
+      const auto& ring = f.device->sharedConstRing;
+      const auto inter = f.createRtTexture();
+      D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
+      const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+          {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      };
+
+      const auto p0Verts =
+          quadVertices(0.0f, 0.0f, 16.0f, static_cast<float>(kSize), 0.5f, 0xff804020u);
+      const auto p1Verts =
+          fullscreen1To1QuadVertices(0.5f, 0xffffffffu, misalignedUmaUp ? 0.25f : 0.0f);
+      const std::uint32_t p0Bytes = static_cast<std::uint32_t>(p0Verts.size() * sizeof(Vertex));
+      const std::uint32_t p1Bytes = static_cast<std::uint32_t>(p1Verts.size() * sizeof(VertexUv));
+      const auto p0Layout = d3d9::umaUpLayout(p0Bytes, 0u);
+      const auto p1Layout = d3d9::umaUpLayout(p1Bytes, 0u);
+      check(p0Layout.span > 0u && p1Layout.span > 0u, "scene29 UMA_UP layouts valid");
+
+      const std::uint64_t p0Cursor = 0u;
+      const std::uint64_t p1Cursor = p0Cursor + p0Layout.span;
+      const std::uint64_t endCursor = p1Cursor + p1Layout.span;
+      std::memset(ring->data, 0, static_cast<std::size_t>(endCursor));
+      std::memcpy(ring->data + p0Cursor, p0Verts.data(), p0Bytes);
+      std::memcpy(ring->data + p1Cursor, p1Verts.data(), p1Bytes);
+      __atomic_store_n(&ring->header->gpuCompletedCursor, 0ull, __ATOMIC_RELEASE);
+      __atomic_store_n(&ring->header->producerCursor, endCursor, __ATOMIC_RELEASE);
+
+      Wire w;
+      emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitClear(w, 1u, 0xff204060u);
+      {
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4u;
+        h.primitiveCount = 2u;
+        h.stride = sizeof(Vertex);
+        const D9CCommandChunkWireUmaUp up{p0Cursor, p0Bytes, 0u};
+        w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+                 makeStatePayload(h, {section(D9C_COMMAND_CHUNK_SECTION_UMA_UP, up)}));
+      }
+
+      emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                             {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+      {
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4u;
+        h.primitiveCount = 2u;
+        h.stride = sizeof(VertexUv);
+        const D9CCommandChunkWireUmaUp up{p1Cursor, p1Bytes, 0u};
+        w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+                 makeStatePayload(h, {section(D9C_COMMAND_CHUNK_SECTION_UMA_UP, up)}));
+      }
+
+      // Trailing clear proves `inter` is dead after Pass 1.
+      emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+
+      f.submit(w);
+      auto pixels = f.readback(f.backbuffer);
+      auto stats = f.stats();
+      const std::uint64_t retired =
+          __atomic_load_n(&ring->header->gpuCompletedCursor, __ATOMIC_ACQUIRE);
+      check(retired >= endCursor, "scene29 gpuCompletedCursor retired past both UMA_UP slices");
+      return {std::move(pixels), stats};
+    };
+
+    const auto consPos = runScene29(PassLoweringMode::Conservative, false);
+    const auto tbdrPos = runScene29(PassLoweringMode::Tbdr, false);
+    checkExactParity("scene29-uma-up-subpass-fusion-aligned", consPos, tbdrPos);
+    check(consPos.stats.fusedSubpasses == 0u, "scene29 aligned Conservative must not fuse");
+    check(tbdrPos.stats.fusedSubpasses == 1u, "scene29 aligned TBDR must fuse UMA_UP subpass");
+    check(tbdrPos.stats.elidedSubpassStores == 1u,
+          "scene29 aligned TBDR must elide intermediate RT store");
+    check(tbdrPos.stats.hoistedShadowPasses == 0u,
+          "scene29 aligned TBDR must keep UMA_UP island strictly in-order");
+
+    const auto consNeg = runScene29(PassLoweringMode::Conservative, true);
+    const auto tbdrNeg = runScene29(PassLoweringMode::Tbdr, true);
+    checkExactParity("scene29-uma-up-subpass-fusion-misaligned", consNeg, tbdrNeg);
+    check(tbdrNeg.stats.fusedSubpasses == 0u,
+          "scene29 misaligned UMA_UP must fail closed without fusing");
+  }
+
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {
     const auto crossStats = dxmt9::direct_wire::runtimeCrossCertifyStats();
     check(

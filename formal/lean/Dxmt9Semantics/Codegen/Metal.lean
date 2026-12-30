@@ -1473,6 +1473,33 @@ def emitTbdrPassTablesHeader : String :=
         as "tbdrAllowIslandHoist"
         (hasUma : "bool") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.islandRequiresUmaRing
+        as "tbdrIslandRequiresUmaRing"
+        (hasUmaConst : "bool", hasSharedUp : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.allowIslandHoistEx
+        as "tbdrAllowIslandHoistEx"
+        (hasUmaConst : "bool", hasSharedUp : "bool", hasInOrderUpload : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.evalSubpassPairGateOrd
+        as "tbdrSubpassPairGateOrd"
+        (scanChunk : "bool", splitByPerN : "bool", hitQueryOrInPassClear : "bool",
+         hasSharedUp : "bool", hasUmaRing : "bool", boundedContiguous : "bool",
+         hasBlockingUpload : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.shouldClosePassBeforeIsland
+        as "tbdrShouldClosePassBeforeIsland"
+        (useHoist : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.shouldCopyStateBeforeUnfusedPass
+        as "tbdrShouldCopyStateBeforeUnfusedPass"
+        (useHoist : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.evalFusionPairPreFilterOrd
+        as "tbdrFusionPairPreFilterOrd"
+        (feedsRt : "bool", prodOpenAtEnd : "bool", anySrgb : "bool", dsConflict : "bool",
+         surfacesCompatible : "bool", consumerShaderPreRejectOrd : "std::uint8_t") -> "std::uint8_t"
+    , ""
     , "enum class ShadowBufferBindAction : std::uint8_t {"
     , "  Skip = 0u,"
     , "  SetBuffer = 1u,"

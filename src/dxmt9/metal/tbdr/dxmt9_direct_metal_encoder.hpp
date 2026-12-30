@@ -154,16 +154,28 @@ inline bool boundedSubpassSegment(const ChunkPassDag::DagEvent& ev,
 inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
                                                const ChunkPassDag::DagEvent& b,
                                                std::uint32_t recordCount, bool scanChunk,
-                                               bool upload) noexcept {
+                                               bool upload, bool hasUmaConstRing = false) noexcept {
   using Reason = SubpassFusionDiagReason;
-  if (!scanChunk || a.splitByPerN || b.splitByPerN) return Reason::PairBlockedChunk;
-  if (a.hitQuery || b.hitQuery || a.hasInPassClear || b.hasInPassClear)
-    return Reason::PairBlockedQuery;
-  if (a.hasSharedUp || b.hasSharedUp) return Reason::PairBlockedSharedUp;
-  if (!boundedSubpassSegment(a, recordCount) || !boundedSubpassSegment(b, recordCount) ||
-      a.endSegmentRecordIndex != b.firstSegmentRecordIndex)
-    return Reason::PairBlockedSegment;
-  return upload ? Reason::PairBlockedUpload : Reason::PairReady;
+  const bool boundedContiguous = boundedSubpassSegment(a, recordCount) &&
+                                 boundedSubpassSegment(b, recordCount) &&
+                                 a.endSegmentRecordIndex == b.firstSegmentRecordIndex;
+  switch (generated::tbdrSubpassPairGateOrd(
+      scanChunk, a.splitByPerN || b.splitByPerN,
+      a.hitQuery || b.hitQuery || a.hasInPassClear || b.hasInPassClear,
+      a.hasSharedUp || b.hasSharedUp, hasUmaConstRing, boundedContiguous, upload)) {
+    case 0u:
+      return Reason::PairBlockedChunk;
+    case 1u:
+      return Reason::PairBlockedQuery;
+    case 2u:
+      return Reason::PairBlockedSharedUp;
+    case 3u:
+      return Reason::PairBlockedSegment;
+    case 4u:
+      return Reason::PairBlockedUpload;
+    default:
+      return Reason::PairReady;
+  }
 }
 
 // Returns true if any pass event in the island references the shared UMA constant
@@ -176,23 +188,36 @@ inline bool islandHasUmaConstBank(std::span<const ChunkPassDag::DagEvent> island
   return false;
 }
 
-// Scratch replay has no query interpreter. UMA constant bank descriptors are
-// safe to replay read-only when a valid UMA constant ring is bound on state_
-// (with hoisting disabled for cursor monotonicity); without a ring binding,
-// UMA islands decline cleanly onto the serial path.
+// Returns true if any pass event in the island reads `D9C_COMMAND_CHUNK_SECTION_UMA_UP`
+// slices from the shared UMA ring. Shared-UP islands require a live UMA ring and
+// disable pass hoisting so ring cursor retirement stays strictly monotonic.
+inline bool islandHasSharedUp(std::span<const ChunkPassDag::DagEvent> island) noexcept {
+  for (const auto& pass : island) {
+    if (pass.hasSharedUp) return true;
+  }
+  return false;
+}
+
+// Scratch replay has no query interpreter. UMA constant bank and shared `UMA_UP`
+// descriptors are safe to replay read-only when a valid UMA constant ring is bound
+// on state_ (with hoisting disabled for cursor monotonicity); without a ring binding,
+// such islands decline cleanly onto the serial path.
 inline SubpassFusionDiagReason subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent> island,
                                                     bool hasUmaConstRing = false) noexcept {
   using Reason = SubpassFusionDiagReason;
   bool hasPrefixQuery = false;
   bool hasUma = false;
+  bool hasSharedUp = false;
   for (const auto& pass : island) {
     if (pass.hasPrefixQuery) {
       hasPrefixQuery = true;
       break;
     }
     hasUma |= pass.hasUmaConstBank;
+    hasSharedUp |= pass.hasSharedUp;
   }
-  switch (generated::subpassReplayBlockerOrd(hasPrefixQuery, hasUma, hasUmaConstRing)) {
+  switch (generated::subpassReplayBlockerOrd(
+      hasPrefixQuery, generated::tbdrIslandRequiresUmaRing(hasUma, hasSharedUp), hasUmaConstRing)) {
     case 1u:
       return Reason::PreflightQueryIslands;
     case 2u:
@@ -352,6 +377,15 @@ public:
     (void)ps;
     (void)ffpStageMask;
     return 0xfffffu;
+  }
+  // O(1) read-only consumer shader pre-reject for Subpass Fusion dry-run gating:
+  // 0 = eligible/unknown (fail-open), 1 = guaranteed RejectPsCoord,
+  // 2 = guaranteed RejectVsNotPassthrough.
+  virtual std::uint8_t resolveShadersFusionConsumerPreReject(core::Handle vs,
+                                                             core::Handle ps) const noexcept {
+    (void)vs;
+    (void)ps;
+    return 0u;
   }
   virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,

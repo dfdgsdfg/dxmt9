@@ -220,6 +220,8 @@ public:
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
   std::uint32_t resolveSampledTextureMaskForShaders(core::Handle vs, core::Handle ps,
                                                     std::uint32_t ffpStageMask) override;
+  std::uint8_t resolveShadersFusionConsumerPreReject(core::Handle vs,
+                                                     core::Handle ps) const noexcept override;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
       const D9CViewport& viewport, const D9CRect& scissor, bool scissorEnabled) const override;
@@ -899,6 +901,10 @@ private:
   struct SamplerMaskCacheEntry {
     std::uint64_t taggedHandle = 0u;  // (handle << 1) | (isVs ? 1 : 0)
     std::uint32_t samplerMask = 0u;
+    std::uint16_t psValidTileCoordMask = 0xffffu;
+    bool psHasAnyVPosProof = true;
+    bool psHasAnySampler = true;
+    bool vsPosTransformValid = true;
   };
   static constexpr std::size_t kSamplerMaskCacheSize = 64u;
   std::array<SamplerMaskCacheEntry, kSamplerMaskCacheSize> shaderSamplerMaskCache_{};

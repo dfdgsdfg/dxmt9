@@ -23,20 +23,23 @@ T loadPod(const std::byte* bytes) {
   return v;
 }
 
-void extractUpSpansLocal(const D9CCommandChunkWireDrawHeader& dr,
-                         std::span<const std::byte> payload, std::span<const std::byte>& outVertex,
-                         std::span<const std::byte>& outIndex) {
-  outVertex = {};
-  outIndex = {};
+bool extractUpSpansLocal(const D9CCommandChunkWireDrawHeader& dr,
+                         std::span<const std::byte> payload, DirectMetalBackendOps& ops,
+                         DirectUpData& outUpData) {
+  outUpData = {};
   for (unsigned sec = 0u; sec < dr.sectionCount; ++sec) {
     const auto desc = loadPod<D9CCommandChunkWireSectionDesc>(
         payload.data() + dr.sectionTableOffset + sec * sizeof(D9CCommandChunkWireSectionDesc));
     if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
-      outVertex = payload.subspan(desc.payloadOffset, desc.byteSize);
+      outUpData.vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
     } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
-      outIndex = payload.subspan(desc.payloadOffset, desc.byteSize);
+      outUpData.index = payload.subspan(desc.payloadOffset, desc.byteSize);
+    } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+      const auto up = loadPod<D9CCommandChunkWireUmaUp>(payload.data() + desc.payloadOffset);
+      if (!ops.resolveSharedUp(up, outUpData)) return false;
     }
   }
+  return true;
 }
 
 void appendUniquePair(std::vector<std::pair<std::uint64_t, std::uint8_t>>& vec, std::uint64_t tex,
@@ -520,15 +523,17 @@ bool extractD3d9ChunkOpsFromWire(const ValidatedWireChunk& chunk,
         const std::uint8_t dsMask =
             effectiveDs ? ops.resolveSurfaceSupportedAspectMask(effectiveDs) : 0u;
         const auto access = computeTracedDrawAccess(scratch, dsMask, rtOwningIds);
-        std::span<const std::byte> upV, upI;
+        DirectUpData upData{};
         if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
             rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-          extractUpSpansLocal(draw, payload, upV, upI);
+          if (!extractUpSpansLocal(draw, payload, ops, upData)) {
+            upData = {};
+          }
         }
         TbdrFullscreenWitness fw{};
         const std::uint8_t overwriteMask = ops.computeFullscreenOpaqueOverwriteMaskWithWitness(
-            scratch, rec.type, draw, chunk.bufferSnapshots, upV, upI, /*pendingClear=*/nullptr,
-            &fw);
+            scratch, rec.type, draw, chunk.bufferSnapshots, upData.vertex, upData.index,
+            /*pendingClear=*/nullptr, &fw);
 
         TbdrD3d9Op d{};
         d.kind = TbdrD3d9Op::Kind::Draw;

@@ -164,6 +164,7 @@ public:
     bool hitQuery = false;
     bool hasInPassClear = false;
     bool hasSharedUp = false;
+    std::uint8_t consumerShaderPreReject = 0u;
     bool readsAllTextures = false;
     bool hasVertexSampledTex = false;
     bool openAtChunkEnd = false;
@@ -327,7 +328,9 @@ public:
             typename ResolveSurfaceIsDiscardableFn = std::nullptr_t,
             typename ResolveSampledTexIsWritableFn = std::nullptr_t,
             typename ResolveClearRectsCoverFn = std::nullptr_t,
-            typename ResolveFullscreenOverwriteFn = std::nullptr_t>
+            typename ResolveFullscreenOverwriteFn = std::nullptr_t,
+            typename ResolveSharedUpFn = std::nullptr_t,
+            typename ResolveShaderConsumerPreRejectFn = std::nullptr_t>
   bool build(std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
              std::uint32_t recordCount, const DirectEncodeState& initialState,
              bool omitUnusedDsPass, bool perNRecordsEnabled, std::uint32_t perNMidChunkCap,
@@ -345,7 +348,9 @@ public:
              ResolveFullscreenOverwriteFn&& resolveFullscreenOverwrite = nullptr,
              DirectEncodeState* fsScratch = nullptr,
              std::span<const DirectWireBufferSnapshot> localBufferSnapshots = {},
-             std::span<const DirectInStreamUpload> localInStreamUploads = {}) noexcept {
+             std::span<const DirectInStreamUpload> localInStreamUploads = {},
+             ResolveSharedUpFn&& resolveSharedUp = nullptr,
+             ResolveShaderConsumerPreRejectFn&& resolveShaderConsumerPreReject = nullptr) noexcept {
     reset();
     const bool lookaheadOnly =
         (recordCount == 0u && initialState.passOpen && !lookaheadChunks.empty());
@@ -361,6 +366,10 @@ public:
     const std::uint32_t curGen = dagCacheGen_;
     constexpr bool kHasFullscreenOverwriteFn =
         !std::is_same_v<std::decay_t<ResolveFullscreenOverwriteFn>, std::nullptr_t>;
+    constexpr bool kHasResolveSharedUpFn =
+        !std::is_same_v<std::decay_t<ResolveSharedUpFn>, std::nullptr_t>;
+    constexpr bool kHasResolveShaderConsumerPreRejectFn =
+        !std::is_same_v<std::decay_t<ResolveShaderConsumerPreRejectFn>, std::nullptr_t>;
     bool useFsScratch = false;
     static constexpr std::size_t kMaxTrackedUploadedBuffers = 32u;
     std::array<core::Handle, kMaxTrackedUploadedBuffers> uploadedBuffers{};
@@ -1206,14 +1215,37 @@ public:
                   std::span<const std::byte> upV{};
                   std::span<const std::byte> upI{};
                   if (isUpDraw) {
+                    bool upOk = true;
+                    std::span<const std::byte> candV{};
+                    std::span<const std::byte> candI{};
                     for (unsigned sec = 0u; sec < drawHdr.sectionCount; ++sec) {
                       D9CCommandChunkWireSectionDesc desc{};
                       std::memcpy(&desc, secDescs + sec, sizeof(desc));
                       if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
-                        upV = payload.subspan(desc.payloadOffset, desc.byteSize);
+                        candV = payload.subspan(desc.payloadOffset, desc.byteSize);
                       } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
-                        upI = payload.subspan(desc.payloadOffset, desc.byteSize);
+                        candI = payload.subspan(desc.payloadOffset, desc.byteSize);
+                      } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UMA_UP) {
+                        if constexpr (kHasResolveSharedUpFn) {
+                          D9CCommandChunkWireUmaUp up{};
+                          if (desc.byteSize < sizeof(up)) {
+                            upOk = false;
+                            break;
+                          }
+                          std::memcpy(&up, payload.data() + desc.payloadOffset, sizeof(up));
+                          if (!resolveSharedUp(up, candV, candI)) {
+                            upOk = false;
+                            break;
+                          }
+                        } else {
+                          upOk = false;
+                          break;
+                        }
                       }
+                    }
+                    if (upOk) {
+                      upV = candV;
+                      upI = candI;
                     }
                   }
                   const PendingClearState* pendingPtr =
@@ -1267,6 +1299,12 @@ public:
 
             if (st.activePassEventIndex != kInvalidIndex) {
               events_[st.activePassEventIndex].hasSharedUp |= sharedUp;
+              if constexpr (kHasResolveShaderConsumerPreRejectFn) {
+                if (events_[st.activePassEventIndex].consumerShaderPreReject == 0u) {
+                  events_[st.activePassEventIndex].consumerShaderPreReject =
+                      resolveShaderConsumerPreReject(st.vs, st.ps);
+                }
+              }
               const std::uint32_t newSlots = sampledMask & ~st.passRecordedTexSlotMask;
               if (newSlots != 0u) {
                 if (!recordSampledTextures(events_[st.activePassEventIndex], newSlots)) {

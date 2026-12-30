@@ -4,8 +4,8 @@
 [counts]
 safety = 127
 progress = 33
-counterexample = 428
-total = 588
+counterexample = 429
+total = 589
 
 [generated]
 dir = "generated"
@@ -2583,6 +2583,12 @@ model = "LiveSubpassTileRewriteAndHoistExecution"
 domain = "direct_wire"
 suffix = ".upload_crossing_island.counterexample"
 expected = "Invariant NoUploadCrossingIslandFault is violated"
+
+[[counterexample]]
+model = "LiveSubpassTileRewriteAndHoistExecution"
+domain = "direct_wire"
+suffix = ".shared_up_hoist_or_no_ring.counterexample"
+expected = "Invariant NoSharedUpCursorRetirementFault is violated"
 
 [[counterexample]]
 model = "ConstBankSliceCacheRetention"

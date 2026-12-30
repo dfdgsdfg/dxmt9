@@ -542,9 +542,9 @@ void sparseDomains() {
 void renderPassDiagnostics() {
   using Reason = SubpassFusionDiagReason;
   using Split = perf::EncoderSplitReason;
-  // All combinations include overlapping blockers. The first applicable
-  // gate owns the raw edge exactly once.
-  for (unsigned bits = 0; bits < 256; ++bits) {
+  // All combinations include overlapping blockers and live UMA ring presence.
+  // The first applicable gate owns the raw edge exactly once.
+  for (unsigned bits = 0; bits < 512; ++bits) {
     ChunkPassDag::DagEvent a{}, b{};
     a.firstSegmentRecordIndex = 0;
     a.endSegmentRecordIndex = 2;
@@ -555,14 +555,27 @@ void renderPassDiagnostics() {
     b.hitQuery = (bits & 4) != 0;
     a.hasSharedUp = (bits & 8) != 0;
     const unsigned limit = bits & 64 ? 3 : 4;
-    const auto gate = subpassPairGate(a, b, limit, !(bits & 1), bits & 128);
-    const auto expected = bits & 3     ? Reason::PairBlockedChunk
-                          : bits & 4   ? Reason::PairBlockedQuery
-                          : bits & 8   ? Reason::PairBlockedSharedUp
-                          : bits & 112 ? Reason::PairBlockedSegment
-                          : bits & 128 ? Reason::PairBlockedUpload
-                                       : Reason::PairReady;
+    const bool hasUmaRing = (bits & 256) != 0;
+    const auto gate = subpassPairGate(a, b, limit, !(bits & 1), bits & 128, hasUmaRing);
+    const auto expected = bits & 3                    ? Reason::PairBlockedChunk
+                          : bits & 4                  ? Reason::PairBlockedQuery
+                          : (bits & 8) && !hasUmaRing ? Reason::PairBlockedSharedUp
+                          : bits & 112                ? Reason::PairBlockedSegment
+                          : bits & 128                ? Reason::PairBlockedUpload
+                                                      : Reason::PairReady;
     require(gate == expected);
+  }
+  {
+    ChunkPassDag::DagEvent shEv{};
+    shEv.kind = ChunkPassDag::EventKind::Pass;
+    shEv.hasSharedUp = true;
+    require(subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent>(&shEv, 1u), false) ==
+            Reason::PreflightUmaConstIslands);
+    require(subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent>(&shEv, 1u), true) ==
+            Reason::None);
+    require(!generated::tbdrAllowIslandHoistEx(false, true, false));
+    require(!generated::tbdrAllowIslandHoistEx(false, false, true));
+    require(generated::tbdrAllowIslandHoistEx(false, false, false));
   }
 
   struct Spy final : FakeMetalBackendOps {
@@ -745,7 +758,9 @@ void renderPassDiagnostics() {
       require(spy.count(Reason::PairBlockedChunk) == readback);
       require(spy.count(Reason::PairReady) == !readback);
       require(spy.count(Reason::IslandsAnalyzed) == !readback);
-      require(spy.count(Reason::DryRunRecords) == (readback ? 0u : 3u));
+      // In-order lazy window pre-filters ineligible surfaces (`resolveSubpassSurfaceMeta == false`)
+      // in O(1) without entering dry-run replay.
+      require(spy.count(Reason::DryRunRecords) == 0u);
       require(spy.count(Reason::AttemptedPairs) == !readback);
       require(spy.count(Reason::RejectSurfaceIneligible) == !readback);
       require(spy.count(Reason::AcceptedPairs) == 0);

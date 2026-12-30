@@ -125,6 +125,36 @@ private def handleLine (st : OracleState) (line : String) :
           (st, some s!"{subpassGateToNat g} {bool01 (Dxmt9Pass.allowIslandHoist (hu != 0))}")
         | _, _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
+    | "pass_island_policy" =>
+      if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]! with
+        | some hq, some hu, some hs, some hup, some hr =>
+          let g := Dxmt9Pass.evalSubpassReplayGateEx (hq != 0) (hu != 0) (hs != 0) (hr != 0)
+          let h := Dxmt9Pass.allowIslandHoistEx (hu != 0) (hs != 0) (hup != 0)
+          (st, some s!"{subpassGateToNat g} {bool01 h}")
+        | _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_pair_gate" =>
+      if toks.size == 8 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]!, parseNat? toks[7]! with
+        | some sc, some pn, some qr, some hs, some hr, some bc, some bu =>
+          let ord := Dxmt9Pass.evalSubpassPairGateOrd
+            (sc != 0) (pn != 0) (qr != 0) (hs != 0) (hr != 0) (bc != 0) (bu != 0)
+          (st, some s!"{ord}")
+        | _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_pair_prefilter" =>
+      if toks.size == 7 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]!, parseNat? toks[6]! with
+        | some fr, some po, some sr, some dc, some sc, some sh =>
+          let ord := Dxmt9Pass.evalFusionPairPreFilterOrd
+            (fr != 0) (po != 0) (sr != 0) (dc != 0) (sc != 0) sh
+          (st, some s!"{ord}")
+        | _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "pass_alpha_always" =>
       if toks.size == 3 then
         match parseNat? toks[1]!, parseNat? toks[2]! with

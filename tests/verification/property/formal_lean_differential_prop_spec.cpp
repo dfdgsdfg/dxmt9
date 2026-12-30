@@ -1471,6 +1471,96 @@ void testChunkPassDagAndFusionDifferential(LeanOracleClient& oracle) {
       }
     }
   }
+  for (int hq = 0; hq <= 1; ++hq) {
+    for (int hu = 0; hu <= 1; ++hu) {
+      for (int hs = 0; hs <= 1; ++hs) {
+        for (int hup = 0; hup <= 1; ++hup) {
+          for (int hr = 0; hr <= 1; ++hr) {
+            std::array<ChunkPassDag::DagEvent, 2> island{};
+            island[0].kind = ChunkPassDag::EventKind::Pass;
+            island[1].kind = ChunkPassDag::EventKind::Pass;
+            island[0].hasPrefixQuery = (hq != 0);
+            island[0].hasUmaConstBank = (hu != 0);
+            island[1].hasSharedUp = (hs != 0);
+            const auto reason = subpassReplayBlocker(island, hr != 0);
+            const std::uint32_t gateCode =
+                (reason == SubpassFusionDiagReason::PreflightQueryIslands)
+                    ? 1u
+                    : ((reason == SubpassFusionDiagReason::PreflightUmaConstIslands) ? 2u : 0u);
+            const bool allowHoist = generated::tbdrAllowIslandHoistEx(hu != 0, hs != 0, hup != 0);
+            CHECK_EQ(oracle.query("pass_island_policy " + std::to_string(hq) + " " +
+                                  std::to_string(hu) + " " + std::to_string(hs) + " " +
+                                  std::to_string(hup) + " " + std::to_string(hr)),
+                     std::to_string(gateCode) + " " + bool01(allowHoist));
+          }
+        }
+      }
+    }
+  }
+  for (unsigned bits = 0; bits < 128u; ++bits) {
+    const bool sc = (bits & 1u) != 0u;
+    const bool pn = (bits & 2u) != 0u;
+    const bool qr = (bits & 4u) != 0u;
+    const bool hs = (bits & 8u) != 0u;
+    const bool hr = (bits & 16u) != 0u;
+    const bool bc = (bits & 32u) != 0u;
+    const bool bu = (bits & 64u) != 0u;
+    ChunkPassDag::DagEvent a{}, b{};
+    a.firstSegmentRecordIndex = 0u;
+    a.endSegmentRecordIndex = 2u;
+    b.firstSegmentRecordIndex = bc ? 2u : 3u;
+    b.endSegmentRecordIndex = 4u;
+    a.splitByPerN = pn;
+    b.hitQuery = qr;
+    a.hasSharedUp = hs;
+    const auto gate = subpassPairGate(a, b, 4u, sc, bu, hr);
+    std::uint32_t ord = 5u;
+    switch (gate) {
+      case SubpassFusionDiagReason::PairBlockedChunk:
+        ord = 0u;
+        break;
+      case SubpassFusionDiagReason::PairBlockedQuery:
+        ord = 1u;
+        break;
+      case SubpassFusionDiagReason::PairBlockedSharedUp:
+        ord = 2u;
+        break;
+      case SubpassFusionDiagReason::PairBlockedSegment:
+        ord = 3u;
+        break;
+      case SubpassFusionDiagReason::PairBlockedUpload:
+        ord = 4u;
+        break;
+      case SubpassFusionDiagReason::PairReady:
+        ord = 5u;
+        break;
+      default:
+        ord = 99u;
+        break;
+    }
+    CHECK_EQ(
+        oracle.query("pass_pair_gate " + bool01(sc) + " " + bool01(pn) + " " + bool01(qr) + " " +
+                     bool01(hs) + " " + bool01(hr) + " " + bool01(bc) + " " + bool01(bu)),
+        std::to_string(ord));
+  }
+  CHECK(!generated::tbdrShouldClosePassBeforeIsland(false));
+  CHECK(generated::tbdrShouldClosePassBeforeIsland(true));
+  CHECK(!generated::tbdrShouldCopyStateBeforeUnfusedPass(false));
+  CHECK(generated::tbdrShouldCopyStateBeforeUnfusedPass(true));
+  for (unsigned bits = 0; bits < 32u; ++bits) {
+    const bool fr = (bits & 1u) != 0u;
+    const bool po = (bits & 2u) != 0u;
+    const bool sr = (bits & 4u) != 0u;
+    const bool dc = (bits & 8u) != 0u;
+    const bool sc = (bits & 16u) != 0u;
+    for (std::uint8_t sh = 0u; sh <= 2u; ++sh) {
+      const std::uint8_t ord = generated::tbdrFusionPairPreFilterOrd(fr, po, sr, dc, sc, sh);
+      CHECK_EQ(
+          oracle.query("pass_pair_prefilter " + bool01(fr) + " " + bool01(po) + " " + bool01(sr) +
+                       " " + bool01(dc) + " " + bool01(sc) + " " + std::to_string(sh)),
+          std::to_string(ord));
+    }
+  }
   for (int i = 0; i < 100; ++i) {
     const std::uint32_t aEn = static_cast<std::uint32_t>(rng() % 2u);
     const std::uint32_t aFn = static_cast<std::uint32_t>(1u + (rng() % 8u));
