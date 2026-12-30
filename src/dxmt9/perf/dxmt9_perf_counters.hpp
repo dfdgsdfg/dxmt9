@@ -503,5 +503,6 @@ std::array<std::uint64_t, 6> readCommandStreamStats() noexcept;
 std::array<std::uint64_t, 2> readPsoMemoStats() noexcept;
 std::array<std::uint64_t, 4> readFlatConstStats() noexcept;
 std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept;
+std::array<std::uint64_t, 3> readManagedBufferUploadStats() noexcept;
 
 }  // namespace dxmt9::perf

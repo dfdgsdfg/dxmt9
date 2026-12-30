@@ -329,6 +329,15 @@ private def handleLine (cmdState : CommandRing.State) (line : String) :
           (cmdState, some (boolTo01 (RenameRing.shouldUseManagedPartialGpuPatch bSz lSz (busy != 0))))
         | _, _, _ => (cmdState, some "error bad_args")
       else (cmdState, some "error bad_args")
+    | "ren_managed_uma_plan" =>
+      if toks.size == 8 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]!, parseNat? toks[6]!,
+              parseNat? toks[7]! with
+        | some bSz, some lSz, some ro, some busy, some pCnt, some pBytes, some ov =>
+          (cmdState, some s!"{(RenameRing.planManagedUmaLockAction bSz lSz (ro != 0) (busy != 0) pCnt pBytes (ov != 0)).toNat}")
+        | _, _, _, _, _, _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
     | _ => (cmdState, some "error unknown_cmd")
 
 def main : IO Unit := do

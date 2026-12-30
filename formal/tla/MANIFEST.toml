@@ -4,8 +4,8 @@
 [counts]
 safety = 124
 progress = 30
-counterexample = 413
-total = 567
+counterexample = 414
+total = 568
 
 [generated]
 dir = "generated"
@@ -2983,6 +2983,12 @@ expected = "Invariant DeferredUploadBytesIntact is violated"
 model = "PackedSuballocTrimAndUploadCursor"
 domain = "rings"
 suffix = ".partial-patch-skip-wait.counterexample"
+expected = "Invariant ManagedPatchCoherent is violated"
+
+[[counterexample]]
+model = "PackedSuballocTrimAndUploadCursor"
+domain = "rings"
+suffix = ".overlay-reads-oldest.counterexample"
 expected = "Invariant ManagedPatchCoherent is violated"
 
 [[counterexample]]

@@ -619,6 +619,7 @@ struct D9CBuffer {
   std::vector<std::uint8_t> drawTimeUploadLastUploaded{};
   const std::uint8_t* managedPartialPatchSrc = nullptr;
   const std::uint8_t* managedPartialPatchBackingPtr = nullptr;
+  bool managedPartialPatchHasPendingGpuPatches = false;
   const std::uint8_t* directUmaManagedBackingPtr = nullptr;
   dxmt9::resources::ManagedDirtyRangeMerger managedDirtyRanges{};
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};

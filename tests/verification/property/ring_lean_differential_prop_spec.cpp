@@ -13,6 +13,7 @@
 #include "provider/wire/device_c_common.hpp"
 #include "provider/ingress/device_c_direct_wire_ingress.hpp"
 #include "resources/policy/dxmt9_buffer_rename_ring.hpp"
+#include "resources/policy/dxmt9_managed_mutation_lease.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 
 #include <sys/wait.h>
@@ -980,6 +981,21 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
       CHECK_EQ(oracle.query("ren_patch " + std::to_string(bufSz) + " " + std::to_string(lockSz) +
                             " " + bool01(busy)),
                bool01(patch));
+
+      const bool ro = (rng() & 1u) != 0u;
+      const std::uint32_t pCnt =
+          (i % 7 == 0) ? 0u : ((i % 19 == 0) ? 64u : static_cast<std::uint32_t>(rng() % 66u));
+      const std::uint64_t pBytes =
+          (i % 23 == 0) ? (8u * 1024u * 1024u)
+                        : ((i % 29 == 0) ? (std::numeric_limits<std::uint64_t>::max() - 16u)
+                                         : (rng() % (9u * 1024u * 1024u)));
+      const bool ov = (rng() & 1u) != 0u;
+      const auto umaAction =
+          dxmt9::resources::planManagedUmaLockAction(bufSz, lockSz, ro, busy, pCnt, pBytes, ov);
+      CHECK_EQ(oracle.query("ren_managed_uma_plan " + std::to_string(bufSz) + " " +
+                            std::to_string(lockSz) + " " + bool01(ro) + " " + bool01(busy) + " " +
+                            std::to_string(pCnt) + " " + std::to_string(pBytes) + " " + bool01(ov)),
+               std::to_string(static_cast<std::uint32_t>(umaAction)));
     }
   }
 }

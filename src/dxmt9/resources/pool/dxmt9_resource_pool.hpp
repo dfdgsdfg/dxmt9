@@ -402,10 +402,11 @@ struct BufferRecord {
   // managed by the PE direct-mapped dynamic buffer ring protocol (never TTL trimmed).
   u32 directRingSlabCount = 0;
   bool directRingPackedPage = false;
-  // Reference-counted in-flight counter for ordered GPU partial-patch blits
-  // into `active` on a large D3DPOOL_MANAGED buffer (lazily allocated only if
-  // the partial-patch path is taken).
+  // Reference-counted in-flight counter and bounded FIFO payload overlay for
+  // ordered GPU partial-patch blits into `active` on a large D3DPOOL_MANAGED
+  // buffer (lazily populated only if the partial-patch path is taken).
   std::shared_ptr<std::atomic<u32>> pendingGpuPatchCounter;
+  ManagedPendingPatchOverlay pendingPatchOverlay{};
   std::vector<BufferRenameRingEntry> renameRing;
 
   bool hasVersionedBacking() const noexcept { return isDynamicRename || isManagedVersioned; }
@@ -1490,11 +1491,14 @@ public:
                                    DirectManagedUmaLockResult& out);
 
   // Prepares an ordered GPU partial-patch blit into the active backing of a
-  // D3DPOOL_MANAGED buffer, retaining the active Metal buffer and incrementing
-  // `pendingGpuPatchCounter` until the GPU CB completes.
-  bool prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
+  // D3DPOOL_MANAGED buffer, retaining the active Metal buffer and tracking the
+  // bounded FIFO overlay + `pendingGpuPatchCounter` until the GPU CB completes.
+  bool prepareManagedGpuPatch(u64 handleValue,
+                              std::shared_ptr<const ManagedPendingPatchPayload> payload,
                               metal_base::MtlBufferHandle& outBuffer, u64& outSubOffset,
-                              std::shared_ptr<std::atomic<u32>>& outPendingCounter);
+                              std::shared_ptr<std::atomic<u32>>& outPendingCounter,
+                              std::shared_ptr<std::atomic<bool>>& outCompletedFlag);
+  void pruneManagedPendingPatches(u64 handleValue) noexcept;
   // Applies pending MANAGED buffer patch slices directly to CPU backing while
   // the encode worker is stopped and the GPU is idle (C24 fail-stop recovery).
   bool applyManagedBufferPatchCpu(u64 handleValue, std::span<const ManagedPatchSlice> slices,

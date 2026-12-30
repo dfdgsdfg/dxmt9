@@ -1345,4 +1345,10 @@ std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept {
           c.gpuCommandBufferErrors.load(std::memory_order_relaxed)};
 }
 
+std::array<std::uint64_t, 3> readManagedBufferUploadStats() noexcept {
+  const auto& c = counters();
+  return {load(c.managedBufferUploads), load(c.managedBufferUploadBytes),
+          load(c.managedBufferBackingInPlace)};
+}
+
 }  // namespace dxmt9::perf

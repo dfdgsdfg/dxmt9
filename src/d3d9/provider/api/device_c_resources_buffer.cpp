@@ -218,6 +218,7 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
     b->managedPartialPatchHeap.clear();
     b->managedPartialPatchSrc = nullptr;
     b->managedPartialPatchBackingPtr = nullptr;
+    b->managedPartialPatchHasPendingGpuPatches = false;
     b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::None;
     b->directUmaManagedBackingPtr = nullptr;
     for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
@@ -339,7 +340,9 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
           std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
           if (!b->managedDirtyRanges.empty()) {
             const bool tooLargeForCoalesce =
-                isReadOnly || (b->managedDirtyRanges.totalBytes() + actualSize > desc.size / 4u);
+                isReadOnly || (b->managedDirtyRanges.totalBytes() + actualSize > desc.size / 4u) ||
+                (b->managedDirtyRanges.spanCount() >=
+                 dxmt9::resources::ManagedDirtyRangeMerger::kMaxSpans);
             needFlushStaged = tooLargeForCoalesce;
           }
         }
@@ -397,19 +400,22 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             patchPtr = b->managedPartialPatchHeap.data();
           }
           if (patchPtr != nullptr) {
-            // Preserve D3D9 Read-Modify-Write semantics for the locked subrange,
-            // overlaying any previously staged uncommitted dirty ranges on this buffer.
+            // Preserve D3D9 Read-Modify-Write semantics without reading any byte
+            // currently targeted by an in-flight GPU patch blit.
             const auto* backingBytes = static_cast<const std::uint8_t*>(umaRes.contents);
             if (b->device) {
               std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
-              b->managedDirtyRanges.seedFromStaged(offset, actualSize,
-                                                   static_cast<std::uint8_t*>(patchPtr),
-                                                   backingBytes, desc.size);
+              dxmt9::resources::seedManagedLockRangeDataRaceFree(
+                  offset, actualSize, static_cast<std::uint8_t*>(patchPtr), backingBytes, desc.size,
+                  umaRes.overlappingPendingPatches, &b->managedDirtyRanges);
             } else {
-              std::memcpy(patchPtr, backingBytes + offset, actualSize);
+              dxmt9::resources::seedManagedLockRangeDataRaceFree(
+                  offset, actualSize, static_cast<std::uint8_t*>(patchPtr), backingBytes, desc.size,
+                  umaRes.overlappingPendingPatches, nullptr);
             }
             b->managedPartialPatchSrc = static_cast<const std::uint8_t*>(patchPtr);
             b->managedPartialPatchBackingPtr = backingBytes;
+            b->managedPartialPatchHasPendingGpuPatches = umaRes.hasAnyPendingPatches;
             b->directUmaManagedBackingPtr = backingBytes;
             b->lockMode = dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
             *data = patchPtr;
@@ -653,14 +659,18 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
         b->managedPartialPatchSrc = nullptr;
         const std::uint8_t* backingPtr = b->managedPartialPatchBackingPtr;
         b->managedPartialPatchBackingPtr = nullptr;
+        const bool hadPendingGpuPatches = b->managedPartialPatchHasPendingGpuPatches;
+        b->managedPartialPatchHasPendingGpuPatches = false;
         if (patchSrc != nullptr && b->lastLockSize != 0u) {
           if (b->device) {
             // Stage and coalesce into this buffer's dirty-range list; the merged
             // spans upload as one batched GPU patch right before the next draw.
+            // Never read `backingPtr` for gap-bridging while GPU blits are active.
             std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
             b->managedDirtyRanges.addRange(b->lastLockOffset,
                                            std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
-                                           backingPtr, b->obj->desc().size);
+                                           hadPendingGpuPatches ? nullptr : backingPtr,
+                                           hadPendingGpuPatches ? 0u : b->obj->desc().size);
             if (!b->inDeviceDirtyManagedList) {
               b->device->dirtyManagedPatchBuffers.push_back(b);
               b->inDeviceDirtyManagedList = true;

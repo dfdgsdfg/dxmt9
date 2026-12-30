@@ -405,32 +405,30 @@ bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
   if (!handle || !metal4_ || slices.empty() || patchBytes.empty()) {
     return false;
   }
-  std::uint64_t maxEnd = 0u;
-  for (const auto& sl : slices) {
-    if (sl.size == 0u || sl.srcOffset > patchBytes.size() ||
-        sl.size > patchBytes.size() - sl.srcOffset) {
-      return false;
-    }
-    if (sl.dstOffset > std::numeric_limits<std::uint64_t>::max() - sl.size) {
-      return false;
-    }
-    maxEnd = std::max(maxEnd, sl.dstOffset + sl.size);
+  auto payload = resources::buildManagedPendingPatchPayload(slices, patchBytes);
+  if (!payload) {
+    return false;
   }
   metal_base::MtlBufferHandle dstBuffer;
   std::uint64_t dstSubOffset = 0u;
   std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
-  if (!pool_.prepareManagedGpuPatch(handle.value, 0u, maxEnd, dstBuffer, dstSubOffset,
-                                    pendingCounter) ||
-      !dstBuffer || !pendingCounter) {
+  std::shared_ptr<std::atomic<bool>> completedFlag;
+  if (!pool_.prepareManagedGpuPatch(handle.value, payload, dstBuffer, dstSubOffset, pendingCounter,
+                                    completedFlag) ||
+      !dstBuffer || !pendingCounter || !completedFlag) {
     return false;
   }
   struct ManagedPatchKeepAlive {
     metal_base::MtlBufferHandle dstBuffer;
     ResidencySetTracker* residency = nullptr;
     std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
+    std::shared_ptr<std::atomic<bool>> completedFlag;
     ~ManagedPatchKeepAlive() {
       if (dstBuffer && residency) {
         residency->removeAllocation(dstBuffer.handle);
+      }
+      if (completedFlag) {
+        completedFlag->store(true, std::memory_order_release);
       }
       if (pendingCounter) {
         pendingCounter->fetch_sub(1u, std::memory_order_acq_rel);
@@ -443,19 +441,22 @@ bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
   keepAlive->dstBuffer = std::move(dstBuffer);
   keepAlive->residency = &residencySet_;
   keepAlive->pendingCounter = std::move(pendingCounter);
+  keepAlive->completedFlag = std::move(completedFlag);
 
   direct_wire::DirectBufferPatchTask task;
   task.buffer = handle;
   task.dstMetalHandle = dstMetalHandle;
   task.dstSubOffset = dstSubOffset;
-  task.dstOffset = dstSubOffset + slices.front().dstOffset;
-  task.slices.assign(slices.begin(), slices.end());
-  task.bytes.assign(patchBytes.begin(), patchBytes.end());
+  task.dstOffset = dstSubOffset + payload->slices.front().dstOffset;
+  task.payload = std::move(payload);
   task.completionToken = std::move(keepAlive);
   const bool enqueued = directEncodeQueue_.enqueueBufferPatch(std::move(task), waitIfFull);
-  if (!enqueued && !waitIfFull && outQueueFull &&
-      !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
-    *outQueueFull = true;
+  if (!enqueued) {
+    task = {};
+    pool_.pruneManagedPendingPatches(handle.value);
+    if (!waitIfFull && outQueueFull && !directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      *outQueueFull = true;
+    }
   }
   return enqueued;
 }
@@ -609,8 +610,12 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerResta
   auto applyDroppedPatch = [](void* poolCtx,
                               const direct_wire::DirectBufferPatchTask& patch) noexcept {
     auto* pool = static_cast<resources::Pool*>(poolCtx);
-    if (!pool || !patch.buffer || patch.slices.empty() || patch.bytes.empty()) return;
-    (void)pool->applyManagedBufferPatchCpu(patch.buffer.value, patch.slices, patch.bytes);
+    if (!pool || !patch.buffer || !patch.payload || patch.payload->slices.empty() ||
+        patch.payload->bytes.empty()) {
+      return;
+    }
+    (void)pool->applyManagedBufferPatchCpu(patch.buffer.value, patch.payload->slices,
+                                           patch.payload->bytes);
   };
   direct_wire::FailStopDroppedWork dropped{};
   if (!directEncodeQueue_.resetAfterFailStop(applyDroppedPatch, &pool_, &dropped)) {

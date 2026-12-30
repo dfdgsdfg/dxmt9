@@ -876,6 +876,15 @@ def emitStateTablesHeader : String :=
          activeBusy : "bool") -> "bool"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.planManagedUmaLockActionCode
+        as "planManagedUmaLockActionCode"
+        (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",
+         readOnly : "bool", activeBusy : "bool",
+         pendingPatchCount : "std::uint32_t", pendingPatchBytes : "std::uint64_t",
+         lockOverlapsPending : "bool") -> "std::uint8_t"
+        using (Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch => "shouldUseManagedPartialGpuPatch")
+        wide64
+    , ""
     , "}  // namespace dxmt9::convert::generated"
     ]
 

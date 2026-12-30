@@ -21,6 +21,8 @@ def kRenameRingKeepMinSlots : Nat := 4
 def kRenameRingTrimTtlSeqs : Nat := 300
 def kManagedPartialPatchMinBufferBytes : Nat := 64 * 1024
 def kManagedPartialPatchMaxFractionDenom : Nat := 8
+def kManagedPartialPatchOverlayMaxBytes : Nat := 8 * 1024 * 1024
+def kManagedPartialPatchOverlayMaxEntries : Nat := 64
 
 inductive BufferBackingSelection where
   | activeIdle
@@ -522,5 +524,124 @@ theorem isDirectRingRetiredSlab_safe (activeIdx slotIdx : Nat) (direct : Bool)
   rcases h.1 with hf | hne
   · rw [hd] at hf; cases hf
   · exact hne
+
+inductive ManagedUmaLockAction where
+  | directMap
+  | partialPatch
+  | drainAndRetry
+  deriving Repr, DecidableEq, BEq
+
+def ManagedUmaLockAction.toNat : ManagedUmaLockAction → Nat
+  | .directMap => 0
+  | .partialPatch => 1
+  | .drainAndRetry => 2
+
+def planManagedUmaLockAction (bufferSize lockSize : Nat) (readOnly activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool) :
+    ManagedUmaLockAction :=
+  if readOnly then
+    if pendingPatchCount == 0 || !lockOverlapsPending then .directMap else .drainAndRetry
+  else
+    let effectiveBusy := activeBusy || decide (pendingPatchCount > 0)
+    if shouldUseManagedPartialGpuPatch bufferSize lockSize effectiveBusy &&
+        decide (pendingPatchCount < kManagedPartialPatchOverlayMaxEntries) &&
+        decide (lockSize ≤ kManagedPartialPatchOverlayMaxBytes) &&
+        decide (pendingPatchBytes ≤ kManagedPartialPatchOverlayMaxBytes - lockSize) then
+      .partialPatch
+    else if pendingPatchCount > 0 then
+      .drainAndRetry
+    else
+      .directMap
+
+def planManagedUmaLockActionCode (bufferSize lockSize : Nat) (readOnly activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool) : Nat :=
+  if readOnly then
+    if pendingPatchCount == 0 || !lockOverlapsPending then 0 else 2
+  else if shouldUseManagedPartialGpuPatch bufferSize lockSize
+        (activeBusy || decide (pendingPatchCount > 0)) &&
+      decide (pendingPatchCount < kManagedPartialPatchOverlayMaxEntries) &&
+      decide (lockSize ≤ kManagedPartialPatchOverlayMaxBytes) &&
+      decide (pendingPatchBytes ≤ kManagedPartialPatchOverlayMaxBytes - lockSize) then
+    1
+  else if pendingPatchCount > 0 then
+    2
+  else
+    0
+
+theorem planManagedUmaLockActionCode_eq (bufferSize lockSize : Nat) (readOnly activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool) :
+    planManagedUmaLockActionCode bufferSize lockSize readOnly activeBusy
+      pendingPatchCount pendingPatchBytes lockOverlapsPending =
+    (planManagedUmaLockAction bufferSize lockSize readOnly activeBusy
+      pendingPatchCount pendingPatchBytes lockOverlapsPending).toNat := by
+  unfold planManagedUmaLockActionCode planManagedUmaLockAction
+  cases readOnly <;> simp only [Bool.false_eq_true, ↓reduceIte]
+  · split <;> try rfl
+    split <;> rfl
+  · split <;> rfl
+
+theorem planManagedUmaLockAction_writable_directMap_requires_no_pending
+    (bufferSize lockSize : Nat) (activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool)
+    (h : planManagedUmaLockAction bufferSize lockSize false activeBusy
+      pendingPatchCount pendingPatchBytes lockOverlapsPending = .directMap) :
+    pendingPatchCount = 0 := by
+  unfold planManagedUmaLockAction at h
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · omega
+
+theorem planManagedUmaLockAction_readonly_directMap_safe
+    (bufferSize lockSize : Nat) (activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool)
+    (h : planManagedUmaLockAction bufferSize lockSize true activeBusy
+      pendingPatchCount pendingPatchBytes lockOverlapsPending = .directMap) :
+    pendingPatchCount = 0 ∨ lockOverlapsPending = false := by
+  unfold planManagedUmaLockAction at h
+  simp only [↓reduceIte] at h
+  split at h
+  · rename_i hc
+    simp only [Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
+    exact hc
+  · cases h
+
+theorem planManagedUmaLockAction_partialPatch_bounds
+    (bufferSize lockSize : Nat) (readOnly activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool)
+    (h : planManagedUmaLockAction bufferSize lockSize readOnly activeBusy
+      pendingPatchCount pendingPatchBytes lockOverlapsPending = .partialPatch) :
+    readOnly = false ∧
+    shouldUseManagedPartialGpuPatch bufferSize lockSize
+      (activeBusy || decide (pendingPatchCount > 0)) = true ∧
+    pendingPatchCount < kManagedPartialPatchOverlayMaxEntries ∧
+    lockSize ≤ kManagedPartialPatchOverlayMaxBytes ∧
+    pendingPatchBytes + lockSize ≤ kManagedPartialPatchOverlayMaxBytes := by
+  unfold planManagedUmaLockAction at h
+  cases readOnly
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact ⟨rfl, hc.1.1.1, hc.1.1.2, hc.1.2, by omega⟩
+    · split at h <;> cases h
+  · simp only [↓reduceIte] at h
+    split at h <;> cases h
+
+theorem planManagedUmaLockAction_chained_no_drain
+    (bufferSize lockSize : Nat) (activeBusy : Bool)
+    (pendingPatchCount pendingPatchBytes : Nat) (lockOverlapsPending : Bool)
+    (hPos : pendingPatchCount > 0)
+    (hPatch : shouldUseManagedPartialGpuPatch bufferSize lockSize true = true)
+    (hCnt : pendingPatchCount < kManagedPartialPatchOverlayMaxEntries)
+    (hLock : lockSize ≤ kManagedPartialPatchOverlayMaxBytes)
+    (hBytes : pendingPatchBytes ≤ kManagedPartialPatchOverlayMaxBytes - lockSize) :
+    planManagedUmaLockAction bufferSize lockSize false activeBusy
+      pendingPatchCount pendingPatchBytes lockOverlapsPending = .partialPatch := by
+  unfold planManagedUmaLockAction
+  simp only [Bool.false_eq_true, ↓reduceIte, decide_eq_true hPos, Bool.or_true,
+    hPatch, hCnt, decide_true, hLock, hBytes, Bool.and_self]
 
 end Dxmt9Rings.RenameRing

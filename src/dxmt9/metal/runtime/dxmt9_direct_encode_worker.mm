@@ -356,9 +356,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
         ops.setLoweringTrace(nullptr);
         ops.setCrossCertifyCapture(nullptr);
       }
-      succeeded = ops.encodeInlineBufferPatch(
-          bufPatch->buffer, bufPatch->dstMetalHandle, bufPatch->dstSubOffset, bufPatch->dstOffset,
-          bufPatch->slices, bufPatch->bytes, std::move(bufPatch->completionToken));
+      succeeded = bufPatch->payload != nullptr &&
+                  ops.encodeInlineBufferPatch(bufPatch->buffer, bufPatch->dstMetalHandle,
+                                              bufPatch->dstSubOffset, bufPatch->dstOffset,
+                                              bufPatch->payload->slices, bufPatch->payload->bytes,
+                                              std::move(bufPatch->completionToken));
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
       }

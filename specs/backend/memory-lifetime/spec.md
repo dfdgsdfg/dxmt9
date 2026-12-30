@@ -130,7 +130,36 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
 |---|---|---|
 | Formal TLA+ (UMA & Rename) | `ZeroCopyUmaRingAndRename.tla`, `UmaTextureUploadAndDynamicStream.tla`, `UmaSliceOverrideAndRingFlush.tla`, `DirectDynamicSlabRingAndConstBuckets.tla`, `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla`, `SurfaceUploadRing.tla`, `InlineTextureStaging.tla` | Shared UMA slice safety, dynamic rename non-overlap, NOOVERWRITE bounds, texture upload liveness |
 | Formal TLA+ (Dense IDs & Lifetime) | `DenseResourceIdAndSpscQueue.tla`, `LockFreeHandleCache.tla`, `ResourceLifetime.tla`, `WireObjectRegistry.tla`, `ProducerMarkReclaim.tla`, `DirectWireWarmPinCache.tla` | ABA-free dense ID generation retirement, waterline reclamation, no use-after-free |
-| Unbounded Lean 4 (`R-VERIF-10`, `R-VERIF-13`) | `Dxmt9Rings` (all 5 ring families), `Dxmt9Lifetime` (`no_use_after_free_unbounded`, `generation_lookup_aba_safe`) + `dxmt9-ring-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`, Ephyra `ring-proof` | Parametric capacities/seq-IDs, no-straddle physical disjointness, dual-waterline retirement; hardware C++ weak-memory ordering & OS scheduling remain outside Lean scope |
-| Formal TLA+ (Queues & Shared Rings, `R-VERIF-2`) | `CommandQueue.tla`, `ConcurrentProgressSignals.tla`, `QueueLifecycleRefinement.tla`, `SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedUploadRingConsumerTracker.tla`, `UmaConstRingDirectBind.tla`, `PackedSuballocTrimAndUploadCursor.tla`, `DirectRingPayloadAndUploadCommit.tla`, `ChunkSharedHandlesAndRingCacheLine.tla`, `SpscQueuePagedArenaAndCommitOptsPool.tla`, `ConstRingCrossCbRetentionAndPresentPacing.tla`, `ConstBankSliceCacheRetention.tla`, `SharedRingPresentPacingAndLazyArena.tla`, `HeapUntrackedAndMirrorDedup.tla`, `AutogenMipGeneration.tla`, `TrackCMemoryAndPassClosure.tla` | Bounded ring/doorbell lost-wakeup freedom, multi-axis pacing independence, heap/mirror dedup, and named negative controls |
-| Native + Metal Oracle | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-metal-oracle-spec`, `dxmt9-core-device-coverage-spec` | Concrete UMA alignment, rename/NOOVERWRITE byte parity, dense slot concurrency |
+| Unbounded Lean 4 (`R-VERIF-10`, `R-VERIF-13`) | `Dxmt9Rings` (all 5 ring families, including `planManagedUmaLockAction` & bounds theorems), `Dxmt9Lifetime` (`no_use_after_free_unbounded`, `generation_lookup_aba_safe`) + `dxmt9-ring-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`, Ephyra `ring-proof` | Parametric capacities/seq-IDs, no-straddle physical disjointness, dual-waterline retirement, bounded in-flight `MANAGED` partial-patch overlay admission; hardware C++ weak-memory ordering & OS scheduling remain outside Lean scope |
+| Formal TLA+ (Queues & Shared Rings, `R-VERIF-2`) | `CommandQueue.tla`, `ConcurrentProgressSignals.tla`, `QueueLifecycleRefinement.tla`, `SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedUploadRingConsumerTracker.tla`, `UmaConstRingDirectBind.tla`, `PackedSuballocTrimAndUploadCursor.tla`, `DirectRingPayloadAndUploadCommit.tla`, `ChunkSharedHandlesAndRingCacheLine.tla`, `SpscQueuePagedArenaAndCommitOptsPool.tla`, `ConstRingCrossCbRetentionAndPresentPacing.tla`, `ConstBankSliceCacheRetention.tla`, `SharedRingPresentPacingAndLazyArena.tla`, `HeapUntrackedAndMirrorDedup.tla`, `AutogenMipGeneration.tla`, `TrackCMemoryAndPassClosure.tla` | Bounded ring/doorbell lost-wakeup freedom, multi-axis pacing independence, heap/mirror dedup, chained non-draining `MANAGED` partial-patch FIFO overlay precedence, and named negative controls |
+| Native + Metal Oracle | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-metal-oracle-spec`, `dxmt9-core-device-coverage-spec`, `dxmt9-packed-ring-trim-upload-cursor-prop-spec` | Concrete UMA alignment, rename/NOOVERWRITE byte parity, chained `ManagedPartialPatch` overlay & disjoint `READONLY` without draining, slice-sum `managed_buffer_upload_bytes` accounting, dense slot concurrency |
 | Wild Telemetry | CoP Cold/Warm (`uma_ring_tex_zero_copy_hits` 100% hit rate, `sync_waits = 0`, `gpu_command_buffer_errors = 0`) | End-to-end shared UMA ring efficiency without stalls |
+
+### Bounded In-Flight `MANAGED` Partial-Patch Overlay
+
+Large `D3DPOOL_MANAGED` buffers (`>= 64 KiB`) locked for small writable
+subranges (`<= bufferSize / 8`) route through the cohesive policy boundary in
+`src/dxmt9/resources/policy/dxmt9_managed_mutation_lease.hpp`
+(`Dxmt9Rings.RenameRing.planManagedUmaLockAction` +
+`PackedSuballocTrimAndUploadCursor.tla`):
+
+- **Non-draining chained patches:** Each submitted GPU patch retains a shared
+  immutable `ManagedPendingPatchPayload` (validated slices, copied bytes,
+  min/max bounds, and `totalSliceBytes`) in a per-buffer FIFO overlay bounded
+  by `kManagedPartialPatchOverlayMaxEntries` (`64`) and
+  `kManagedPartialPatchOverlayMaxBytes` (`8 MiB`). Subsequent small writable
+  locks chain onto the overlay without calling `drainDirectEncodeQueue()`.
+- **Data-race-free RMW seeding:** `seedManagedLockRangeDataRaceFree()` copies
+  only uncovered gaps from the live GPU-visible backing (never reading bytes
+  targeted by any active GPU patch blit), then replays overlapping pending
+  payloads in strict FIFO submission order (oldest to newest), and finally
+  overlays uncommitted `ManagedDirtyRangeMerger` spans. During `Unlock`,
+  `addRange()` passes `nullptr` as `backingContents` whenever pending GPU
+  patches exist so gap-bridging never reads the live backing.
+- **Disjoint `READONLY` and fail-closed drains:** `READONLY` locks disjoint
+  from all live pending slices map directly without draining; overlapping
+  `READONLY` locks, oversized writable locks, or locks exceeding overlay bounds
+  return `DrainAndRetry` and wait for GPU completion before retrying.
+- **Accurate byte accounting:** `managed_buffer_upload_bytes` accumulates
+  `payload->totalSliceBytes` (sum of uploaded slice lengths), not the sparse
+  `dstOffset + size` end offset.

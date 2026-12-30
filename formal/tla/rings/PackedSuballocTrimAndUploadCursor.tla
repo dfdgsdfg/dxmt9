@@ -23,7 +23,8 @@ CONSTANTS
   FaultStampIgnoresSubOffset,
   FaultTrimActiveOrDirectRing,
   FaultNonDeferredOvertakesDeferred,
-  FaultPartialPatchSkipWait
+  FaultPartialPatchSkipWait,
+  FaultOverlayReadsOldest
 
 ASSUME UploadCap \in Nat /\ UploadCap >= 2
 ASSUME MaxSeq \in Nat /\ MaxSeq >= 3
@@ -33,6 +34,7 @@ ASSUME FaultStampIgnoresSubOffset \in BOOLEAN
 ASSUME FaultTrimActiveOrDirectRing \in BOOLEAN
 ASSUME FaultNonDeferredOvertakesDeferred \in BOOLEAN
 ASSUME FaultPartialPatchSkipWait \in BOOLEAN
+ASSUME FaultOverlayReadsOldest \in BOOLEAN
 
 PackedSlots == {0, 1}
 TrimSlots == {0, 1, 2}
@@ -104,7 +106,7 @@ TypeInvariant ==
   /\ managedMemLo \in Vals
   /\ managedMemHi \in Vals
   /\ managedLogicalHi \in Vals
-  /\ Len(pendingPatches) <= 2
+  /\ Len(pendingPatches) <= 3
   /\ managedCoherenceFault \in BOOLEAN
   /\ stepCount \in 0..MaxSteps
 
@@ -295,16 +297,22 @@ CompleteDeferredUpload ==
                          managedCoherenceFault>>
 
 \* ---------------------------------------------------------------------------
-\* Priority 3A: Large MANAGED Small Partial-Lock GPU Patch + Coherence Drain
+\* Priority 3A: Large MANAGED Small Partial-Lock GPU Patch + Bounded FIFO Overlay
 \* ---------------------------------------------------------------------------
 SubmitManagedPartialPatch(v) ==
   /\ stepCount < MaxSteps
-  /\ Len(pendingPatches) < 2
-  /\ (FaultPartialPatchSkipWait \/ Len(pendingPatches) = 0)
-  /\ LET sawStale == (managedMemHi # managedLogicalHi)
+  /\ Len(pendingPatches) < 3
+  /\ LET cpuObserved ==
+           IF Len(pendingPatches) = 0 \/ FaultPartialPatchSkipWait
+           THEN managedMemHi
+           ELSE IF FaultOverlayReadsOldest
+           THEN Head(pendingPatches)
+           ELSE pendingPatches[Len(pendingPatches)]
+         dataRace == FaultPartialPatchSkipWait /\ Len(pendingPatches) > 0
+         sawStale == (cpuObserved # managedLogicalHi)
      IN /\ pendingPatches' = Append(pendingPatches, v)
         /\ managedLogicalHi' = v
-        /\ managedCoherenceFault' = (managedCoherenceFault \/ sawStale)
+        /\ managedCoherenceFault' = (managedCoherenceFault \/ sawStale \/ dataRace)
         /\ stepCount' = stepCount + 1
         /\ UNCHANGED <<seqCounter, completedSeq, packedVal, packedLastUsed, packedInFlight,
                        packedFault, isDirectRing, ringLen, activeSlot, trimSlotLastUsed,
@@ -328,7 +336,17 @@ CpuReadManagedBuffer ==
   /\ stepCount < MaxSteps
   /\ (FaultPartialPatchSkipWait \/ Len(pendingPatches) = 0)
   /\ managedCoherenceFault' =
-       (managedCoherenceFault \/ (managedMemHi # managedLogicalHi))
+       (managedCoherenceFault \/ (managedMemHi # managedLogicalHi) \/ (Len(pendingPatches) > 0))
+  /\ stepCount' = stepCount + 1
+  /\ UNCHANGED <<seqCounter, completedSeq, packedVal, packedLastUsed, packedInFlight,
+                 packedFault, isDirectRing, ringLen, activeSlot, trimSlotLastUsed,
+                 trimSlotReplayRes, trimFault, uploadRing, prodCursor, consCursor,
+                 deferredInFlight, pendingNonDeferred, uploadFault,
+                 managedMemLo, managedMemHi, managedLogicalHi, pendingPatches>>
+
+CpuReadDisjointManagedBuffer ==
+  /\ stepCount < MaxSteps
+  /\ managedCoherenceFault' = (managedCoherenceFault \/ (managedMemLo # 1))
   /\ stepCount' = stepCount + 1
   /\ UNCHANGED <<seqCounter, completedSeq, packedVal, packedLastUsed, packedInFlight,
                  packedFault, isDirectRing, ringLen, activeSlot, trimSlotLastUsed,
@@ -352,6 +370,7 @@ Next ==
   \/ \E v \in Vals : SubmitManagedPartialPatch(v)
   \/ GpuCompleteManagedPatch
   \/ CpuReadManagedBuffer
+  \/ CpuReadDisjointManagedBuffer
   \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -359,6 +378,9 @@ Spec == Init /\ [][Next]_vars
 PackedSlotsSafe == ~packedFault
 TrimPreservesLiveAndDirectRing == ~trimFault
 DeferredUploadBytesIntact == ~uploadFault
-ManagedPatchCoherent == ~managedCoherenceFault /\ (managedMemLo = 1)
+ManagedPatchCoherent ==
+  /\ ~managedCoherenceFault
+  /\ managedMemLo = 1
+  /\ (Len(pendingPatches) = 0 => managedMemHi = managedLogicalHi)
 
 ====

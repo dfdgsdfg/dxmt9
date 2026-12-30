@@ -237,11 +237,11 @@ bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task, boo
 }
 
 bool DirectEncodeQueue::enqueueBufferPatch(DirectBufferPatchTask&& task, bool waitIfFull) {
-  if (!task.buffer || task.dstMetalHandle == 0u || task.bytes.empty()) {
+  if (!task.buffer || task.dstMetalHandle == 0u || !task.payload || task.payload->bytes.empty()) {
     return false;
   }
   DirectQueueItem item;
-  item.chargedBytes = std::clamp<std::size_t>(task.bytes.size(), 64u, maxBytes_);
+  item.chargedBytes = std::clamp<std::size_t>(task.payload->bytes.size(), 64u, maxBytes_);
   item.payload = std::move(task);
   return enqueue(item, waitIfFull);
 }

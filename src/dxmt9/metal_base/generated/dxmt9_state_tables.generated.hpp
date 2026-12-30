@@ -922,4 +922,25 @@ struct PackedDirectRingLayout {
   return ((((((activeBusy) && (((bufferSize) >= ((static_cast<std::uint64_t>(64ull) * static_cast<std::uint64_t>(1024ull))))))) && (((lockSize) > (0ull))))) && (((lockSize) <= (((static_cast<std::uint64_t>(8ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>(bufferSize) / static_cast<std::uint64_t>(8ull)))))));
 }
 
+// @lean-extracted: Dxmt9Rings.RenameRing.planManagedUmaLockActionCode
+[[nodiscard]] inline constexpr std::uint8_t planManagedUmaLockActionCode(std::uint64_t bufferSize, std::uint64_t lockSize, bool readOnly, bool activeBusy, std::uint32_t pendingPatchCount, std::uint64_t pendingPatchBytes, bool lockOverlapsPending) noexcept {
+  if (readOnly) {
+    if ((((pendingPatchCount) == (0ull))) || ((!(lockOverlapsPending)))) {
+      return static_cast<std::uint8_t>(0ull);
+    } else {
+      return static_cast<std::uint8_t>(2ull);
+    }
+  } else {
+    if ((((((shouldUseManagedPartialGpuPatch(bufferSize, lockSize, ((activeBusy) || (((pendingPatchCount) > (0ull)))))) && (((pendingPatchCount) < (64ull))))) && (((lockSize) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))))))) && (((pendingPatchBytes) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))) > static_cast<std::uint64_t>(lockSize) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))) - static_cast<std::uint64_t>(lockSize)) : 0ull))))) {
+      return static_cast<std::uint8_t>(1ull);
+    } else {
+      if ((pendingPatchCount) > (0ull)) {
+        return static_cast<std::uint8_t>(2ull);
+      } else {
+        return static_cast<std::uint8_t>(0ull);
+      }
+    }
+  }
+}
+
 }  // namespace dxmt9::convert::generated

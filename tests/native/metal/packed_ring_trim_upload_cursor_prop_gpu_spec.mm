@@ -9,8 +9,10 @@
 #include "provider/ingress/device_c_direct_wire_ingress.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 #include "resources/policy/dxmt9_buffer_rename_ring.hpp"
 #include "resources/policy/dxmt9_buffer_upload_types.hpp"
+#include "resources/policy/dxmt9_managed_mutation_lease.hpp"
 #include "resources/policy/dxmt9_replay_waterline.hpp"
 #include "resources/pool/dxmt9_resource_pool.hpp"
 
@@ -216,13 +218,100 @@ void testPureProperties() {
             "trim must stop at replayResident slot 5 (only slots 6,7 trimmed)");
   }
 
-  // Priority 3A: shouldUseManagedPartialGpuPatch
+  // Priority 3A: shouldUseManagedPartialGpuPatch & bounded in-flight overlay policy
   {
     require(!shouldUseManagedPartialGpuPatch(65536u, 1024u, false), "idle active must not patch");
     require(shouldUseManagedPartialGpuPatch(65536u, 8192u, true), "64 KiB / 8 == 8 KiB eligible");
     require(!shouldUseManagedPartialGpuPatch(65536u, 8193u, true), "> 1/8 ineligible");
     require(!shouldUseManagedPartialGpuPatch(65535u, 64u, true), "< 64 KiB ineligible");
     require(!shouldUseManagedPartialGpuPatch(131072u, 0u, true), "0-byte lock ineligible");
+
+    require(
+        planManagedUmaLockAction(131072u, 64u, /*readOnly=*/true, /*activeBusy=*/true,
+                                 /*pendingPatchCount=*/2u, /*pendingPatchBytes=*/128u,
+                                 /*lockOverlapsPending=*/false) == ManagedUmaLockAction::DirectMap,
+        "disjoint READONLY must map directly without drain");
+    require(planManagedUmaLockAction(131072u, 64u, /*readOnly=*/true, /*activeBusy=*/true,
+                                     /*pendingPatchCount=*/2u, /*pendingPatchBytes=*/128u,
+                                     /*lockOverlapsPending=*/true) ==
+                ManagedUmaLockAction::DrainAndRetry,
+            "overlapping READONLY must drain");
+    require(planManagedUmaLockAction(131072u, 64u, /*readOnly=*/false, /*activeBusy=*/false,
+                                     /*pendingPatchCount=*/1u, /*pendingPatchBytes=*/64u,
+                                     /*lockOverlapsPending=*/true) ==
+                ManagedUmaLockAction::PartialPatch,
+            "chained small writable lock must stay on PartialPatch without drain");
+    require(planManagedUmaLockAction(131072u, 64u, /*readOnly=*/false, /*activeBusy=*/true,
+                                     /*pendingPatchCount=*/kManagedPartialPatchOverlayMaxEntries,
+                                     /*pendingPatchBytes=*/64u, /*lockOverlapsPending=*/false) ==
+                ManagedUmaLockAction::DrainAndRetry,
+            "overlay entry cap must force DrainAndRetry");
+    require(planManagedUmaLockAction(131072u, 64u, /*readOnly=*/false, /*activeBusy=*/true,
+                                     /*pendingPatchCount=*/1u,
+                                     /*pendingPatchBytes=*/kManagedPartialPatchOverlayMaxBytes,
+                                     /*lockOverlapsPending=*/false) ==
+                ManagedUmaLockAction::DrainAndRetry,
+            "overlay byte cap must force DrainAndRetry");
+
+    // Poisoned-backing data-race-freedom test: bytes covered by active GPU
+    // patches are poisoned with 0xDE in `backing`; seeding must never leak 0xDE
+    // and must match ground truth across overlapping + disjoint + dirty spans.
+    std::array<std::uint8_t, 256u> backing{};
+    std::array<std::uint8_t, 256u> truth{};
+    for (std::size_t i = 0u; i < backing.size(); ++i) {
+      backing[i] = static_cast<std::uint8_t>(0x10u + (i & 0x3Fu));
+      truth[i] = backing[i];
+    }
+    const std::array<std::uint8_t, 32u> p1Bytes = []() {
+      std::array<std::uint8_t, 32u> a{};
+      a.fill(0xA1u);
+      return a;
+    }();
+    const std::array<std::uint8_t, 16u> p2Bytes = []() {
+      std::array<std::uint8_t, 16u> a{};
+      a.fill(0xB2u);
+      return a;
+    }();
+    const std::array<ManagedPatchSlice, 1u> s1{
+        {ManagedPatchSlice{.dstOffset = 16u, .srcOffset = 0u, .size = 32u}}};
+    const std::array<ManagedPatchSlice, 1u> s2{
+        {ManagedPatchSlice{.dstOffset = 24u, .srcOffset = 0u, .size = 16u}}};
+    auto payload1 = buildManagedPendingPatchPayload(s1, p1Bytes);
+    auto payload2 = buildManagedPendingPatchPayload(s2, p2Bytes);
+    require(payload1 != nullptr && payload2 != nullptr, "build pending payloads");
+    std::memcpy(truth.data() + 16u, p1Bytes.data(), p1Bytes.size());
+    std::memcpy(truth.data() + 24u, p2Bytes.data(), p2Bytes.size());
+    // Poison every in-flight destination byte in `backing` with 0xDE.
+    std::memset(backing.data() + 16u, 0xDE, 32u);
+
+    ManagedPendingPatchOverlay overlay{};
+    auto done1 = std::make_shared<std::atomic<bool>>(false);
+    auto done2 = std::make_shared<std::atomic<bool>>(false);
+    overlay.push(payload1, done1);
+    overlay.push(payload2, done2);
+    require(overlay.pendingCount() == 2u && overlay.pendingBytes() == 48u, "overlay accounting");
+    require(!overlay.overlaps(100u, 32u) && overlay.overlaps(40u, 16u), "overlay overlap");
+
+    ManagedDirtyRangeMerger dirty{};
+    const std::array<std::uint8_t, 8u> dBytes{
+        {0xC3u, 0xC3u, 0xC3u, 0xC3u, 0xC3u, 0xC3u, 0xC3u, 0xC3u}};
+    dirty.addRange(30u, dBytes, nullptr, 0u);
+    std::memcpy(truth.data() + 30u, dBytes.data(), dBytes.size());
+
+    std::vector<std::shared_ptr<const ManagedPendingPatchPayload>> ovList;
+    overlay.snapshotOverlapping(8u, 56u, ovList);
+    require(ovList.size() == 2u, "snapshot must preserve both overlapping payloads");
+    std::array<std::uint8_t, 56u> seeded{};
+    seeded.fill(0xFEu);
+    seedManagedLockRangeDataRaceFree(8u, 56u, seeded.data(), backing.data(), backing.size(), ovList,
+                                     &dirty);
+    require(std::memcmp(seeded.data(), truth.data() + 8u, seeded.size()) == 0,
+            "poisoned-backing data-race-free seeding must match ground truth bit-for-bit");
+
+    done1->store(true, std::memory_order_release);
+    overlay.pruneCompleted();
+    require(overlay.pendingCount() == 1u && overlay.pendingBytes() == 16u,
+            "pruneCompleted must drop finished patch entries");
   }
 
   // Priority 2: SharedUploadRingAllocator (cached consumer + monotonic 64-bit wrap)
@@ -690,12 +779,26 @@ void testLiveMetal4Oracles() {
       submitChunk(wb, /*drain=*/false);
     }
 
-    // Immediately do a back-to-back partial Lock BEFORE draining:
-    // pendingGpuPatchCounter MUST drain Patch 1 so CPU observes MAGENTA (1, 0, 1, 1)!
+    // Immediately do a back-to-back overlapping partial Lock BEFORE draining:
+    // the bounded in-flight overlay MUST chain on ManagedPartialPatch with ZERO
+    // drain (managedBufferBackingInPlace unchanged, renameRing.size() == 1)
+    // and still observe MAGENTA (1, 0, 1, 1)!
+    const auto statsBeforeChain = dxmt9::perf::readManagedBufferUploadStats();
     void* patchPtr2 = nullptr;
     require(dxmt9c_buffer_lock(managedVb, 0u, sizeof(PosColorVertex) * 3u, &patchPtr2, 0u) == 0 &&
                 patchPtr2 != nullptr,
             "partial managed lock 2");
+    require(
+        managedVb->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch,
+        "Oracle C: overlapping lock 2 while Patch 1 is pending MUST chain on ManagedPartialPatch");
+    {
+      const auto statsAfterChain = dxmt9::perf::readManagedBufferUploadStats();
+      require(statsAfterChain[2] == statsBeforeChain[2],
+              "Oracle C: chained partial lock 2 must NOT drain to ActiveIdle in-place");
+      const auto* rec = queue->pool().findBuffer(managedVb->obj->handle().value);
+      require(rec != nullptr && rec->renameRing.size() == 1u,
+              "Oracle C: chained partial lock 2 must NOT rotate/allocate a second 128 KiB backing");
+    }
     auto* verts2 = static_cast<PosColorVertex*>(patchPtr2);
     require(
         verts2[0].r == 1.0f && verts2[0].g == 0.0f && verts2[0].b == 1.0f && verts2[0].a == 1.0f,
@@ -706,27 +809,74 @@ void testLiveMetal4Oracles() {
     }
     require(dxmt9c_buffer_unlock(managedVb) == 0, "partial managed unlock 2");
 
-    // Draw 3 + drain + GPU readback!
+    // Disjoint writable partial Lock at offset 4096 while patches are still pending:
+    // must also chain on ManagedPartialPatch without draining and preserve 0x5A sentinel.
+    void* patchPtr3 = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 4096u, 64u, &patchPtr3, 0u) == 0 && patchPtr3 != nullptr,
+            "disjoint partial managed lock 3");
+    require(
+        managedVb->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch,
+        "Oracle C: disjoint lock 3 while Patch 1/2 pending must stay on ManagedPartialPatch");
+    for (int i = 0; i < 64; ++i) {
+      require(static_cast<const std::uint8_t*>(patchPtr3)[i] == 0x5Au,
+              "Oracle C: disjoint lock 3 must observe intact 0x5A sentinel");
+    }
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "disjoint partial managed unlock 3");
+
+    // Draw 3 submits Patch 2 + Patch 3 WITHOUT draining yet.
     {
       WireBuilder wb;
       buildDrawForVb(wb, managedVbId);
-      submitChunk(wb, /*drain=*/true);
+      submitChunk(wb, /*drain=*/false);
     }
+
+    // Disjoint READONLY lock at offset 65536 while patches at [0..96)/[4096..4160) are pending:
+    // must succeed without draining to ActiveIdle.
+    void* roDisjointPtr = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 65536u, 64u, &roDisjointPtr, 0x10u /*READONLY*/) == 0 &&
+                roDisjointPtr != nullptr,
+            "disjoint read-only sentinel check lock");
+    for (int i = 0; i < 64; ++i) {
+      require(static_cast<const std::uint8_t*>(roDisjointPtr)[i] == 0x5Au,
+              "untouched MANAGED bytes must remain intact (0x5A)");
+    }
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "disjoint read-only sentinel unlock");
+
+    // Overlapping READONLY lock at offset 0 MUST drain and observe (1.0, 0.5, 1.0, 1.0).
+    void* roOverlapPtr = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 0u, sizeof(PosColorVertex) * 3u, &roOverlapPtr,
+                               0x10u /*READONLY*/) == 0 &&
+                roOverlapPtr != nullptr,
+            "overlapping read-only coherence lock");
+    const auto* roVerts = static_cast<const PosColorVertex*>(roOverlapPtr);
+    require(roVerts[0].r == 1.0f && roVerts[0].g == 0.5f && roVerts[0].b == 1.0f &&
+                roVerts[0].a == 1.0f,
+            "Oracle C: overlapping READONLY lock must drain and see (1.0, 0.5, 1.0, 1.0)");
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "overlapping read-only unlock");
+
+    // Verify GPU readback matches (R=255, G=128, B=255, A=255).
     const auto bgra = readPixel00();
     require(bgra[0] == 255 && std::abs(int(bgra[1]) - 128) <= 1 && bgra[2] == 255 && bgra[3] == 255,
             "Oracle C: GPU readback after chained partial GPU patches must be (R=255, G=128, "
             "B=255, A=255)");
 
-    // Read-only lock at offset 65536 to confirm untouched prefix/suffix bytes stayed 0x5A!
-    void* roPtr = nullptr;
-    require(dxmt9c_buffer_lock(managedVb, 65536u, 64u, &roPtr, 0x10u /*READONLY*/) == 0 &&
-                roPtr != nullptr,
-            "read-only sentinel check lock");
-    const auto* roBytes = static_cast<const std::uint8_t*>(roPtr);
-    for (int i = 0; i < 64; ++i) {
-      require(roBytes[i] == 0x5Au, "untouched MANAGED bytes must remain intact (0x5A)");
+    // Option 3 counter check: a 96-byte partial patch at offset 65536 must
+    // charge exactly 96 bytes (not 65632!).
+    {
+      const bool hadPerf = dxmt9::perf::enabled();
+      if (hadPerf) {
+        const auto beforeUp = dxmt9::perf::readManagedBufferUploadStats();
+        std::array<std::uint8_t, 96u> tailPatch{};
+        tailPatch.fill(0x77u);
+        require(queue->patchManagedBufferRangeGpu(managedVb->obj->handle(), 65536u, tailPatch),
+                "Option 3 tail patch");
+        const auto afterUp = dxmt9::perf::readManagedBufferUploadStats();
+        require(
+            afterUp[1] - beforeUp[1] == 96u,
+            "Option 3: managed_buffer_upload_bytes must count slice length (96), not end offset");
+        require(queue->drainDirectEncodeQueue(), "drain tail patch");
+      }
     }
-    require(dxmt9c_buffer_unlock(managedVb) == 0, "read-only sentinel unlock");
 
     dxmt9c_buffer_release(managedVb);
   }

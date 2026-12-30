@@ -64,8 +64,7 @@ struct DirectBufferPatchTask {
   std::uint64_t dstMetalHandle = 0u;
   std::uint64_t dstSubOffset = 0u;
   std::uint64_t dstOffset = 0u;
-  std::vector<resources::ManagedPatchSlice> slices;
-  std::vector<std::uint8_t> bytes;
+  std::shared_ptr<const resources::ManagedPendingPatchPayload> payload;
   std::shared_ptr<void> completionToken;
 };
 
