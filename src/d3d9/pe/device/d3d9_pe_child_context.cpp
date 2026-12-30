@@ -88,12 +88,9 @@ HRESULT D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::
                 : D3DERR_DEVICELOST;
 }
 bool D3D9PeBufferContext::QueryDirectRingCommandSeqsForChild(
-    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint64_t& outProducerSeq,
-    std::uint64_t& outCompletedProducerSeq, bool& outOpenChunkReferencesBuffer,
-    bool& outLastCommitUsedSharedRing) noexcept {
-  return device && device->QueryDirectRingCommandSeqsForChild(
-                       buffer, outProducerSeq, outCompletedProducerSeq,
-                       outOpenChunkReferencesBuffer, outLastCommitUsedSharedRing);
+    const dxmt9::d3d9::pe::BufferRef& buffer,
+    dxmt9::d3d9::pe::DirectRingClockSnapshot& outClock) noexcept {
+  return device && device->QueryDirectRingCommandSeqsForChild(buffer, outClock);
 }
 HRESULT D3D9PeBufferContext::CommitDirectSlabSwitchForChild(
     const dxmt9::d3d9::pe::BufferRef& buffer, std::uint32_t slabIndex,

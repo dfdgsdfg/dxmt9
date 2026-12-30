@@ -15,6 +15,7 @@
 
 #include "pe/resources/d3d9_pe_buffer_readonly_cache.hpp"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
+#include "pe/resources/d3d9_pe_direct_ring_lease.hpp"
 #include "wire/d3d9_lock_flags.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
@@ -185,18 +186,6 @@ static void fillIndexBufferDesc(const D9CBufferDesc& desc, D3DINDEXBUFFER_DESC& 
   out.Size = desc.size;
 }
 
-struct D3D9PeBufferDirectRingState {
-  bool probed = false;
-  bool enabled = false;
-  bool active = false;
-  std::uint32_t slabCount = 0u;
-  std::uint32_t slabSize = 0u;
-  std::uint32_t activeSlab = 0u;
-  std::uint64_t activeSlabSwitchSeq = 0u;
-  std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabPtrs{};
-  std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
-};
-
 struct D3D9PeNestedBufferLock {
   UINT offset = 0u;
   UINT size = 0u;
@@ -229,7 +218,7 @@ struct D3D9PeBufferLockState {
   std::vector<std::byte> dynamicMirror{};
   std::vector<D3D9PeNestedBufferLock> nestedLocks{};
   D3D9PeBufferReadonlyCache readonlyCache{};
-  D3D9PeBufferDirectRingState directRing{};
+  dxmt9::d3d9::pe::PeDirectRingSlabLease directRing{};
 };
 
 [[nodiscard]] static HRESULT validateBufferLockArgs(D9CBuffer* buffer,
@@ -333,15 +322,13 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
       directAction != dxmt9::d3d9::generated::PeDirectRingLockAction::WriteActiveSlabNoOverwrite) {
     return Outcome::needsFallback(Fallback::NeedsProbeOrSlowPath);
   }
-  if (state.directRing.activeSlab >= state.directRing.slabCount ||
-      state.directRing.slabPtrs[state.directRing.activeSlab] == nullptr ||
-      state.directRing.slabSize < bufSize) {
+  if (!state.directRing.canUseActiveSlab(bufSize)) {
     return Outcome::needsFallback(Fallback::NeedsProbeOrSlowPath);
   }
 
   const bool writable =
       directAction == dxmt9::d3d9::generated::PeDirectRingLockAction::WriteActiveSlabNoOverwrite;
-  void* const basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
+  void* const basePtr = state.directRing.activeSlabBase();
   void* const directPtr = static_cast<std::byte*>(basePtr) + off;
   *pp = directPtr;
   state.lockCount = 1u;
@@ -582,14 +569,9 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
         wantsDirectProbe ||
         (state.directRing.enabled && (lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ||
                                       lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
-    std::uint64_t curProducerSeq = 0u;
-    std::uint64_t completedProducerSeq = 0u;
-    bool openChunkReferencesBuffer = true;
-    bool lastCommitUsedSharedRing = false;
-    const bool haveSeqs = needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(
-                                         wireObject, curProducerSeq, completedProducerSeq,
-                                         openChunkReferencesBuffer, lastCommitUsedSharedRing)
-                                   : true;
+    dxmt9::d3d9::pe::DirectRingClockSnapshot directRingClock{};
+    const bool haveSeqs =
+        needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(wireObject, directRingClock) : true;
     if (wantsDirectProbe && haveSeqs) {
       bool canProbe = true;
       if (state.validEnd > 0u) {
@@ -601,20 +583,8 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       if (canProbe) {
         state.directRing.probed = true;
         D9CBufferDirectRingDesc ringDesc{};
-        if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc))) &&
-            ringDesc.slabSize >= desc.size &&
-            dxmt9::d3d9::directRingSlabsFitClient(ringDesc.slabAddrs, ringDesc.slabCount,
-                                                  ringDesc.slabSize)) {
-          for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
-            state.directRing.slabPtrs[i] =
-                reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
-          }
-          state.directRing.enabled = true;
-          state.directRing.active = true;
-          state.directRing.slabCount = ringDesc.slabCount;
-          state.directRing.slabSize = ringDesc.slabSize;
-          state.directRing.activeSlab =
-              ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
+        if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc)))) {
+          (void)state.directRing.configureFromDesc(ringDesc, desc.size);
         }
       }
     }
@@ -623,10 +593,8 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
         static_cast<std::uint32_t>(flags));
     switch (directAction) {
       case dxmt9::d3d9::generated::PeDirectRingLockAction::ReadActiveSlab:
-        if (state.directRing.activeSlab < state.directRing.slabCount &&
-            state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
-            state.directRing.slabSize >= desc.size) {
-          void* const basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
+        if (state.directRing.canUseActiveSlab(desc.size)) {
+          void* const basePtr = state.directRing.activeSlabBase();
           void* const directPtr = static_cast<std::byte*>(basePtr) + off;
           *pp = directPtr;
           state.lockCount = 1u;
@@ -648,10 +616,8 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
         }
         break;
       case dxmt9::d3d9::generated::PeDirectRingLockAction::WriteActiveSlabNoOverwrite:
-        if (state.directRing.activeSlab < state.directRing.slabCount &&
-            state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
-            state.directRing.slabSize >= desc.size) {
-          void* const basePtr = state.directRing.slabPtrs[state.directRing.activeSlab];
+        if (state.directRing.canUseActiveSlab(desc.size)) {
+          void* const basePtr = state.directRing.activeSlabBase();
           void* const directPtr = static_cast<std::byte*>(basePtr) + off;
           *pp = directPtr;
           state.lockCount = 1u;
@@ -678,32 +644,20 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       case dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabDiscard:
       case dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabSyncWrite:
         if (haveSeqs) {
-          if (state.directRing.active) {
-            const bool pendingInOpenChunk =
-                openChunkReferencesBuffer || state.directRing.activeSlabSwitchSeq > curProducerSeq;
-            auto& slotSeq = state.directRing.slabLastProducerSeq[state.directRing.activeSlab];
-            slotSeq = dxmt9::d3d9::generated::directRingOutgoingSlabStampSeq(
-                slotSeq, curProducerSeq, pendingInOpenChunk, lastCommitUsedSharedRing);
+          if (state.directRing.stampOutgoingSlab(directRingClock)) {
             stampedActiveDirectSlab = true;
           }
-          const auto chosen = dxmt9::d3d9::pe::chooseRetiredSlab(
-              {state.directRing.slabLastProducerSeq.data(), state.directRing.slabCount},
-              state.directRing.activeSlab, state.directRing.active, completedProducerSeq);
-          if (chosen < state.directRing.slabCount && state.directRing.slabPtrs[chosen] != nullptr &&
-              state.directRing.slabSize >= desc.size) {
-            void* const basePtr = state.directRing.slabPtrs[chosen];
+          const auto chosen = state.directRing.selectRetiredSlab(directRingClock);
+          if (state.directRing.canUseSlab(chosen, desc.size)) {
+            void* const basePtr = state.directRing.slabBase(chosen);
             const bool isSyncWrite =
                 directAction ==
                 dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabSyncWrite;
             const UINT prevValidEnd = std::min(state.validEnd, desc.size);
             bool seedOk = true;
             if (isSyncWrite && prevValidEnd > 0u) {
-              if (state.directRing.active &&
-                  state.directRing.activeSlab < state.directRing.slabCount &&
-                  state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
-                  state.directRing.slabSize >= prevValidEnd) {
-                std::memcpy(basePtr, state.directRing.slabPtrs[state.directRing.activeSlab],
-                            prevValidEnd);
+              if (state.directRing.canUseActiveSlab(prevValidEnd)) {
+                std::memcpy(basePtr, state.directRing.activeSlabBase(), prevValidEnd);
               } else if (state.dynamicMirrorValid && state.dynamicMirror.size() >= prevValidEnd) {
                 std::memcpy(basePtr, state.dynamicMirror.data(), prevValidEnd);
               } else {
@@ -782,11 +736,9 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
         bool seedOk = true;
         const UINT prevValidEnd = std::min(state.validEnd, desc.size);
         if (prevValidEnd > 0u) {
-          if (state.directRing.active && state.directRing.activeSlab < state.directRing.slabCount &&
-              state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
-              state.directRing.slabSize >= prevValidEnd) {
-            copyBufferBytesNv(state.dynamicMirror.data(),
-                              state.directRing.slabPtrs[state.directRing.activeSlab], prevValidEnd);
+          if (state.directRing.canUseActiveSlab(prevValidEnd)) {
+            copyBufferBytesNv(state.dynamicMirror.data(), state.directRing.activeSlabBase(),
+                              prevValidEnd);
           } else {
             const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
             if (FAILED(stagedFlushHr) ||
@@ -797,10 +749,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
           }
         }
         if (seedOk) {
-          if (state.directRing.active && !stampedActiveDirectSlab) {
-            state.directRing.enabled = false;
-          }
-          state.directRing.active = false;
+          state.directRing.exitToFallback(stampedActiveDirectSlab);
           state.dynamicMirrorValid = true;
           mirrorReady = true;
         } else {
@@ -885,8 +834,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       state.lockCount = 1u;
       state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::StagedDynamic;
       state.stagedIsDiscard = true;
-      if (state.directRing.active && !stampedActiveDirectSlab) state.directRing.enabled = false;
-      state.directRing.active = false;
+      state.directRing.exitToFallback(stampedActiveDirectSlab);
       state.descValid = descValid;
       state.desc = desc;
       state.flags = flags;
@@ -934,8 +882,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
     if ((flags & D3DLOCK_DISCARD) && state.directRing.active) {
       // A synchronous DISCARD can rotate to a backend-only allocation.
       // Without a sampled producer sequence the old slabs cannot be reused.
-      if (!stampedActiveDirectSlab) state.directRing.enabled = false;
-      state.directRing.active = false;
+      state.directRing.exitToFallback(stampedActiveDirectSlab);
     }
     state.lockCount = 1u;
     state.lockMode = dxmt9::d3d9::generated::PeBufferLockMode::SyncBackend;
@@ -1004,9 +951,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT commitUnlockPeBufferDirectS
   const HRESULT hr =
       recorder->CommitDirectSlabSwitchForChild(wireObject, switchSlab, &switchChunkSeq);
   if (FAILED(hr)) return hr;
-  state.directRing.activeSlab = switchSlab;
-  state.directRing.activeSlabSwitchSeq = switchChunkSeq;
-  state.directRing.active = true;
+  state.directRing.commitSlabSwitch(switchSlab, switchChunkSeq);
   clearBufferLockStateNv(state);
   return S_OK;
 }
@@ -1106,9 +1051,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT unlockPeBufferSlow(
         const HRESULT hr = recorder->CommitDirectSlabSwitchForChild(
             wireObject, state.directRingSwitchSlab, &switchChunkSeq);
         if (FAILED(hr)) return hr;
-        state.directRing.activeSlab = state.directRingSwitchSlab;
-        state.directRing.activeSlabSwitchSeq = switchChunkSeq;
-        state.directRing.active = true;
+        state.directRing.commitSlabSwitch(state.directRingSwitchSlab, switchChunkSeq);
       }
       clearState();
       outerSucceeded = true;
@@ -1276,15 +1219,9 @@ public:
     if (state.dynamicMirrorValid && offset <= state.dynamicMirror.size() &&
         size <= state.dynamicMirror.size() - offset) {
       std::memcpy(dst, state.dynamicMirror.data() + offset, size);
-    } else if (state.lockCount == 0u && state.directRing.active &&
-               state.directRing.activeSlab < state.directRing.slabCount &&
-               state.directRing.slabPtrs[state.directRing.activeSlab] != nullptr &&
-               offset <= state.directRing.slabSize && size <= state.directRing.slabSize - offset) {
-      std::memcpy(
-          dst,
-          static_cast<const std::byte*>(state.directRing.slabPtrs[state.directRing.activeSlab]) +
-              offset,
-          size);
+    } else if (state.lockCount == 0u && state.directRing.canReadActiveRange(offset, size)) {
+      std::memcpy(dst, static_cast<const std::byte*>(state.directRing.activeSlabBase()) + offset,
+                  size);
     } else {
       if (context_) {
         const HRESULT stagedHr = context_->FlushStagedBufferUploadsIfPendingForChild();

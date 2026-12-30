@@ -2,6 +2,7 @@
 
 #include "pe/abi/d3d9_pe.hpp"
 #include "pe/lifetime/d3d9_pe_wire_types.hpp"
+#include "pe/resources/d3d9_pe_direct_ring_lease.hpp"
 #include "pe/state/d3d9_pe_state_shadow.hpp"
 
 #include <cstddef>
@@ -49,11 +50,9 @@ struct D3D9PeBufferContext {
                                       std::uint32_t dstOffset, std::uint32_t srcOffset,
                                       std::uint32_t size, bool isDiscard) noexcept;
   void AbortStagedDynamicForChild() noexcept;
-  bool QueryDirectRingCommandSeqsForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                          std::uint64_t& outProducerSeq,
-                                          std::uint64_t& outCompletedProducerSeq,
-                                          bool& outOpenChunkReferencesBuffer,
-                                          bool& outLastCommitUsedSharedRing) noexcept;
+  bool QueryDirectRingCommandSeqsForChild(
+      const dxmt9::d3d9::pe::BufferRef& buffer,
+      dxmt9::d3d9::pe::DirectRingClockSnapshot& outClock) noexcept;
   HRESULT CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                          std::uint32_t slabIndex,
                                          std::uint64_t* outSwitchChunkSeq = nullptr) noexcept;

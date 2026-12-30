@@ -590,13 +590,9 @@ HRESULT D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
 }
 
 bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
-    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint64_t& outProducerSeq,
-    std::uint64_t& outCompletedProducerSeq, bool& outOpenChunkReferencesBuffer,
-    bool& outLastCommitUsedSharedRing) noexcept {
-  outProducerSeq = 0u;
-  outCompletedProducerSeq = 0u;
-  outOpenChunkReferencesBuffer = true;
-  outLastCommitUsedSharedRing = false;
+    const dxmt9::d3d9::pe::BufferRef& buffer,
+    dxmt9::d3d9::pe::DirectRingClockSnapshot& outClock) noexcept {
+  outClock = {};
   if (!semanticRecorderState_ || !dev_) {
     return false;
   }
@@ -611,8 +607,8 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
-  outProducerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
-  outCompletedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
+  outClock.producerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+  outClock.completedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
   bool hasPendingStagedRef = false;
   if (buffer.valid()) {
     for (const auto& r : state.peStagedUploadRanges) {
@@ -623,9 +619,9 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
     }
   }
   const auto* const owner = semanticBatchOwner();
-  outOpenChunkReferencesBuffer =
+  outClock.openChunkReferencesBuffer =
       !owner || !buffer.valid() || owner->referencesBuffer(buffer) || hasPendingStagedRef;
-  outLastCommitUsedSharedRing = state.lastCommitUsedSharedCommandRing;
+  outClock.lastCommitUsedSharedRing = state.lastCommitUsedSharedCommandRing;
   return true;
 }
 

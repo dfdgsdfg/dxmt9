@@ -955,6 +955,7 @@ bound_sources = [
   "src/d3d9/wire/d3d9_shared_upload_ring.hpp",
   "src/d3d9/wire/d3d9_uma_const_ring.hpp",
   "src/dxmt9/metal/abi/dxmt9_bump_ring_policy.hpp",
+  "src/dxmt9/resources/policy/dxmt9_managed_mutation_lease.hpp",
 ]
 verification_tests = ["dxmt9-ring-lean-differential-spec"]
 gpu_oracles = ["dxmt9-pe-const-cut-and-uma-ring-prop-spec"]
@@ -1069,6 +1070,7 @@ generated_headers = [
 bound_sources = [
   "src/d3d9/wire/d3d9_lock_flags.hpp",
   "src/d3d9/pe/resources/d3d9_pe_subresource_lock.hpp",
+  "src/d3d9/pe/resources/d3d9_pe_direct_ring_lease.hpp",
   "src/d3d9/provider/wire/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/policy/dxmt9_mark_reclaim_predicates.hpp",
   "src/dxmt9/resources/policy/dxmt9_buffer_rename_ring.hpp",
@@ -1144,6 +1146,7 @@ bound_sources = [
   "src/d3d9/pe/device/d3d9_pe_device_recorder_draw.cpp",
   "src/d3d9/pe/recorder/d3d9_pe_semantic_direct_draw.hpp",
   "src/d3d9/pe/resources/d3d9_pe_device_child_buffer.cpp",
+  "src/d3d9/pe/resources/d3d9_pe_direct_ring_lease.hpp",
   "src/d3d9/pe/device/d3d9_pe_device_recorder_upload.cpp",
   "src/d3d9/core/core_texture.cpp",
 ]

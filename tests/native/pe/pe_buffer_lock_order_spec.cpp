@@ -1,6 +1,9 @@
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
+#include "pe/resources/d3d9_pe_direct_ring_lease.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -392,6 +395,169 @@ void testPeStagedUploadAlignAndBounds() {
   check(!peUploadSliceInBounds(kMax - 15u, 16u, kMax), "kMax - 15 + 16 rejected");
 }
 
+void testPeDirectRingSlabLeaseLifecycle() {
+  using dxmt9::d3d9::pe::DirectRingClockSnapshot;
+  using dxmt9::d3d9::pe::PeDirectRingSlabLease;
+
+  std::array<std::byte, 64> slab0{};
+  std::array<std::byte, 64> slab1{};
+  std::array<std::byte, 64> slab2{};
+
+  auto makeValidDesc = [&]() {
+    D9CBufferDirectRingDesc desc{};
+    desc.slabCount = 3u;
+    desc.slabSize = 64u;
+    desc.activeSlab = 0u;
+    desc.slabAddrs[0] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(slab0.data()));
+    desc.slabAddrs[1] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(slab1.data()));
+    desc.slabAddrs[2] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(slab2.data()));
+    return desc;
+  };
+
+  // 1. configureFromDesc validation and bounds checks.
+  {
+    PeDirectRingSlabLease lease{};
+    auto badSize = makeValidDesc();
+    check(!lease.configureFromDesc(badSize, 65u), "undersized slabSize rejected");
+    check(!lease.enabled && !lease.active, "failed configure leaves lease disabled");
+
+    auto badZeroCount = makeValidDesc();
+    badZeroCount.slabCount = 0u;
+    check(!lease.configureFromDesc(badZeroCount, 64u), "zero slabCount rejected");
+
+    auto badMaxCount = makeValidDesc();
+    badMaxCount.slabCount = D9C_BUFFER_DIRECT_RING_MAX_SLABS + 1u;
+    check(!lease.configureFromDesc(badMaxCount, 64u), "oversized slabCount rejected");
+
+    auto badAddr = makeValidDesc();
+    badAddr.slabAddrs[1] = 0u;
+    check(!lease.configureFromDesc(badAddr, 64u), "zero slab address rejected");
+
+    auto valid = makeValidDesc();
+    valid.activeSlab = 99u;
+    check(lease.configureFromDesc(valid, 64u), "valid 3-slab descriptor accepted");
+    check(lease.enabled && lease.active, "configured lease is enabled and active");
+    check(lease.activeSlab == 0u, "out-of-range activeSlab clamps to 0");
+    check(lease.canUseActiveSlab(64u) && !lease.canUseActiveSlab(65u),
+          "canUseActiveSlab enforces minSize");
+    check(lease.activeSlabBase() == slab0.data(), "activeSlabBase returns slab 0");
+    check(lease.canUseSlab(1u, 64u) && !lease.canUseSlab(3u, 1u),
+          "canUseSlab validates slot index");
+    check(lease.canReadActiveRange(16u, 48u) && !lease.canReadActiveRange(16u, 49u) &&
+              !lease.canReadActiveRange(65u, 0u),
+          "canReadActiveRange enforces overflow-safe bounds");
+  }
+
+  // 2. Unreferenced open chunk with shared commit stamps exact producerSeq.
+  {
+    PeDirectRingSlabLease lease{};
+    check(lease.configureFromDesc(makeValidDesc(), 64u), "configure succeeds");
+    const DirectRingClockSnapshot clock{
+        .producerSeq = 10u,
+        .completedProducerSeq = 10u,
+        .openChunkReferencesBuffer = false,
+        .lastCommitUsedSharedRing = true,
+    };
+    check(lease.stampOutgoingSlab(clock), "active lease stamps outgoing slab");
+    check(lease.slabLastProducerSeq[0] == 10u,
+          "unreferenced shared commit stamps exact producerSeq");
+    const auto retired = lease.selectRetiredSlab(clock);
+    check(retired == 1u, "selectRetiredSlab picks next retired slab");
+
+    // Stamp slabs 1 and 2 to test full in-flight return == slabCount.
+    lease.commitSlabSwitch(1u, 10u);
+    check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 9u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = true,
+          }),
+          "stamp slab 1");
+    lease.commitSlabSwitch(2u, 10u);
+    check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 9u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = true,
+          }),
+          "stamp slab 2");
+    check(lease.selectRetiredSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 9u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = true,
+          }) == lease.slabCount,
+          "selectRetiredSlab returns slabCount when all slabs are in flight");
+    check(lease.selectRetiredSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 10u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = true,
+          }) == 0u,
+          "slab 0 retires once completedProducerSeq reaches exact stamp");
+  }
+
+  // 3. Referenced open chunk or non-shared commit stamps producerSeq + 1.
+  {
+    PeDirectRingSlabLease lease{};
+    check(lease.configureFromDesc(makeValidDesc(), 64u), "configure succeeds");
+    check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 10u,
+              .openChunkReferencesBuffer = true,
+              .lastCommitUsedSharedRing = true,
+          }),
+          "stamp with open-chunk ref");
+    check(lease.slabLastProducerSeq[0] == 11u, "open-chunk ref stamps producerSeq + 1");
+
+    lease.commitSlabSwitch(1u, 10u);
+    check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 10u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = false,
+          }),
+          "stamp with non-shared last commit");
+    check(lease.slabLastProducerSeq[1] == 11u, "non-shared commit stamps producerSeq + 1");
+  }
+
+  // 4. TLC counterexample regression: activeSlabSwitchSeq > producerSeq must stamp + 1.
+  {
+    PeDirectRingSlabLease lease{};
+    check(lease.configureFromDesc(makeValidDesc(), 64u), "configure succeeds");
+    lease.commitSlabSwitch(1u, /*switchChunkSeq=*/11u);
+    check(lease.active && lease.activeSlab == 1u && lease.activeSlabSwitchSeq == 11u,
+          "commitSlabSwitch records active slab and switch seq");
+    check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
+              .producerSeq = 10u,
+              .completedProducerSeq = 10u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = true,
+          }),
+          "stamp after uncommitted switch");
+    check(lease.slabLastProducerSeq[1] == 11u,
+          "activeSlabSwitchSeq > producerSeq stamps producerSeq + 1");
+  }
+
+  // 5. exitToFallback preserves/clears enabled properly, and inactive stamp returns false.
+  {
+    PeDirectRingSlabLease lease{};
+    check(lease.configureFromDesc(makeValidDesc(), 64u), "configure succeeds");
+    lease.exitToFallback(/*stampedOutgoing=*/true);
+    check(lease.enabled && !lease.active, "stamped fallback exit keeps enabled for later return");
+    check(!lease.stampOutgoingSlab(DirectRingClockSnapshot{}),
+          "inactive lease stampOutgoingSlab returns false");
+    lease.exitToFallback(/*stampedOutgoing=*/false);
+    check(lease.enabled && !lease.active,
+          "exitToFallback(false) while already inactive does not clear enabled");
+
+    lease.commitSlabSwitch(0u, 12u);
+    lease.exitToFallback(/*stampedOutgoing=*/false);
+    check(!lease.enabled && !lease.active,
+          "unstamped active exit permanently clears enabled and active");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -406,6 +572,7 @@ int main() {
     testDirectRingOutgoingSlabStampSeq();
     testValidEndAndStagedFlushPredicates();
     testPeStagedUploadAlignAndBounds();
+    testPeDirectRingSlabLeaseLifecycle();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;

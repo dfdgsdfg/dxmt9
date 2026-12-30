@@ -1,6 +1,6 @@
 #pragma once
 
-// @formal-binding: domain=resources lean=Dxmt9Rings.RenameRing tla=formal/tla/rings/PackedSuballocTrimAndUploadCursor.tla
+// @formal-binding: domain=rings lean=Dxmt9Rings.RenameRing tla=formal/tla/rings/PackedSuballocTrimAndUploadCursor.tla
 
 // Zero-copy UMA D3DPOOL_MANAGED lock acquisition policy, bounded in-flight
 // GPU partial-patch overlay, data-race-free gap-only RMW seeding, and
