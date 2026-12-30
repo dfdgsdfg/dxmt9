@@ -96,5 +96,6 @@ status, and [log](log.md) for spec-tree maintenance history.
 - tracing/clocks: [spec](tracing/clocks/spec.md) - PE QPC direct endpoint point brackets and built-in Metal GPU timing.
 - tracing/external-probes: [spec](tracing/external-probes/spec.md) - external address/register probe manifest and join contract.
 - tracing/artifact-retention: [spec](tracing/artifact-retention/spec.md) - bounded storage, recoverable compression, and evidence-aware cleanup.
+- tracing/triggers: [spec](tracing/triggers/spec.md) - declarative capture triggers, engine AF_UNIX control plane, external xctrace windowed/attach sidecar, CLI, and built-in MCP server.
 - verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - meta-verification methodology, [temporal evidence](verification/spec.md#temporal-evidence), Lean 4 hygiene/reflection (`R-VERIF-17`, `21`, `22`), `R-VERIF-41` architecture, and [cost-guided search](verification/spec.md#cost-guided-search). Domain formal contracts live in their owning `specs/<domain>/` specs.
 - winemetal: [requirements](winemetal/requirements.md), [spec](winemetal/spec.md) - Wine/Metal bridge contracts.

@@ -630,3 +630,111 @@ Traceability: `R-HARN-TRACE-2.1`–`2.3`, `R-HARN-TRACE-3.1`–`3.4`,
   that archive-then-restore preserves exact content-digest identity.
   *Exclusions:* Disk I/O faults, OS clock drift jitter, and Perfetto protobuf
   wire bytes remain in native/script tests.
+
+### 19.2 Trigger Hysteresis, Control-Plane Isolation & Sidecar Lifecycle (`F-TRACE-2`, planned)
+
+Traceability: `R-HARN-TRACE-20.2`–`20.4`, `R-HARN-TRACE-20.6`,
+[triggers spec](triggers/spec.md).
+
+- **F-TRACE-2.1 (Trigger Hysteresis, Cooldown, Budget & Non-Interference)**:
+  A planned Lean 4 specification and generated predicate table MUST formalize
+  trigger evaluation (`consecutive_frames`, `cooldown_ms`, `max_fires`,
+  `refresh_budget_ratio_gt`) and prove that firing a rule never exceeds
+  `max_fires`, never fires inside `cooldown_ms`, resets hysteresis on a
+  non-matching sample, and never mutates rendering/Present outcomes.
+  *Exclusions:* OS clock jitter, GPU driver callback timing, and socket I/O
+  remain in native/script tests.
+- **F-TRACE-2.2 (Triggered Session Rearm & Windowed Sidecar Save Safety)**:
+  A planned TLA+ model (with named negative controls) MUST verify triggered
+  `Armed -> Collecting` transitions, multi-fire rearm quiescence alongside
+  `SessionQuarantine`, and external `xctrace` `window-pretrigger` states so no
+  append-after-seal, double-arm, or `complete` seal after an interrupted
+  `SIGINT` trim is reachable.
+  *Exclusions:* `xctrace` internal trim latency and macOS scheduler timing
+  remain in sidecar integration tests.
+
+## 20. Triggered Capture, Live Control Plane, xctrace Sidecar, and Built-in MCP
+
+Designed in [triggers/spec.md](triggers/spec.md). Extends the engine-integrated
+Perfetto lifecycle without introducing hot-path overhead, external collector
+`fork/exec` inside Wine, or network servers inside `winemetal_dxmt9.so`.
+
+**R-HARN-TRACE-20.1** Triggered capture, live control, and MCP analysis MUST
+preserve the three-binary boundary (`R-HARN-TRACE-4.3`, `9.2`). PE DLLs
+(`d3d9.dll`, `winemetal_dxmt9.dll`) MUST NOT link sockets, Perfetto, `xctrace`,
+or MCP libraries. Interactive HUD record buttons and in-process `dxmt9.conf`
+keyboard hotkeys are excluded from v1; `HudOverlay` MAY display one read-only
+`com.dxmt9.trace` status label metric updated on its existing refresh cadence.
+
+**R-HARN-TRACE-20.2** The unix tracing module MUST support declarative POD
+trigger rules covering `manual`, `elapsed_ms`, `frame_ordinal`, `gpu_time_ms`
+(absolute milliseconds or ratio of active display refresh budget),
+`present_hitch` (`AsyncPresentHitchCause`), and `metric_threshold`
+(`CounterSnapshot` delta or cumulative, `pipelineBuilds`, and
+`asyncPresentHitches`). Predicates MUST be evaluated at Present or completion
+classification boundaries — never per draw — and disabled triggers MUST satisfy
+`R-HARN-TRACE-4.1`.
+
+**R-HARN-TRACE-20.3** Each trigger rule MUST support bounded hysteresis
+(`consecutive_frames`), `cooldown_ms`, `duration_ms`, `post_trigger_ms`, and
+`max_fires` (default `1`) within a fixed preallocated rule capacity (`8` rules).
+Each firing MUST emit an immutable POD `TriggerFireRecord` containing monotonic
+`fire_seq`, `rule_id`, `kind`, `hitch_cause`, `host_monotonic_ns`,
+`frame_ordinal`, `observed_value`, `threshold_value`, and `process_id`.
+
+**R-HARN-TRACE-20.4** Trigger actions MUST decouple predicate evaluation from
+heavy work across four selectable actions: `perfetto_start` (waking an `Armed`
+session with unique per-fire outputs and rejecting rearm when
+`mayRearmDiagnostic` is false or `SessionQuarantine` is occupied), `flight_dump`
+(async-safe trailing ring dump), `os_signpost` (subsystem `com.dxmt9.tracing`,
+category `trigger`), and `control_event` (bounded non-blocking ring to the cold
+control thread with explicit drop counting). An optional future
+`ring-pretrigger` Perfetto mode MUST report overwrite counts and mark truncated
+windows as partial.
+
+**R-HARN-TRACE-20.5** When opted in (`DXMT9_TRACE_CONTROL=1` or
+`DXMT9_TRACE_CONTROL_SOCKET=<path>`), `winemetal_dxmt9.so` MUST expose a
+versioned `AF_UNIX` NDJSON control socket (`dxmt9.trace.control.v1`) served by
+one dedicated cold thread with `0600` permissions, symlink refusal at bind time,
+a maximum of `4` concurrent clients, a `16 KiB` line limit, and bounded
+per-client outbound buffers. Slow or invalid clients MUST be disconnected without
+blocking engine threads. The socket MUST remain disabled by default and MUST NOT
+listen on TCP/IP.
+
+**R-HARN-TRACE-20.6** `xcrun xctrace` MUST be invoked exclusively by an
+out-of-process sidecar (`scripts/tracing/tracing_sidecar.py`), never via
+`fork/exec` inside the Wine process. The sidecar MUST run full-Xcode, template,
+session-unlock (when required), and `>= 4096 MiB` free-disk preflight, choose
+`--all-processes` vs `--attach <pid>` explicitly by template capability, and
+support both `attach-on-trigger` and `window-pretrigger` (`--window <W>` plus
+`--notify-tracing-started`, bounded `post_trigger_ms < W`, and `SIGINT` graceful
+trim/save). Interrupted or timed-out trims MUST be recorded as `incomplete` /
+`interrupted-trim`, and `window-pretrigger` runs MUST record
+`pretrigger_recorder_active = true` and MUST NOT qualify as baseline FPS.
+
+**R-HARN-TRACE-20.7** `run_experiment.py` and `tracing_harness.py` MUST freeze
+trigger rules, sidecar mode, template, window, `post_trigger_ms`, save timeout,
+and `require_fire` before launch, expose the resolved plan in `--trace-dry-run`,
+and record `workload_status`, `trigger_outcome` (`fired` | `not_fired` |
+`failed`), and `collector_status` separately (`R-HARN-TRACE-1.3`). Sidecar
+outputs MUST be accompanied by an immutable `dxmt9.sidecar.receipt.v1` and bound
+by digest into `observations.sqlite` and the parent attempt manifest
+(`R-HARN-TRACE-12.5`).
+
+**R-HARN-TRACE-20.8** Repository tooling under `scripts/tracing/` MUST provide
+both a thin developer CLI (`trace_ctl.py`) and a built-in local `stdio`
+JSON-RPC 2.0 MCP server (`trace_mcp_server.py`) layered over
+`dxmt9.trace.control.v1`, `run_experiment.py` dry-run/triggered execution, and
+read-only sealed artifact readers. The MCP server MUST enforce path containment
+to allowed output roots (`experiments/output/`, `traces/`), open SQLite stores
+read-only with row/time caps, query `.pftrace` through the pinned Trace
+Processor lock, and attach `qualification`, `loss`, `clock_domain`, and
+`artifact_digests` metadata to every response.
+
+**R-HARN-TRACE-20.9** Acceptance MUST include `F-TRACE-2.1` Lean 4 predicate
+proofs and `F-TRACE-2.2` TLA+ lifecycle/sidecar models with negative controls,
+native C++ unit/loopback `AF_UNIX` tests (bounds, slow client, symlink refusal,
+quarantine rejection), deterministic Python fake-`xctrace` tests (`SIGINT` trim
+success vs timeout/disk/permission failure), CLI and MCP security/qualification
+tests, and a bounded live macOS Wine integration capture verifying zero leaked
+processes.

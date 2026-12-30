@@ -200,6 +200,14 @@ closure precedes writer drain and seal; a timeout cannot seal a complete trace.
 Cleanup targets only owned collector processes and restores installed probes
 under their qualified teardown protocol. Failed raw artifacts are retained.
 
+For event-driven, manual, and agent-accessible workflows,
+[triggered capture, control plane, xctrace sidecar, and MCP](triggers/spec.md)
+(`R-HARN-TRACE-20.1`–`20.9`) extends this lifecycle with Present-boundary
+triggers, an opt-in engine `AF_UNIX` NDJSON control socket, an out-of-process
+`xctrace` sidecar (`attach-on-trigger` and `window-pretrigger` with `--window`
++ `SIGINT` trim/save), a thin CLI, and a built-in local `stdio` MCP server
+without embedding external collectors or MCP stacks inside the Wine process.
+
 ## 3. Bundle and Versioning
 
 The run owns a tracing manifest under its existing experiment output directory.
@@ -600,6 +608,7 @@ implementation plan.
 | 9.8–9.9 | Pinned native Trace Processor queries and loss rejection; native host plus Rosetta unix provider with x86/x64 PE runs; SDK-off/runtime-off/active cost controls and independent-SDK coexistence. |
 | 10.1–10.7 | [GPU timing verification](clocks/spec.md#verification-and-admission): capability, sample lifetime, clock/identity, native consumer, Metal correctness and observer-cost evidence. |
 | 11.1–11.8 | [External probe verification](external-probes/spec.md#verification-and-admission): platform, address/ABI, thread coverage, ring loss, debugger lifecycle, overhead and qualified Perfetto joins. |
+| 20.1–20.9 | [Triggered capture verification](triggers/spec.md#verification): trigger hysteresis/budget, `AF_UNIX` socket bounds, `xctrace` sidecar `SIGINT`/timeout safety, `run_experiment.py` provenance, CLI/MCP security & qualification envelopes, and live Wine capture. |
 
 These fixtures are required evidence categories, not claims that named test
 targets already exist. Offline normalization is a pure transform and does not
@@ -620,3 +629,4 @@ All remaining acquired diagnostic families follow [shared diagnostic consumers](
 | `TracingBatchTransport.tla` | Bounded producer batch handoff and async drain without loss or overwrite | Disk I/O latency and filesystem errors covered by `dxmt9-tracing-artifact-spec` |
 | `TracingGpuRetirement.tla` (+ `.progress.cfg`) | No early publication/retirement/reuse, no stale ticket, reader-safe retirement, weak-fair completion | Metal `MTLCommandBuffer` driver callback timing covered by `dxmt9-tracing-gpu-spec` |
 | Lean 4 (`F-TRACE-1.1`–`1.3`, implemented F12a) | `TracingHresultSemantics.lean` — observer non-interference, rational clock/causality monotonicity, and referenced-artifact retention conservation (`dxmt9-verify-lean-semantics`, `dxmt9-semantics-lean-differential-spec`) | Disk I/O faults, OS clock jitter, and Perfetto protobuf wire encoding remain in native/script tests |
+| Lean 4 + TLA+ (`F-TRACE-2.1`–`2.2`, planned) | [triggers/spec.md](triggers/spec.md#verification) — trigger hysteresis/cooldown/budget non-interference and triggered multi-fire rearm / `xctrace` windowed sidecar `SIGINT` save safety | OS scheduler jitter, socket I/O, and `xctrace` internal trim latency remain in native/script tests |
