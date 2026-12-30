@@ -23,6 +23,7 @@ compile_commands.json
 *.dylib
 *.dll
 *.exe
+*.profraw
 *.lib
 *.pdb
 .DS_Store
