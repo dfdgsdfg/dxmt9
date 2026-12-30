@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 125
-progress = 31
-counterexample = 421
-total = 577
+safety = 127
+progress = 33
+counterexample = 427
+total = 587
 
 [generated]
 dir = "generated"
@@ -714,6 +714,22 @@ refines = "SharedQueryTable"
 scope = "PE query submission hints avoiding unnecessary flushes on poll."
 
 [[model]]
+name = "PeQueryPrePublish"
+domain = "queries"
+axis = "transport"
+refines = "PeQuerySubmissionHints"
+scope = "No-CB-flush pre-publication of unrelated pending chunks during GetData(FLUSH) with exact query-seq flush targeting."
+unbound_reason = "Query pre-publish sub-protocol verified by TLC; runtime decisions anchored via Dxmt9Query.ReplayReceipt Lean-generated tables."
+
+[[model]]
+name = "ZeroWorkEventElision"
+domain = "queries"
+axis = "fence"
+refines = "QueryPublicationFence"
+scope = "Elision of empty Metal 4 command buffers for zero-work EVENT tail chunks via completion-waterline piggybacking."
+unbound_reason = "Zero-work EVENT CB elision sub-protocol verified by TLC; runtime gating anchored via Dxmt9Query.ReplayReceipt Lean-generated tables."
+
+[[model]]
 name = "PeOcclusionHistory"
 domain = "queries"
 unbound_reason = "Query fence/receipt sub-protocol verified by TLC; runtime polling anchored via PeQuerySubmissionHints and ReplayReceipt Lean specs."
@@ -986,6 +1002,16 @@ config = "QueryReplayReceipt.progress.cfg"
 model = "PeQuerySubmissionHints"
 domain = "queries"
 config = "PeQuerySubmissionHints.progress.cfg"
+
+[[progress]]
+model = "PeQueryPrePublish"
+domain = "queries"
+config = "PeQueryPrePublish.progress.cfg"
+
+[[progress]]
+model = "ZeroWorkEventElision"
+domain = "queries"
+config = "ZeroWorkEventElision.progress.cfg"
 
 [[progress]]
 model = "CommandQueue"
@@ -2947,6 +2973,42 @@ model = "PeQuerySubmissionHints"
 domain = "queries"
 suffix = ".keep-group.counterexample"
 expected = "Invariant GroupLocal is violated"
+
+[[counterexample]]
+model = "PeQueryPrePublish"
+domain = "queries"
+suffix = ".non-flush-publish.counterexample"
+expected = "Invariant NonFlushNeverPublishes is violated"
+
+[[counterexample]]
+model = "PeQueryPrePublish"
+domain = "queries"
+suffix = ".bump-flush-to-chunk-b.counterexample"
+expected = "Invariant ChunkBNotForcedCommit is violated"
+
+[[counterexample]]
+model = "PeQueryPrePublish"
+domain = "queries"
+suffix = ".split-occlusion-group.counterexample"
+expected = "Invariant GroupNeverSplit is violated"
+
+[[counterexample]]
+model = "ZeroWorkEventElision"
+domain = "queries"
+suffix = ".early-complete-before-dep.counterexample"
+expected = "Invariant NoEarlyEventSignaling is violated"
+
+[[counterexample]]
+model = "ZeroWorkEventElision"
+domain = "queries"
+suffix = ".advance-on-dep-fail.counterexample"
+expected = "Invariant FailedDepNeverAdvancesZeroWork is violated"
+
+[[counterexample]]
+model = "ZeroWorkEventElision"
+domain = "queries"
+suffix = ".ignore-init-upload.counterexample"
+expected = "Invariant NoEarlyBeforeOrphanOrInit is violated"
 
 [[counterexample]]
 model = "PeConstCutAndEventStallKick"

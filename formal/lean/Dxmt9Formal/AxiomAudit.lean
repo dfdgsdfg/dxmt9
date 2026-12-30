@@ -58,6 +58,16 @@ import Dxmt9Formal
 #print axioms Dxmt9Query.peQueryStallNotePendingMask_eq
 #print axioms Dxmt9Query.peOcclusionBudgetOnQualifiedEndStep_eq
 #print axioms Dxmt9Query.peOcclusionBudgetBeforeDrawStep_eq
+#print axioms Dxmt9Query.peQueryShouldPrePublishPendingChunk_nonFlush_false
+#print axioms Dxmt9Query.peQueryShouldPrePublishPendingChunk_blocks_query_or_group_or_barrier
+#print axioms Dxmt9Query.peQueryShouldPrePublishPendingChunk_requires_min_records_and_slot
+#print axioms Dxmt9Query.peQueryFlushTargetSeq_le_producer
+#print axioms Dxmt9Query.peQueryFlushTargetSeq_exact_when_query_published
+#print axioms Dxmt9Query.canElideZeroWorkTailCb_requires_tail_no_present_no_work
+#print axioms Dxmt9Query.canElideZeroWorkTailCb_false_when_initializer_or_orphan_pending
+#print axioms Dxmt9Query.resolveZeroWorkWaterlineStep_terminal_never_advances
+#print axioms Dxmt9Query.resolveZeroWorkWaterlineStep_never_advances_before_dep
+#print axioms Dxmt9Query.resolveZeroWorkWaterlineStep_monotone
 
 -- Tier 2c (R-VERIF-15): PE↔Unix V2 Chunk Validator Geometry
 #print axioms Dxmt9Wire.validateChunkGeometry_sound

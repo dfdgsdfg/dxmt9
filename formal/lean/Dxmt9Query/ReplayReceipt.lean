@@ -355,4 +355,167 @@ theorem peOcclusionBudgetBeforeDrawStep_eq (s : PeOcclusionHintBudgetState)
   · rfl
   · split <;> rfl
 
+/-! ### PE Query Pending-Chunk Pre-Publish & Exact Flush Target (`PeQueryPrePublish.tla`) -/
+
+def kQueryPrePublishMinRecords : Nat := 128
+
+/-- Decide whether a pending `GetData(D3DGETDATA_FLUSH)` poll may pre-publish an
+    unrelated pending chunk (without raising `requestedFlushProducerSeq`) so the
+    encode worker overlaps encoding it behind in-flight GPU work. -/
+def peQueryShouldPrePublishPendingChunk
+    (isFlushPoll queryRefInPending pendingHasQueryIssue
+     pendingHasPresentOrReadback occlusionGroupPending
+     sharedRingActive ringHasFreeSlot ringFailStop : Bool)
+    (pendingRecordCount : Nat) : Bool :=
+  isFlushPoll && !queryRefInPending && !pendingHasQueryIssue &&
+  !pendingHasPresentOrReadback && !occlusionGroupPending &&
+  sharedRingActive && ringHasFreeSlot && !ringFailStop &&
+  decide (pendingRecordCount ≥ kQueryPrePublishMinRecords)
+
+/-- Exact query flush target: prefer the latest published chunk carrying a query
+    issue so pre-published unrelated chunks are never forced into an extra CB commit. -/
+def peQueryFlushTargetSeq (lastQueryPublishedSeq currentProducerSeq : Nat) : Nat :=
+  if lastQueryPublishedSeq > 0 && lastQueryPublishedSeq ≤ currentProducerSeq then
+    lastQueryPublishedSeq
+  else
+    currentProducerSeq
+
+theorem peQueryShouldPrePublishPendingChunk_nonFlush_false
+    (queryRefInPending pendingHasQueryIssue pendingHasPresentOrReadback
+     occlusionGroupPending sharedRingActive ringHasFreeSlot ringFailStop : Bool)
+    (pendingRecordCount : Nat) :
+    peQueryShouldPrePublishPendingChunk false queryRefInPending pendingHasQueryIssue
+      pendingHasPresentOrReadback occlusionGroupPending sharedRingActive
+      ringHasFreeSlot ringFailStop pendingRecordCount = false := by
+  rfl
+
+theorem peQueryShouldPrePublishPendingChunk_blocks_query_or_group_or_barrier
+    (isFlushPoll queryRefInPending pendingHasQueryIssue pendingHasPresentOrReadback
+     occlusionGroupPending sharedRingActive ringHasFreeSlot ringFailStop : Bool)
+    (pendingRecordCount : Nat)
+    (hBlocked : queryRefInPending = true ∨ pendingHasQueryIssue = true ∨
+                pendingHasPresentOrReadback = true ∨ occlusionGroupPending = true) :
+    peQueryShouldPrePublishPendingChunk isFlushPoll queryRefInPending pendingHasQueryIssue
+      pendingHasPresentOrReadback occlusionGroupPending sharedRingActive
+      ringHasFreeSlot ringFailStop pendingRecordCount = false := by
+  unfold peQueryShouldPrePublishPendingChunk
+  rcases hBlocked with h | h | h | h <;> simp [h]
+
+theorem peQueryShouldPrePublishPendingChunk_requires_min_records_and_slot
+    (isFlushPoll queryRefInPending pendingHasQueryIssue pendingHasPresentOrReadback
+     occlusionGroupPending sharedRingActive ringHasFreeSlot ringFailStop : Bool)
+    (pendingRecordCount : Nat)
+    (hAllow : peQueryShouldPrePublishPendingChunk isFlushPoll queryRefInPending pendingHasQueryIssue
+                pendingHasPresentOrReadback occlusionGroupPending sharedRingActive
+                ringHasFreeSlot ringFailStop pendingRecordCount = true) :
+    isFlushPoll = true ∧ ringHasFreeSlot = true ∧
+    pendingRecordCount ≥ kQueryPrePublishMinRecords := by
+  unfold peQueryShouldPrePublishPendingChunk at hAllow
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hAllow
+  exact ⟨hAllow.1.1.1.1.1.1.1.1, hAllow.1.1.2, hAllow.2⟩
+
+theorem peQueryFlushTargetSeq_le_producer (lastQueryPublishedSeq currentProducerSeq : Nat) :
+    peQueryFlushTargetSeq lastQueryPublishedSeq currentProducerSeq ≤ currentProducerSeq := by
+  unfold peQueryFlushTargetSeq
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.2
+  · exact Nat.le_refl _
+
+theorem peQueryFlushTargetSeq_exact_when_query_published
+    (lastQueryPublishedSeq currentProducerSeq : Nat)
+    (hPos : lastQueryPublishedSeq > 0)
+    (hLe : lastQueryPublishedSeq ≤ currentProducerSeq) :
+    peQueryFlushTargetSeq lastQueryPublishedSeq currentProducerSeq = lastQueryPublishedSeq := by
+  unfold peQueryFlushTargetSeq
+  simp [hPos, hLe]
+
+/-! ### Zero-Work EVENT Empty-CB Elision (`ZeroWorkEventElision.tla`) -/
+
+/-- Pure predicate gating whether a non-Present tail chunk with zero encoded GPU
+    work may elide allocating/committing an empty Metal 4 command buffer and
+    instead retire on the completion waterline of `lastSubmittedRealTailSeq`. -/
+def canElideZeroWorkTailCb
+    (isTail hasPresent stagedPresentPending renderPassOpen activeCbHasEncodedWork
+     hasPendingCommitBatch hasDeferredResources hasPendingInitializerUploads
+     hasInFlightOrphanBlit hasPendingRingSpans : Bool) : Bool :=
+  isTail && !hasPresent && !stagedPresentPending && !renderPassOpen &&
+  !activeCbHasEncodedWork && !hasPendingCommitBatch && !hasDeferredResources &&
+  !hasPendingInitializerUploads && !hasInFlightOrphanBlit && !hasPendingRingSpans
+
+structure ZeroWorkWaterlineStep where
+  canAdvanceNow : Bool := false
+  nextCompletedSeq : Nat := 0
+  deriving Repr, DecidableEq, BEq
+
+/-- Resolve whether a zero-work chunk `targetSeq` depending on real GPU work
+    `depSeq` may advance `completedSeq` now. Terminal failure always fails closed. -/
+def resolveZeroWorkWaterlineStep (completedSeq depSeq targetSeq : Nat)
+    (terminalFailed : Bool) : ZeroWorkWaterlineStep :=
+  if terminalFailed then
+    { canAdvanceNow := false, nextCompletedSeq := completedSeq }
+  else if completedSeq ≥ depSeq then
+    { canAdvanceNow := true,
+      nextCompletedSeq := if targetSeq > completedSeq then targetSeq else completedSeq }
+  else
+    { canAdvanceNow := false, nextCompletedSeq := completedSeq }
+
+theorem canElideZeroWorkTailCb_requires_tail_no_present_no_work
+    (isTail hasPresent stagedPresentPending renderPassOpen activeCbHasEncodedWork
+     hasPendingCommitBatch hasDeferredResources hasPendingInitializerUploads
+     hasInFlightOrphanBlit hasPendingRingSpans : Bool)
+    (hElide : canElideZeroWorkTailCb isTail hasPresent stagedPresentPending renderPassOpen
+                activeCbHasEncodedWork hasPendingCommitBatch hasDeferredResources
+                hasPendingInitializerUploads hasInFlightOrphanBlit hasPendingRingSpans = true) :
+    isTail = true ∧ hasPresent = false ∧ stagedPresentPending = false ∧
+    renderPassOpen = false ∧ activeCbHasEncodedWork = false := by
+  unfold canElideZeroWorkTailCb at hElide
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hElide
+  exact ⟨hElide.1.1.1.1.1.1.1.1.1,
+         hElide.1.1.1.1.1.1.1.1.2,
+         hElide.1.1.1.1.1.1.1.2,
+         hElide.1.1.1.1.1.1.2,
+         hElide.1.1.1.1.1.2⟩
+
+theorem canElideZeroWorkTailCb_false_when_initializer_or_orphan_pending
+    (isTail hasPresent stagedPresentPending renderPassOpen activeCbHasEncodedWork
+     hasPendingCommitBatch hasDeferredResources hasPendingInitializerUploads
+     hasInFlightOrphanBlit hasPendingRingSpans : Bool)
+    (hPending : hasPendingInitializerUploads = true ∨ hasInFlightOrphanBlit = true) :
+    canElideZeroWorkTailCb isTail hasPresent stagedPresentPending renderPassOpen
+      activeCbHasEncodedWork hasPendingCommitBatch hasDeferredResources
+      hasPendingInitializerUploads hasInFlightOrphanBlit hasPendingRingSpans = false := by
+  unfold canElideZeroWorkTailCb
+  rcases hPending with h | h <;> simp [h]
+
+theorem resolveZeroWorkWaterlineStep_terminal_never_advances
+    (completedSeq depSeq targetSeq : Nat) :
+    let r := resolveZeroWorkWaterlineStep completedSeq depSeq targetSeq true
+    r.canAdvanceNow = false ∧ r.nextCompletedSeq = completedSeq := by
+  simp [resolveZeroWorkWaterlineStep]
+
+theorem resolveZeroWorkWaterlineStep_never_advances_before_dep
+    (completedSeq depSeq targetSeq : Nat) (terminalFailed : Bool)
+    (hLt : completedSeq < depSeq) :
+    let r := resolveZeroWorkWaterlineStep completedSeq depSeq targetSeq terminalFailed
+    r.canAdvanceNow = false ∧ r.nextCompletedSeq = completedSeq := by
+  unfold resolveZeroWorkWaterlineStep
+  cases terminalFailed
+  · have hNotGe : ¬(completedSeq ≥ depSeq) := by omega
+    simp [hNotGe]
+  · simp
+
+theorem resolveZeroWorkWaterlineStep_monotone
+    (completedSeq depSeq targetSeq : Nat) (terminalFailed : Bool) :
+    (resolveZeroWorkWaterlineStep completedSeq depSeq targetSeq terminalFailed).nextCompletedSeq ≥
+      completedSeq := by
+  unfold resolveZeroWorkWaterlineStep
+  cases terminalFailed
+  · by_cases hdep : completedSeq ≥ depSeq
+    · simp only [Bool.false_eq_true, ↓reduceIte, hdep]
+      by_cases ht : targetSeq > completedSeq <;> simp [ht] <;> omega
+    · simp [hdep]
+  · simp
+
 end Dxmt9Query

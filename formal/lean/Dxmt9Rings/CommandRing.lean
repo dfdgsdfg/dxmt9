@@ -659,4 +659,42 @@ theorem classifyDeferredCbPostChunkActionCode_open_pass_never_early_kicks
   unfold classifyDeferredCbPostChunkActionCode
   split <;> simp
 
+/-- Consecutive spin-window misses before backing off to immediate CV park. -/
+def kSpinMissBackoffStreak : Nat := 4
+
+/-- Tight CPU-relax burst window (microseconds) before sleeping on CV. -/
+def kSpinBurstTightUs : Nat := 25
+
+/-- Pure scalar update for the adaptive shared-ring spin miss streak. -/
+def stepSpinMissStreak (streak : Nat) (hit : Bool) : Nat :=
+  if hit then 0
+  else if streak < kSpinMissBackoffStreak then streak + 1
+  else kSpinMissBackoffStreak
+
+/-- Pure scalar adaptive spin window (microseconds); 0 means park immediately. -/
+def sharedRingSpinWindowUs (streak : Nat) : Nat :=
+  if streak < kSpinMissBackoffStreak then kSpinBurstTightUs else 0
+
+theorem stepSpinMissStreak_bounded (streak : Nat) (hit : Bool) :
+    stepSpinMissStreak streak hit ≤ kSpinMissBackoffStreak := by
+  unfold stepSpinMissStreak kSpinMissBackoffStreak
+  split
+  · omega
+  · split <;> omega
+
+theorem stepSpinMissStreak_resets_on_hit (streak : Nat) :
+    stepSpinMissStreak streak true = 0 := rfl
+
+theorem sharedRingSpinWindowUs_zero_when_backed_off (streak : Nat)
+    (h : streak ≥ kSpinMissBackoffStreak) :
+    sharedRingSpinWindowUs streak = 0 := by
+  unfold sharedRingSpinWindowUs
+  have hNot : ¬(streak < kSpinMissBackoffStreak) := by omega
+  simp [hNot]
+
+theorem sharedRingSpinWindowUs_bounded (streak : Nat) :
+    sharedRingSpinWindowUs streak ≤ kSpinBurstTightUs := by
+  unfold sharedRingSpinWindowUs kSpinBurstTightUs
+  split <;> omega
+
 end Dxmt9Rings.CommandRing

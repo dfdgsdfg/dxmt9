@@ -98,6 +98,8 @@ struct PendingClearState {
 struct DirectEncodeState {
   DirectEncodeState() { reset(); }
   std::array<std::uint32_t, 256> renderStates{};
+  std::uint32_t wrapMaskLo = 0u;
+  std::uint32_t wrapMaskHi = 0u;
   D9CViewport viewport{};
   D9CRect scissorRect{};
   std::array<DirectStreamBinding, 16> streams{};

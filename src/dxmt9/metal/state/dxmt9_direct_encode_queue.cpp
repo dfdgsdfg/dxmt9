@@ -1,6 +1,7 @@
 // @formal-binding: domain=direct_wire lean=Dxmt9State.BindingShadow tla=formal/tla/direct_wire/DirectWireEncodeLifecycle.tla
 #include "d3d9_shared_ring_abi.hpp"
 #include "metal/state/dxmt9_direct_encode_queue.hpp"
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal/abi/dxmt9_progress_ledger.hpp"
 #include "dxmt9/assert.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
@@ -25,13 +26,10 @@ inline void cpuRelax() noexcept {
 }
 
 // Adaptive spin window before the worker parks on consumerCv_ and sets
-// consumerSleeping=1. Tight pause spin for the first 25 us covers immediate
-// burst chunks, followed by yield-assisted polling up to 100 us using
-// zero-syscall mach_approximate_time() to suppress PE->Unix doorbell syscalls
-// without burning clock_gettime overhead.
+// consumerSleeping=1. Tight pause/yield-instruction burst polling (no
+// std::this_thread::yield() swtch_pri storm) runs only while the Lean-bounded
+// miss streak is below backoff; sustained idle parks immediately on CV.
 constexpr std::uint32_t kSharedRingSpinInnerBatch = 128u;
-constexpr std::int64_t kSharedRingTightSpinUs = 25;
-constexpr std::int64_t kSharedRingSpinWindowUs = 100;
 
 #ifdef __APPLE__
 struct MachTimebaseScale {
@@ -329,16 +327,32 @@ void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* h
   if (reqFlush <= acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire)) return;
   const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
   if (cons < reqFlush) return;
+  std::uint64_t targetSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
+  const auto& slot = sharedSlotSeqMap_[static_cast<std::size_t>(reqFlush & kSharedSlotSeqMapMask)];
+  const std::uint64_t p1 = slot.producerSeq.load(std::memory_order_acquire);
+  const std::uint64_t mappedChunk = slot.chunkSeqId.load(std::memory_order_acquire);
+  const std::uint64_t p2 = slot.producerSeq.load(std::memory_order_acquire);
+  if (p1 == reqFlush && p2 == reqFlush && mappedChunk != 0u) {
+    targetSeq = mappedChunk;
+  }
   fetchMaxAtomic(acknowledgedSharedFlushSeqAtomic_, reqFlush, std::memory_order_acq_rel);
-  const std::uint64_t admittedSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
-  if (admittedSeq > committedSeqAtomic_.load(std::memory_order_acquire) &&
-      admittedSeq > completedSeqAtomic_.load(std::memory_order_acquire)) {
-    fetchMaxAtomic(flushThroughSeqAtomic_, admittedSeq, std::memory_order_acq_rel);
+  if (targetSeq > committedSeqAtomic_.load(std::memory_order_acquire) &&
+      targetSeq > completedSeqAtomic_.load(std::memory_order_acquire)) {
+    fetchMaxAtomic(flushThroughSeqAtomic_, targetSeq, std::memory_order_acq_rel);
   }
 }
 
+void DirectEncodeQueue::recordSharedSlotChunkSeq(std::uint64_t producerSeq,
+                                                 std::uint64_t admittedChunkSeqId) noexcept {
+  if (producerSeq == 0u || admittedChunkSeqId == 0u) return;
+  auto& slot = sharedSlotSeqMap_[static_cast<std::size_t>(producerSeq & kSharedSlotSeqMapMask)];
+  slot.producerSeq.store(0u, std::memory_order_release);
+  slot.chunkSeqId.store(admittedChunkSeqId, std::memory_order_release);
+  slot.producerSeq.store(producerSeq, std::memory_order_release);
+}
+
 bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
-                                                  bool checkFlushRequests) const noexcept {
+                                                  bool checkFlushRequests) noexcept {
   if (!hdr) return false;
   const auto ackFlush = acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
   const auto pollOnce = [&]() noexcept DXMT9_NONBLOCKING -> bool {
@@ -362,44 +376,42 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
     return false;
   };
   for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
-    if (pollOnce()) return true;
+    if (pollOnce()) {
+      spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, true);
+      return true;
+    }
     cpuRelax();
   }
+  const std::uint32_t windowUs = sharedRingSpinWindowUs(spinMissStreak_);
+  if (windowUs == 0u) {
+    spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, false);
+    return false;
+  }
 #ifdef __APPLE__
-  const std::uint64_t start = mach_approximate_time();
-  const std::uint64_t tightDeadline = start + microsecondsToMachTicks(kSharedRingTightSpinUs);
-  const std::uint64_t deadline = start + microsecondsToMachTicks(kSharedRingSpinWindowUs);
-  while (true) {
-    const std::uint64_t now = mach_approximate_time();
-    if (now >= deadline) break;
-    if (now < tightDeadline) {
-      for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
-        if (pollOnce()) return true;
-        cpuRelax();
+  const std::uint64_t deadline =
+      mach_approximate_time() + microsecondsToMachTicks(static_cast<std::int64_t>(windowUs));
+  while (mach_approximate_time() < deadline) {
+    for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+      if (pollOnce()) {
+        spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, true);
+        return true;
       }
-    } else {
-      if (pollOnce()) return true;
-      std::this_thread::yield();
+      cpuRelax();
     }
   }
 #else
-  const auto start = std::chrono::steady_clock::now();
-  const auto tightDeadline = start + std::chrono::microseconds(kSharedRingTightSpinUs);
-  const auto deadline = start + std::chrono::microseconds(kSharedRingSpinWindowUs);
-  while (true) {
-    const auto now = std::chrono::steady_clock::now();
-    if (now >= deadline) break;
-    if (now < tightDeadline) {
-      for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
-        if (pollOnce()) return true;
-        cpuRelax();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(windowUs);
+  while (std::chrono::steady_clock::now() < deadline) {
+    for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+      if (pollOnce()) {
+        spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, true);
+        return true;
       }
-    } else {
-      if (pollOnce()) return true;
-      std::this_thread::yield();
+      cpuRelax();
     }
   }
 #endif
+  spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, false);
   return false;
 }
 
@@ -687,6 +699,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
         std::lock_guard lock(mutex_);
         admissionCv_.notify_all();
       }
+      spinMissStreak_ = 0u;
       return true;
     }
     if (!waitIfEmpty) {
@@ -695,7 +708,10 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     }
     bool tookDirect = false;
     if (pollSharedCommandIngest(&out, &tookDirect)) {
-      if (tookDirect) return true;
+      if (tookDirect) {
+        spinMissStreak_ = 0u;
+        return true;
+      }
       continue;
     }
     if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
@@ -851,6 +867,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         std::lock_guard lock(mutex_);
         admissionCv_.notify_all();
       }
+      spinMissStreak_ = 0u;
       return DequeueStatus::Item;
     }
     if (flushRequestedAtomic_.load(std::memory_order_acquire) ||
@@ -860,7 +877,10 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     }
     bool tookDirect = false;
     if (pollSharedCommandIngest(&out, &tookDirect)) {
-      if (tookDirect) return DequeueStatus::Item;
+      if (tookDirect) {
+        spinMissStreak_ = 0u;
+        return DequeueStatus::Item;
+      }
       continue;
     }
     if (std::chrono::steady_clock::now() >= deadline) {
@@ -1642,6 +1662,11 @@ bool DirectEncodeQueue::resetAfterFailStop(
   committedSeqAtomic_.store(rebase.directEncodedSeq.value, std::memory_order_release);
   flushThroughSeqAtomic_.store(0u, std::memory_order_release);
   flushRequestedAtomic_.store(false, std::memory_order_release);
+  for (auto& entry : sharedSlotSeqMap_) {
+    entry.producerSeq.store(0u, std::memory_order_relaxed);
+    entry.chunkSeqId.store(0u, std::memory_order_relaxed);
+  }
+  spinMissStreak_ = 0u;
   failStopAtomic_.store(false, std::memory_order_seq_cst);
   (void)deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {

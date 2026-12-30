@@ -1,3 +1,4 @@
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal/abi/dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9/device_c.h"
 
@@ -335,6 +336,95 @@ void passElisionRulesRefinement() {
     }
   }
 }
+
+void zeroWorkEventElisionRefinement() {
+  for (unsigned bits = 0; bits < (1u << 10); ++bits) {
+    const bool isTail = bits & (1u << 0);
+    const bool hasPresent = bits & (1u << 1);
+    const bool stagedPresentPending = bits & (1u << 2);
+    const bool renderPassOpen = bits & (1u << 3);
+    const bool activeCbHasEncodedWork = bits & (1u << 4);
+    const bool hasPendingCommitBatch = bits & (1u << 5);
+    const bool hasDeferredResources = bits & (1u << 6);
+    const bool hasPendingInitializerUploads = bits & (1u << 7);
+    const bool hasInFlightOrphanBlit = bits & (1u << 8);
+    const bool hasPendingRingSpans = bits & (1u << 9);
+    const bool expected = isTail && !hasPresent && !stagedPresentPending && !renderPassOpen &&
+                          !activeCbHasEncodedWork && !hasPendingCommitBatch &&
+                          !hasDeferredResources && !hasPendingInitializerUploads &&
+                          !hasInFlightOrphanBlit && !hasPendingRingSpans;
+    check(dw::canElideZeroWorkTailCb(isTail, hasPresent, stagedPresentPending, renderPassOpen,
+                                     activeCbHasEncodedWork, hasPendingCommitBatch,
+                                     hasDeferredResources, hasPendingInitializerUploads,
+                                     hasInFlightOrphanBlit, hasPendingRingSpans) == expected,
+          "canElideZeroWorkTailCb truth table");
+  }
+
+  // resolveZeroWorkWaterlineStep invariants.
+  {
+    const auto failed = dw::resolveZeroWorkWaterlineStep(10u, 5u, 20u, true);
+    check(!failed.canAdvanceNow && failed.nextCompletedSeq == 10u,
+          "terminal failure never advances zero-work waterline");
+    const auto waiting = dw::resolveZeroWorkWaterlineStep(4u, 5u, 6u, false);
+    check(!waiting.canAdvanceNow && waiting.nextCompletedSeq == 4u,
+          "never advances before dep completes");
+    const auto ready = dw::resolveZeroWorkWaterlineStep(5u, 5u, 6u, false);
+    check(ready.canAdvanceNow && ready.nextCompletedSeq == 6u, "advances once dep completes");
+    const auto mono = dw::resolveZeroWorkWaterlineStep(9u, 5u, 6u, false);
+    check(mono.canAdvanceNow && mono.nextCompletedSeq == 9u, "monotone when completed > target");
+    const auto noDep = dw::resolveZeroWorkWaterlineStep(0u, 0u, 3u, false);
+    check(noDep.canAdvanceNow && noDep.nextCompletedSeq == 3u, "depSeq=0 advances immediately");
+  }
+
+  // ZeroWorkPiggybackQueue invariants.
+  {
+    dw::ZeroWorkPiggybackQueue q;
+    check(q.empty() && q.size() == 0u, "queue starts empty");
+    check(!q.tryEnqueue(1u, 0u), "targetSeq=0 rejected");
+    check(q.tryEnqueue(5u, 6u) && q.size() == 1u, "enqueue dep=5 target=6");
+    check(q.tryEnqueue(5u, 7u) && q.size() == 1u, "coalesce same dep=5");
+    check(q.tryEnqueue(3u, 8u) && q.size() == 1u, "coalesce smaller dep=3");
+    check(q.drainEligible(4u, false) == 4u && q.size() == 1u, "does not drain before dep=5");
+    check(q.drainEligible(5u, false) == 8u && q.empty(), "drains coalesced target=8 at dep=5");
+
+    check(q.tryEnqueue(10u, 11u) && q.tryEnqueue(20u, 21u) && q.size() == 2u,
+          "enqueue ascending distinct deps");
+    check(q.drainEligible(10u, false) == 11u && q.size() == 1u, "drains first FIFO entry");
+    check(q.drainEligible(19u, false) == 19u && q.size() == 1u, "holds second FIFO entry");
+    check(q.drainEligible(20u, false) == 21u && q.empty(), "drains second FIFO entry");
+
+    check(q.tryEnqueue(30u, 31u) && q.size() == 1u, "enqueue before terminal failure");
+    check(q.drainEligible(35u, true) == 35u && q.empty(), "terminal failure clears queue");
+
+    for (std::size_t i = 0u; i < dw::ZeroWorkPiggybackQueue::kCapacity; ++i) {
+      check(q.tryEnqueue(100u + i, 200u + i), "fill queue to capacity");
+    }
+    check(q.size() == dw::ZeroWorkPiggybackQueue::kCapacity, "queue at capacity");
+    check(!q.tryEnqueue(500u, 600u), "capacity+1 distinct dep rejected");
+  }
+
+  // Adaptive shared-ring spin backoff invariants.
+  {
+    std::uint32_t streak = 0u;
+    for (std::uint32_t s = 0u; s <= 10u; ++s) {
+      check(dw::stepSpinMissStreak(s, true) == 0u, "spin miss streak resets on hit");
+      const auto next = dw::stepSpinMissStreak(s, false);
+      check(next <= 4u, "spin miss streak bounded at 4");
+      check(next == (s < 4u ? s + 1u : 4u), "spin miss streak increments monotonically");
+      check(dw::sharedRingSpinWindowUs(s) == (s < 4u ? 25u : 0u),
+            "spin window is 25 us before backoff and 0 us after");
+    }
+    for (int i = 0; i < 4; ++i) {
+      check(dw::sharedRingSpinWindowUs(streak) == 25u, "burst spin enabled before streak=4");
+      streak = dw::stepSpinMissStreak(streak, false);
+    }
+    check(streak == 4u && dw::sharedRingSpinWindowUs(streak) == 0u,
+          "sustained miss parks immediately");
+    streak = dw::stepSpinMissStreak(streak, true);
+    check(streak == 0u && dw::sharedRingSpinWindowUs(streak) == 25u,
+          "hit restores burst spin window");
+  }
+}
 }  // namespace
 
 int main() {
@@ -344,5 +434,6 @@ int main() {
   clearRefinement();
   hazardRefinement();
   passElisionRulesRefinement();
+  zeroWorkEventElisionRefinement();
   std::cout << "direct-wire predicates: " << checks << " checks passed\n";
 }

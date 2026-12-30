@@ -6,6 +6,7 @@
 #include "metal/state/dxmt9_direct_encode_queue.hpp"
 #include "metal/state/dxmt9_direct_encode_state.hpp"
 #include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal/abi/dxmt9_direct_wire_draw_adapter.hpp"
 #include "metal/abi/dxmt9_direct_wire_query_adapter.hpp"
 #include "metal/hal/dxmt9_metal4_backend.hpp"
@@ -136,6 +137,7 @@ public:
   void runDirectWireEncodeLoop();
   void completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                bool succeeded);
+  bool completeOrPiggybackZeroWorkSeq(std::uint64_t targetSeq, std::uint64_t depSeq);
   void recordDirectWireGpuExecutionNs(std::uint64_t ns) noexcept {
     gpuExecutionTimeNs_.fetch_add(ns, std::memory_order_relaxed);
     gpuExecutionTimeSamples_.fetch_add(1u, std::memory_order_relaxed);
@@ -349,6 +351,7 @@ private:
   std::uint64_t completedPresentOrdinal_ DXMT9_GUARDED_BY(completionMutex_) = 0;
   std::atomic<std::uint64_t> completedPresentOrdinalAtomic_{0u};
   std::uint64_t presentCompletedSeqId_ DXMT9_GUARDED_BY(completionMutex_) = 0;
+  direct_wire::ZeroWorkPiggybackQueue zeroWorkPiggyback_ DXMT9_GUARDED_BY(completionMutex_){};
   const std::uint64_t queryQueueIdentity_;
   metal_base::MtlDeviceHandle device_;
   core::BackendLimits limits_;

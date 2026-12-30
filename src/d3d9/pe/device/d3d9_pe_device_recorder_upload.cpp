@@ -139,21 +139,18 @@ HRESULT D3D9DeviceImpl::submitDeferredOcclusionLocked() noexcept {
   // Later GetData can safely repeat the monotone request if necessary.
   const HRESULT hr = flushPendingCommandChunk(PeRecorderFlushReason::Child);
   if (FAILED(hr)) return hr;
-  (void)RequestSharedRingFlushForChild();
+  (void)RequestSharedRingFlushForQueryForChild();
   return S_OK;
 }
 
-bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
-  if (!semanticRecorderState_) return false;
-  ensureSharedCommandRingInitializedLocked();
-  auto* sr = semanticRecorderState_.get();
+static bool requestSharedRingFlushThroughSeq(D9CDevice* dev, PeProductionSemanticRecorderState* sr,
+                                             std::uint64_t targetSeq) noexcept {
   auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
   if (!sr->sharedCommandRingActive.load(std::memory_order_acquire) || !hdr ||
-      !sr->lastCommitUsedSharedCommandRing || sr->sharedCommandRingSeqToken == 0u ||
+      !sr->lastCommitUsedSharedCommandRing || targetSeq == 0u ||
       __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
-  const std::uint64_t targetSeq = sr->sharedCommandRingSeqToken;
   std::uint64_t prev = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_RELAXED);
   bool advanced = false;
   while (targetSeq > prev) {
@@ -164,13 +161,57 @@ bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
     }
   }
   if (advanced && __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u) {
-    (void)dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE);
+    (void)dxmt9c_device_ring_doorbell(dev, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE);
   }
   // PeQuerySubmissionHints.CoverageSound. Only a published prefix covered
   // by the monotone request can suppress a subsequent GetData(FLUSH).
   DXMT9_ASSERT(__atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >= targetSeq);
   DXMT9_ASSERT(__atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_RELAXED) >= targetSeq);
   return true;
+}
+
+bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
+  if (!semanticRecorderState_) return false;
+  ensureSharedCommandRingInitializedLocked();
+  auto* sr = semanticRecorderState_.get();
+  return requestSharedRingFlushThroughSeq(dev_, sr, sr->sharedCommandRingSeqToken);
+}
+
+bool D3D9DeviceImpl::RequestSharedRingFlushForQueryForChild() noexcept {
+  if (!semanticRecorderState_) return false;
+  ensureSharedCommandRingInitializedLocked();
+  auto* sr = semanticRecorderState_.get();
+  const std::uint64_t targetSeq = dxmt9::d3d9::pe::queryFlushTargetSeq(
+      sr->lastQueryPublishedSeq, sr->sharedCommandRingSeqToken);
+  return requestSharedRingFlushThroughSeq(dev_, sr, targetSeq);
+}
+
+void D3D9DeviceImpl::TryPrePublishPendingChunkForQueryForChild() noexcept {
+  assertRecorderThreadConfined();
+  auto* const sr = semanticRecorderState_.get();
+  auto* const owner = semanticBatchOwner();
+  if (!sr || !owner || recorderState_.stateBlockTransaction.isRecording() ||
+      recorderState_.stateBlockTransaction.isPoisoned() ||
+      recorderState_.chunkTransaction.retryable() || dxmt9PeRecorderFaultsEnabled()) {
+    return;
+  }
+  const auto pendingCount = owner->size();
+  if (pendingCount < dxmt9::d3d9::generated::kQueryPrePublishMinRecords) {
+    return;
+  }
+  auto* hdr = sr->sharedCommandRingHeader.load(std::memory_order_acquire);
+  const bool ringActive = sr->sharedCommandRingActive.load(std::memory_order_acquire) && hdr;
+  const bool ringFailStop = hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
+  if (!dxmt9::d3d9::pe::shouldPrePublishPendingChunkForQuery(
+          /*isFlushPoll=*/true, /*queryRefInPending=*/false, owner->hasQueryIssue(),
+          owner->hasPresentOrReadback(), sr->occlusionHintBudget.groupPending(), ringActive,
+          owner->hasDirectRingSlot(), ringFailStop, static_cast<std::uint32_t>(pendingCount))) {
+    return;
+  }
+  // Publish without raising requestedFlushProducerSeq so the encode worker
+  // overlaps encoding this unrelated chunk behind in-flight GPU work without
+  // forcing an extra CB commit.
+  (void)flushPendingCommandChunk(PeRecorderFlushReason::Child);
 }
 
 void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {

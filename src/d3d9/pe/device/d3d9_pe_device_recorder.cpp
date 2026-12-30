@@ -866,6 +866,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     }
     if (semanticOwner->hasQueryIssue()) {
       slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE;
+      sr->lastQueryPublishedSeq = nextSeq;
     }
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;

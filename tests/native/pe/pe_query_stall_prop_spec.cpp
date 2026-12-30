@@ -154,6 +154,38 @@ void flushCoverage() {
   }
 }
 
+void prePublishAndExactFlushTarget() {
+  constexpr std::array<std::uint32_t, 4> kRecordCounts{
+      0u, dxmt9::d3d9::generated::kQueryPrePublishMinRecords - 1u,
+      dxmt9::d3d9::generated::kQueryPrePublishMinRecords, 2048u};
+  for (unsigned mask = 0u; mask < 256u; ++mask) {
+    const bool isFlushPoll = (mask & (1u << 0u)) != 0u;
+    const bool queryRefInPending = (mask & (1u << 1u)) != 0u;
+    const bool pendingHasQueryIssue = (mask & (1u << 2u)) != 0u;
+    const bool pendingHasPresentOrReadback = (mask & (1u << 3u)) != 0u;
+    const bool occlusionGroupPending = (mask & (1u << 4u)) != 0u;
+    const bool sharedRingActive = (mask & (1u << 5u)) != 0u;
+    const bool ringHasFreeSlot = (mask & (1u << 6u)) != 0u;
+    const bool ringFailStop = (mask & (1u << 7u)) != 0u;
+    for (const auto count : kRecordCounts) {
+      const bool expected = isFlushPoll && !queryRefInPending && !pendingHasQueryIssue &&
+                            !pendingHasPresentOrReadback && !occlusionGroupPending &&
+                            sharedRingActive && ringHasFreeSlot && !ringFailStop &&
+                            count >= dxmt9::d3d9::generated::kQueryPrePublishMinRecords;
+      check(shouldPrePublishPendingChunkForQuery(isFlushPoll, queryRefInPending,
+                                                 pendingHasQueryIssue, pendingHasPresentOrReadback,
+                                                 occlusionGroupPending, sharedRingActive,
+                                                 ringHasFreeSlot, ringFailStop, count) == expected,
+            "shouldPrePublishPendingChunkForQuery exact", mask, count);
+    }
+  }
+  check(queryFlushTargetSeq(0u, 5u) == 5u, "fallback to producerSeq when no query published", 0, 5);
+  check(queryFlushTargetSeq(3u, 5u) == 3u, "exact query flush target", 3, 5);
+  check(queryFlushTargetSeq(5u, 5u) == 5u, "query flush target equals producerSeq", 5, 5);
+  check(queryFlushTargetSeq(7u, 5u) == 5u, "clamp stale query seq to producerSeq", 7, 5);
+  check(queryFlushTargetSeq(0u, 0u) == 0u, "zero seq when empty", 0, 0);
+}
+
 struct KeyedOcclusionHistory {
   PeQueryStallTracker tracker{Policy::OcclusionRecent};
   std::uint32_t objectGeneration = 0u;
@@ -240,6 +272,7 @@ int main() {
   quietRecovery();
   groupedWriters();
   flushCoverage();
+  prePublishAndExactFlushTarget();
   keyedAndOverlappingHistories();
   randomizedHistories();
   std::puts(

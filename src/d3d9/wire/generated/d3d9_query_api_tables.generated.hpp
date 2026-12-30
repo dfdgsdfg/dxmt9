@@ -285,4 +285,20 @@ struct PeOcclusionBudgetStepResult {
   }
 }
 
+inline constexpr std::uint32_t kQueryPrePublishMinRecords = 128u;
+
+// @lean-extracted: Dxmt9Query.peQueryShouldPrePublishPendingChunk
+[[nodiscard]] inline constexpr bool peQueryShouldPrePublishPendingChunk(bool isFlushPoll, bool queryRefInPending, bool pendingHasQueryIssue, bool pendingHasPresentOrReadback, bool occlusionGroupPending, bool sharedRingActive, bool ringHasFreeSlot, bool ringFailStop, std::uint32_t pendingRecordCount) noexcept {
+  return ((((((((((((((((isFlushPoll) && ((!(queryRefInPending))))) && ((!(pendingHasQueryIssue))))) && ((!(pendingHasPresentOrReadback))))) && ((!(occlusionGroupPending))))) && (sharedRingActive))) && (ringHasFreeSlot))) && ((!(ringFailStop))))) && (((pendingRecordCount) >= (128u))));
+}
+
+// @lean-extracted: Dxmt9Query.peQueryFlushTargetSeq
+[[nodiscard]] inline constexpr std::uint64_t peQueryFlushTargetSeq(std::uint64_t lastQueryPublishedSeq, std::uint64_t currentProducerSeq) noexcept {
+  if ((((lastQueryPublishedSeq) > (0ull))) && (((lastQueryPublishedSeq) <= (currentProducerSeq)))) {
+    return static_cast<std::uint64_t>(lastQueryPublishedSeq);
+  } else {
+    return static_cast<std::uint64_t>(currentProducerSeq);
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated

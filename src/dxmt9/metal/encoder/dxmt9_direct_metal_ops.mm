@@ -270,23 +270,26 @@ bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
   if (failed_ || renderPassOpen_ || !decode(payload, issue))
     return logDirectWireFailure(activeSeqId_);
   auto h = handleAt(handles, issue.queryHandleIndex, D9C_CHUNK_HANDLE_KIND_QUERY);
-  if (!h || !seq || !ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
+  if (!h || !seq) return logDirectWireFailure(seq);
   const auto adapter =
       cachedQueryAdapter_.issue ? cachedQueryAdapter_ : queue_.directQueryAdapter();
   if (!adapter.issue) return logDirectWireFailure(seq);
   auto outcome = adapter.issue(adapter.userdata, h.value, issue.flags, seq);
   if (!outcome.ok) return logDirectWireFailure(seq);
-  if (outcome.occlusionScopeChanged) {
-    deviceUsesOcclusionQueries_ = true;
-    queue_.setActiveOcclusionScope(std::move(outcome.activeOcclusionScope));
-  }
-  if (outcome.timestampResult) {
-    recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/false, seq);
+  if (outcome.occlusionScopeChanged || outcome.timestampResult) {
+    if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
+    if (outcome.occlusionScopeChanged) {
+      deviceUsesOcclusionQueries_ = true;
+      queue_.setActiveOcclusionScope(std::move(outcome.activeOcclusionScope));
+    }
+    if (outcome.timestampResult) {
+      recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/false, seq);
+    }
+    activeCbHasEncodedWork_ = true;
   }
   if (loweringTrace_) {
     loweringTrace_->recordQuery(activeTraceOpId_);
   }
-  activeCbHasEncodedWork_ = true;
   return true;
 }
 

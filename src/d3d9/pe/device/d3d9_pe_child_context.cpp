@@ -214,6 +214,14 @@ bool D3D9PeQueryContext::RequestSharedRingFlushForChild() noexcept {
   return device && device->RequestSharedRingFlushForChild();
 }
 
+bool D3D9PeQueryContext::RequestSharedRingFlushForQueryForChild() noexcept {
+  return device && device->RequestSharedRingFlushForQueryForChild();
+}
+
+void D3D9PeQueryContext::TryPrePublishPendingChunkForQueryForChild() noexcept {
+  if (device) device->TryPrePublishPendingChunkForQueryForChild();
+}
+
 HRESULT D3D9PeQueryContext::TryHintOcclusionForChild(const dxmt9::d3d9::pe::QueryRef& query,
                                                      std::uint32_t issueEpoch) noexcept {
   return device ? device->TryHintOcclusionForChild(query, issueEpoch) : S_FALSE;

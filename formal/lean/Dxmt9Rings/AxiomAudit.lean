@@ -31,6 +31,10 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.CommandRing.deferredCbWaitTimeoutMs_strict_hierarchy
 #print axioms Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode_query_cap_forces_flush
 #print axioms Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode_open_pass_never_early_kicks
+#print axioms Dxmt9Rings.CommandRing.stepSpinMissStreak_bounded
+#print axioms Dxmt9Rings.CommandRing.stepSpinMissStreak_resets_on_hit
+#print axioms Dxmt9Rings.CommandRing.sharedRingSpinWindowUs_zero_when_backed_off
+#print axioms Dxmt9Rings.CommandRing.sharedRingSpinWindowUs_bounded
 
 -- R-VERIF-10.4: Shared Upload Ring
 #print axioms Dxmt9Rings.UploadRing.tryAllocate_sound

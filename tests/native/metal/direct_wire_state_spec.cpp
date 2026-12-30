@@ -421,6 +421,48 @@ void copyLogicalStateRefinement() {
   snap->copyLogicalStateFrom(*a);
   CHECK(coldEqual(*snap, *a));
 }
+
+void wrapMaskCache() {
+  DirectEncodeState s;
+  CHECK(s.wrapMaskLo == 0u && s.wrapMaskHi == 0u);
+  std::uint32_t expectedLo = 0u;
+  std::uint32_t expectedHi = 0u;
+  for (unsigned i = 0u; i < 8u; ++i) {
+    const std::uint32_t loVal = (i + 1u) & 0xfu;
+    const std::uint32_t hiVal = (i + 9u) & 0xfu;
+    apply(s, 1, D9CCommandChunkWireRenderState{core::RS_WRAP0 + i, loVal | 0xf0u},
+          DirectDirtyMask::Pipeline);
+    apply(s, 1, D9CCommandChunkWireRenderState{core::RS_WRAP8 + i, hiVal | 0x30u},
+          DirectDirtyMask::Pipeline);
+    expectedLo |= loVal << (i * 4u);
+    expectedHi |= hiVal << (i * 4u);
+  }
+  CHECK(s.wrapMaskLo == expectedLo && s.wrapMaskHi == expectedHi);
+
+  // Overwrite and clear individual nibbles without perturbing neighbors.
+  apply(s, 1, D9CCommandChunkWireRenderState{core::RS_WRAP0 + 3u, 0xau}, DirectDirtyMask::Pipeline);
+  expectedLo = (expectedLo & ~(0xfu << 12u)) | (0xau << 12u);
+  apply(s, 1, D9CCommandChunkWireRenderState{core::RS_WRAP8 + 5u, 0u}, DirectDirtyMask::Pipeline);
+  expectedHi &= ~(0xfu << 20u);
+  CHECK(s.wrapMaskLo == expectedLo && s.wrapMaskHi == expectedHi);
+
+  // copyLogicalStateFrom preserves cached wrap masks.
+  DirectEncodeState copy;
+  copy.copyLogicalStateFrom(s);
+  CHECK(copy.wrapMaskLo == expectedLo && copy.wrapMaskHi == expectedHi);
+
+  // applyResetExDefaults preserves render states and cached wrap masks.
+  DirectEncodeDefaults ex{};
+  ex.viewport = {0, 0, 8, 8, 0, 1};
+  ex.scissorRect = {0, 0, 8, 8};
+  ex.preserveNonTargetState = true;
+  s.applyResetExDefaults(ex);
+  CHECK(s.wrapMaskLo == expectedLo && s.wrapMaskHi == expectedHi);
+
+  // Full reset clears cached wrap masks.
+  s.reset();
+  CHECK(s.wrapMaskLo == 0u && s.wrapMaskHi == 0u);
+}
 }  // namespace
 int main() {
   defaults();
@@ -429,6 +471,7 @@ int main() {
   transitions();
   malformed();
   copyLogicalStateRefinement();
+  wrapMaskCache();
   std::puts(
       "Direct wire state specs passed (all 25 sections, 6 constant banks, zero warm allocations).");
 }

@@ -180,6 +180,8 @@ public:
       syncSharedFlushRequestFast(hdr);
     }
   }
+  void recordSharedSlotChunkSeq(std::uint64_t producerSeq,
+                                std::uint64_t admittedChunkSeqId) noexcept;
   std::uint64_t acknowledgedSharedFlushSeqFast() const noexcept DXMT9_NONBLOCKING {
     return acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
   }
@@ -261,8 +263,7 @@ private:
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(ScopedUniqueLock& lock, std::uint64_t target) DXMT9_REQUIRES(mutex_);
   void syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept DXMT9_NONBLOCKING;
-  bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
-                                 bool checkFlushRequests) const noexcept;
+  bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr, bool checkFlushRequests) noexcept;
   void advancePendingRingHead() noexcept;
   bool tryPushRetiredPool(DirectWireCompletionRecord&& rec) noexcept;
   bool tryPopRetiredPool(DirectWireCompletionRecord& out) noexcept;
@@ -309,6 +310,13 @@ private:
     std::optional<DirectWireCompletionRecord> rec;
   };
 
+  static constexpr std::size_t kSharedSlotSeqMapSize = 64u;
+  static constexpr std::size_t kSharedSlotSeqMapMask = kSharedSlotSeqMapSize - 1u;
+  struct SharedSlotSeqMapEntry {
+    std::atomic<std::uint64_t> producerSeq{0u};
+    std::atomic<std::uint64_t> chunkSeqId{0u};
+  };
+
   const std::size_t effectiveMaxItems_;
   const std::size_t maxBytes_;
   // Cold sleep/wake, fail-stop, shutdown, and out-of-order completion fallback mutex.
@@ -344,6 +352,7 @@ private:
   std::atomic<std::uint64_t> committedSeqAtomic_{0};
   std::atomic<std::uint64_t> flushThroughSeqAtomic_{0};
   std::atomic<std::uint64_t> acknowledgedSharedFlushSeqAtomic_{0};
+  std::array<SharedSlotSeqMapEntry, kSharedSlotSeqMapSize> sharedSlotSeqMap_{};
   std::atomic<std::size_t> queuedBytesAtomic_{0};
   std::atomic<std::uint32_t> deviceEpochAtomic_{0};
   std::atomic<bool> flushRequestedAtomic_{false};
@@ -355,6 +364,7 @@ private:
   std::atomic<std::uint32_t> ingestActiveCount_{0u};
   SharedCommandIngestFn ingestFn_ = nullptr;
   void* ingestCtx_ = nullptr;
+  std::uint32_t spinMissStreak_ = 0u;
   FailStopNotifierFn failStopNotifierFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   void* failStopNotifierCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   FailStopNotifierFn flightFailStopFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;

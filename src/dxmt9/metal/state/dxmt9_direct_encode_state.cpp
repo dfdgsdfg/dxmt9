@@ -168,6 +168,8 @@ bool DirectEncodeState::materializeAllUmaBanksToShadow(std::uint32_t stage) noex
 
 void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexcept {
   renderStates = src.renderStates;
+  wrapMaskLo = src.wrapMaskLo;
+  wrapMaskHi = src.wrapMaskHi;
   viewport = src.viewport;
   scissorRect = src.scissorRect;
   streams = src.streams;
@@ -377,6 +379,8 @@ void DirectEncodeState::reset() noexcept {
   ++ffpPsKeyVersion;
   ++ffpLightKeyVersion;
   renderStates = {};
+  wrapMaskLo = 0u;
+  wrapMaskHi = 0u;
   // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
   for (unsigned state : {7u, 14u, 16u, 136u, 137u, 141u, 142u, 161u})
     renderStates[state] = 1;
@@ -791,6 +795,13 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           if (apply) {
             if (renderStates[v.state] == v.value) continue;
             renderStates[v.state] = v.value;
+            if (v.state >= core::RS_WRAP0 && v.state < core::RS_WRAP0 + 8u) {
+              const std::uint32_t shift = (v.state - core::RS_WRAP0) * 4u;
+              wrapMaskLo = (wrapMaskLo & ~(0xfu << shift)) | ((v.value & 0xfu) << shift);
+            } else if (v.state >= core::RS_WRAP8 && v.state < core::RS_WRAP8 + 8u) {
+              const std::uint32_t shift = (v.state - core::RS_WRAP8) * 4u;
+              wrapMaskHi = (wrapMaskHi & ~(0xfu << shift)) | ((v.value & 0xfu) << shift);
+            }
             const std::uint32_t lutEntry = kRenderStateDirtyTable[v.state];
             dirty = dirty | static_cast<D>(lutEntry & ~kRenderStateMetaBits);
             if ((lutEntry & kRenderStateDrawPredBit) != 0u) {

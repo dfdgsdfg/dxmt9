@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 
 #include "metal/encoder/dxmt9_direct_metal_backend_internal.hpp"
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "present/wsi/dxmt9_presenter.hpp"
 #include "metal/abi/dxmt9_direct_wire_error.hpp"
@@ -1189,6 +1190,27 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     deferredTailSeq_ = seq;
     return true;
   }
+  const bool hasDeferredResources =
+      !occlusionContributions_.empty() || !cbVisibilityBuffers_.empty() ||
+      !timestampContributions_.empty() || !stageBoundarySamples_.empty() ||
+      !cbTimestampHeaps_.empty() || !cbInlineStagingCopies_.empty() ||
+      !cbCompletionTokens_.empty() || !activeCbInlineTextures_.empty() ||
+      !activeCbInlineBufferPatches_.empty() || chunkPrefixFailed_ != nullptr;
+  if (canElideZeroWorkTailCb(tail, present, stagedPresentPending_, renderPassOpen_,
+                             activeCbHasEncodedWork_, pendingCommitBatchCount_ > 0u,
+                             hasDeferredResources, queue_.hasPendingInitializerUploads(),
+                             queue_.hasInFlightOrphanBlits(), hasPendingRingSpans())) {
+    if (queue_.completeOrPiggybackZeroWorkSeq(seq, lastSubmittedRealTailSeq_)) {
+      if (auto* m4Elide = queue_.metal4(); m4Elide && activeMetal4_.valid()) {
+        m4Elide->abortCommandBuffer(activeMetal4_);
+        activeMetal4_ = {};
+      }
+      activeCbTraceId_ = 0u;
+      activeCbLastMemberSeq_ = 0u;
+      deferredTailSeq_ = 0u;
+      return true;
+    }
+  }
   if (renderPassOpen_) return logDirectWireFailure(seq);
   closeComputeEncoder();
   auto* m4 = queue_.metal4();
@@ -1486,7 +1508,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     activeCbHasEncodedWork_ = false;
     deferredTailSeq_ = 0;
     ++committedSubCbs_;
-    return flushPendingCommitBatch();
+    const bool batchOk = flushPendingCommitBatch();
+    if (batchOk && seq > lastSubmittedRealTailSeq_) {
+      lastSubmittedRealTailSeq_ = seq;
+    }
+    return batchOk;
   }
   if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
     m4->abortCommandBuffer(activeMetal4_);
@@ -1515,6 +1541,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     queue_.completeDirectWireChunk(0, false, 0, false);
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
+  } else if (seq > lastSubmittedRealTailSeq_) {
+    lastSubmittedRealTailSeq_ = seq;
   }
   activeCbTraceId_ = 0u;
   activeCbLastMemberSeq_ = 0u;
@@ -1532,6 +1560,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   bindingShadow_.resetPass();
   deferredTailSeq_ = 0;
   deferTailCommit_ = false;
+  lastSubmittedRealTailSeq_ = 0;
   for (const auto& c : occlusionContributions_) {
     c.scope->fail();
     for (std::size_t i = 0; i < c.scope->count; ++i)

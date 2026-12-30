@@ -1699,6 +1699,22 @@ def emitQueryApiTablesHeader : String :=
                Dxmt9Query.PeOcclusionBudgetPhase.spent => "PeOcclusionBudgetPhase::Spent")
         default "PeOcclusionBudgetPhase::Open"
     , ""
+    , "inline constexpr std::uint32_t kQueryPrePublishMinRecords = 128u;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peQueryShouldPrePublishPendingChunk
+        as "peQueryShouldPrePublishPendingChunk"
+        (isFlushPoll : "bool", queryRefInPending : "bool",
+         pendingHasQueryIssue : "bool", pendingHasPresentOrReadback : "bool",
+         occlusionGroupPending : "bool", sharedRingActive : "bool",
+         ringHasFreeSlot : "bool", ringFailStop : "bool",
+         pendingRecordCount : "std::uint32_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peQueryFlushTargetSeq
+        as "peQueryFlushTargetSeq"
+        (lastQueryPublishedSeq : "std::uint64_t",
+         currentProducerSeq : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 

@@ -506,6 +506,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       options.passLoweringMode = passLoweringMode();
       if (!chunk.hasReadback) {
         (void)directEncodeQueue_.pollSharedCommandIngest();
+        directEncodeQueue_.syncSharedFlushRequestNow();
       }
       const bool canDefer =
           !chunk.hasPresent && !chunk.hasReadback && chunksInOpenCb + 1 < kMaxChunksPerCb &&

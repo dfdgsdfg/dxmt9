@@ -1,6 +1,7 @@
 #pragma once
 
 // @formal-binding: domain=queries lean=Dxmt9Query.ReplayReceipt tla=formal/tla/queries/PeQuerySubmissionHints.tla
+// @formal-binding: domain=queries lean=Dxmt9Query.ReplayReceipt tla=formal/tla/queries/PeQueryPrePublish.tla
 #include "dxmt9/assert.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 
@@ -53,6 +54,20 @@ private:
 // the normal FLUSH request available. This decision cannot grant completion.
 [[nodiscard]] inline bool needsQueryFlush(bool flush, bool covered) noexcept {
   return flush && !covered;
+}
+
+[[nodiscard]] inline constexpr bool shouldPrePublishPendingChunkForQuery(
+    bool isFlushPoll, bool queryRefInPending, bool pendingHasQueryIssue,
+    bool pendingHasPresentOrReadback, bool occlusionGroupPending, bool sharedRingActive,
+    bool ringHasFreeSlot, bool ringFailStop, std::uint32_t pendingRecordCount) noexcept {
+  return generated::peQueryShouldPrePublishPendingChunk(
+      isFlushPoll, queryRefInPending, pendingHasQueryIssue, pendingHasPresentOrReadback,
+      occlusionGroupPending, sharedRingActive, ringHasFreeSlot, ringFailStop, pendingRecordCount);
+}
+
+[[nodiscard]] inline constexpr std::uint64_t queryFlushTargetSeq(
+    std::uint64_t lastQueryPublishedSeq, std::uint64_t currentProducerSeq) noexcept {
+  return generated::peQueryFlushTargetSeq(lastQueryPublishedSeq, currentProducerSeq);
 }
 
 // One shared budget per recorder. A declined ring request can still have

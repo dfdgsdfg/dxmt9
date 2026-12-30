@@ -937,7 +937,15 @@ private:
   bool activeCbHasEncodedWork_ = false;
   bool deferTailCommit_ = false;
   std::uint64_t deferredTailSeq_ = 0;
+  std::uint64_t lastSubmittedRealTailSeq_ = 0;
   std::uint32_t committedSubCbs_ = 0;
+  [[nodiscard]] bool hasPendingRingSpans() const noexcept {
+    auto ringBusy = [](const SharedBumpRingState& r) noexcept {
+      return r.cbHasSpan || r.cbReusedSpanCount != 0u || !r.currentCbSpans.empty() ||
+             !r.currentCbRetired.empty();
+    };
+    return ringBusy(constRing_) || ringBusy(texUploadRing_) || activeCbMaxUmaConstCursor_ != 0u;
+  }
   std::uint64_t activeSeqId_ = 0;
   bool activeChunkHasPresent_ = false;
   bool stagedPresentPending_ = false;

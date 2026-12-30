@@ -1032,7 +1032,8 @@ DirectWireIngressStatus submitPreservedChunk(
     const std::vector<std::uint32_t>& touchedWarmSlots, std::uint64_t traceWork,
     direct_wire::DirectEncodeQueue& queue, bool waitIfFull, std::uint64_t* outPresentOrdinal,
     DirectWireWarmPinCache* warmPinCache, std::uint64_t* outPresentOrdInternal,
-    std::atomic<std::uint64_t>* lastReadbackSeqOut) noexcept {
+    std::atomic<std::uint64_t>* lastReadbackSeqOut,
+    std::uint64_t* outAdmittedChunkSeqId = nullptr) noexcept {
   for (const auto& [state, count] : queryIssues) {
     state->admittedIssueCount.fetch_add(count, std::memory_order_release);
   }
@@ -1054,6 +1055,9 @@ DirectWireIngressStatus submitPreservedChunk(
     *outPresentOrdInternal = outPresentOrdinal ? *outPresentOrdinal : localPresentOrdinal;
   }
   if (status == DirectWireIngressStatus::Accepted) {
+    if (outAdmittedChunkSeqId) {
+      *outAdmittedChunkSeqId = admittedSeq;
+    }
     if (chunkHasReadback && lastReadbackSeqOut && admittedSeq != 0u) {
       auto cur = lastReadbackSeqOut->load(std::memory_order_relaxed);
       while (cur < admittedSeq &&
@@ -1120,7 +1124,8 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
                             std::atomic<std::uint64_t>* lastReadbackSeqOut = nullptr,
                             DirectWireIngressStatus* outStatus = nullptr,
                             std::shared_ptr<void>* outDeferredOnQueueReject = nullptr,
-                            std::uint64_t deferredSeqToken = 0u) noexcept {
+                            std::uint64_t deferredSeqToken = 0u,
+                            std::uint64_t* outAdmittedChunkSeqId = nullptr) noexcept {
   tracing::TraceScope replay;
   std::uint64_t traceWork = 0u;
   if (tracing::enabled()) {
@@ -1181,7 +1186,7 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
   if (status == DirectWireIngressStatus::Accepted) {
     status = submitPreservedChunk(owned, queryIssues, touchedWarmSlots, traceWork, queue,
                                   waitIfFull, outPresentOrdinal, warmPinCache,
-                                  outPresentOrdInternal, lastReadbackSeqOut);
+                                  outPresentOrdInternal, lastReadbackSeqOut, outAdmittedChunkSeqId);
     if (status == DirectWireIngressStatus::Accepted) {
       queryBatchScope.accepted = true;
       touchedWarmSlots.clear();
@@ -1513,6 +1518,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       }
     }
     std::uint64_t observedPresentOrd = 0u;
+    std::uint64_t admittedChunkSeqId = 0u;
     DirectWireIngressStatus commitStatus = DirectWireIngressStatus::Accepted;
     const auto hr = commitPrepared(
         wireBytes, nullptr, queue, waitIfFull, &slotPresentOrdinal,
@@ -1528,7 +1534,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
           return status;
         },
         &device->warmPinCache, &observedPresentOrd, &device->lastAdmittedReadbackSeqId,
-        &commitStatus, &device->deferredSharedCommandIngest, expectedSeq);
+        &commitStatus, &device->deferredSharedCommandIngest, expectedSeq, &admittedChunkSeqId);
     if (hr != core::D3D_OK) {
       if (commitStatus == DirectWireIngressStatus::QueueRejected && !waitIfFull &&
           device->deferredSharedCommandIngest != nullptr && !queue.isStoppedOrFailStoppedFast()) {
@@ -1547,6 +1553,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (slotPresentOrdinal != 0u) {
       device->lastIngestedPresentOrdinal.store(slotPresentOrdinal, std::memory_order_release);
     }
+    queue.recordSharedSlotChunkSeq(expectedSeq, admittedChunkSeqId);
     releaseSharedCommandSlot(ring.get(), slotIndex);
     __atomic_store_n(&hdr->consumerSeq, expectedSeq, __ATOMIC_SEQ_CST);
     notifyIngestWaiters();

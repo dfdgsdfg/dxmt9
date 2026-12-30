@@ -3,6 +3,7 @@ import Dxmt9Lifetime.Lifetime
 import Dxmt9Rings.BumpRingPolicy
 import Dxmt9Rings.CommandRing
 import Dxmt9Rings.RenameRing
+import Dxmt9Query.ReplayReceipt
 import Dxmt9Pass.PassAndBarrier
 import Dxmt9State.BindingShadow
 import Dxmt9State.PsoMemo
@@ -955,6 +956,35 @@ def emitStateTablesHeader : String :=
         (passOpen : "bool", passesInOpenCb : "std::uint32_t",
          inPassQueriesInOpenCb : "std::uint32_t", hasNextWireChunkReady : "bool",
          hasInFlightGpuPresents : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.stepSpinMissStreak
+        as "stepSpinMissStreak"
+        (streak : "std::uint32_t", hit : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.sharedRingSpinWindowUs
+        as "sharedRingSpinWindowUs"
+        (streak : "std::uint32_t") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.canElideZeroWorkTailCb
+        as "canElideZeroWorkTailCb"
+        (isTail : "bool", hasPresent : "bool", stagedPresentPending : "bool",
+         renderPassOpen : "bool", activeCbHasEncodedWork : "bool",
+         hasPendingCommitBatch : "bool", hasDeferredResources : "bool",
+         hasPendingInitializerUploads : "bool", hasInFlightOrphanBlit : "bool",
+         hasPendingRingSpans : "bool") -> "bool"
+    , ""
+    , "struct ZeroWorkWaterlineStep {"
+    , "  bool canAdvanceNow = false;"
+    , "  std::uint64_t nextCompletedSeq = 0u;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Query.resolveZeroWorkWaterlineStep
+        as "resolveZeroWorkWaterlineStep"
+        (completedSeq : "std::uint64_t", depSeq : "std::uint64_t",
+         targetSeq : "std::uint64_t", terminalFailed : "bool") -> "ZeroWorkWaterlineStep"
+        structs (Dxmt9Query.ZeroWorkWaterlineStep.mk => "ZeroWorkWaterlineStep"
+                   ["bool", "std::uint64_t"])
+        wide64
     , ""
     , "}  // namespace dxmt9::convert::generated"
     ]

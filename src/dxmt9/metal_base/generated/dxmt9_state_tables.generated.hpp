@@ -1084,4 +1084,49 @@ struct PackedDirectRingLayout {
   }
 }
 
+// @lean-extracted: Dxmt9Rings.CommandRing.stepSpinMissStreak
+[[nodiscard]] inline constexpr std::uint32_t stepSpinMissStreak(std::uint32_t streak, bool hit) noexcept {
+  if (hit) {
+    return static_cast<std::uint32_t>(0u);
+  } else {
+    if ((streak) < (4u)) {
+      return static_cast<std::uint32_t>((static_cast<std::uint64_t>(streak) + static_cast<std::uint64_t>(1u)));
+    } else {
+      return static_cast<std::uint32_t>(4u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.CommandRing.sharedRingSpinWindowUs
+[[nodiscard]] inline constexpr std::uint32_t sharedRingSpinWindowUs(std::uint32_t streak) noexcept {
+  if ((streak) < (4u)) {
+    return static_cast<std::uint32_t>(25u);
+  } else {
+    return static_cast<std::uint32_t>(0u);
+  }
+}
+
+// @lean-extracted: Dxmt9Query.canElideZeroWorkTailCb
+[[nodiscard]] inline constexpr bool canElideZeroWorkTailCb(bool isTail, bool hasPresent, bool stagedPresentPending, bool renderPassOpen, bool activeCbHasEncodedWork, bool hasPendingCommitBatch, bool hasDeferredResources, bool hasPendingInitializerUploads, bool hasInFlightOrphanBlit, bool hasPendingRingSpans) noexcept {
+  return ((((((((((((((((((isTail) && ((!(hasPresent))))) && ((!(stagedPresentPending))))) && ((!(renderPassOpen))))) && ((!(activeCbHasEncodedWork))))) && ((!(hasPendingCommitBatch))))) && ((!(hasDeferredResources))))) && ((!(hasPendingInitializerUploads))))) && ((!(hasInFlightOrphanBlit))))) && ((!(hasPendingRingSpans))));
+}
+
+struct ZeroWorkWaterlineStep {
+  bool canAdvanceNow = false;
+  std::uint64_t nextCompletedSeq = 0u;
+};
+
+// @lean-extracted: Dxmt9Query.resolveZeroWorkWaterlineStep
+[[nodiscard]] inline constexpr ZeroWorkWaterlineStep resolveZeroWorkWaterlineStep(std::uint64_t completedSeq, std::uint64_t depSeq, std::uint64_t targetSeq, bool terminalFailed) noexcept {
+  if (terminalFailed) {
+    return ZeroWorkWaterlineStep{static_cast<bool>(false), static_cast<std::uint64_t>(completedSeq)};
+  } else {
+    if ((completedSeq) >= (depSeq)) {
+      return ZeroWorkWaterlineStep{static_cast<bool>(true), static_cast<std::uint64_t>(((((targetSeq) > (completedSeq))) ? (targetSeq) : (completedSeq)))};
+    } else {
+      return ZeroWorkWaterlineStep{static_cast<bool>(false), static_cast<std::uint64_t>(completedSeq)};
+    }
+  }
+}
+
 }  // namespace dxmt9::convert::generated

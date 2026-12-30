@@ -585,6 +585,139 @@ int main() {
       require(statsOver.transientFallbacks >= 1u);
       require(statsOver.liveBytes <= resources::kReadbackStagingMaxTotalBytes);
     }
+
+    // Zero-work EVENT query tail chunks must elide empty MTL4CommandBuffers and
+    // piggyback their completion waterline on the preceding real CB.
+    {
+      struct EventProbe {
+        std::atomic<std::uint64_t> lastSeq{0u};
+        std::atomic<std::uint32_t> calls{0u};
+      } eventProbe;
+      DirectQueryIssueAdapter queryAdapter{};
+      queryAdapter.userdata = &eventProbe;
+      queryAdapter.issue = [](void* userdata, std::uint64_t /*queryIdentity*/,
+                              std::uint32_t /*flags*/,
+                              std::uint64_t chunkSeqId) noexcept -> DirectQueryIssueOutcome {
+        auto* probe = static_cast<EventProbe*>(userdata);
+        probe->lastSeq.store(chunkSeqId, std::memory_order_release);
+        probe->calls.fetch_add(1u, std::memory_order_acq_rel);
+        return DirectQueryIssueOutcome{.ok = true};
+      };
+      queryAdapter.isOcclusionQuery = [](void*, std::uint64_t) noexcept { return false; };
+
+      CommandQueue evQueue(device, {});
+      require(evQueue.started());
+      evQueue.registerDirectAdapters({}, queryAdapter, {});
+
+      core::SurfaceDesc evDesc{};
+      evDesc.width = evDesc.height = 4u;
+      evDesc.renderTarget = true;
+      auto evRt = evQueue.pool().createSurface(device, {}, evDesc);
+      require(static_cast<bool>(evRt));
+
+      const auto makeEvClearChunk = [&] {
+        D9CCommandChunkWireDrawHeader d{};
+        d.sectionCount = 2u;
+        d.sectionTableOffset = sizeof(d);
+        d.sectionPayloadOffset = sizeof(d) + 2u * sizeof(D9CCommandChunkWireSectionDesc);
+        const D9CCommandChunkWireRenderTargetBinding b{0u, 1u, 0u, 0u};
+        const D9CViewport vp{0, 0, 4, 4, 0, 1};
+        const std::array<D9CCommandChunkWireSectionDesc, 2> secs{
+            {{7u, sizeof(b), 1u, d.sectionPayloadOffset, sizeof(b)},
+             {9u, sizeof(vp), 1u, d.sectionPayloadOffset + static_cast<unsigned>(sizeof(b)),
+              sizeof(vp)}}};
+        const auto dBytes = d.sectionPayloadOffset + sizeof(b) + sizeof(vp);
+        const D9CCommandChunkWireClear clr{1u, 0xff112233u, 1.0f, 0u, 0u, 0u};
+        std::array<D9CCommandChunkWireRecordHeader, 2> recs{
+            {{28u, 0u, 0u, static_cast<unsigned>(dBytes), 0u, 0u, 0u, 0u},
+             {20u, 0u, static_cast<unsigned>(dBytes), sizeof(clr), 0u, 0u, 0u, 0u}}};
+        const D9CCommandChunkWireHandleEntry wh{D9C_CHUNK_HANDLE_KIND_SURFACE, 1u, evRt.value};
+        D9CCommandChunkWireHeader hdr{2u,
+                                      48u,
+                                      32u,
+                                      16u,
+                                      48u,
+                                      2u,
+                                      48u + sizeof(recs),
+                                      1u,
+                                      48u + sizeof(recs) + sizeof(wh),
+                                      static_cast<unsigned>(dBytes + sizeof(clr)),
+                                      0u,
+                                      0u};
+        ValidatedWireChunk next;
+        auto storage =
+            evQueue.directWireSlabPool().tryAcquire(hdr.payloadArenaOffset + hdr.payloadArenaSize);
+        require(storage.has_value());
+        next.slab = std::move(*storage);
+        auto* dst = next.slab.data();
+        std::memcpy(dst, &hdr, sizeof(hdr));
+        std::memcpy(dst + hdr.recordTableOffset, recs.data(), sizeof(recs));
+        std::memcpy(dst + hdr.handleTableOffset, &wh, sizeof(wh));
+        auto* p = dst + hdr.payloadArenaOffset;
+        std::memcpy(p, &d, sizeof(d));
+        std::memcpy(p + d.sectionTableOffset, secs.data(), sizeof(secs));
+        std::memcpy(p + d.sectionPayloadOffset, &b, sizeof(b));
+        std::memcpy(p + d.sectionPayloadOffset + sizeof(b), &vp, sizeof(vp));
+        std::memcpy(p + dBytes, &clr, sizeof(clr));
+        next.recordCount = 2u;
+        next.handleCount = 1u;
+        DirectWireHandleRef ref;
+        ref.handle = core::Handle{evRt.value};
+        ref.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
+        next.handles.push_back(ref);
+        return next;
+      };
+
+      const auto makeEventChunk = [&] {
+        const D9CCommandChunkWireQueryIssue issue{0u, 1u};
+        const D9CCommandChunkWireRecordHeader rec{
+            D9C_COMMAND_RECORD_QUERY_ISSUE, 0u, 0u, sizeof(issue), 0u, 0u, 0u, 0u};
+        const D9CCommandChunkWireHandleEntry wh{D9C_CHUNK_HANDLE_KIND_QUERY, 1u, 0x9001ull};
+        const D9CCommandChunkWireHeader hdr{2u,  48u, 32u, 16u,           48u, 1u,
+                                            80u, 1u,  96u, sizeof(issue), 0u,  0u};
+        ValidatedWireChunk next;
+        auto storage = evQueue.directWireSlabPool().tryAcquire(96u + sizeof(issue));
+        require(storage.has_value());
+        next.slab = std::move(*storage);
+        auto* dst = next.slab.data();
+        std::memcpy(dst, &hdr, sizeof(hdr));
+        std::memcpy(dst + hdr.recordTableOffset, &rec, sizeof(rec));
+        std::memcpy(dst + hdr.handleTableOffset, &wh, sizeof(wh));
+        std::memcpy(dst + hdr.payloadArenaOffset, &issue, sizeof(issue));
+        next.recordCount = 1u;
+        next.handleCount = 1u;
+        DirectWireHandleRef ref;
+        ref.handle = core::Handle{0x9001ull};
+        ref.kind = D9C_CHUNK_HANDLE_KIND_QUERY;
+        next.handles.push_back(ref);
+        return next;
+      };
+
+      const auto cbBeforePair = perf::snapshot().commandBuffers;
+      const auto seqBeforePair = evQueue.directEncodeQueue().progress().lastAdmittedSeqId;
+      require(evQueue.directEncodeQueue().enqueueWireChunk(makeEvClearChunk(), true));
+      require(evQueue.directEncodeQueue().enqueueWireChunk(makeEventChunk(), true));
+      evQueue.directEncodeQueue().requestFlush();
+      require(evQueue.drainDirectEncodeQueue());
+      const auto afterPair = evQueue.directEncodeQueue().progress();
+      require(perf::snapshot().commandBuffers - cbBeforePair == 1u);
+      require(afterPair.completedSeqId >= seqBeforePair + 2u);
+      require(afterPair.pendingCompletions == 0u);
+      require(eventProbe.calls.load(std::memory_order_acquire) == 1u);
+      require(eventProbe.lastSeq.load(std::memory_order_acquire) == seqBeforePair + 2u);
+
+      const auto cbBeforeIdle = perf::snapshot().commandBuffers;
+      require(evQueue.directEncodeQueue().enqueueWireChunk(makeEventChunk(), true));
+      require(evQueue.drainDirectEncodeQueue());
+      const auto afterIdle = evQueue.directEncodeQueue().progress();
+      require(perf::snapshot().commandBuffers - cbBeforeIdle == 0u);
+      require(afterIdle.completedSeqId >= seqBeforePair + 3u);
+      require(afterIdle.pendingCompletions == 0u);
+      require(eventProbe.calls.load(std::memory_order_acquire) == 2u);
+      require(eventProbe.lastSeq.load(std::memory_order_acquire) == seqBeforePair + 3u);
+
+      evQueue.unregisterDirectAdapters();
+    }
     std::puts(
         "PASS: direct Metal pixels, coalesced tails, failure drain, slab recycling and retirement");
   }

@@ -594,6 +594,7 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerResta
   direct_wire::QueueFailStopRebasePlan rebase{};
   {
     std::lock_guard lock(completionMutex_);
+    zeroWorkPiggyback_.clear();
     presentOrdinalAborted_ = false;
     rebase = direct_wire::planFailStopRebase(
         direct_wire::ChunkSeqId{completedSeqIdAcquire()},
@@ -696,6 +697,25 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   return !directEncodeQueue_.isStoppedOrFailStoppedFast() && completedSeqIdAcquire() >= waitSeq;
 }
 
+bool CommandQueue::completeOrPiggybackZeroWorkSeq(std::uint64_t targetSeq, std::uint64_t depSeq) {
+  std::uint64_t advanceNow = 0u;
+  {
+    std::lock_guard lock(completionMutex_);
+    if (queryPendingTerminal_.load(std::memory_order_acquire) ||
+        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
+      return false;
+    }
+    const auto step = direct_wire::resolveZeroWorkWaterlineStep(
+        completedSeqId_.load(std::memory_order_acquire), depSeq, targetSeq, false);
+    if (!step.canAdvanceNow) {
+      return zeroWorkPiggyback_.tryEnqueue(depSeq, targetSeq);
+    }
+    advanceNow = step.nextCompletedSeq;
+  }
+  completeDirectWireChunk(advanceNow, false, 0u, true);
+  return true;
+}
+
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                            bool succeeded) {
   if (tracing::enabled()) {
@@ -705,6 +725,7 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   if (!succeeded) {
     {
       std::lock_guard lock(completionMutex_);
+      zeroWorkPiggyback_.clear();
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "completion failed seq=%llu present=%u ordinal=%llu",
                  static_cast<unsigned long long>(seq), present,
@@ -720,12 +741,16 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
           seq, present ? seq : directEncodeQueue_.presentCompletedSeqIdFast())) {
     return;
   }
+  std::uint64_t piggySeq = seq;
   {
     std::lock_guard lock(completionMutex_);
     std::uint64_t cur = completedSeqId_.load(std::memory_order_acquire);
     while (seq > cur && !completedSeqId_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
                                                                std::memory_order_acquire)) {
     }
+    const std::uint64_t bestSeq = completedSeqId_.load(std::memory_order_acquire);
+    piggySeq = zeroWorkPiggyback_.drainEligible(
+        bestSeq, queryPendingTerminal_.load(std::memory_order_acquire));
     if (present) {
       perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ =
@@ -740,18 +765,37 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
       directEncodeQueue_.publishCompletedPresentOrdinal(completedPresentOrdinal_);
     }
   }
+  std::uint64_t reclaimSeq = seq;
+  while (piggySeq > reclaimSeq) {
+    if (!directEncodeQueue_.advanceWaterlineAndRetire(
+            piggySeq, directEncodeQueue_.presentCompletedSeqIdFast())) {
+      break;
+    }
+    reclaimSeq = piggySeq;
+    std::lock_guard lock(completionMutex_);
+    if (queryPendingTerminal_.load(std::memory_order_acquire)) {
+      break;
+    }
+    std::uint64_t piggyCur = completedSeqId_.load(std::memory_order_acquire);
+    while (reclaimSeq > piggyCur &&
+           !completedSeqId_.compare_exchange_weak(piggyCur, reclaimSeq, std::memory_order_acq_rel,
+                                                  std::memory_order_acquire)) {
+    }
+    piggySeq =
+        zeroWorkPiggyback_.drainEligible(completedSeqId_.load(std::memory_order_acquire), false);
+  }
   presentCompletedCv_.notify_all();
   // Pool reclamation is independently thread-safe (HandleArena + HeapManager +
   // ResidencySetTracker) and runs outside both completionMutex_ and CommandQueue::mutex_.
-  pool_.reclaimCompleted(seq);
+  pool_.reclaimCompleted(reclaimSeq);
   if (metal4_) {
     pool_.reclaimRetiredReadbackStaging(metal4_->completedSeqLockFree());
   }
   if (tracing::enabled()) {
     tracing::observe(tracing::Category::Completion, tracing::EventId::Retire,
-                     tracing::owner_id(&directEncodeQueue_), seq);
-    tracing::counter(tracing::Category::Queue, tracing::Metric::QueueCompleted, seq,
-                     tracing::owner_id(&directEncodeQueue_), seq);
+                     tracing::owner_id(&directEncodeQueue_), reclaimSeq);
+    tracing::counter(tracing::Category::Queue, tracing::Metric::QueueCompleted, reclaimSeq,
+                     tracing::owner_id(&directEncodeQueue_), reclaimSeq);
   }
 }
 

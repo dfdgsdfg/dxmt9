@@ -468,6 +468,48 @@ void bufferUploadPreserveOnRejection() {
     require(static_cast<bool>(task.replayToken) && task.replayToken.token() == tok);
   }
 }
+
+void exactPerSlotSharedFlushAck() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue;
+  D9CSharedCommandRingHeader hdr{};
+  hdr.producerSeq = 11u;
+  hdr.consumerSeq = 9u;
+  hdr.requestedFlushProducerSeq = 0u;
+  auto noopIngest = [](void*) noexcept -> bool { return false; };
+  queue.setSharedCommandIngestCallback(noopIngest, &hdr, &hdr);
+  std::uint64_t seqA = 0u;
+  std::uint64_t seqB = 0u;
+  require(queue.enqueueWireChunk(chunk(pool, releases), false, nullptr, nullptr, &seqA));
+  queue.recordSharedSlotChunkSeq(10u, seqA);
+  hdr.consumerSeq = 10u;
+  require(queue.enqueueWireChunk(chunk(pool, releases), false, nullptr, nullptr, &seqB));
+  queue.recordSharedSlotChunkSeq(11u, seqB);
+  hdr.consumerSeq = 11u;
+  // Recording slot mappings must not advance acked flush during adopt.
+  require(queue.acknowledgedSharedFlushSeqFast() == 0u);
+  // Late reqFlush = 10 arriving after both slots 10 and 11 were ingested still
+  // resolves strictly to seqA rather than lastAdmittedSeq (seqB).
+  hdr.requestedFlushProducerSeq = 10u;
+  require(queue.acknowledgedSharedFlushSeqFast() == 0u);
+  queue.syncSharedFlushRequestNow();
+  require(queue.acknowledgedSharedFlushSeqFast() == 10u);
+  require(queue.isFlushRequestedForSeq(seqA));
+  // After committing chunk A (exact flush target), chunk B stays deferrable.
+  queue.markSeqCommitted(seqA);
+  require(!queue.isFlushRequestedForSeq(seqB));
+  // Repeated sync poll must not bump flushThroughSeq past seqB because reqFlush(10) <= acked(10).
+  queue.syncSharedFlushRequestNow();
+  require(!queue.isFlushRequestedForSeq(seqB));
+  DirectQueueItem item;
+  require(queue.dequeueNext(item, false));
+  require(queue.markItemEncoded(item.fifoOrdinal));
+  require(queue.dequeueNext(item, false));
+  require(queue.markItemEncoded(item.fifoOrdinal));
+  require(queue.advanceWaterlineAndRetire(seqB, 0u));
+  queue.clearSharedCommandIngestCallback();
+}
 }  // namespace
 
 int main() {
@@ -484,6 +526,7 @@ int main() {
   completionRetirement();
   validationAndLateCompletion();
   perSeqFlushAndCommit();
+  exactPerSlotSharedFlushAck();
   resetAfterFailStopWithPriorWork();
   std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
 }

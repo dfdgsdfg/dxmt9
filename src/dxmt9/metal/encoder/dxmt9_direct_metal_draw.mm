@@ -966,12 +966,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   // Indexed/skinned shaders (hasRelativeConstReads) use a single flat VsConsts/PsConsts
   // buffer at slot 0 so dynamic bone loads (`c[a0.x + k]`) compile to a single AGX load
   // instead of an 11-way bank switch; non-indexed shaders keep 11-bank / 7-bank sub-banks.
-  u32 meshWrapMaskLo = 0u;
-  u32 meshWrapMaskHi = 0u;
-  for (u32 i = 0u; i < 8u; ++i) {
-    meshWrapMaskLo |= (s.renderStates[RS_WRAP0 + i] & 0xfu) << (i * 4u);
-    meshWrapMaskHi |= (s.renderStates[RS_WRAP8 + i] & 0xfu) << (i * 4u);
-  }
+  const u32 meshWrapMaskLo = s.wrapMaskLo;
+  const u32 meshWrapMaskHi = s.wrapMaskHi;
   const u32 wrapActiveMask = (meshWrapMaskLo | meshWrapMaskHi);
   const auto meshMode = shaders::generated::resolveMeshEmulationMode(
       s.renderStates[RS_FILL_MODE], wrapActiveMask, draw.primitiveType);

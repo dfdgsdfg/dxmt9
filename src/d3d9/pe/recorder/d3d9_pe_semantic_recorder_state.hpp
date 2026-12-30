@@ -244,6 +244,7 @@ struct PeProductionSemanticRecorderState {
   std::uint32_t sharedCommandRingSlotCount = 0u;
   std::uint32_t sharedCommandRingSlotCapacity = 0u;
   std::uint64_t sharedCommandRingSeqToken = 0u;
+  std::uint64_t lastQueryPublishedSeq = 0u;
   bool sharedCommandRingChecked = false;
   std::atomic<bool> sharedCommandRingActive{false};
   bool lastCommitUsedSharedCommandRing = false;
