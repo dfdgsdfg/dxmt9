@@ -284,24 +284,34 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
     require(ptr[0] == 0x10000000u + i, "all 16 direct ring slabs preserve independent UMA backing");
   }
 
-  // 2) <= 1 MiB dynamic VB -> 8 slabs!
+  // 2) <= 1 MiB dynamic VB -> 16 slabs!
   D9CBuffer* medBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 512u * 1024u, 0x208u, 0u, 0u,
                                                                 nullptr, nullptr);
   require(medBuf != nullptr, "512 KiB dynamic VB created");
   D9CBufferDirectRingDesc medRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(medBuf, &medRing) == 0,
           "enableDirectRing succeeded for 512 KiB dynamic VB");
-  require(medRing.slabCount == 8u, "512 KiB dynamic VB must allocate 8 direct slabs");
+  require(medRing.slabCount == 16u, "512 KiB dynamic VB must allocate 16 direct slabs");
 
-  // 3) <= 4 MiB dynamic VB -> 4 slabs!
+  // 3) <= 2 MiB dynamic VB -> 8 slabs!
   D9CBuffer* largeBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 2u * 1024u * 1024u, 0x208u,
                                                                   0u, 0u, nullptr, nullptr);
   require(largeBuf != nullptr, "2 MiB dynamic VB created");
   D9CBufferDirectRingDesc largeRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(largeBuf, &largeRing) == 0,
           "enableDirectRing succeeded for 2 MiB dynamic VB");
-  require(largeRing.slabCount == 4u, "2 MiB dynamic VB must allocate 4 direct slabs");
+  require(largeRing.slabCount == 8u, "2 MiB dynamic VB must allocate 8 direct slabs");
 
+  // 4) <= 4 MiB dynamic VB -> 4 slabs!
+  D9CBuffer* xlargeBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 3u * 1024u * 1024u, 0x208u,
+                                                                   0u, 0u, nullptr, nullptr);
+  require(xlargeBuf != nullptr, "3 MiB dynamic VB created");
+  D9CBufferDirectRingDesc xlargeRing{};
+  require(dxmt9c_buffer_try_enable_direct_ring(xlargeBuf, &xlargeRing) == 0,
+          "enableDirectRing succeeded for 3 MiB dynamic VB");
+  require(xlargeRing.slabCount == 4u, "3 MiB dynamic VB must allocate 4 direct slabs");
+
+  dxmt9c_buffer_release(xlargeBuf);
   dxmt9c_buffer_release(largeBuf);
   dxmt9c_buffer_release(medBuf);
   dxmt9c_buffer_release(smallBuf);

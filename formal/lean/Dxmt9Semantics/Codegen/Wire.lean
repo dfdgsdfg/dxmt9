@@ -399,6 +399,12 @@ def emitLockFlagsHeader : String :=
                Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.rotateRetiredSlabSyncWrite => "PeDirectRingLockAction::RotateRetiredSlabSyncWrite")
         default "PeDirectRingLockAction::None"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.directRingOutgoingSlabStampSeq
+        as "directRingOutgoingSlabStampSeq"
+        (prevLastUse : "std::uint64_t", curProducerSeq : "std::uint64_t",
+         referencedInOpenChunk : "bool", lastCommitUsedSharedRing : "bool") -> "std::uint64_t"
+        wide64
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
         as "planPeDynamicMirrorLock"
         (alreadyMirrored : "bool", pool : "std::uint32_t", usage : "std::uint32_t",

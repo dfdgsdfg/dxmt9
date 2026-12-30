@@ -312,9 +312,23 @@ structure DirectRingPlan where
   deriving Repr, DecidableEq, BEq
 
 def preferredDirectRingSlabs (size : Nat) : Nat :=
-  if size ≤ 256 * 1024 then kDirectRingMaxSlabs
-  else if size ≤ 1024 * 1024 then 8
+  if size ≤ 1024 * 1024 then kDirectRingMaxSlabs
+  else if size ≤ 2 * 1024 * 1024 then 8
   else 4
+
+theorem preferredDirectRingSlabs_bounds (size : Nat) :
+    4 ≤ preferredDirectRingSlabs size ∧
+    preferredDirectRingSlabs size ≤ kDirectRingMaxSlabs ∧
+    (size ≤ kDirectRingMaxSize → size * preferredDirectRingSlabs size ≤ 16 * 1024 * 1024) := by
+  unfold preferredDirectRingSlabs kDirectRingMaxSlabs kDirectRingMaxSize
+  split
+  · refine ⟨by omega, by omega, ?_⟩
+    intro _; omega
+  · split
+    · refine ⟨by omega, by omega, ?_⟩
+      intro _; omega
+    · refine ⟨by omega, by omega, ?_⟩
+      intro h; omega
 
 def ringPlanBytes (packed : PackedDirectRingLayout) (aligned count : Nat) : Nat :=
   if packed.packed then packed.totalBackingBytes else aligned * count

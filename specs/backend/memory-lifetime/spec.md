@@ -62,9 +62,16 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
 ### 3.2 Dynamic Rename & `NOOVERWRITE` Rules (`R-BACK-48.4`–`48.5`)
 
 - `planDirectRing` packs buffers of 1 byte through 16 KiB in one allocation
-  with a 256-byte aligned stride. The preferred counts are 16 up to 256 KiB,
-  8 through 1 MiB and 4 through 4 MiB. The available address budget can
+  with a 256-byte aligned stride. The preferred counts are 16 up to 1 MiB,
+  8 through 2 MiB and 4 through 4 MiB. The available address budget can
   reduce these to two. Larger buffers and insufficient budgets use staging.
+- When rotating off an active `DirectRing` slab, retirement watermarks are
+  computed by `directRingOutgoingSlabStampSeq`: `curProducerSeq` when the
+  buffer is unreferenced in the open chunk (no open-chunk draw reference, no
+  pending staged upload/switch entry for the buffer, and the active slab was
+  not switched on during the open chunk) and the latest commit used the shared
+  command ring, or `curProducerSeq + 1` otherwise (monotonically clamped
+  against the slot's prior stamp).
 - `PendingDirectRing` reserves page-rounded space and owns the private
   aliases until installation. `Pool::enableDirectDynamicBufferRing` retains
   the old allocation while preparing storage and aliases outside the arena

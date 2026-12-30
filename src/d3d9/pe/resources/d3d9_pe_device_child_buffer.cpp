@@ -27,6 +27,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
+#include <limits>
 #include <new>
 
 namespace {
@@ -191,6 +192,7 @@ struct D3D9PeBufferDirectRingState {
   std::uint32_t slabCount = 0u;
   std::uint32_t slabSize = 0u;
   std::uint32_t activeSlab = 0u;
+  std::uint64_t activeSlabSwitchSeq = 0u;
   std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabPtrs{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
 };
@@ -582,8 +584,11 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
                                       lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
     std::uint64_t curProducerSeq = 0u;
     std::uint64_t completedProducerSeq = 0u;
+    bool openChunkReferencesBuffer = true;
+    bool lastCommitUsedSharedRing = false;
     const bool haveSeqs = needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(
-                                         curProducerSeq, completedProducerSeq)
+                                         wireObject, curProducerSeq, completedProducerSeq,
+                                         openChunkReferencesBuffer, lastCommitUsedSharedRing)
                                    : true;
     if (wantsDirectProbe && haveSeqs) {
       bool canProbe = true;
@@ -674,7 +679,11 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       case dxmt9::d3d9::generated::PeDirectRingLockAction::RotateRetiredSlabSyncWrite:
         if (haveSeqs) {
           if (state.directRing.active) {
-            state.directRing.slabLastProducerSeq[state.directRing.activeSlab] = curProducerSeq + 1u;
+            const bool pendingInOpenChunk =
+                openChunkReferencesBuffer || state.directRing.activeSlabSwitchSeq > curProducerSeq;
+            auto& slotSeq = state.directRing.slabLastProducerSeq[state.directRing.activeSlab];
+            slotSeq = dxmt9::d3d9::generated::directRingOutgoingSlabStampSeq(
+                slotSeq, curProducerSeq, pendingInOpenChunk, lastCommitUsedSharedRing);
             stampedActiveDirectSlab = true;
           }
           const auto chosen = dxmt9::d3d9::pe::chooseRetiredSlab(
@@ -740,7 +749,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
 
   // Reversible DynamicMirror fallback when DirectRing is unavailable or all
   // slabs are still in flight. Keeps directRing.enabled intact whenever the
-  // exiting active slab was stamped with curProducerSeq + 1 so a later
+  // exiting active slab was stamped via directRingOutgoingSlabStampSeq so a later
   // DISCARD/SyncWrite can safely return to DirectRing.
   const bool mirrorCandidates =
       dynamicSizeOk && recorder != nullptr && wireObject.valid() &&
@@ -991,9 +1000,12 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT commitUnlockPeBufferDirectS
     D3D9PeBufferContext* recorder, const dxmt9::d3d9::pe::BufferRef& wireObject,
     D3D9PeBufferLockState& state, std::uint32_t switchSlab) noexcept {
   if (!recorder) return D3DERR_DEVICELOST;
-  const HRESULT hr = recorder->CommitDirectSlabSwitchForChild(wireObject, switchSlab);
+  std::uint64_t switchChunkSeq = std::numeric_limits<std::uint64_t>::max();
+  const HRESULT hr =
+      recorder->CommitDirectSlabSwitchForChild(wireObject, switchSlab, &switchChunkSeq);
   if (FAILED(hr)) return hr;
   state.directRing.activeSlab = switchSlab;
+  state.directRing.activeSlabSwitchSeq = switchChunkSeq;
   state.directRing.active = true;
   clearBufferLockStateNv(state);
   return S_OK;
@@ -1090,10 +1102,12 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT unlockPeBufferSlow(
       }
       if (state.directRingSwitchPending) {
         if (!recorder) return D3DERR_DEVICELOST;
-        const HRESULT hr =
-            recorder->CommitDirectSlabSwitchForChild(wireObject, state.directRingSwitchSlab);
+        std::uint64_t switchChunkSeq = std::numeric_limits<std::uint64_t>::max();
+        const HRESULT hr = recorder->CommitDirectSlabSwitchForChild(
+            wireObject, state.directRingSwitchSlab, &switchChunkSeq);
         if (FAILED(hr)) return hr;
         state.directRing.activeSlab = state.directRingSwitchSlab;
+        state.directRing.activeSlabSwitchSeq = switchChunkSeq;
         state.directRing.active = true;
       }
       clearState();

@@ -1217,10 +1217,14 @@ public:
   HRESULT CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                       std::uint32_t dstOffset, std::uint32_t srcOffset,
                                       std::uint32_t size, bool isDiscard) noexcept;
-  bool QueryDirectRingCommandSeqsForChild(std::uint64_t& outProducerSeq,
-                                          std::uint64_t& outCompletedProducerSeq) noexcept;
+  bool QueryDirectRingCommandSeqsForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                          std::uint64_t& outProducerSeq,
+                                          std::uint64_t& outCompletedProducerSeq,
+                                          bool& outOpenChunkReferencesBuffer,
+                                          bool& outLastCommitUsedSharedRing) noexcept;
   HRESULT CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                         std::uint32_t slabIndex) noexcept;
+                                         std::uint32_t slabIndex,
+                                         std::uint64_t* outSwitchChunkSeq = nullptr) noexcept;
   HRESULT FlushStagedBufferUploadsIfPendingForChild() noexcept;
   HRESULT FlushPeRecorderForTextureHazardForChild(
       const dxmt9::d3d9::pe::TextureRef& texture) noexcept;

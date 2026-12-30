@@ -17,6 +17,8 @@ EXTENDS Integers
 \*     place after EmitDrawToChunk pinned it in the open chunk.
 \*   - AllowSkipExitSlabStamp: leaves slabLastSeq unchanged when exiting an
 \*     active DirectRing slab into DynamicMirror or StagedDynamic.
+\*   - AllowStampCurSeqWhenOpenRef: stamps prodSeq instead of prodSeq + 1 when
+\*     rotating off an active DirectRing slab still referenced by the open chunk.
 \*   - AllowSkipNestedMirrorInvalidate: retains mirrorValid = TRUE after a
 \*     nested writable commit bypasses the mirror directly to backend storage.
 \*   - AllowDropOomNeedsAdvance: omits setting needsConsumerAdvance = TRUE on
@@ -28,12 +30,13 @@ CONSTANTS
   AllowSkipChunkFlushOnSeed,
   AllowInPlaceOverwriteAfterCommit,
   AllowSkipExitSlabStamp,
+  AllowStampCurSeqWhenOpenRef,
   AllowSkipNestedMirrorInvalidate,
   AllowDropOomNeedsAdvance
 
 Slabs == {1, 2}
 Vals == {1, 2}
-MaxSeq == MaxOps + 2
+MaxSeq == MaxOps * 2 + 2
 
 VARIABLES
   refVal,
@@ -43,6 +46,8 @@ VARIABLES
   drActiveSlab,
   slabVal,
   slabLastSeq,
+  slabOpenChunkRef,
+  slabSubmittedSeq,
   slabInFlight,
   mirrorValid,
   mirrorVal,
@@ -67,12 +72,18 @@ VARIABLES
   slabReuseFault
 
 vars == <<refVal, backendVal, drEnabled, drActive, drActiveSlab, slabVal,
-          slabLastSeq, slabInFlight, mirrorValid, mirrorVal, lockKind,
-          nestedWritten, activeLocks, ringWrite, ringConsumed,
-          needsConsumerAdvance, stagedOp, stagedVal, stagedSlot,
-          chunkHasInStreamCommit, chunkCommittedVal, chunkSlotPinned,
-          chunkCommittedSlab, prodSeq, compSeq, opsLeft, staleSeedFault,
-          overwriteInFlightFault, slabReuseFault>>
+          slabLastSeq, slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+          mirrorValid, mirrorVal, lockKind, nestedWritten, activeLocks,
+          ringWrite, ringConsumed, needsConsumerAdvance, stagedOp, stagedVal,
+          stagedSlot, chunkHasInStreamCommit, chunkCommittedVal,
+          chunkSlotPinned, chunkCommittedSlab, prodSeq, compSeq, opsLeft,
+          staleSeedFault, overwriteInFlightFault, slabReuseFault>>
+
+OutgoingSlabStamp(s) ==
+  LET needNext == (slabOpenChunkRef[s] \/ (stagedOp = "slab_switch" /\ stagedVal = s))
+                  /\ ~AllowStampCurSeqWhenOpenRef
+      needed == IF needNext THEN prodSeq + 1 ELSE prodSeq
+  IN IF slabLastSeq[s] >= needed THEN slabLastSeq[s] ELSE needed
 
 TypeOK ==
   /\ refVal \in 0..2
@@ -82,6 +93,8 @@ TypeOK ==
   /\ drActiveSlab \in Slabs
   /\ slabVal \in [Slabs -> 0..2]
   /\ slabLastSeq \in [Slabs -> 0..(MaxSeq + 1)]
+  /\ slabOpenChunkRef \in [Slabs -> BOOLEAN]
+  /\ slabSubmittedSeq \in [Slabs -> 0..MaxSeq]
   /\ slabInFlight \in [Slabs -> BOOLEAN]
   /\ mirrorValid \in BOOLEAN
   /\ mirrorVal \in 0..2
@@ -113,6 +126,8 @@ Init ==
   /\ drActiveSlab = 1
   /\ slabVal = [s \in Slabs |-> 0]
   /\ slabLastSeq = [s \in Slabs |-> 0]
+  /\ slabOpenChunkRef = [s \in Slabs |-> FALSE]
+  /\ slabSubmittedSeq = [s \in Slabs |-> 0]
   /\ slabInFlight = [s \in Slabs |-> FALSE]
   /\ mirrorValid = FALSE
   /\ mirrorVal = 0
@@ -146,11 +161,12 @@ LockDirectRingSyncWrite(v) ==
   /\ \E s \in Slabs :
        /\ (~drActive \/ s /= drActiveSlab)
        /\ slabLastSeq[s] <= compSeq
-       /\ IF slabInFlight[s] THEN slabReuseFault' = TRUE ELSE slabReuseFault' = slabReuseFault
        /\ LET needFlush == (~drActive /\ ~mirrorValid /\ chunkHasInStreamCommit)
               nextProd == IF needFlush THEN prodSeq + 1 ELSE prodSeq
-          IN /\ IF drActive THEN
-                  slabLastSeq' = [slabLastSeq EXCEPT ![drActiveSlab] = prodSeq + 1]
+          IN /\ (needFlush => prodSeq < MaxSeq)
+             /\ IF slabInFlight[s] THEN slabReuseFault' = TRUE ELSE slabReuseFault' = slabReuseFault
+             /\ IF drActive THEN
+                  slabLastSeq' = [slabLastSeq EXCEPT ![drActiveSlab] = OutgoingSlabStamp(drActiveSlab)]
                 ELSE
                   slabLastSeq' = slabLastSeq
              /\ IF needFlush THEN
@@ -158,6 +174,8 @@ LockDirectRingSyncWrite(v) ==
                   /\ chunkHasInStreamCommit' = FALSE
                   /\ chunkSlotPinned' = -1
                   /\ chunkCommittedSlab' = 0
+                  /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+                  /\ slabSubmittedSeq' = [sl \in Slabs |-> 0]
                   /\ slabInFlight' = [sl \in Slabs |-> FALSE]
                   /\ prodSeq' = nextProd
                   /\ compSeq' = nextProd
@@ -165,8 +183,9 @@ LockDirectRingSyncWrite(v) ==
                   /\ needsConsumerAdvance' = (activeLocks > 0)
                 ELSE
                   /\ UNCHANGED <<backendVal, chunkHasInStreamCommit, chunkSlotPinned,
-                                 chunkCommittedSlab, slabInFlight, prodSeq, compSeq,
-                                 ringConsumed, needsConsumerAdvance>>
+                                 chunkCommittedSlab, slabOpenChunkRef, slabSubmittedSeq,
+                                 slabInFlight, prodSeq, compSeq, ringConsumed,
+                                 needsConsumerAdvance>>
              /\ drActive' = TRUE
              /\ drActiveSlab' = s
              /\ slabVal' = [slabVal EXCEPT ![s] = v]
@@ -186,11 +205,11 @@ EnterDynamicMirrorLock(isNoOverwrite) ==
   /\ lockKind = "none"
   /\ IF mirrorValid THEN
        /\ lockKind' = IF isNoOverwrite THEN "mirror_noow" ELSE "mirror_full"
-       /\ UNCHANGED <<backendVal, drActive, slabLastSeq, slabInFlight,
-                      mirrorValid, mirrorVal, ringConsumed, needsConsumerAdvance,
-                      stagedOp, stagedVal, chunkHasInStreamCommit, chunkCommittedVal,
-                      chunkSlotPinned, chunkCommittedSlab, prodSeq, compSeq,
-                      staleSeedFault>>
+       /\ UNCHANGED <<backendVal, drActive, slabLastSeq, slabOpenChunkRef,
+                      slabSubmittedSeq, slabInFlight, mirrorValid, mirrorVal,
+                      ringConsumed, needsConsumerAdvance, stagedOp, stagedVal,
+                      chunkHasInStreamCommit, chunkCommittedVal, chunkSlotPinned,
+                      chunkCommittedSlab, prodSeq, compSeq, staleSeedFault>>
      ELSE
        /\ lockKind' = "mirror_full"
        /\ mirrorValid' = TRUE
@@ -199,11 +218,12 @@ EnterDynamicMirrorLock(isNoOverwrite) ==
             /\ drActive' = FALSE
             /\ slabLastSeq' =
                  IF AllowSkipExitSlabStamp THEN slabLastSeq
-                 ELSE [slabLastSeq EXCEPT ![drActiveSlab] = prodSeq + 1]
-            /\ UNCHANGED <<backendVal, slabInFlight, ringConsumed, needsConsumerAdvance,
-                           stagedOp, stagedVal, chunkHasInStreamCommit, chunkCommittedVal,
-                           chunkSlotPinned, chunkCommittedSlab, prodSeq, compSeq,
-                           staleSeedFault>>
+                 ELSE [slabLastSeq EXCEPT ![drActiveSlab] = OutgoingSlabStamp(drActiveSlab)]
+            /\ UNCHANGED <<backendVal, slabOpenChunkRef, slabSubmittedSeq,
+                           slabInFlight, ringConsumed, needsConsumerAdvance,
+                           stagedOp, stagedVal, chunkHasInStreamCommit,
+                           chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
+                           prodSeq, compSeq, staleSeedFault>>
           ELSE
             /\ drActive' = FALSE
             /\ slabLastSeq' = slabLastSeq
@@ -222,10 +242,12 @@ EnterDynamicMirrorLock(isNoOverwrite) ==
                             (IF stagedOp = "slab_switch" THEN slabVal[stagedVal] ELSE stagedVal)
                           ELSE backendVal) /= refVal
                       THEN TRUE ELSE staleSeedFault
-                 /\ UNCHANGED <<slabInFlight, ringConsumed, needsConsumerAdvance,
+                 /\ UNCHANGED <<slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+                                ringConsumed, needsConsumerAdvance,
                                 chunkHasInStreamCommit, chunkCommittedVal,
                                 chunkSlotPinned, chunkCommittedSlab, prodSeq, compSeq>>
                ELSE
+                 /\ ((stagedOp /= "none" \/ chunkHasInStreamCommit) => prodSeq < MaxSeq)
                  /\ IF stagedOp /= "none" \/ chunkHasInStreamCommit THEN
                       /\ backendVal' = refVal
                       /\ stagedOp' = "none"
@@ -234,6 +256,8 @@ EnterDynamicMirrorLock(isNoOverwrite) ==
                       /\ chunkCommittedVal' = refVal
                       /\ chunkSlotPinned' = -1
                       /\ chunkCommittedSlab' = 0
+                      /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+                      /\ slabSubmittedSeq' = [sl \in Slabs |-> 0]
                       /\ slabInFlight' = [sl \in Slabs |-> FALSE]
                       /\ prodSeq' = prodSeq + 1
                       /\ compSeq' = prodSeq + 1
@@ -242,8 +266,8 @@ EnterDynamicMirrorLock(isNoOverwrite) ==
                     ELSE
                       /\ UNCHANGED <<backendVal, stagedOp, stagedVal, chunkHasInStreamCommit,
                                      chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
-                                     slabInFlight, prodSeq, compSeq, ringConsumed,
-                                     needsConsumerAdvance>>
+                                     slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+                                     prodSeq, compSeq, ringConsumed, needsConsumerAdvance>>
                  /\ mirrorVal' = refVal
                  /\ staleSeedFault' = staleSeedFault
   /\ opsLeft' = opsLeft - 1
@@ -262,12 +286,12 @@ NestedWriteWhileLocked(v) ==
   /\ refVal' = v
   /\ opsLeft' = opsLeft - 1
   /\ UNCHANGED <<backendVal, drEnabled, drActive, drActiveSlab, slabVal,
-                 slabLastSeq, slabInFlight, mirrorValid, mirrorVal,
-                 activeLocks, ringWrite, ringConsumed, needsConsumerAdvance,
-                 stagedOp, stagedVal, stagedSlot, chunkHasInStreamCommit,
-                 chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
-                 prodSeq, compSeq, staleSeedFault, overwriteInFlightFault,
-                 slabReuseFault>>
+                 slabLastSeq, slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+                 mirrorValid, mirrorVal, activeLocks, ringWrite, ringConsumed,
+                 needsConsumerAdvance, stagedOp, stagedVal, stagedSlot,
+                 chunkHasInStreamCommit, chunkCommittedVal, chunkSlotPinned,
+                 chunkCommittedSlab, prodSeq, compSeq, staleSeedFault,
+                 overwriteInFlightFault, slabReuseFault>>
 
 \* In-place full-DISCARD coalescing before EmitDrawToChunk (or buggy rewrite
 \* after chunk commit when AllowInPlaceOverwriteAfterCommit is enabled).
@@ -275,6 +299,7 @@ UnlockDynamicMirrorCoalesce(v) ==
   /\ lockKind = "mirror_full"
   /\ (stagedOp = "discard_upload"
       \/ (AllowInPlaceOverwriteAfterCommit /\ stagedOp = "none" /\ chunkSlotPinned >= 0))
+  /\ ((stagedOp = "discard_upload" /\ nestedWritten) => prodSeq < MaxSeq)
   /\ lockKind' = "none"
   /\ nestedWritten' = FALSE
   /\ IF stagedOp = "discard_upload" THEN
@@ -286,6 +311,8 @@ UnlockDynamicMirrorCoalesce(v) ==
             /\ chunkHasInStreamCommit' = FALSE
             /\ chunkSlotPinned' = -1
             /\ chunkCommittedSlab' = 0
+            /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+            /\ slabSubmittedSeq' = [sl \in Slabs |-> 0]
             /\ slabInFlight' = [sl \in Slabs |-> FALSE]
             /\ prodSeq' = prodSeq + 1
             /\ compSeq' = prodSeq + 1
@@ -298,15 +325,16 @@ UnlockDynamicMirrorCoalesce(v) ==
             /\ refVal' = v
             /\ mirrorVal' = v
             /\ UNCHANGED <<backendVal, stagedOp, chunkHasInStreamCommit,
-                           chunkSlotPinned, chunkCommittedSlab, slabInFlight,
-                           prodSeq, compSeq, ringConsumed, needsConsumerAdvance,
-                           mirrorValid>>
+                           chunkSlotPinned, chunkCommittedSlab, slabOpenChunkRef,
+                           slabSubmittedSeq, slabInFlight, prodSeq, compSeq,
+                           ringConsumed, needsConsumerAdvance, mirrorValid>>
      ELSE
        /\ overwriteInFlightFault' = TRUE
        /\ UNCHANGED <<refVal, backendVal, stagedOp, stagedVal,
                       chunkHasInStreamCommit, chunkSlotPinned, chunkCommittedSlab,
-                      slabInFlight, prodSeq, compSeq, ringConsumed,
-                      needsConsumerAdvance, mirrorValid, mirrorVal>>
+                      slabOpenChunkRef, slabSubmittedSeq, slabInFlight, prodSeq,
+                      compSeq, ringConsumed, needsConsumerAdvance, mirrorValid,
+                      mirrorVal>>
   /\ UNCHANGED <<drEnabled, drActive, drActiveSlab, slabVal, slabLastSeq,
                  activeLocks, ringWrite, stagedSlot, chunkCommittedVal,
                  opsLeft, staleSeedFault, slabReuseFault>>
@@ -316,6 +344,7 @@ UnlockDynamicMirrorAlloc(v) ==
   /\ lockKind \in {"mirror_noow", "mirror_full"}
   /\ ringWrite - ringConsumed < RingCap
   /\ (stagedOp /= "discard_upload" \/ lockKind = "mirror_noow")
+  /\ (nestedWritten => prodSeq < MaxSeq)
   /\ lockKind' = "none"
   /\ nestedWritten' = FALSE
   /\ ringWrite' = ringWrite + 1
@@ -327,6 +356,8 @@ UnlockDynamicMirrorAlloc(v) ==
        /\ chunkHasInStreamCommit' = FALSE
        /\ chunkSlotPinned' = -1
        /\ chunkCommittedSlab' = 0
+       /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+       /\ slabSubmittedSeq' = [sl \in Slabs |-> 0]
        /\ slabInFlight' = [sl \in Slabs |-> FALSE]
        /\ prodSeq' = prodSeq + 1
        /\ compSeq' = prodSeq + 1
@@ -341,8 +372,9 @@ UnlockDynamicMirrorAlloc(v) ==
        /\ refVal' = v
        /\ mirrorVal' = v
        /\ UNCHANGED <<backendVal, chunkHasInStreamCommit, chunkSlotPinned,
-                      chunkCommittedSlab, slabInFlight, prodSeq, compSeq,
-                      ringConsumed, needsConsumerAdvance, mirrorValid>>
+                      chunkCommittedSlab, slabOpenChunkRef, slabSubmittedSeq,
+                      slabInFlight, prodSeq, compSeq, ringConsumed,
+                      needsConsumerAdvance, mirrorValid>>
   /\ UNCHANGED <<drEnabled, drActive, drActiveSlab, slabVal, slabLastSeq,
                  activeLocks, chunkCommittedVal, opsLeft, staleSeedFault,
                  overwriteInFlightFault, slabReuseFault>>
@@ -353,6 +385,7 @@ UnlockDynamicMirrorAlloc(v) ==
 UnlockDynamicMirrorOom(v) ==
   /\ lockKind \in {"mirror_noow", "mirror_full"}
   /\ ringWrite - ringConsumed < RingCap
+  /\ ((stagedOp /= "none" \/ chunkHasInStreamCommit) => prodSeq < MaxSeq)
   /\ lockKind' = "none"
   /\ nestedWritten' = FALSE
   /\ ringWrite' = ringWrite + 1
@@ -367,6 +400,8 @@ UnlockDynamicMirrorOom(v) ==
   /\ chunkHasInStreamCommit' = FALSE
   /\ chunkSlotPinned' = -1
   /\ chunkCommittedSlab' = 0
+  /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+  /\ slabSubmittedSeq' = [sl \in Slabs |-> 0]
   /\ slabInFlight' = [sl \in Slabs |-> FALSE]
   /\ prodSeq' = IF stagedOp /= "none" \/ chunkHasInStreamCommit THEN prodSeq + 1 ELSE prodSeq
   /\ compSeq' = IF stagedOp /= "none" \/ chunkHasInStreamCommit THEN prodSeq + 1 ELSE prodSeq
@@ -379,6 +414,7 @@ UnlockDynamicMirrorOom(v) ==
 UnlockDynamicMirrorSyncFallback(v) ==
   /\ lockKind \in {"mirror_noow", "mirror_full"}
   /\ ringWrite - ringConsumed = RingCap
+  /\ ((stagedOp /= "none" \/ chunkHasInStreamCommit) => prodSeq < MaxSeq)
   /\ lockKind' = "none"
   /\ nestedWritten' = FALSE
   /\ backendVal' = IF nestedWritten THEN refVal ELSE v
@@ -390,6 +426,8 @@ UnlockDynamicMirrorSyncFallback(v) ==
   /\ chunkHasInStreamCommit' = FALSE
   /\ chunkSlotPinned' = -1
   /\ chunkCommittedSlab' = 0
+  /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+  /\ slabSubmittedSeq' = [sl \in Slabs |-> 0]
   /\ slabInFlight' = [sl \in Slabs |-> FALSE]
   /\ prodSeq' = IF stagedOp /= "none" \/ chunkHasInStreamCommit THEN prodSeq + 1 ELSE prodSeq
   /\ compSeq' = IF stagedOp /= "none" \/ chunkHasInStreamCommit THEN prodSeq + 1 ELSE prodSeq
@@ -412,18 +450,19 @@ LockStagedAcquire ==
   /\ IF drActive THEN
        slabLastSeq' =
          IF AllowSkipExitSlabStamp THEN slabLastSeq
-         ELSE [slabLastSeq EXCEPT ![drActiveSlab] = prodSeq + 1]
+         ELSE [slabLastSeq EXCEPT ![drActiveSlab] = OutgoingSlabStamp(drActiveSlab)]
      ELSE
        slabLastSeq' = slabLastSeq
   /\ drActive' = FALSE
   /\ mirrorValid' = FALSE
   /\ opsLeft' = opsLeft - 1
   /\ UNCHANGED <<refVal, backendVal, drEnabled, drActiveSlab, slabVal,
-                 slabInFlight, mirrorVal, nestedWritten, ringConsumed,
-                 needsConsumerAdvance, stagedOp, stagedVal, stagedSlot,
-                 chunkHasInStreamCommit, chunkCommittedVal, chunkSlotPinned,
-                 chunkCommittedSlab, prodSeq, compSeq, staleSeedFault,
-                 overwriteInFlightFault, slabReuseFault>>
+                 slabOpenChunkRef, slabSubmittedSeq, slabInFlight, mirrorVal,
+                 nestedWritten, ringConsumed, needsConsumerAdvance, stagedOp,
+                 stagedVal, stagedSlot, chunkHasInStreamCommit,
+                 chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
+                 prodSeq, compSeq, staleSeedFault, overwriteInFlightFault,
+                 slabReuseFault>>
 
 UnlockStagedCommit(v) ==
   /\ lockKind = "staged"
@@ -435,10 +474,11 @@ UnlockStagedCommit(v) ==
   /\ stagedVal' = v
   /\ refVal' = v
   /\ UNCHANGED <<backendVal, drEnabled, drActive, drActiveSlab, slabVal,
-                 slabLastSeq, slabInFlight, mirrorValid, mirrorVal,
-                 nestedWritten, ringWrite, ringConsumed, needsConsumerAdvance,
-                 chunkHasInStreamCommit, chunkCommittedVal, chunkSlotPinned,
-                 chunkCommittedSlab, prodSeq, compSeq, opsLeft, staleSeedFault,
+                 slabLastSeq, slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+                 mirrorValid, mirrorVal, nestedWritten, ringWrite, ringConsumed,
+                 needsConsumerAdvance, chunkHasInStreamCommit,
+                 chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
+                 prodSeq, compSeq, opsLeft, staleSeedFault,
                  overwriteInFlightFault, slabReuseFault>>
 
 AbortStaged ==
@@ -448,15 +488,16 @@ AbortStaged ==
   /\ lockKind' = "none"
   /\ needsConsumerAdvance' = TRUE
   /\ UNCHANGED <<refVal, backendVal, drEnabled, drActive, drActiveSlab, slabVal,
-                 slabLastSeq, slabInFlight, mirrorValid, mirrorVal,
-                 nestedWritten, ringWrite, ringConsumed, stagedOp, stagedVal,
-                 stagedSlot, chunkHasInStreamCommit, chunkCommittedVal,
-                 chunkSlotPinned, chunkCommittedSlab, prodSeq, compSeq, opsLeft,
-                 staleSeedFault, overwriteInFlightFault, slabReuseFault>>
+                 slabLastSeq, slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+                 mirrorValid, mirrorVal, nestedWritten, ringWrite, ringConsumed,
+                 stagedOp, stagedVal, stagedSlot, chunkHasInStreamCommit,
+                 chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
+                 prodSeq, compSeq, opsLeft, staleSeedFault,
+                 overwriteInFlightFault, slabReuseFault>>
 
 \* EmitDrawToChunk moves staged upload or DirectSlabSwitch into the open chunk.
 \* A DISCARD upload supersedes any prior chunkCommittedSlab (Unix zcMode == 3),
-\* while leaving slabInFlight TRUE until GPU completion.
+\* while leaving slabOpenChunkRef / slabInFlight TRUE until GPU completion.
 EmitDrawToChunk ==
   /\ stagedOp /= "none"
   /\ chunkHasInStreamCommit' = TRUE
@@ -464,44 +505,69 @@ EmitDrawToChunk ==
        /\ chunkCommittedVal' = stagedVal
        /\ chunkSlotPinned' = stagedSlot
        /\ chunkCommittedSlab' = 0
-       /\ UNCHANGED slabInFlight
+       /\ UNCHANGED <<slabOpenChunkRef, slabInFlight>>
      ELSE
        /\ chunkCommittedVal' = slabVal[stagedVal]
        /\ chunkSlotPinned' = chunkSlotPinned
        /\ chunkCommittedSlab' = stagedVal
+       /\ slabOpenChunkRef' = [slabOpenChunkRef EXCEPT ![stagedVal] = TRUE]
        /\ slabInFlight' = [slabInFlight EXCEPT ![stagedVal] = TRUE]
   /\ stagedOp' = "none"
   /\ stagedVal' = 0
   /\ needsConsumerAdvance' = IF activeLocks > 0 THEN TRUE ELSE needsConsumerAdvance
   /\ UNCHANGED <<refVal, backendVal, drEnabled, drActive, drActiveSlab, slabVal,
-                 slabLastSeq, mirrorValid, mirrorVal, lockKind, nestedWritten,
-                 activeLocks, ringWrite, ringConsumed, stagedSlot, prodSeq,
-                 compSeq, opsLeft, staleSeedFault, overwriteInFlightFault,
-                 slabReuseFault>>
+                 slabLastSeq, slabSubmittedSeq, mirrorValid, mirrorVal, lockKind,
+                 nestedWritten, activeLocks, ringWrite, ringConsumed, stagedSlot,
+                 prodSeq, compSeq, opsLeft, staleSeedFault,
+                 overwriteInFlightFault, slabReuseFault>>
 
-\* Submit open chunk and retire GPU work; only advances ringConsumed when
-\* activeLocks = 0 and no uncommitted stagedOp remains.
-FlushChunkAndGpuComplete ==
+\* Submit open chunk to the shared command ring without waiting for GPU
+\* retirement; slabs referenced by the open chunk move from slabOpenChunkRef
+\* to slabSubmittedSeq[sl] = prodSeq + 1 and remain in flight until compSeq catches up.
+SubmitOpenChunk ==
   /\ chunkHasInStreamCommit
   /\ stagedOp = "none"
-  /\ prodSeq' = prodSeq + 1
-  /\ compSeq' = prodSeq + 1
-  /\ backendVal' = chunkCommittedVal
-  /\ chunkHasInStreamCommit' = FALSE
-  /\ chunkSlotPinned' = -1
-  /\ chunkCommittedSlab' = 0
-  /\ slabInFlight' = [sl \in Slabs |-> FALSE]
-  /\ IF activeLocks = 0 THEN
-       /\ ringConsumed' = ringWrite
-       /\ needsConsumerAdvance' = FALSE
-     ELSE
-       /\ needsConsumerAdvance' = TRUE
-       /\ UNCHANGED ringConsumed
+  /\ prodSeq < MaxSeq
+  /\ LET nextProd == prodSeq + 1
+     IN /\ prodSeq' = nextProd
+        /\ backendVal' = chunkCommittedVal
+        /\ chunkHasInStreamCommit' = FALSE
+        /\ chunkSlotPinned' = -1
+        /\ chunkCommittedSlab' = 0
+        /\ slabSubmittedSeq' =
+             [sl \in Slabs |-> IF slabOpenChunkRef[sl] THEN nextProd ELSE slabSubmittedSeq[sl]]
+        /\ slabOpenChunkRef' = [sl \in Slabs |-> FALSE]
+        /\ needsConsumerAdvance' = IF activeLocks > 0 THEN TRUE ELSE needsConsumerAdvance
   /\ UNCHANGED <<refVal, drEnabled, drActive, drActiveSlab, slabVal,
-                 slabLastSeq, mirrorValid, mirrorVal, lockKind, nestedWritten,
-                 activeLocks, ringWrite, stagedOp, stagedVal, stagedSlot,
-                 chunkCommittedVal, opsLeft, staleSeedFault,
-                 overwriteInFlightFault, slabReuseFault>>
+                 slabLastSeq, slabInFlight, mirrorValid, mirrorVal, lockKind,
+                 nestedWritten, activeLocks, ringWrite, ringConsumed, stagedOp,
+                 stagedVal, stagedSlot, chunkCommittedVal, compSeq, opsLeft,
+                 staleSeedFault, overwriteInFlightFault, slabReuseFault>>
+
+\* Advance GPU completion watermark by one submitted chunk, retiring slabs
+\* whose latest submitted sequence has completed and releasing upload-ring space
+\* once all submitted work completes with no active lock or pending staged op.
+GpuCompleteOne ==
+  /\ compSeq < prodSeq
+  /\ LET nextComp == compSeq + 1
+     IN /\ compSeq' = nextComp
+        /\ slabInFlight' =
+             [sl \in Slabs |-> slabOpenChunkRef[sl] \/ slabSubmittedSeq[sl] > nextComp]
+        /\ IF nextComp = prodSeq /\ activeLocks = 0 /\ stagedOp = "none" /\ ~chunkHasInStreamCommit THEN
+             /\ ringConsumed' = ringWrite
+             /\ needsConsumerAdvance' = FALSE
+           ELSE IF nextComp = prodSeq /\ activeLocks > 0 THEN
+             /\ needsConsumerAdvance' = TRUE
+             /\ UNCHANGED ringConsumed
+           ELSE
+             UNCHANGED <<ringConsumed, needsConsumerAdvance>>
+  /\ UNCHANGED <<refVal, backendVal, drEnabled, drActive, drActiveSlab, slabVal,
+                 slabLastSeq, slabOpenChunkRef, slabSubmittedSeq, mirrorValid,
+                 mirrorVal, lockKind, nestedWritten, activeLocks, ringWrite,
+                 stagedOp, stagedVal, stagedSlot, chunkHasInStreamCommit,
+                 chunkCommittedVal, chunkSlotPinned, chunkCommittedSlab,
+                 prodSeq, opsLeft, staleSeedFault, overwriteInFlightFault,
+                 slabReuseFault>>
 
 \* FlushStagedBufferUploadsIfPendingForChild sends empty consumer advance once
 \* activeLocks drops to 0.
@@ -510,15 +576,17 @@ ReclaimPendingAdvance ==
   /\ activeLocks = 0
   /\ stagedOp = "none"
   /\ ~chunkHasInStreamCommit
+  /\ compSeq = prodSeq
   /\ needsConsumerAdvance
   /\ ringConsumed' = ringWrite
   /\ needsConsumerAdvance' = FALSE
   /\ UNCHANGED <<refVal, backendVal, drEnabled, drActive, drActiveSlab, slabVal,
-                 slabLastSeq, slabInFlight, mirrorValid, mirrorVal, lockKind,
-                 nestedWritten, activeLocks, ringWrite, stagedOp, stagedVal,
-                 stagedSlot, chunkHasInStreamCommit, chunkCommittedVal,
-                 chunkSlotPinned, chunkCommittedSlab, prodSeq, compSeq, opsLeft,
-                 staleSeedFault, overwriteInFlightFault, slabReuseFault>>
+                 slabLastSeq, slabOpenChunkRef, slabSubmittedSeq, slabInFlight,
+                 mirrorValid, mirrorVal, lockKind, nestedWritten, activeLocks,
+                 ringWrite, stagedOp, stagedVal, stagedSlot,
+                 chunkHasInStreamCommit, chunkCommittedVal, chunkSlotPinned,
+                 chunkCommittedSlab, prodSeq, compSeq, opsLeft, staleSeedFault,
+                 overwriteInFlightFault, slabReuseFault>>
 
 \* Does NOT require ringConsumed = ringWrite so AllowDropOomNeedsAdvance yields
 \* a temporal liveness violation rather than deadlock.
@@ -528,6 +596,7 @@ TerminalIdle ==
   /\ activeLocks = 0
   /\ stagedOp = "none"
   /\ ~chunkHasInStreamCommit
+  /\ compSeq = prodSeq
   /\ ~needsConsumerAdvance
   /\ UNCHANGED vars
 
@@ -543,7 +612,8 @@ Next ==
   \/ \E v \in Vals : UnlockStagedCommit(v)
   \/ AbortStaged
   \/ EmitDrawToChunk
-  \/ FlushChunkAndGpuComplete
+  \/ SubmitOpenChunk
+  \/ GpuCompleteOne
   \/ ReclaimPendingAdvance
   \/ TerminalIdle
 
@@ -558,7 +628,8 @@ SpecProgress ==
        UnlockDynamicMirrorSyncFallback(v))
   /\ WF_vars(\E v \in Vals : UnlockStagedCommit(v))
   /\ WF_vars(EmitDrawToChunk)
-  /\ WF_vars(FlushChunkAndGpuComplete)
+  /\ WF_vars(SubmitOpenChunk)
+  /\ WF_vars(GpuCompleteOne)
   /\ WF_vars(ReclaimPendingAdvance)
 
 NoStaleMirrorSeed == ~staleSeedFault

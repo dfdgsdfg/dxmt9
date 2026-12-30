@@ -4,8 +4,8 @@
 [counts]
 safety = 124
 progress = 30
-counterexample = 412
-total = 566
+counterexample = 413
+total = 567
 
 [generated]
 dir = "generated"
@@ -3445,6 +3445,12 @@ expected = "Invariant NoInFlightRingOverwrite is violated"
 model = "PeDynamicMirrorAndCoalesce"
 domain = "pe"
 suffix = ".skip-exit-slab-stamp.counterexample"
+expected = "Invariant NoInFlightSlabReuse is violated"
+
+[[counterexample]]
+model = "PeDynamicMirrorAndCoalesce"
+domain = "pe"
+suffix = ".stamp-cur-seq-with-open-ref.counterexample"
 expected = "Invariant NoInFlightSlabReuse is violated"
 
 [[counterexample]]

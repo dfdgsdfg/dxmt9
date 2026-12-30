@@ -290,6 +290,40 @@ void testDirectRingLockPlanPolicy() {
         "size-ineligible buffer never uses DirectRing");
 }
 
+void testDirectRingOutgoingSlabStampSeq() {
+  using dxmt9::d3d9::generated::directRingOutgoingSlabStampSeq;
+  using dxmt9::d3d9::generated::isDirectRingRetiredSlab;
+
+  // Unreferenced in open chunk after a shared-ring commit stamps curProducerSeq
+  // so completion of that prior commit retires the slab without a +1 delay.
+  const std::uint64_t exact = directRingOutgoingSlabStampSeq(0u, 10u, false, true);
+  check(exact == 10u, "unreferenced open chunk with shared commit stamps curProducerSeq");
+  check(isDirectRingRetiredSlab(0u, 0u, false, exact, 10u),
+        "exact curProducerSeq stamp retires once prior commit completes");
+  check(!isDirectRingRetiredSlab(0u, 0u, false, exact, 9u),
+        "exact curProducerSeq stamp stays busy before prior commit completes");
+
+  // Referenced in open chunk must stamp curProducerSeq + 1.
+  const std::uint64_t openRef = directRingOutgoingSlabStampSeq(0u, 10u, true, true);
+  check(openRef == 11u, "open-chunk-referenced slab stamps curProducerSeq + 1");
+  check(!isDirectRingRetiredSlab(0u, 0u, false, openRef, 10u),
+        "open-chunk-referenced slab stays busy at curProducerSeq completion");
+  check(isDirectRingRetiredSlab(0u, 0u, false, openRef, 11u),
+        "open-chunk-referenced slab retires at curProducerSeq + 1 completion");
+
+  // Legacy non-shared commit must also stamp curProducerSeq + 1.
+  const std::uint64_t legacy = directRingOutgoingSlabStampSeq(0u, 10u, false, false);
+  check(legacy == 11u, "non-shared legacy commit stamps curProducerSeq + 1");
+  check(!isDirectRingRetiredSlab(0u, 0u, false, legacy, 10u),
+        "non-shared legacy commit stays busy at curProducerSeq completion");
+
+  // Monotonicity: never lower an existing higher retirement watermark.
+  check(directRingOutgoingSlabStampSeq(15u, 10u, false, true) == 15u,
+        "monotonic clamp preserves prior higher stamp on unreferenced path");
+  check(directRingOutgoingSlabStampSeq(15u, 10u, true, true) == 15u,
+        "monotonic clamp preserves prior higher stamp on open-ref path");
+}
+
 void testValidEndAndStagedFlushPredicates() {
   using dxmt9::d3d9::generated::advancePeBufferValidEnd;
   using dxmt9::d3d9::generated::peStagedUploadFlushRequired;
@@ -369,6 +403,7 @@ int main() {
     testDiscardPlusNoOverwriteAndReadonlyDiscardDoNotSeal();
     testDynamicMirrorLockPlanPolicy();
     testDirectRingLockPlanPolicy();
+    testDirectRingOutgoingSlabStampSeq();
     testValidEndAndStagedFlushPredicates();
     testPeStagedUploadAlignAndBounds();
   } catch (const TestFailure& error) {

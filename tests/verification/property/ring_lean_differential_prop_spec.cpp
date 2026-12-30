@@ -964,7 +964,7 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
           lLocal);
 
       const std::uint64_t sz = (i % 11 == 0) ? 0u : (rng() % (5u * 1024u * 1024u));
-      const std::uint64_t avail = rng() % (16u * 1024u * 1024u);
+      const std::uint64_t avail = rng() % (20u * 1024u * 1024u);
       const auto plan = planDirectRing(sz, avail);
       const std::string pLocal = std::to_string(plan.slabs) + " " + std::to_string(plan.vaBytes) +
                                  " " + bool01(plan.packed.packed) + " " +

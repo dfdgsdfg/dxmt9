@@ -349,6 +349,15 @@ structure PeDynamicMirrorLockPlan where
   restrictMappedToLockRange : Bool := false
   deriving Repr, DecidableEq, BEq
 
+def directRingOutgoingSlabStampSeq (prevLastUse curProducerSeq : Nat)
+    (referencedInOpenChunk lastCommitUsedSharedRing : Bool) : Nat :=
+  let needed :=
+    if referencedInOpenChunk || !lastCommitUsedSharedRing then
+      curProducerSeq + 1
+    else
+      curProducerSeq
+  if prevLastUse >= needed then prevLastUse else needed
+
 def planPeDynamicMirrorLock (alreadyMirrored : Bool) (pool usage : Nat)
     (sizeOk sharedUploadReady : Bool) (sanitizedLockFlags : Nat) : PeDynamicMirrorLockPlan :=
   let eligible :=
@@ -718,6 +727,53 @@ theorem directRing_exit_stamp_and_return_safe
   · have hGt : ¬(curSeq + 1 ≤ completedSeq) := by omega
     simp [hGt]
   · simp [hRetJ]
+
+theorem directRingOutgoingSlabStampSeq_monotone
+    (prevLastUse curSeq : Nat) (refInOpen lastShared : Bool) :
+    prevLastUse ≤ directRingOutgoingSlabStampSeq prevLastUse curSeq refInOpen lastShared := by
+  unfold directRingOutgoingSlabStampSeq
+  cases refInOpen <;> cases lastShared <;>
+    simp only [Bool.not_true, Bool.not_false, Bool.or_true, Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte] <;> split <;> omega
+
+theorem directRingOutgoingSlabStampSeq_covers_live_use
+    (prevLastUse curSeq : Nat) (refInOpen lastShared : Bool) :
+    ((refInOpen = true ∨ lastShared = false) →
+      curSeq + 1 ≤ directRingOutgoingSlabStampSeq prevLastUse curSeq refInOpen lastShared) ∧
+    (refInOpen = false → lastShared = true →
+      curSeq ≤ directRingOutgoingSlabStampSeq prevLastUse curSeq refInOpen lastShared) := by
+  unfold directRingOutgoingSlabStampSeq
+  cases refInOpen <;> cases lastShared <;>
+    simp only [Bool.not_true, Bool.not_false, Bool.or_true, Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte]
+  · exact ⟨fun _ => by split <;> omega, fun _ h => by contradiction⟩
+  · exact ⟨fun h => by rcases h with h1 | h2 <;> contradiction,
+           fun _ _ => by split <;> omega⟩
+  · exact ⟨fun _ => by split <;> omega, fun h _ => by contradiction⟩
+  · exact ⟨fun _ => by split <;> omega, fun h _ => by contradiction⟩
+
+theorem directRingOutgoingSlabStampSeq_exact_unreferenced
+    (prevLastUse curSeq : Nat) (hPrev : prevLastUse ≤ curSeq) :
+    directRingOutgoingSlabStampSeq prevLastUse curSeq false true = curSeq := by
+  unfold directRingOutgoingSlabStampSeq
+  dsimp only
+  simp only [Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+  split <;> omega
+
+theorem directRingOutgoingSlabStampSeq_blocks_inflight_open_or_legacy
+    (activeSlab prevLastUse curSeq completedSeq : Nat)
+    (refInOpen lastShared : Bool)
+    (hLive : refInOpen = true ∨ lastShared = false)
+    (hCur : completedSeq ≤ curSeq) :
+    Dxmt9Rings.RenameRing.isDirectRingRetiredSlab activeSlab activeSlab false
+      (directRingOutgoingSlabStampSeq prevLastUse curSeq refInOpen lastShared)
+      completedSeq = false := by
+  have hBound := (directRingOutgoingSlabStampSeq_covers_live_use prevLastUse curSeq
+    refInOpen lastShared).1 hLive
+  unfold Dxmt9Rings.RenameRing.isDirectRingRetiredSlab
+  have hGt : ¬(directRingOutgoingSlabStampSeq prevLastUse curSeq refInOpen lastShared ≤
+      completedSeq) := by omega
+  simp [hGt]
 
 theorem peDirectRingLock_allows_return_when_inactive
     (usage sanitizedLockFlags : Nat) (hDyn : (usage &&& kD3DUsageDynamic) ≠ 0) :

@@ -906,10 +906,10 @@ struct PackedDirectRingLayout {
 
 // @lean-extracted: Dxmt9Rings.RenameRing.preferredDirectRingSlabs
 [[nodiscard]] inline constexpr std::uint32_t preferredDirectRingSlabs(std::uint64_t size) noexcept {
-  if ((size) <= ((static_cast<std::uint64_t>(256ull) * static_cast<std::uint64_t>(1024ull)))) {
+  if ((size) <= ((static_cast<std::uint64_t>(1024ull) * static_cast<std::uint64_t>(1024ull)))) {
     return static_cast<std::uint32_t>(16ull);
   } else {
-    if ((size) <= ((static_cast<std::uint64_t>(1024ull) * static_cast<std::uint64_t>(1024ull)))) {
+    if ((size) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull)))) {
       return static_cast<std::uint32_t>(8ull);
     } else {
       return static_cast<std::uint32_t>(4ull);

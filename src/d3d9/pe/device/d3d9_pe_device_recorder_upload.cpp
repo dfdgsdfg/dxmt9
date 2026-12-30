@@ -8,6 +8,7 @@
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <cstdlib>
+#include <limits>
 #include <new>
 #include <thread>
 
@@ -589,9 +590,13 @@ HRESULT D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::Buffe
 }
 
 bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
-    std::uint64_t& outProducerSeq, std::uint64_t& outCompletedProducerSeq) noexcept {
+    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint64_t& outProducerSeq,
+    std::uint64_t& outCompletedProducerSeq, bool& outOpenChunkReferencesBuffer,
+    bool& outLastCommitUsedSharedRing) noexcept {
   outProducerSeq = 0u;
   outCompletedProducerSeq = 0u;
+  outOpenChunkReferencesBuffer = true;
+  outLastCommitUsedSharedRing = false;
   if (!semanticRecorderState_ || !dev_) {
     return false;
   }
@@ -608,21 +613,43 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   }
   outProducerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
   outCompletedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
+  bool hasPendingStagedRef = false;
+  if (buffer.valid()) {
+    for (const auto& r : state.peStagedUploadRanges) {
+      if (r.objectId == buffer.identity.objectId && r.generation == buffer.identity.generation) {
+        hasPendingStagedRef = true;
+        break;
+      }
+    }
+  }
+  const auto* const owner = semanticBatchOwner();
+  outOpenChunkReferencesBuffer =
+      !owner || !buffer.valid() || owner->referencesBuffer(buffer) || hasPendingStagedRef;
+  outLastCommitUsedSharedRing = state.lastCommitUsedSharedCommandRing;
   return true;
 }
 
 HRESULT D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                       std::uint32_t slabIndex) noexcept {
+                                                       std::uint32_t slabIndex,
+                                                       std::uint64_t* outSwitchChunkSeq) noexcept {
   if (!semanticRecorderState_ || !buffer.valid() || slabIndex >= D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
     return D3DERR_DEVICELOST;
   }
   auto& state = *semanticRecorderState_;
+  auto recordSwitchChunkSeq = [&]() noexcept {
+    if (outSwitchChunkSeq != nullptr) {
+      auto* cmdHdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
+      *outSwitchChunkSeq = cmdHdr ? (__atomic_load_n(&cmdHdr->producerSeq, __ATOMIC_ACQUIRE) + 1u)
+                                  : std::numeric_limits<std::uint64_t>::max();
+    }
+  };
   if (!state.peStagedUploadRanges.empty()) {
     auto& last = state.peStagedUploadRanges.back();
     if ((last.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u && last.size == 0u &&
         last.objectId == buffer.identity.objectId &&
         last.generation == buffer.identity.generation) {
       last.srcOffset = slabIndex;
+      recordSwitchChunkSeq();
       return S_OK;
     }
   }
@@ -639,6 +666,7 @@ HRESULT D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::Bu
   } catch (...) {
     return E_OUTOFMEMORY;
   }
+  recordSwitchChunkSeq();
   return S_OK;
 }
 

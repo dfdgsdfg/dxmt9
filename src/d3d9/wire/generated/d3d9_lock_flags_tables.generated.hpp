@@ -669,6 +669,16 @@ enum class ProviderBufferReadSource : std::uint8_t {
   }
 }
 
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.directRingOutgoingSlabStampSeq
+[[nodiscard]] inline constexpr std::uint64_t directRingOutgoingSlabStampSeq(std::uint64_t prevLastUse, std::uint64_t curProducerSeq, bool referencedInOpenChunk, bool lastCommitUsedSharedRing) noexcept {
+  const auto needed_0 = ((((referencedInOpenChunk) || ((!(lastCommitUsedSharedRing))))) ? ((static_cast<std::uint64_t>(curProducerSeq) + static_cast<std::uint64_t>(1ull))) : (curProducerSeq));
+  if ((prevLastUse) >= (needed_0)) {
+    return static_cast<std::uint64_t>(prevLastUse);
+  } else {
+    return static_cast<std::uint64_t>(needed_0);
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
 [[nodiscard]] inline constexpr PeDynamicMirrorLockPlan planPeDynamicMirrorLock(bool alreadyMirrored, std::uint32_t pool, std::uint32_t usage, bool sizeOk, bool sharedUploadReady, std::uint32_t sanitizedLockFlags) noexcept {
   const auto eligible_0 = ((((((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))) && (sizeOk))) && (sharedUploadReady));

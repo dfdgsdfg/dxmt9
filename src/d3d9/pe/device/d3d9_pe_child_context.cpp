@@ -88,13 +88,18 @@ HRESULT D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::
                 : D3DERR_DEVICELOST;
 }
 bool D3D9PeBufferContext::QueryDirectRingCommandSeqsForChild(
-    std::uint64_t& outProducerSeq, std::uint64_t& outCompletedProducerSeq) noexcept {
-  return device &&
-         device->QueryDirectRingCommandSeqsForChild(outProducerSeq, outCompletedProducerSeq);
+    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint64_t& outProducerSeq,
+    std::uint64_t& outCompletedProducerSeq, bool& outOpenChunkReferencesBuffer,
+    bool& outLastCommitUsedSharedRing) noexcept {
+  return device && device->QueryDirectRingCommandSeqsForChild(
+                       buffer, outProducerSeq, outCompletedProducerSeq,
+                       outOpenChunkReferencesBuffer, outLastCommitUsedSharedRing);
 }
 HRESULT D3D9PeBufferContext::CommitDirectSlabSwitchForChild(
-    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint32_t slabIndex) noexcept {
-  return device ? device->CommitDirectSlabSwitchForChild(buffer, slabIndex) : D3DERR_DEVICELOST;
+    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint32_t slabIndex,
+    std::uint64_t* outSwitchChunkSeq) noexcept {
+  return device ? device->CommitDirectSlabSwitchForChild(buffer, slabIndex, outSwitchChunkSeq)
+                : D3DERR_DEVICELOST;
 }
 HRESULT D3D9PeBufferContext::FlushStagedBufferUploadsIfPendingForChild() noexcept {
   return device ? device->FlushStagedBufferUploadsIfPendingForChild() : S_OK;
