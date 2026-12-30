@@ -955,7 +955,9 @@ bound_sources = [
   "src/d3d9/wire/d3d9_shared_upload_ring.hpp",
   "src/d3d9/wire/d3d9_uma_const_ring.hpp",
   "src/dxmt9/metal/abi/dxmt9_bump_ring_policy.hpp",
+  "src/dxmt9/metal/abi/dxmt9_deferred_cb_policy.hpp",
   "src/dxmt9/resources/policy/dxmt9_managed_mutation_lease.hpp",
+  "src/d3d9/pe/recorder/d3d9_pe_command_prefix.hpp",
 ]
 verification_tests = ["dxmt9-ring-lean-differential-spec"]
 gpu_oracles = ["dxmt9-pe-const-cut-and-uma-ring-prop-spec"]

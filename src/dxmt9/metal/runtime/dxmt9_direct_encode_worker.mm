@@ -5,6 +5,7 @@
 #include "config/runtime_config.hpp"
 #include "dxmt9/assert.hpp"
 #include "log/log.hpp"
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal/abi/dxmt9_direct_wire_query_adapter.hpp"
 #include "metal/abi/dxmt9_progress_ledger.hpp"
 #include "metal/abi/dxmt9_query_policy.hpp"
@@ -92,13 +93,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
   resources::BufferUseStampBatch markSnaps;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0, lastCommittedPresentOrdinal = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
-  constexpr std::uint32_t kMaxChunksPerCb = 64u;
-  constexpr std::uint32_t kMaxPassesPerCb = 64u;
-  constexpr std::uint32_t kEarlyKickPasses = 12u;
+  constexpr std::uint32_t kMaxChunksPerCb = direct_wire::kDeferredCbMaxChunks;
+  constexpr std::uint32_t kMaxPassesPerCb = direct_wire::kDeferredCbMaxPasses;
   constexpr std::uint32_t kMaxGpuInFlightPresents = 2u;
-  constexpr std::uint32_t kMaxInPassQueriesPerCb = 256u;
-  constexpr std::uint32_t kDeferredCbTimeoutMs = 3u;
-  constexpr std::uint32_t kDeferredCbOpenPassTimeoutMs = 8u;
+  constexpr std::uint32_t kMaxInPassQueriesPerCb = direct_wire::kDeferredCbMaxInPassQueries;
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();
@@ -225,7 +223,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const auto dequeueStart = perf::PresentWork::start(work);
     if (lastDeferredSeq != 0 || ops.hasActiveCommandBuffer()) {
       const std::uint32_t waitTimeoutMs =
-          ops.hasOpenRenderPass() ? kDeferredCbOpenPassTimeoutMs : kDeferredCbTimeoutMs;
+          direct_wire::deferredCbWaitTimeoutMs(lastDeferredSeq != 0u, ops.hasOpenRenderPass());
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
           item, std::chrono::milliseconds(waitTimeoutMs), lastDeferredSeq);
       if (work) {
@@ -648,11 +646,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
         ++chunksInOpenCb;
         passesInOpenCb += result.openedPasses;
         inPassQueriesInOpenCb += result.inPassQueryIssues;
-        if (inPassQueriesInOpenCb >= kMaxInPassQueriesPerCb ||
-            (!encoder.state().passOpen && kEarlyKickPasses != 0u &&
-             passesInOpenCb >= kEarlyKickPasses && inPassQueriesInOpenCb == 0u &&
-             !directEncodeQueue_.hasNextWireChunkReady() &&
-             !hasInFlightGpuPresents(lastCommittedPresentOrdinal))) {
+        if (direct_wire::classifyDeferredCbPostChunkAction(
+                encoder.state().passOpen, passesInOpenCb, inPassQueriesInOpenCb,
+                directEncodeQueue_.hasNextWireChunkReady(),
+                hasInFlightGpuPresents(lastCommittedPresentOrdinal)) !=
+            direct_wire::DeferredCbPostChunkAction::KeepOpen) {
           if (!flushDeferred()) return;
         }
       } else {

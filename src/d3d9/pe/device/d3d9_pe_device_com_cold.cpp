@@ -578,13 +578,14 @@ void D3D9DeviceImpl::logCommandStats() const noexcept {
   const auto& stats = semanticRecorderState_->commandStats;
   dxmt9DeviceInfoLog(
       "command_stream presents=%llu prefixes=%llu prefix_checks=%llu "
-      "prefix_busy=%llu prefix_grouped=%llu const_written=%llu "
+      "prefix_busy=%llu prefix_grouped=%llu prefix_cpu_bound=%llu const_written=%llu "
       "const_reserved=%llu const_filtered=%llu up_shared=%llu up_inline=%llu",
       static_cast<unsigned long long>(semanticRecorderState_->wirePresentOrdinal),
       static_cast<unsigned long long>(stats.prefixPublications),
       static_cast<unsigned long long>(stats.prefixChecks),
       static_cast<unsigned long long>(stats.prefixBusy),
       static_cast<unsigned long long>(stats.prefixGrouped),
+      static_cast<unsigned long long>(stats.prefixCpuBound),
       static_cast<unsigned long long>(stats.constBytesWritten),
       static_cast<unsigned long long>(stats.constBytesReserved),
       static_cast<unsigned long long>(stats.constBytesFiltered),

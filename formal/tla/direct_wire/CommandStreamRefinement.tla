@@ -23,7 +23,7 @@ Init ==
              original |-> TRUE, oldStamp |-> FALSE]
   \/ /\ lane = "Prefix"
      /\ s = [first |-> TRUE, group |-> FALSE, cuts |-> 0, bad |-> FALSE,
-             serial |-> <<>>, sent |-> <<>>, pending |-> <<>>]
+             cpuStreak |-> 0, serial |-> <<>>, sent |-> <<>>, pending |-> <<>>]
   \/ /\ lane = "Repeat"
      /\ s = [valid |-> FALSE, binding |-> 0, cached |-> 0, base |-> 0, bad |-> FALSE]
   \/ /\ lane = "Constants"
@@ -71,12 +71,18 @@ MappingSound == lane # "Mapping" \/
 
 Prefix ==
   /\ lane = "Prefix"
-  /\ \/ /\ Len(s.serial) < 5
+  /\ \/ /\ s.serial = <<>> /\ s.cpuStreak < 2
+        /\ s' = [s EXCEPT !.cpuStreak = @ + 1]
+     \/ /\ s.serial = <<>> /\ s.cpuStreak > 0
+        /\ s' = [s EXCEPT !.cpuStreak = 0]
+     \/ /\ Len(s.serial) < 5
         /\ \E r \in Bits, idle \in BOOLEAN :
-             LET cut == (s.first \/ Mutation = "EveryWriter") /\ idle /\
+             LET allowCpu == s.cpuStreak < 2 \/ Mutation = "IgnoreCpuBound"
+                 cut == (s.first \/ Mutation = "EveryWriter") /\ idle /\ allowCpu /\
                         Len(s.pending) = 1 /\ (~s.group \/ Mutation = "SplitGroup")
              IN s' = [s EXCEPT
-               !.serial = Append(@, r), !.bad = cut /\ s.group,
+               !.serial = Append(@, r),
+               !.bad = @ \/ (cut /\ s.group) \/ (cut /\ s.cpuStreak >= 2),
                !.cuts = IF cut THEN @ + 1 ELSE @, !.first = @ /\ ~cut,
                !.sent = IF cut THEN @ \o s.pending ELSE @,
                !.pending = IF cut THEN <<r>> ELSE Append(@, r)]

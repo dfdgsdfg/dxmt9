@@ -1,6 +1,7 @@
 import Dxmt9Semantics
 import Dxmt9Lifetime.Lifetime
 import Dxmt9Rings.BumpRingPolicy
+import Dxmt9Rings.CommandRing
 import Dxmt9Rings.RenameRing
 import Dxmt9Pass.PassAndBarrier
 import Dxmt9State.BindingShadow
@@ -898,6 +899,16 @@ def emitStateTablesHeader : String :=
         as "shouldFlushOrderedManagedPatchBeforeSlot"
         (patchAfterProducerSeq : "std::uint64_t", nextSlotSeq : "std::uint64_t") -> "bool"
         wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.deferredCbWaitTimeoutMs
+        as "deferredCbWaitTimeoutMs"
+        (hasDeferredChunk : "bool", hasOpenRenderPass : "bool") -> "std::uint32_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode
+        as "classifyDeferredCbPostChunkActionCode"
+        (passOpen : "bool", passesInOpenCb : "std::uint32_t",
+         inPassQueriesInOpenCb : "std::uint32_t", hasNextWireChunkReady : "bool",
+         hasInFlightGpuPresents : "bool") -> "std::uint8_t"
     , ""
     , "}  // namespace dxmt9::convert::generated"
     ]

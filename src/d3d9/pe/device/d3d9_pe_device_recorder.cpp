@@ -782,6 +782,7 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
     semanticRecorderState_->chunkHasInStreamUploadCommit = false;
     semanticRecorderState_->firstWriterAfterPresent = false;
+    semanticRecorderState_->prefixCadence.clearPendingSample();
     semanticRecorderState_->occlusionHintBudget.onWriterClosed(false);
     semanticRecorderState_->chunkUsedPayloadFirst = false;
   }
@@ -869,6 +870,8 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;
     if (hasPresent) {
+      sr->prefixCadence.snapshotBeforePresentPublish(
+          __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_ACQUIRE));
       __atomic_store_n(&hdr->producerPresentOrdinal, sr->wirePresentOrdinal + 1u, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
@@ -1331,6 +1334,8 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     if (semanticRecorderState_) {
       semanticRecorderState_->firstWriterAfterPresent = publishedPresent;
       if (publishedPresent) {
+        semanticRecorderState_->prefixCadence.onPresentPublished(
+            semanticRecorderState_->wirePresentOrdinal);
         endStBindingPinEpoch();
         const std::uint64_t frameOrdinal = ++semanticRecorderState_->wirePresentOrdinal;
         if (dxmt9::d3d9::pe::peHotKnobs.perfFrameSampling) {

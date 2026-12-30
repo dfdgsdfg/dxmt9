@@ -953,4 +953,30 @@ struct PackedDirectRingLayout {
   return ((patchAfterProducerSeq) < (nextSlotSeq));
 }
 
+// @lean-extracted: Dxmt9Rings.CommandRing.deferredCbWaitTimeoutMs
+[[nodiscard]] inline constexpr std::uint32_t deferredCbWaitTimeoutMs(bool hasDeferredChunk, bool hasOpenRenderPass) noexcept {
+  if (!(hasDeferredChunk)) {
+    return static_cast<std::uint32_t>(3u);
+  } else {
+    if (hasOpenRenderPass) {
+      return static_cast<std::uint32_t>(48u);
+    } else {
+      return static_cast<std::uint32_t>(16u);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode
+[[nodiscard]] inline constexpr std::uint8_t classifyDeferredCbPostChunkActionCode(bool passOpen, std::uint32_t passesInOpenCb, std::uint32_t inPassQueriesInOpenCb, bool hasNextWireChunkReady, bool hasInFlightGpuPresents) noexcept {
+  if ((inPassQueriesInOpenCb) >= (256u)) {
+    return static_cast<std::uint8_t>(1u);
+  } else {
+    if (((((((((!(passOpen))) && (((passesInOpenCb) >= (12u))))) && (((inPassQueriesInOpenCb) == (0u))))) && ((!(hasNextWireChunkReady))))) && ((!(hasInFlightGpuPresents)))) {
+      return static_cast<std::uint8_t>(2u);
+    } else {
+      return static_cast<std::uint8_t>(0u);
+    }
+  }
+}
+
 }  // namespace dxmt9::convert::generated

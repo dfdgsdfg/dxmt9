@@ -355,6 +355,41 @@ private def handleLine (cmdState : CommandRing.State) (line : String) :
           (cmdState, some (boolTo01 (RenameRing.shouldFlushOrderedManagedPatchBeforeSlot afterSeq nextSeq)))
         | _, _ => (cmdState, some "error bad_args")
       else (cmdState, some "error bad_args")
+    | "cmd_prefix_streak" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some streak, some prevSub, some comp =>
+          (cmdState, some s!"{CommandRing.stepPrefixGpuIdleStreak streak prevSub comp}")
+        | _, _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
+    | "cmd_prefix_pub" =>
+      if toks.size == 11 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]!, parseNat? toks[6]!,
+              parseNat? toks[7]!, parseNat? toks[8]!, parseNat? toks[9]!,
+              parseNat? toks[10]! with
+        | some first, some recs, some grouped, some sleeping, some failed,
+          some prod, some cons, some subPres, some compPres, some streak =>
+          (cmdState, some (boolTo01 (CommandRing.shouldPublishCommandPrefix
+            (first != 0) recs (grouped != 0) (sleeping != 0) (failed != 0)
+            prod cons subPres compPres streak)))
+        | _, _, _, _, _, _, _, _, _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
+    | "cmd_def_timeout" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some hasDef, some openPass =>
+          (cmdState, some s!"{CommandRing.deferredCbWaitTimeoutMs (hasDef != 0) (openPass != 0)}")
+        | _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
+    | "cmd_def_post" =>
+      if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]! with
+        | some passOpen, some passes, some queries, some hasNext, some hasInFlight =>
+          (cmdState, some s!"{CommandRing.classifyDeferredCbPostChunkActionCode (passOpen != 0) passes queries (hasNext != 0) (hasInFlight != 0)}")
+        | _, _, _, _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
     | _ => (cmdState, some "error unknown_cmd")
 
 def main : IO Unit := do

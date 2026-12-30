@@ -4,8 +4,8 @@
 [counts]
 safety = 124
 progress = 30
-counterexample = 415
-total = 569
+counterexample = 417
+total = 571
 
 [generated]
 dir = "generated"
@@ -308,7 +308,6 @@ scope = "Shared PE/Unix command ring head/tail ownership and wraparound safety."
 [[model]]
 name = "SharedCommandRingDoorbell"
 domain = "rings"
-unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
 axis = "command_ring"
 refines = "SharedCommandRing"
 scope = "Doorbell signaling eliminating lost wakeups on SharedCommandRing."
@@ -1900,6 +1899,12 @@ suffix = ".reach-third-publish-before-retire.counterexample"
 expected = "Invariant NoThirdPublishBeforeGpuRetire is violated"
 
 [[counterexample]]
+model = "SharedCommandRingDoorbell"
+domain = "rings"
+suffix = ".open-pass-short-timeout.counterexample"
+expected = "Invariant NoPrematureOpenPassSplit is violated"
+
+[[counterexample]]
 model = "VsConstantBankSplit"
 domain = "pipeline"
 suffix = ".skip-epoch-invalidation.counterexample"
@@ -2755,6 +2760,12 @@ expected = "Invariant PrefixSound is violated"
 model = "CommandStreamRefinement"
 domain = "direct_wire"
 suffix = ".split-group.counterexample"
+expected = "Invariant PrefixSound is violated"
+
+[[counterexample]]
+model = "CommandStreamRefinement"
+domain = "direct_wire"
+suffix = ".ignore-cpu-bound.counterexample"
 expected = "Invariant PrefixSound is violated"
 
 [[counterexample]]

@@ -1,5 +1,6 @@
 // CommandStreamRefinement. The serial oracle never skips a shader read,
 // reuses a live backing, or carries parameters from the preceding draw.
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal/abi/dxmt9_direct_wire_predicates.hpp"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
 #include "pe/recorder/d3d9_pe_command_prefix.hpp"
@@ -42,15 +43,67 @@ void testPrefix() {
   for (unsigned facts = 0; facts < 32u; ++facts) {
     for (unsigned n : {0u, 511u, 512u, 513u, 2047u}) {
       for (unsigned inFlight : {0u, 1u, 2u}) {
-        const auto cut =
-            shouldPublishCommandPrefix(facts & 1u, n, facts & 2u, facts & 4u, facts & 8u, 8u,
-                                       facts & 16u ? 7u : 8u, 4u + inFlight, 4u);
-        check(cut == (facts == 5u && n == 512u && inFlight == 0u));
+        for (unsigned cpuStreak : {0u, 1u, 2u, 3u}) {
+          const auto cut =
+              shouldPublishCommandPrefix(facts & 1u, n, facts & 2u, facts & 4u, facts & 8u, 8u,
+                                         facts & 16u ? 7u : 8u, 4u + inFlight, 4u, cpuStreak);
+          check(cut == (facts == 5u && n == 512u && inFlight == 0u &&
+                        cpuStreak < kPrefixCpuBoundSuppressStreak));
+        }
       }
     }
   }
   // Underflow-safe (completed ahead of submitted).
-  check(shouldPublishCommandPrefix(true, 512u, false, true, false, 8u, 8u, 3u, 5u));
+  check(shouldPublishCommandPrefix(true, 512u, false, true, false, 8u, 8u, 3u, 5u, 0u));
+  check(!shouldPublishCommandPrefix(true, 512u, false, true, false, 8u, 8u, 3u, 5u, 2u));
+
+  // PeCommandPrefixCadence: frame-0 stays 0, 2 idle presents suppress, busy resets.
+  PeCommandPrefixCadence cadence;
+  cadence.snapshotBeforePresentPublish(0u);
+  cadence.onPresentPublished(0u);
+  check(cadence.consecutiveGpuIdlePresents == 0u && !cadence.isCpuBoundSuppressed());
+  cadence.snapshotBeforePresentPublish(1u);
+  cadence.onPresentPublished(1u);
+  check(cadence.consecutiveGpuIdlePresents == 1u && !cadence.isCpuBoundSuppressed());
+  cadence.snapshotBeforePresentPublish(2u);
+  cadence.onPresentPublished(2u);
+  check(cadence.consecutiveGpuIdlePresents == 2u && cadence.isCpuBoundSuppressed());
+  cadence.snapshotBeforePresentPublish(3u);
+  cadence.onPresentPublished(3u);
+  check(cadence.consecutiveGpuIdlePresents == 2u && cadence.isCpuBoundSuppressed());
+  cadence.snapshotBeforePresentPublish(3u);
+  cadence.onPresentPublished(4u);
+  check(cadence.consecutiveGpuIdlePresents == 0u && !cadence.isCpuBoundSuppressed());
+  cadence.snapshotBeforePresentPublish(5u);
+  cadence.clearPendingSample();
+  cadence.onPresentPublished(5u);
+  check(cadence.consecutiveGpuIdlePresents == 0u && !cadence.isCpuBoundSuppressed());
+  cadence.snapshotBeforePresentPublish(6u);
+  cadence.onPresentPublished(6u);
+  cadence.reset();
+  check(cadence.consecutiveGpuIdlePresents == 0u && !cadence.pendingSampleValid);
+}
+
+void testDeferredCbPolicy() {
+  check(direct_wire::deferredCbWaitTimeoutMs(false, false) == 3u);
+  check(direct_wire::deferredCbWaitTimeoutMs(false, true) == 3u);
+  check(direct_wire::deferredCbWaitTimeoutMs(true, false) == 16u);
+  check(direct_wire::deferredCbWaitTimeoutMs(true, true) == 48u);
+
+  check(direct_wire::classifyDeferredCbPostChunkAction(true, 64u, 256u, true, true) ==
+        direct_wire::DeferredCbPostChunkAction::FlushQueryCap);
+  check(direct_wire::classifyDeferredCbPostChunkAction(false, 0u, 256u, false, false) ==
+        direct_wire::DeferredCbPostChunkAction::FlushQueryCap);
+  check(direct_wire::classifyDeferredCbPostChunkAction(true, 32u, 0u, false, false) ==
+        direct_wire::DeferredCbPostChunkAction::KeepOpen);
+  check(direct_wire::classifyDeferredCbPostChunkAction(false, 12u, 0u, false, false) ==
+        direct_wire::DeferredCbPostChunkAction::FlushEarlyKick);
+  check(direct_wire::classifyDeferredCbPostChunkAction(false, 12u, 0u, true, false) ==
+        direct_wire::DeferredCbPostChunkAction::KeepOpen);
+  check(direct_wire::classifyDeferredCbPostChunkAction(false, 12u, 0u, false, true) ==
+        direct_wire::DeferredCbPostChunkAction::KeepOpen);
+  check(direct_wire::classifyDeferredCbPostChunkAction(false, 11u, 0u, false, false) ==
+        direct_wire::DeferredCbPostChunkAction::KeepOpen);
 }
 
 void testRepeatAndCounters() {
@@ -245,6 +298,7 @@ void testSnapshotRing(std::mt19937& random) {
 int main() {
   std::mt19937 random(0x61ea12u);
   testPrefix();
+  testDeferredCbPolicy();
   testRepeatAndCounters();
   testLiveConstants(random);
   testSlabs(random);

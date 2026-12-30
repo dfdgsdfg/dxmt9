@@ -804,10 +804,13 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
               __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u,
               __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u, sr.sharedCommandRingSeqToken,
               __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE), sr.wirePresentOrdinal,
-              __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_ACQUIRE));
+              __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_ACQUIRE),
+              sr.prefixCadence.consecutiveGpuIdlePresents);
           if (!prefix && knobs.perfCounters) {
             if (sr.occlusionHintBudget.groupPending())
               ++sr.commandStats.prefixGrouped;
+            else if (sr.prefixCadence.isCpuBoundSuppressed())
+              ++sr.commandStats.prefixCpuBound;
             else
               ++sr.commandStats.prefixBusy;
           }

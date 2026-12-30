@@ -37,10 +37,12 @@
  *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS EnableDekkerRecheck, EnableFlushDekkerRecheck, RequireBarrierIngest
+CONSTANTS EnableDekkerRecheck, EnableFlushDekkerRecheck, RequireBarrierIngest,
+          EnableOpenPassLongTimeout
 ASSUME EnableDekkerRecheck \in BOOLEAN
 ASSUME EnableFlushDekkerRecheck \in BOOLEAN
 ASSUME RequireBarrierIngest \in BOOLEAN
+ASSUME EnableOpenPassLongTimeout \in BOOLEAN
 
 NumSlots == 2
 MaxSeq == 4
@@ -61,12 +63,15 @@ VARIABLES
   barrierSawGap,
   requestedFlushSeq,
   ackFlushSeq,
-  deferredOpen
+  deferredOpen,
+  deferredPassOpen,
+  waitPhase,
+  prematureOpenPassSplit
 
 vars == <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
           consumerSleeping, doorbellPending, encodeQueue, workerPc,
           lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
-          deferredOpen>>
+          deferredOpen, deferredPassOpen, waitPhase, prematureOpenPassSplit>>
 
 Init ==
   /\ slotState = [s \in Slots |-> "Free"]
@@ -83,6 +88,9 @@ Init ==
   /\ requestedFlushSeq = 0
   /\ ackFlushSeq = 0
   /\ deferredOpen = FALSE
+  /\ deferredPassOpen = FALSE
+  /\ waitPhase = "None"
+  /\ prematureOpenPassSplit = FALSE
 
 TypeOK ==
   /\ slotState \in [Slots -> {"Free", "Published"}]
@@ -103,6 +111,10 @@ TypeOK ==
   /\ requestedFlushSeq <= producerSeq
   /\ ackFlushSeq <= requestedFlushSeq
   /\ deferredOpen \in BOOLEAN
+  /\ deferredPassOpen \in BOOLEAN
+  /\ waitPhase \in {"None", "Short", "Long"}
+  /\ prematureOpenPassSplit \in BOOLEAN
+  /\ ~deferredOpen => (~deferredPassOpen /\ waitPhase = "None")
 
 PePublish ==
   /\ producerSeq < MaxSeq
@@ -115,7 +127,8 @@ PePublish ==
         /\ doorbellPending' = (doorbellPending \/ consumerSleeping)
         /\ UNCHANGED <<consumerSeq, completedSeq, consumerSleeping, encodeQueue,
                        workerPc, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
-                       ackFlushSeq, deferredOpen>>
+                       ackFlushSeq, deferredOpen, deferredPassOpen, waitPhase,
+                       prematureOpenPassSplit>>
 
 PeRequestFlush ==
   /\ producerSeq > requestedFlushSeq
@@ -123,7 +136,8 @@ PeRequestFlush ==
   /\ doorbellPending' = (doorbellPending \/ consumerSleeping)
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  consumerSleeping, encodeQueue, workerPc, lastIngestedSeq,
-                 barrierSawGap, ackFlushSeq, deferredOpen>>
+                 barrierSawGap, ackFlushSeq, deferredOpen, deferredPassOpen,
+                 waitPhase, prematureOpenPassSplit>>
 
 WorkerIngest ==
   /\ workerPc = "Idle"
@@ -138,9 +152,11 @@ WorkerIngest ==
         /\ consumerSeq' = nextSeq
         /\ lastIngestedSeq' = nextSeq
         /\ deferredOpen' = TRUE
+        /\ deferredPassOpen' \in BOOLEAN
+        /\ waitPhase' = "None"
         /\ UNCHANGED <<slotSeq, producerSeq, completedSeq, consumerSleeping,
                        doorbellPending, workerPc, barrierSawGap, requestedFlushSeq,
-                       ackFlushSeq>>
+                       ackFlushSeq, prematureOpenPassSplit>>
 
 WorkerSyncFlush ==
   /\ workerPc = "Idle"
@@ -148,9 +164,12 @@ WorkerSyncFlush ==
   /\ consumerSeq >= requestedFlushSeq
   /\ ackFlushSeq' = requestedFlushSeq
   /\ deferredOpen' = FALSE
+  /\ deferredPassOpen' = FALSE
+  /\ waitPhase' = "None"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  consumerSleeping, doorbellPending, encodeQueue, workerPc,
-                 lastIngestedSeq, barrierSawGap, requestedFlushSeq>>
+                 lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+                 prematureOpenPassSplit>>
 
 WorkerSeeEmpty ==
   /\ workerPc = "Idle"
@@ -159,7 +178,8 @@ WorkerSeeEmpty ==
   /\ workerPc' = "SawEmpty"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  consumerSleeping, doorbellPending, encodeQueue, lastIngestedSeq,
-                 barrierSawGap, requestedFlushSeq, ackFlushSeq, deferredOpen>>
+                 barrierSawGap, requestedFlushSeq, ackFlushSeq, deferredOpen,
+                 deferredPassOpen, waitPhase, prematureOpenPassSplit>>
 
 WorkerArmSleep ==
   /\ workerPc = "SawEmpty"
@@ -167,7 +187,8 @@ WorkerArmSleep ==
   /\ workerPc' = "ArmSleep"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
-                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
+                 requestedFlushSeq, ackFlushSeq, deferredOpen, deferredPassOpen,
+                 waitPhase, prematureOpenPassSplit>>
 
 WorkerRecheckOrSleep ==
   /\ workerPc = "ArmSleep"
@@ -179,7 +200,8 @@ WorkerRecheckOrSleep ==
             /\ workerPc' = "Sleeping"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
-                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
+                 requestedFlushSeq, ackFlushSeq, deferredOpen, deferredPassOpen,
+                 waitPhase, prematureOpenPassSplit>>
 
 WorkerWake ==
   /\ workerPc = "Sleeping"
@@ -187,9 +209,35 @@ WorkerWake ==
   /\ consumerSleeping' = FALSE
   /\ doorbellPending' = FALSE
   /\ workerPc' = "Idle"
+  /\ waitPhase' = "None"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  encodeQueue, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
-                 ackFlushSeq, deferredOpen>>
+                 ackFlushSeq, deferredOpen, deferredPassOpen, prematureOpenPassSplit>>
+
+WorkerTimeoutAdvance ==
+  /\ workerPc = "Sleeping"
+  /\ deferredOpen
+  /\ waitPhase \in {"None", "Short"}
+  /\ waitPhase' = IF waitPhase = "None" THEN "Short" ELSE "Long"
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 consumerSleeping, doorbellPending, encodeQueue, workerPc,
+                 lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
+                 deferredOpen, deferredPassOpen, prematureOpenPassSplit>>
+
+WorkerTimeoutFlush ==
+  /\ workerPc = "Sleeping"
+  /\ deferredOpen
+  /\ ( (~deferredPassOpen /\ waitPhase \in {"Short", "Long"})
+    \/ (deferredPassOpen /\ (waitPhase = "Long" \/ (~EnableOpenPassLongTimeout /\ waitPhase = "Short"))) )
+  /\ deferredOpen' = FALSE
+  /\ deferredPassOpen' = FALSE
+  /\ waitPhase' = "None"
+  /\ consumerSleeping' = FALSE
+  /\ workerPc' = "Idle"
+  /\ prematureOpenPassSplit' = (prematureOpenPassSplit \/ (deferredPassOpen /\ waitPhase = "Short"))
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
+                 doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
+                 requestedFlushSeq, ackFlushSeq>>
 
 GpuRetire ==
   /\ Len(encodeQueue) > 0
@@ -200,14 +248,16 @@ GpuRetire ==
         /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq,
                        consumerSleeping, doorbellPending, workerPc,
                        lastIngestedSeq, barrierSawGap, requestedFlushSeq,
-                       ackFlushSeq, deferredOpen>>
+                       ackFlushSeq, deferredOpen, deferredPassOpen, waitPhase,
+                       prematureOpenPassSplit>>
 
 BarrierAction ==
   /\ RequireBarrierIngest => (consumerSeq = producerSeq)
   /\ barrierSawGap' = (barrierSawGap \/ (consumerSeq < producerSeq))
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, completedSeq,
                  consumerSleeping, doorbellPending, encodeQueue, workerPc,
-                 lastIngestedSeq, requestedFlushSeq, ackFlushSeq, deferredOpen>>
+                 lastIngestedSeq, requestedFlushSeq, ackFlushSeq, deferredOpen,
+                 deferredPassOpen, waitPhase, prematureOpenPassSplit>>
 
 Next ==
   \/ PePublish
@@ -218,6 +268,8 @@ Next ==
   \/ WorkerArmSleep
   \/ WorkerRecheckOrSleep
   \/ WorkerWake
+  \/ WorkerTimeoutAdvance
+  \/ WorkerTimeoutFlush
   \/ GpuRetire
   \/ BarrierAction
 
@@ -247,6 +299,8 @@ NoLostFlushWakeup ==
 
 NoBarrierBypass == ~barrierSawGap
 
+NoPrematureOpenPassSplit == ~prematureOpenPassSplit
+
 Safety ==
   /\ TypeOK
   /\ StrictFifoIngestion
@@ -254,14 +308,18 @@ Safety ==
   /\ NoLostWakeup
   /\ NoLostFlushWakeup
   /\ NoBarrierBypass
+  /\ NoPrematureOpenPassSplit
 
 FairSpec ==
   /\ Spec
   /\ WF_vars(WorkerIngest)
   /\ WF_vars(WorkerSyncFlush)
+  /\ WF_vars(WorkerSeeEmpty)
   /\ WF_vars(WorkerArmSleep)
   /\ WF_vars(WorkerRecheckOrSleep)
   /\ WF_vars(WorkerWake)
+  /\ WF_vars(WorkerTimeoutAdvance)
+  /\ WF_vars(WorkerTimeoutFlush)
   /\ WF_vars(GpuRetire)
 
 PublishedEventuallyIngested ==
@@ -270,4 +328,7 @@ PublishedEventuallyIngested ==
 FlushEventuallyAcked ==
   \A n \in 1..MaxSeq :
     (deferredOpen /\ requestedFlushSeq >= n) ~> (~deferredOpen \/ ackFlushSeq >= n)
+
+DeferredEventuallyFlushed ==
+  deferredOpen ~> ~deferredOpen
 ====

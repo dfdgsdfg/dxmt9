@@ -184,6 +184,28 @@ struct RingReserveResult {
   return ((((((failStop) == (0u))) && (((slotCount) >= (2u))))) && (((slotState) == (0u))));
 }
 
+// @lean-extracted: Dxmt9Rings.CommandRing.stepPrefixGpuIdleStreak
+[[nodiscard]] inline constexpr std::uint32_t stepPrefixGpuIdleStreak(std::uint32_t streak, std::uint64_t prevSubmittedPresent, std::uint64_t completedPresent) noexcept {
+  if ((prevSubmittedPresent) == (0ull)) {
+    return static_cast<std::uint32_t>(0ull);
+  } else {
+    if ((completedPresent) >= (prevSubmittedPresent)) {
+      if ((streak) < (2ull)) {
+        return static_cast<std::uint32_t>((static_cast<std::uint64_t>(streak) + static_cast<std::uint64_t>(1ull)));
+      } else {
+        return static_cast<std::uint32_t>(2ull);
+      }
+    } else {
+      return static_cast<std::uint32_t>(0ull);
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Rings.CommandRing.shouldPublishCommandPrefix
+[[nodiscard]] inline constexpr bool shouldPublishCommandPrefix(bool firstWriter, std::uint32_t records, bool grouped, bool sleeping, bool failed, std::uint64_t producer, std::uint64_t consumer, std::uint64_t submittedPresent, std::uint64_t completedPresent, std::uint32_t cpuIdleStreak) noexcept {
+  return ((((((((((((((firstWriter) && (((records) == (512ull))))) && ((!(grouped))))) && (sleeping))) && ((!(failed))))) && (((producer) == (consumer))))) && (((submittedPresent) <= (completedPresent))))) && (((cpuIdleStreak) < (2ull))));
+}
+
 // @lean-extracted: Dxmt9Rings.UmaConstRing.capacityValid
 [[nodiscard]] inline constexpr bool umaConstRingCapacityValid(std::uint32_t cap) noexcept {
   return ((((((cap) >= (4096u))) && (((((cap) != (0u))) && (((((cap) & ((static_cast<std::uint64_t>(cap) > static_cast<std::uint64_t>(1u) ? (static_cast<std::uint64_t>(cap) - static_cast<std::uint64_t>(1u)) : 0ull)))) == (0u))))))) && (((((static_cast<std::uint64_t>(256u)) == 0ull ? static_cast<std::uint64_t>(cap) : (static_cast<std::uint64_t>(cap) % static_cast<std::uint64_t>(256u)))) == (0u))));

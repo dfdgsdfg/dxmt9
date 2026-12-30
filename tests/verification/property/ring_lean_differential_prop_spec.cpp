@@ -8,8 +8,10 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/device_c.h"
 #include "metal/abi/dxmt9_bump_ring_policy.hpp"
+#include "metal/abi/dxmt9_deferred_cb_policy.hpp"
 #include "metal/hal/dxmt9_command_queue.hpp"
 #include "metal/runtime/dxmt9_device.hpp"
+#include "pe/recorder/d3d9_pe_command_prefix.hpp"
 #include "provider/wire/device_c_common.hpp"
 #include "provider/ingress/device_c_direct_wire_ingress.hpp"
 #include "resources/policy/dxmt9_buffer_rename_ring.hpp"
@@ -1023,6 +1025,62 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
   }
 }
 
+void testCommandPrefixAndDeferredCbDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0xD1F00048ULL);
+  for (int i = 0; i < 120; ++i) {
+    const std::uint32_t streak = static_cast<std::uint32_t>(rng() % 5u);
+    const std::uint64_t prevSub =
+        (i % 7 == 0) ? 0u : static_cast<std::uint64_t>(1u + (rng() % 16u));
+    const std::uint64_t comp = static_cast<std::uint64_t>(rng() % 20u);
+    const auto localStreak = dxmt9::d3d9::pe::stepPrefixGpuIdleStreak(streak, prevSub, comp);
+    CHECK_EQ(oracle.query("cmd_prefix_streak " + std::to_string(streak) + " " +
+                          std::to_string(prevSub) + " " + std::to_string(comp)),
+             std::to_string(localStreak));
+
+    const bool first = (rng() & 1u) != 0u;
+    const std::uint32_t recs = (i % 2 == 0) ? 512u : static_cast<std::uint32_t>(rng() % 1024u);
+    const bool grouped = (rng() % 4u) == 0u;
+    const bool sleeping = (rng() % 4u) != 0u;
+    const bool failed = (rng() % 8u) == 0u;
+    const std::uint64_t prod = rng() % 16u;
+    const std::uint64_t cons = (i % 2 == 0) ? prod : (rng() % 16u);
+    const std::uint64_t subPres = rng() % 16u;
+    const std::uint64_t compPres = rng() % 16u;
+    const bool localPub = dxmt9::d3d9::pe::shouldPublishCommandPrefix(
+        first, recs, grouped, sleeping, failed, prod, cons, subPres, compPres, streak);
+    CHECK_EQ(oracle.query("cmd_prefix_pub " + bool01(first) + " " + std::to_string(recs) + " " +
+                          bool01(grouped) + " " + bool01(sleeping) + " " + bool01(failed) + " " +
+                          std::to_string(prod) + " " + std::to_string(cons) + " " +
+                          std::to_string(subPres) + " " + std::to_string(compPres) + " " +
+                          std::to_string(streak)),
+             bool01(localPub));
+  }
+  for (int hasDef = 0; hasDef < 2; ++hasDef) {
+    for (int openPass = 0; openPass < 2; ++openPass) {
+      const auto localMs = dxmt9::direct_wire::deferredCbWaitTimeoutMs(hasDef != 0, openPass != 0);
+      CHECK_EQ(oracle.query("cmd_def_timeout " + std::to_string(hasDef) + " " +
+                            std::to_string(openPass)),
+               std::to_string(localMs));
+    }
+  }
+  for (int i = 0; i < 120; ++i) {
+    const bool passOpen = (rng() & 1u) != 0u;
+    const std::uint32_t passes = (i % 3 == 0) ? (12u + static_cast<std::uint32_t>(rng() % 4u))
+                                              : static_cast<std::uint32_t>(rng() % 20u);
+    const std::uint32_t queries =
+        (i % 5 == 0) ? (256u + static_cast<std::uint32_t>(rng() % 4u))
+                     : ((i % 2 == 0) ? 0u : static_cast<std::uint32_t>(rng() % 300u));
+    const bool hasNext = (rng() & 1u) != 0u;
+    const bool hasInFlight = (rng() & 1u) != 0u;
+    const auto localAct = dxmt9::direct_wire::classifyDeferredCbPostChunkAction(
+        passOpen, passes, queries, hasNext, hasInFlight);
+    CHECK_EQ(
+        oracle.query("cmd_def_post " + bool01(passOpen) + " " + std::to_string(passes) + " " +
+                     std::to_string(queries) + " " + bool01(hasNext) + " " + bool01(hasInFlight)),
+        std::to_string(static_cast<std::uint32_t>(localAct)));
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1050,6 +1108,7 @@ int main(int argc, char** argv) {
   testUmaConstRingDifferential(oracle);
   testBumpRingPolicyDifferential(oracle);
   testBufferRenameRingDifferential(oracle);
+  testCommandPrefixAndDeferredCbDifferential(oracle);
 
   oracle.close();
   std::printf("ring_lean_differential_prop_spec: PASS (%" PRIu64

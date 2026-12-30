@@ -543,4 +543,120 @@ theorem canPublishSharedCommandSlot_iff_pePublish_ready
   · simp [hc]
   · simp [hc]
 
+def kCommandPrefixRecords : Nat := 512
+def kPrefixCpuBoundSuppressStreak : Nat := 2
+def kDeferredCbOrphanTimeoutMs : Nat := 3
+def kDeferredCbClosedPassTimeoutMs : Nat := 16
+def kDeferredCbOpenPassTimeoutMs : Nat := 48
+def kDeferredCbEarlyKickPasses : Nat := 12
+def kDeferredCbMaxInPassQueries : Nat := 256
+
+/-- Updates the consecutive GPU-idle-at-Present streak used to suppress
+    mid-frame 512-record command prefixes on CPU-bound runtimes. -/
+def stepPrefixGpuIdleStreak (streak prevSubmittedPresent completedPresent : Nat) : Nat :=
+  if prevSubmittedPresent == 0 then 0
+  else if completedPresent >= prevSubmittedPresent then
+    if streak < kPrefixCpuBoundSuppressStreak then streak + 1 else kPrefixCpuBoundSuppressStreak
+  else 0
+
+/-- Pure scalar PE command-prefix publication gate extracted to C++23
+    (`d3d9_pe_command_prefix.hpp`). -/
+def shouldPublishCommandPrefix (firstWriter : Bool) (records : Nat)
+    (grouped sleeping failed : Bool)
+    (producer consumer submittedPresent completedPresent cpuIdleStreak : Nat) : Bool :=
+  firstWriter && records == kCommandPrefixRecords && !grouped && sleeping && !failed &&
+  producer == consumer && submittedPresent <= completedPresent &&
+  cpuIdleStreak < kPrefixCpuBoundSuppressStreak
+
+/-- Pure scalar worker deferred-CB wait timeout policy extracted to C++23
+    (`dxmt9_deferred_cb_policy.hpp`). -/
+def deferredCbWaitTimeoutMs (hasDeferredChunk hasOpenRenderPass : Bool) : Nat :=
+  if !hasDeferredChunk then kDeferredCbOrphanTimeoutMs
+  else if hasOpenRenderPass then kDeferredCbOpenPassTimeoutMs
+  else kDeferredCbClosedPassTimeoutMs
+
+/-- Pure scalar worker post-chunk deferred-CB action classifier:
+    0 = KeepOpen, 1 = FlushQueryCap, 2 = FlushEarlyKick. -/
+def classifyDeferredCbPostChunkActionCode (passOpen : Bool)
+    (passesInOpenCb inPassQueriesInOpenCb : Nat)
+    (hasNextWireChunkReady hasInFlightGpuPresents : Bool) : Nat :=
+  if inPassQueriesInOpenCb >= kDeferredCbMaxInPassQueries then 1
+  else if !passOpen && passesInOpenCb >= kDeferredCbEarlyKickPasses &&
+          inPassQueriesInOpenCb == 0 && !hasNextWireChunkReady &&
+          !hasInFlightGpuPresents then 2
+  else 0
+
+theorem stepPrefixGpuIdleStreak_bounded (streak prevSub comp : Nat) :
+    stepPrefixGpuIdleStreak streak prevSub comp ≤ kPrefixCpuBoundSuppressStreak := by
+  unfold stepPrefixGpuIdleStreak kPrefixCpuBoundSuppressStreak
+  split
+  · omega
+  · split
+    · split <;> omega
+    · omega
+
+theorem stepPrefixGpuIdleStreak_resets_when_gpu_busy (streak prevSub comp : Nat)
+    (hPrev : prevSub > 0) (hBusy : comp < prevSub) :
+    stepPrefixGpuIdleStreak streak prevSub comp = 0 := by
+  unfold stepPrefixGpuIdleStreak
+  have hNe : (prevSub == 0) = false := by
+    cases prevSub with
+    | zero => omega
+    | succ _ => rfl
+  have hNotGe : ¬(comp ≥ prevSub) := by omega
+  simp [hNe, hNotGe]
+
+theorem stepPrefixGpuIdleStreak_saturates_when_cpu_bound (prevSub comp : Nat)
+    (hPrev : prevSub > 0) (hIdle : comp ≥ prevSub) :
+    stepPrefixGpuIdleStreak (stepPrefixGpuIdleStreak 0 prevSub comp) prevSub comp =
+      kPrefixCpuBoundSuppressStreak := by
+  unfold stepPrefixGpuIdleStreak kPrefixCpuBoundSuppressStreak
+  have hNe : (prevSub == 0) = false := by
+    cases prevSub with
+    | zero => omega
+    | succ _ => rfl
+  simp [hNe, hIdle]
+
+theorem shouldPublishCommandPrefix_suppressed_when_cpu_bound
+    (firstWriter : Bool) (records : Nat) (grouped sleeping failed : Bool)
+    (producer consumer submitted completed cpuIdleStreak : Nat)
+    (hSuppressed : cpuIdleStreak ≥ kPrefixCpuBoundSuppressStreak) :
+    shouldPublishCommandPrefix firstWriter records grouped sleeping failed
+      producer consumer submitted completed cpuIdleStreak = false := by
+  unfold shouldPublishCommandPrefix
+  have hNotLt : decide (cpuIdleStreak < kPrefixCpuBoundSuppressStreak) = false := by
+    simp only [decide_eq_false_iff_not]; omega
+  simp [hNotLt]
+
+theorem shouldPublishCommandPrefix_requires_exact_prefix_and_idle
+    (firstWriter : Bool) (records : Nat) (grouped sleeping failed : Bool)
+    (producer consumer submitted completed cpuIdleStreak : Nat)
+    (hPub : shouldPublishCommandPrefix firstWriter records grouped sleeping failed
+              producer consumer submitted completed cpuIdleStreak = true) :
+    records = kCommandPrefixRecords ∧ submitted ≤ completed ∧
+    cpuIdleStreak < kPrefixCpuBoundSuppressStreak := by
+  unfold shouldPublishCommandPrefix at hPub
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq] at hPub
+  exact ⟨hPub.1.1.1.1.1.1.2, hPub.1.2, hPub.2⟩
+
+theorem deferredCbWaitTimeoutMs_strict_hierarchy :
+    0 < deferredCbWaitTimeoutMs false false ∧
+    deferredCbWaitTimeoutMs false false < deferredCbWaitTimeoutMs true false ∧
+    deferredCbWaitTimeoutMs true false < deferredCbWaitTimeoutMs true true ∧
+    deferredCbWaitTimeoutMs true true ≤ kDeferredCbOpenPassTimeoutMs := by
+  decide
+
+theorem classifyDeferredCbPostChunkActionCode_query_cap_forces_flush
+    (passOpen : Bool) (passes inPassQueries : Nat) (hasNext hasInFlight : Bool)
+    (hCap : inPassQueries ≥ kDeferredCbMaxInPassQueries) :
+    classifyDeferredCbPostChunkActionCode passOpen passes inPassQueries hasNext hasInFlight = 1 := by
+  unfold classifyDeferredCbPostChunkActionCode
+  simp [hCap]
+
+theorem classifyDeferredCbPostChunkActionCode_open_pass_never_early_kicks
+    (passes inPassQueries : Nat) (hasNext hasInFlight : Bool) :
+    classifyDeferredCbPostChunkActionCode true passes inPassQueries hasNext hasInFlight ≠ 2 := by
+  unfold classifyDeferredCbPostChunkActionCode
+  split <;> simp
+
 end Dxmt9Rings.CommandRing

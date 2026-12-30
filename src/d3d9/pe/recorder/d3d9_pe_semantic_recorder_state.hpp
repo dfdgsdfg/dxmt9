@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pe/state/d3d9_pe_light_bank.hpp"
+#include "pe/recorder/d3d9_pe_command_prefix.hpp"
 #include "pe/recorder/d3d9_pe_semantic_owner.hpp"
 #include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "pe/abi/d3d9_pe_shader_const_meta.hpp"
@@ -248,6 +249,7 @@ struct PeProductionSemanticRecorderState {
   bool lastCommitUsedSharedCommandRing = false;
   bool chunkHasInStreamUploadCommit = false;
   dxmt9::d3d9::pe::PeOcclusionHintBudget occlusionHintBudget{};
+  dxmt9::d3d9::pe::PeCommandPrefixCadence prefixCadence{};
   bool chunkUsedPayloadFirst = false;
   bool inSyncUploadFlush = false;
   std::uint64_t presentEpochCounter = 0u;
@@ -258,6 +260,7 @@ struct PeProductionSemanticRecorderState {
     std::uint64_t prefixChecks = 0u;
     std::uint64_t prefixBusy = 0u;
     std::uint64_t prefixGrouped = 0u;
+    std::uint64_t prefixCpuBound = 0u;
     std::uint64_t prefixPublications = 0u;
     std::uint64_t constBytesWritten = 0u;
     std::uint64_t constBytesReserved = 0u;

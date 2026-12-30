@@ -1962,6 +1962,7 @@ bool D3D9DeviceImpl::clearPeStateTracking() {
     semanticRecorderState_->boundVs = dxmt9::d3d9::pe::PeShaderConstMeta::unused();
     semanticRecorderState_->boundPs = dxmt9::d3d9::pe::PeShaderConstMeta::unused();
     semanticRecorderState_->firstWriterAfterPresent = false;
+    semanticRecorderState_->prefixCadence.reset();
   }
   fvf_ = 0;
   // D3D9 default stream-source frequency divider is 1 (not 0,

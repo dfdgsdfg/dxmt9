@@ -1960,6 +1960,21 @@ def emitChunkLayoutTablesHeader : String :=
         (failStop : "std::uint32_t", slotCount : "std::uint32_t",
          slotState : "std::uint32_t") -> "bool"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.stepPrefixGpuIdleStreak
+        as "stepPrefixGpuIdleStreak"
+        (streak : "std::uint32_t", prevSubmittedPresent : "std::uint64_t",
+         completedPresent : "std::uint64_t") -> "std::uint32_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.CommandRing.shouldPublishCommandPrefix
+        as "shouldPublishCommandPrefix"
+        (firstWriter : "bool", records : "std::uint32_t",
+         grouped : "bool", sleeping : "bool", failed : "bool",
+         producer : "std::uint64_t", consumer : "std::uint64_t",
+         submittedPresent : "std::uint64_t", completedPresent : "std::uint64_t",
+         cpuIdleStreak : "std::uint32_t") -> "bool"
+        wide64
+    , ""
     , dxmt9_cpp_fn% Dxmt9Rings.UmaConstRing.capacityValid
         as "umaConstRingCapacityValid"
         (cap : "std::uint32_t") -> "bool"

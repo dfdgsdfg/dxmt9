@@ -23,6 +23,14 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_ack
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_failstop
 #print axioms Dxmt9Rings.CommandRing.canPublishSharedCommandSlot_iff_pePublish_ready
+#print axioms Dxmt9Rings.CommandRing.stepPrefixGpuIdleStreak_bounded
+#print axioms Dxmt9Rings.CommandRing.stepPrefixGpuIdleStreak_resets_when_gpu_busy
+#print axioms Dxmt9Rings.CommandRing.stepPrefixGpuIdleStreak_saturates_when_cpu_bound
+#print axioms Dxmt9Rings.CommandRing.shouldPublishCommandPrefix_suppressed_when_cpu_bound
+#print axioms Dxmt9Rings.CommandRing.shouldPublishCommandPrefix_requires_exact_prefix_and_idle
+#print axioms Dxmt9Rings.CommandRing.deferredCbWaitTimeoutMs_strict_hierarchy
+#print axioms Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode_query_cap_forces_flush
+#print axioms Dxmt9Rings.CommandRing.classifyDeferredCbPostChunkActionCode_open_pass_never_early_kicks
 
 -- R-VERIF-10.4: Shared Upload Ring
 #print axioms Dxmt9Rings.UploadRing.tryAllocate_sound
