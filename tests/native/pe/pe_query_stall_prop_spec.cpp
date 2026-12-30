@@ -184,6 +184,26 @@ void prePublishAndExactFlushTarget() {
   check(queryFlushTargetSeq(5u, 5u) == 5u, "query flush target equals producerSeq", 5, 5);
   check(queryFlushTargetSeq(7u, 5u) == 5u, "clamp stale query seq to producerSeq", 7, 5);
   check(queryFlushTargetSeq(0u, 0u) == 0u, "zero seq when empty", 0, 0);
+
+  for (const bool hasQueryIssue : {false, true}) {
+    for (const bool usedSharedRing : {false, true}) {
+      const std::uint64_t expected = hasQueryIssue ? (usedSharedRing ? 42u : 0u) : 17u;
+      check(updateLastQueryPublishedSeq(17u, hasQueryIssue, usedSharedRing, 42u) == expected,
+            "updateLastQueryPublishedSeq exact", hasQueryIssue ? 1u : 0u, usedSharedRing ? 1u : 0u);
+    }
+  }
+  // Exact fallback-underflush regression: Q1(ring,1) -> Q2(fallback) -> C3(ring,2).
+  std::uint64_t lastQuerySeq = 0u;
+  lastQuerySeq = updateLastQueryPublishedSeq(lastQuerySeq, /*hasQueryIssue=*/true,
+                                             /*usedSharedRing=*/true, /*nextProducerSeq=*/1u);
+  check(lastQuerySeq == 1u, "Q1 ring records seq 1", 0u, 1u);
+  lastQuerySeq = updateLastQueryPublishedSeq(lastQuerySeq, /*hasQueryIssue=*/true,
+                                             /*usedSharedRing=*/false, /*nextProducerSeq=*/0u);
+  check(lastQuerySeq == 0u, "Q2 fallback clears stale seq", 0u, 2u);
+  lastQuerySeq = updateLastQueryPublishedSeq(lastQuerySeq, /*hasQueryIssue=*/false,
+                                             /*usedSharedRing=*/true, /*nextProducerSeq=*/2u);
+  check(lastQuerySeq == 0u, "C3 non-query ring keeps cleared seq", 0u, 3u);
+  check(queryFlushTargetSeq(lastQuerySeq, 2u) == 2u, "Q2 poll flushes through C3 (seq 2)", 0u, 4u);
 }
 
 struct KeyedOcclusionHistory {

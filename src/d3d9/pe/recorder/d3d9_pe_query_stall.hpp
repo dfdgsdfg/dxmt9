@@ -70,6 +70,13 @@ private:
   return generated::peQueryFlushTargetSeq(lastQueryPublishedSeq, currentProducerSeq);
 }
 
+[[nodiscard]] inline constexpr std::uint64_t updateLastQueryPublishedSeq(
+    std::uint64_t prevLastQuerySeq, bool hasQueryIssue, bool usedSharedRing,
+    std::uint64_t nextProducerSeq) noexcept {
+  return generated::peQueryUpdateLastPublishedSeq(prevLastQuerySeq, hasQueryIssue, usedSharedRing,
+                                                  nextProducerSeq);
+}
+
 // One shared budget per recorder. A declined ring request can still have
 // published a chunk, so even that attempt consumes the optional cut.
 class PeOcclusionHintBudget {

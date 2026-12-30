@@ -301,4 +301,17 @@ inline constexpr std::uint32_t kQueryPrePublishMinRecords = 128u;
   }
 }
 
+// @lean-extracted: Dxmt9Query.peQueryUpdateLastPublishedSeq
+[[nodiscard]] inline constexpr std::uint64_t peQueryUpdateLastPublishedSeq(std::uint64_t prevLastQuerySeq, bool hasQueryIssue, bool usedSharedRing, std::uint64_t nextProducerSeq) noexcept {
+  if (hasQueryIssue) {
+    if (usedSharedRing) {
+      return static_cast<std::uint64_t>(nextProducerSeq);
+    } else {
+      return static_cast<std::uint64_t>(0ull);
+    }
+  } else {
+    return static_cast<std::uint64_t>(prevLastQuerySeq);
+  }
+}
+
 }  // namespace dxmt9::d3d9::generated

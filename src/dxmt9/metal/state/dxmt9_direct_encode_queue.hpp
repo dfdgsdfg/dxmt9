@@ -185,6 +185,12 @@ public:
   std::uint64_t acknowledgedSharedFlushSeqFast() const noexcept DXMT9_NONBLOCKING {
     return acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
   }
+  std::uint64_t flushThroughSeqFast() const noexcept DXMT9_NONBLOCKING {
+    return flushThroughSeqAtomic_.load(std::memory_order_acquire);
+  }
+  std::uint32_t spinMissStreakForTest() const noexcept DXMT9_NONBLOCKING {
+    return spinMissStreak_.load(std::memory_order_acquire);
+  }
   void notifyConsumer() noexcept;
   bool hasActiveIngestWorker() const noexcept DXMT9_NONBLOCKING {
     return ingestEnabled_.load(std::memory_order_acquire) &&
@@ -364,7 +370,7 @@ private:
   std::atomic<std::uint32_t> ingestActiveCount_{0u};
   SharedCommandIngestFn ingestFn_ = nullptr;
   void* ingestCtx_ = nullptr;
-  std::uint32_t spinMissStreak_ = 0u;
+  std::atomic<std::uint32_t> spinMissStreak_{0u};
   FailStopNotifierFn failStopNotifierFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   void* failStopNotifierCtx_ DXMT9_GUARDED_BY(mutex_) = nullptr;
   FailStopNotifierFn flightFailStopFn_ DXMT9_GUARDED_BY(mutex_) = nullptr;

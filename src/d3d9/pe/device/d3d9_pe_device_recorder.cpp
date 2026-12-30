@@ -10,6 +10,7 @@
 #include "pe/device/d3d9_pe_device_impl.hpp"
 #include "pe/lifetime/d3d9_pe_recorder_fault.hpp"
 #include "pe/recorder/d3d9_pe_append_preparation.hpp"
+#include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "pe/recorder/d3d9_pe_recorder_settlement.hpp"
 #include "pe/recorder/d3d9_pe_recorder_transaction.hpp"
 #include "pe/abi/d3d9_pe_nv_plane.hpp"
@@ -866,8 +867,10 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     }
     if (semanticOwner->hasQueryIssue()) {
       slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE;
-      sr->lastQueryPublishedSeq = nextSeq;
     }
+    sr->lastQueryPublishedSeq = dxmt9::d3d9::pe::updateLastQueryPublishedSeq(
+        sr->lastQueryPublishedSeq, semanticOwner->hasQueryIssue(), /*usedSharedRing=*/true,
+        nextSeq);
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;
     if (hasPresent) {
@@ -921,7 +924,11 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     }
   } else {
     if (semanticRecorderState_) {
-      semanticRecorderState_->lastCommitUsedSharedCommandRing = false;
+      auto* sr = semanticRecorderState_.get();
+      sr->lastCommitUsedSharedCommandRing = false;
+      sr->lastQueryPublishedSeq = dxmt9::d3d9::pe::updateLastQueryPublishedSeq(
+          sr->lastQueryPublishedSeq, semanticOwner != nullptr && semanticOwner->hasQueryIssue(),
+          /*usedSharedRing=*/false, 0u);
     }
     bridgeHr = hr32(dxmt9c_device_commit_chunk(dev_, &chunk));
   }

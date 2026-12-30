@@ -375,16 +375,17 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
     }
     return false;
   };
+  std::uint32_t streak = spinMissStreak_.load(std::memory_order_relaxed);
   for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
     if (pollOnce()) {
-      spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, true);
+      spinMissStreak_.store(stepSpinMissStreak(streak, true), std::memory_order_relaxed);
       return true;
     }
     cpuRelax();
   }
-  const std::uint32_t windowUs = sharedRingSpinWindowUs(spinMissStreak_);
+  const std::uint32_t windowUs = sharedRingSpinWindowUs(streak);
   if (windowUs == 0u) {
-    spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, false);
+    spinMissStreak_.store(stepSpinMissStreak(streak, false), std::memory_order_relaxed);
     return false;
   }
 #ifdef __APPLE__
@@ -393,7 +394,7 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
   while (mach_approximate_time() < deadline) {
     for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
       if (pollOnce()) {
-        spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, true);
+        spinMissStreak_.store(stepSpinMissStreak(streak, true), std::memory_order_relaxed);
         return true;
       }
       cpuRelax();
@@ -404,14 +405,14 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
   while (std::chrono::steady_clock::now() < deadline) {
     for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
       if (pollOnce()) {
-        spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, true);
+        spinMissStreak_.store(stepSpinMissStreak(streak, true), std::memory_order_relaxed);
         return true;
       }
       cpuRelax();
     }
   }
 #endif
-  spinMissStreak_ = stepSpinMissStreak(spinMissStreak_, false);
+  spinMissStreak_.store(stepSpinMissStreak(streak, false), std::memory_order_relaxed);
   return false;
 }
 
@@ -672,6 +673,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
                std::memory_order_seq_cst) == h + 1u &&
            executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u;
   };
+  bool missedSpin = false;
   for (;;) {
     // Lock-free MPSC consumer fast path.
     if (isStoppedOrFailStoppedFast()) {
@@ -699,7 +701,9 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
         std::lock_guard lock(mutex_);
         admissionCv_.notify_all();
       }
-      spinMissStreak_ = 0u;
+      if (!missedSpin) {
+        spinMissStreak_.store(0u, std::memory_order_relaxed);
+      }
       return true;
     }
     if (!waitIfEmpty) {
@@ -709,14 +713,20 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     bool tookDirect = false;
     if (pollSharedCommandIngest(&out, &tookDirect)) {
       if (tookDirect) {
-        spinMissStreak_ = 0u;
+        if (!missedSpin) {
+          spinMissStreak_.store(0u, std::memory_order_relaxed);
+        }
         return true;
       }
       continue;
     }
     if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
-        spinHdr != nullptr && spinWaitSharedCommandRing(spinHdr, false)) {
-      continue;
+        spinHdr != nullptr) {
+      if (spinWaitSharedCommandRing(spinHdr, false)) {
+        missedSpin = false;
+        continue;
+      }
+      missedSpin = true;
     }
     std::unique_lock lock(mutex_);
     if (isStoppedOrFailStoppedFast()) {
@@ -832,6 +842,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
                std::memory_order_seq_cst) == h + 1u &&
            executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u;
   };
+  bool missedSpin = false;
   for (;;) {
     // Lock-free MPSC consumer fast path for deferred chunk chaining.
     if (isStoppedOrFailStoppedFast()) return DequeueStatus::Stopped;
@@ -867,7 +878,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         std::lock_guard lock(mutex_);
         admissionCv_.notify_all();
       }
-      spinMissStreak_ = 0u;
+      if (!missedSpin) {
+        spinMissStreak_.store(0u, std::memory_order_relaxed);
+      }
       return DequeueStatus::Item;
     }
     if (flushRequestedAtomic_.load(std::memory_order_acquire) ||
@@ -878,7 +891,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     bool tookDirect = false;
     if (pollSharedCommandIngest(&out, &tookDirect)) {
       if (tookDirect) {
-        spinMissStreak_ = 0u;
+        if (!missedSpin) {
+          spinMissStreak_.store(0u, std::memory_order_relaxed);
+        }
         return DequeueStatus::Item;
       }
       continue;
@@ -887,8 +902,12 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       return DequeueStatus::Timeout;
     }
     if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
-        spinHdr != nullptr && spinWaitSharedCommandRing(spinHdr, true)) {
-      continue;
+        spinHdr != nullptr) {
+      if (spinWaitSharedCommandRing(spinHdr, true)) {
+        missedSpin = false;
+        continue;
+      }
+      missedSpin = true;
     }
     if (std::chrono::steady_clock::now() >= deadline) {
       return DequeueStatus::Timeout;
@@ -1666,7 +1685,7 @@ bool DirectEncodeQueue::resetAfterFailStop(
     entry.producerSeq.store(0u, std::memory_order_relaxed);
     entry.chunkSeqId.store(0u, std::memory_order_relaxed);
   }
-  spinMissStreak_ = 0u;
+  spinMissStreak_.store(0u, std::memory_order_relaxed);
   failStopAtomic_.store(false, std::memory_order_seq_cst);
   (void)deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {

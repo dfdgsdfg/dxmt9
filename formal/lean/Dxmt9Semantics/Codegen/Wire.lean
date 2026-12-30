@@ -1715,6 +1715,14 @@ def emitQueryApiTablesHeader : String :=
          currentProducerSeq : "std::uint64_t") -> "std::uint64_t"
         wide64
     , ""
+    , dxmt9_cpp_fn% Dxmt9Query.peQueryUpdateLastPublishedSeq
+        as "peQueryUpdateLastPublishedSeq"
+        (prevLastQuerySeq : "std::uint64_t",
+         hasQueryIssue : "bool",
+         usedSharedRing : "bool",
+         nextProducerSeq : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
     , "}  // namespace dxmt9::d3d9::generated"
     ]
 

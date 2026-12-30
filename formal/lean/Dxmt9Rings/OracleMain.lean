@@ -16,6 +16,8 @@ Protocol (one whitespace-separated command per line, one response line per comma
   - `cmd_adopt` -> `ok|err ...`
   - `cmd_finish` -> `ok|err ...`
   - `cmd_flush` -> `ok ...`
+  - `cmd_flush_to <target>` -> `ok ...`
+  - `cmd_resolve_flush <reqFlush> <lastAdmittedChunk> <mapSize> <n> [p0 c0 ...]` -> `<resolvedChunkSeq>`
   - `cmd_ack` -> `ok ...`
   - `cmd_fail` -> `ok ...`
 - Upload Ring (stateless):
@@ -77,6 +79,17 @@ private def parseRenameSlots (toks : Array String) (startIdx count : Nat) :
     acc := acc.push { lastUsedSeqId := seq, replayResident := rep != 0 }
   return some acc
 
+private def parseSlotSeqPairs (toks : Array String) (startIdx count : Nat) :
+    Option (Array (Nat × Nat)) := Id.run do
+  if startIdx + count * 2 > toks.size then
+    return none
+  let mut acc : Array (Nat × Nat) := #[]
+  for i in [:count] do
+    let some p := parseNat? toks[startIdx + i * 2]! | return none
+    let some c := parseNat? toks[startIdx + i * 2 + 1]! | return none
+    acc := acc.push (p, c)
+  return some acc
+
 private def handleLine (cmdState : CommandRing.State) (line : String) :
     CommandRing.State × Option String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (· ≠ "") |>.toArray
@@ -107,6 +120,25 @@ private def handleLine (cmdState : CommandRing.State) (line : String) :
     | "cmd_flush" =>
       let st' := CommandRing.peRequestFlush cmdState
       (st', some (formatCmdState "ok" st'))
+    | "cmd_flush_to" =>
+      match toks[1]? >>= parseNat? with
+      | some target =>
+        let st' := CommandRing.peRequestFlushTo cmdState target
+        (st', some (formatCmdState "ok" st'))
+      | none => (cmdState, some "error bad_args")
+    | "cmd_resolve_flush" =>
+      if toks.size ≥ 5 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with
+        | some reqFlush, some lastAdmitted, some mapSize, some n =>
+          if toks.size == 5 + n * 2 then
+            match parseSlotSeqPairs toks 5 n with
+            | some entries =>
+              let resolved := CommandRing.resolveSharedFlushChunkSeq mapSize entries reqFlush lastAdmitted
+              (cmdState, some s!"{resolved}")
+            | none => (cmdState, some "error bad_args")
+          else (cmdState, some "error bad_args")
+        | _, _, _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
     | "cmd_ack" =>
       let st' := CommandRing.workerAckFlush cmdState
       (st', some (formatCmdState "ok" st'))

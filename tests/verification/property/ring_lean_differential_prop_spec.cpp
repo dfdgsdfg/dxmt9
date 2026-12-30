@@ -363,8 +363,8 @@ void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
           --inFlightQueueItems;
           CHECK_EQ(oracle.query("cmd_finish"), formatLocal("ok"));
         }
-      } else if (op < 93u) {
-        // PE flush request
+      } else if (op < 90u) {
+        // PE full flush request
         if (__atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE) == 0u) {
           const std::uint64_t target = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
           std::uint64_t prev = __atomic_load_n(&hdr.requestedFlushProducerSeq, __ATOMIC_RELAXED);
@@ -376,6 +376,21 @@ void testSharedCommandRingDifferential(LeanOracleClient& oracle) {
           }
         }
         CHECK_EQ(oracle.query("cmd_flush"), formatLocal("ok"));
+      } else if (op < 93u) {
+        // PE partial flush request (uniform 0..prod)
+        const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
+        const std::uint64_t target = static_cast<std::uint64_t>(rng() % (prod + 1u));
+        if (__atomic_load_n(&hdr.failStop, __ATOMIC_ACQUIRE) == 0u) {
+          const std::uint64_t clamped = std::min(target, prod);
+          std::uint64_t prev = __atomic_load_n(&hdr.requestedFlushProducerSeq, __ATOMIC_RELAXED);
+          while (clamped > prev) {
+            if (__atomic_compare_exchange_n(&hdr.requestedFlushProducerSeq, &prev, clamped, false,
+                                            __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+              break;
+            }
+          }
+        }
+        CHECK_EQ(oracle.query("cmd_flush_to " + std::to_string(target)), formatLocal("ok"));
       } else if (op < 98u) {
         // Real worker flush ack
         queue.syncSharedFlushRequestNow();
@@ -1025,6 +1040,199 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
   }
 }
 
+void partialFlushAndSlotMapWraparound(LeanOracleClient& oracle) {
+  constexpr std::uint32_t kSlotCapacity = 4096u;
+  constexpr std::size_t kMapSize = 64u;
+  const auto validBlob = makeValidClearWireChunk();
+
+  auto formatResolveCmd =
+      [](std::uint64_t reqFlush, std::uint64_t lastAdmitted,
+         const std::array<std::pair<std::uint64_t, std::uint64_t>, kMapSize>& entries) {
+        std::ostringstream oss;
+        oss << "cmd_resolve_flush " << reqFlush << " " << lastAdmitted << " " << kMapSize << " "
+            << kMapSize;
+        for (const auto& [p, c] : entries) {
+          oss << " " << p << " " << c;
+        }
+        return oss.str();
+      };
+
+  auto makeDirectChunk = [](DirectWireSlabPool& pool) {
+    ValidatedWireChunk direct;
+    direct.slab = std::move(*pool.tryAcquire(8u));
+    return direct;
+  };
+
+  // Part A: Partial flush (reqFlush=3 < prod=10) with interleaved non-ring
+  // direct chunks so chunkSeqId != producerSeq.
+  {
+    DirectWireSlabPool pool;
+    auto upper = std::make_shared<CpuDirectRingDevice>();
+    auto& queue = upper->queue().directEncodeQueue();
+    dxmt9::core::AdapterInfo adapter{};
+    dxmt9::core::BackendLimits limits{};
+    dxmt9::core::PresentParameters pp{};
+    pp.backBufferWidth = 4u;
+    pp.backBufferHeight = 4u;
+    pp.backBufferFormat = dxmt9::core::Format::A8R8G8B8;
+    pp.backBufferCount = 1u;
+    pp.windowed = true;
+    auto coreDev = std::make_shared<dxmt9::core::Device>(adapter, limits, pp, 0u, upper, false);
+
+    D9CDevice device(coreDev);
+    device.directWireEnabled = true;
+
+    D9CSharedCommandRingHeader hdr{};
+    hdr.slotCount = 16u;
+    hdr.slotCapacity = kSlotCapacity;
+    std::vector<std::uint8_t> arena(16u * kSlotCapacity);
+    auto ringStorage = std::make_shared<D9CSharedCommandRingStorage>();
+    ringStorage->header = &hdr;
+    ringStorage->data = arena.data();
+    ringStorage->slotCount = 16u;
+    ringStorage->slotCapacity = kSlotCapacity;
+    device.sharedCommandRing = ringStorage;
+    queue.setSharedCommandIngestCallback(&dxmt9::d3d9::ingestSharedCommandRingFromWorker, &device,
+                                         &hdr);
+
+    std::array<std::pair<std::uint64_t, std::uint64_t>, kMapSize> mapEntries{};
+    std::array<std::uint64_t, 11u> prodToChunk{};
+
+    auto pubAndIngestOne = [&](std::uint64_t expectedProd) {
+      const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
+      const std::uint32_t idx = static_cast<std::uint32_t>(prod % hdr.slotCount);
+      auto& meta = hdr.slots[idx];
+      std::memcpy(ringStorage->data + static_cast<std::size_t>(idx) * kSlotCapacity,
+                  validBlob.data(), validBlob.size());
+      const std::uint64_t nextSeq = prod + 1u;
+      CHECK_EQ(nextSeq, expectedProd);
+      meta.byteSize = static_cast<std::uint32_t>(validBlob.size());
+      meta.recordCount = 1u;
+      meta.handleCount = 0u;
+      meta.seqToken = nextSeq;
+      meta.flags = D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY;
+      meta.producerIdentity = {};
+      __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
+      __atomic_store_n(&hdr.producerSeq, nextSeq, __ATOMIC_SEQ_CST);
+      std::size_t ingested = 0u;
+      CHECK_EQ(dxmt9::d3d9::ingestPendingSharedCommandSlots(&device, false, nullptr, &ingested),
+               dxmt9::core::D3D_OK);
+      CHECK_EQ(ingested, 1u);
+      const std::uint64_t cseq = queue.lastAdmittedSeqFast();
+      prodToChunk[expectedProd] = cseq;
+      mapEntries[expectedProd % kMapSize] = {expectedProd, cseq};
+    };
+
+    // Direct non-ring chunk before slot 1 and between slots 2 and 3.
+    CHECK(queue.enqueueWireChunk(makeDirectChunk(pool), false));  // chunkSeqId=1
+    pubAndIngestOne(1u);                                          // chunkSeqId=2
+    pubAndIngestOne(2u);                                          // chunkSeqId=3
+    CHECK(queue.enqueueWireChunk(makeDirectChunk(pool), false));  // chunkSeqId=4
+    for (std::uint64_t p = 3u; p <= 10u; ++p) {
+      pubAndIngestOne(p);  // p=3 -> 5, p=4 -> 6, ..., p=10 -> 12
+    }
+    const std::uint64_t lastAdmitted = queue.lastAdmittedSeqFast();
+    CHECK_EQ(lastAdmitted, 12u);
+    CHECK(prodToChunk[3] != 3u);
+    CHECK_EQ(prodToChunk[3], 5u);
+    CHECK_EQ(prodToChunk[4], 6u);
+
+    hdr.requestedFlushProducerSeq = 3u;
+    CHECK_EQ(oracle.query(formatResolveCmd(3u, lastAdmitted, mapEntries)),
+             std::to_string(prodToChunk[3]));
+    queue.syncSharedFlushRequestNow();
+    CHECK_EQ(queue.acknowledgedSharedFlushSeqFast(), 3u);
+    CHECK_EQ(queue.flushThroughSeqFast(), prodToChunk[3]);
+    CHECK(queue.isFlushRequestedForSeq(prodToChunk[3]));
+    queue.markSeqCommitted(prodToChunk[3]);
+    CHECK(!queue.isFlushRequestedForSeq(prodToChunk[4]));
+
+    queue.clearSharedCommandIngestCallback();
+    queue.requestShutdown();
+  }
+
+  // Part B: 70-slot wraparound overwrites slot 3 with producerSeq 67, forcing
+  // conservative fallback to lastAdmittedChunkSeq.
+  {
+    auto upper = std::make_shared<CpuDirectRingDevice>();
+    auto& queue = upper->queue().directEncodeQueue();
+    dxmt9::core::AdapterInfo adapter{};
+    dxmt9::core::BackendLimits limits{};
+    dxmt9::core::PresentParameters pp{};
+    pp.backBufferWidth = 4u;
+    pp.backBufferHeight = 4u;
+    pp.backBufferFormat = dxmt9::core::Format::A8R8G8B8;
+    pp.backBufferCount = 1u;
+    pp.windowed = true;
+    auto coreDev = std::make_shared<dxmt9::core::Device>(adapter, limits, pp, 0u, upper, false);
+
+    D9CDevice device(coreDev);
+    device.directWireEnabled = true;
+
+    D9CSharedCommandRingHeader hdr{};
+    hdr.slotCount = 16u;
+    hdr.slotCapacity = kSlotCapacity;
+    std::vector<std::uint8_t> arena(16u * kSlotCapacity);
+    auto ringStorage = std::make_shared<D9CSharedCommandRingStorage>();
+    ringStorage->header = &hdr;
+    ringStorage->data = arena.data();
+    ringStorage->slotCount = 16u;
+    ringStorage->slotCapacity = kSlotCapacity;
+    device.sharedCommandRing = ringStorage;
+    queue.setSharedCommandIngestCallback(&dxmt9::d3d9::ingestSharedCommandRingFromWorker, &device,
+                                         &hdr);
+
+    std::array<std::pair<std::uint64_t, std::uint64_t>, kMapSize> mapEntries{};
+    for (std::uint64_t p = 1u; p <= 70u; ++p) {
+      const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
+      const std::uint32_t idx = static_cast<std::uint32_t>(prod % hdr.slotCount);
+      auto& meta = hdr.slots[idx];
+      std::memcpy(ringStorage->data + static_cast<std::size_t>(idx) * kSlotCapacity,
+                  validBlob.data(), validBlob.size());
+      meta.byteSize = static_cast<std::uint32_t>(validBlob.size());
+      meta.recordCount = 1u;
+      meta.handleCount = 0u;
+      meta.seqToken = p;
+      meta.flags = D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY;
+      meta.producerIdentity = {};
+      __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
+      __atomic_store_n(&hdr.producerSeq, p, __ATOMIC_SEQ_CST);
+      std::size_t ingested = 0u;
+      CHECK_EQ(dxmt9::d3d9::ingestPendingSharedCommandSlots(&device, false, nullptr, &ingested),
+               dxmt9::core::D3D_OK);
+      CHECK_EQ(ingested, 1u);
+      const std::uint64_t cseq = queue.lastAdmittedSeqFast();
+      mapEntries[p % kMapSize] = {p, cseq};
+      if (p < 70u) {
+        DirectQueueItem item;
+        CHECK(queue.dequeueNext(item, false));
+        auto* chunk = std::get_if<ValidatedWireChunk>(&item.payload);
+        CHECK(chunk != nullptr);
+        DirectWireCompletionRecord rec;
+        CHECK(chunk->splitForCompletion(rec));
+        const std::uint64_t seqId = rec.chunkSeqId;
+        CHECK(queue.recordPendingCompletion(std::move(rec)));
+        CHECK(queue.markItemEncoded(item.fifoOrdinal));
+        CHECK(queue.advanceWaterlineAndRetire(seqId, 0u));
+      }
+    }
+    const std::uint64_t lastAdmitted = queue.lastAdmittedSeqFast();
+    CHECK_EQ(lastAdmitted, 70u);
+    CHECK_EQ(mapEntries[3].first, 67u);
+    hdr.requestedFlushProducerSeq = 3u;
+    CHECK_EQ(oracle.query(formatResolveCmd(3u, lastAdmitted, mapEntries)),
+             std::to_string(lastAdmitted));
+    queue.syncSharedFlushRequestNow();
+    CHECK_EQ(queue.acknowledgedSharedFlushSeqFast(), 3u);
+    CHECK_EQ(queue.flushThroughSeqFast(), lastAdmitted);
+    CHECK(!queue.isFlushRequestedForSeq(69u));
+    CHECK(queue.isFlushRequestedForSeq(70u));
+
+    queue.clearSharedCommandIngestCallback();
+    queue.requestShutdown();
+  }
+}
+
 void testCommandPrefixAndDeferredCbDifferential(LeanOracleClient& oracle) {
   std::mt19937_64 rng(0xD1F00048ULL);
   for (int i = 0; i < 120; ++i) {
@@ -1104,6 +1312,7 @@ int main(int argc, char** argv) {
   }
 
   testSharedCommandRingDifferential(oracle);
+  partialFlushAndSlotMapWraparound(oracle);
   testSharedUploadRingDifferential(oracle);
   testUmaConstRingDifferential(oracle);
   testBumpRingPolicyDifferential(oracle);

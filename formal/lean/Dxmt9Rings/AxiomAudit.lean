@@ -20,6 +20,10 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_adopt
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_finish
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_flush
+#print axioms Dxmt9Rings.CommandRing.inv_preserved_flush_to
+#print axioms Dxmt9Rings.CommandRing.peRequestFlush_eq_flushTo_producer
+#print axioms Dxmt9Rings.CommandRing.resolveSharedFlushChunkSeq_exact_within_window
+#print axioms Dxmt9Rings.CommandRing.resolveSharedFlushChunkSeq_wraparound_conservative
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_ack
 #print axioms Dxmt9Rings.CommandRing.inv_preserved_failstop
 #print axioms Dxmt9Rings.CommandRing.canPublishSharedCommandSlot_iff_pePublish_ready

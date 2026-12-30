@@ -380,6 +380,29 @@ def peQueryFlushTargetSeq (lastQueryPublishedSeq currentProducerSeq : Nat) : Nat
   else
     currentProducerSeq
 
+/-- Track the latest shared-ring producer sequence carrying a query issue.
+    A query committed via the fallback non-ring path clears the sequence to 0 so
+    a subsequent non-query shared-ring commit cannot cause underflush. -/
+def peQueryUpdateLastPublishedSeq (prevLastQuerySeq : Nat)
+    (hasQueryIssue usedSharedRing : Bool) (nextProducerSeq : Nat) : Nat :=
+  if hasQueryIssue then
+    if usedSharedRing then nextProducerSeq else 0
+  else
+    prevLastQuerySeq
+
+theorem peQueryUpdateLastPublishedSeq_fallback_clears
+    (prevLastQuerySeq nextProducerSeq : Nat) :
+    peQueryUpdateLastPublishedSeq prevLastQuerySeq true false nextProducerSeq = 0 := rfl
+
+theorem peQueryUpdateLastPublishedSeq_ring_records
+    (prevLastQuerySeq nextProducerSeq : Nat) :
+    peQueryUpdateLastPublishedSeq prevLastQuerySeq true true nextProducerSeq = nextProducerSeq := rfl
+
+theorem peQueryUpdateLastPublishedSeq_nonQuery_preserves
+    (prevLastQuerySeq nextProducerSeq : Nat) (usedSharedRing : Bool) :
+    peQueryUpdateLastPublishedSeq prevLastQuerySeq false usedSharedRing nextProducerSeq =
+      prevLastQuerySeq := rfl
+
 theorem peQueryShouldPrePublishPendingChunk_nonFlush_false
     (queryRefInPending pendingHasQueryIssue pendingHasPresentOrReadback
      occlusionGroupPending sharedRingActive ringHasFreeSlot ringFailStop : Bool)

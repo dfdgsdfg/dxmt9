@@ -4,8 +4,8 @@
 [counts]
 safety = 127
 progress = 33
-counterexample = 427
-total = 587
+counterexample = 428
+total = 588
 
 [generated]
 dir = "generated"
@@ -2991,6 +2991,12 @@ model = "PeQueryPrePublish"
 domain = "queries"
 suffix = ".split-occlusion-group.counterexample"
 expected = "Invariant GroupNeverSplit is violated"
+
+[[counterexample]]
+model = "PeQueryPrePublish"
+domain = "queries"
+suffix = ".stale-fallback-query-seq.counterexample"
+expected = "Invariant FallbackQueryNeverUnderflushed is violated"
 
 [[counterexample]]
 model = "ZeroWorkEventElision"

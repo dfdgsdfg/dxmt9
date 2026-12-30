@@ -110,6 +110,26 @@ def peRequestFlush (st : State) : State :=
   if st.failStop then st
   else { st with requestedFlushSeq := max st.requestedFlushSeq st.producerSeq }
 
+def peRequestFlushTo (st : State) (target : Nat) : State :=
+  if st.failStop then st
+  else { st with requestedFlushSeq := max st.requestedFlushSeq (min target st.producerSeq) }
+
+def kSharedSlotSeqMapSize : Nat := 64
+
+/-- Pure model of `DirectEncodeQueue::syncSharedFlushRequestFast` resolving a
+    producer sequence through the bounded 64-entry slot-seq map, falling back
+    conservatively to `lastAdmittedChunkSeq` on size mismatch or wraparound. -/
+def resolveSharedFlushChunkSeq (mapSize : Nat) (entries : Array (Nat × Nat))
+    (reqFlush lastAdmittedChunkSeq : Nat) : Nat :=
+  if mapSize == 0 || entries.size != mapSize then
+    lastAdmittedChunkSeq
+  else
+    match entries[reqFlush % mapSize]? with
+    | some (mappedProd, mappedChunk) =>
+      if mappedProd == reqFlush && mappedChunk > 0 then mappedChunk
+      else lastAdmittedChunkSeq
+    | none => lastAdmittedChunkSeq
+
 def workerAckFlush (st : State) : State :=
   if st.consumerSeq >= st.requestedFlushSeq then
     { st with ackFlushSeq := max st.ackFlushSeq st.requestedFlushSeq }
@@ -420,6 +440,55 @@ theorem inv_preserved_flush {st : State} (hInv : Invariant st) :
         observedExact := hInv.observedExact
         retiredExact := hInv.retiredExact
         slotOwnership := hInv.slotOwnership }
+
+theorem inv_preserved_flush_to {st : State} (target : Nat) (hInv : Invariant st) :
+    Invariant (peRequestFlushTo st target) := by
+  unfold peRequestFlushTo
+  split
+  · exact hInv
+  · exact
+      { slotCountGe2 := hInv.slotCountGe2
+        slotsSize := hInv.slotsSize
+        orderCompletedConsumer := hInv.orderCompletedConsumer
+        orderConsumerProducer := hInv.orderConsumerProducer
+        slotWindowBound := hInv.slotWindowBound
+        flushBound := by dsimp only; have := hInv.flushBound; omega
+        historyExact := hInv.historyExact
+        observedExact := hInv.observedExact
+        retiredExact := hInv.retiredExact
+        slotOwnership := hInv.slotOwnership }
+
+theorem peRequestFlush_eq_flushTo_producer (st : State) :
+    peRequestFlush st = peRequestFlushTo st st.producerSeq := by
+  simp [peRequestFlush, peRequestFlushTo]
+
+theorem resolveSharedFlushChunkSeq_exact_within_window
+    (mapSize : Nat) (entries : Array (Nat × Nat))
+    (reqFlush mappedChunk lastAdmittedChunkSeq : Nat)
+    (hSizePos : mapSize > 0) (hSizeEq : entries.size = mapSize)
+    (hChunkPos : mappedChunk > 0)
+    (hSlot : entries[reqFlush % mapSize]? = some (reqFlush, mappedChunk)) :
+    resolveSharedFlushChunkSeq mapSize entries reqFlush lastAdmittedChunkSeq = mappedChunk := by
+  unfold resolveSharedFlushChunkSeq
+  have hNe0 : (mapSize == 0) = false := by
+    cases mapSize with
+    | zero => omega
+    | succ _ => rfl
+  simp [hNe0, hSizeEq, hSlot, hChunkPos]
+
+theorem resolveSharedFlushChunkSeq_wraparound_conservative
+    (mapSize : Nat) (entries : Array (Nat × Nat))
+    (reqFlush mappedProd mappedChunk lastAdmittedChunkSeq : Nat)
+    (hSlot : entries[reqFlush % mapSize]? = some (mappedProd, mappedChunk))
+    (hMismatch : mappedProd ≠ reqFlush) :
+    resolveSharedFlushChunkSeq mapSize entries reqFlush lastAdmittedChunkSeq =
+      lastAdmittedChunkSeq := by
+  unfold resolveSharedFlushChunkSeq
+  split
+  · rfl
+  · rw [hSlot]
+    have hF : (mappedProd == reqFlush) = false := beq_false_of_ne hMismatch
+    simp [hF]
 
 theorem inv_preserved_ack {st : State} (hInv : Invariant st) :
     Invariant (workerAckFlush st) := by

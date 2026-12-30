@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 #include <iostream>
+#include <thread>
 #include <type_traits>
 
 namespace {
@@ -510,6 +511,72 @@ void exactPerSlotSharedFlushAck() {
   require(queue.advanceWaterlineAndRetire(seqB, 0u));
   queue.clearSharedCommandIngestCallback();
 }
+
+void adaptiveSpinBackoffWiring() {
+  for (const bool deferredMode : {false, true}) {
+    DirectWireSlabPool pool;
+    std::atomic<unsigned> releases{0};
+    DirectEncodeQueue queue;
+    D9CSharedCommandRingHeader hdr{};
+    hdr.slotCount = 4u;
+    hdr.slotCapacity = 64u;
+    struct IngestCtx {
+      DirectEncodeQueue* q;
+      D9CSharedCommandRingHeader* hdr;
+      DirectWireSlabPool* pool;
+      std::atomic<unsigned>* releases;
+    } ctx{&queue, &hdr, &pool, &releases};
+    auto ingestFn = [](void* raw) noexcept -> bool {
+      auto* c = static_cast<IngestCtx*>(raw);
+      const auto prod = __atomic_load_n(&c->hdr->producerSeq, __ATOMIC_ACQUIRE);
+      const auto cons = __atomic_load_n(&c->hdr->consumerSeq, __ATOMIC_ACQUIRE);
+      if (cons >= prod) return false;
+      __atomic_store_n(&c->hdr->consumerSeq, cons + 1u, __ATOMIC_RELEASE);
+      auto wire = chunk(*c->pool, *c->releases);
+      return c->q->enqueueWireChunk(std::move(wire), false);
+    };
+    queue.setSharedCommandIngestCallback(ingestFn, &ctx, &hdr);
+
+    // Sparse arrivals force a spin miss + CV park before each chunk arrives:
+    // streak must climb 1 -> 2 -> 3 -> 4 -> 4 across both dequeue paths.
+    std::uint64_t nextProd = 0u;
+    for (const std::uint32_t expected : {1u, 2u, 3u, 4u, 4u}) {
+      auto fut = std::async(std::launch::async, [&] {
+        DirectQueueItem item;
+        if (deferredMode) {
+          require(queue.dequeueNextWireChunkForDeferred(item, 500ms) == DequeueStatus::Item);
+        } else {
+          require(queue.dequeueNext(item, true));
+        }
+        const auto streak = queue.spinMissStreakForTest();
+        require(queue.markItemEncoded(item.fifoOrdinal));
+        return streak;
+      });
+      const auto sleepDeadline = std::chrono::steady_clock::now() + 200ms;
+      while (__atomic_load_n(&hdr.consumerSleeping, __ATOMIC_ACQUIRE) == 0u &&
+             std::chrono::steady_clock::now() < sleepDeadline) {
+        std::this_thread::sleep_for(200us);
+      }
+      require(__atomic_load_n(&hdr.consumerSleeping, __ATOMIC_ACQUIRE) != 0u);
+      std::this_thread::sleep_for(2ms);
+      __atomic_store_n(&hdr.producerSeq, ++nextProd, __ATOMIC_RELEASE);
+      queue.notifyConsumer();
+      require(fut.get() == expected);
+    }
+
+    // Back-to-back burst already published before dequeue resets streak to 0.
+    __atomic_store_n(&hdr.producerSeq, ++nextProd, __ATOMIC_RELEASE);
+    DirectQueueItem burstItem;
+    if (deferredMode) {
+      require(queue.dequeueNextWireChunkForDeferred(burstItem, 50ms) == DequeueStatus::Item);
+    } else {
+      require(queue.dequeueNext(burstItem, true));
+    }
+    require(queue.spinMissStreakForTest() == 0u);
+    require(queue.markItemEncoded(burstItem.fifoOrdinal));
+    queue.clearSharedCommandIngestCallback();
+  }
+}
 }  // namespace
 
 int main() {
@@ -527,6 +594,7 @@ int main() {
   validationAndLateCompletion();
   perSeqFlushAndCommit();
   exactPerSlotSharedFlushAck();
+  adaptiveSpinBackoffWiring();
   resetAfterFailStopWithPriorWork();
   std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
 }
