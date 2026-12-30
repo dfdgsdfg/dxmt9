@@ -174,7 +174,7 @@ public:
                                std::uint64_t dstSubOffset, std::uint64_t dstOffset,
                                std::span<const resources::ManagedPatchSlice> slices,
                                std::span<const std::uint8_t> bytes,
-                               std::shared_ptr<void> completionToken);
+                               std::shared_ptr<void>& completionToken);
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
                       const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,

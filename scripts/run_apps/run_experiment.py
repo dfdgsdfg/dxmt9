@@ -1951,7 +1951,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 trace_paths["receipt"], trace_request, trace_paths["pftrace"],
                 require_fire=trace_require_fire,
             )
-            if trace_result["qualified"] and trace_result["status"] == "complete":
+            if trace_result["qualified"] and trace_result["status"] == "qualified":
                 raw_path = Path(str(trace_paths["pftrace"]) + ".raw.jsonl")
                 normalized_path = trace_paths["root"] / "normalized-bundle.json"
                 consumer_path = trace_paths["root"] / "trace-processor-receipt.json"
@@ -2282,7 +2282,25 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                         sc_receipt.get("status") == "not_fired" and not trace_require_fire
                     )
                     if not sc_ok:
+                        sc_reason = (
+                            sc_receipt.get("reason")
+                            or sidecar_receipt_holder.get("error")
+                            or sc_receipt.get("status")
+                            or "sidecar_failed"
+                        )
+                        sc_err = f"trace_sidecar:{sc_reason}"
                         result["trace"]["qualified"] = False
+                        result["trace"]["status"] = "failed"
+                        result["trace"]["errors"].append(sc_err)
+                        if isinstance(trace_manifest.get("qualification"), dict):
+                            trace_manifest["qualification"]["required_trace_qualified"] = False
+                            trace_manifest["qualification"]["status"] = "failed"
+                            trace_manifest["qualification"].setdefault("errors", []).append(sc_err)
+                        trace_manifest["validity"] = {
+                            "status": "invalid",
+                            "checks": list(trace_manifest.get("qualification", {}).get("errors", [sc_err])),
+                        }
+                        atomic_write_json(trace_paths["state_manifest"], trace_manifest, replace_existing=True)
                         result["failures"].append({
                             "type": "trace_sidecar",
                             "status": sc_receipt.get("status"),
@@ -2290,11 +2308,24 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                             "workload_status_independent": True,
                         })
                 else:
+                    sc_reason = sidecar_receipt_holder.get("error", "sidecar_receipt_missing")
+                    sc_err = f"trace_sidecar:{sc_reason}"
                     result["trace"]["qualified"] = False
+                    result["trace"]["status"] = "failed"
+                    result["trace"]["errors"].append(sc_err)
+                    if isinstance(trace_manifest.get("qualification"), dict):
+                        trace_manifest["qualification"]["required_trace_qualified"] = False
+                        trace_manifest["qualification"]["status"] = "failed"
+                        trace_manifest["qualification"].setdefault("errors", []).append(sc_err)
+                    trace_manifest["validity"] = {
+                        "status": "invalid",
+                        "checks": list(trace_manifest.get("qualification", {}).get("errors", [sc_err])),
+                    }
+                    atomic_write_json(trace_paths["state_manifest"], trace_manifest, replace_existing=True)
                     result["failures"].append({
                         "type": "trace_sidecar",
                         "status": "failed",
-                        "reason": sidecar_receipt_holder.get("error", "sidecar_receipt_missing"),
+                        "reason": sc_reason,
                         "workload_status_independent": True,
                     })
 

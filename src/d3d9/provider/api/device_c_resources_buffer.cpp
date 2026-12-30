@@ -32,39 +32,55 @@ using resources_detail::expandP8SubresourceToBackend;
 
 namespace {
 
-void insertOrderedManagedPatchLocked(D9CDevice* device, D9CDevice::PendingManagedPatchFlush pf)
-    DXMT9_REQUIRES(device->dirtyManagedPatchesMutex) {
-  auto it = device->deferredManagedPatchFlushes.end();
-  while (it != device->deferredManagedPatchFlushes.begin() &&
-         std::prev(it)->afterProducerSeq > pf.afterProducerSeq) {
-    --it;
-  }
-  device->deferredManagedPatchFlushes.insert(it, std::move(pf));
-  device->hasDirtyManagedPatches.store(true, std::memory_order_release);
-}
+// Ordered FIFO insertion stays on the caller path after pre-allocation in
+// sealBufferDirtyRangesLocked (leaving unused helpers out of the TU for -Werror).
 
-bool sealBufferDirtyRangesLocked(D9CDevice* device, D9CBuffer* buffer) noexcept
+void removeBufferFromDirtyManagedListLocked(D9CDevice* device, D9CBuffer* buffer) noexcept
     DXMT9_REQUIRES(device->dirtyManagedPatchesMutex) {
   if (buffer->inDeviceDirtyManagedList) {
     auto& list = device->dirtyManagedPatchBuffers;
     list.erase(std::remove(list.begin(), list.end(), buffer), list.end());
     buffer->inDeviceDirtyManagedList = false;
   }
+}
+
+bool sealBufferDirtyRangesLocked(D9CDevice* device, D9CBuffer* buffer) noexcept
+    DXMT9_REQUIRES(device->dirtyManagedPatchesMutex) {
   if (buffer->managedDirtyRanges.empty() || !buffer->obj) {
+    removeBufferFromDirtyManagedListLocked(device, buffer);
     return true;
   }
   try {
-    auto payload = buffer->managedDirtyRanges.takeCoalescedPayload();
-    if (!payload) {
-      return false;
+    // Pre-allocate an empty deque slot before consuming managedDirtyRanges so
+    // an OOM leaves the buffer's dirty ranges intact in dirtyManagedPatchBuffers.
+    const std::uint64_t afterSeq = buffer->managedDirtyAfterProducerSeq;
+    const auto obj = buffer->obj;
+    auto& fifo = device->deferredManagedPatchFlushes;
+    fifo.emplace_back();
+    try {
+      auto payload = buffer->managedDirtyRanges.takeCoalescedPayload();
+      if (!payload) {
+        fifo.pop_back();
+        return false;
+      }
+      auto it = std::prev(fifo.end());
+      while (it != fifo.begin() && std::prev(it)->afterProducerSeq > afterSeq) {
+        auto prev = std::prev(it);
+        *it = std::move(*prev);
+        it = prev;
+      }
+      *it = D9CDevice::PendingManagedPatchFlush{
+          .afterProducerSeq = afterSeq,
+          .obj = obj,
+          .payload = std::move(payload),
+      };
+      device->hasDirtyManagedPatches.store(true, std::memory_order_release);
+      removeBufferFromDirtyManagedListLocked(device, buffer);
+      return true;
+    } catch (...) {
+      fifo.pop_back();
+      throw;
     }
-    insertOrderedManagedPatchLocked(device,
-                                    D9CDevice::PendingManagedPatchFlush{
-                                        .afterProducerSeq = buffer->managedDirtyAfterProducerSeq,
-                                        .obj = buffer->obj,
-                                        .payload = std::move(payload),
-                                    });
-    return true;
   } catch (...) {
     return false;
   }
@@ -970,14 +986,10 @@ extern "C" int32_t dxmt9c_buffer_read_subrange(D9CBuffer* b, uint32_t offset, ui
     return dxmt9::core::D3D_OK;
   }
   const auto& desc = b->obj->desc();
-  const bool isDirectUmaMode =
-      b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::DirectUmaManaged ||
-      b->lockMode == dxmt9::d3d9::generated::ProviderBufferLockMode::ManagedPartialPatch;
   // C27 / A28: drain the DirectWire queue (which ingests SharedCommandRing,
   // flushes deferred MANAGED patches in chronological order, and waits for GPU
   // completion) before reading active GPU-visible contents.
   if (b->device != nullptr && desc.pool != dxmt9::core::Pool::SystemMem) {
-    (void)isDirectUmaMode;
     if (!dxmt9::d3d9::drainDirectQueue(b->device, "dxmt9c_buffer_read_subrange")) {
       return dxmt9::core::D3DERR_DEVICELOST;
     }

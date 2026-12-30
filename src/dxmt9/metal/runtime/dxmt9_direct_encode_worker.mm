@@ -363,7 +363,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
                   ops.encodeInlineBufferPatch(bufPatch->buffer, bufPatch->dstMetalHandle,
                                               bufPatch->dstSubOffset, bufPatch->dstOffset,
                                               bufPatch->payload->slices, bufPatch->payload->bytes,
-                                              std::move(bufPatch->completionToken));
+                                              bufPatch->completionToken);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
       }
@@ -377,8 +377,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
         }
       } else if (!succeeded && bufPatch->buffer && bufPatch->payload &&
                  !bufPatch->payload->slices.empty() && !bufPatch->payload->bytes.empty()) {
-        (void)pool_.applyManagedBufferPatchCpu(bufPatch->buffer.value, bufPatch->payload->slices,
-                                               bufPatch->payload->bytes);
+        // Keep completionToken alive until post-waitUntilIdle Reset recovery
+        // applies the patch slices to CPU backing (never race live GPU blits).
+        std::lock_guard lock(failedBufferPatchesMutex_);
+        failedBufferPatches_.push_back(std::move(*bufPatch));
       }
     } else {
       ops.syncSharedConstRingBinding();

@@ -1556,11 +1556,12 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
 bool MetalDirectBackendOps::encodeInlineBufferPatch(
     core::Handle buffer, std::uint64_t dstMetalHandle, std::uint64_t dstSubOffset,
     std::uint64_t dstOffset, std::span<const resources::ManagedPatchSlice> slices,
-    std::span<const std::uint8_t> bytes, std::shared_ptr<void> completionToken) {
+    std::span<const std::uint8_t> bytes, std::shared_ptr<void>& completionToken) {
   if (failed_) {
     return false;
   }
   if (!buffer || dstMetalHandle == 0u || bytes.empty()) {
+    completionToken.reset();
     return true;
   }
   if (renderPassOpen_) {

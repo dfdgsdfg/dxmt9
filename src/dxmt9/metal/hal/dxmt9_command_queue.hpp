@@ -378,6 +378,9 @@ private:
   std::mutex failedTexUploadsMutex_;
   std::vector<direct_wire::DirectTextureUploadTask> failedTexUploads_
       DXMT9_GUARDED_BY(failedTexUploadsMutex_);
+  std::mutex failedBufferPatchesMutex_;
+  std::vector<direct_wire::DirectBufferPatchTask> failedBufferPatches_
+      DXMT9_GUARDED_BY(failedBufferPatchesMutex_);
   bool isOnDirectEncodeThread() const noexcept;
   void wakeWorkerPacingWait() noexcept;
   std::atomic<std::uintptr_t> directEncodeThreadToken_{0u};

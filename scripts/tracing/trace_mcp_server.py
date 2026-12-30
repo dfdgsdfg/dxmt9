@@ -42,12 +42,16 @@ SERVER_VERSION = "0.1.0"
 MAX_SQL_ROWS = 2000
 MAX_SQL_TIMEOUT_SEC = 5.0
 MAX_FLIGHT_LINES = 2048
+MAX_FLIGHT_BYTES = 16 * 1024 * 1024
+MAX_MCP_MESSAGE_BYTES = 4 * 1024 * 1024
+MAX_MCP_HEADER_LINES = 32
+MAX_MCP_HEADER_LINE_BYTES = 8192
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _READ_SQL_PREFIX_RE = re.compile(r"^\s*(?:SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
 _READ_SQL_WRAP_PREFIX_RE = re.compile(r"^\s*(?:SELECT|WITH)\b", re.IGNORECASE)
 _FORBIDDEN_SQL_KEYWORD_RE = re.compile(
     r"\b(?:ATTACH|DETACH|CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|"
-    r"VACUUM|REINDEX|INCLUDE|LOAD_EXTENSION)\b",
+    r"VACUUM|REINDEX|INCLUDE|IMPORT|RUN_METRIC|LOAD_EXTENSION)\b",
     re.IGNORECASE,
 )
 _ALLOWED_SIDECAR_MODES = ("off", "attach-on-trigger", "window-pretrigger")
@@ -111,27 +115,53 @@ def _validate_read_only_sql(sql: str, *, allow_explain: bool = True) -> str:
     if not stripped:
         raise ValueError("SQL query must be non-empty")
     cleaned = stripped[:-1].rstrip() if stripped.endswith(";") else stripped
-    # Scan outside single-quoted SQL literals for comments, extra statements,
-    # unbalanced parentheses, and mutating/extension keywords.
+    # Scan outside single-quoted literals and double-quoted/backtick/bracket
+    # identifiers so embedded quotes cannot hide statements, comments, or DDL.
     unquoted_parts: list[str] = []
     i = 0
     n = len(cleaned)
     paren_depth = 0
-    in_string = False
     while i < n:
         ch = cleaned[i]
-        if in_string:
-            if ch == "'":
-                if i + 1 < n and cleaned[i + 1] == "'":
-                    i += 2
-                    continue
-                in_string = False
-            i += 1
-            continue
         if ch == "'":
-            in_string = True
-            unquoted_parts.append(" ")
             i += 1
+            closed = False
+            while i < n:
+                if cleaned[i] == "'":
+                    if i + 1 < n and cleaned[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError("unterminated string literal in SQL query")
+            unquoted_parts.append(" ")
+            continue
+        if ch in ('"', "`"):
+            quote = ch
+            i += 1
+            closed = False
+            while i < n:
+                if cleaned[i] == quote:
+                    if i + 1 < n and cleaned[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError("unterminated quoted identifier in SQL query")
+            unquoted_parts.append(" _id_ ")
+            continue
+        if ch == "[":
+            close_idx = cleaned.find("]", i + 1)
+            if close_idx == -1:
+                raise ValueError("unterminated bracketed identifier in SQL query")
+            i = close_idx + 1
+            unquoted_parts.append(" _id_ ")
             continue
         if ch == "-" and i + 1 < n and cleaned[i + 1] == "-":
             raise ValueError("SQL line comments are not allowed")
@@ -149,8 +179,6 @@ def _validate_read_only_sql(sql: str, *, allow_explain: bool = True) -> str:
                 raise ValueError("unbalanced parentheses in SQL query")
         unquoted_parts.append(ch)
         i += 1
-    if in_string:
-        raise ValueError("unterminated string literal in SQL query")
     if paren_depth != 0:
         raise ValueError("unbalanced parentheses in SQL query")
     unquoted = "".join(unquoted_parts)
@@ -461,19 +489,27 @@ class Dxmt9TraceMcpServer:
         candidate = Path(raw_path)
         if not candidate.is_absolute():
             raise ValueError("socket_path must be absolute")
-        st = os.lstat(candidate)
+        rt_dir = (self.runtime_dir if self.runtime_dir is not None else default_runtime_dir()).resolve()
+        rt_st = os.stat(rt_dir)
+        if not stat.S_ISDIR(rt_st.st_mode):
+            raise ValueError(f"runtime dir is not a directory: {rt_dir}")
+        if rt_st.st_uid != os.getuid():
+            raise ValueError(f"runtime dir is not owned by current user: {rt_dir}")
+        if (rt_st.st_mode & 0o002) != 0:
+            raise ValueError(f"runtime dir must not be world-writable: {rt_dir}")
+        try:
+            parent_resolved = candidate.parent.resolve(strict=True)
+            resolved_candidate = parent_resolved / candidate.name
+            resolved_candidate.relative_to(rt_dir)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"socket path outside runtime dir {rt_dir}: {candidate}") from exc
+        st = os.lstat(resolved_candidate)
         if stat.S_ISLNK(st.st_mode):
             raise ValueError(f"refusing symlink socket path: {candidate}")
         if not stat.S_ISSOCK(st.st_mode):
             raise ValueError(f"path is not a unix socket: {candidate}")
         if st.st_uid != os.getuid():
             raise ValueError(f"socket is not owned by current user: {candidate}")
-        rt_dir = (self.runtime_dir if self.runtime_dir is not None else default_runtime_dir()).resolve()
-        resolved_candidate = candidate.parent.resolve(strict=True) / candidate.name
-        try:
-            resolved_candidate.relative_to(rt_dir)
-        except ValueError as exc:
-            raise ValueError(f"socket path outside runtime dir {rt_dir}: {candidate}") from exc
         return resolved_candidate
 
     def _build_experiment_cmd(self, args: dict[str, Any], *, dry_run: bool) -> list[str]:
@@ -741,6 +777,13 @@ class Dxmt9TraceMcpServer:
 
         if name == "trace_read_flight":
             flight_path = _contain_path(args["flight_path"], self.allowed_roots)
+            if not flight_path.is_file():
+                raise ValueError(f"flight path is not a regular file: {flight_path}")
+            if flight_path.suffix != ".flight":
+                raise ValueError(f"flight path must have .flight extension: {flight_path}")
+            file_size = flight_path.stat().st_size
+            if file_size > MAX_FLIGHT_BYTES:
+                raise ValueError(f"flight file exceeds {MAX_FLIGHT_BYTES} byte limit: {file_size}")
             max_lines = min(MAX_FLIGHT_LINES, max(1, int(args.get("max_lines", 256))))
             lines = flight_path.read_text(encoding="utf-8", errors="replace").splitlines()
             truncated = len(lines) > max_lines
@@ -780,9 +823,12 @@ class Dxmt9TraceMcpServer:
     def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg.get("method")
         msg_id = msg.get("id")
-        params = msg.get("params") or {}
+        raw_params = msg.get("params")
         if method == "notifications/initialized" or msg_id is None:
             return None
+        if raw_params is not None and not isinstance(raw_params, dict):
+            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "params must be an object"}}
+        params = raw_params or {}
         try:
             if method == "initialize":
                 result: Any = {
@@ -829,28 +875,68 @@ class Dxmt9TraceMcpServer:
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": str(exc)}}
 
 
+def _read_exact_bytes(stream: Any, length: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        piece = stream.read(remaining)
+        if not piece:
+            break
+        chunks.append(piece)
+        remaining -= len(piece)
+    return b"".join(chunks)
+
+
 def _read_stdio_message(stream: Any) -> tuple[dict[str, Any] | None, bool]:
     """Read either NDJSON or Content-Length framed JSON-RPC message from stdin."""
-    first = stream.readline()
+    first = stream.readline(MAX_MCP_MESSAGE_BYTES + 1)
     if not first:
         return None, False
-    if first.lower().startswith(b"content-length:"):
-        length = int(first.split(b":", 1)[1].strip())
-        while True:
-            hdr = stream.readline()
-            if not hdr or hdr in (b"\r\n", b"\n"):
-                break
-        body = stream.read(length)
-        if not body:
-            return None, True
-        return json.loads(body.decode("utf-8")), True
     stripped = first.strip()
     while not stripped:
-        nxt = stream.readline()
-        if not nxt:
+        first = stream.readline(MAX_MCP_MESSAGE_BYTES + 1)
+        if not first:
             return None, False
-        stripped = nxt.strip()
-    return json.loads(stripped.decode("utf-8")), False
+        stripped = first.strip()
+    if stripped[:1] in (b"{", b"["):
+        if len(stripped) > MAX_MCP_MESSAGE_BYTES:
+            raise ValueError(f"NDJSON message exceeds {MAX_MCP_MESSAGE_BYTES} byte limit")
+        return json.loads(stripped.decode("utf-8")), False
+
+    content_length: int | None = None
+    header_line: bytes = first
+    for _ in range(MAX_MCP_HEADER_LINES):
+        if len(header_line) > MAX_MCP_HEADER_LINE_BYTES:
+            raise ValueError("JSON-RPC header line exceeds limit")
+        if header_line in (b"\r\n", b"\n"):
+            break
+        if b":" not in header_line:
+            raise ValueError("malformed JSON-RPC header line")
+        key_raw, val_raw = header_line.split(b":", 1)
+        key = key_raw.strip().lower()
+        val = val_raw.strip()
+        if key == b"content-length":
+            if content_length is not None:
+                raise ValueError("duplicate Content-Length header")
+            if not val or not re.fullmatch(rb"[0-9]+", val):
+                raise ValueError("invalid Content-Length header")
+            parsed_len = int(val.decode("ascii"))
+            if parsed_len <= 0 or parsed_len > MAX_MCP_MESSAGE_BYTES:
+                raise ValueError(f"Content-Length out of range (1..{MAX_MCP_MESSAGE_BYTES}): {parsed_len}")
+            content_length = parsed_len
+        header_line = stream.readline(MAX_MCP_HEADER_LINE_BYTES + 1)
+        if not header_line:
+            raise ValueError("unterminated JSON-RPC headers")
+    else:
+        raise ValueError("too many JSON-RPC header lines")
+    if content_length is None:
+        raise ValueError("missing Content-Length header")
+    body = _read_exact_bytes(stream, content_length)
+    if not body:
+        return None, True
+    if len(body) != content_length:
+        raise ValueError("truncated framed JSON-RPC body")
+    return json.loads(body.decode("utf-8")), True
 
 
 def _write_stdio_message(stream: Any, payload: dict[str, Any], use_content_length: bool) -> None:

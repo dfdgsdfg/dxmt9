@@ -875,7 +875,14 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         nextSeq);
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;
-    if (hasReadback || syncRequired) {
+    const bool baseAdvanceEpoch =
+        commitReason == PeRecorderFlushReason::StateBlock ||
+        (commitReason == PeRecorderFlushReason::Present && ((sr->presentEpochCounter & 63u) == 0u));
+    const bool willAdvanceEpoch = semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
+    const bool hasNonPresentSyncBarrier =
+        hasReadback || willAdvanceEpoch ||
+        (!hasPresent && !reasonCanSkipCommandRingDoorbell(commitReason));
+    if (hasNonPresentSyncBarrier) {
       sr->prefixCadence.noteSyncBarrier();
     }
     if (hasPresent) {
@@ -887,10 +894,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     __atomic_store_n(&hdr->producerSeq, nextSeq, __ATOMIC_SEQ_CST);
     const bool workerSleeping = __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u;
     const bool ringFailStop = __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
-    const bool baseAdvanceEpoch =
-        commitReason == PeRecorderFlushReason::StateBlock ||
-        (commitReason == PeRecorderFlushReason::Present && ((sr->presentEpochCounter & 63u) == 0u));
-    const bool willAdvanceEpoch = semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
     bool presentWithinLatency = false;
     if (commitReason == PeRecorderFlushReason::Present && hasPresent && !hasReadback &&
         !willAdvanceEpoch && !ringFailStop && !dxmt9PeRecorderFaultsEnabled()) {
@@ -979,6 +982,10 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     return D3DERR_DEVICELOST;
   }
   if (FAILED(hr)) {
+    if (semanticRecorderState_ && semanticOwner && semanticOwner->hasPresent()) {
+      semanticRecorderState_->prefixCadence.clearPendingSample();
+      semanticRecorderState_->prefixCadence.frameHadSyncBarrier = false;
+    }
     // The unchanged C ABI cannot prove whether an entered commit
     // failed before or after unix-side publication/replay. Keep
     // sealed ownership for Reset/teardown cleanup, but poison the

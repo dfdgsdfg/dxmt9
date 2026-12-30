@@ -107,6 +107,14 @@ CommandQueue::~CommandQueue() {
   if (metal4_) {
     metal4_->waitUntilIdle();
   }
+  {
+    std::lock_guard lock(failedBufferPatchesMutex_);
+    failedBufferPatches_.clear();
+  }
+  {
+    std::lock_guard lock(failedTexUploadsMutex_);
+    failedTexUploads_.clear();
+  }
   pool_.purgeAll();
   metal4_.reset();
   residencySet_.shutdown();
@@ -627,7 +635,8 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerResta
   const auto submittedOrphans = orphanBlitSubmitted_.load(std::memory_order_acquire);
   orphanBlitCompleted_.store(submittedOrphans, std::memory_order_release);
   directEncodeResetPending_.store(true, std::memory_order_release);
-  // C24: CPU-apply queued MANAGED buffer patches before dropping ring slots.
+  // C24: CPU-apply failed dequeued patches first (strictly older), then queued
+  // MANAGED buffer patches in FIFO order before dropping ring slots.
   auto applyDroppedPatch = [](void* poolCtx,
                               const direct_wire::DirectBufferPatchTask& patch) noexcept {
     auto* pool = static_cast<resources::Pool*>(poolCtx);
@@ -638,6 +647,15 @@ bool CommandQueue::recoverDirectEncodeQueueFromFailStop(void (*beforeWorkerResta
     (void)pool->applyManagedBufferPatchCpu(patch.buffer.value, patch.payload->slices,
                                            patch.payload->bytes);
   };
+  std::vector<direct_wire::DirectBufferPatchTask> failedPatches;
+  {
+    std::lock_guard lock(failedBufferPatchesMutex_);
+    failedPatches.swap(failedBufferPatches_);
+  }
+  for (const auto& patch : failedPatches) {
+    applyDroppedPatch(&pool_, patch);
+  }
+  failedPatches.clear();
   direct_wire::FailStopDroppedWork dropped{};
   if (!directEncodeQueue_.resetAfterFailStop(applyDroppedPatch, &pool_, &dropped)) {
     return false;

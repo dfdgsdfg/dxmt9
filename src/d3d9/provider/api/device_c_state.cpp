@@ -5,6 +5,7 @@
 #include "metal/runtime/dxmt9_device.hpp"
 #include "metal/abi/dxmt9_progress_ledger.hpp"
 #include "provider/ingress/device_c_direct_queue.hpp"
+#include "log/log.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 
@@ -231,19 +232,8 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
         std::lock_guard flushLock(dev->managedPatchFlushMutex);
         dev->managedPatchFlushContended.store(false, std::memory_order_release);
         std::lock_guard dirtyLock(dev->dirtyManagedPatchesMutex);
-        // C24/H9: apply both sealed deferred and unsealed dirty MANAGED buffer
-        // patches to CPU backing while the worker is stopped and GPU is idle.
-        for (D9CBuffer* b : dev->dirtyManagedPatchBuffers) {
-          if (!b) continue;
-          b->inDeviceDirtyManagedList = false;
-          if (!b->obj || b->managedDirtyRanges.empty()) continue;
-          const auto payload = b->managedDirtyRanges.takeCoalescedPayload();
-          if (!payload || payload->slices.empty() || payload->bytes.empty()) continue;
-          if (const auto u = b->obj->backend()) {
-            (void)u->applyManagedBufferPatchCpu(b->obj->handle(), payload->slices, payload->bytes);
-          }
-        }
-        dev->dirtyManagedPatchBuffers.clear();
+        // C24/H9: apply older sealed deferred flushes FIRST, then newer unsealed
+        // dirty MANAGED buffer ranges, while worker is stopped and GPU is idle.
         for (const auto& pf : dev->deferredManagedPatchFlushes) {
           if (!pf.obj || !pf.payload || pf.payload->slices.empty() || pf.payload->bytes.empty()) {
             continue;
@@ -254,6 +244,23 @@ int32_t prepareDeviceForReset(D9CDevice* d, const char* op) {
           }
         }
         dev->deferredManagedPatchFlushes.clear();
+        for (D9CBuffer* b : dev->dirtyManagedPatchBuffers) {
+          if (!b) continue;
+          b->inDeviceDirtyManagedList = false;
+          if (!b->obj || b->managedDirtyRanges.empty()) continue;
+          try {
+            const auto payload = b->managedDirtyRanges.takeCoalescedPayload();
+            if (!payload || payload->slices.empty() || payload->bytes.empty()) continue;
+            if (const auto u = b->obj->backend()) {
+              (void)u->applyManagedBufferPatchCpu(b->obj->handle(), payload->slices,
+                                                  payload->bytes);
+            }
+          } catch (...) {
+            dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-provider",
+                              "failed to coalesce MANAGED buffer dirty ranges during reset");
+          }
+        }
+        dev->dirtyManagedPatchBuffers.clear();
         dev->hasDirtyManagedPatches.store(false, std::memory_order_release);
       }
       auto* cmdHdr = dev->sharedCommandRing ? dev->sharedCommandRing->header : nullptr;
