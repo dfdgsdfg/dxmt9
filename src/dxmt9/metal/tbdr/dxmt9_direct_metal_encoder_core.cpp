@@ -1022,8 +1022,8 @@ struct DirectMetalEncoder::ChunkSession {
                                      const ChunkPassDag::DagEvent& consEv,
                                      SubpassFusionDiagReason& outRejectReason) -> bool {
         outRejectReason = SubpassFusionDiagReason::None;
-        const bool feedsRt = subpassFeedsTexture(prodEv, consEv);
-        if (!feedsRt) return false;
+        const auto feed = summarizeSubpassFeed(prodEv, consEv);
+        if (!feed.feedsRt) return false;
         const bool anySrgb = prodEv.srgbWriteEnable || consEv.srgbWriteEnable;
         const bool dsConflict =
             (prodEv.dsHandle != 0u && consEv.dsHandle != 0u && prodEv.dsHandle != consEv.dsHandle);
@@ -1055,9 +1055,11 @@ struct DirectMetalEncoder::ChunkSession {
           surfacesCompatible = false;
           surfReject = SubpassFusionDiagReason::RejectSurfaceIneligible;
         }
+        const std::uint8_t effectiveConsumerPreReject = generated::tbdrCombineConsumerPreRejectOrd(
+            consEv.consumerShaderPreReject, feed.fedRejectPsCoord, feed.fedRejectVs);
         const std::uint8_t ord = generated::tbdrFusionPairPreFilterOrd(
-            feedsRt, prodEv.openAtChunkEnd, anySrgb, dsConflict, surfacesCompatible,
-            consEv.consumerShaderPreReject);
+            feed.feedsRt, prodEv.openAtChunkEnd, anySrgb, dsConflict, surfacesCompatible,
+            effectiveConsumerPreReject);
         switch (ord) {
           case 1u:
             outRejectReason = SubpassFusionDiagReason::RejectSrgb;
@@ -2023,7 +2025,7 @@ struct DirectMetalEncoder::ChunkSession {
             return true;
           },
           [&](core::Handle vs, core::Handle ps) {
-            return ops.resolveShadersFusionConsumerPreReject(vs, ps);
+            return ops.resolveShadersFusionConsumerPreInfo(vs, ps);
           });
     }
     ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),

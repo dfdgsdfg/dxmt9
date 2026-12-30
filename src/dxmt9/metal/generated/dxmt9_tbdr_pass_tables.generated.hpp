@@ -832,6 +832,44 @@ enum class TbdrHazardKind : std::uint8_t {
   }
 }
 
+// @lean-extracted: Dxmt9Pass.evalConsumerSlotPreRejectOrd
+[[nodiscard]] inline constexpr std::uint8_t tbdrConsumerSlotPreRejectOrd(bool isVertexSlot, bool isProgrammablePs, bool psKnown, bool psSlotValid, bool psSlotVPos, bool vsKnown, bool vsValid) noexcept {
+  if (isVertexSlot) {
+    if (vsKnown) {
+      return static_cast<std::uint8_t>(2u);
+    } else {
+      return static_cast<std::uint8_t>(0u);
+    }
+  } else {
+    if (((!(isProgrammablePs))) || ((!(psKnown)))) {
+      return static_cast<std::uint8_t>(0u);
+    } else {
+      if (!(psSlotValid)) {
+        return static_cast<std::uint8_t>(1u);
+      } else {
+        if (((((!(psSlotVPos))) && (vsKnown))) && ((!(vsValid)))) {
+          return static_cast<std::uint8_t>(2u);
+        } else {
+          return static_cast<std::uint8_t>(0u);
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Pass.combineConsumerPreRejectOrd
+[[nodiscard]] inline constexpr std::uint8_t tbdrCombineConsumerPreRejectOrd(std::uint8_t passWholePreReject, bool fedRejectPsCoord, bool fedRejectVs) noexcept {
+  if ((((passWholePreReject) == (1u))) || (fedRejectPsCoord)) {
+    return static_cast<std::uint8_t>(1u);
+  } else {
+    if ((((passWholePreReject) == (2u))) || (fedRejectVs)) {
+      return static_cast<std::uint8_t>(2u);
+    } else {
+      return static_cast<std::uint8_t>(0u);
+    }
+  }
+}
+
 // @lean-extracted: Dxmt9Pass.isPureBufferUpload
 [[nodiscard]] inline constexpr bool tbdrIsPureBufferUpload(bool hasTextureUpload) noexcept {
   return (!(hasTextureUpload));
@@ -857,6 +895,26 @@ enum class TbdrHazardKind : std::uint8_t {
       }
     }
   }
+}
+
+// @lean-extracted: Dxmt9Pass.vsPosTransformIsValid
+[[nodiscard]] inline constexpr bool tbdrVsPosTransformIsValid(std::uint8_t kind) noexcept {
+  return ((((kind) >= (1u))) && (((kind) <= (5u))));
+}
+
+// @lean-extracted: Dxmt9Pass.vsPosTransformIsDirectNdc
+[[nodiscard]] inline constexpr bool tbdrVsPosTransformIsDirectNdc(std::uint8_t kind) noexcept {
+  return ((((kind) == (1u))) || (((kind) == (4u))));
+}
+
+// @lean-extracted: Dxmt9Pass.vsPosTransformIsMatrix
+[[nodiscard]] inline constexpr bool tbdrVsPosTransformIsMatrix(std::uint8_t kind) noexcept {
+  return ((((((kind) == (2u))) || (((kind) == (3u))))) || (((kind) == (5u))));
+}
+
+// @lean-extracted: Dxmt9Pass.vsPosTransformForcesWOne
+[[nodiscard]] inline constexpr bool tbdrVsPosTransformForcesWOne(std::uint8_t kind) noexcept {
+  return ((((kind) == (4u))) || (((kind) == (5u))));
 }
 
 enum class ShadowBufferBindAction : std::uint8_t {

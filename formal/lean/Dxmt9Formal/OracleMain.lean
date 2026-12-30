@@ -155,6 +155,35 @@ private def handleLine (st : OracleState) (line : String) :
           (st, some s!"{ord}")
         | _, _, _, _, _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
+    | "pass_slot_prefilter" =>
+      if toks.size == 8 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]!, parseNat? toks[7]! with
+        | some iv, some ip, some pk, some pv, some pp, some vk, some vv =>
+          let ord := Dxmt9Pass.evalConsumerSlotPreRejectOrd
+            (iv != 0) (ip != 0) (pk != 0) (pv != 0) (pp != 0) (vk != 0) (vv != 0)
+          (st, some s!"{ord}")
+        | _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_combine_prefilter" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some w, some p, some v =>
+          let ord := Dxmt9Pass.combineConsumerPreRejectOrd w (p != 0) (v != 0)
+          (st, some s!"{ord}")
+        | _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_vs_pos_xform" =>
+      if toks.size == 2 then
+        match parseNat? toks[1]! with
+        | some k =>
+          let v := bool01 (Dxmt9Pass.vsPosTransformIsValid k)
+          let d := bool01 (Dxmt9Pass.vsPosTransformIsDirectNdc k)
+          let m := bool01 (Dxmt9Pass.vsPosTransformIsMatrix k)
+          let w1 := bool01 (Dxmt9Pass.vsPosTransformForcesWOne k)
+          (st, some s!"{v} {d} {m} {w1}")
+        | none => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "pass_upload_lookup" =>
       if toks.size == 5 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]! with

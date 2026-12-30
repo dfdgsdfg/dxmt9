@@ -1021,6 +1021,47 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
                                                 sizeof(pos2Tri), sizeof(Pos2Uv), 3u, 0u, 2u, colXf,
                                                 colMatBad, 8u, kW, kH),
           "shifted ColMajorMat4 translation must fail closed");
+  // 2b) DirectNdcW1 / RowMajorMat4W1 force w = 1.0 even when FLOAT4 vertex carries w = 99.0.
+  struct Pos4Uv {
+    float x, y, z, w;
+    float u, v;
+  };
+  const std::array<Pos4Uv, 3> ndcW99Tri = {{
+      {-1.0f, 1.0f, 0.5f, 99.0f, 0.0f + du, 0.0f + dv},
+      {3.0f, 1.0f, 0.5f, 99.0f, 2.0f + du, 0.0f + dv},
+      {-1.0f, -3.0f, 0.5f, 99.0f, 0.0f + du, 2.0f + dv},
+  }};
+  const VsPosTransform ndcXf{.kind = VsPosTransformKind::DirectNdc};
+  const VsPosTransform ndcW1Xf{.kind = VsPosTransformKind::DirectNdcW1};
+  const std::array<std::array<float, 4>, 4> identMat = {{
+      {1.0f, 0.0f, 0.0f, 0.0f},
+      {0.0f, 1.0f, 0.0f, 0.0f},
+      {0.0f, 0.0f, 1.0f, 0.0f},
+      {0.0f, 0.0f, 0.0f, 1.0f},
+  }};
+  require(!isTransformedNdcQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(ndcW99Tri.data()), sizeof(ndcW99Tri),
+              sizeof(Pos4Uv), 3u, 0u, 4u, ndcXf, identMat, 16u, kW, kH),
+          "DirectNdc must reject FLOAT4 vertex with w=99.0");
+  require(isTransformedNdcQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(ndcW99Tri.data()),
+                                               sizeof(ndcW99Tri), sizeof(Pos4Uv), 3u, 0u, 4u,
+                                               ndcW1Xf, identMat, 16u, kW, kH),
+          "DirectNdcW1 must force w=1.0 for FLOAT4 vertex with w=99.0");
+  const std::array<Pos4Uv, 3> pos4W99Tri = {{
+      {0.0f, 0.0f, 0.0f, 99.0f, 0.0f + du, 0.0f + dv},
+      {2.0f, 0.0f, 0.0f, 99.0f, 2.0f + du, 0.0f + dv},
+      {0.0f, 2.0f, 0.0f, 99.0f, 0.0f + du, 2.0f + dv},
+  }};
+  const VsPosTransform rowW1Xf{.kind = VsPosTransformKind::RowMajorMat4W1,
+                               .constRegs = {4, 5, 6, 7}};
+  require(isTransformedNdcQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(pos4W99Tri.data()), sizeof(pos4W99Tri),
+              sizeof(Pos4Uv), 3u, 0u, 4u, rowW1Xf, rowMat, 16u, kW, kH),
+          "RowMajorMat4W1 must force w=1.0 for FLOAT4 vertex with w=99.0");
+  require(!isTransformedNdcQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(pos4W99Tri.data()), sizeof(pos4W99Tri),
+              sizeof(Pos4Uv), 3u, 0u, 4u, rowXf, rowMat, 16u, kW, kH),
+          "RowMajorMat4 must reject FLOAT4 vertex with w=99.0");
   // tryReadLiveVsConstF: umaFlat[0] + umaFlatOverlay[0] vs shadow.
   {
     DirectEncodeState st;

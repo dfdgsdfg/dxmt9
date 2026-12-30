@@ -120,17 +120,22 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
     };
     struct RowAcc {
       std::uint8_t mask = 0u;
+      bool usesW1 = false;
       std::array<std::uint16_t, 4> regs{};
     };
+    static constexpr std::uint32_t kF32OneBits = 0x3f800000u;
+    static constexpr std::uint32_t kF32ZeroBits = 0x00000000u;
     std::array<std::int8_t, 16> vsOutSemantic{};
     vsOutSemantic.fill(-1);  // -2 = POSITION, 0..7 = TEXCOORD[k]
     std::array<bool, 256> hasDef{};
+    std::array<std::array<std::uint32_t, 4>, 256> defBits{};
     bool vsHasControlFlow = false;
     bool vsPosTouched = false;
     VsPosTransform vsPosXform{};
     RowAcc posRow{};
     std::array<TempColAcc, 32> tempCol{};
     std::array<RowAcc, 32> tempRow{};
+    std::array<bool, 32> tempIsPosW1{};
     std::array<std::int8_t, 8> vsPassTc{};
     vsPassTc.fill(-1);  // -1 = unseen, 0..7 = direct input TC, -2 = disqualified
     std::array<std::int8_t, 8> vsPassTcReg{};
@@ -162,6 +167,46 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
       if (!isCleanPosInput(inst, opIdx)) return false;
       const auto swiz = decodeSwizzle(inst.operands[opIdx]);
       return swiz[0] == 0u && swiz[1] == 1u && swiz[2] == 2u && swiz[3] == 3u;
+    };
+    auto isPosInputXyz = [&](const D3DDecodedInstruction& inst, size_t opIdx) noexcept -> bool {
+      if (!isCleanPosInput(inst, opIdx)) return false;
+      const auto swiz = decodeSwizzle(inst.operands[opIdx]);
+      return swiz[0] == 0u && swiz[1] == 1u && swiz[2] == 2u;
+    };
+    auto defConstLaneBits = [&](const D3DDecodedInstruction& inst, size_t opIdx,
+                                std::array<std::uint32_t, 4>& outBits) noexcept -> bool {
+      if (opIdx >= inst.operands.size() || !relAddrZero(inst, opIdx)) return false;
+      const u32 tok = inst.operands[opIdx];
+      const auto src = decodeRegisterRef(tok, module.stage);
+      if (src.kind != D3DRegisterKind::ConstFloat || src.index >= 256u || !hasDef[src.index] ||
+          decodeSourceModifier(tok) != 0u) {
+        return false;
+      }
+      const auto swiz = decodeSwizzle(tok);
+      for (std::size_t c = 0u; c < 4u; ++c) {
+        outBits[c] = defBits[src.index][swiz[c] & 3u];
+      }
+      return true;
+    };
+    auto isPosW1Mad = [&](const D3DDecodedInstruction& inst) noexcept -> bool {
+      if (inst.opcode != kD3DSIO_MAD || inst.operands.size() < 4u) return false;
+      std::array<std::uint32_t, 4> addBits{};
+      if (!defConstLaneBits(inst, 3u, addBits) || addBits[0] != kF32ZeroBits ||
+          addBits[1] != kF32ZeroBits || addBits[2] != kF32ZeroBits || addBits[3] != kF32OneBits) {
+        return false;
+      }
+      auto isScale1110 = [](const std::array<std::uint32_t, 4>& b) noexcept {
+        return b[0] == kF32OneBits && b[1] == kF32OneBits && b[2] == kF32OneBits &&
+               b[3] == kF32ZeroBits;
+      };
+      std::array<std::uint32_t, 4> mulBits{};
+      if (isPosInputXyz(inst, 1u) && defConstLaneBits(inst, 2u, mulBits) && isScale1110(mulBits)) {
+        return true;
+      }
+      if (defConstLaneBits(inst, 1u, mulBits) && isScale1110(mulBits) && isPosInputXyz(inst, 2u)) {
+        return true;
+      }
+      return false;
     };
     auto hostConstVec4 = [&](const D3DDecodedInstruction& inst, size_t opIdx) noexcept -> int {
       if (opIdx >= inst.operands.size() || !relAddrZero(inst, opIdx)) return -1;
@@ -204,10 +249,36 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
       }
       return false;
     };
-    auto rowTermPair = [&](const D3DDecodedInstruction& inst, size_t aIdx,
-                           size_t bIdx) noexcept -> int {
-      if (isPosInputVec4(inst, aIdx)) return hostConstVec4(inst, bIdx);
-      if (isPosInputVec4(inst, bIdx)) return hostConstVec4(inst, aIdx);
+    auto isPosW1Source = [&](const D3DDecodedInstruction& inst, size_t opIdx,
+                             bool& outUsesW1) noexcept -> bool {
+      if (isPosInputVec4(inst, opIdx)) {
+        outUsesW1 = false;
+        return true;
+      }
+      const int srcT = tempVec4(inst, opIdx);
+      if (srcT >= 0 && tempIsPosW1[static_cast<std::size_t>(srcT)]) {
+        outUsesW1 = true;
+        return true;
+      }
+      return false;
+    };
+    auto rowTermPair = [&](const D3DDecodedInstruction& inst, size_t aIdx, size_t bIdx,
+                           bool& outUsesW1) noexcept -> int {
+      bool w1 = false;
+      if (isPosW1Source(inst, aIdx, w1)) {
+        const int reg = hostConstVec4(inst, bIdx);
+        if (reg >= 0) {
+          outUsesW1 = w1;
+          return reg;
+        }
+      }
+      if (isPosW1Source(inst, bIdx, w1)) {
+        const int reg = hostConstVec4(inst, aIdx);
+        if (reg >= 0) {
+          outUsesW1 = w1;
+          return reg;
+        }
+      }
       return -1;
     };
     auto singleLaneOfMask = [](u32 wmask) noexcept -> int {
@@ -252,6 +323,11 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
           const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
           if (dst.kind == D3DRegisterKind::ConstFloat && dst.index < 256u) {
             hasDef[dst.index] = true;
+            if (instruction.operands.size() >= 5u) {
+              for (std::size_t c = 0u; c < 4u; ++c) {
+                defBits[dst.index][c] = instruction.operands[1u + c];
+              }
+            }
           }
         }
         continue;
@@ -325,27 +401,42 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
                 }
               }
             }
+            bool nextPosW1 = false;
+            if (cleanDst && wmask == 0xfu) {
+              if (isPosW1Mad(instruction)) {
+                nextPosW1 = true;
+              } else if (instruction.opcode == kD3DSIO_MOV && instruction.operands.size() >= 2u) {
+                const int srcT = tempVec4(instruction, 1u);
+                if (srcT >= 0) {
+                  nextPosW1 = tempIsPosW1[static_cast<std::size_t>(srcT)];
+                }
+              }
+            }
             RowAcc nextRow{};
             if (cleanDst) {
               if (instruction.opcode == kD3DSIO_DP4 && instruction.operands.size() >= 3u) {
                 const int lane = singleLaneOfMask(wmask);
-                const int reg = rowTermPair(instruction, 1u, 2u);
+                bool w1 = false;
+                const int reg = rowTermPair(instruction, 1u, 2u, w1);
                 if (lane >= 0 && reg >= 0) {
                   const auto& prev = tempRow[dst.index];
-                  if ((prev.mask & (1u << lane)) == 0u) {
+                  if ((prev.mask & (1u << lane)) == 0u && (prev.mask == 0u || prev.usesW1 == w1)) {
                     nextRow = prev;
                     nextRow.mask |= static_cast<std::uint8_t>(1u << lane);
+                    nextRow.usesW1 = w1;
                     nextRow.regs[static_cast<std::size_t>(lane)] = static_cast<std::uint16_t>(reg);
                   }
                 }
               } else if (instruction.opcode == kD3DSIO_M4x4 && instruction.operands.size() >= 3u &&
                          wmask == 0xfu) {
+                bool w1 = false;
                 const int baseReg = hostConstVec4(instruction, 2u);
-                if (baseReg >= 0 && isPosInputVec4(instruction, 1u) && baseReg + 3 < 256 &&
+                if (baseReg >= 0 && isPosW1Source(instruction, 1u, w1) && baseReg + 3 < 256 &&
                     !hasDef[static_cast<std::size_t>(baseReg + 1)] &&
                     !hasDef[static_cast<std::size_t>(baseReg + 2)] &&
                     !hasDef[static_cast<std::size_t>(baseReg + 3)]) {
                   nextRow.mask = 0xfu;
+                  nextRow.usesW1 = w1;
                   nextRow.regs = {static_cast<std::uint16_t>(baseReg),
                                   static_cast<std::uint16_t>(baseReg + 1),
                                   static_cast<std::uint16_t>(baseReg + 2),
@@ -361,6 +452,7 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
             }
             tempCol[dst.index] = nextCol;
             tempRow[dst.index] = nextRow;
+            tempIsPosW1[dst.index] = nextPosW1;
           } else if (isPosOut) {
             if (!cleanDst) {
               vsPosTouched = true;
@@ -369,12 +461,17 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
             } else if (instruction.opcode == kD3DSIO_DP4 && instruction.operands.size() >= 3u &&
                        !vsPosXform.isValid()) {
               const int lane = singleLaneOfMask(wmask);
-              const int reg = rowTermPair(instruction, 1u, 2u);
-              if (lane >= 0 && reg >= 0 && (posRow.mask & (1u << lane)) == 0u) {
+              bool w1 = false;
+              const int reg = rowTermPair(instruction, 1u, 2u, w1);
+              if (lane >= 0 && reg >= 0 && (posRow.mask & (1u << lane)) == 0u &&
+                  (posRow.mask == 0u || posRow.usesW1 == w1)) {
                 posRow.mask |= static_cast<std::uint8_t>(1u << lane);
+                posRow.usesW1 = w1;
                 posRow.regs[static_cast<std::size_t>(lane)] = static_cast<std::uint16_t>(reg);
                 if (posRow.mask == 0xfu) {
-                  vsPosXform = {.kind = VsPosTransformKind::RowMajorMat4, .constRegs = posRow.regs};
+                  vsPosXform = {.kind = posRow.usesW1 ? VsPosTransformKind::RowMajorMat4W1
+                                                      : VsPosTransformKind::RowMajorMat4,
+                                .constRegs = posRow.regs};
                 }
               } else {
                 vsPosXform = {};
@@ -391,32 +488,42 @@ inline TbdrShaderUsageFacts analyzeShaderUsageForTbdr(const d3d9bc::ShaderIR& mo
                   if (srcT >= 0) {
                     const auto& c = tempCol[static_cast<std::size_t>(srcT)];
                     const auto& r = tempRow[static_cast<std::size_t>(srcT)];
-                    if (c.valid && c.axisMask == 0xfu) {
+                    if (tempIsPosW1[static_cast<std::size_t>(srcT)]) {
+                      xf = {.kind = VsPosTransformKind::DirectNdcW1};
+                    } else if (c.valid && c.axisMask == 0xfu) {
                       xf = {.kind = VsPosTransformKind::ColMajorMat4, .constRegs = c.regs};
                     } else if (r.mask == 0xfu) {
-                      xf = {.kind = VsPosTransformKind::RowMajorMat4, .constRegs = r.regs};
+                      xf = {.kind = r.usesW1 ? VsPosTransformKind::RowMajorMat4W1
+                                             : VsPosTransformKind::RowMajorMat4,
+                            .constRegs = r.regs};
                     }
                   }
                 }
               } else if (instruction.opcode == kD3DSIO_MAD && instruction.operands.size() >= 4u) {
-                int axis = -1, reg = -1;
-                const int srcT = tempVec4(instruction, 3u);
-                if (colTermPair(instruction, 1u, 2u, axis, reg) && srcT >= 0) {
-                  const auto& prev = tempCol[static_cast<std::size_t>(srcT)];
-                  if (prev.valid && (prev.axisMask & (1u << axis)) == 0u &&
-                      (prev.axisMask | (1u << axis)) == 0xfu) {
-                    auto regs = prev.regs;
-                    regs[static_cast<std::size_t>(axis)] = static_cast<std::uint16_t>(reg);
-                    xf = {.kind = VsPosTransformKind::ColMajorMat4, .constRegs = regs};
+                if (isPosW1Mad(instruction)) {
+                  xf = {.kind = VsPosTransformKind::DirectNdcW1};
+                } else {
+                  int axis = -1, reg = -1;
+                  const int srcT = tempVec4(instruction, 3u);
+                  if (colTermPair(instruction, 1u, 2u, axis, reg) && srcT >= 0) {
+                    const auto& prev = tempCol[static_cast<std::size_t>(srcT)];
+                    if (prev.valid && (prev.axisMask & (1u << axis)) == 0u &&
+                        (prev.axisMask | (1u << axis)) == 0xfu) {
+                      auto regs = prev.regs;
+                      regs[static_cast<std::size_t>(axis)] = static_cast<std::uint16_t>(reg);
+                      xf = {.kind = VsPosTransformKind::ColMajorMat4, .constRegs = regs};
+                    }
                   }
                 }
               } else if (instruction.opcode == kD3DSIO_M4x4 && instruction.operands.size() >= 3u) {
+                bool w1 = false;
                 const int baseReg = hostConstVec4(instruction, 2u);
-                if (baseReg >= 0 && isPosInputVec4(instruction, 1u) && baseReg + 3 < 256 &&
+                if (baseReg >= 0 && isPosW1Source(instruction, 1u, w1) && baseReg + 3 < 256 &&
                     !hasDef[static_cast<std::size_t>(baseReg + 1)] &&
                     !hasDef[static_cast<std::size_t>(baseReg + 2)] &&
                     !hasDef[static_cast<std::size_t>(baseReg + 3)]) {
-                  xf = {.kind = VsPosTransformKind::RowMajorMat4,
+                  xf = {.kind = w1 ? VsPosTransformKind::RowMajorMat4W1
+                                   : VsPosTransformKind::RowMajorMat4,
                         .constRegs = {static_cast<std::uint16_t>(baseReg),
                                       static_cast<std::uint16_t>(baseReg + 1),
                                       static_cast<std::uint16_t>(baseReg + 2),

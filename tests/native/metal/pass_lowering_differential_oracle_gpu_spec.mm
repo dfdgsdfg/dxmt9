@@ -3269,6 +3269,218 @@ int main() {
           "scene30c TBDR must keep in-pass upload island strictly in-order");
   }
 
+  // Scene 31: FXC `float4(v0.xyz, 1.0)` MAD position idiom (Track 3).
+  //   31a: DirectNdcW1 (`def c0 [1,0,0,0]; mad o0, v0.xyzx, c0.xxxy, c0.yyyx`) with FLOAT4 w=99.
+  //   31b: RowMajorMat4W1 (`mad r0, v0.xyzx, c4.xxxy, c4.yyyx; dp4 o0.{x,y,z,w}, r0, c{0..3}`)
+  //        with FLOAT4 w=99, verifying 1:1 subpass fusion + fullscreen overwrite load-DontCare.
+  {
+    struct Pos4Uv {
+      float x, y, z, w;
+      float u, v;
+    };
+    const std::vector<D9CVertexElement> pos4UvDecl = {
+        {0u, 0u, 3u /* FLOAT4 */, 0u, 0u /* POSITION */, 0u},
+        {0u, 16u, 1u /* FLOAT2 */, 0u, 5u /* TEXCOORD */, 0u},
+        {0xffu, 0u, 17u /* UNUSED */, 0u, 0u, 0u},
+    };
+    auto dcl = [](std::uint32_t usage, std::uint32_t idx) {
+      return 0x80000000u | (usage & 0xfu) | ((idx & 0xfu) << 16);
+    };
+    auto dst = [](std::uint32_t type, std::uint32_t idx, std::uint32_t mask = 0xfu) {
+      return 0x80000000u | ((type & 0x7u) << 28) | (((type >> 3) & 0x3u) << 11) |
+             ((mask & 0xfu) << 16) | (idx & 0x7ffu);
+    };
+    auto src = [](std::uint32_t type, std::uint32_t idx, std::uint32_t swiz = 0xe4u) {
+      return 0x80000000u | ((type & 0x7u) << 28) | (((type >> 3) & 0x3u) << 11) |
+             ((swiz & 0xffu) << 16) | (idx & 0x7ffu);
+    };
+    auto makeVs3DirectNdcW1 = [&]() -> std::vector<std::uint32_t> {
+      return {
+          0xFFFE0300u,  // vs_3_0
+          0x05000051u,
+          dst(2u, 0u),
+          0x3f800000u,
+          0u,
+          0u,
+          0u,  // def c0, 1, 0, 0, 0
+          0x0200001Fu,
+          dcl(0u, 0u),
+          dst(1u, 0u),  // dcl_position v0
+          0x0200001Fu,
+          dcl(5u, 0u),
+          dst(1u, 1u),  // dcl_texcoord v1
+          0x0200001Fu,
+          dcl(0u, 0u),
+          dst(6u, 0u),  // dcl_position o0
+          0x0200001Fu,
+          dcl(5u, 0u),
+          dst(6u, 1u),  // dcl_texcoord o1
+          0x04000004u,
+          dst(6u, 0u),
+          src(1u, 0u, 0x24u),  // mad o0, v0.xyzx,
+          src(2u, 0u, 0x40u),
+          src(2u, 0u, 0x15u),  //     c0.xxxy, c0.yyyx
+          0x02000001u,
+          dst(6u, 1u, 0x3u),
+          src(1u, 1u, 0xe4u),  // mov o1.xy, v1
+          0x0000FFFFu,
+      };
+    };
+    auto makeVs3RowMajorMat4W1 = [&]() -> std::vector<std::uint32_t> {
+      return {
+          0xFFFE0300u,  // vs_3_0
+          0x05000051u,
+          dst(2u, 4u),
+          0x3f800000u,
+          0u,
+          0u,
+          0u,  // def c4, 1, 0, 0, 0
+          0x0200001Fu,
+          dcl(0u, 0u),
+          dst(1u, 0u),  // dcl_position v0
+          0x0200001Fu,
+          dcl(5u, 0u),
+          dst(1u, 1u),  // dcl_texcoord v1
+          0x0200001Fu,
+          dcl(0u, 0u),
+          dst(6u, 0u),  // dcl_position o0
+          0x0200001Fu,
+          dcl(5u, 0u),
+          dst(6u, 1u),  // dcl_texcoord o1
+          0x04000004u,
+          dst(0u, 0u),
+          src(1u, 0u, 0x24u),  // mad r0, v0.xyzx,
+          src(2u, 4u, 0x40u),
+          src(2u, 4u, 0x15u),  //     c4.xxxy, c4.yyyx
+          0x03000009u,
+          dst(6u, 0u, 0x1u),
+          src(0u, 0u),
+          src(2u, 0u),  // dp4 o0.x, r0, c0
+          0x03000009u,
+          dst(6u, 0u, 0x2u),
+          src(0u, 0u),
+          src(2u, 1u),  // dp4 o0.y, r0, c1
+          0x03000009u,
+          dst(6u, 0u, 0x4u),
+          src(0u, 0u),
+          src(2u, 2u),  // dp4 o0.z, r0, c2
+          0x03000009u,
+          dst(6u, 0u, 0x8u),
+          src(0u, 0u),
+          src(2u, 3u),  // dp4 o0.w, r0, c3
+          0x02000001u,
+          dst(6u, 1u, 0x3u),
+          src(1u, 1u, 0xe4u),  // mov o1.xy, v1
+          0x0000FFFFu,
+      };
+    };
+    const float du = 0.5f / static_cast<float>(kSize);
+    const float dv = 0.5f / static_cast<float>(kSize);
+    const std::array<Pos4Uv, 3> ndcW99Tri = {{
+        {-1.0f, 1.0f, 0.5f, 99.0f, 0.0f + du, 0.0f + dv},
+        {3.0f, 1.0f, 0.5f, 99.0f, 2.0f + du, 0.0f + dv},
+        {-1.0f, -3.0f, 0.5f, 99.0f, 0.0f + du, 2.0f + dv},
+    }};
+    const std::array<Pos4Uv, 3> matW99Tri = {{
+        {0.0f, 0.0f, 0.0f, 99.0f, 0.0f + du, 0.0f + dv},
+        {2.0f, 0.0f, 0.0f, 99.0f, 2.0f + du, 0.0f + dv},
+        {0.0f, 2.0f, 0.0f, 99.0f, 0.0f + du, 2.0f + dv},
+    }};
+    const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+        {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+        {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+    };
+    auto emitBindProgVs = [&](Wire& w, std::array<D9CSurface*, 4> rts,
+                              std::array<D9CTexture*, 4> texs, D9CShader* vs, D9CShader* ps,
+                              D9CVertexDecl* decl) {
+      std::vector<Section> sections;
+      std::array<D9CCommandChunkWireRenderTargetBinding, 4> rtB{};
+      for (unsigned s = 0u; s < 4u; ++s) {
+        rtB[s] = {s, 1u, rts[s] ? w.handle(rts[s]->wireIdentity) : kNull, 0u};
+      }
+      sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtB));
+      sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
+                                 D9CCommandChunkWireDepthStencilBinding{1u, kNull}));
+      sections.push_back(
+          section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}));
+      std::array<D9CCommandChunkWireTextureBinding, 4> texB{};
+      for (unsigned s = 0u; s < 4u; ++s) {
+        texB[s] = {s, 1u, texs[s] ? w.handle(texs[s]->wireIdentity) : kNull, 0u};
+      }
+      sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texB));
+      const unsigned vsIdx = vs ? w.handle(vs->wireIdentity) : kNull;
+      const unsigned psIdx = ps ? w.handle(ps->wireIdentity) : kNull;
+      sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_SHADER,
+                                      std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                          {{0u, 1u, vsIdx, 0u}, {1u, 1u, psIdx, 0u}}}));
+      const unsigned declIdx = decl ? w.handle(decl->wireIdentity) : kNull;
+      sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+                                 D9CCommandChunkWireVertexInput{
+                                     1u, D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION, 0u, declIdx}));
+      Section rsSec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
+                    sizeof(D9CCommandChunkWireRenderState),
+                    static_cast<unsigned>(baseRs.size()),
+                    {}};
+      for (const auto& rs : baseRs)
+        append(rsSec.bytes, rs);
+      sections.push_back(std::move(rsSec));
+      w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, std::move(sections)));
+    };
+    auto emitTri = [&](Wire& w, const std::array<Pos4Uv, 3>& tri) {
+      D9CCommandChunkWireDrawHeader h{};
+      h.primitiveType = 4u;
+      h.primitiveCount = 1u;
+      h.stride = sizeof(Pos4Uv);
+      Section up = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, tri);
+      up.elementSize = 1;
+      up.count = static_cast<unsigned>(up.bytes.size());
+      w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(h, {up}));
+    };
+
+    auto run31 = [&](PassLoweringMode mode, bool useRowMat) -> SceneOutput {
+      ModeFixture f(mode);
+      const auto inter = f.createRtTexture();
+      D9CShader* vs =
+          f.createVertexShader(useRowMat ? makeVs3RowMajorMat4W1() : makeVs3DirectNdcW1());
+      D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
+      D9CVertexDecl* decl = f.createVertexDecl(pos4UvDecl);
+      Wire w;
+      if (useRowMat) {
+        emitSetVsConstF(w, 0u, {2.0f, 0.0f, 0.0f, -1.0f});
+        emitSetVsConstF(w, 1u, {0.0f, -2.0f, 0.0f, 1.0f});
+        emitSetVsConstF(w, 2u, {0.0f, 0.0f, 1.0f, 0.5f});
+        emitSetVsConstF(w, 3u, {0.0f, 0.0f, 0.0f, 1.0f});
+      }
+      emitBindTargets(w, inter.surf, nullptr, baseRs);
+      emitClear(w, 1u, 0xff102050u);
+      emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xffcc2211u);
+      emitBindProgVs(w, {f.backbuffer, nullptr, nullptr, nullptr},
+                     {inter.tex, nullptr, nullptr, nullptr}, vs, psPost, decl);
+      if (!useRowMat) {
+        emitClear(w, 1u, 0xff000000u);
+      }
+      emitTri(w, useRowMat ? matW99Tri : ndcW99Tri);
+      emitBindTargets(w, inter.surf, nullptr, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+      f.submit(w);
+      return {f.readback(f.backbuffer), f.stats()};
+    };
+
+    const auto cons31a = run31(PassLoweringMode::Conservative, false);
+    const auto tbdr31a = run31(PassLoweringMode::Tbdr, false);
+    checkExactParity("scene31a-direct-ndc-w1-subpass-fusion", cons31a, tbdr31a);
+    check(tbdr31a.stats.fusedSubpasses == 1u, "scene31a TBDR fused DirectNdcW1 subpass");
+    check(tbdr31a.stats.elidedSubpassStores == 1u, "scene31a TBDR elided intermediate RT store");
+
+    const auto cons31b = run31(PassLoweringMode::Conservative, true);
+    const auto tbdr31b = run31(PassLoweringMode::Tbdr, true);
+    checkExactParity("scene31b-row-mat4-w1-fusion-and-load-elision", cons31b, tbdr31b);
+    check(tbdr31b.stats.fusedSubpasses == 1u, "scene31b TBDR fused RowMajorMat4W1 subpass");
+    check(tbdr31b.stats.elidedSubpassStores == 1u, "scene31b TBDR elided intermediate RT store");
+    check(tbdr31b.stats.fullscreenOverwriteDontCareLoads == 1u,
+          "scene31b TBDR expected fullscreenOverwriteDontCareLoads == 1 on un-cleared backbuffer");
+  }
+
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {
     const auto crossStats = dxmt9::direct_wire::runtimeCrossCertifyStats();
     check(

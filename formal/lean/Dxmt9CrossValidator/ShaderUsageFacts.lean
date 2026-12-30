@@ -163,9 +163,12 @@ private def isIdentitySwizzle2 (tok : Nat) : Bool :=
   d3dbcDecodeSwizzleLane tok 1 == 1
 
 structure VsPosTransform where
-  kind : Nat := 0  -- 0=None, 1=DirectNdc, 2=ColMajorMat4, 3=RowMajorMat4
+  kind : Nat := 0  -- 0=None, 1=DirectNdc, 2=ColMajorMat4, 3=RowMajorMat4, 4=DirectNdcW1, 5=RowMajorMat4W1
   constRegs : List Nat := [0, 0, 0, 0]
   deriving Repr, DecidableEq, BEq, Inhabited
+
+private def kF32OneBits : Nat := 0x3f800000
+private def kF32ZeroBits : Nat := 0x00000000
 
 private structure TempColAcc where
   valid : Bool := false
@@ -175,6 +178,7 @@ private structure TempColAcc where
 
 private structure RowAcc where
   mask : Nat := 0
+  usesW1 : Bool := false
   regs : List Nat := [0, 0, 0, 0]
   deriving Repr, DecidableEq, Inhabited
 
@@ -184,6 +188,7 @@ private structure VsPassAcc where
   inUsageIdx : List Nat := List.replicate 16 0
   outSemantic : List Int := List.replicate 16 (-1)
   hasDef : List Nat := []
+  defBits : List (Nat × List Nat) := []
   hasControlFlow : Bool := false
   hasIndexedInput : Bool := false
   hasSampler : Bool := false
@@ -192,6 +197,7 @@ private structure VsPassAcc where
   posRow : RowAcc := {}
   tempCol : List TempColAcc := List.replicate 32 {}
   tempRow : List RowAcc := List.replicate 32 {}
+  tempIsPosW1 : List Bool := List.replicate 32 false
   passTc : List Int := List.replicate 8 (-1)
 
 private def setNatAt16 (xs : List Nat) (idx v : Nat) : List Nat :=
@@ -205,6 +211,9 @@ private def setTempColAt (xs : List TempColAcc) (idx : Nat) (v : TempColAcc) : L
 
 private def setRowAccAt (xs : List RowAcc) (idx : Nat) (v : RowAcc) : List RowAcc :=
   (List.range xs.length).map fun i => if i == idx then v else xs.getD i {}
+
+private def setBoolAt (xs : List Bool) (idx : Nat) (v : Bool) : List Bool :=
+  (List.range xs.length).map fun i => if i == idx then v else xs.getD i false
 
 private def isCleanPosInput (st : VsPassAcc) (inst : D3dbcInst) (opIdx : Nat) : Bool :=
   inst.relAddrTokens.getD opIdx 0 == 0 &&
@@ -234,6 +243,35 @@ private def isPosInputVec4 (st : VsPassAcc) (inst : D3dbcInst) (opIdx : Nat) : B
   match inst.operands[opIdx]? with
   | some tok => isIdentitySwizzle4 tok.toNat
   | none => false
+
+private def isPosInputXyz (st : VsPassAcc) (inst : D3dbcInst) (opIdx : Nat) : Bool :=
+  isCleanPosInput st inst opIdx &&
+  match inst.operands[opIdx]? with
+  | some tok =>
+    d3dbcDecodeSwizzleLane tok.toNat 0 == 0 &&
+    d3dbcDecodeSwizzleLane tok.toNat 1 == 1 &&
+    d3dbcDecodeSwizzleLane tok.toNat 2 == 2
+  | none => false
+
+private def defConstLaneBits? (st : VsPassAcc) (inst : D3dbcInst) (opIdx : Nat) :
+    Option (List Nat) :=
+  if inst.relAddrTokens.getD opIdx 0 != 0 then none
+  else match inst.operands[opIdx]? with
+  | some tok =>
+    let sKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType tok.toNat) true
+    let sIdx := d3dbcDecodeRegisterIndex tok.toNat
+    if sKind == kRegKindConstFloat && sIdx < 256 && d3dbcDecodeSourceModifier tok.toNat == 0 then
+      match st.defBits.find? (fun p => p.1 == sIdx) with
+      | some (_, vals) =>
+        some [
+          vals.getD (d3dbcDecodeSwizzleLane tok.toNat 0) 0,
+          vals.getD (d3dbcDecodeSwizzleLane tok.toNat 1) 0,
+          vals.getD (d3dbcDecodeSwizzleLane tok.toNat 2) 0,
+          vals.getD (d3dbcDecodeSwizzleLane tok.toNat 3) 0
+        ]
+      | none => none
+    else none
+  | none => none
 
 private def hostConstVec4? (st : VsPassAcc) (inst : D3dbcInst) (opIdx : Nat) : Option Nat :=
   if inst.relAddrTokens.getD opIdx 0 != 0 then none
@@ -268,10 +306,28 @@ private def colTermPair? (st : VsPassAcc) (inst : D3dbcInst) (aIdx bIdx : Nat) :
     | some reg, some axis => some (axis, reg)
     | _, _ => none
 
-private def rowTermPair? (st : VsPassAcc) (inst : D3dbcInst) (aIdx bIdx : Nat) : Option Nat :=
-  if isPosInputVec4 st inst aIdx then hostConstVec4? st inst bIdx
-  else if isPosInputVec4 st inst bIdx then hostConstVec4? st inst aIdx
-  else none
+private def isPosW1Mad (st : VsPassAcc) (inst : D3dbcInst) : Bool :=
+  inst.opcode == kD3DSIO_MAD && inst.operands.size >= 4 &&
+  defConstLaneBits? st inst 3 == some [kF32ZeroBits, kF32ZeroBits, kF32ZeroBits, kF32OneBits] &&
+  ((isPosInputXyz st inst 1 &&
+      defConstLaneBits? st inst 2 == some [kF32OneBits, kF32OneBits, kF32OneBits, kF32ZeroBits]) ||
+   (defConstLaneBits? st inst 1 == some [kF32OneBits, kF32OneBits, kF32OneBits, kF32ZeroBits] &&
+      isPosInputXyz st inst 2))
+
+private def isPosW1Source? (st : VsPassAcc) (inst : D3dbcInst) (opIdx : Nat) : Option Bool :=
+  if isPosInputVec4 st inst opIdx then some false
+  else match tempVec4? inst opIdx with
+  | some srcT => if st.tempIsPosW1.getD srcT false then some true else none
+  | none => none
+
+private def rowTermPair? (st : VsPassAcc) (inst : D3dbcInst) (aIdx bIdx : Nat) :
+    Option (Nat × Bool) :=
+  match isPosW1Source? st inst aIdx, hostConstVec4? st inst bIdx with
+  | some w1, some reg => some (reg, w1)
+  | _, _ =>
+    match hostConstVec4? st inst aIdx, isPosW1Source? st inst bIdx with
+    | some reg, some w1 => some (reg, w1)
+    | _, _ => none
 
 private def singleLaneOfMask? (mask : Nat) : Option Nat :=
   match mask &&& 0xf with
@@ -310,8 +366,18 @@ def d3dbcVsPosTransformFacts (prog : DecodedD3dbc) : VsPosTransform × List Int 
         | some dstTok =>
           let dKind := d3dbcDecodeRegisterKindOrd (d3dbcDecodeRegisterType dstTok.toNat) true
           let dIdx := d3dbcDecodeRegisterIndex dstTok.toNat
-          if dKind == kRegKindConstFloat && dIdx < 256 && !(st.hasDef.contains dIdx) then
-            { st with hasDef := dIdx :: st.hasDef }
+          if dKind == kRegKindConstFloat && dIdx < 256 then
+            let hasDef' := if st.hasDef.contains dIdx then st.hasDef else dIdx :: st.hasDef
+            let defBits' :=
+              if inst.operands.size >= 5 then
+                (dIdx, [
+                  (inst.operands.getD 1 0).toNat,
+                  (inst.operands.getD 2 0).toNat,
+                  (inst.operands.getD 3 0).toNat,
+                  (inst.operands.getD 4 0).toNat
+                ]) :: st.defBits
+              else st.defBits
+            { st with hasDef := hasDef', defBits := defBits' }
           else st
         | none => st
       else
@@ -371,26 +437,36 @@ def d3dbcVsPosTransformFacts (prog : DecodedD3dbc) : VsPosTransform × List Int 
                     | some srcT => st1.tempCol.getD srcT {}
                     | none => {}
                   else {}
+                let nextPosW1 : Bool :=
+                  cleanDst && wmask == 0xf &&
+                  (isPosW1Mad st1 inst ||
+                    (inst.opcode == kD3DSIO_MOV &&
+                      match tempVec4? inst 1 with
+                      | some srcT => st1.tempIsPosW1.getD srcT false
+                      | none => false))
                 let nextRow : RowAcc :=
                   if !cleanDst then {}
                   else if inst.opcode == kD3DSIO_DP4 && inst.operands.size >= 3 then
                     match singleLaneOfMask? wmask, rowTermPair? st1 inst 1 2 with
-                    | some lane, some reg =>
+                    | some lane, some (reg, w1) =>
                       let prev := st1.tempRow.getD dIdx {}
-                      if !hasBit prev.mask lane then
-                        { mask := prev.mask ||| (1 <<< lane), regs := setNatAt4 prev.regs lane reg }
+                      if !hasBit prev.mask lane && (prev.mask == 0 || prev.usesW1 == w1) then
+                        { mask := prev.mask ||| (1 <<< lane),
+                          usesW1 := w1,
+                          regs := setNatAt4 prev.regs lane reg }
                       else {}
                     | _, _ => {}
                   else if inst.opcode == kD3DSIO_M4x4 && inst.operands.size >= 3 && wmask == 0xf then
-                    match hostConstVec4? st1 inst 2 with
-                    | some baseReg =>
-                      if isPosInputVec4 st1 inst 1 && baseReg + 3 < 256 &&
+                    match isPosW1Source? st1 inst 1, hostConstVec4? st1 inst 2 with
+                    | some w1, some baseReg =>
+                      if baseReg + 3 < 256 &&
                          !(st1.hasDef.contains (baseReg + 1)) &&
                          !(st1.hasDef.contains (baseReg + 2)) &&
                          !(st1.hasDef.contains (baseReg + 3)) then
-                        { mask := 0xf, regs := [baseReg, baseReg + 1, baseReg + 2, baseReg + 3] }
+                        { mask := 0xf, usesW1 := w1,
+                          regs := [baseReg, baseReg + 1, baseReg + 2, baseReg + 3] }
                       else {}
-                    | none => {}
+                    | _, _ => {}
                   else if inst.opcode == kD3DSIO_MOV && inst.operands.size >= 2 && wmask == 0xf then
                     match tempVec4? inst 1 with
                     | some srcT => st1.tempRow.getD srcT {}
@@ -398,20 +474,25 @@ def d3dbcVsPosTransformFacts (prog : DecodedD3dbc) : VsPosTransform × List Int 
                   else {}
                 { st1 with
                   tempCol := setTempColAt st1.tempCol dIdx nextCol
-                  tempRow := setRowAccAt st1.tempRow dIdx nextRow }
+                  tempRow := setRowAccAt st1.tempRow dIdx nextRow
+                  tempIsPosW1 := setBoolAt st1.tempIsPosW1 dIdx nextPosW1 }
               else if isPosOut then
                 if !cleanDst then
                   { st1 with posTouched := true, posXform := {}, posRow := {} }
                 else if inst.opcode == kD3DSIO_DP4 && inst.operands.size >= 3 &&
                         st1.posXform.kind == 0 then
                   match singleLaneOfMask? wmask, rowTermPair? st1 inst 1 2 with
-                  | some lane, some reg =>
-                    if !hasBit st1.posRow.mask lane then
+                  | some lane, some (reg, w1) =>
+                    if !hasBit st1.posRow.mask lane &&
+                       (st1.posRow.mask == 0 || st1.posRow.usesW1 == w1) then
                       let nr : RowAcc := {
                         mask := st1.posRow.mask ||| (1 <<< lane),
+                        usesW1 := w1,
                         regs := setNatAt4 st1.posRow.regs lane reg }
                       let xf : VsPosTransform :=
-                        if nr.mask == 0xf then { kind := 3, constRegs := nr.regs } else {}
+                        if nr.mask == 0xf then
+                          { kind := if nr.usesW1 then 5 else 3, constRegs := nr.regs }
+                        else {}
                       { st1 with posTouched := true, posRow := nr, posXform := xf }
                     else { st1 with posTouched := true, posXform := {}, posRow := {} }
                   | _, _ => { st1 with posTouched := true, posXform := {}, posRow := {} }
@@ -423,12 +504,17 @@ def d3dbcVsPosTransformFacts (prog : DecodedD3dbc) : VsPosTransform × List Int 
                         | some srcT =>
                           let c := st1.tempCol.getD srcT {}
                           let r := st1.tempRow.getD srcT {}
-                          if c.valid && c.axisMask == 0xf then { kind := 2, constRegs := c.regs }
-                          else if r.mask == 0xf then { kind := 3, constRegs := r.regs }
+                          if st1.tempIsPosW1.getD srcT false then
+                            { kind := 4, constRegs := [0, 0, 0, 0] }
+                          else if c.valid && c.axisMask == 0xf then
+                            { kind := 2, constRegs := c.regs }
+                          else if r.mask == 0xf then
+                            { kind := if r.usesW1 then 5 else 3, constRegs := r.regs }
                           else {}
                         | none => {}
                     else if inst.opcode == kD3DSIO_MAD && inst.operands.size >= 4 then
-                      match colTermPair? st1 inst 1 2, tempVec4? inst 3 with
+                      if isPosW1Mad st1 inst then { kind := 4, constRegs := [0, 0, 0, 0] }
+                      else match colTermPair? st1 inst 1 2, tempVec4? inst 3 with
                       | some (axis, reg), some srcT =>
                         let prev := st1.tempCol.getD srcT {}
                         if prev.valid && !hasBit prev.axisMask axis &&
@@ -437,15 +523,16 @@ def d3dbcVsPosTransformFacts (prog : DecodedD3dbc) : VsPosTransform × List Int 
                         else {}
                       | _, _ => {}
                     else if inst.opcode == kD3DSIO_M4x4 && inst.operands.size >= 3 then
-                      match hostConstVec4? st1 inst 2 with
-                      | some baseReg =>
-                        if isPosInputVec4 st1 inst 1 && baseReg + 3 < 256 &&
+                      match isPosW1Source? st1 inst 1, hostConstVec4? st1 inst 2 with
+                      | some w1, some baseReg =>
+                        if baseReg + 3 < 256 &&
                            !(st1.hasDef.contains (baseReg + 1)) &&
                            !(st1.hasDef.contains (baseReg + 2)) &&
                            !(st1.hasDef.contains (baseReg + 3)) then
-                          { kind := 3, constRegs := [baseReg, baseReg + 1, baseReg + 2, baseReg + 3] }
+                          { kind := if w1 then 5 else 3,
+                            constRegs := [baseReg, baseReg + 1, baseReg + 2, baseReg + 3] }
                         else {}
-                      | none => {}
+                      | _, _ => {}
                     else {}
                   { st1 with posTouched := true, posXform := xf, posRow := {} }
                 else

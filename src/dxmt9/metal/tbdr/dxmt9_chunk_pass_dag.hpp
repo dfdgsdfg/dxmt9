@@ -57,6 +57,12 @@ inline constexpr std::uint32_t kDagRelevantSectionMask =
     (1u << D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE);
 }  // namespace detail
 
+struct FusionConsumerShaderPreInfo {
+  std::uint8_t wholePassPreReject = 0u;   // 0=none, 1=RejectPsCoord, 2=RejectVsNotPassthrough
+  std::uint16_t badPsCoordSlotMask = 0u;  // bits 0..15
+  std::uint32_t badVsSlotMask = 0u;       // bits 0..19
+};
+
 struct PassDagHints {
   std::uint8_t colorDiscardMask = 0u;     // bits 0..3 -> RT0..RT3 MTLStoreActionDontCare
   std::uint8_t deferColorStoreMask = 0u;  // bits 0..3 -> RT0..RT3 MTLStoreActionUnknown
@@ -89,19 +95,22 @@ public:
   static constexpr std::size_t kMaxEvents = 256u;
   static constexpr std::size_t kMaxTrackedTextures = 64u;
   static constexpr std::size_t kMaxPassSampledTex = 20u;
+  static_assert(kMaxPassSampledTex <= 32u, "sampledTexReject* masks require <= 32 entries");
 
   template <std::size_t N>
-  static void insertSampledTextureId(std::array<std::uint64_t, N>& ids, std::uint8_t& count,
-                                     bool& readsAllTextures, std::uint64_t tid) noexcept {
-    if (tid == 0u) return;
+  static std::uint8_t insertSampledTextureId(std::array<std::uint64_t, N>& ids, std::uint8_t& count,
+                                             bool& readsAllTextures, std::uint64_t tid) noexcept {
+    if (tid == 0u) return 0xffu;
     for (std::uint8_t k = 0u; k < count && k < ids.size(); ++k) {
-      if (ids[k] == tid) return;
+      if (ids[k] == tid) return k;
     }
     if (count >= ids.size()) {
       readsAllTextures = true;
-      return;
+      return 0xffu;
     }
-    ids[count++] = tid;
+    const std::uint8_t idx = count++;
+    ids[idx] = tid;
+    return idx;
   }
 
   static constexpr std::uint32_t kInvalidIndex = 0xffffffffu;
@@ -146,6 +155,8 @@ public:
     bool discardDepthStencilOnPresent = false;
     bool discardBackbufferOnPresent = true;
     std::array<std::uint64_t, kMaxPassSampledTex> sampledTexIds{};
+    std::uint32_t sampledTexRejectPsCoordMask = 0u;
+    std::uint32_t sampledTexRejectVsMask = 0u;
     std::uint8_t sampledTexCount = 0u;
     std::uint8_t pendingClearAspects = 0u;
     std::uint8_t colorWrittenMask = 0u;
@@ -330,7 +341,7 @@ public:
             typename ResolveClearRectsCoverFn = std::nullptr_t,
             typename ResolveFullscreenOverwriteFn = std::nullptr_t,
             typename ResolveSharedUpFn = std::nullptr_t,
-            typename ResolveShaderConsumerPreRejectFn = std::nullptr_t>
+            typename ResolveShaderConsumerPreInfoFn = std::nullptr_t>
   bool build(std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
              std::uint32_t recordCount, const DirectEncodeState& initialState,
              bool omitUnusedDsPass, bool perNRecordsEnabled, std::uint32_t perNMidChunkCap,
@@ -350,7 +361,7 @@ public:
              std::span<const DirectWireBufferSnapshot> localBufferSnapshots = {},
              std::span<const DirectInStreamUpload> localInStreamUploads = {},
              ResolveSharedUpFn&& resolveSharedUp = nullptr,
-             ResolveShaderConsumerPreRejectFn&& resolveShaderConsumerPreReject = nullptr) noexcept {
+             ResolveShaderConsumerPreInfoFn&& resolveShaderConsumerPreInfo = nullptr) noexcept {
     reset();
     const bool lookaheadOnly =
         (recordCount == 0u && initialState.passOpen && !lookaheadChunks.empty());
@@ -368,8 +379,8 @@ public:
         !std::is_same_v<std::decay_t<ResolveFullscreenOverwriteFn>, std::nullptr_t>;
     constexpr bool kHasResolveSharedUpFn =
         !std::is_same_v<std::decay_t<ResolveSharedUpFn>, std::nullptr_t>;
-    constexpr bool kHasResolveShaderConsumerPreRejectFn =
-        !std::is_same_v<std::decay_t<ResolveShaderConsumerPreRejectFn>, std::nullptr_t>;
+    constexpr bool kHasResolveShaderConsumerPreInfoFn =
+        !std::is_same_v<std::decay_t<ResolveShaderConsumerPreInfoFn>, std::nullptr_t>;
     bool useFsScratch = false;
     static constexpr std::size_t kMaxTrackedUploadedBuffers = 32u;
     std::array<core::Handle, kMaxTrackedUploadedBuffers> uploadedBuffers{};
@@ -497,9 +508,11 @@ public:
       core::Handle lastMaskPs{};
       std::uint32_t lastMaskFfp = 0u;
       std::uint32_t lastShaderSampledMask = 0u;
+      FusionConsumerShaderPreInfo lastShaderPreInfo{};
       bool hasLastShaderSampledMask = false;
       std::uint32_t passHazardCheckedSlotMask = 0u;
       std::uint32_t passRecordedTexSlotMask = 0u;
+      std::uint32_t passSlotPreRejectCheckedMask = 0u;
       std::uint8_t boundRtMask = 0u;
       std::uint8_t drawColorMask = 0u;
       bool writesStencilNow = false;
@@ -650,6 +663,7 @@ public:
       st.activePassEventIndex = kInvalidIndex;
       st.passHazardCheckedSlotMask = 0u;
       st.passRecordedTexSlotMask = 0u;
+      st.passSlotPreRejectCheckedMask = 0u;
     };
 
     auto flushPendingClearEvent = [&](std::uint32_t triggerRecIdx,
@@ -691,8 +705,10 @@ public:
       return true;
     };
 
-    auto recordSampledTextures = [&](DagEvent& passEv, std::uint32_t sampledMask) noexcept -> bool {
-      auto m = sampledMask;
+    auto recordSampledTextures = [&](DagEvent& passEv, std::uint32_t slotsMask,
+                                     std::uint16_t badPsCoordSlotMask,
+                                     std::uint32_t badVsSlotMask) noexcept -> bool {
+      auto m = slotsMask;
       while (m != 0u) {
         const unsigned slot = static_cast<unsigned>(std::countr_zero(m));
         m &= (m - 1u);
@@ -705,8 +721,16 @@ public:
         // by a writable RT/DS attachment (which may have been written in a
         // prior chunk); read-only static asset textures never alias attachments.
         if (!isTrackedOwningId(texId) && !isDagTexWritable(st.textures[slot], texId)) continue;
-        ChunkPassDag::insertSampledTextureId(passEv.sampledTexIds, passEv.sampledTexCount,
-                                             passEv.readsAllTextures, texId);
+        const std::uint8_t texIdx = ChunkPassDag::insertSampledTextureId(
+            passEv.sampledTexIds, passEv.sampledTexCount, passEv.readsAllTextures, texId);
+        if (texIdx < kMaxPassSampledTex) {
+          if (slot < core::kMaxFragmentSamplers && (badPsCoordSlotMask & (1u << slot)) != 0u) {
+            passEv.sampledTexRejectPsCoordMask |= (1u << texIdx);
+          }
+          if ((badVsSlotMask & (1u << slot)) != 0u) {
+            passEv.sampledTexRejectVsMask |= (1u << texIdx);
+          }
+        }
       }
       return true;
     };
@@ -961,6 +985,7 @@ public:
                     st.textures[tb.slot] = h;
                     st.passHazardCheckedSlotMask &= ~bit;
                     st.passRecordedTexSlotMask &= ~bit;
+                    st.passSlotPreRejectCheckedMask &= ~bit;
                   }
                   if (h)
                     st.nonNullTexMask |= bit;
@@ -979,10 +1004,17 @@ public:
                   }
                   if (!sb.valid) continue;
                   const auto h = decodeHandle(sb.valid, sb.handleIndex);
-                  if (sb.stage == 0u)
-                    st.vs = h;
-                  else
-                    st.ps = h;
+                  if (sb.stage == 0u) {
+                    if (st.vs != h) {
+                      st.vs = h;
+                      st.passSlotPreRejectCheckedMask = 0u;
+                    }
+                  } else {
+                    if (st.ps != h) {
+                      st.ps = h;
+                      st.passSlotPreRejectCheckedMask = 0u;
+                    }
+                  }
                 }
                 break;
               }
@@ -1072,15 +1104,30 @@ public:
                                                 (kDagShaderMaskSlots - 1u)];
                 if (sme.gen == curGen && sme.vs == st.vs.value && sme.ps == st.ps.value) {
                   st.lastShaderSampledMask = sme.mask;
+                  st.lastShaderPreInfo = sme.preInfo;
                 } else {
                   const std::uint32_t m =
                       resolveSampledMaskForShaders(st.vs, st.ps, st.ffpStageMask);
-                  sme = {.vs = st.vs.value, .ps = st.ps.value, .mask = m, .gen = curGen};
+                  FusionConsumerShaderPreInfo pi{};
+                  if constexpr (kHasResolveShaderConsumerPreInfoFn) {
+                    pi = resolveShaderConsumerPreInfo(st.vs, st.ps);
+                  }
+                  sme = {.vs = st.vs.value,
+                         .ps = st.ps.value,
+                         .mask = m,
+                         .gen = curGen,
+                         .preInfo = pi};
                   st.lastShaderSampledMask = m;
+                  st.lastShaderPreInfo = pi;
                 }
               } else {
                 st.lastShaderSampledMask =
                     resolveSampledMaskForShaders(st.vs, st.ps, st.ffpStageMask);
+                if constexpr (kHasResolveShaderConsumerPreInfoFn) {
+                  st.lastShaderPreInfo = resolveShaderConsumerPreInfo(st.vs, st.ps);
+                } else {
+                  st.lastShaderPreInfo = {};
+                }
               }
               st.hasLastShaderSampledMask = true;
             }
@@ -1276,6 +1323,7 @@ public:
               st.openWrites = writes;
               st.passHazardCheckedSlotMask = 0u;
               st.passRecordedTexSlotMask = 0u;
+              st.passSlotPreRejectCheckedMask = 0u;
               st.pendingClear.reset();
             } else if (st.activePassEventIndex != kInvalidIndex) {
               auto& passEv = events_[st.activePassEventIndex];
@@ -1298,20 +1346,28 @@ public:
             }
 
             if (st.activePassEventIndex != kInvalidIndex) {
-              events_[st.activePassEventIndex].hasSharedUp |= sharedUp;
-              if constexpr (kHasResolveShaderConsumerPreRejectFn) {
-                if (events_[st.activePassEventIndex].consumerShaderPreReject == 0u) {
-                  events_[st.activePassEventIndex].consumerShaderPreReject =
-                      resolveShaderConsumerPreReject(st.vs, st.ps);
-                }
+              auto& passEv = events_[st.activePassEventIndex];
+              passEv.hasSharedUp |= sharedUp;
+              if constexpr (kHasResolveShaderConsumerPreInfoFn) {
+                passEv.consumerShaderPreReject = generated::tbdrCombineConsumerPreRejectOrd(
+                    passEv.consumerShaderPreReject, st.lastShaderPreInfo.wholePassPreReject == 1u,
+                    st.lastShaderPreInfo.wholePassPreReject == 2u);
               }
-              const std::uint32_t newSlots = sampledMask & ~st.passRecordedTexSlotMask;
-              if (newSlots != 0u) {
-                if (!recordSampledTextures(events_[st.activePassEventIndex], newSlots)) {
+              const std::uint32_t badAnySlotMask =
+                  static_cast<std::uint32_t>(st.lastShaderPreInfo.badPsCoordSlotMask) |
+                  st.lastShaderPreInfo.badVsSlotMask;
+              const std::uint32_t slotsToVisit =
+                  (sampledMask & ~st.passRecordedTexSlotMask) |
+                  ((sampledMask & badAnySlotMask) & ~st.passSlotPreRejectCheckedMask);
+              if (slotsToVisit != 0u) {
+                if (!recordSampledTextures(passEv, slotsToVisit,
+                                           st.lastShaderPreInfo.badPsCoordSlotMask,
+                                           st.lastShaderPreInfo.badVsSlotMask)) {
                   return false;
                 }
-                st.passRecordedTexSlotMask |= newSlots;
+                st.passRecordedTexSlotMask |= slotsToVisit;
               }
+              st.passSlotPreRejectCheckedMask |= sampledMask;
             } else if (st.preexistingOpen && sampledMask != 0u) {
               // Continuing an already-open pass from a previous chunk.
             }
@@ -2147,6 +2203,7 @@ private:
     std::uint64_t ps = 0u;
     std::uint32_t mask = 0u;
     std::uint32_t gen = 0u;
+    FusionConsumerShaderPreInfo preInfo{};
   };
   struct DagTexInfoEntry {
     std::uint64_t handle = 0u;

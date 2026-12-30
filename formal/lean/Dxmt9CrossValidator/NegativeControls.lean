@@ -369,4 +369,56 @@ theorem nc_cross_col_mat4_const_reg_mismatch_rejected :
     errMsgEq (validateCrossChecks b m) "cross: D3DBC usage facts mismatch usageClaim" = true := by
   decide
 
+-- 16. FXC float4(v0.xyz, 1.0) MAD idiom (DirectNdcW1 = 4, RowMajorMat4W1 = 5)
+private def mkPosW1Vs (defXBits : UInt32 := 0x3f800000) (useDp4 : Bool := false)
+    (mixV0AndR0 : Bool := false) (badSwizzle : Bool := false) : DecodedD3dbc :=
+  let decls : Array D3dbcInst := #[
+    { opcode := 31, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x80000000, 0x900f0000], relAddrTokens := #[0, 0] },
+    { opcode := 31, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0x80000000, 0xe00f0000], relAddrTokens := #[0, 0] }
+  ]
+  let defC4 : D3dbcInst :=
+    { opcode := 81, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[0xa00f0004, defXBits, 0x00000000, 0x00000000, 0x00000000],
+      relAddrTokens := #[0, 0, 0, 0, 0] }
+  let cMulTok : UInt32 := if badSwizzle then 0xa0410004 else 0xa0400004
+  let madInst (dst : UInt32) : D3dbcInst :=
+    { opcode := 4, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+      operands := #[dst, 0x90240000, cMulTok, 0xa0150004], relAddrTokens := #[0, 0, 0, 0] }
+  let body : Array D3dbcInst :=
+    if !useDp4 then #[madInst 0xe00f0000]
+    else
+      let wSrc := if mixV0AndR0 then (0x90e40000 : UInt32) else (0x80e40000 : UInt32)
+      #[
+        madInst 0x800f0000,
+        { opcode := 9, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+          operands := #[0xe0010000, 0x80e40000, 0xa0e40000], relAddrTokens := #[0, 0, 0] },
+        { opcode := 9, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+          operands := #[0xe0020000, 0x80e40000, 0xa0e40001], relAddrTokens := #[0, 0, 0] },
+        { opcode := 9, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+          operands := #[0xe0040000, 0x80e40000, 0xa0e40002], relAddrTokens := #[0, 0, 0] },
+        { opcode := 9, controls := 0, predicated := false, coissue := false, predicateToken := 0,
+          operands := #[0xe0080000, wSrc, 0xa0e40003], relAddrTokens := #[0, 0, 0] }
+      ]
+  { isVs := true, major := 3, minor := 0, usesTexture := false, samplerTexTypes := #[],
+    insts := #[defC4] ++ decls ++ body }
+
+theorem pc_cross_direct_ndc_w1_recognized :
+    (d3dbcVsPosTransformFacts (mkPosW1Vs 0x3f800000 false false false)).1 =
+      { kind := 4, constRegs := [0, 0, 0, 0] } := by decide
+
+theorem pc_cross_row_mat4_w1_recognized :
+    (d3dbcVsPosTransformFacts (mkPosW1Vs 0x3f800000 true false false)).1 =
+      { kind := 5, constRegs := [0, 1, 2, 3] } := by decide
+
+theorem nc_cross_direct_ndc_w1_bad_def_rejected :
+    (d3dbcVsPosTransformFacts (mkPosW1Vs 0x3f000000 false false false)).1.kind = 0 := by decide
+
+theorem nc_cross_direct_ndc_w1_bad_swizzle_rejected :
+    (d3dbcVsPosTransformFacts (mkPosW1Vs 0x3f800000 false false true)).1.kind = 0 := by decide
+
+theorem nc_cross_row_mat4_w1_mixed_v0_r0_rejected :
+    (d3dbcVsPosTransformFacts (mkPosW1Vs 0x3f800000 true true false)).1.kind = 0 := by decide
+
 end Dxmt9CrossValidator

@@ -931,6 +931,96 @@ int main(int argc, char** argv) {
     replaceFirstOrFail(missMut, "\nTBDR_CTX ", "\nVS_POS_XFORM 2 0 1 2 3\nTBDR_CTX ",
                        "mut_vs3_col_missing_axis_claim");
     verifyReject(client, missMut, "mut_vs3_col_missing_axis_claim");
+
+    // ── FXC float4(v0.xyz, 1.0) MAD idiom (DirectNdcW1 = 4, RowMajorMat4W1 = 5) ──
+    std::vector<u32> ndcW1Words = {verTok(true, 3u, 0u)};
+    pushDef(ndcW1Words, 0u, 1.0f, 0.0f, 0.0f, 0.0f);
+    ndcW1Words.insert(ndcW1Words.end(), {
+                                            opTok(kD3DSIO_DCL, 2u),
+                                            dclTok(kUsagePos, 0u),
+                                            dstTok(kD3DSPR_INPUT, 0u),
+                                            opTok(kD3DSIO_DCL, 2u),
+                                            dclTok(kUsagePos, 0u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                                            opTok(kD3DSIO_MAD, 4u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                                            srcTok(kD3DSPR_INPUT, 0u, swz(0, 1, 2, 0)),
+                                            srcTok(kD3DSPR_CONST, 0u, swz(0, 0, 0, 1)),
+                                            srcTok(kD3DSPR_CONST, 0u, swz(1, 1, 1, 0)),
+                                            kD3DSIO_END,
+                                        });
+    const auto [ndcW1Usage, ndcW1Trace] =
+        verifyVsBundle("vs3_direct_ndc_w1", 0xC0010045ull, ndcW1Words);
+    check(ndcW1Usage.vsPosTransform.kind == VsPosTransformKind::DirectNdcW1 &&
+              !ndcW1Usage.vsIsDirectNdcPassThrough,
+          "vs3_direct_ndc_w1 expected DirectNdcW1 and vsIsDirectNdcPassThrough=false");
+    verifyValid(client, ndcW1Trace, "pos_vs3_direct_ndc_w1");
+
+    std::vector<u32> rowW1Words = {verTok(true, 3u, 0u)};
+    pushDef(rowW1Words, 4u, 1.0f, 0.0f, 0.0f, 0.0f);
+    rowW1Words.insert(rowW1Words.end(), {
+                                            opTok(kD3DSIO_DCL, 2u),
+                                            dclTok(kUsagePos, 0u),
+                                            dstTok(kD3DSPR_INPUT, 0u),
+                                            opTok(kD3DSIO_DCL, 2u),
+                                            dclTok(kUsagePos, 0u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u),
+                                            opTok(kD3DSIO_MAD, 4u),
+                                            dstTok(kD3DSPR_TEMP, 0u),
+                                            srcTok(kD3DSPR_INPUT, 0u, swz(0, 1, 2, 0)),
+                                            srcTok(kD3DSPR_CONST, 4u, swz(0, 0, 0, 1)),
+                                            srcTok(kD3DSPR_CONST, 4u, swz(1, 1, 1, 0)),
+                                            opTok(kD3DSIO_DP4, 3u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u, 0x1u),
+                                            srcTok(kD3DSPR_TEMP, 0u),
+                                            srcTok(kD3DSPR_CONST, 0u),
+                                            opTok(kD3DSIO_DP4, 3u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u, 0x2u),
+                                            srcTok(kD3DSPR_TEMP, 0u),
+                                            srcTok(kD3DSPR_CONST, 1u),
+                                            opTok(kD3DSIO_DP4, 3u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u, 0x4u),
+                                            srcTok(kD3DSPR_TEMP, 0u),
+                                            srcTok(kD3DSPR_CONST, 2u),
+                                            opTok(kD3DSIO_DP4, 3u),
+                                            dstTok(kD3DSPR_TEXCRDOUT, 0u, 0x8u),
+                                            srcTok(kD3DSPR_TEMP, 0u),
+                                            srcTok(kD3DSPR_CONST, 3u),
+                                            kD3DSIO_END,
+                                        });
+    const auto [rowW1Usage, rowW1Trace] =
+        verifyVsBundle("vs3_row_mat4_w1", 0xC0010046ull, rowW1Words);
+    check(rowW1Usage.vsPosTransform.kind == VsPosTransformKind::RowMajorMat4W1 &&
+              rowW1Usage.vsPosTransform.constRegs == std::array<std::uint16_t, 4>{0u, 1u, 2u, 3u},
+          "vs3_row_mat4_w1 expected RowMajorMat4W1 {0,1,2,3}");
+    verifyValid(client, rowW1Trace, "pos_vs3_row_mat4_w1");
+
+    // Negative: wrong def constant bits must fail closed.
+    std::vector<u32> badDefW1Words = {verTok(true, 3u, 0u)};
+    pushDef(badDefW1Words, 0u, 0.5f, 0.0f, 0.0f, 0.0f);
+    badDefW1Words.insert(badDefW1Words.end(), ndcW1Words.begin() + 7, ndcW1Words.end());
+    const auto [badDefW1Usage, badDefW1Trace] =
+        verifyVsBundle("vs3_direct_ndc_w1_bad_def", 0xC0010047ull, badDefW1Words);
+    check(badDefW1Usage.vsPosTransform.kind == VsPosTransformKind::None,
+          "vs3_direct_ndc_w1_bad_def must fail closed");
+    verifyValid(client, badDefW1Trace, "vs3_direct_ndc_w1_bad_def_valid_none");
+    auto badDefW1Mut = badDefW1Trace;
+    replaceFirstOrFail(badDefW1Mut, "\nTBDR_CTX ", "\nVS_POS_XFORM 4 0 0 0 0\nTBDR_CTX ",
+                       "mut_vs3_direct_ndc_w1_bad_def_claim");
+    verifyReject(client, badDefW1Mut, "mut_vs3_direct_ndc_w1_bad_def_claim");
+
+    // Negative: mixing v0 and r0 (w=1) across dp4 lanes must fail closed.
+    std::vector<u32> mixW1Words = rowW1Words;
+    mixW1Words[mixW1Words.size() - 3u] = srcTok(kD3DSPR_INPUT, 0u);
+    const auto [mixW1Usage, mixW1Trace] =
+        verifyVsBundle("vs3_row_mat4_w1_mixed", 0xC0010048ull, mixW1Words);
+    check(mixW1Usage.vsPosTransform.kind == VsPosTransformKind::None,
+          "vs3_row_mat4_w1_mixed must fail closed");
+    verifyValid(client, mixW1Trace, "vs3_row_mat4_w1_mixed_valid_none");
+    auto mixW1Mut = mixW1Trace;
+    replaceFirstOrFail(mixW1Mut, "\nTBDR_CTX ", "\nVS_POS_XFORM 5 0 1 2 3\nTBDR_CTX ",
+                       "mut_vs3_row_mat4_w1_mixed_claim");
+    verifyReject(client, mixW1Mut, "mut_vs3_row_mat4_w1_mixed_claim");
   }
 
   // ── 12 live cross-domain trace mutations (all must REJECT) ───────────────

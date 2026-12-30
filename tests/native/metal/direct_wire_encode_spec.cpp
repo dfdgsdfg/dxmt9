@@ -578,7 +578,7 @@ void renderPassDiagnostics() {
     require(generated::tbdrAllowIslandHoistEx(false, false, false));
   }
 
-  struct Spy final : FakeMetalBackendOps {
+  struct Spy : FakeMetalBackendOps {
     std::array<std::uint64_t, static_cast<unsigned>(Reason::RejectPlannerOther) + 1u> counters{};
     std::vector<Split> reasons;
     bool supportsSubpassFusion() const noexcept override { return true; }
@@ -764,6 +764,130 @@ void renderPassDiagnostics() {
       require(spy.count(Reason::AttemptedPairs) == !readback);
       require(spy.count(Reason::RejectSurfaceIneligible) == !readback);
       require(spy.count(Reason::AcceptedPairs) == 0);
+    }
+  }
+  // Per-slot consumer shader pre-filter rejects producer-fed bad slots before
+  // entering dry-run replay, without falsely rejecting unrelated bad slots.
+  {
+    struct SlotPreFilterSpy final : Spy {
+      bool resolveSubpassSurfaceMeta(core::Handle h, SubpassSurfaceMeta& out) const override {
+        if (!h) return false;
+        out = {};
+        out.handle = h.value;
+        out.owningTex = resolveOwningTextureId(h);
+        out.width = 64u;
+        out.height = 64u;
+        return true;
+      }
+      std::uint32_t resolveSampledTextureMaskForShaders(core::Handle, core::Handle,
+                                                        std::uint32_t) override {
+        return 0x3u;
+      }
+      FusionConsumerShaderPreInfo resolveShadersFusionConsumerPreInfo(
+          core::Handle vs, core::Handle ps) const noexcept override {
+        FusionConsumerShaderPreInfo info{};
+        if (ps.value == 110u) {
+          info.badPsCoordSlotMask = 1u << 1;  // s0 valid, s1 bad PS coord
+        } else if (ps.value == 111u) {
+          info.badPsCoordSlotMask = 1u << 0;  // s0 bad PS coord
+        } else if (ps.value == 112u) {
+          info.badPsCoordSlotMask = 0u;  // s0 valid
+        } else if (ps.value == 113u && vs.value == 120u) {
+          info.badVsSlotMask = 1u << 0;  // s0 valid Texcoord + bad VS, s1 valid VPos
+        }
+        return info;
+      }
+    };
+    auto buildConsumerChunk = [](Builder& c, core::Handle vs, core::Handle ps,
+                                 std::uint32_t prodTexSlot, std::uint32_t otherTexSlot,
+                                 core::Handle secondPs = {}) {
+      c.bind();
+      // Pass 0 writes RT handle 2 (handle index 0).
+      c.add(1, draw());
+      // Pass 1 renders to RT handle 6 (index 4), binds producer tex (index 0) on prodTexSlot
+      // and unrelated tex (index 1) on otherTexSlot.
+      std::vector<Section> secs;
+      secs.push_back(section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+                             D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0}));
+      const std::array<D9CCommandChunkWireTextureBinding, 2> texPair{{
+          {prodTexSlot, 1, 0, 0},
+          {otherTexSlot, 1, 6, 0},
+      }};
+      secs.push_back(Section{D9C_COMMAND_CHUNK_SECTION_TEXTURE,
+                             sizeof(D9CCommandChunkWireTextureBinding), 2u, bytes(texPair)});
+      const std::uint32_t vsIdx = static_cast<std::uint32_t>(c.chunk.handles.size());
+      c.chunk.handles.push_back({vs, 0, 0});
+      const std::uint32_t psIdx = static_cast<std::uint32_t>(c.chunk.handles.size());
+      c.chunk.handles.push_back({ps, 0, 0});
+      c.chunk.handleCount = static_cast<std::uint32_t>(c.chunk.handles.size());
+      const std::array<D9CCommandChunkWireShaderBinding, 2> shPair{{
+          {0u, 1u, vsIdx, 0u},
+          {1u, 1u, psIdx, 0u},
+      }};
+      secs.push_back(Section{D9C_COMMAND_CHUNK_SECTION_SHADER,
+                             sizeof(D9CCommandChunkWireShaderBinding), 2u, bytes(shPair)});
+      c.add(1, draw(std::move(secs)));
+      if (secondPs) {
+        const std::uint32_t ps2Idx = static_cast<std::uint32_t>(c.chunk.handles.size());
+        c.chunk.handles.push_back({secondPs, 0, 0});
+        c.chunk.handleCount = static_cast<std::uint32_t>(c.chunk.handles.size());
+        c.add(1, draw({section(D9C_COMMAND_CHUNK_SECTION_SHADER,
+                               D9CCommandChunkWireShaderBinding{1u, 1u, ps2Idx, 0u})}));
+      }
+      c.seal();
+    };
+    auto runCase = [](Builder& c, SlotPreFilterSpy& spy) {
+      DirectMetalEncoder encoder;
+      encoder.state().bindToCurrentThread();
+      DirectEncodeChunkOptions options;
+      options.countersEnabled = true;
+      const auto res = encoder.encodeWireChunk(c.chunk, spy, options);
+      require(res.succeeded);
+    };
+    // 1) Mixed PS (s0 valid, s1 bad PS coord), producer RT on s1 -> RejectPsCoord, 0 dry-run.
+    {
+      Builder c;
+      buildConsumerChunk(c, core::Handle{101}, core::Handle{110}, 1u, 0u);
+      SlotPreFilterSpy spy;
+      runCase(c, spy);
+      require(spy.count(Reason::AttemptedPairs) == 1u);
+      require(spy.count(Reason::RejectPsCoord) == 1u);
+      require(spy.count(Reason::DryRunRecords) == 0u);
+    }
+    // 2) Mixed PS (s0 valid, s1 bad PS coord), producer RT on s0 -> enters dry-run.
+    {
+      Builder c;
+      buildConsumerChunk(c, core::Handle{101}, core::Handle{110}, 0u, 1u);
+      SlotPreFilterSpy spy;
+      runCase(c, spy);
+      require(spy.count(Reason::DryRunRecords) > 0u);
+    }
+    // 3) Mixed PS (s0 Texcoord, s1 VPos) + bad VS: producer on s0 -> RejectVsNotPassthrough,
+    //    producer on s1 -> enters dry-run.
+    {
+      Builder c0;
+      buildConsumerChunk(c0, core::Handle{120}, core::Handle{113}, 0u, 1u);
+      SlotPreFilterSpy spy0;
+      runCase(c0, spy0);
+      require(spy0.count(Reason::RejectVsNotPassthrough) == 1u);
+      require(spy0.count(Reason::DryRunRecords) == 0u);
+
+      Builder c1;
+      buildConsumerChunk(c1, core::Handle{120}, core::Handle{113}, 1u, 0u);
+      SlotPreFilterSpy spy1;
+      runCase(c1, spy1);
+      require(spy1.count(Reason::DryRunRecords) > 0u);
+    }
+    // 4) Multi-draw consumer: Draw 1 binds producer RT on s0 with valid ps112; Draw 2 switches
+    //    to bad ps111 on same texture binding -> RejectPsCoord, 0 dry-run.
+    {
+      Builder c;
+      buildConsumerChunk(c, core::Handle{101}, core::Handle{112}, 0u, 1u, core::Handle{111});
+      SlotPreFilterSpy spy;
+      runCase(c, spy);
+      require(spy.count(Reason::AttemptedPairs) == 1u);
+      require(spy.count(Reason::RejectPsCoord) == 1u);
+      require(spy.count(Reason::DryRunRecords) == 0u);
     }
   }
   Builder b;

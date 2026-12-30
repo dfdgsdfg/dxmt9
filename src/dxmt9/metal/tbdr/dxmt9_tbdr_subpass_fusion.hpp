@@ -714,15 +714,25 @@ enum class VsPosTransformKind : std::uint8_t {
   DirectNdc = 1u,
   ColMajorMat4 = 2u,
   RowMajorMat4 = 3u,
+  DirectNdcW1 = 4u,
+  RowMajorMat4W1 = 5u,
 };
 
 struct VsPosTransform {
   VsPosTransformKind kind = VsPosTransformKind::None;
   std::array<std::uint16_t, 4> constRegs{0u, 0u, 0u, 0u};
 
-  constexpr bool isValid() const noexcept { return kind != VsPosTransformKind::None; }
+  constexpr bool isValid() const noexcept {
+    return generated::tbdrVsPosTransformIsValid(static_cast<std::uint8_t>(kind));
+  }
+  constexpr bool isDirectNdc() const noexcept {
+    return generated::tbdrVsPosTransformIsDirectNdc(static_cast<std::uint8_t>(kind));
+  }
   constexpr bool isMatrix() const noexcept {
-    return kind == VsPosTransformKind::ColMajorMat4 || kind == VsPosTransformKind::RowMajorMat4;
+    return generated::tbdrVsPosTransformIsMatrix(static_cast<std::uint8_t>(kind));
+  }
+  constexpr bool forcesWOne() const noexcept {
+    return generated::tbdrVsPosTransformForcesWOne(static_cast<std::uint8_t>(kind));
   }
 };
 
@@ -784,7 +794,7 @@ inline bool tryResolveVsPosMatrix(const DirectEncodeState& s, const VsPosTransfo
         {0.0f, 0.0f, 1.0f, 0.0f},
         {0.0f, 0.0f, 0.0f, 1.0f},
     }};
-    return xf.kind == VsPosTransformKind::DirectNdc;
+    return xf.isDirectNdc();
   }
   for (std::size_t i = 0u; i < 4u; ++i) {
     if (!tryReadLiveVsConstF(s, xf.constRegs[i], outRegs[i].data())) return false;
@@ -800,6 +810,11 @@ inline bool transformVsPosToClip(const VsPosTransform& xf,
     outClip[1] = inPos[1];
     outClip[2] = inPos[2];
     outClip[3] = inPos[3];
+  } else if (xf.kind == VsPosTransformKind::DirectNdcW1) {
+    outClip[0] = inPos[0];
+    outClip[1] = inPos[1];
+    outClip[2] = inPos[2];
+    outClip[3] = 1.0f;
   } else if (xf.kind == VsPosTransformKind::ColMajorMat4) {
     for (std::size_t c = 0u; c < 4u; ++c) {
       outClip[c] =
@@ -809,6 +824,10 @@ inline bool transformVsPosToClip(const VsPosTransform& xf,
     for (std::size_t r = 0u; r < 4u; ++r) {
       outClip[r] =
           inPos[0] * mat[r][0] + inPos[1] * mat[r][1] + inPos[2] * mat[r][2] + inPos[3] * mat[r][3];
+    }
+  } else if (xf.kind == VsPosTransformKind::RowMajorMat4W1) {
+    for (std::size_t r = 0u; r < 4u; ++r) {
+      outClip[r] = inPos[0] * mat[r][0] + inPos[1] * mat[r][1] + inPos[2] * mat[r][2] + mat[r][3];
     }
   } else {
     return false;
@@ -857,7 +876,7 @@ inline bool isTransformedNdcQuadPixelAligned1To1(
     if (!transformVsPosToClip(xf, mat, pos, clip)) {
       return false;
     }
-    if (xf.kind == VsPosTransformKind::DirectNdc) {
+    if (xf.isDirectNdc()) {
       if (std::fabs(clip[3] - 1.0f) > 1.0e-5f) return false;
     } else if (v == 0u) {
       firstW = clip[3];
@@ -1021,7 +1040,7 @@ inline bool isIndexedTransformedNdcQuadPixelAligned1To1(
     if (!transformVsPosToClip(xf, mat, pos, clip)) {
       return false;
     }
-    if (xf.kind == VsPosTransformKind::DirectNdc) {
+    if (xf.isDirectNdc()) {
       if (std::fabs(clip[3] - 1.0f) > 1.0e-5f) return false;
     } else if (k == 0u) {
       firstW = clip[3];

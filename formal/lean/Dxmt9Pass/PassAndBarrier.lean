@@ -348,6 +348,63 @@ theorem evalFusionPairPreFilterOrd_requires_all_static_checks
   · simp [h2] at h
   exact ⟨rfl, rfl, rfl, rfl, rfl, h1, h2⟩
 
+/-- Per-slot O(1) fusion consumer pre-reject ordinal:
+`0 = Allow/Unknown (fail-open)`, `1 = RejectPsCoord`, `2 = RejectVsNotPassthrough`. -/
+def evalConsumerSlotPreRejectOrd
+    (isVertexSlot isProgrammablePs psKnown psSlotValid psSlotVPos vsKnown vsValid : Bool) : Nat :=
+  if isVertexSlot then
+    if vsKnown then 2 else 0
+  else if !isProgrammablePs || !psKnown then 0
+  else if !psSlotValid then 1
+  else if !psSlotVPos && vsKnown && !vsValid then 2
+  else 0
+
+/-- Combine whole-pass and producer-fed per-slot consumer pre-reject ordinals.
+`RejectPsCoord` (`1`) strictly takes precedence over `RejectVsNotPassthrough` (`2`). -/
+def combineConsumerPreRejectOrd
+    (passWholePreReject : Nat) (fedRejectPsCoord fedRejectVs : Bool) : Nat :=
+  if passWholePreReject == 1 || fedRejectPsCoord then 1
+  else if passWholePreReject == 2 || fedRejectVs then 2
+  else 0
+
+theorem evalConsumerSlotPreRejectOrd_failOpen_unknown :
+    (∀ isProg psKnown psVal psVPos vsVal,
+      evalConsumerSlotPreRejectOrd true isProg psKnown psVal psVPos false vsVal = 0) ∧
+    (∀ isProg psVal psVPos vsKnown vsVal,
+      evalConsumerSlotPreRejectOrd false isProg false psVal psVPos vsKnown vsVal = 0) ∧
+    (∀ psKnown psVal psVPos vsKnown vsVal,
+      evalConsumerSlotPreRejectOrd false false psKnown psVal psVPos vsKnown vsVal = 0) ∧
+    (∀ vsKnown vsVal,
+      evalConsumerSlotPreRejectOrd false true true true true vsKnown vsVal = 0) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro isProg psKnown psVal psVPos vsVal; rfl
+  · intro isProg psVal psVPos vsKnown vsVal
+    cases isProg <;> rfl
+  · intro psKnown psVal psVPos vsKnown vsVal; rfl
+  · intro vsKnown vsVal; rfl
+
+theorem evalConsumerSlotPreRejectOrd_rejects_invalid_ps_slot
+    (psSlotVPos vsKnown vsValid : Bool) :
+    evalConsumerSlotPreRejectOrd false true true false psSlotVPos vsKnown vsValid = 1 := by
+  rfl
+
+theorem combineConsumerPreRejectOrd_ps_takes_precedence (w : Nat) (v : Bool) :
+    combineConsumerPreRejectOrd w true v = 1 := by
+  unfold combineConsumerPreRejectOrd
+  simp
+
+theorem combineConsumerPreRejectOrd_allow_iff (w : Nat) (p v : Bool)
+    (h : combineConsumerPreRejectOrd w p v = 0) :
+    w ≠ 1 ∧ w ≠ 2 ∧ p = false ∧ v = false := by
+  unfold combineConsumerPreRejectOrd at h
+  cases p <;> cases v <;> simp at h
+  · by_cases hw1 : w = 1
+    · simp [hw1] at h
+    · by_cases hw2 : w = 2
+      · simp [hw2] at h
+      · exact ⟨hw1, hw2, rfl, rfl⟩
+  · by_cases hw1 : w = 1 <;> simp [hw1] at h
+
 /-! ### In-Order Pure Buffer Upload Bridging & Non-Mutating Range Overlay Lookup -/
 
 /-- Only buffer-only `UploadCommit` records (zero texture uploads) may stay inside an
@@ -399,6 +456,37 @@ theorem pendingUploadLookup_hit_in_range
     evalPendingUploadRangeLookup off dst sz d = 0 := by
   unfold evalPendingUploadRangeLookup
   simp [hSz, hGe, hLt]
+
+/-! ### Vertex Shader Position Transform Kind Classification -/
+
+/-- Pure classification of `VsPosTransformKind` ordinals:
+`0=None, 1=DirectNdc, 2=ColMajorMat4, 3=RowMajorMat4, 4=DirectNdcW1, 5=RowMajorMat4W1`. -/
+def vsPosTransformIsValid (kind : Nat) : Bool := kind >= 1 && kind <= 5
+
+def vsPosTransformIsDirectNdc (kind : Nat) : Bool := kind == 1 || kind == 4
+
+def vsPosTransformIsMatrix (kind : Nat) : Bool := kind == 2 || kind == 3 || kind == 5
+
+def vsPosTransformForcesWOne (kind : Nat) : Bool := kind == 4 || kind == 5
+
+theorem vsPosTransform_partition (k : Nat) (h : vsPosTransformIsValid k = true) :
+    (vsPosTransformIsDirectNdc k != vsPosTransformIsMatrix k) = true := by
+  unfold vsPosTransformIsValid at h
+  unfold vsPosTransformIsDirectNdc vsPosTransformIsMatrix
+  have hbounds : 1 ≤ k ∧ k ≤ 5 := by
+    simp [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h
+  have : k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl <;> decide
+
+theorem vsPosTransform_forcesWOne_implies_valid (k : Nat)
+    (h : vsPosTransformForcesWOne k = true) : vsPosTransformIsValid k = true := by
+  unfold vsPosTransformForcesWOne at h
+  unfold vsPosTransformIsValid
+  have : k = 4 ∨ k = 5 := by
+    simp [Bool.or_eq_true, beq_iff_eq] at h
+    exact h
+  rcases this with rfl | rfl <;> decide
 
 /-- Non-decreasing list of UMA ring cursors across passes in original chunk order. -/
 def nonDecreasing : List Nat → Prop

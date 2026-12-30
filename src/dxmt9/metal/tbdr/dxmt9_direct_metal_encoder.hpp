@@ -126,17 +126,35 @@ struct DirectEncodeChunkResult {
 
 using SubpassFusionDiagReason = perf::SubpassFusionDiagBucket;
 
-inline bool subpassFeedsTexture(const ChunkPassDag::DagEvent& producer,
-                                const ChunkPassDag::DagEvent& consumer) noexcept {
+struct SubpassFeedSummary {
+  bool feedsRt = false;
+  bool fedRejectPsCoord = false;
+  bool fedRejectVs = false;
+};
+
+inline SubpassFeedSummary summarizeSubpassFeed(const ChunkPassDag::DagEvent& producer,
+                                               const ChunkPassDag::DagEvent& consumer) noexcept {
+  SubpassFeedSummary out{};
   for (std::size_t s = 0u; s < producer.rtOwningTex.size(); ++s) {
     const auto own = producer.rtOwningTex[s];
     if (own == 0u) continue;
     if ((producer.colorWrittenMask & (1u << s)) == 0u && (producer.pendingClearAspects & 1u) == 0u)
       continue;
-    for (std::size_t k = 0u; k < consumer.sampledTexCount && k < consumer.sampledTexIds.size(); ++k)
-      if (consumer.sampledTexIds[k] == own) return true;
+    for (std::size_t k = 0u; k < consumer.sampledTexCount && k < consumer.sampledTexIds.size();
+         ++k) {
+      if (consumer.sampledTexIds[k] != own) continue;
+      out.feedsRt = true;
+      const std::uint32_t bit = 1u << k;
+      if ((consumer.sampledTexRejectPsCoordMask & bit) != 0u) out.fedRejectPsCoord = true;
+      if ((consumer.sampledTexRejectVsMask & bit) != 0u) out.fedRejectVs = true;
+    }
   }
-  return false;
+  return out;
+}
+
+inline bool subpassFeedsTexture(const ChunkPassDag::DagEvent& producer,
+                                const ChunkPassDag::DagEvent& consumer) noexcept {
+  return summarizeSubpassFeed(producer, consumer).feedsRt;
 }
 
 inline bool boundedSubpassSegment(const ChunkPassDag::DagEvent& ev,
@@ -379,14 +397,14 @@ public:
     (void)ffpStageMask;
     return 0xfffffu;
   }
-  // O(1) read-only consumer shader pre-reject for Subpass Fusion dry-run gating:
-  // 0 = eligible/unknown (fail-open), 1 = guaranteed RejectPsCoord,
-  // 2 = guaranteed RejectVsNotPassthrough.
-  virtual std::uint8_t resolveShadersFusionConsumerPreReject(core::Handle vs,
-                                                             core::Handle ps) const noexcept {
+  // O(1) read-only consumer shader whole-pass and per-slot pre-reject for
+  // Subpass Fusion dry-run gating (0=eligible/unknown, 1=RejectPsCoord,
+  // 2=RejectVsNotPassthrough).
+  virtual FusionConsumerShaderPreInfo resolveShadersFusionConsumerPreInfo(
+      core::Handle vs, core::Handle ps) const noexcept {
     (void)vs;
     (void)ps;
-    return 0u;
+    return {};
   }
   virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,

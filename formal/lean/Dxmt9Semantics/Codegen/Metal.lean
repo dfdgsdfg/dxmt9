@@ -1500,6 +1500,17 @@ def emitTbdrPassTablesHeader : String :=
         (feedsRt : "bool", prodOpenAtEnd : "bool", anySrgb : "bool", dsConflict : "bool",
          surfacesCompatible : "bool", consumerShaderPreRejectOrd : "std::uint8_t") -> "std::uint8_t"
     , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.evalConsumerSlotPreRejectOrd
+        as "tbdrConsumerSlotPreRejectOrd"
+        (isVertexSlot : "bool", isProgrammablePs : "bool", psKnown : "bool",
+         psSlotValid : "bool", psSlotVPos : "bool", vsKnown : "bool",
+         vsValid : "bool") -> "std::uint8_t"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.combineConsumerPreRejectOrd
+        as "tbdrCombineConsumerPreRejectOrd"
+        (passWholePreReject : "std::uint8_t", fedRejectPsCoord : "bool",
+         fedRejectVs : "bool") -> "std::uint8_t"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Pass.isPureBufferUpload
         as "tbdrIsPureBufferUpload"
         (hasTextureUpload : "bool") -> "bool"
@@ -1513,6 +1524,22 @@ def emitTbdrPassTablesHeader : String :=
         (byteOffset : "std::uint64_t", copyDst : "std::uint64_t",
          copySize : "std::uint64_t", isDiscardFull : "bool") -> "std::uint8_t"
         wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.vsPosTransformIsValid
+        as "tbdrVsPosTransformIsValid"
+        (kind : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.vsPosTransformIsDirectNdc
+        as "tbdrVsPosTransformIsDirectNdc"
+        (kind : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.vsPosTransformIsMatrix
+        as "tbdrVsPosTransformIsMatrix"
+        (kind : "std::uint8_t") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.vsPosTransformForcesWOne
+        as "tbdrVsPosTransformForcesWOne"
+        (kind : "std::uint8_t") -> "bool"
     , ""
     , "enum class ShadowBufferBindAction : std::uint8_t {"
     , "  Skip = 0u,"

@@ -1561,6 +1561,37 @@ void testChunkPassDagAndFusionDifferential(LeanOracleClient& oracle) {
           std::to_string(ord));
     }
   }
+  for (unsigned bits = 0u; bits < 128u; ++bits) {
+    const bool iv = (bits & 1u) != 0u;
+    const bool ip = (bits & 2u) != 0u;
+    const bool pk = (bits & 4u) != 0u;
+    const bool pv = (bits & 8u) != 0u;
+    const bool pp = (bits & 16u) != 0u;
+    const bool vk = (bits & 32u) != 0u;
+    const bool vv = (bits & 64u) != 0u;
+    const std::uint8_t ord = generated::tbdrConsumerSlotPreRejectOrd(iv, ip, pk, pv, pp, vk, vv);
+    CHECK_EQ(
+        oracle.query("pass_slot_prefilter " + bool01(iv) + " " + bool01(ip) + " " + bool01(pk) +
+                     " " + bool01(pv) + " " + bool01(pp) + " " + bool01(vk) + " " + bool01(vv)),
+        std::to_string(ord));
+  }
+  for (std::uint8_t w = 0u; w <= 3u; ++w) {
+    for (int p = 0; p <= 1; ++p) {
+      for (int v = 0; v <= 1; ++v) {
+        const std::uint8_t ord = generated::tbdrCombineConsumerPreRejectOrd(w, p != 0, v != 0);
+        CHECK_EQ(oracle.query("pass_combine_prefilter " + std::to_string(w) + " " +
+                              std::to_string(p) + " " + std::to_string(v)),
+                 std::to_string(ord));
+      }
+    }
+  }
+  for (std::uint8_t kind = 0u; kind <= 7u; ++kind) {
+    const std::string got = bool01(generated::tbdrVsPosTransformIsValid(kind)) + " " +
+                            bool01(generated::tbdrVsPosTransformIsDirectNdc(kind)) + " " +
+                            bool01(generated::tbdrVsPosTransformIsMatrix(kind)) + " " +
+                            bool01(generated::tbdrVsPosTransformForcesWOne(kind));
+    CHECK_EQ(oracle.query("pass_vs_pos_xform " + std::to_string(kind)), got);
+  }
   CHECK(generated::tbdrIsPureBufferUpload(false));
   CHECK(!generated::tbdrIsPureBufferUpload(true));
   CHECK(!generated::tbdrCanBridgeUploadGapInOrder(false, false));

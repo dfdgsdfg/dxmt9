@@ -220,8 +220,8 @@ public:
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
   std::uint32_t resolveSampledTextureMaskForShaders(core::Handle vs, core::Handle ps,
                                                     std::uint32_t ffpStageMask) override;
-  std::uint8_t resolveShadersFusionConsumerPreReject(core::Handle vs,
-                                                     core::Handle ps) const noexcept override;
+  FusionConsumerShaderPreInfo resolveShadersFusionConsumerPreInfo(
+      core::Handle vs, core::Handle ps) const noexcept override;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
       const D9CViewport& viewport, const D9CRect& scissor, bool scissorEnabled) const override;
@@ -904,7 +904,7 @@ private:
     std::uint64_t taggedHandle = 0u;  // (handle << 1) | (isVs ? 1 : 0)
     std::uint32_t samplerMask = 0u;
     std::uint16_t psValidTileCoordMask = 0xffffu;
-    bool psHasAnyVPosProof = true;
+    std::uint16_t psVPosTileCoordMask = 0xffffu;
     bool psHasAnySampler = true;
     bool vsPosTransformValid = true;
   };
