@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -29,6 +32,7 @@ from scripts.tracing import tracing_consumer  # noqa: E402
 from scripts.tracing.control_client import (  # noqa: E402
     ControlClient,
     ControlError,
+    default_runtime_dir,
     discover_sessions,
 )
 
@@ -40,6 +44,18 @@ MAX_SQL_TIMEOUT_SEC = 5.0
 MAX_FLIGHT_LINES = 2048
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _READ_SQL_PREFIX_RE = re.compile(r"^\s*(?:SELECT|WITH|EXPLAIN)\b", re.IGNORECASE)
+_READ_SQL_WRAP_PREFIX_RE = re.compile(r"^\s*(?:SELECT|WITH)\b", re.IGNORECASE)
+_FORBIDDEN_SQL_KEYWORD_RE = re.compile(
+    r"\b(?:ATTACH|DETACH|CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|"
+    r"VACUUM|REINDEX|INCLUDE|LOAD_EXTENSION)\b",
+    re.IGNORECASE,
+)
+_ALLOWED_SIDECAR_MODES = ("off", "attach-on-trigger", "window-pretrigger")
+_ALLOWED_SQLITE_AUTH_ACTIONS = frozenset({
+    sqlite3.SQLITE_SELECT,
+    sqlite3.SQLITE_READ,
+    sqlite3.SQLITE_FUNCTION,
+})
 
 
 def _sha256_file(path: Path) -> str | None:
@@ -88,16 +104,127 @@ def _contain_path(raw_path: str | Path, allowed_roots: tuple[Path, ...]) -> Path
     raise ValueError(f"path outside allowed roots: {candidate}")
 
 
-def _validate_read_only_sql(sql: str) -> str:
+def _validate_read_only_sql(sql: str, *, allow_explain: bool = True) -> str:
+    if "\x00" in sql:
+        raise ValueError("SQL query must not contain NUL bytes")
     stripped = sql.strip()
     if not stripped:
         raise ValueError("SQL query must be non-empty")
-    if ";" in stripped.rstrip(";"):
-        raise ValueError("multiple SQL statements are not allowed")
-    cleaned = stripped.rstrip(";")
-    if not _READ_SQL_PREFIX_RE.match(cleaned):
-        raise ValueError("only read-only SELECT/WITH/EXPLAIN queries are allowed")
+    cleaned = stripped[:-1].rstrip() if stripped.endswith(";") else stripped
+    # Scan outside single-quoted SQL literals for comments, extra statements,
+    # unbalanced parentheses, and mutating/extension keywords.
+    unquoted_parts: list[str] = []
+    i = 0
+    n = len(cleaned)
+    paren_depth = 0
+    in_string = False
+    while i < n:
+        ch = cleaned[i]
+        if in_string:
+            if ch == "'":
+                if i + 1 < n and cleaned[i + 1] == "'":
+                    i += 2
+                    continue
+                in_string = False
+            i += 1
+            continue
+        if ch == "'":
+            in_string = True
+            unquoted_parts.append(" ")
+            i += 1
+            continue
+        if ch == "-" and i + 1 < n and cleaned[i + 1] == "-":
+            raise ValueError("SQL line comments are not allowed")
+        if ch == "/" and i + 1 < n and cleaned[i + 1] == "*":
+            raise ValueError("SQL block comments are not allowed")
+        if ch == "*" and i + 1 < n and cleaned[i + 1] == "/":
+            raise ValueError("SQL block comments are not allowed")
+        if ch == ";":
+            raise ValueError("multiple SQL statements are not allowed")
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth -= 1
+            if paren_depth < 0:
+                raise ValueError("unbalanced parentheses in SQL query")
+        unquoted_parts.append(ch)
+        i += 1
+    if in_string:
+        raise ValueError("unterminated string literal in SQL query")
+    if paren_depth != 0:
+        raise ValueError("unbalanced parentheses in SQL query")
+    unquoted = "".join(unquoted_parts)
+    prefix_re = _READ_SQL_PREFIX_RE if allow_explain else _READ_SQL_WRAP_PREFIX_RE
+    if not prefix_re.match(unquoted):
+        allowed_desc = "SELECT/WITH/EXPLAIN" if allow_explain else "SELECT/WITH"
+        raise ValueError(f"only read-only {allowed_desc} queries are allowed")
+    match = _FORBIDDEN_SQL_KEYWORD_RE.search(unquoted)
+    if match is not None:
+        raise ValueError(f"disallowed SQL keyword: {match.group(0).upper()}")
     return cleaned
+
+
+def _check_cli_token(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} must be a non-empty string")
+    if "\x00" in value:
+        raise ValueError(f"{field} must not contain NUL bytes")
+    if value.startswith("-"):
+        raise ValueError(f"{field} must not start with '-'")
+    return value
+
+
+def _validate_schema_value(value: Any, schema: dict[str, Any], path: str) -> None:
+    expected = schema.get("type")
+    if expected == "string":
+        if not isinstance(value, str):
+            raise ValueError(f"{path} must be a string")
+    elif expected == "boolean":
+        if not isinstance(value, bool):
+            raise ValueError(f"{path} must be a boolean")
+    elif expected == "integer":
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"{path} must be an integer")
+    elif expected == "number":
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError(f"{path} must be a finite number")
+    elif expected == "array":
+        if not isinstance(value, list):
+            raise ValueError(f"{path} must be an array")
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for idx, item in enumerate(value):
+                _validate_schema_value(item, item_schema, f"{path}[{idx}]")
+    elif expected == "object":
+        if not isinstance(value, dict):
+            raise ValueError(f"{path} must be an object")
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            for req in schema.get("required") or ():
+                if req not in value:
+                    raise ValueError(f"missing required argument: {path}.{req}" if path != "arguments" else f"missing required argument: {req}")
+            if schema.get("additionalProperties") is False:
+                extra = sorted(set(value.keys()) - set(props.keys()))
+                if extra:
+                    raise ValueError(f"unexpected argument(s): {', '.join(extra)}")
+            for key, subval in value.items():
+                if key in props:
+                    _validate_schema_value(subval, props[key], key if path == "arguments" else f"{path}.{key}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{path} must be one of {schema['enum']}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ValueError(f"{path} must be >= {schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise ValueError(f"{path} must be <= {schema['maximum']}")
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            raise ValueError(f"{path} must be > {schema['exclusiveMinimum']}")
+
+
+def _sqlite_read_only_authorizer(
+    action: int, _arg1: str | None, _arg2: str | None, _dbname: str | None, _source: str | None
+) -> int:
+    return sqlite3.SQLITE_OK if action in _ALLOWED_SQLITE_AUTH_ACTIONS else sqlite3.SQLITE_DENY
 
 
 def _parse_toc_schemas(toc_xml_path: Path) -> list[dict[str, Any]]:
@@ -193,7 +320,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "trace_sidecar_template": {"type": "string"},
                 "trace_sidecar_window": {"type": "integer", "minimum": 1},
                 "trace_sidecar_post_ms": {"type": "integer", "minimum": 0},
-                "timeout_sec": {"type": "number", "exclusiveMinimum": 0},
+                "timeout_sec": {"type": "number", "exclusiveMinimum": 0, "maximum": 600},
             },
             "required": ["app"],
             "additionalProperties": False,
@@ -281,6 +408,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
+_TOOL_MAP: dict[str, dict[str, Any]] = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
+
 
 class Dxmt9TraceMcpServer:
     """Testable stdio MCP server implementation over sockets and sealed stores."""
@@ -326,24 +455,57 @@ class Dxmt9TraceMcpServer:
                     return _contain_path(manifest.parent, self.allowed_roots)
         return None
 
+    def _contain_socket_path(self, raw_path: str) -> Path:
+        if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path:
+            raise ValueError("socket_path must be a non-empty string without NUL bytes")
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            raise ValueError("socket_path must be absolute")
+        st = os.lstat(candidate)
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"refusing symlink socket path: {candidate}")
+        if not stat.S_ISSOCK(st.st_mode):
+            raise ValueError(f"path is not a unix socket: {candidate}")
+        if st.st_uid != os.getuid():
+            raise ValueError(f"socket is not owned by current user: {candidate}")
+        rt_dir = (self.runtime_dir if self.runtime_dir is not None else default_runtime_dir()).resolve()
+        resolved_candidate = candidate.parent.resolve(strict=True) / candidate.name
+        try:
+            resolved_candidate.relative_to(rt_dir)
+        except ValueError as exc:
+            raise ValueError(f"socket path outside runtime dir {rt_dir}: {candidate}") from exc
+        return resolved_candidate
+
     def _build_experiment_cmd(self, args: dict[str, Any], *, dry_run: bool) -> list[str]:
+        app = _check_cli_token(args["app"], "app")
+        profile = _check_cli_token(args.get("trace_profile", "overview"), "trace_profile")
         cmd = [
             "bash",
             str(self.repo_root / "scripts" / "run_python.sh"),
             str(self.repo_root / "scripts" / "run_apps" / "run_experiment.py"),
             "run",
-            str(args["app"]),
+            app,
             "--trace-profile",
-            str(args.get("trace_profile", "overview")),
+            profile,
         ]
         if dry_run:
             cmd.append("--trace-dry-run")
-        for trig in args.get("trace_trigger") or []:
-            cmd.extend(["--trace-trigger", str(trig)])
-        if args.get("trace_sidecar"):
-            cmd.extend(["--trace-sidecar", str(args["trace_sidecar"])])
-        if args.get("trace_sidecar_template"):
-            cmd.extend(["--trace-sidecar-template", str(args["trace_sidecar_template"])])
+        raw_triggers = args.get("trace_trigger")
+        if raw_triggers is not None:
+            if not isinstance(raw_triggers, list):
+                raise ValueError("trace_trigger must be a list of strings")
+            for trig in raw_triggers:
+                cmd.extend(["--trace-trigger", _check_cli_token(trig, "trace_trigger")])
+        if args.get("trace_sidecar") is not None:
+            sidecar_mode = _check_cli_token(args["trace_sidecar"], "trace_sidecar")
+            if sidecar_mode not in _ALLOWED_SIDECAR_MODES:
+                raise ValueError(f"unsupported trace_sidecar mode: {sidecar_mode!r}")
+            cmd.extend(["--trace-sidecar", sidecar_mode])
+        if args.get("trace_sidecar_template") is not None:
+            cmd.extend([
+                "--trace-sidecar-template",
+                _check_cli_token(args["trace_sidecar_template"], "trace_sidecar_template"),
+            ])
         if args.get("trace_sidecar_window") is not None:
             cmd.extend(["--trace-sidecar-window", str(int(args["trace_sidecar_window"]))])
         if args.get("trace_sidecar_post_ms") is not None:
@@ -351,7 +513,14 @@ class Dxmt9TraceMcpServer:
         if args.get("trace_require_fire"):
             cmd.append("--trace-require-fire")
         if args.get("timeout_sec") is not None:
-            cmd.extend(["--timeout", str(float(args["timeout_sec"]))])
+            timeout_sec = args["timeout_sec"]
+            if (isinstance(timeout_sec, bool)
+                    or not isinstance(timeout_sec, (int, float))
+                    or not math.isfinite(timeout_sec)
+                    or timeout_sec <= 0
+                    or timeout_sec > 600):
+                raise ValueError("timeout_sec must be finite and in (0, 600]")
+            cmd.extend(["--timeout", str(float(timeout_sec))])
         return cmd
 
     def _attempt_receipt_metadata(self, artifact_dir: Path) -> tuple[str, dict[str, Any], bool | None, dict[str, str | None]]:
@@ -360,43 +529,56 @@ class Dxmt9TraceMcpServer:
         pretrigger_active: bool | None = None
         digests: dict[str, str | None] = {}
         manifest_path = artifact_dir / "trace-manifest.json"
-        if manifest_path.is_file():
-            digests["trace-manifest.json"] = _sha256_file(manifest_path)
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                q = manifest.get("qualification", {})
-                if isinstance(q, dict):
-                    qualification = "qualified" if q.get("required_trace_qualified") else str(q.get("status", "unqualified"))
-                sidecar = manifest.get("sidecar")
-                if isinstance(sidecar, dict):
-                    pretrigger_active = sidecar.get("pretrigger_recorder_active")
-            except (OSError, json.JSONDecodeError):
-                qualification = "unreadable_manifest"
+        if manifest_path.exists() or manifest_path.is_symlink():
+            resolved_manifest = _contain_path(manifest_path, self.allowed_roots)
+            if resolved_manifest.is_file():
+                digests["trace-manifest.json"] = _sha256_file(resolved_manifest)
+                try:
+                    manifest = json.loads(resolved_manifest.read_text(encoding="utf-8"))
+                    q = manifest.get("qualification", {})
+                    if isinstance(q, dict):
+                        qualification = "qualified" if q.get("required_trace_qualified") else str(q.get("status", "unqualified"))
+                    sidecar = manifest.get("sidecar")
+                    if isinstance(sidecar, dict):
+                        pretrigger_active = sidecar.get("pretrigger_recorder_active")
+                except (OSError, json.JSONDecodeError):
+                    qualification = "unreadable_manifest"
         receipt_path = artifact_dir / "trace-receipt.json"
-        if receipt_path.is_file():
-            digests["trace-receipt.json"] = _sha256_file(receipt_path)
-            try:
-                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-                if isinstance(receipt.get("loss"), dict):
-                    loss = receipt["loss"]
-                if qualification == "unknown":
-                    qualification = str(receipt.get("status", "unknown"))
-            except (OSError, json.JSONDecodeError):
-                pass
+        if receipt_path.exists() or receipt_path.is_symlink():
+            resolved_receipt = _contain_path(receipt_path, self.allowed_roots)
+            if resolved_receipt.is_file():
+                digests["trace-receipt.json"] = _sha256_file(resolved_receipt)
+                try:
+                    receipt = json.loads(resolved_receipt.read_text(encoding="utf-8"))
+                    if isinstance(receipt.get("loss"), dict):
+                        loss = receipt["loss"]
+                    if qualification == "unknown":
+                        qualification = str(receipt.get("status", "unknown"))
+                except (OSError, json.JSONDecodeError):
+                    pass
         return qualification, loss, pretrigger_active, digests
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        tool_def = _TOOL_MAP.get(name)
+        if tool_def is None:
+            raise ValueError(f"unknown tool: {name}")
+        if not isinstance(args, dict):
+            raise ValueError("tool arguments must be an object")
+        _validate_schema_value(args, tool_def["inputSchema"], "arguments")
+
         if name == "trace_list_sessions":
             sessions = discover_sessions(self.runtime_dir)
             return _envelope(sessions, qualification="live", clock_domain="host-monotonic")
 
         if name == "trace_status":
-            with ControlClient(args["socket_path"]) as client:
+            sock = self._contain_socket_path(args["socket_path"])
+            with ControlClient(sock) as client:
                 st = client.status()
             return _envelope(st, qualification="live", clock_domain="host-monotonic")
 
         if name == "trace_arm_triggers":
-            with ControlClient(args["socket_path"]) as client:
+            sock = self._contain_socket_path(args["socket_path"])
+            with ControlClient(sock) as client:
                 res = client.arm_triggers(
                     rules=args.get("rules"),
                     rules_text=args.get("rules_text"),
@@ -404,12 +586,14 @@ class Dxmt9TraceMcpServer:
             return _envelope(res, qualification="live", clock_domain="host-monotonic")
 
         if name == "trace_disarm_triggers":
-            with ControlClient(args["socket_path"]) as client:
+            sock = self._contain_socket_path(args["socket_path"])
+            with ControlClient(sock) as client:
                 res = client.disarm_triggers()
             return _envelope(res, qualification="live", clock_domain="host-monotonic")
 
         if name == "trace_fire_now":
-            with ControlClient(args["socket_path"]) as client:
+            sock = self._contain_socket_path(args["socket_path"])
+            with ControlClient(sock) as client:
                 res = client.fire_now(
                     duration_ms=int(args.get("duration_ms", 5000)),
                     post_trigger_ms=int(args.get("post_trigger_ms", 1000)),
@@ -419,7 +603,8 @@ class Dxmt9TraceMcpServer:
             return _envelope(res, qualification="live", clock_domain="host-monotonic")
 
         if name == "trace_stop_capture":
-            with ControlClient(args["socket_path"]) as client:
+            sock = self._contain_socket_path(args["socket_path"])
+            with ControlClient(sock) as client:
                 res = client.stop_capture()
             return _envelope(res, qualification="live", clock_domain="host-monotonic")
 
@@ -436,8 +621,8 @@ class Dxmt9TraceMcpServer:
 
         if name == "trace_run_triggered":
             timeout_sec = float(args["timeout_sec"])
-            if timeout_sec <= 0:
-                raise ValueError("timeout_sec must be positive")
+            if not math.isfinite(timeout_sec) or timeout_sec <= 0 or timeout_sec > 600:
+                raise ValueError("timeout_sec must be finite and in (0, 600]")
             cmd = self._build_experiment_cmd(args, dry_run=False)
             res = self._runner_exec(cmd, timeout_sec + 60.0)
             return _envelope(
@@ -478,10 +663,11 @@ class Dxmt9TraceMcpServer:
             limit = min(MAX_SQL_ROWS, max(1, int(args.get("limit", 200))))
             qual, loss, pretrig, digests = self._attempt_receipt_metadata(db_path.parent)
             digests[db_path.name] = _sha256_file(db_path)
-            uri = f"file:{urllib.parse.quote(str(db_path))}?mode=ro"
+            uri = f"file:{urllib.parse.quote(str(db_path))}?mode=ro&immutable=1"
             conn = sqlite3.connect(uri, uri=True, timeout=MAX_SQL_TIMEOUT_SEC)
             try:
                 conn.execute("PRAGMA query_only = ON")
+                conn.set_authorizer(_sqlite_read_only_authorizer)
                 deadline = time.monotonic() + MAX_SQL_TIMEOUT_SEC
                 conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
                 cur = conn.execute(sql)
@@ -502,7 +688,7 @@ class Dxmt9TraceMcpServer:
 
         if name == "trace_query_pftrace":
             pftrace_path = _contain_path(args["pftrace_path"], self.allowed_roots)
-            sql = _validate_read_only_sql(str(args["sql"]))
+            sql = _validate_read_only_sql(str(args["sql"]), allow_explain=False)
             limit = min(MAX_SQL_ROWS, max(1, int(args.get("limit", 200))))
             qual, loss, pretrig, digests = self._attempt_receipt_metadata(pftrace_path.parent)
             digests[pftrace_path.name] = _sha256_file(pftrace_path)
@@ -524,23 +710,27 @@ class Dxmt9TraceMcpServer:
             trace_path = _contain_path(args["trace_path"], self.allowed_roots)
             toc_path = Path(str(trace_path) + ".toc.xml")
             sidecar_receipt_path = trace_path.parent / "sidecar-receipt.json"
-            if not sidecar_receipt_path.is_file():
+            if not (sidecar_receipt_path.exists() or sidecar_receipt_path.is_symlink()):
                 alt = Path(str(trace_path) + ".sidecar-receipt.json")
-                if alt.is_file():
+                if alt.exists() or alt.is_symlink():
                     sidecar_receipt_path = alt
             digests: dict[str, str | None] = {}
             sidecar_receipt: dict[str, Any] | None = None
             pretrig: bool | None = None
             qual = "unknown"
-            if sidecar_receipt_path.is_file():
-                digests[sidecar_receipt_path.name] = _sha256_file(sidecar_receipt_path)
-                sidecar_receipt = json.loads(sidecar_receipt_path.read_text(encoding="utf-8"))
-                qual = str(sidecar_receipt.get("status", "unknown"))
-                pretrig = sidecar_receipt.get("pretrigger_recorder_active")
+            if sidecar_receipt_path.exists() or sidecar_receipt_path.is_symlink():
+                resolved_sc = _contain_path(sidecar_receipt_path, self.allowed_roots)
+                if resolved_sc.is_file():
+                    digests[resolved_sc.name] = _sha256_file(resolved_sc)
+                    sidecar_receipt = json.loads(resolved_sc.read_text(encoding="utf-8"))
+                    qual = str(sidecar_receipt.get("status", "unknown"))
+                    pretrig = sidecar_receipt.get("pretrigger_recorder_active")
             runs: list[dict[str, Any]] = []
-            if toc_path.is_file():
-                digests[toc_path.name] = _sha256_file(toc_path)
-                runs = _parse_toc_schemas(toc_path)
+            if toc_path.exists() or toc_path.is_symlink():
+                resolved_toc = _contain_path(toc_path, self.allowed_roots)
+                if resolved_toc.is_file():
+                    digests[resolved_toc.name] = _sha256_file(resolved_toc)
+                    runs = _parse_toc_schemas(resolved_toc)
             return _envelope(
                 {"trace_path": str(trace_path), "runs": runs, "sidecar_receipt": sidecar_receipt},
                 qualification=qual,
@@ -575,13 +765,15 @@ class Dxmt9TraceMcpServer:
             if attempt_dir is None:
                 raise FileNotFoundError(f"attempt not found: {run_id}")
             if leaf == "manifest":
-                path = attempt_dir / "trace-manifest.json"
+                path = _contain_path(attempt_dir / "trace-manifest.json", self.allowed_roots)
                 return path.read_text(encoding="utf-8")
             receipts: dict[str, Any] = {}
             for key, fname in (("perfetto", "trace-receipt.json"), ("sidecar", "sidecar-receipt.json")):
                 fpath = attempt_dir / fname
-                if fpath.is_file():
-                    receipts[key] = json.loads(fpath.read_text(encoding="utf-8"))
+                if fpath.exists() or fpath.is_symlink():
+                    resolved = _contain_path(fpath, self.allowed_roots)
+                    if resolved.is_file():
+                        receipts[key] = json.loads(resolved.read_text(encoding="utf-8"))
             return json.dumps(receipts, indent=2, sort_keys=True)
         raise ValueError(f"unknown resource URI: {uri}")
 

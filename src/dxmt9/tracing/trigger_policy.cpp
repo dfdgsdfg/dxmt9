@@ -13,8 +13,10 @@ constexpr uint64_t kNsPerMs = 1'000'000ull;
 std::string trim_ascii(std::string_view sv) {
   size_t begin = 0u;
   size_t end = sv.size();
-  while (begin < end && std::isspace(static_cast<unsigned char>(sv[begin]))) ++begin;
-  while (end > begin && std::isspace(static_cast<unsigned char>(sv[end - 1u]))) --end;
+  while (begin < end && std::isspace(static_cast<unsigned char>(sv[begin])))
+    ++begin;
+  while (end > begin && std::isspace(static_cast<unsigned char>(sv[end - 1u])))
+    --end;
   return std::string(sv.substr(begin, end - begin));
 }
 
@@ -209,7 +211,14 @@ size_t TriggerEvaluator::evaluate_present(const TriggerPresentSample& sample,
   for (size_t i = 0u; i < rule_count_; ++i) {
     const TriggerRule& rule = rules_[i];
     RuleState& state = states_[i];
-    if (rule.kind == TriggerKind::Manual || rule.kind == TriggerKind::PresentHitch) continue;
+    if (rule.kind == TriggerKind::Manual) continue;
+    if (rule.kind == TriggerKind::PresentHitch) {
+      if (!state.hitch_seen_since_present) {
+        state.streak = 0u;
+      }
+      state.hitch_seen_since_present = false;
+      continue;
+    }
     if (!can_fire_now(rule, state, sample.now_ns)) {
       state.streak = 0u;
       continue;
@@ -293,7 +302,14 @@ size_t TriggerEvaluator::evaluate_hitch(uint8_t hitch_cause, uint64_t interval_n
     if (!can_fire_now(rule, state, now_ns)) continue;
     const bool mask_matches =
         rule.threshold == 0u || rule.threshold == 0xFFu || (rule.threshold & cause_bit) != 0u;
-    if (!mask_matches) continue;
+    if (!mask_matches) {
+      state.streak = 0u;
+      continue;
+    }
+    if (state.streak < std::numeric_limits<uint32_t>::max()) ++state.streak;
+    state.hitch_seen_since_present = true;
+    if (state.streak < rule.consecutive_frames) continue;
+    state.streak = 0u;
     ++state.fires;
     state.last_fire_ns = now_ns;
     if (fired < out_fires.size()) {
@@ -445,10 +461,10 @@ bool parse_trigger_spec_string(std::string_view spec,
         std::string metric_mode = "delta";
         while (part_pos <= raw.size()) {
           const size_t colon = raw.find(':', part_pos);
-          const std::string part = to_lower_ascii(trim_ascii(
-              colon == std::string_view::npos
-                  ? std::string_view(raw).substr(part_pos)
-                  : std::string_view(raw).substr(part_pos, colon - part_pos)));
+          const std::string part = to_lower_ascii(
+              trim_ascii(colon == std::string_view::npos
+                             ? std::string_view(raw).substr(part_pos)
+                             : std::string_view(raw).substr(part_pos, colon - part_pos)));
           if (part.empty()) return false;
           if (!head_parsed) {
             head_parsed = true;
@@ -502,7 +518,8 @@ bool parse_trigger_spec_string(std::string_view spec,
             const std::string_view key = std::string_view(part).substr(0u, eq);
             const std::string_view val = std::string_view(part).substr(eq + 1u);
             if (key == "frames") {
-              if (!parse_u32_strict(val, rule.consecutive_frames) || rule.consecutive_frames == 0u) {
+              if (!parse_u32_strict(val, rule.consecutive_frames) ||
+                  rule.consecutive_frames == 0u) {
                 return false;
               }
             } else if (key == "duration") {

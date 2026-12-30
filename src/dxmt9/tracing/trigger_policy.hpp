@@ -152,6 +152,7 @@ private:
     uint32_t streak = 0u;
     uint32_t fires = 0u;
     uint64_t last_fire_ns = 0u;
+    bool hitch_seen_since_present = false;
   };
 
   static uint64_t read_metric(const TriggerPresentSample& sample,

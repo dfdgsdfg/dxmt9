@@ -1841,9 +1841,27 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 require_fire=trace_require_fire,
             )
 
+            sidecar_pgid_holder: list[int | None] = [None]
+
+            def _kill_sidecar_pgid() -> None:
+                pgid = sidecar_pgid_holder[0]
+                if pgid is None:
+                    return
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(pgid, sig)
+                    except OSError:
+                        return
+                    if sig == signal.SIGTERM:
+                        time.sleep(0.5)
+
             def _sidecar_worker() -> None:
                 try:
-                    sidecar_receipt_holder["receipt"] = run_sidecar(sc_cfg, stop_event=sidecar_stop)
+                    sidecar_receipt_holder["receipt"] = run_sidecar(
+                        sc_cfg,
+                        stop_event=sidecar_stop,
+                        on_recorder_pgid=lambda pgid: sidecar_pgid_holder.__setitem__(0, pgid),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     sidecar_receipt_holder["error"] = str(exc)
 
@@ -1899,12 +1917,27 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 except subprocess.TimeoutExpired:
                     terminate_process_group(process, signal.SIGKILL)
                     process.wait(timeout=5)
+            except BaseException:
+                if process.poll() is None:
+                    terminate_process_group(process, signal.SIGTERM)
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        terminate_process_group(process, signal.SIGKILL)
+                        process.wait(timeout=5)
+                raise
             finally:
                 process_finished_at = time.monotonic()
                 log_fp.flush()
                 if sidecar_thread is not None:
                     sidecar_stop.set()
-                    sidecar_thread.join(timeout=45.0)
+                    try:
+                        sidecar_thread.join(timeout=45.0)
+                    except BaseException:
+                        _kill_sidecar_pgid()
+                        raise
+                    if sidecar_thread.is_alive():
+                        _kill_sidecar_pgid()
 
         if benchmark_result_plan is not None:
             benchmark_result_payload = collect_benchmark_result_files(
@@ -1915,9 +1948,10 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         trace_result: dict[str, Any] | None = None
         if trace_request is not None and trace_paths is not None:
             trace_result = verify_engine_receipt(
-                trace_paths["receipt"], trace_request, trace_paths["pftrace"]
+                trace_paths["receipt"], trace_request, trace_paths["pftrace"],
+                require_fire=trace_require_fire,
             )
-            if trace_result["qualified"]:
+            if trace_result["qualified"] and trace_result["status"] == "complete":
                 raw_path = Path(str(trace_paths["pftrace"]) + ".raw.jsonl")
                 normalized_path = trace_paths["root"] / "normalized-bundle.json"
                 consumer_path = trace_paths["root"] / "trace-processor-receipt.json"
@@ -1960,9 +1994,14 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 "returncode": process.returncode if process else None,
                 "timed_out": timed_out,
             }
+            engine_collector_status = (
+                "not_fired"
+                if trace_result["status"] == "not_fired"
+                else ("qualified" if trace_result["qualified"] else "failed")
+            )
             trace_manifest["collectors"] = [
                 {"name": "engine-perfetto", "required": True,
-                 "status": "qualified" if trace_result["qualified"] else "failed",
+                 "status": engine_collector_status,
                  "errors": trace_result["errors"]},
                 *[{
                     "name": name,
@@ -1998,7 +2037,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 "trace_processor": trace_result.get("trace_processor"),
                 "claims": {
                     "engine_timeline": {
-                        "status": "qualified" if trace_result["qualified"] else "unqualified",
+                        "status": engine_collector_status,
                         "sources": ["engine-perfetto"],
                     },
                     "pe_observation": {
@@ -2228,14 +2267,17 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                         "receipt": str(trace_paths["sidecar_receipt"]),
                     }
                     if sc_receipt.get("output_trace_sha256"):
-                        trace_manifest["supplemental_artifacts"].append({  # type: ignore[index]
+                        sidecar_artifact: dict[str, Any] = {
                             "role": "xctrace-sidecar",
                             "path": str(trace_paths["xctrace_trace"]),
                             "sha256": sc_receipt["output_trace_sha256"],
                             "format": "instruments-trace",
                             "collector": "xctrace-sidecar",
                             "reason": "triggered xctrace sidecar capture",
-                        })
+                        }
+                        if sc_receipt.get("output_trace_digest_kind"):
+                            sidecar_artifact["digest_kind"] = sc_receipt["output_trace_digest_kind"]
+                        trace_manifest["supplemental_artifacts"].append(sidecar_artifact)  # type: ignore[index]
                     sc_ok = sc_receipt.get("status") == "complete" or (
                         sc_receipt.get("status") == "not_fired" and not trace_require_fire
                     )
@@ -2258,9 +2300,13 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
 
         result["status"] = "pass" if not result["failures"] else "fail"
         if trace_manifest is not None and trace_paths is not None:
+            workload_failed = any(
+                f.get("workload_status_independent") is not True
+                and f.get("type") not in ("trace_qualification", "trace_sidecar", "observation_store")
+                for f in result["failures"]
+            )
             trace_manifest["workload_outcome"] = {
-                "status": "fail" if any(f.get("type") != "trace_qualification"
-                                         for f in result["failures"]) else "pass",
+                "status": "fail" if workload_failed else "pass",
                 "returncode": result.get("returncode"), "timed_out": timed_out,
             }
             trace_manifest["supplemental_artifacts"].append({

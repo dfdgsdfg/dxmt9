@@ -244,6 +244,101 @@ class TraceMcpServerTests(unittest.TestCase):
                 srv_sock.close()
                 t.join(timeout=2.0)
 
+    def test_security_containment_schema_and_sql_hardening(self) -> None:
+        import socket
+
+        with tempfile.TemporaryDirectory(prefix="dxmt9-mcpsec-") as tmp:
+            tdir = Path(tmp)
+            out_root, db_path, pftrace, trace_bundle, _flight = self._make_fixture_root(tdir)
+            rt_dir = tdir / "rt"
+            rt_dir.mkdir()
+            outside_rt = tdir / "outside-rt"
+            outside_rt.mkdir()
+            outside_sock = outside_rt / "evil.sock"
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.bind(str(outside_sock))
+            sym_sock = rt_dir / "sym.sock"
+            sym_sock.symlink_to(outside_sock)
+            outside_toc = tdir / "secret.xml"
+            outside_toc.write_text("<trace-toc/>", encoding="utf-8")
+            toc_path = Path(str(trace_bundle) + ".toc.xml")
+            toc_path.unlink()
+            toc_path.symlink_to(outside_toc)
+            outside_sc = tdir / "secret-sc.json"
+            outside_sc.write_text('{"status":"complete"}', encoding="utf-8")
+            sc_path = trace_bundle.parent / "sidecar-receipt.json"
+            sc_path.unlink()
+            sc_path.symlink_to(outside_sc)
+
+            srv = Dxmt9TraceMcpServer(
+                repo_root=ROOT,
+                allowed_roots=(out_root,),
+                runtime_dir=rt_dir,
+                processor_resolver=lambda: (Path("/pinned/tp"), {"version": "v58.2"}),
+                processor_runner=lambda binary, trace, q: "name,dur\nEncode,42\n",
+                runner_exec=lambda cmd, timeout: subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr=""),
+            )
+            try:
+                # Socket containment & symlink rejection.
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_status", {"socket_path": str(outside_sock)})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_status", {"socket_path": str(sym_sock)})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_status", {"socket_path": str(db_path)})
+
+                # Schema & CLI arg-injection checks.
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_list_artifacts", {"extra": 1})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_list_artifacts", {"limit": True})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_plan_run", {"app": "--help"})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_plan_run", {"app": "ok", "trace_profile": "-x"})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_plan_run", {"app": "ok", "trace_trigger": "frame>=1"})  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_plan_run", {"app": "ok", "trace_trigger": ["-bad"]})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_run_triggered", {"app": "ok", "timeout_sec": float("inf")})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_run_triggered", {"app": "ok", "timeout_sec": 601})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_run_triggered", {"app": "ok", "timeout_sec": True})  # type: ignore[dict-item]
+
+                # Symlinked toc_path & sidecar-receipt.json rejected.
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_inspect_xctrace", {"trace_path": str(trace_bundle)})
+
+                # SQL hardening.
+                for bad_sql in (
+                    "SELECT 1 -- comment",
+                    "SELECT /* comment */ 1",
+                    "ATTACH DATABASE '/tmp/x' AS x",
+                    "PRAGMA table_info(slice)",
+                    "SELECT 1) UNION SELECT (2",
+                    "SELECT 1; SELECT 2",
+                ):
+                    with self.assertRaises(ValueError, msg=bad_sql):
+                        srv.call_tool("trace_query_observations", {"db_path": str(db_path), "sql": bad_sql})
+                with self.assertRaises(ValueError):
+                    srv.call_tool("trace_query_pftrace", {"pftrace_path": str(pftrace), "sql": "EXPLAIN SELECT 1"})
+
+                # Literal containing comment/semicolon tokens still allowed; CTE works under authorizer.
+                lit = srv.call_tool("trace_query_observations", {
+                    "db_path": str(db_path),
+                    "sql": "SELECT 'a;b--c' AS s",
+                })
+                self.assertEqual(lit["data"]["rows"], [["a;b--c"]])
+                cte = srv.call_tool("trace_query_observations", {
+                    "db_path": str(db_path),
+                    "sql": "WITH c AS (SELECT name FROM slice) SELECT name FROM c",
+                })
+                self.assertEqual(cte["data"]["rows"], [["Encode"]])
+            finally:
+                s.close()
+
 
 if __name__ == "__main__":
     unittest.main()

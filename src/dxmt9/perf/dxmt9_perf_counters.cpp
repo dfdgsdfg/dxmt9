@@ -328,6 +328,15 @@ void setTriggerMetricsEnabled(bool active) noexcept {
   }
 }
 
+bool triggerMetricsEnabled() noexcept {
+  return triggerMetricsFlag().load(std::memory_order_relaxed);
+}
+
+bool hudOrTriggerMetricsEnabled() noexcept {
+  return hudMetricsFlag().load(std::memory_order_relaxed) ||
+         triggerMetricsFlag().load(std::memory_order_relaxed);
+}
+
 std::uint64_t exchangeRecentGpuCbPeakNs() noexcept {
   return recentGpuCbPeakNs().exchange(0u, std::memory_order_relaxed);
 }
@@ -1206,10 +1215,15 @@ void countCompletedPresentOrdinal() {
 }
 
 void countPresentEncoded() {
-  if (!enabled()) {
+  const bool fullEnabled = enabled();
+  if (!fullEnabled && !hudMetricsFlag().load(std::memory_order_relaxed) &&
+      !triggerMetricsFlag().load(std::memory_order_relaxed)) {
     return;
   }
   const auto value = counters().presentEncoded.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (!fullEnabled) {
+    return;
+  }
   const auto memoryInterval = processMemoryPresentInterval();
   if (memoryInterval != 0 && value % memoryInterval == 0) {
     sampleProcessMemory();

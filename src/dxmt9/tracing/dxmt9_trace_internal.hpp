@@ -125,6 +125,7 @@ struct Session {
   std::atomic<trace::gpu::Level> gpu_level{trace::gpu::Level::CommandBuffer};
   bool gpu_initialized = false;
   bool gpu_attach_attempted = false;
+  uintptr_t attached_gpu_device = 0u;
   uint32_t delay_ms = 0;
   uint32_t duration_ms = 5000;
   std::atomic<uint32_t> deadline_ms{kDeadlineMs};
@@ -171,6 +172,7 @@ struct Session {
   std::string base_pftrace_path;
   std::string base_receipt_path;
   std::string pending_trigger_spec;
+  std::string configured_control_socket;
   uint32_t fire_attempt_counter = 0u;
 };
 

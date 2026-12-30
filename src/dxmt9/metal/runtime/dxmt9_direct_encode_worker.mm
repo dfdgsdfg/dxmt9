@@ -506,7 +506,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         markSnaps.clear();
       }
       direct_wire::DirectEncodeChunkOptions options;
-      options.countersEnabled = perf::enabled();
+      const bool fullPerfCounters = perf::enabled();
+      options.countersEnabled = fullPerfCounters || perf::hudOrTriggerMetricsEnabled();
+      options.fusionDiagnosticsEnabled = fullPerfCounters;
       options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
       options.passLoweringMode = passLoweringMode();
       if (!chunk.hasReadback) {

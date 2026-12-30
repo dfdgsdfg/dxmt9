@@ -148,6 +148,11 @@ RuntimeConfig parseRuntimeConfig(std::string_view iniText, std::string_view inli
 // Process-wide immutable snapshot resolved once on cold init (R-CFG-1.3).
 const RuntimeConfig& runtimeConfig() noexcept;
 
+// Cold unix-only fallback lookup for non-ABI string keys (e.g. dxmt9.trace.*)
+// honoring DXMT9_CONFIG and dxmt9.conf without changing RuntimeConfig layout.
+std::optional<std::string> lookupAuxiliaryConfigValue(std::string_view key,
+                                                      std::string_view exeBasename = {});
+
 // Installs the PE-resolved snapshot on the unix provider during cold handshake.
 void setProcessRuntimeConfig(const RuntimeConfig& cfg) noexcept;
 

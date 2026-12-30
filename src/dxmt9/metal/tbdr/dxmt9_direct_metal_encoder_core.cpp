@@ -2033,7 +2033,8 @@ struct DirectMetalEncoder::ChunkSession {
                                  header.recordCount, state_, options.lookaheadChunks);
     scanIslands = tbdr && passDag_.valid() && !chunk.hasReadback &&
                   options.midChunkPolicy != MidChunkCommitPolicy::PerNRecords;
-    diagFusion = countersEnabled && tbdr && ops.supportsSubpassFusion();
+    diagFusion =
+        countersEnabled && options.fusionDiagnosticsEnabled && tbdr && ops.supportsSubpassFusion();
     if (diagFusion && passDag_.valid()) {
       using Reason = SubpassFusionDiagReason;
       const auto evs = passDag_.events();

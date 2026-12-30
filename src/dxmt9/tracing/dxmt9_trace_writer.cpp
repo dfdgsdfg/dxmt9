@@ -951,7 +951,8 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
         << "\",\"bytes\":" << (raw_exists ? static_cast<uint64_t>(raw_stat.st_size) : 0)
         << ",\"sha256\":\"" << (raw_exists ? sha256_file(s.raw_path) : "") << "\"}";
     if (s.trigger_wait.load(std::memory_order_relaxed) || s.fired_trigger_seq != 0u) {
-      const bool fired = s.trigger_fired.load(std::memory_order_relaxed) || s.fired_trigger_seq != 0u;
+      const bool fired =
+          s.trigger_fired.load(std::memory_order_relaxed) || s.fired_trigger_seq != 0u;
       out << ",\"trigger_fired\":" << (fired ? "true" : "false");
       if (fired) {
         out << ",\"fired_trigger\":{\"fire_seq\":\"" << s.fired_trigger_seq

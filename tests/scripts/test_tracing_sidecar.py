@@ -20,11 +20,18 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.tracing.control_client import ControlClient, discover_sessions  # noqa: E402
+from scripts.tracing import tracing_store  # noqa: E402
+from scripts.tracing.control_client import ControlClient, ControlError, discover_sessions  # noqa: E402
 from scripts.tracing.tracing_sidecar import (  # noqa: E402
     SidecarConfig,
     preflight_xctrace,
     run_sidecar,
+)
+from scripts.run_apps.tracing_harness import (  # noqa: E402
+    TRACE_PROFILES,
+    attempt_paths,
+    make_trace_request,
+    verify_engine_receipt,
 )
 
 
@@ -32,7 +39,7 @@ def _write_fake_xctrace(script_path: Path, *, hang_on_sigint: bool = False, miss
     body = textwrap.dedent(
         f"""\
         #!/usr/bin/env python3
-        import os, signal, sys, time
+        import ctypes, os, signal, sys, time
         from pathlib import Path
 
         args = sys.argv[1:]
@@ -62,6 +69,16 @@ def _write_fake_xctrace(script_path: Path, *, hang_on_sigint: bool = False, miss
                     (out_path / "form.template").write_text("fake-window-sigint")
                     sys.exit(0)
             signal.signal(signal.SIGINT, on_sigint)
+            if "--notify-tracing-started" in args and sys.platform == "darwin":
+                n_idx = args.index("--notify-tracing-started") + 1
+                notify_name = args[n_idx].encode("utf-8")
+                try:
+                    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+                    lib.notify_post.argtypes = [ctypes.c_char_p]
+                    lib.notify_post.restype = ctypes.c_int
+                    lib.notify_post(notify_name)
+                except OSError:
+                    pass
             if is_window:
                 while True:
                     time.sleep(0.05)
@@ -402,6 +419,156 @@ class TracingSidecarTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
         bad_data = json.loads(bad.stdout)
         self.assertIsNotNone(bad_data["preflight_error"])
+
+    def test_tree_sha256_seals_into_observations_sqlite(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="dxmt9-sc-tree-") as tmp:
+            tdir = Path(tmp)
+            fake = _write_fake_xctrace(tdir / "fake_xctrace.py")
+            sock_path = tdir / "ctl.sock"
+            srv = _MockControlServer(sock_path)
+            try:
+                holder: dict[str, object] = {}
+                trace_dir = tdir / "attach.trace"
+                cfg = SidecarConfig(
+                    socket_path=sock_path,
+                    output_trace=trace_dir,
+                    receipt_path=tdir / "attach.receipt.json",
+                    mode="attach-on-trigger",
+                    template="Time Profiler",
+                    duration_ms=200,
+                    min_free_mb=0,
+                    xctrace_cmd=(sys.executable, str(fake)),
+                )
+                t = threading.Thread(target=lambda: holder.setdefault("r", run_sidecar(cfg)))
+                t.start()
+                time.sleep(0.2)
+                srv.emit_event({
+                    "schema": "dxmt9.trace.control.v1",
+                    "type": "trigger_fired",
+                    "fire": {"fire_seq": "1", "rule_id": 1, "kind": "gpu_time_ms", "duration_ms": 200},
+                })
+                t.join(timeout=10.0)
+                receipt = holder["r"]
+                expected_sha, _size, expected_kind = tracing_store.artifact_identity(trace_dir)
+                self.assertEqual(receipt["output_trace_digest_kind"], "tree-sha256-v1")
+                self.assertEqual(expected_kind, "tree-sha256-v1")
+                self.assertEqual(receipt["output_trace_sha256"], expected_sha)
+                db_path = tdir / "observations.sqlite"
+                tracing_store.publish_store(
+                    db_path,
+                    run_id="r1",
+                    attempt_id="a1",
+                    provenance={"run_id": "r1"},
+                    bundles=[],
+                    artifacts=[{
+                        "role": "xctrace-sidecar",
+                        "path": str(trace_dir),
+                        "sha256": receipt["output_trace_sha256"],
+                        "digest_kind": receipt["output_trace_digest_kind"],
+                    }],
+                )
+                self.assertTrue(db_path.is_file())
+            finally:
+                srv.close()
+
+    def test_control_client_eof_and_overall_deadline(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="dxmt9-cc-") as tmp:
+            tdir = Path(tmp)
+            sock_path = tdir / "eof.sock"
+            srv = _MockControlServer(sock_path)
+            try:
+                client = ControlClient(sock_path, timeout=0.5)
+                client.connect()
+                srv.close()
+                self.assertIsNone(client.next_event(timeout=0.5))
+                self.assertTrue(client.is_closed)
+            finally:
+                if sock_path.exists():
+                    srv.close()
+
+            # Server that continuously pushes unrelated events without replying.
+            spam_sock = tdir / "spam.sock"
+            lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            lsock.bind(str(spam_sock))
+            lsock.listen(1)
+            stop_spam = threading.Event()
+
+            def spam() -> None:
+                conn, _ = lsock.accept()
+                with conn:
+                    while not stop_spam.is_set():
+                        try:
+                            conn.sendall(b'{"schema":"dxmt9.trace.control.v1","type":"external_state_changed"}\n')
+                        except OSError:
+                            break
+                        time.sleep(0.03)
+
+            st = threading.Thread(target=spam, daemon=True)
+            st.start()
+            try:
+                with ControlClient(spam_sock, timeout=0.5) as cc:
+                    start = time.monotonic()
+                    with self.assertRaises(ControlError):
+                        cc.request("status", timeout=0.18)
+                    elapsed = time.monotonic() - start
+                    self.assertLess(elapsed, 0.8)
+            finally:
+                stop_spam.set()
+                lsock.close()
+                st.join(timeout=2.0)
+
+    def test_stop_event_aborts_connect_retry_and_verify_receipt_not_fired(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="dxmt9-nf-") as tmp:
+            tdir = Path(tmp)
+            fake = _write_fake_xctrace(tdir / "fake.py")
+            stop = threading.Event()
+            stop.set()
+            start = time.monotonic()
+            res = run_sidecar(
+                SidecarConfig(
+                    socket_path=tdir / "missing.sock",
+                    output_trace=tdir / "out.trace",
+                    receipt_path=tdir / "out.receipt.json",
+                    connect_timeout_sec=10.0,
+                    min_free_mb=0,
+                    xctrace_cmd=(sys.executable, str(fake)),
+                ),
+                stop_event=stop,
+            )
+            self.assertLess(time.monotonic() - start, 2.0)
+            self.assertEqual(res["status"], "not_fired")
+            self.assertEqual(res["trigger_outcome"], "not_fired")
+
+            paths = attempt_paths(tdir, "rnf")
+            paths["root"].mkdir(parents=True, exist_ok=True)
+            req = make_trace_request(
+                TRACE_PROFILES["timeline"],
+                run_id="rnf",
+                attempt_id="a1",
+                paths=paths,
+                trigger_spec="frame>=999999",
+            )
+            receipt = {
+                "schema": "dxmt9.trace.receipt.v1",
+                "run_id": req["run_id"],
+                "attempt_id": req["attempt_id"],
+                "profile_id": req["profile_id"],
+                "config_sha256": req["config_sha256"],
+                "status": "not_fired",
+                "trigger_fired": False,
+            }
+            paths["receipt"].write_text(json.dumps(receipt), encoding="utf-8")
+            ok_nf = verify_engine_receipt(paths["receipt"], req, paths["pftrace"], require_fire=False)
+            self.assertTrue(ok_nf["qualified"])
+            self.assertEqual(ok_nf["status"], "not_fired")
+            fail_req = verify_engine_receipt(paths["receipt"], req, paths["pftrace"], require_fire=True)
+            self.assertFalse(fail_req["qualified"])
+            self.assertIn("trigger_not_fired", fail_req["errors"])
+
+            bad_receipt = dict(receipt, config_sha256="0" * 64)
+            paths["receipt"].write_text(json.dumps(bad_receipt), encoding="utf-8")
+            fail_digest = verify_engine_receipt(paths["receipt"], req, paths["pftrace"], require_fire=False)
+            self.assertFalse(fail_digest["qualified"])
 
 
 if __name__ == "__main__":

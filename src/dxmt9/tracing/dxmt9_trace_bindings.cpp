@@ -42,6 +42,16 @@ void enable_owner_registration(uint64_t generation) noexcept {
   traceOwnerRegistrationGeneration.store(generation, std::memory_order_release);
 }
 
+void rebind_owners_to_generation(uint64_t generation) noexcept {
+  std::lock_guard lock(ownerMutex);
+  traceOwnerRegistrationGeneration.store(generation, std::memory_order_release);
+  for (auto& entry : owners) {
+    if (entry.address.load(std::memory_order_relaxed) != nullptr) {
+      entry.generation.store(generation, std::memory_order_relaxed);
+    }
+  }
+}
+
 void disable_owner_registration() noexcept {
   std::lock_guard lock(ownerMutex);
   traceOwnerRegistrationGeneration.store(0, std::memory_order_release);

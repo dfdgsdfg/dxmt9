@@ -1539,13 +1539,14 @@ Presenter::EncodeResult Presenter::encodePreparedCommandsMetal4(
       const perf::CounterSnapshot curr = perf::snapshot();
       tracing::TriggerPresentSample sample{};
       sample.now_ns = tracing::now_ns();
-      sample.frame_ordinal = curr.presentEncoded;
+      // countPresentEncoded() executes immediately after encodePreparedCommandsMetal4 returns.
+      sample.frame_ordinal = curr.presentEncoded + 1u;
       sample.cb_gpu_peak_ns = perf::exchangeRecentGpuCbPeakNs();
       sample.refresh_hz = safeRefreshHzU32(prepared.displayCaps.refreshHz);
       sample.draw_calls = curr.drawCalls;
       sample.render_pass_begin = curr.renderPassBegin;
       sample.command_buffers = curr.commandBuffers;
-      sample.present_encoded = curr.presentEncoded;
+      sample.present_encoded = curr.presentEncoded + 1u;
       sample.present_acquire_wait_ns = curr.presentAcquireWaitNs;
       sample.gpu_cb_time_ns = curr.gpuCommandBufferTimeNs;
       sample.gpu_cb_errors = curr.gpuCommandBufferErrors;

@@ -571,6 +571,12 @@ bool write_clock_snapshots(std::span<const TraceEvent> events, perfetto::Tracing
 
 }  // namespace
 
+bool session_quarantined() noexcept {
+  SessionQuarantine& quarantine = session_quarantine();
+  std::lock_guard<std::mutex> lock(quarantine.mutex);
+  return static_cast<bool>(quarantine.session);
+}
+
 ExportResult export_pftrace(std::span<const TraceEvent> events, const char* path, const char*,
                             uint32_t max_bytes, uint32_t flush_timeout_ms) noexcept {
   ExportResult result{};

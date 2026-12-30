@@ -258,6 +258,7 @@ bool emit_batch_captured(std::span<const TraceEvent> events, uint64_t generation
 // requires the matching durable completion proof, whose I/O may still be pending.
 bool stop_and_finalize() noexcept;
 bool stop_and_finalize(uint64_t expected_generation) noexcept;
+std::string configured_control_socket_path();
 // Wakes an Armed trigger-waiting session (or rearms a Sealed multi-fire session
 // with unique per-fire output paths when mayRearmDiagnostic permits).
 bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rule_id,

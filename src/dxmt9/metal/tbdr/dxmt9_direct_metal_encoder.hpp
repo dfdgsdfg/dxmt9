@@ -93,6 +93,7 @@ struct DirectEncodeChunkOptions {
   std::span<const ChunkLookaheadView> lookaheadChunks{};
   bool traceLowering = false;
   std::uint64_t traceOpIdBase = 1u;
+  bool fusionDiagnosticsEnabled = true;
 };
 
 // Chunk-level outcome, never a per-draw observer token. Success means the tail

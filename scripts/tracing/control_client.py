@@ -7,6 +7,7 @@ import os
 import select
 import socket
 import stat
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Iterator
@@ -70,6 +71,10 @@ class ControlClient:
             raise ControlError(f"failed to connect to {self.socket_path}: {exc}") from exc
         self._sock = sock
 
+    @property
+    def is_closed(self) -> bool:
+        return self._sock is None
+
     def close(self) -> None:
         if self._sock is not None:
             try:
@@ -79,7 +84,8 @@ class ControlClient:
 
     def _read_message(self, timeout: float | None) -> dict[str, Any] | None:
         if self._sock is None:
-            raise ControlError("control client is not connected")
+            return None
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
         while True:
             nl = self._recv_buf.find(b"\n")
             if nl != -1:
@@ -96,11 +102,18 @@ class ControlClient:
                 if not isinstance(obj, dict):
                     raise ControlError("control message must be a JSON object")
                 return obj
-            ready, _, _ = select.select([self._sock], [], [], timeout)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return None
+            else:
+                remaining = None
+            ready, _, _ = select.select([self._sock], [], [], remaining)
             if not ready:
                 return None
             chunk = self._sock.recv(4096)
             if not chunk:
+                self.close()
                 return None
             self._recv_buf.extend(chunk)
             if len(self._recv_buf) > MAX_LINE_BYTES + 1 and b"\n" not in self._recv_buf:
@@ -122,10 +135,16 @@ class ControlClient:
             raise ControlError(f"failed to send {req_type}: {exc}") from exc
 
         wait_timeout = self.timeout if timeout is None else timeout
+        deadline = time.monotonic() + max(0.0, wait_timeout)
         while True:
-            msg = self._read_message(wait_timeout)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise ControlError(f"timeout waiting for response to {req_type}")
+            msg = self._read_message(remaining)
             if msg is None:
-                raise ControlError(f"timeout or EOF waiting for response to {req_type}")
+                if self.is_closed:
+                    raise ControlError(f"EOF waiting for response to {req_type}")
+                raise ControlError(f"timeout waiting for response to {req_type}")
             if msg.get("type") == "response" and msg.get("id") == req_id:
                 if not msg.get("ok"):
                     raise ControlError(str(msg.get("error", "control command failed")))

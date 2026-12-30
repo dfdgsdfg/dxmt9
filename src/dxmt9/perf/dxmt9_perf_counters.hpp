@@ -9,6 +9,8 @@ namespace dxmt9::perf {
 bool enabled();
 void setHudMetricsEnabled(bool active) noexcept;
 void setTriggerMetricsEnabled(bool active) noexcept;
+bool triggerMetricsEnabled() noexcept;
+bool hudOrTriggerMetricsEnabled() noexcept;
 std::uint64_t exchangeRecentGpuCbPeakNs() noexcept;
 std::uint64_t readColdAsyncPresentHitchCount() noexcept;
 

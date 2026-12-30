@@ -1447,6 +1447,61 @@ const RuntimeConfig& runtimeConfig() noexcept {
   return processConfigStorage();
 }
 
+std::optional<std::string> lookupAuxiliaryConfigValue(std::string_view key,
+                                                      std::string_view exeBasename) {
+  const std::string keyLower = str::toLowerAscii(std::string(key));
+  std::optional<std::string> result;
+  const auto exePath = currentExecutablePath();
+  const auto exeDir = exePath.empty() ? std::filesystem::path() : exePath.parent_path();
+  std::string resolvedExe = exeBasename.empty()
+                                ? (exePath.empty() ? std::string() : exePath.filename().string())
+                                : std::string(exeBasename);
+  const std::string exeLower = str::toLowerAscii(resolvedExe);
+
+  std::filesystem::path confPath;
+  if (const auto explicitPath = getenvOptionalString("DXMT9_CONFIG_FILE");
+      explicitPath && !explicitPath->empty()) {
+    confPath = *explicitPath;
+  } else if (!exeDir.empty()) {
+    confPath = exeDir / "dxmt9.conf";
+  }
+  const std::string iniText = readTextFileBestEffort(confPath, nullptr);
+  if (!iniText.empty()) {
+    std::vector<IniEntry> globalEntries;
+    std::vector<std::pair<std::string, IniEntry>> profileSectionEntries;
+    std::vector<IniEntry> exeEntries;
+    parseIniDocumentRaw(iniText, exeLower, globalEntries, profileSectionEntries, exeEntries,
+                        nullptr);
+    for (const auto& entry : globalEntries) {
+      if (str::toLowerAscii(entry.key) == keyLower) result = unquoteValue(entry.value);
+    }
+    for (const auto& entry : exeEntries) {
+      if (str::toLowerAscii(entry.key) == keyLower) result = unquoteValue(entry.value);
+    }
+  }
+  const std::string inlineCfg = getenvString("DXMT9_CONFIG");
+  if (!inlineCfg.empty()) {
+    std::size_t start = 0u;
+    while (start <= inlineCfg.size()) {
+      const std::size_t sep = inlineCfg.find(';', start);
+      const std::string item = trimAscii(
+          inlineCfg.substr(start, sep == std::string::npos ? std::string::npos : sep - start));
+      if (!item.empty()) {
+        const std::size_t eq = item.find('=');
+        if (eq != std::string::npos) {
+          const std::string k = str::toLowerAscii(trimAscii(item.substr(0u, eq)));
+          if (k == keyLower) {
+            result = unquoteValue(item.substr(eq + 1u));
+          }
+        }
+      }
+      if (sep == std::string::npos) break;
+      start = sep + 1u;
+    }
+  }
+  return result;
+}
+
 void setProcessRuntimeConfig(const RuntimeConfig& cfg) noexcept {
   if (cfg.structSize != sizeof(RuntimeConfig)) {
     return;

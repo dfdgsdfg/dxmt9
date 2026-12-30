@@ -548,7 +548,7 @@ def apply_trace_launch_configuration(env: dict[str, str],
 
 
 def verify_engine_receipt(
-    receipt_path: Path, request: dict[str, Any], pftrace_path: Path,
+    receipt_path: Path, request: dict[str, Any], pftrace_path: Path, *, require_fire: bool = False,
 ) -> dict[str, Any]:
     """Validate required engine receipt binding and artifact bytes; fail closed."""
     errors: list[str] = []
@@ -590,6 +590,18 @@ def verify_engine_receipt(
     request_payload = {key: value for key, value in request.items() if key != "config_sha256"}
     if request.get("config_sha256") != canonical_digest(request_payload):
         errors.append("request_config_digest_mismatch")
+    if (receipt.get("trigger_fired") is False
+            and receipt.get("status") in ("not_fired", "incomplete")):
+        if not require_fire and not errors:
+            return {
+                "status": "not_fired",
+                "qualified": True,
+                "trigger_outcome": "not_fired",
+                "errors": [],
+                "receipt": receipt,
+            }
+        if require_fire:
+            errors.append("trigger_not_fired")
     if receipt.get("status") != "complete":
         errors.append(f"engine_status:{receipt.get('status', 'missing')}")
     if "proof_required" in receipt:

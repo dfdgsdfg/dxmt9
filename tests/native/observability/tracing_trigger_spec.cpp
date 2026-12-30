@@ -1,7 +1,9 @@
 #include "tracing/dxmt9_trace.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
 #include "tracing/dxmt9_trace_control.hpp"
 #include "tracing/dxmt9_trace_triggers.hpp"
 #include "config/config.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 
@@ -213,6 +215,28 @@ void test_evaluator_predicates_and_hysteresis() {
           "gpu_bound hitch fires");
   require(fires[0].hitch_cause == 2u, "hitch cause recorded");
 
+  // M6: hitch consecutive_frames hysteresis & reset on non-hitch Present or wrong cause.
+  require(parse_trigger_spec_string("hitch:cause=gpu_bound:frames=2", rules, count),
+          "parse hitch consecutive_frames rule");
+  require(eval.arm_rules(std::span<const TriggerRule>(rules.data(), count), 3'000'000'000ull),
+          "arm hitch consecutive_frames");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'010'000'000ull, 1u, fires) == 0u,
+          "hitch streak 1 does not fire");
+  TriggerPresentSample no_hitch{};
+  no_hitch.now_ns = 3'020'000'000ull;
+  no_hitch.frame_ordinal = 2u;
+  no_hitch.refresh_hz = 60u;
+  require(eval.evaluate_present(no_hitch, fires) == 0u, "intervening present 1");
+  require(eval.evaluate_present(no_hitch, fires) == 0u, "intervening hitch-free present resets");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'030'000'000ull, 3u, fires) == 0u,
+          "post-reset hitch streak 1");
+  require(eval.evaluate_hitch(3u, 20'000'000ull, 3'040'000'000ull, 4u, fires) == 0u,
+          "wrong hitch cause resets streak");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'050'000'000ull, 5u, fires) == 0u,
+          "post-wrong-cause streak 1");
+  require(eval.evaluate_hitch(2u, 20'000'000ull, 3'060'000'000ull, 6u, fires) == 1u,
+          "2 consecutive gpu_bound hitches fire");
+
   // Invalid specs fail closed.
   require(!parse_trigger_spec_string("", rules, count), "empty rejected");
   require(!parse_trigger_spec_string("gpu_ms>bad", rules, count), "bad decimal rejected");
@@ -221,8 +245,25 @@ void test_evaluator_predicates_and_hysteresis() {
   require(!parse_trigger_spec_string("metric.nope>=1", rules, count), "unknown metric rejected");
   // > 8 rules rejected.
   require(!parse_trigger_spec_string(
-      "frame>=1;frame>=2;frame>=3;frame>=4;frame>=5;frame>=6;frame>=7;frame>=8;frame>=9", rules,
-      count), "9 rules rejected");
+              "frame>=1;frame>=2;frame>=3;frame>=4;frame>=5;frame>=6;frame>=7;frame>=8;frame>=9",
+              rules, count),
+          "9 rules rejected");
+}
+
+void test_trigger_metrics_without_perf_counters() {
+  using namespace dxmt9;
+  require(!perf::enabled(), "DXMT9_PERF_COUNTERS must be unset in this test");
+  const uint64_t before = perf::snapshot().presentEncoded;
+  perf::setTriggerMetricsEnabled(true);
+  require(perf::triggerMetricsEnabled(), "triggerMetricsEnabled true");
+  require(perf::hudOrTriggerMetricsEnabled(), "hudOrTriggerMetricsEnabled true");
+  perf::countPresentEncoded();
+  perf::countGpuCommandBufferTime(20'000'000ull);
+  require(perf::snapshot().presentEncoded == before + 1u,
+          "presentEncoded incremented under trigger");
+  require(perf::exchangeRecentGpuCbPeakNs() == 20'000'000ull, "gpu cb peak recorded under trigger");
+  perf::setTriggerMetricsEnabled(false);
+  require(!perf::triggerMetricsEnabled(), "triggerMetricsEnabled false after clear");
 }
 
 void test_hud_status_formatting() {
@@ -293,16 +334,49 @@ void test_control_socket_and_bounds() {
     require(read_hud_trace_status().external_state == ExternalCaptureState::ArmedWindow,
             "external state stored");
 
-    const std::string dump = c1.send_and_recv("{\"id\":4,\"type\":\"dump_flight\",\"label\":\"t\"}");
+    const std::string dump =
+        c1.send_and_recv("{\"id\":4,\"type\":\"dump_flight\",\"label\":\"t\"}");
     require(dump.find("\"dumped\":true") != std::string::npos, "dump_flight resp");
     require(flight_hook_calls.load(std::memory_order_relaxed) == 1u, "flight hook called");
 
+    // \uXXXX and UTF-16 surrogate pair escape decoding.
+    const std::string unicode_dump = c1.send_and_recv(
+        "{\"id\":10,\"type\":\"dump_flight\",\"label\":\"hi\\u0041\\ud83d\\ude00\"}");
+    require(unicode_dump.find("\"ok\":true") != std::string::npos, "unicode escape ok");
+
     // Trigger push event via fire_now.
     const std::string fire_resp = c1.send_and_recv(
-        "{\"id\":5,\"type\":\"fire_now\",\"duration_ms\":500,\"post_trigger_ms\":200,\"actions\":[\"control\",\"signpost\"]}");
+        "{\"id\":5,\"type\":\"fire_now\",\"duration_ms\":500,\"post_trigger_ms\":200,\"actions\":["
+        "\"control\",\"signpost\"]}");
     require(fire_resp.find("\"fired\":true") != std::string::npos, "fire_now resp");
+    flush_trigger_dispatch_for_test();
     const std::string ev = c1.recv_line();
     require(ev.find("\"type\":\"trigger_fired\"") != std::string::npos, "trigger_fired event");
+
+    // Async stop_capture returns cleanly without blocking poll loop.
+    const std::string stop_resp = c1.send_and_recv("{\"id\":11,\"type\":\"stop_capture\"}");
+    require(stop_resp.find("\"ok\":true") != std::string::npos, "async stop_capture resp");
+
+    // POLLHUP|POLLIN half-close: request sent then SHUT_WR must still receive full response.
+    {
+      int hc = connect_unix(sock_path);
+      const char* req = "{\"id\":9,\"type\":\"hello\"}\n";
+      const size_t req_len = std::strlen(req);
+      require(::write(hc, req, req_len) == static_cast<ssize_t>(req_len), "half-close write");
+      require(::shutdown(hc, SHUT_WR) == 0, "half-close shutdown(SHUT_WR)");
+      std::string resp;
+      std::array<char, 1024> tmp{};
+      const auto hc_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (std::chrono::steady_clock::now() < hc_deadline) {
+        struct pollfd pfd{hc, POLLIN, 0};
+        if (::poll(&pfd, 1, 50) <= 0) continue;
+        const ssize_t rn = ::read(hc, tmp.data(), tmp.size());
+        if (rn <= 0) break;
+        resp.append(tmp.data(), static_cast<size_t>(rn));
+      }
+      ::close(hc);
+      require(resp.find("\"ok\":true") != std::string::npos, "half-close received ok response");
+    }
 
     // Oversized line (> 16 KiB) disconnects offending client without hurting server.
     int bad = connect_unix(sock_path);
@@ -339,6 +413,25 @@ void test_control_socket_and_bounds() {
     require(!metrics_hook_state.load(std::memory_order_acquire), "metrics hook disabled");
   }
   stop_control_server_for_test();
+  // Live socket non-hijack: second server refuses to unlink/replace an active socket.
+  {
+    const std::string other_sock = dir + "/other.sock";
+    int other_srv = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    require(other_srv >= 0, "other socket()");
+    struct sockaddr_un other_addr{};
+    other_addr.sun_family = AF_UNIX;
+    std::memcpy(other_addr.sun_path, other_sock.c_str(), other_sock.size() + 1u);
+    require(::bind(other_srv, reinterpret_cast<const struct sockaddr*>(&other_addr),
+                   sizeof(other_addr)) == 0,
+            "bind other.sock");
+    require(::listen(other_srv, 2) == 0, "listen other.sock");
+    require(!start_control_server_for_test(other_sock), "refuse to hijack live socket");
+    // Verify original live socket stays intact and connectable.
+    int probe_fd = connect_unix(other_sock);
+    ::close(probe_fd);
+    ::close(other_srv);
+    (void)::unlink(other_sock.c_str());
+  }
   std::filesystem::remove_all(dir);
 }
 
@@ -389,11 +482,13 @@ void test_perfetto_trigger_wakeup() {
   const std::string canonical =
       std::string("{\"attempt_id\":\"a1\",\"categories\":[\"encode\"],") +
       "\"limits\":{\"finalize_timeout_ms\":5000,\"max_bytes\":16777216,\"max_events\":1024}," +
-      "\"optional_collectors\":[],\"output\":{\"pftrace\":\"" + json_esc_test(pftrace_path.string()) +
-      "\",\"receipt\":\"" + json_esc_test(receipt_path.string()) +
+      "\"optional_collectors\":[],\"output\":{\"pftrace\":\"" +
+      json_esc_test(pftrace_path.string()) + "\",\"receipt\":\"" +
+      json_esc_test(receipt_path.string()) +
       "\"},\"profile_id\":\"timeline\",\"qualification_policy\":{\"max_clock_error_ns\":1000}," +
       "\"question\":\"trigger wakeup test\",\"required_categories\":[\"encode\"]," +
-      "\"required_collectors\":[\"engine-perfetto\"],\"run_id\":\"r1\",\"schema\":\"dxmt9.trace.request.v1\"," +
+      "\"required_collectors\":[\"engine-perfetto\"],\"run_id\":\"r1\",\"schema\":\"dxmt9.trace."
+      "request.v1\"," +
       "\"trigger_spec\":\"frame>=5:duration=150:max_fires=2\"," +
       "\"window\":{\"delay_ms\":0,\"duration_ms\":150,\"mode\":\"duration\"}}";
   const std::string digest = sha256_hex(canonical);
@@ -477,6 +572,157 @@ void test_perfetto_trigger_wakeup() {
   require(r2.find("\"trigger_fired\":true") != std::string::npos, "fire #2 trigger_fired true");
 
   disarm_runtime_triggers();
+  flush_trigger_dispatch_for_test();
+  std::filesystem::remove_all(dir);
+}
+
+std::atomic<bool> replayed_armed_observer{false};
+
+void test_replay_capture_observer(const char* state_name, uint64_t, bool, uint32_t, bool,
+                                  const char*, const char*) noexcept {
+  if (state_name && std::strcmp(state_name, "Armed") == 0) {
+    replayed_armed_observer.store(true, std::memory_order_release);
+  }
+}
+
+void test_perfetto_stage2_session_contracts() {
+  ensure_trigger_session_observers();
+  const std::filesystem::path dir =
+      std::filesystem::path("/tmp") /
+      ("dxmt9-tp2-" + std::to_string(static_cast<unsigned long long>(::getpid())));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+
+  auto write_req = [&](const std::filesystem::path& req_path,
+                       const std::filesystem::path& pftrace_path,
+                       const std::filesystem::path& receipt_path, bool with_gpu,
+                       const char* trigger_spec) {
+    const std::string cats = with_gpu ? "[\"encode\",\"gpu\"]" : "[\"encode\"]";
+    const std::string gpu_field =
+        with_gpu
+            ? "\"gpu_timing\":{\"calibration\":true,\"capacity\":32,\"level\":\"command-buffer\","
+              "\"required\":false},"
+            : "";
+    const std::string opt_field = with_gpu ? "[\"metal-timing\"]" : "[]";
+    const std::string canonical =
+        std::string("{\"attempt_id\":\"a2\",\"categories\":") + cats + "," + gpu_field +
+        "\"limits\":{\"finalize_timeout_ms\":5000,\"max_bytes\":16777216,\"max_events\":1024}," +
+        "\"optional_collectors\":" + opt_field + ",\"output\":{\"pftrace\":\"" +
+        json_esc_test(pftrace_path.string()) + "\",\"receipt\":\"" +
+        json_esc_test(receipt_path.string()) +
+        "\"},\"profile_id\":\"timeline\",\"qualification_policy\":{\"max_clock_error_ns\":1000}," +
+        "\"question\":\"stage2 session contracts\",\"required_categories\":[\"encode\"]," +
+        "\"required_collectors\":[\"engine-perfetto\"],\"run_id\":\"r2\",\"schema\":\"dxmt9.trace."
+        "request.v1\",\"trigger_spec\":\"" +
+        trigger_spec + "\",\"window\":{\"delay_ms\":0,\"duration_ms\":150,\"mode\":\"duration\"}}";
+    const std::string digest = sha256_hex(canonical);
+    const std::string with_digest =
+        canonical.substr(0u, canonical.size() - 1u) + ",\"config_sha256\":\"" + digest + "\"}";
+    std::ofstream out(req_path, std::ios::binary);
+    out << with_digest;
+  };
+
+  // 1. Unfired stop receipt + initial "Armed" observer replay.
+  {
+    const auto req = dir / "unfired.json";
+    const auto pf = dir / "unfired.pftrace";
+    const auto rc = dir / "unfired.receipt.json";
+    const auto raw = dir / "unfired.pftrace.raw.jsonl";
+    write_req(req, pf, rc, false, "frame>=99999:duration=100:max_fires=1");
+    TraceConfig cfg{req.c_str(), rc.c_str(), raw.c_str(), pf.c_str()};
+    require(prepare_and_start(cfg), "unfired prepare_and_start");
+    replayed_armed_observer.store(false, std::memory_order_release);
+    register_capture_state_observer(&test_replay_capture_observer);
+    require(replayed_armed_observer.load(std::memory_order_acquire), "initial Armed replayed");
+    register_capture_state_observer(&notify_capture_state_changed);
+    (void)stop_and_finalize();
+    const std::string receipt_text = read_file_text(rc);
+    require(receipt_text.find("\"status\":\"not_fired\"") != std::string::npos,
+            "unfired receipt status not_fired");
+    require(receipt_text.find("\"trigger_fired\":false") != std::string::npos,
+            "unfired receipt trigger_fired false");
+    disarm_runtime_triggers();
+    flush_trigger_dispatch_for_test();
+  }
+
+  // 2. Concurrent Armed fire exclusion + GPU-enabled rearm + gen-2 unregister_owner cleanup.
+  {
+    const auto req = dir / "gpu.json";
+    const auto pf = dir / "gpu.pftrace";
+    const auto rc = dir / "gpu.receipt.json";
+    const auto raw = dir / "gpu.pftrace.raw.jsonl";
+    write_req(req, pf, rc, true, "frame>=1:duration=120:max_fires=2");
+    TraceConfig cfg{req.c_str(), rc.c_str(), raw.c_str(), pf.c_str()};
+    bool started = false;
+    const auto start_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!started && std::chrono::steady_clock::now() < start_deadline) {
+      started = prepare_and_start(cfg);
+      if (!started) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(started, "gpu triggered prepare_and_start");
+    require(attach_metal_device(0x1234u), "attach fake metal device handle");
+    int dummy_owner = 0;
+    register_owner(&dummy_owner);
+
+    std::atomic<int> winners{0};
+    std::atomic<bool> go{false};
+    auto racer = [&](uint64_t fseq) {
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      if (trigger_armed_session(120u, fseq, 1u, static_cast<uint8_t>(TriggerKind::Manual))) {
+        winners.fetch_add(1, std::memory_order_relaxed);
+      }
+    };
+    std::thread t1(racer, 101u);
+    std::thread t2(racer, 102u);
+    go.store(true, std::memory_order_release);
+    t1.join();
+    t2.join();
+    require(winners.load(std::memory_order_relaxed) == 1,
+            "concurrent Armed fire allows exactly one winner");
+
+    const auto start_wait = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!enabled() && std::chrono::steady_clock::now() < start_wait) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(enabled(), "gpu fire #1 collecting");
+    require(gpu_enabled(), "gpu enabled on fire #1");
+    TraceEvent enc_ev{};
+    enc_ev.timestamp_ns = now_ns();
+    enc_ev.clock_id = 3u;
+    enc_ev.category = static_cast<uint8_t>(Category::Encode);
+    enc_ev.event_id = static_cast<uint16_t>(EventId::EncodeBegin);
+    enc_ev.phase = static_cast<uint8_t>(Phase::Instant);
+    enc_ev.work_id = 10u;
+    require(emit(enc_ev), "emit encode event for gpu fire #1");
+    const std::filesystem::path proof1 = dir / "gpu.receipt.json.completion.json";
+    const auto end1 = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!std::filesystem::exists(proof1) && std::chrono::steady_clock::now() < end1) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    require(stop_and_finalize(), "gpu fire #1 sealed");
+
+    // Rearm into gen 2 while owner was registered on gen 1.
+    require(trigger_armed_session(120u, 103u, 1u, static_cast<uint8_t>(TriggerKind::Manual)),
+            "gpu fire #2 rearm");
+    const auto start_wait2 = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!enabled() && std::chrono::steady_clock::now() < start_wait2) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(enabled(), "gpu fire #2 collecting");
+    require(gpu_enabled(), "gpu_enabled preserved across rearm");
+    enc_ev.timestamp_ns = now_ns();
+    enc_ev.work_id = 11u;
+    require(emit(enc_ev), "emit encode event for gpu fire #2");
+
+    // unregister_owner from gen-1 registration must still finalize gen-2 session.
+    unregister_owner(&dummy_owner);
+    require(!enabled(), "unregister_owner finalized gen-2 session");
+    disarm_runtime_triggers();
+    flush_trigger_dispatch_for_test();
+  }
+
   std::filesystem::remove_all(dir);
 }
 #endif
@@ -485,10 +731,12 @@ void test_perfetto_trigger_wakeup() {
 
 int main() {
   test_evaluator_predicates_and_hysteresis();
+  test_trigger_metrics_without_perf_counters();
   test_hud_status_formatting();
   test_control_socket_and_bounds();
 #if DXMT9_TEST_PERFETTO
   test_perfetto_trigger_wakeup();
+  test_perfetto_stage2_session_contracts();
 #endif
   std::puts("tracing_trigger_spec: ok");
   return 0;

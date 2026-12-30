@@ -395,9 +395,10 @@ bool absolute_path(const std::string& path) {
 }
 }  // namespace
 
-std::expected<ParsedConfig, std::string> parse_request(
-    const std::string& request_path, const char* override_pftrace,
-    const char* override_receipt, const char* override_raw) noexcept {
+std::expected<ParsedConfig, std::string> parse_request(const std::string& request_path,
+                                                       const char* override_pftrace,
+                                                       const char* override_receipt,
+                                                       const char* override_raw) noexcept {
   try {
     ParsedConfig output;
     std::ifstream input(request_path, std::ios::binary);

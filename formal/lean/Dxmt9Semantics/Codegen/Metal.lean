@@ -1469,10 +1469,6 @@ def emitTbdrPassTablesHeader : String :=
         (waited : "std::uint64_t", hazardEpoch : "std::uint64_t") -> "bool"
         wide64
     , ""
-    , dxmt9_cpp_fn% Dxmt9Pass.allowIslandHoist
-        as "tbdrAllowIslandHoist"
-        (hasUma : "bool") -> "bool"
-    , ""
     , dxmt9_cpp_fn% Dxmt9Pass.islandRequiresUmaRing
         as "tbdrIslandRequiresUmaRing"
         (hasUmaConst : "bool", hasSharedUp : "bool") -> "bool"

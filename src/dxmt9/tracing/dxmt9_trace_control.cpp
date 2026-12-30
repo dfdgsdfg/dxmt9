@@ -3,6 +3,7 @@
 #include "dxmt9_trace_triggers.hpp"
 
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
 #include <array>
@@ -111,12 +112,13 @@ std::string actions_to_json(uint32_t actions) {
 std::string fire_record_to_json(const TriggerFireRecord& fire) {
   std::ostringstream out;
   out << "{\"fire_seq\":\"" << fire.fire_seq << "\",\"rule_id\":" << fire.rule_id << ",\"kind\":\""
-      << trigger_kind_name(fire.kind) << "\",\"hitch_cause\":"
-      << static_cast<uint32_t>(fire.hitch_cause) << ",\"host_monotonic_ns\":\""
-      << fire.host_monotonic_ns << "\",\"frame_ordinal\":\"" << fire.frame_ordinal
-      << "\",\"observed_value\":\"" << fire.observed_value << "\",\"threshold_value\":\""
-      << fire.threshold_value << "\",\"process_id\":" << fire.process_id
-      << ",\"duration_ms\":" << fire.duration_ms << ",\"post_trigger_ms\":" << fire.post_trigger_ms
+      << trigger_kind_name(fire.kind)
+      << "\",\"hitch_cause\":" << static_cast<uint32_t>(fire.hitch_cause)
+      << ",\"host_monotonic_ns\":\"" << fire.host_monotonic_ns << "\",\"frame_ordinal\":\""
+      << fire.frame_ordinal << "\",\"observed_value\":\"" << fire.observed_value
+      << "\",\"threshold_value\":\"" << fire.threshold_value
+      << "\",\"process_id\":" << fire.process_id << ",\"duration_ms\":" << fire.duration_ms
+      << ",\"post_trigger_ms\":" << fire.post_trigger_ms
       << ",\"actions\":" << actions_to_json(fire.actions) << '}';
   return out.str();
 }
@@ -200,6 +202,55 @@ private:
         case 't':
           out.push_back('\t');
           break;
+        case 'u': {
+          auto read_unit = [&]() -> uint32_t {
+            uint32_t unit = 0u;
+            for (int i = 0; i < 4; ++i) {
+              if (pos_ == src_.size()) return UINT32_MAX;
+              const char h = src_[pos_++];
+              unit <<= 4;
+              if (h >= '0' && h <= '9') {
+                unit |= static_cast<uint32_t>(h - '0');
+              } else if (h >= 'a' && h <= 'f') {
+                unit |= static_cast<uint32_t>(h - 'a' + 10);
+              } else if (h >= 'A' && h <= 'F') {
+                unit |= static_cast<uint32_t>(h - 'A' + 10);
+              } else {
+                return UINT32_MAX;
+              }
+            }
+            return unit;
+          };
+          uint32_t cp = read_unit();
+          if (cp == UINT32_MAX) return false;
+          if (cp >= 0xd800u && cp <= 0xdbffu) {
+            if (pos_ + 2u > src_.size() || src_[pos_] != '\\' || src_[pos_ + 1u] != 'u') {
+              return false;
+            }
+            pos_ += 2u;
+            const uint32_t low = read_unit();
+            if (low < 0xdc00u || low > 0xdfffu) return false;
+            cp = 0x10000u + ((cp - 0xd800u) << 10) + (low - 0xdc00u);
+          } else if (cp >= 0xdc00u && cp <= 0xdfffu) {
+            return false;
+          }
+          if (cp <= 0x7fu) {
+            out.push_back(static_cast<char>(cp));
+          } else if (cp <= 0x7ffu) {
+            out.push_back(static_cast<char>(0xc0u | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+          } else if (cp <= 0xffffu) {
+            out.push_back(static_cast<char>(0xe0u | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+          } else {
+            out.push_back(static_cast<char>(0xf0u | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+          }
+          break;
+        }
         default:
           return false;
       }
@@ -274,7 +325,8 @@ private:
     }
     const size_t start = pos_;
     if (c == '-') return false;
-    while (pos_ < src_.size() && src_[pos_] >= '0' && src_[pos_] <= '9') ++pos_;
+    while (pos_ < src_.size() && src_[pos_] >= '0' && src_[pos_] <= '9')
+      ++pos_;
     if (pos_ == start) return false;
     uint64_t num = 0u;
     if (!parse_u64_strict(src_.substr(start, pos_ - start), num)) return false;
@@ -316,10 +368,17 @@ bool json_u32(const JsonValue::Object& obj, const char* key, uint32_t& out) {
 }
 
 struct ControlClientConn {
+  uint64_t conn_id = 0u;
   int fd = -1;
+  bool read_eof = false;
   std::string in_buf;
   std::string out_buf;
   size_t out_offset = 0u;
+};
+
+struct PendingClientResponse {
+  uint64_t conn_id = 0u;
+  std::string line;
 };
 
 struct ControlServerState {
@@ -331,15 +390,21 @@ struct ControlServerState {
   std::string version_str;
   uint64_t process_start_id = 0u;
 
+  std::mutex lifecycle_mutex;
   std::mutex server_mutex;
   bool server_running = false;
   bool server_stop_requested = false;
   int listen_fd = -1;
   int wake_read_fd = -1;
   int wake_write_fd = -1;
+  dev_t bound_dev = 0;
+  ino_t bound_ino = 0;
+  bool has_bound_identity = false;
   std::string socket_path;
   std::thread server_thread;
+  std::vector<std::thread> stop_workers;
   std::deque<std::string> outbound_events;
+  std::deque<PendingClientResponse> pending_responses;
 
   bool init_once_done = false;
   bool atexit_registered = false;
@@ -350,27 +415,27 @@ ControlServerState& control_state() {
   return *state;
 }
 
-void enqueue_outbound_event(ControlServerState& st, std::string line) noexcept {
-  int wake_fd = -1;
-  {
-    std::lock_guard<std::mutex> lock(st.server_mutex);
-    if (!st.server_running) return;
-    if (st.outbound_events.size() >= kOutboundQueueMaxEvents) {
-      st.event_drops.fetch_add(1u, std::memory_order_relaxed);
-      return;
-    }
-    try {
-      st.outbound_events.push_back(std::move(line));
-    } catch (...) {
-      st.event_drops.fetch_add(1u, std::memory_order_relaxed);
-      return;
-    }
-    wake_fd = st.wake_write_fd;
-  }
-  if (wake_fd >= 0) {
+void wake_server_locked(ControlServerState& st) noexcept {
+  if (st.wake_write_fd >= 0) {
     const char byte = 1;
-    (void)::write(wake_fd, &byte, 1u);
+    (void)::write(st.wake_write_fd, &byte, 1u);
   }
+}
+
+void enqueue_outbound_event(ControlServerState& st, std::string line) noexcept {
+  std::lock_guard<std::mutex> lock(st.server_mutex);
+  if (!st.server_running) return;
+  if (st.outbound_events.size() >= kOutboundQueueMaxEvents) {
+    st.event_drops.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  try {
+    st.outbound_events.push_back(std::move(line));
+  } catch (...) {
+    st.event_drops.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  wake_server_locked(st);
 }
 
 void sink_trigger_fired(const TriggerFireRecord& fire) noexcept {
@@ -393,9 +458,9 @@ void sink_capture_state_changed(const char* state_name, uint64_t generation, boo
     std::ostringstream line;
     line << "{\"schema\":\"" << kControlSchema << "\",\"type\":\"capture_state_changed\","
          << "\"state\":\"" << json_escape(state_name ? state_name : "Unknown")
-         << "\",\"generation\":\"" << generation << "\",\"collecting\":"
-         << (collecting ? "true" : "false") << ",\"duration_ms\":" << duration_ms
-         << ",\"failed\":" << (failed ? "true" : "false");
+         << "\",\"generation\":\"" << generation
+         << "\",\"collecting\":" << (collecting ? "true" : "false")
+         << ",\"duration_ms\":" << duration_ms << ",\"failed\":" << (failed ? "true" : "false");
     if (pftrace_path && pftrace_path[0] != '\0') {
       line << ",\"pftrace_path\":\"" << json_escape(pftrace_path) << '"';
     }
@@ -441,37 +506,48 @@ bool set_nonblocking_cloexec(int fd) noexcept {
   return true;
 }
 
-bool ensure_private_runtime_dir(const std::string& dir) noexcept {
-  struct stat st{};
-  if (::lstat(dir.c_str(), &st) == 0) {
-    if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) return false;
-    if (st.st_uid != ::geteuid()) return false;
-    if ((st.st_mode & 0777u) != 0700u && ::chmod(dir.c_str(), 0700u) != 0) return false;
+void set_socket_nosigpipe(int fd) noexcept {
+#ifdef SO_NOSIGPIPE
+  const int one = 1;
+  (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#else
+  (void)fd;
+#endif
+}
+
+void set_pipe_nosigpipe(int fd) noexcept {
+#ifdef F_SETNOSIGPIPE
+  (void)::fcntl(fd, F_SETNOSIGPIPE, 1);
+#else
+  (void)fd;
+#endif
+}
+
+bool is_live_unix_socket(const std::string& path) noexcept {
+  struct sockaddr_un addr{};
+  if (path.empty() || path.size() >= sizeof(addr.sun_path)) return false;
+  const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  if (probe < 0) return true;  // Fail closed when unable to probe.
+  if (!set_nonblocking_cloexec(probe)) {
+    ::close(probe);
     return true;
   }
-  if (::mkdir(dir.c_str(), 0700u) != 0) {
-    if (errno != EEXIST) return false;
-    if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid()) {
-      return false;
-    }
-  }
-  return true;
+  addr.sun_family = AF_UNIX;
+  std::memcpy(addr.sun_path, path.c_str(), path.size() + 1u);
+  const int rc = ::connect(probe, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr));
+  const int err = errno;
+  ::close(probe);
+  if (rc == 0) return true;
+  if (err == ECONNREFUSED || err == ENOENT) return false;
+  return true;  // EINPROGRESS, EAGAIN, EACCES, etc. -> treat as live/owned.
 }
 
-std::string resolve_default_socket_path() {
-  std::string runtime_dir = util::getenvString("DXMT9_TRACE_RUNTIME_DIR");
-  if (runtime_dir.empty()) {
-    runtime_dir = "/tmp/dxmt9-ctl-" + std::to_string(static_cast<unsigned long long>(::geteuid()));
-  }
-  if (!ensure_private_runtime_dir(runtime_dir)) {
-    return {};
-  }
-  return runtime_dir + "/p" + std::to_string(static_cast<unsigned long long>(::getpid())) +
-         ".sock";
-}
-
-bool bind_unix_socket_safe(const std::string& path, int& out_fd) noexcept {
+bool bind_unix_socket_safe(const std::string& path, int& out_fd, dev_t& out_dev, ino_t& out_ino,
+                           bool& out_has_id) noexcept {
   out_fd = -1;
+  out_dev = 0;
+  out_ino = 0;
+  out_has_id = false;
   struct sockaddr_un addr{};
   if (path.empty() || path.size() >= sizeof(addr.sun_path)) {
     util::logf(util::LogLevel::Warn, "dxmt9-tracing",
@@ -502,6 +578,11 @@ bool bind_unix_socket_safe(const std::string& path, int& out_fd) noexcept {
                  "refusing non-socket existing file at control socket path: %s", path.c_str());
       return false;
     }
+    if (is_live_unix_socket(path)) {
+      util::logf(util::LogLevel::Warn, "dxmt9-tracing",
+                 "refusing to hijack live control socket: %s", path.c_str());
+      return false;
+    }
     (void)::unlink(path.c_str());
   }
   const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -509,6 +590,7 @@ bool bind_unix_socket_safe(const std::string& path, int& out_fd) noexcept {
     if (fd >= 0) ::close(fd);
     return false;
   }
+  set_socket_nosigpipe(fd);
   addr.sun_family = AF_UNIX;
   std::memcpy(addr.sun_path, path.c_str(), path.size() + 1u);
   if (::bind(fd, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)) != 0) {
@@ -517,16 +599,40 @@ bool bind_unix_socket_safe(const std::string& path, int& out_fd) noexcept {
     ::close(fd);
     return false;
   }
+  struct stat bound_st{};
+  if (::lstat(path.c_str(), &bound_st) == 0 && S_ISSOCK(bound_st.st_mode)) {
+    out_dev = bound_st.st_dev;
+    out_ino = bound_st.st_ino;
+    out_has_id = true;
+  }
   if (::chmod(path.c_str(), 0600u) != 0 ||
       ::listen(fd, static_cast<int>(kMaxControlClients)) != 0) {
     util::logf(util::LogLevel::Warn, "dxmt9-tracing", "control socket chmod/listen failed: %s",
                std::strerror(errno));
     ::close(fd);
-    (void)::unlink(path.c_str());
+    if (out_has_id) {
+      struct stat cur_st{};
+      if (::lstat(path.c_str(), &cur_st) == 0 && cur_st.st_dev == out_dev &&
+          cur_st.st_ino == out_ino) {
+        (void)::unlink(path.c_str());
+      }
+    }
+    out_has_id = false;
     return false;
   }
   out_fd = fd;
   return true;
+}
+
+void compact_client_output(ControlClientConn& client) noexcept {
+  if (client.out_offset == 0u) return;
+  if (client.out_offset == client.out_buf.size()) {
+    client.out_buf.clear();
+    client.out_offset = 0u;
+  } else if (client.out_offset >= 4096u || client.out_offset * 2u >= client.out_buf.size()) {
+    client.out_buf.erase(0u, client.out_offset);
+    client.out_offset = 0u;
+  }
 }
 
 bool queue_client_output(ControlClientConn& client, std::string_view line) noexcept {
@@ -535,10 +641,7 @@ bool queue_client_output(ControlClientConn& client, std::string_view line) noexc
     return false;
   }
   try {
-    if (client.out_offset > 0u && client.out_offset == client.out_buf.size()) {
-      client.out_buf.clear();
-      client.out_offset = 0u;
-    }
+    compact_client_output(client);
     client.out_buf.append(line.data(), line.size());
     return true;
   } catch (...) {
@@ -547,8 +650,9 @@ bool queue_client_output(ControlClientConn& client, std::string_view line) noexc
 }
 
 std::string build_error_response(const std::string& id_json, std::string_view message) {
-  return std::string("{\"schema\":\"") + kControlSchema + "\",\"type\":\"response\",\"id\":" +
-         id_json + ",\"ok\":false,\"error\":\"" + json_escape(message) + "\"}\n";
+  return std::string("{\"schema\":\"") + kControlSchema +
+         "\",\"type\":\"response\",\"id\":" + id_json + ",\"ok\":false,\"error\":\"" +
+         json_escape(message) + "\"}\n";
 }
 
 std::string build_ok_response(const std::string& id_json, const std::string& body_fields_json) {
@@ -562,8 +666,7 @@ std::string build_ok_response(const std::string& id_json, const std::string& bod
   return out;
 }
 
-bool parse_rule_json_object(const JsonValue::Object& obj, uint32_t default_id,
-                            TriggerRule& out) {
+bool parse_rule_json_object(const JsonValue::Object& obj, uint32_t default_id, TriggerRule& out) {
   std::string kind_str;
   if (!json_str(obj, "kind", kind_str) || !parse_trigger_kind(kind_str, out.kind)) return false;
   out.rule_id = default_id;
@@ -621,8 +724,8 @@ std::string build_status_fields(ControlServerState& st) {
     sock_path = st.socket_path;
   }
   std::ostringstream out;
-  out << "\"triggers_active\":" << (snap.triggers_active ? "true" : "false")
-      << ",\"fire_count\":\"" << snap.fire_count << "\",\"control_event_drops\":\""
+  out << "\"triggers_active\":" << (snap.triggers_active ? "true" : "false") << ",\"fire_count\":\""
+      << snap.fire_count << "\",\"control_event_drops\":\""
       << st.event_drops.load(std::memory_order_relaxed) << "\",\"control_socket_failed\":"
       << (st.socket_failed.load(std::memory_order_relaxed) ? "true" : "false")
       << ",\"socket_path\":\"" << json_escape(sock_path) << "\",\"capture_state\":\""
@@ -645,7 +748,61 @@ std::string build_status_fields(ControlServerState& st) {
   return out.str();
 }
 
-std::string handle_control_line(ControlServerState& st, std::string_view line) {
+bool ensure_private_runtime_dir(const std::string& dir) noexcept {
+  struct stat st{};
+  if (::lstat(dir.c_str(), &st) == 0) {
+    if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) return false;
+    if (st.st_uid != ::geteuid()) return false;
+    if ((st.st_mode & 0777u) != 0700u && ::chmod(dir.c_str(), 0700u) != 0) return false;
+    return true;
+  }
+  if (::mkdir(dir.c_str(), 0700u) != 0) {
+    if (errno != EEXIST) return false;
+    if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string resolve_default_socket_path() {
+  std::string runtime_dir = util::getenvString("DXMT9_TRACE_RUNTIME_DIR");
+  if (runtime_dir.empty()) {
+    runtime_dir = "/tmp/dxmt9-ctl-" + std::to_string(static_cast<unsigned long long>(::geteuid()));
+  }
+  if (!ensure_private_runtime_dir(runtime_dir)) {
+    return {};
+  }
+  return runtime_dir + "/p" + std::to_string(static_cast<unsigned long long>(::getpid())) + ".sock";
+}
+
+void spawn_async_stop_capture(ControlServerState& st, uint64_t conn_id, std::string id_json) {
+  std::lock_guard<std::mutex> lock(st.server_mutex);
+  if (!st.server_running || st.server_stop_requested) {
+    st.pending_responses.push_back(
+        PendingClientResponse{conn_id, build_error_response(id_json, "control server stopping")});
+    wake_server_locked(st);
+    return;
+  }
+  try {
+    st.stop_workers.emplace_back([&st, conn_id, id_json = std::move(id_json)]() mutable {
+      const bool ok = stop_and_finalize();
+      std::string resp = build_ok_response(
+          id_json, std::string("\"stopped_complete\":") + (ok ? "true" : "false"));
+      std::lock_guard<std::mutex> resp_lock(st.server_mutex);
+      if (st.server_running) {
+        st.pending_responses.push_back(PendingClientResponse{conn_id, std::move(resp)});
+        wake_server_locked(st);
+      }
+    });
+  } catch (...) {
+    st.pending_responses.push_back(
+        PendingClientResponse{conn_id, build_error_response(id_json, "failed to launch stop")});
+    wake_server_locked(st);
+  }
+}
+
+std::string handle_control_line(ControlServerState& st, uint64_t conn_id, std::string_view line) {
   JsonValue root;
   MiniJsonParser parser(line);
   if (!parser.parse(root)) {
@@ -755,9 +912,8 @@ std::string handle_control_line(ControlServerState& st, std::string_view line) {
     return build_ok_response(id_json, std::string("\"fired\":") + (fired ? "true" : "false"));
   }
   if (req_type == "stop_capture") {
-    const bool ok = stop_and_finalize();
-    return build_ok_response(id_json,
-                             std::string("\"stopped_complete\":") + (ok ? "true" : "false"));
+    spawn_async_stop_capture(st, conn_id, id_json);
+    return {};
   }
   if (req_type == "dump_flight") {
     std::string label = "control_socket";
@@ -776,8 +932,7 @@ std::string handle_control_line(ControlServerState& st, std::string_view line) {
     }
     set_external_capture_state(ext);
     return build_ok_response(
-        id_json,
-        "\"external_state\":\"" + std::string(external_capture_state_name(ext)) + "\"");
+        id_json, "\"external_state\":\"" + std::string(external_capture_state_name(ext)) + "\"");
   }
   return build_error_response(id_json, "unknown command type");
 }
@@ -786,6 +941,7 @@ void control_server_main(ControlServerState& st) noexcept {
   std::vector<ControlClientConn> clients;
   clients.reserve(kMaxControlClients);
   std::array<char, 4096> read_buf{};
+  uint64_t next_conn_id = 1u;
 
   for (;;) {
     int listen_fd = -1;
@@ -796,6 +952,20 @@ void control_server_main(ControlServerState& st) noexcept {
       stopping = st.server_stop_requested;
       listen_fd = st.listen_fd;
       wake_read_fd = st.wake_read_fd;
+      while (!st.pending_responses.empty()) {
+        PendingClientResponse resp = std::move(st.pending_responses.front());
+        st.pending_responses.pop_front();
+        for (auto it = clients.begin(); it != clients.end(); ++it) {
+          if (it->conn_id == resp.conn_id) {
+            if (!queue_client_output(*it, resp.line)) {
+              st.event_drops.fetch_add(1u, std::memory_order_relaxed);
+              ::close(it->fd);
+              clients.erase(it);
+            }
+            break;
+          }
+        }
+      }
       while (!st.outbound_events.empty()) {
         const std::string event_line = std::move(st.outbound_events.front());
         st.outbound_events.pop_front();
@@ -830,7 +1000,7 @@ void control_server_main(ControlServerState& st) noexcept {
     fds.push_back(pollfd{listen_fd, POLLIN, 0});
     fds.push_back(pollfd{wake_read_fd, POLLIN, 0});
     for (const auto& c : clients) {
-      short ev = POLLIN;
+      short ev = c.read_eof ? 0 : POLLIN;
       if (c.out_offset < c.out_buf.size()) ev |= POLLOUT;
       fds.push_back(pollfd{c.fd, ev, 0});
     }
@@ -857,7 +1027,9 @@ void control_server_main(ControlServerState& st) noexcept {
           ::close(client_fd);
           continue;
         }
+        set_socket_nosigpipe(client_fd);
         ControlClientConn conn{};
+        conn.conn_id = next_conn_id++;
         conn.fd = client_fd;
         clients.push_back(std::move(conn));
       }
@@ -867,8 +1039,8 @@ void control_server_main(ControlServerState& st) noexcept {
     size_t fd_idx = 2u;
     for (size_t i = 0u; i < remaining_polled;) {
       const short rev = fds[fd_idx++].revents;
-      bool drop = (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0;
-      if (!drop && (rev & POLLIN)) {
+      bool drop = (rev & (POLLERR | POLLNVAL)) != 0;
+      if (!drop && !clients[i].read_eof && (rev & POLLIN)) {
         for (;;) {
           const ssize_t n = ::read(clients[i].fd, read_buf.data(), read_buf.size());
           if (n > 0) {
@@ -886,15 +1058,15 @@ void control_server_main(ControlServerState& st) noexcept {
               const std::string line = clients[i].in_buf.substr(0u, nl);
               clients[i].in_buf.erase(0u, nl + 1u);
               if (line.empty()) continue;
-              const std::string resp = handle_control_line(st, line);
-              if (!queue_client_output(clients[i], resp)) {
+              const std::string resp = handle_control_line(st, clients[i].conn_id, line);
+              if (!resp.empty() && !queue_client_output(clients[i], resp)) {
                 drop = true;
                 break;
               }
             }
             if (drop) break;
           } else if (n == 0) {
-            drop = true;
+            clients[i].read_eof = true;
             break;
           } else {
             if (errno != EAGAIN && errno != EWOULDBLOCK) drop = true;
@@ -902,19 +1074,22 @@ void control_server_main(ControlServerState& st) noexcept {
           }
         }
       }
+      if (!drop && (rev & POLLHUP)) {
+        clients[i].read_eof = true;
+      }
       if (!drop && clients[i].out_offset < clients[i].out_buf.size()) {
         const size_t rem = clients[i].out_buf.size() - clients[i].out_offset;
         const ssize_t w =
             ::write(clients[i].fd, clients[i].out_buf.data() + clients[i].out_offset, rem);
         if (w > 0) {
           clients[i].out_offset += static_cast<size_t>(w);
-          if (clients[i].out_offset == clients[i].out_buf.size()) {
-            clients[i].out_buf.clear();
-            clients[i].out_offset = 0u;
-          }
+          compact_client_output(clients[i]);
         } else if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
           drop = true;
         }
+      }
+      if (!drop && clients[i].read_eof && clients[i].out_offset >= clients[i].out_buf.size()) {
+        drop = true;
       }
       if (drop) {
         ::close(clients[i].fd);
@@ -930,7 +1105,10 @@ void control_server_main(ControlServerState& st) noexcept {
 bool start_server_locked(ControlServerState& st, const std::string& path) noexcept {
   if (st.server_running) return true;
   int listen_fd = -1;
-  if (!bind_unix_socket_safe(path, listen_fd)) {
+  dev_t bound_dev = 0;
+  ino_t bound_ino = 0;
+  bool has_bound_id = false;
+  if (!bind_unix_socket_safe(path, listen_fd, bound_dev, bound_ino, has_bound_id)) {
     st.socket_failed.store(true, std::memory_order_relaxed);
     return false;
   }
@@ -940,12 +1118,22 @@ bool start_server_locked(ControlServerState& st, const std::string& path) noexce
     if (wake_fds[0] >= 0) ::close(wake_fds[0]);
     if (wake_fds[1] >= 0) ::close(wake_fds[1]);
     ::close(listen_fd);
-    (void)::unlink(path.c_str());
+    if (has_bound_id) {
+      struct stat cur_st{};
+      if (::lstat(path.c_str(), &cur_st) == 0 && cur_st.st_dev == bound_dev &&
+          cur_st.st_ino == bound_ino) {
+        (void)::unlink(path.c_str());
+      }
+    }
     return false;
   }
+  set_pipe_nosigpipe(wake_fds[1]);
   st.listen_fd = listen_fd;
   st.wake_read_fd = wake_fds[0];
   st.wake_write_fd = wake_fds[1];
+  st.bound_dev = bound_dev;
+  st.bound_ino = bound_ino;
+  st.has_bound_identity = has_bound_id;
   st.socket_path = path;
   st.server_stop_requested = false;
   st.server_running = true;
@@ -959,7 +1147,14 @@ bool start_server_locked(ControlServerState& st, const std::string& path) noexce
     st.listen_fd = -1;
     st.wake_read_fd = -1;
     st.wake_write_fd = -1;
-    (void)::unlink(path.c_str());
+    if (has_bound_id) {
+      struct stat cur_st{};
+      if (::lstat(path.c_str(), &cur_st) == 0 && cur_st.st_dev == bound_dev &&
+          cur_st.st_ino == bound_ino) {
+        (void)::unlink(path.c_str());
+      }
+    }
+    st.has_bound_identity = false;
     st.socket_path.clear();
     return false;
   }
@@ -967,40 +1162,57 @@ bool start_server_locked(ControlServerState& st, const std::string& path) noexce
 }
 
 void stop_server(ControlServerState& st) noexcept {
+  std::lock_guard<std::mutex> lifecycle_lock(st.lifecycle_mutex);
   std::thread thread_to_join;
+  std::vector<std::thread> stop_workers_to_join;
   int listen_fd = -1;
   int wake_read_fd = -1;
   int wake_write_fd = -1;
+  dev_t bound_dev = 0;
+  ino_t bound_ino = 0;
+  bool has_bound_id = false;
   std::string path;
   {
     std::lock_guard<std::mutex> lock(st.server_mutex);
     if (!st.server_running) return;
     st.server_stop_requested = true;
-    wake_write_fd = st.wake_write_fd;
-    if (wake_write_fd >= 0) {
-      const char byte = 1;
-      (void)::write(wake_write_fd, &byte, 1u);
-    }
+    wake_server_locked(st);
     thread_to_join = std::move(st.server_thread);
+    stop_workers_to_join = std::move(st.stop_workers);
+    st.stop_workers.clear();
   }
   if (thread_to_join.joinable()) thread_to_join.join();
+  for (auto& w : stop_workers_to_join) {
+    if (w.joinable()) w.join();
+  }
   {
     std::lock_guard<std::mutex> lock(st.server_mutex);
     listen_fd = st.listen_fd;
     wake_read_fd = st.wake_read_fd;
     wake_write_fd = st.wake_write_fd;
+    bound_dev = st.bound_dev;
+    bound_ino = st.bound_ino;
+    has_bound_id = st.has_bound_identity;
     path = std::move(st.socket_path);
     st.listen_fd = -1;
     st.wake_read_fd = -1;
     st.wake_write_fd = -1;
+    st.has_bound_identity = false;
     st.server_running = false;
     st.server_stop_requested = false;
     st.outbound_events.clear();
+    st.pending_responses.clear();
   }
   if (listen_fd >= 0) ::close(listen_fd);
   if (wake_read_fd >= 0) ::close(wake_read_fd);
   if (wake_write_fd >= 0) ::close(wake_write_fd);
-  if (!path.empty()) (void)::unlink(path.c_str());
+  if (!path.empty() && has_bound_id) {
+    struct stat cur_st{};
+    if (::lstat(path.c_str(), &cur_st) == 0 && cur_st.st_dev == bound_dev &&
+        cur_st.st_ino == bound_ino) {
+      (void)::unlink(path.c_str());
+    }
+  }
 }
 
 }  // namespace
@@ -1028,7 +1240,12 @@ void initialize_triggers_and_control(std::string_view exe_basename,
   if (should_register_exit) {
     std::atexit(&shutdown_triggers_and_control);
   }
-  const std::string trigger_env = util::getenvString("DXMT9_TRACE_TRIGGER");
+  std::string trigger_env = util::getenvString("DXMT9_TRACE_TRIGGER");
+  if (trigger_env.empty()) {
+    if (auto cfg_trigger = util::lookupAuxiliaryConfigValue("dxmt9.trace.trigger", exe_basename)) {
+      trigger_env = std::move(*cfg_trigger);
+    }
+  }
   if (!trigger_env.empty()) {
     std::array<TriggerRule, kMaxTriggerRules> parsed{};
     size_t count = 0u;
@@ -1040,7 +1257,22 @@ void initialize_triggers_and_control(std::string_view exe_basename,
     }
   }
   std::string sock_path = util::getenvString("DXMT9_TRACE_CONTROL_SOCKET");
-  if (sock_path.empty() && util::getenvFlag("DXMT9_TRACE_CONTROL")) {
+  if (sock_path.empty()) {
+    sock_path = configured_control_socket_path();
+  }
+  if (sock_path.empty()) {
+    if (auto cfg_sock =
+            util::lookupAuxiliaryConfigValue("dxmt9.trace.controlSocket", exe_basename)) {
+      sock_path = std::move(*cfg_sock);
+    }
+  }
+  bool control_enabled = util::getenvFlag("DXMT9_TRACE_CONTROL");
+  if (!control_enabled && sock_path.empty()) {
+    if (auto cfg_ctl = util::lookupAuxiliaryConfigValue("dxmt9.trace.control", exe_basename)) {
+      control_enabled = !cfg_ctl->empty() && *cfg_ctl != "0" && *cfg_ctl != "false";
+    }
+  }
+  if (sock_path.empty() && control_enabled) {
     sock_path = resolve_default_socket_path();
   }
   if (!sock_path.empty()) {
@@ -1052,6 +1284,7 @@ void initialize_triggers_and_control(std::string_view exe_basename,
 void shutdown_triggers_and_control() noexcept {
   ControlServerState& st = control_state();
   disarm_runtime_triggers();
+  shutdown_trigger_dispatch();
   stop_server(st);
 }
 

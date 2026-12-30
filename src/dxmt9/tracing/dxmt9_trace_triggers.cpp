@@ -3,8 +3,10 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <unistd.h>
 
 #if defined(__APPLE__)
@@ -20,6 +22,27 @@ namespace {
 
 constexpr uint64_t kNsPerMs = 1'000'000ull;
 constexpr uint64_t kHitchNotifyThrottleNs = 100'000'000ull;
+constexpr size_t kAsyncDispatchQueueCap = 64u;
+
+// File-scope atomics keep read_hud_trace_status() lock-free and avoid lazily
+// allocating TriggerCoordinatorState when tracing is completely disabled.
+std::atomic<bool> hudTraceTouched{false};
+std::atomic<bool> hudCaptureArmed{false};
+std::atomic<bool> hudCaptureCollecting{false};
+std::atomic<bool> hudCaptureFailed{false};
+std::atomic<ExternalCaptureState> hudExternalState{ExternalCaptureState::Idle};
+std::atomic<uint64_t> hudCaptureDurationMs{0u};
+std::atomic<uint64_t> hudCaptureStartedNs{0u};
+std::atomic<uint64_t> hudFireCount{0u};
+
+struct PendingDispatchItem {
+  bool is_hitch = false;
+  TriggerFireRecord fire{};
+  uint8_t hitch_cause = 0u;
+  uint64_t hitch_interval_ns = 0u;
+  uint64_t hitch_frame = 0u;
+  uint64_t hitch_ts = 0u;
+};
 
 void emit_trigger_signpost(const TriggerFireRecord& fire) noexcept {
 #if defined(__APPLE__)
@@ -62,6 +85,20 @@ struct TriggerCoordinatorState {
   std::string capture_state_name{"Idle"};
   std::string last_pftrace_path{};
   std::string last_receipt_path{};
+
+  // Bounded Layer-2 async dispatch worker keeps heavy fire/hitch actions off
+  // Present, Metal addPresentedHandler, and AF_UNIX poll() threads.
+  std::mutex dispatch_mutex;
+  std::condition_variable dispatch_cv;
+  std::condition_variable dispatch_idle_cv;
+  std::array<PendingDispatchItem, kAsyncDispatchQueueCap> dispatch_ring{};
+  size_t dispatch_head = 0u;
+  size_t dispatch_count = 0u;
+  bool dispatch_running = false;
+  bool dispatch_stop = false;
+  bool dispatch_busy = false;
+  std::thread dispatch_thread;
+  std::atomic<uint64_t> dispatch_drops{0u};
 };
 
 TriggerCoordinatorState& coordinator() {
@@ -71,6 +108,9 @@ TriggerCoordinatorState& coordinator() {
 
 void update_active_gate(TriggerCoordinatorState& st, bool has_rules) noexcept {
   traceTriggersActive.store(has_rules, std::memory_order_release);
+  if (has_rules) {
+    hudTraceTouched.store(true, std::memory_order_relaxed);
+  }
   if (auto hook = st.metrics_hook.load(std::memory_order_acquire)) {
     hook(has_rules);
   }
@@ -81,10 +121,8 @@ ControlEventSink copy_event_sink(TriggerCoordinatorState& st) noexcept {
   return st.event_sink;
 }
 
-void dispatch_fire_actions(TriggerCoordinatorState& st, const TriggerFireRecord& fire) noexcept {
-  if (fire.actions & trigger_action::kOsSignpost) {
-    emit_trigger_signpost(fire);
-  }
+void dispatch_fire_actions_cold(TriggerCoordinatorState& st,
+                                const TriggerFireRecord& fire) noexcept {
   if (fire.actions & trigger_action::kFlightDump) {
     if (auto hook = st.flight_dump_hook.load(std::memory_order_acquire)) {
       (void)hook(trigger_kind_name(fire.kind));
@@ -100,6 +138,88 @@ void dispatch_fire_actions(TriggerCoordinatorState& st, const TriggerFireRecord&
       sink.on_trigger_fired(fire);
     }
   }
+}
+
+void dispatch_worker_main(TriggerCoordinatorState& st) noexcept {
+  for (;;) {
+    PendingDispatchItem item{};
+    {
+      std::unique_lock<std::mutex> lock(st.dispatch_mutex);
+      st.dispatch_cv.wait(lock, [&] { return st.dispatch_count > 0u || st.dispatch_stop; });
+      if (st.dispatch_count == 0u && st.dispatch_stop) {
+        st.dispatch_busy = false;
+        st.dispatch_idle_cv.notify_all();
+        return;
+      }
+      item = st.dispatch_ring[st.dispatch_head];
+      st.dispatch_head = (st.dispatch_head + 1u) % kAsyncDispatchQueueCap;
+      --st.dispatch_count;
+      st.dispatch_busy = true;
+    }
+    if (item.is_hitch) {
+      const ControlEventSink sink = copy_event_sink(st);
+      if (sink.on_hitch_observed) {
+        sink.on_hitch_observed(item.hitch_cause, item.hitch_interval_ns, item.hitch_frame,
+                               item.hitch_ts);
+      }
+    } else {
+      dispatch_fire_actions_cold(st, item.fire);
+    }
+    {
+      std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+      st.dispatch_busy = false;
+      if (st.dispatch_count == 0u) {
+        st.dispatch_idle_cv.notify_all();
+      }
+    }
+  }
+}
+
+void ensure_dispatch_worker_started(TriggerCoordinatorState& st) noexcept {
+  std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+  if (st.dispatch_running) return;
+  st.dispatch_stop = false;
+  st.dispatch_running = true;
+  try {
+    st.dispatch_thread = std::thread([&st] { dispatch_worker_main(st); });
+  } catch (...) {
+    st.dispatch_running = false;
+  }
+}
+
+void enqueue_dispatch_item(TriggerCoordinatorState& st, const PendingDispatchItem& item) noexcept {
+  bool need_notify = false;
+  {
+    std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+    if (!st.dispatch_running || st.dispatch_stop) {
+      st.dispatch_drops.fetch_add(1u, std::memory_order_relaxed);
+      return;
+    }
+    if (st.dispatch_count >= kAsyncDispatchQueueCap) {
+      st.dispatch_drops.fetch_add(1u, std::memory_order_relaxed);
+      return;
+    }
+    const size_t tail = (st.dispatch_head + st.dispatch_count) % kAsyncDispatchQueueCap;
+    st.dispatch_ring[tail] = item;
+    ++st.dispatch_count;
+    need_notify = true;
+  }
+  if (need_notify) {
+    st.dispatch_cv.notify_one();
+  }
+}
+
+void enqueue_fire_actions(TriggerCoordinatorState& st, const TriggerFireRecord& fire) noexcept {
+  if (fire.actions & trigger_action::kOsSignpost) {
+    emit_trigger_signpost(fire);
+  }
+  const uint32_t cold_mask =
+      trigger_action::kFlightDump | trigger_action::kPerfettoStart | trigger_action::kControlEvent;
+  if ((fire.actions & cold_mask) == 0u) return;
+  PendingDispatchItem item{};
+  item.is_hitch = false;
+  item.fire = fire;
+  enqueue_dispatch_item(st, item);
 }
 
 void on_session_trigger_spec(std::string_view trigger_spec) noexcept {
@@ -143,6 +263,7 @@ void evaluate_present_triggers(const TriggerPresentSample& sample) noexcept {
   TriggerCoordinatorState& st = coordinator();
   std::array<TriggerFireRecord, kMaxTriggerRules> fires{};
   size_t count = 0u;
+  uint64_t total_fires = 0u;
   {
     std::lock_guard<std::mutex> lock(st.state_mutex);
     st.last_frame_ordinal = sample.frame_ordinal;
@@ -150,10 +271,15 @@ void evaluate_present_triggers(const TriggerPresentSample& sample) noexcept {
     if (count > 0u) {
       st.has_last_fire = true;
       st.last_fire = fires[count - 1u];
+      total_fires = st.evaluator.total_fires();
     }
   }
+  if (count > 0u) {
+    hudFireCount.store(total_fires, std::memory_order_relaxed);
+    hudTraceTouched.store(true, std::memory_order_relaxed);
+  }
   for (size_t i = 0u; i < count; ++i) {
-    dispatch_fire_actions(st, fires[i]);
+    enqueue_fire_actions(st, fires[i]);
   }
 }
 
@@ -164,6 +290,7 @@ void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns) noexcept {
   std::array<TriggerFireRecord, kMaxTriggerRules> fires{};
   size_t count = 0u;
   uint64_t frame_ordinal = 0u;
+  uint64_t total_fires = 0u;
   bool emit_hitch_event = false;
   {
     std::lock_guard<std::mutex> lock(st.state_mutex);
@@ -172,6 +299,7 @@ void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns) noexcept {
     if (count > 0u) {
       st.has_last_fire = true;
       st.last_fire = fires[count - 1u];
+      total_fires = st.evaluator.total_fires();
     }
     if (st.last_hitch_notify_ns == 0u ||
         (ts >= st.last_hitch_notify_ns && ts - st.last_hitch_notify_ns >= kHitchNotifyThrottleNs)) {
@@ -179,14 +307,21 @@ void observe_present_hitch(uint8_t cause_code, uint64_t interval_ns) noexcept {
       emit_hitch_event = true;
     }
   }
+  if (count > 0u) {
+    hudFireCount.store(total_fires, std::memory_order_relaxed);
+    hudTraceTouched.store(true, std::memory_order_relaxed);
+  }
   if (emit_hitch_event) {
-    const ControlEventSink sink = copy_event_sink(st);
-    if (sink.on_hitch_observed) {
-      sink.on_hitch_observed(cause_code, interval_ns, frame_ordinal, ts);
-    }
+    PendingDispatchItem item{};
+    item.is_hitch = true;
+    item.hitch_cause = cause_code;
+    item.hitch_interval_ns = interval_ns;
+    item.hitch_frame = frame_ordinal;
+    item.hitch_ts = ts;
+    enqueue_dispatch_item(st, item);
   }
   for (size_t i = 0u; i < count; ++i) {
-    dispatch_fire_actions(st, fires[i]);
+    enqueue_fire_actions(st, fires[i]);
   }
 }
 
@@ -200,6 +335,7 @@ bool arm_runtime_triggers(std::span<const TriggerRule> rules) noexcept {
     ok = st.evaluator.arm_rules(rules, now_ns());
   }
   if (ok) {
+    ensure_dispatch_worker_started(st);
     update_active_gate(st, true);
   }
   return ok;
@@ -220,6 +356,7 @@ bool fire_manual_trigger(uint32_t duration_ms, uint32_t post_trigger_ms, uint32_
   ensure_trigger_session_observers();
   TriggerCoordinatorState& st = coordinator();
   TriggerFireRecord fire{};
+  uint64_t total_fires = 0u;
   {
     std::lock_guard<std::mutex> lock(st.state_mutex);
     st.evaluator.set_process_id(static_cast<uint32_t>(::getpid()));
@@ -229,22 +366,69 @@ bool fire_manual_trigger(uint32_t duration_ms, uint32_t post_trigger_ms, uint32_
     }
     st.has_last_fire = true;
     st.last_fire = fire;
+    total_fires = st.evaluator.total_fires();
   }
-  dispatch_fire_actions(st, fire);
+  hudFireCount.store(total_fires, std::memory_order_relaxed);
+  hudTraceTouched.store(true, std::memory_order_relaxed);
+  ensure_dispatch_worker_started(st);
+  enqueue_fire_actions(st, fire);
   return true;
 }
 
+void flush_trigger_dispatch_for_test() noexcept {
+  if (!hudTraceTouched.load(std::memory_order_acquire)) return;
+  TriggerCoordinatorState& st = coordinator();
+  std::unique_lock<std::mutex> lock(st.dispatch_mutex);
+  st.dispatch_idle_cv.wait(lock, [&] { return st.dispatch_count == 0u && !st.dispatch_busy; });
+}
+
+void shutdown_trigger_dispatch() noexcept {
+  if (!hudTraceTouched.load(std::memory_order_acquire)) return;
+  TriggerCoordinatorState& st = coordinator();
+  std::thread to_join;
+  {
+    std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+    if (!st.dispatch_running || st.dispatch_stop) return;
+    st.dispatch_stop = true;
+    to_join = std::move(st.dispatch_thread);
+  }
+  st.dispatch_cv.notify_all();
+  if (to_join.joinable()) to_join.join();
+  {
+    std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+    st.dispatch_running = false;
+    st.dispatch_stop = false;
+    st.dispatch_head = 0u;
+    st.dispatch_count = 0u;
+    st.dispatch_busy = false;
+  }
+}
+
 void set_external_capture_state(ExternalCaptureState state) noexcept {
+  hudExternalState.store(state, std::memory_order_release);
+  if (state != ExternalCaptureState::Idle) {
+    hudTraceTouched.store(true, std::memory_order_relaxed);
+  }
   coordinator().external_state.store(state, std::memory_order_release);
 }
 
 void reset_trigger_state_for_test() noexcept {
   disarm_runtime_triggers();
+  flush_trigger_dispatch_for_test();
+  shutdown_trigger_dispatch();
   TriggerCoordinatorState& st = coordinator();
   st.external_state.store(ExternalCaptureState::Idle, std::memory_order_release);
   st.capture_armed.store(false, std::memory_order_release);
   st.capture_collecting.store(false, std::memory_order_release);
   st.capture_failed.store(false, std::memory_order_release);
+  hudExternalState.store(ExternalCaptureState::Idle, std::memory_order_release);
+  hudCaptureArmed.store(false, std::memory_order_release);
+  hudCaptureCollecting.store(false, std::memory_order_release);
+  hudCaptureFailed.store(false, std::memory_order_release);
+  hudCaptureDurationMs.store(0u, std::memory_order_release);
+  hudCaptureStartedNs.store(0u, std::memory_order_release);
+  hudFireCount.store(0u, std::memory_order_release);
+  hudTraceTouched.store(false, std::memory_order_release);
 }
 
 void notify_capture_state_changed(const char* state_name, uint64_t generation, bool collecting,
@@ -257,9 +441,16 @@ void notify_capture_state_changed(const char* state_name, uint64_t generation, b
   st.capture_failed.store(failed, std::memory_order_release);
   st.capture_generation.store(generation, std::memory_order_release);
   st.capture_duration_ms.store(duration_ms, std::memory_order_release);
+  hudCaptureArmed.store(armed, std::memory_order_release);
+  hudCaptureCollecting.store(collecting, std::memory_order_release);
+  hudCaptureFailed.store(failed, std::memory_order_release);
+  hudCaptureDurationMs.store(duration_ms, std::memory_order_release);
   if (collecting) {
-    st.capture_started_ns.store(now_ns(), std::memory_order_release);
+    const uint64_t start = now_ns();
+    st.capture_started_ns.store(start, std::memory_order_release);
+    hudCaptureStartedNs.store(start, std::memory_order_release);
   }
+  hudTraceTouched.store(true, std::memory_order_relaxed);
   try {
     std::lock_guard<std::mutex> lock(st.meta_mutex);
     st.capture_state_name = state_name ? state_name : "Unknown";
@@ -276,22 +467,21 @@ void notify_capture_state_changed(const char* state_name, uint64_t generation, b
 }
 
 HudTraceStatusSnapshot read_hud_trace_status() noexcept {
-  TriggerCoordinatorState& st = coordinator();
   HudTraceStatusSnapshot snap{};
-  snap.armed = triggers_active() || st.capture_armed.load(std::memory_order_relaxed);
-  snap.collecting = st.capture_collecting.load(std::memory_order_relaxed);
-  snap.external_state = st.external_state.load(std::memory_order_relaxed);
-  snap.last_failed = st.capture_failed.load(std::memory_order_relaxed);
-  snap.duration_ms = st.capture_duration_ms.load(std::memory_order_relaxed);
+  if (!hudTraceTouched.load(std::memory_order_relaxed) && !triggers_active()) {
+    return snap;
+  }
+  snap.armed = triggers_active() || hudCaptureArmed.load(std::memory_order_relaxed);
+  snap.collecting = hudCaptureCollecting.load(std::memory_order_relaxed);
+  snap.external_state = hudExternalState.load(std::memory_order_relaxed);
+  snap.last_failed = hudCaptureFailed.load(std::memory_order_relaxed);
+  snap.duration_ms = static_cast<uint32_t>(hudCaptureDurationMs.load(std::memory_order_relaxed));
   if (snap.collecting) {
-    const uint64_t started = st.capture_started_ns.load(std::memory_order_relaxed);
+    const uint64_t started = hudCaptureStartedNs.load(std::memory_order_relaxed);
     const uint64_t now = now_ns();
     snap.elapsed_collecting_ms = now >= started ? (now - started) / kNsPerMs : 0u;
   }
-  {
-    std::lock_guard<std::mutex> lock(st.state_mutex);
-    snap.fire_count = st.evaluator.total_fires();
-  }
+  snap.fire_count = hudFireCount.load(std::memory_order_relaxed);
   snap.active = snap.armed || snap.collecting || snap.last_failed ||
                 snap.external_state != ExternalCaptureState::Idle || snap.fire_count > 0u;
   return snap;

@@ -64,6 +64,8 @@ bool fire_manual_trigger(uint32_t duration_ms, uint32_t post_trigger_ms, uint32_
 
 void set_external_capture_state(ExternalCaptureState state) noexcept;
 void reset_trigger_state_for_test() noexcept;
+void flush_trigger_dispatch_for_test() noexcept;
+void shutdown_trigger_dispatch() noexcept;
 void notify_capture_state_changed(const char* state_name, uint64_t generation, bool collecting,
                                   uint32_t duration_ms, bool failed,
                                   const char* pftrace_path = nullptr,

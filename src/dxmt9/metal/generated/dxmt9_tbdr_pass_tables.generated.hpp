@@ -749,11 +749,6 @@ enum class TbdrHazardKind : std::uint8_t {
   return ((hazardEpoch) <= (waited));
 }
 
-// @lean-extracted: Dxmt9Pass.allowIslandHoist
-[[nodiscard]] inline constexpr bool tbdrAllowIslandHoist(bool hasUma) noexcept {
-  return (!(hasUma));
-}
-
 // @lean-extracted: Dxmt9Pass.islandRequiresUmaRing
 [[nodiscard]] inline constexpr bool tbdrIslandRequiresUmaRing(bool hasUmaConst, bool hasSharedUp) noexcept {
   return ((hasUmaConst) || (hasSharedUp));

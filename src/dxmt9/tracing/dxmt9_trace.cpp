@@ -303,14 +303,18 @@ void publish_completion_proof(Session& s) noexcept {
     const bool no_sdk_loss = export_result.lost_packets == 0 &&
                              export_result.overwritten_bytes == 0 &&
                              export_result.discarded_chunks == 0;
+    const bool waiting_unfired = s.trigger_wait.load(std::memory_order_acquire) &&
+                                 !s.trigger_fired.load(std::memory_order_acquire) &&
+                                 !s.capture_started;
     bool ok = s.capture_started && raw_ok && trace_ok && requiredCategoriesPresent &&
               s.total_dropped.load() == 0 && no_gpu_loss && no_sdk_loss;
+    const char* receipt_status = ok ? "complete" : (waiting_unfired ? "not_fired" : "incomplete");
     // This receipt is a candidate until the independently hashed terminal proof
     // confirms the completion decision after its durable commit returned.
-    const bool receipt_ok = publish_receipt(
-        s, ok ? "complete" : "incomplete", export_result.flush_complete ? "complete" : "incomplete",
-        export_result.lost_packets, export_result.overwritten_bytes,
-        export_result.discarded_chunks);
+    const bool receipt_ok =
+        publish_receipt(s, receipt_status, export_result.flush_complete ? "complete" : "incomplete",
+                        export_result.lost_packets, export_result.overwritten_bytes,
+                        export_result.discarded_chunks);
     const uint64_t completed = now_ns();
     s.completion_ns.store(completed, std::memory_order_release);
     ok = decideDiagnosticCompletion(s.outcome, ok, receipt_ok, completed, s.decision_deadline_ns,
@@ -498,6 +502,12 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
       report_start_rejection("previous diagnostic drain still owns session storage");
       return false;
     }
+    if (detail::session_quarantined()) {
+      report_start_rejection("session quarantined after timed-out Perfetto export");
+      emit_capture_state_observer("Quarantined", s.generation.load(std::memory_order_acquire),
+                                  false, s.duration_ms, true);
+      return false;
+    }
     if (s.drain_worker.joinable()) s.drain_worker.join();
     s.state.store(TraceState::Preparing, std::memory_order_release);
 
@@ -559,6 +569,7 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
         s.category_mask |= 1u << static_cast<uint8_t>(Category::Detail);
     }
     s.optional_collectors = parsed.optional_collectors;
+    s.configured_control_socket = parsed.control_socket;
     s.pftrace_path = config.pftrace_path ? config.pftrace_path : parsed.pftrace_path;
     s.receipt_path = config.receipt_path ? config.receipt_path : parsed.receipt_path;
     s.raw_path = config.raw_path ? config.raw_path : parsed.raw_path;
@@ -610,9 +621,16 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
     s.gpu_level.store(parsed.gpu_level == "encoder-stage" ? trace::gpu::Level::EncoderStage
                                                           : trace::gpu::Level::CommandBuffer,
                       std::memory_order_release);
-    s.gpu_initialized = false;
-    s.gpu_attach_attempted = false;
-    s.gpu_active.store(false, std::memory_order_release);
+    if (is_rearm && s.attached_gpu_device != 0u && s.gpu_requested) {
+      s.gpu_initialized = true;
+      s.gpu_attach_attempted = true;
+      s.gpu_device_generation.fetch_add(1u, std::memory_order_acq_rel);
+      s.gpu_active.store(true, std::memory_order_release);
+    } else {
+      s.gpu_initialized = false;
+      s.gpu_attach_attempted = false;
+      s.gpu_active.store(false, std::memory_order_release);
+    }
     s.gpu_valid_samples.store(0, std::memory_order_relaxed);
     s.gpu_calibrated_samples.store(0, std::memory_order_relaxed);
     s.gpu_pending_callbacks.store(0, std::memory_order_relaxed);
@@ -707,7 +725,11 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
         return false;
       }
     }
-    enable_owner_registration(generation);
+    if (is_rearm) {
+      rebind_owners_to_generation(generation);
+    } else {
+      enable_owner_registration(generation);
+    }
 
     s.state.store(TraceState::Armed, std::memory_order_release);
     traceDetailEnabled.store(false, std::memory_order_relaxed);
@@ -848,6 +870,7 @@ bool attach_metal_device(uintptr_t device_handle) noexcept {
   }
   s.gpu_attach_attempted = true;
   s.gpu_initialized = true;
+  s.attached_gpu_device = device_handle;
   s.gpu_device_generation.fetch_add(1u, std::memory_order_acq_rel);
   s.gpu_active.store(true, std::memory_order_release);
   return true;
@@ -1348,18 +1371,24 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
     std::lock_guard<std::mutex> lock(s.control);
     const TraceState st = s.state.load(std::memory_order_acquire);
     if (st == TraceState::Armed) {
+      if (s.trigger_fired.exchange(true, std::memory_order_acq_rel)) {
+        return false;
+      }
       s.trigger_override_duration_ms = duration_ms;
       s.fired_trigger_seq = fire_seq;
       s.fired_trigger_rule_id = rule_id;
       s.fired_trigger_kind = kind;
-      s.trigger_fired.store(true, std::memory_order_release);
       s.condition.notify_all();
       return true;
     }
-    if (st != TraceState::Sealed || s.base_request_path.empty() ||
+    if (st != TraceState::Sealed || s.base_request_path.empty() || detail::session_quarantined() ||
         !mayRearmDiagnostic(s.controller_done.load(std::memory_order_acquire),
                             s.drain_done.load(std::memory_order_acquire),
                             admissionWriters(s.admission_gate.load(std::memory_order_acquire)))) {
+      if (detail::session_quarantined()) {
+        emit_capture_state_observer("Quarantined", s.generation.load(std::memory_order_acquire),
+                                    false, s.duration_ms, true);
+      }
       return false;
     }
     const uint32_t idx = ++s.fire_attempt_counter;
@@ -1401,7 +1430,63 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
 }
 
 void register_capture_state_observer(CaptureStateObserver observer) noexcept {
-  capture_state_observer.store(observer, std::memory_order_release);
+  const auto prev = capture_state_observer.exchange(observer, std::memory_order_acq_rel);
+  if (!observer || prev == observer) return;
+  const char* state_name = nullptr;
+  uint64_t generation = 0u;
+  bool collecting = false;
+  uint32_t duration_ms = 0u;
+  bool failed = false;
+  std::string pftrace_path;
+  std::string receipt_path;
+  {
+    Session& s = session();
+    std::lock_guard<std::mutex> lock(s.control);
+    const TraceState st = s.state.load(std::memory_order_acquire);
+    switch (st) {
+      case TraceState::Idle:
+        return;
+      case TraceState::Preparing:
+        state_name = "Preparing";
+        break;
+      case TraceState::Armed:
+        state_name = "Armed";
+        break;
+      case TraceState::Collecting:
+        state_name = "Collecting";
+        collecting = true;
+        break;
+      case TraceState::Closing:
+        state_name = "Closing";
+        break;
+      case TraceState::Draining:
+        state_name = "Draining";
+        break;
+      case TraceState::Finalizing:
+        state_name = "Finalizing";
+        break;
+      case TraceState::Sealed:
+        state_name = "Sealed";
+        break;
+      case TraceState::Failed:
+        state_name = "Failed";
+        failed = true;
+        break;
+    }
+    generation = s.generation.load(std::memory_order_acquire);
+    duration_ms = s.duration_ms;
+    pftrace_path = s.pftrace_path;
+    receipt_path = s.receipt_path;
+  }
+  observer(state_name, generation, collecting, duration_ms, failed,
+           pftrace_path.empty() ? nullptr : pftrace_path.c_str(),
+           receipt_path.empty() ? nullptr : receipt_path.c_str());
+}
+
+std::string configured_control_socket_path() {
+  Session& s = session();
+  std::lock_guard<std::mutex> lock(s.control);
+  return s.configured_control_socket;
 }
 
 void register_trigger_spec_arm_observer(TriggerSpecArmObserver observer) noexcept {
