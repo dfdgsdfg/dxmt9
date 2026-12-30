@@ -453,6 +453,138 @@ int main() {
     require(coalesced.completedSeqId == beforeFailure);
     require(coalescedLeases.load() == 0);
     require(queue.directWireSlabPool().inUseCount() == 0);
+    {
+      CommandQueue rbQueue(device, {});
+      require(rbQueue.started());
+      auto clearSurfaceM4 = [&](core::SurfaceHandle target, double r, double g, double b,
+                                double a) {
+        auto* surf = rbQueue.pool().findSurface(target.value);
+        require(surf != nullptr && static_cast<bool>(surf->texture));
+        auto* m4 = rbQueue.metal4();
+        require(m4 != nullptr);
+        rbQueue.commitResidencySetIfDirty();
+        auto rec = m4->beginCommandBuffer();
+        require(rec.valid());
+        if (@available(macOS 26.0, *)) {
+          @autoreleasepool {
+            id<MTL4CommandBuffer> cb4 =
+                metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
+            MTL4RenderPassDescriptor* rpd = [[MTL4RenderPassDescriptor alloc] init];
+            rpd.colorAttachments[0].texture = metal_direct::mtlTexture(surf->texture);
+            rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+            rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+            rpd.colorAttachments[0].clearColor = MTLClearColorMake(r, g, b, a);
+            id<MTL4RenderCommandEncoder> enc = [cb4 renderCommandEncoderWithDescriptor:rpd];
+            require(enc != nil);
+            [enc endEncoding];
+          }
+        }
+        const std::uint64_t seq = m4->commitCommandBuffer(rec, kNullObjHandle, 0.0, {});
+        require(seq != 0u && m4->waitForSeq(seq));
+      };
+
+      // 1) 16 consecutive 16x16 (1 KiB) readbacks reuse a single 4 KiB pooled slot.
+      core::SurfaceDesc smallDesc{};
+      smallDesc.width = 16u;
+      smallDesc.height = 16u;
+      smallDesc.format = core::Format::A8R8G8B8;
+      smallDesc.renderTarget = true;
+      auto smallRt = rbQueue.pool().createSurface(device, {}, smallDesc);
+      require(static_cast<bool>(smallRt));
+
+      const auto metalBufBefore = perf::readMetalBufferCount();
+      const auto statsBefore = rbQueue.pool().readbackStagingPoolStatsForTest();
+      for (unsigned i = 0u; i < 16u; ++i) {
+        const std::uint8_t eb = (i & 1u) ? 0xffu : 0x00u;
+        const std::uint8_t eg = (i & 2u) ? 0xffu : 0x00u;
+        const std::uint8_t er = (i & 4u) ? 0xffu : 0x00u;
+        clearSurfaceM4(smallRt, er ? 1.0 : 0.0, eg ? 1.0 : 0.0, eb ? 1.0 : 0.0, 1.0);
+        core::ReadbackPixels px{};
+        core::ReadbackDesc req{};
+        req.source = smallRt;
+        req.sourceRect = core::Rect{0, 0, 16, 16};
+        require(encoders::readbackSurface(rbQueue, rbQueue.pool(), rbQueue.device(),
+                                          rbQueue.limits(), req, px));
+        require(px.pitch == 64u && px.bytes.size() == 1024u);
+        for (unsigned y = 0u; y < 16u; ++y) {
+          for (unsigned x = 0u; x < 16u; ++x) {
+            const auto* p = px.bytes.data() + y * 64u + x * 4u;
+            require(p[0] == eb && p[1] == eg && p[2] == er && p[3] == 0xffu);
+          }
+        }
+      }
+      const auto statsAfter = rbQueue.pool().readbackStagingPoolStatsForTest();
+      require(statsAfter.misses - statsBefore.misses == 1u);
+      require(statsAfter.hits - statsBefore.hits == 15u);
+      require(statsAfter.transientFallbacks - statsBefore.transientFallbacks == 0u);
+      require(statsAfter.liveSlots == 1u);
+      require(statsAfter.liveBytes == resources::kReadbackStagingMinSlotBytes);
+      require(perf::readMetalBufferCount() - metalBufBefore == 1u);
+
+      // 2) Alias mip-0 (StaticDirect/StaticHeap) and mip-1 view (TransientView).
+      core::TextureDesc texDesc{};
+      texDesc.type = core::TextureType::TwoD;
+      texDesc.format = core::Format::A8R8G8B8;
+      texDesc.width = 32u;
+      texDesc.height = 32u;
+      texDesc.depth = 1u;
+      texDesc.levels = 2u;
+      texDesc.usage = core::UsageRenderTarget;
+      texDesc.pool = core::Pool::Default;
+      auto tex = rbQueue.pool().createTexture(device, {}, texDesc);
+      require(static_cast<bool>(tex));
+      core::SurfaceDesc s0Desc{};
+      s0Desc.width = 32u;
+      s0Desc.height = 32u;
+      s0Desc.format = core::Format::A8R8G8B8;
+      s0Desc.renderTarget = true;
+      core::SurfaceDesc s1Desc = s0Desc;
+      s1Desc.width = 16u;
+      s1Desc.height = 16u;
+      auto mip0 = rbQueue.pool().createSurfaceForTexture(tex, 0u, s0Desc);
+      auto mip1 = rbQueue.pool().createSurfaceForTexture(tex, 1u, s1Desc);
+      require(static_cast<bool>(mip0) && static_cast<bool>(mip1));
+      clearSurfaceM4(mip0, 0.0, 1.0, 0.0, 1.0);
+      clearSurfaceM4(mip1, 1.0, 0.0, 0.0, 1.0);
+      core::ReadbackPixels mip0Px{}, mip1Px{};
+      require(encoders::readbackSurface(rbQueue, rbQueue.pool(), rbQueue.device(), rbQueue.limits(),
+                                        core::ReadbackDesc{.source = mip0}, mip0Px));
+      require(encoders::readbackSurface(rbQueue, rbQueue.pool(), rbQueue.device(), rbQueue.limits(),
+                                        core::ReadbackDesc{.source = mip1}, mip1Px));
+      require(mip0Px.pitch == 128u && mip0Px.bytes.size() == 32u * 128u);
+      require(mip1Px.pitch == 64u && mip1Px.bytes.size() == 16u * 64u);
+      for (std::size_t off = 0u; off < mip0Px.bytes.size(); off += 4u) {
+        require(mip0Px.bytes[off + 0u] == 0x00u && mip0Px.bytes[off + 1u] == 0xffu &&
+                mip0Px.bytes[off + 2u] == 0x00u && mip0Px.bytes[off + 3u] == 0xffu);
+      }
+      for (std::size_t off = 0u; off < mip1Px.bytes.size(); off += 4u) {
+        require(mip1Px.bytes[off + 0u] == 0x00u && mip1Px.bytes[off + 1u] == 0x00u &&
+                mip1Px.bytes[off + 2u] == 0xffu && mip1Px.bytes[off + 3u] == 0xffu);
+      }
+
+      // 3) Oversized 1025x1025 (> 4 MiB) falls back to transient pinning safely.
+      core::SurfaceDesc bigDesc{};
+      bigDesc.width = 1025u;
+      bigDesc.height = 1025u;
+      bigDesc.format = core::Format::A8R8G8B8;
+      bigDesc.renderTarget = true;
+      auto bigRt = rbQueue.pool().createSurface(device, {}, bigDesc);
+      require(static_cast<bool>(bigRt));
+      clearSurfaceM4(bigRt, 0.0, 0.0, 1.0, 1.0);
+      core::ReadbackPixels bigPx{};
+      require(encoders::readbackSurface(rbQueue, rbQueue.pool(), rbQueue.device(), rbQueue.limits(),
+                                        core::ReadbackDesc{.source = bigRt}, bigPx));
+      require(bigPx.pitch == 1025u * 4u && bigPx.bytes.size() == 1025u * 1025u * 4u);
+      for (const std::size_t idx :
+           {std::size_t{0u}, std::size_t{1024u}, std::size_t{512u * 1025u + 512u},
+            std::size_t{1024u * 1025u + 1024u}}) {
+        const auto* p = bigPx.bytes.data() + idx * 4u;
+        require(p[0] == 0xffu && p[1] == 0x00u && p[2] == 0x00u && p[3] == 0xffu);
+      }
+      const auto statsOver = rbQueue.pool().readbackStagingPoolStatsForTest();
+      require(statsOver.transientFallbacks >= 1u);
+      require(statsOver.liveBytes <= resources::kReadbackStagingMaxTotalBytes);
+    }
     std::puts(
         "PASS: direct Metal pixels, coalesced tails, failure drain, slab recycling and retirement");
   }

@@ -614,6 +614,52 @@ def emitStateTablesHeader : String :=
          completedSeqId : "std::uint64_t", replayResident : "bool") -> "bool"
         using (Dxmt9Lifetime.isResourceRetired => "isResourceRetired")
     , ""
+    , "// Readback staging buffer pool & source residency policy (Dxmt9Lifetime.Lifetime)."
+    , s!"inline constexpr std::uint64_t kReadbackStagingMinSlotBytes = {Dxmt9Lifetime.kReadbackStagingMinSlotBytes}ull;"
+    , s!"inline constexpr std::uint64_t kReadbackStagingMaxPooledBytes = {Dxmt9Lifetime.kReadbackStagingMaxPooledBytes}ull;"
+    , s!"inline constexpr std::uint64_t kReadbackStagingMaxTotalBytes = {Dxmt9Lifetime.kReadbackStagingMaxTotalBytes}ull;"
+    , s!"inline constexpr std::uint32_t kReadbackStagingMaxSlots = {Dxmt9Lifetime.kReadbackStagingMaxSlots}u;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingBucketBytes
+        as "readbackStagingBucketBytes"
+        (requestedBytes : "std::uint64_t") -> "std::uint64_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingSlotCanReuse
+        as "readbackStagingSlotCanReuse"
+        (stateCode : "std::uint32_t", slotCapacityBytes : "std::uint64_t",
+         bucketBytes : "std::uint64_t", lastUsedSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingReleaseNextState
+        as "readbackStagingReleaseNextState"
+        (submittedSeq : "std::uint64_t", gpuCompleted : "bool") -> "std::uint8_t"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingCanReclaimRetired
+        as "readbackStagingCanReclaimRetired"
+        (stateCode : "std::uint32_t", retireAfterSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingCanEvictSlot
+        as "readbackStagingCanEvictSlot"
+        (stateCode : "std::uint32_t", lastUsedSeq : "std::uint64_t",
+         completedSeq : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackStagingFitsBudget
+        as "readbackStagingFitsBudget"
+        (liveSlots : "std::uint32_t", totalPooledBytes : "std::uint64_t",
+         bucketBytes : "std::uint64_t") -> "bool"
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Lifetime.readbackSourceResidencyMode
+        as "readbackSourceResidencyMode"
+        (isAlias : "bool", hasResolve : "bool", aliasUsesParentTexture : "bool",
+         parentIsHeapBacked : "bool", hasParentHeap : "bool") -> "std::uint8_t"
+    , ""
     , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
     , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
     , "    kPoolStorageModeTable = {{"

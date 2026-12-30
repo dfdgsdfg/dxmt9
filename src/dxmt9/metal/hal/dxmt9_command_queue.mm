@@ -744,6 +744,9 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   // Pool reclamation is independently thread-safe (HandleArena + HeapManager +
   // ResidencySetTracker) and runs outside both completionMutex_ and CommandQueue::mutex_.
   pool_.reclaimCompleted(seq);
+  if (metal4_) {
+    pool_.reclaimRetiredReadbackStaging(metal4_->completedSeqLockFree());
+  }
   if (tracing::enabled()) {
     tracing::observe(tracing::Category::Completion, tracing::EventId::Retire,
                      tracing::owner_id(&directEncodeQueue_), seq);

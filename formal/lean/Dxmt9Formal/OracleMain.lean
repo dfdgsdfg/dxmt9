@@ -174,6 +174,57 @@ private def handleLine (st : OracleState) (line : String) :
       match toks[1]? >>= parseNat? with
       | some seq => (st, some (bool01 (Dxmt9Lifetime.isResident st.wl seq)))
       | none => (st, some "error bad_args")
+    -- Readback staging buffer pool & source residency policy
+    | "rb_bucket" =>
+      if toks.size == 2 then
+        match parseNat? toks[1]! with
+        | some req => (st, some s!"{Dxmt9Lifetime.readbackStagingBucketBytes req}")
+        | none => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "rb_reuse" =>
+      if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]! with
+        | some sc, some cap, some bkt, some lu, some comp =>
+          (st, some (bool01 (Dxmt9Lifetime.readbackStagingSlotCanReuse sc cap bkt lu comp)))
+        | _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "rb_release" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some sub, some done =>
+          (st, some s!"{Dxmt9Lifetime.readbackStagingReleaseNextState sub (done != 0)}")
+        | _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "rb_reclaim" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some sc, some ret, some comp =>
+          (st, some (bool01 (Dxmt9Lifetime.readbackStagingCanReclaimRetired sc ret comp)))
+        | _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "rb_evict" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some sc, some lu, some comp =>
+          (st, some (bool01 (Dxmt9Lifetime.readbackStagingCanEvictSlot sc lu comp)))
+        | _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "rb_budget" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some live, some tot, some bkt =>
+          (st, some (bool01 (Dxmt9Lifetime.readbackStagingFitsBudget live tot bkt)))
+        | _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "rb_src_res" =>
+      if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]! with
+        | some al, some res, some up, some ph, some hh =>
+          (st, some s!"{Dxmt9Lifetime.readbackSourceResidencyMode (al != 0) (res != 0) (up != 0) (ph != 0) (hh != 0)}")
+        | _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     -- Tier 2b: Query replay receipt, PE stall tracker & occlusion hint budget
     | "qry_receipt" =>
       if toks.size == 5 then

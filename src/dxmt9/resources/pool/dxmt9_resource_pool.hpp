@@ -149,6 +149,7 @@
 #include "resources/heap/dxmt9_heap_manager.hpp"
 #include "resources/policy/dxmt9_managed_mutation_lease.hpp"
 #include "resources/policy/dxmt9_mark_reclaim_predicates.hpp"
+#include "resources/policy/dxmt9_readback_staging_pool.hpp"
 #include "resources/policy/dxmt9_replay_waterline.hpp"
 #include "resources/heap/dxmt9_residency_set.hpp"
 #include "resources/policy/dxmt9_resource_lifetime.hpp"
@@ -1406,6 +1407,51 @@ public:
   // Drop ALL records (teardown path; bypasses destroyPending / seq checks).
   void purgeAll() noexcept;
 
+  class ReadbackStagingLease {
+  public:
+    ReadbackStagingLease() noexcept = default;
+    ReadbackStagingLease(Pool* pool, metal_base::MtlBufferHandle buffer, void* contents,
+                         u64 capacityBytes, u32 slotIndex, bool pooled) noexcept
+        : pool_(pool),
+          buffer_(std::move(buffer)),
+          contents_(contents),
+          capacityBytes_(capacityBytes),
+          slotIndex_(slotIndex),
+          pooled_(pooled),
+          active_(static_cast<bool>(buffer_)) {}
+    ~ReadbackStagingLease() noexcept;
+    ReadbackStagingLease(const ReadbackStagingLease&) = delete;
+    ReadbackStagingLease& operator=(const ReadbackStagingLease&) = delete;
+    ReadbackStagingLease(ReadbackStagingLease&& other) noexcept;
+    ReadbackStagingLease& operator=(ReadbackStagingLease&& other) noexcept;
+
+    [[nodiscard]] bool valid() const noexcept { return active_ && buffer_ && contents_ != nullptr; }
+    [[nodiscard]] bool pooled() const noexcept { return pooled_; }
+    [[nodiscard]] metal_base::MtlBufferRef buffer() const noexcept {
+      return metal_base::MtlBufferRef{buffer_.handle};
+    }
+    [[nodiscard]] void* contents() const noexcept { return contents_; }
+    [[nodiscard]] u64 capacityBytes() const noexcept { return capacityBytes_; }
+    [[nodiscard]] u32 slotIndex() const noexcept { return slotIndex_; }
+
+    void release(u64 submittedSeq, bool gpuCompleted) noexcept;
+
+  private:
+    Pool* pool_ = nullptr;
+    metal_base::MtlBufferHandle buffer_{};
+    void* contents_ = nullptr;
+    u64 capacityBytes_ = 0u;
+    u32 slotIndex_ = 0u;
+    bool pooled_ = false;
+    bool active_ = false;
+  };
+
+  ReadbackStagingLease acquireReadbackStagingBuffer(metal_base::MtlDeviceRef device,
+                                                    u64 requestedBytes, u64 metal4CompletedSeq);
+  void releaseReadbackStagingBuffer(u32 slotIndex, u64 submittedSeq, bool gpuCompleted) noexcept;
+  void reclaimRetiredReadbackStaging(u64 metal4CompletedSeq) noexcept;
+  ReadbackStagingPoolStats readbackStagingPoolStatsForTest() const noexcept;
+
   // Record a CPU-visible write to a buffer. MANAGED writes rotate to an idle
   // or fresh Shared Metal backing before the full CPU shadow is copied;
   // other pools mirror into the active `contents` directly. Returns true if
@@ -1722,6 +1768,11 @@ private:
     metal_base::MtlTextureHandle texture;
     u64 lastUsedSeqId = 0;
   };
+  struct ReadbackStagingBacking {
+    metal_base::MtlBufferHandle buffer{};
+    void* contents = nullptr;
+    u64 capacityBytes = 0u;
+  };
   void noteTrimmableRenameBuffer(u64 handleValue);
   std::shared_ptr<DepthAliasBacking> acquireOrCreateDepthAliasBacking(
       metal_base::MtlDeviceRef device, const core::BackendLimits& limits, u32 width, u32 height,
@@ -1741,6 +1792,11 @@ private:
   std::atomic<bool> hasRetiredTextures_{false};
   std::mutex retiredTexturesMutex_ DXMT9_ACQUIRED_AFTER(surfaceArena_.lockCapability());
   std::vector<RetiredTexture> retiredTextures_ DXMT9_GUARDED_BY(retiredTexturesMutex_);
+  std::atomic<bool> hasRetiredReadbackStaging_{false};
+  mutable std::mutex readbackStagingMutex_;
+  ReadbackStagingPoolTable readbackStagingTable_ DXMT9_GUARDED_BY(readbackStagingMutex_);
+  std::array<ReadbackStagingBacking, kReadbackStagingMaxSlots> readbackStagingBackings_
+      DXMT9_GUARDED_BY(readbackStagingMutex_);
   std::atomic<bool> hasTrimmableRenameBuffers_{false};
   std::atomic<u64> nextRenameTrimSeq_{0u};
   std::mutex trimmableRenameMutex_;
@@ -1750,5 +1806,51 @@ private:
   detail::HandleArena<TextureRecord, detail::ResourceHandleKind::Texture> textureArena_;
   detail::HandleArena<SurfaceRecord, detail::ResourceHandleKind::Surface> surfaceArena_;
 };
+
+inline Pool::ReadbackStagingLease::~ReadbackStagingLease() noexcept {
+  if (active_ && pooled_ && pool_) {
+    pool_->releaseReadbackStagingBuffer(slotIndex_, 0u, true);
+  }
+}
+
+inline Pool::ReadbackStagingLease::ReadbackStagingLease(ReadbackStagingLease&& other) noexcept
+    : pool_(std::exchange(other.pool_, nullptr)),
+      buffer_(std::move(other.buffer_)),
+      contents_(std::exchange(other.contents_, nullptr)),
+      capacityBytes_(std::exchange(other.capacityBytes_, 0u)),
+      slotIndex_(std::exchange(other.slotIndex_, 0u)),
+      pooled_(std::exchange(other.pooled_, false)),
+      active_(std::exchange(other.active_, false)) {}
+
+inline Pool::ReadbackStagingLease& Pool::ReadbackStagingLease::operator=(
+    ReadbackStagingLease&& other) noexcept {
+  if (this != &other) {
+    if (active_ && pooled_ && pool_) {
+      pool_->releaseReadbackStagingBuffer(slotIndex_, 0u, true);
+    }
+    pool_ = std::exchange(other.pool_, nullptr);
+    buffer_ = std::move(other.buffer_);
+    contents_ = std::exchange(other.contents_, nullptr);
+    capacityBytes_ = std::exchange(other.capacityBytes_, 0u);
+    slotIndex_ = std::exchange(other.slotIndex_, 0u);
+    pooled_ = std::exchange(other.pooled_, false);
+    active_ = std::exchange(other.active_, false);
+  }
+  return *this;
+}
+
+inline void Pool::ReadbackStagingLease::release(u64 submittedSeq, bool gpuCompleted) noexcept {
+  if (!active_) return;
+  active_ = false;
+  if (pooled_ && pool_) {
+    pool_->releaseReadbackStagingBuffer(slotIndex_, submittedSeq, gpuCompleted);
+  }
+  buffer_.reset();
+  contents_ = nullptr;
+  capacityBytes_ = 0u;
+  slotIndex_ = 0u;
+  pooled_ = false;
+  pool_ = nullptr;
+}
 
 }  // namespace dxmt9::resources

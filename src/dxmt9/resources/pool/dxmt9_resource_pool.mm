@@ -370,6 +370,29 @@ void Pool::purgeAll() noexcept {
     retiredTextures_.clear();
     hasRetiredTextures_.store(false, std::memory_order_release);
   }
+  std::array<metal_base::MtlBufferHandle, kReadbackStagingMaxSlots> droppedStaging{};
+  std::size_t droppedStagingCount = 0u;
+  {
+    std::lock_guard lock(readbackStagingMutex_);
+    ReadbackStagingPoolTable::SlotIndexList occupied{};
+    readbackStagingTable_.purgeAll(occupied);
+    for (std::uint32_t i = 0u; i < occupied.count; ++i) {
+      const std::uint32_t idx = occupied.items[i];
+      if (idx < readbackStagingBackings_.size()) {
+        if (readbackStagingBackings_[idx].buffer && droppedStagingCount < droppedStaging.size()) {
+          droppedStaging[droppedStagingCount++] = std::move(readbackStagingBackings_[idx].buffer);
+        }
+        readbackStagingBackings_[idx] = {};
+      }
+    }
+    hasRetiredReadbackStaging_.store(false, std::memory_order_release);
+  }
+  for (std::size_t i = 0u; i < droppedStagingCount; ++i) {
+    if (residencySet_ && droppedStaging[i]) {
+      residencySet_->removeAllocation(droppedStaging[i].handle);
+    }
+    droppedStaging[i].reset();
+  }
   {
     std::lock_guard lock(trimmableRenameMutex_);
     trimmableRenameHandles_.clear();
@@ -385,6 +408,157 @@ void Pool::purgeAll() noexcept {
   surfaceArena_.clear(
       [&](const SurfaceRecord& record) { untrackRecordResidency(residencySet_, record); });
   heapManager_.purgeAll();
+}
+
+Pool::ReadbackStagingLease Pool::acquireReadbackStagingBuffer(metal_base::MtlDeviceRef device,
+                                                              u64 requestedBytes,
+                                                              u64 metal4CompletedSeq) {
+  if (!device || requestedBytes == 0u || requestedBytes > std::numeric_limits<std::size_t>::max()) {
+    return {};
+  }
+  ReadbackStagingPoolTable::AcquirePlan plan{};
+  metal_base::MtlBufferHandle reuseBuf{};
+  void* reuseContents = nullptr;
+  u64 reuseCap = 0u;
+  std::array<metal_base::MtlBufferHandle, kReadbackStagingMaxSlots> dropped{};
+  std::size_t droppedCount = 0u;
+  {
+    std::lock_guard lock(readbackStagingMutex_);
+    plan = readbackStagingTable_.planAcquire(requestedBytes, metal4CompletedSeq);
+    for (std::uint32_t i = 0u; i < plan.reclaimedSlots.count; ++i) {
+      const std::uint32_t idx = plan.reclaimedSlots.items[i];
+      if (idx < readbackStagingBackings_.size()) {
+        if (readbackStagingBackings_[idx].buffer && droppedCount < dropped.size()) {
+          dropped[droppedCount++] = std::move(readbackStagingBackings_[idx].buffer);
+        }
+        readbackStagingBackings_[idx] = {};
+      }
+    }
+    for (std::uint32_t i = 0u; i < plan.evictedSlots.count; ++i) {
+      const std::uint32_t idx = plan.evictedSlots.items[i];
+      if (idx < readbackStagingBackings_.size()) {
+        if (readbackStagingBackings_[idx].buffer && droppedCount < dropped.size()) {
+          dropped[droppedCount++] = std::move(readbackStagingBackings_[idx].buffer);
+        }
+        readbackStagingBackings_[idx] = {};
+      }
+    }
+    hasRetiredReadbackStaging_.store(readbackStagingTable_.hasRetired(), std::memory_order_release);
+    if (plan.kind == ReadbackStagingAcquireKind::ReuseSlot &&
+        plan.slotIndex < readbackStagingBackings_.size()) {
+      auto& backing = readbackStagingBackings_[plan.slotIndex];
+      reuseBuf = backing.buffer;
+      reuseContents = backing.contents;
+      reuseCap = backing.capacityBytes;
+    }
+  }
+  for (std::size_t i = 0u; i < droppedCount; ++i) {
+    if (residencySet_ && dropped[i]) {
+      residencySet_->removeAllocation(dropped[i].handle);
+    }
+    dropped[i].reset();
+  }
+
+  if (plan.kind == ReadbackStagingAcquireKind::ReuseSlot) {
+    if (!reuseBuf || !reuseContents) {
+      releaseReadbackStagingBuffer(plan.slotIndex, 0u, true);
+      return {};
+    }
+    return ReadbackStagingLease(this, std::move(reuseBuf), reuseContents, reuseCap, plan.slotIndex,
+                                /*pooled=*/true);
+  }
+
+  if (plan.kind == ReadbackStagingAcquireKind::AllocateSlot) {
+    void* ptr = nullptr;
+    auto buf = metal_direct::newBufferDirect(
+        device, static_cast<std::size_t>(plan.bucketBytes),
+        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &ptr);
+    if (!buf || !ptr) {
+      std::lock_guard lock(readbackStagingMutex_);
+      readbackStagingTable_.abortAllocation(plan.slotIndex);
+      hasRetiredReadbackStaging_.store(readbackStagingTable_.hasRetired(),
+                                       std::memory_order_release);
+      return {};
+    }
+    perf::countMetalBuffer(static_cast<std::size_t>(plan.bucketBytes));
+    if (residencySet_) {
+      residencySet_->addAllocation(buf.handle);
+    }
+    bool installed = false;
+    {
+      std::lock_guard lock(readbackStagingMutex_);
+      if (plan.slotIndex < readbackStagingBackings_.size() &&
+          readbackStagingTable_.slotState(plan.slotIndex) == ReadbackStagingSlotState::CheckedOut) {
+        readbackStagingBackings_[plan.slotIndex] = ReadbackStagingBacking{
+            .buffer = buf,
+            .contents = ptr,
+            .capacityBytes = plan.bucketBytes,
+        };
+        installed = true;
+      }
+    }
+    if (!installed) {
+      if (residencySet_) {
+        residencySet_->removeAllocation(buf.handle);
+      }
+      buf.reset();
+      return {};
+    }
+    return ReadbackStagingLease(this, std::move(buf), ptr, plan.bucketBytes, plan.slotIndex,
+                                /*pooled=*/true);
+  }
+
+  void* ptr = nullptr;
+  auto transientBuf = metal_direct::newBufferDirect(
+      device, static_cast<std::size_t>(requestedBytes),
+      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &ptr);
+  if (!transientBuf || !ptr) {
+    return {};
+  }
+  perf::countMetalBuffer(static_cast<std::size_t>(requestedBytes));
+  return ReadbackStagingLease(this, std::move(transientBuf), ptr, requestedBytes, 0u,
+                              /*pooled=*/false);
+}
+
+void Pool::releaseReadbackStagingBuffer(u32 slotIndex, u64 submittedSeq,
+                                        bool gpuCompleted) noexcept {
+  std::lock_guard lock(readbackStagingMutex_);
+  readbackStagingTable_.release(slotIndex, submittedSeq, gpuCompleted);
+  hasRetiredReadbackStaging_.store(readbackStagingTable_.hasRetired(), std::memory_order_release);
+}
+
+void Pool::reclaimRetiredReadbackStaging(u64 metal4CompletedSeq) noexcept {
+  if (!hasRetiredReadbackStaging_.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::array<metal_base::MtlBufferHandle, kReadbackStagingMaxSlots> dropped{};
+  std::size_t droppedCount = 0u;
+  {
+    std::lock_guard lock(readbackStagingMutex_);
+    ReadbackStagingPoolTable::SlotIndexList reclaimed{};
+    readbackStagingTable_.reclaimRetired(metal4CompletedSeq, reclaimed);
+    for (std::uint32_t i = 0u; i < reclaimed.count; ++i) {
+      const std::uint32_t idx = reclaimed.items[i];
+      if (idx < readbackStagingBackings_.size()) {
+        if (readbackStagingBackings_[idx].buffer && droppedCount < dropped.size()) {
+          dropped[droppedCount++] = std::move(readbackStagingBackings_[idx].buffer);
+        }
+        readbackStagingBackings_[idx] = {};
+      }
+    }
+    hasRetiredReadbackStaging_.store(readbackStagingTable_.hasRetired(), std::memory_order_release);
+  }
+  for (std::size_t i = 0u; i < droppedCount; ++i) {
+    if (residencySet_ && dropped[i]) {
+      residencySet_->removeAllocation(dropped[i].handle);
+    }
+    dropped[i].reset();
+  }
+}
+
+ReadbackStagingPoolStats Pool::readbackStagingPoolStatsForTest() const noexcept {
+  std::lock_guard lock(readbackStagingMutex_);
+  return readbackStagingTable_.stats();
 }
 
 bool Pool::markBufferDestroyAndGc(u64 handleValue, u64 completedSeqId) {

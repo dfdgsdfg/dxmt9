@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 124
-progress = 30
-counterexample = 417
-total = 571
+safety = 125
+progress = 31
+counterexample = 421
+total = 577
 
 [generated]
 dir = "generated"
@@ -920,6 +920,13 @@ axis = "pass_dag"
 refines = "ChunkPassDagRefinement"
 scope = "In-pass fullscreen clear lowering equivalent to standalone clear passes."
 
+[[model]]
+name = "ReadbackStagingBufferPool"
+domain = "resources"
+axis = "lifetime"
+refines = "ResourceLifetime"
+scope = "Bounded readbackSurface staging buffer pooling, residency, eviction, and fail-closed waterline retirement."
+
 [[progress]]
 model = "InPassClearRefinement"
 domain = "direct_wire"
@@ -1069,6 +1076,11 @@ config = "PeDrawFastPlaneAndUmaCache.progress.cfg"
 model = "PeDynamicMirrorAndCoalesce"
 domain = "pe"
 config = "PeDynamicMirrorAndCoalesce.progress.cfg"
+
+[[progress]]
+model = "ReadbackStagingBufferPool"
+domain = "resources"
+config = "ReadbackStagingBufferPool.progress.cfg"
 
 [[counterexample]]
 model = "CommandQueue"
@@ -3571,6 +3583,30 @@ model = "PeDrawFastPlaneAndUmaCache"
 domain = "pe"
 suffix = ".publish-up-in-textnv.counterexample"
 expected = "Invariant PublishedImpliesAdmitted is violated"
+
+[[counterexample]]
+model = "ReadbackStagingBufferPool"
+domain = "resources"
+suffix = ".reuse-before-complete.counterexample"
+expected = "Invariant NoUseAfterFreeOrRace is violated"
+
+[[counterexample]]
+model = "ReadbackStagingBufferPool"
+domain = "resources"
+suffix = ".skip-residency.counterexample"
+expected = "Invariant ResidencySound is violated"
+
+[[counterexample]]
+model = "ReadbackStagingBufferPool"
+domain = "resources"
+suffix = ".evict-checked-out.counterexample"
+expected = "Invariant NoUseAfterFreeOrRace is violated"
+
+[[counterexample]]
+model = "ReadbackStagingBufferPool"
+domain = "resources"
+suffix = ".free-retired-early.counterexample"
+expected = "Invariant NoUseAfterFreeOrRace is violated"
 
 # --- Unbounded TLAPS proof modules (companion *_Proofs.tla) ---
 

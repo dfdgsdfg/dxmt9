@@ -203,4 +203,169 @@ theorem slotFree_invalidates_old_gen (s : GenSlot) :
   · exact ⟨by simp, Or.inl rfl⟩
   · exact ⟨by simp, Or.inr (by dsimp only; omega)⟩
 
+/-! ### Readback Staging Buffer Pool & Source Residency Policy (`readbackSurface`) -/
+
+def kReadbackStagingMinSlotBytes : Nat := 4096
+def kReadbackStagingMaxPooledBytes : Nat := 4194304
+def kReadbackStagingMaxTotalBytes : Nat := 8388608
+def kReadbackStagingMaxSlots : Nat := 4
+
+/-- Maps a requested readback byte count to a pooled power-of-two slot size in
+    `[4 KiB, 4 MiB]`, or `0` when empty or oversized (transient fallback). -/
+def readbackStagingBucketBytes (requestedBytes : Nat) : Nat :=
+  if requestedBytes == 0 || requestedBytes > kReadbackStagingMaxPooledBytes then 0
+  else if requestedBytes ≤ 4096 then 4096
+  else if requestedBytes ≤ 8192 then 8192
+  else if requestedBytes ≤ 16384 then 16384
+  else if requestedBytes ≤ 32768 then 32768
+  else if requestedBytes ≤ 65536 then 65536
+  else if requestedBytes ≤ 131072 then 131072
+  else if requestedBytes ≤ 262144 then 262144
+  else if requestedBytes ≤ 524288 then 524288
+  else if requestedBytes ≤ 1048576 then 1048576
+  else if requestedBytes ≤ 2097152 then 2097152
+  else 4194304
+
+/-- Slot states: `0=Empty`, `1=Idle`, `2=CheckedOut`, `3=Retired`. -/
+def readbackStagingSlotCanReuse (stateCode slotCapacityBytes bucketBytes
+    lastUsedSeq completedSeq : Nat) : Bool :=
+  stateCode == 1 && bucketBytes > 0 && slotCapacityBytes ≥ bucketBytes &&
+  slotCapacityBytes ≤ bucketBytes * 2 && decide (lastUsedSeq ≤ completedSeq)
+
+/-- Fail-closed release transition: unsubmitted (`submittedSeq == 0`) or confirmed
+    GPU completion returns to `Idle (1)`; otherwise `Retired (3)`. -/
+def readbackStagingReleaseNextState (submittedSeq : Nat) (gpuCompleted : Bool) : Nat :=
+  if submittedSeq == 0 || gpuCompleted then 1 else 3
+
+def readbackStagingCanReclaimRetired (stateCode retireAfterSeq completedSeq : Nat) : Bool :=
+  stateCode == 3 && decide (retireAfterSeq ≤ completedSeq)
+
+def readbackStagingCanEvictSlot (stateCode lastUsedSeq completedSeq : Nat) : Bool :=
+  stateCode == 1 && decide (lastUsedSeq ≤ completedSeq)
+
+def readbackStagingFitsBudget (liveSlots totalPooledBytes bucketBytes : Nat) : Bool :=
+  bucketBytes > 0 && bucketBytes ≤ kReadbackStagingMaxPooledBytes &&
+  liveSlots < kReadbackStagingMaxSlots &&
+  totalPooledBytes + bucketBytes ≤ kReadbackStagingMaxTotalBytes
+
+/-- Source residency pinning mode for `readbackSurface`:
+    `0=StaticDirect`, `1=StaticHeap`, `2=TransientView`. -/
+def readbackSourceResidencyMode (isAlias hasResolve aliasUsesParentTexture
+    parentIsHeapBacked hasParentHeap : Bool) : Nat :=
+  if !isAlias || hasResolve then 0
+  else if !aliasUsesParentTexture then 2
+  else if parentIsHeapBacked then (if hasParentHeap then 1 else 2)
+  else 0
+
+theorem readbackStagingBucketBytes_zero_or_oversized (n : Nat)
+    (h : n = 0 ∨ n > kReadbackStagingMaxPooledBytes) :
+    readbackStagingBucketBytes n = 0 := by
+  unfold readbackStagingBucketBytes kReadbackStagingMaxPooledBytes at *
+  rcases h with rfl | hgt
+  · simp
+  · have hcond : (n == 0 || decide (n > 4194304)) = true := by simp [hgt]
+    simp [hcond]
+
+theorem readbackStagingBucketBytes_sound (n : Nat)
+    (hPos : 0 < n) (hMax : n ≤ kReadbackStagingMaxPooledBytes) :
+    let b := readbackStagingBucketBytes n
+    n ≤ b ∧ kReadbackStagingMinSlotBytes ≤ b ∧ b ≤ kReadbackStagingMaxPooledBytes ∧
+    b ≤ max (2 * n) kReadbackStagingMinSlotBytes := by
+  unfold readbackStagingBucketBytes kReadbackStagingMinSlotBytes kReadbackStagingMaxPooledBytes at *
+  have hNoZero : (n == 0) = false := beq_false_of_ne (by omega)
+  have hNoGt : ¬(n > 4194304) := by omega
+  simp only [hNoZero, Bool.false_or, hNoGt, decide_false, Bool.false_eq_true, ↓reduceIte]
+  repeat (first | omega | split)
+
+private theorem le_ite_of_le {P : Prop} [Decidable P] {k lo hi : Nat}
+    (h1 : k ≤ lo) (h2 : k ≤ hi) : k ≤ if P then lo else hi := by
+  by_cases h : P <;> simp [h, h1, h2]
+
+private theorem ite_bucket_mono_step {a b cut val fa fb : Nat}
+    (hab : a ≤ b) (hMin : val ≤ fb) (hMono : fa ≤ fb) :
+    (if a ≤ cut then val else fa) ≤ (if b ≤ cut then val else fb) := by
+  by_cases ha : a ≤ cut
+  · by_cases hb : b ≤ cut
+    · simp [ha, hb]
+    · simp only [ha, hb, ↓reduceIte]; exact hMin
+  · have hb : ¬ b ≤ cut := by omega
+    simp only [ha, hb, ↓reduceIte]; exact hMono
+
+theorem readbackStagingBucketBytes_monotone (a b : Nat)
+    (hab : a ≤ b) (hb : b ≤ kReadbackStagingMaxPooledBytes) :
+    readbackStagingBucketBytes a ≤ readbackStagingBucketBytes b := by
+  unfold readbackStagingBucketBytes kReadbackStagingMaxPooledBytes at *
+  by_cases ha0 : a = 0
+  · simp [ha0]
+  · have hb0 : b ≠ 0 := by omega
+    have haBeq : (a == 0) = false := beq_false_of_ne ha0
+    have hbBeq : (b == 0) = false := beq_false_of_ne hb0
+    have haGt : ¬(a > 4194304) := by omega
+    have hbGt : ¬(b > 4194304) := by omega
+    simp only [haBeq, hbBeq, Bool.false_or, haGt, hbGt, decide_false, Bool.false_eq_true,
+               ↓reduceIte]
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    refine ite_bucket_mono_step hab ?_ ?_
+    · repeat (first | apply le_ite_of_le | decide)
+    exact ite_bucket_mono_step hab (by decide) (by decide)
+
+theorem readbackStagingSlotCanReuse_sound {stateCode cap bucket lastUsed completed : Nat}
+    (h : readbackStagingSlotCanReuse stateCode cap bucket lastUsed completed = true) :
+    stateCode = 1 ∧ bucket > 0 ∧ cap ≥ bucket ∧ cap ≤ bucket * 2 ∧ lastUsed ≤ completed := by
+  unfold readbackStagingSlotCanReuse at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+theorem readbackStagingReleaseNextState_failClosed {submittedSeq : Nat} {gpuCompleted : Bool}
+    (hSub : submittedSeq > 0) (hInc : gpuCompleted = false) :
+    readbackStagingReleaseNextState submittedSeq gpuCompleted = 3 := by
+  unfold readbackStagingReleaseNextState
+  have hNe : submittedSeq ≠ 0 := by omega
+  simp [hNe, hInc]
+
+theorem readbackStagingCanReclaimRetired_sound {stateCode retireAfter completed : Nat}
+    (h : readbackStagingCanReclaimRetired stateCode retireAfter completed = true) :
+    stateCode = 3 ∧ retireAfter ≤ completed := by
+  unfold readbackStagingCanReclaimRetired at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  exact h
+
+theorem readbackStagingCanEvictSlot_sound {stateCode lastUsed completed : Nat}
+    (h : readbackStagingCanEvictSlot stateCode lastUsed completed = true) :
+    stateCode = 1 ∧ lastUsed ≤ completed := by
+  unfold readbackStagingCanEvictSlot at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  exact h
+
+theorem readbackStagingFitsBudget_bounds {liveSlots totalBytes bucketBytes : Nat}
+    (h : readbackStagingFitsBudget liveSlots totalBytes bucketBytes = true) :
+    bucketBytes > 0 ∧ bucketBytes ≤ kReadbackStagingMaxPooledBytes ∧
+    liveSlots < kReadbackStagingMaxSlots ∧
+    totalBytes + bucketBytes ≤ kReadbackStagingMaxTotalBytes := by
+  unfold readbackStagingFitsBudget at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+theorem readbackSourceResidencyMode_view_transient
+    {isAlias hasResolve aliasUsesParent parentIsHeap hasParentHeap : Bool}
+    (hAlias : isAlias = true) (hNoResolve : hasResolve = false) (hView : aliasUsesParent = false) :
+    readbackSourceResidencyMode isAlias hasResolve aliasUsesParent parentIsHeap hasParentHeap = 2 := by
+  unfold readbackSourceResidencyMode
+  simp [hAlias, hNoResolve, hView]
+
 end Dxmt9Lifetime

@@ -14,6 +14,7 @@
 #include "pe/recorder/d3d9_pe_query_stall.hpp"
 #include "provider/wire/device_c_chunk_validate.hpp"
 #include "resources/policy/dxmt9_mark_reclaim_predicates.hpp"
+#include "resources/policy/dxmt9_readback_staging_pool.hpp"
 #include "resources/policy/dxmt9_replay_waterline.hpp"
 #include "shader/abi/dxmt9_shader_air_cache_axes.hpp"
 #include "shader/abi/dxmt9_vs_const_banks.hpp"
@@ -277,6 +278,86 @@ void testLifetimeDifferential(LeanOracleClient& oracle) {
     CHECK_EQ(oracle.query("wl_end 1"), std::to_string(kTotal));
     CHECK_EQ(oracle.query("wl_resident " + std::to_string(kTotal)),
              bool01(tracker.isResident(kTotal)));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2b. Readback staging buffer pool & source residency policy (Dxmt9Lifetime)
+// ---------------------------------------------------------------------------
+void testReadbackStagingPoolDifferential(LeanOracleClient& oracle) {
+  std::mt19937_64 rng(0xB3ADBA6EULL);
+
+  const std::array<std::uint64_t, 15> reqSizes{0u,      1u,      1024u,    4095u,    4096u,
+                                               4097u,   8192u,   16384u,   32768u,   65536u,
+                                               131072u, 524288u, 1048576u, 4194304u, 4194305u};
+  for (std::uint64_t req : reqSizes) {
+    CHECK_EQ(oracle.query("rb_bucket " + std::to_string(req)),
+             std::to_string(dxmt9::resources::readbackStagingBucketBytes(req)));
+  }
+  for (int i = 0; i < 64; ++i) {
+    const std::uint64_t req = rng() % (dxmt9::resources::kReadbackStagingMaxPooledBytes + 4096u);
+    CHECK_EQ(oracle.query("rb_bucket " + std::to_string(req)),
+             std::to_string(dxmt9::resources::readbackStagingBucketBytes(req)));
+  }
+
+  const std::array<std::uint64_t, 5> caps{0u, 4096u, 8192u, 16384u, 65536u};
+  const std::array<std::uint64_t, 4> seqs{0u, 1u, 2u, 5u};
+  for (std::uint32_t sc = 0u; sc <= 3u; ++sc) {
+    const auto st = static_cast<dxmt9::resources::ReadbackStagingSlotState>(sc);
+    for (std::uint64_t cap : caps) {
+      for (std::uint64_t bkt : {0u, 4096u, 8192u}) {
+        for (std::uint64_t lu : seqs) {
+          const std::uint64_t comp = seqs[static_cast<std::size_t>(rng() % seqs.size())];
+          CHECK_EQ(oracle.query("rb_reuse " + std::to_string(sc) + " " + std::to_string(cap) + " " +
+                                std::to_string(bkt) + " " + std::to_string(lu) + " " +
+                                std::to_string(comp)),
+                   bool01(dxmt9::resources::readbackStagingSlotCanReuse(st, cap, bkt, lu, comp)));
+        }
+      }
+    }
+    for (std::uint64_t s1 : seqs) {
+      for (std::uint64_t s2 : seqs) {
+        CHECK_EQ(oracle.query("rb_reclaim " + std::to_string(sc) + " " + std::to_string(s1) + " " +
+                              std::to_string(s2)),
+                 bool01(dxmt9::resources::readbackStagingCanReclaimRetired(st, s1, s2)));
+        CHECK_EQ(oracle.query("rb_evict " + std::to_string(sc) + " " + std::to_string(s1) + " " +
+                              std::to_string(s2)),
+                 bool01(dxmt9::resources::readbackStagingCanEvictSlot(st, s1, s2)));
+      }
+    }
+  }
+
+  for (std::uint64_t sub : {0u, 1u, 7u, 100u}) {
+    for (int done = 0; done <= 1; ++done) {
+      const auto next = dxmt9::resources::readbackStagingReleaseNextState(sub, done != 0);
+      CHECK_EQ(oracle.query("rb_release " + std::to_string(sub) + " " + std::to_string(done)),
+               std::to_string(static_cast<std::uint32_t>(next)));
+    }
+  }
+
+  const std::array<std::uint64_t, 4> totals{0u, 4194304u, 8384512u, 8388608u};
+  for (std::uint32_t live = 0u; live <= 5u; ++live) {
+    for (std::uint64_t tot : totals) {
+      for (std::uint64_t bkt : {0u, 4096u, 4194304u, 4194305u}) {
+        CHECK_EQ(oracle.query("rb_budget " + std::to_string(live) + " " + std::to_string(tot) +
+                              " " + std::to_string(bkt)),
+                 bool01(dxmt9::resources::readbackStagingFitsBudget(live, tot, bkt)));
+      }
+    }
+  }
+
+  for (int mask = 0; mask < 32; ++mask) {
+    const bool isAlias = (mask & 1) != 0;
+    const bool hasResolve = (mask & 2) != 0;
+    const bool aliasUsesParent = (mask & 4) != 0;
+    const bool parentHeap = (mask & 8) != 0;
+    const bool hasParentHeap = (mask & 16) != 0;
+    const auto mode = dxmt9::resources::classifyReadbackSourceResidencyMode(
+        isAlias, hasResolve, aliasUsesParent, parentHeap, hasParentHeap);
+    CHECK_EQ(oracle.query("rb_src_res " + std::to_string(isAlias) + " " +
+                          std::to_string(hasResolve) + " " + std::to_string(aliasUsesParent) + " " +
+                          std::to_string(parentHeap) + " " + std::to_string(hasParentHeap)),
+             std::to_string(static_cast<std::uint32_t>(mode)));
   }
 }
 
@@ -1480,6 +1561,7 @@ int main(int argc, char** argv) {
 
   testTbdrSubresourceMaskDifferential(oracle);
   testLifetimeDifferential(oracle);
+  testReadbackStagingPoolDifferential(oracle);
   testQueryReceiptDifferential(oracle);
   testQueryStallAndBudgetDifferential(oracle);
   testWireChunkGeometryDifferential(oracle);

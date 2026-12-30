@@ -1351,4 +1351,8 @@ std::array<std::uint64_t, 3> readManagedBufferUploadStats() noexcept {
           load(c.managedBufferBackingInPlace)};
 }
 
+std::uint64_t readMetalBufferCount() noexcept {
+  return load(counters().metalBuffers);
+}
+
 }  // namespace dxmt9::perf

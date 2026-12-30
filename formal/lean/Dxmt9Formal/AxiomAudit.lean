@@ -35,6 +35,15 @@ import Dxmt9Formal
 #print axioms Dxmt9Lifetime.waterline_unretired_is_resident
 #print axioms Dxmt9Lifetime.warmPin_eviction_safe
 #print axioms Dxmt9Lifetime.slotFree_invalidates_old_gen
+#print axioms Dxmt9Lifetime.readbackStagingBucketBytes_zero_or_oversized
+#print axioms Dxmt9Lifetime.readbackStagingBucketBytes_sound
+#print axioms Dxmt9Lifetime.readbackStagingBucketBytes_monotone
+#print axioms Dxmt9Lifetime.readbackStagingSlotCanReuse_sound
+#print axioms Dxmt9Lifetime.readbackStagingReleaseNextState_failClosed
+#print axioms Dxmt9Lifetime.readbackStagingCanReclaimRetired_sound
+#print axioms Dxmt9Lifetime.readbackStagingCanEvictSlot_sound
+#print axioms Dxmt9Lifetime.readbackStagingFitsBudget_bounds
+#print axioms Dxmt9Lifetime.readbackSourceResidencyMode_view_transient
 
 -- Tier 2b (R-VERIF-14): Query Lifecycle, Replay Receipt & PE Stall Hints
 #print axioms Dxmt9Query.classifyReplayReceipt_ready_iff

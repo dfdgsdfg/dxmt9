@@ -1076,6 +1076,7 @@ bound_sources = [
   "src/d3d9/provider/wire/device_c_warm_pin_cache.hpp",
   "src/dxmt9/resources/policy/dxmt9_mark_reclaim_predicates.hpp",
   "src/dxmt9/resources/policy/dxmt9_buffer_rename_ring.hpp",
+  "src/dxmt9/resources/policy/dxmt9_readback_staging_pool.hpp",
   "src/dxmt9/resources/pool/dxmt9_resource_pool_texture.mm",
 ]
 verification_tests = ["dxmt9-formal-lean-differential-spec", "dxmt9-semantics-lean-differential-spec"]

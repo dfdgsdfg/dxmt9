@@ -571,6 +571,111 @@ struct TextureViewPolicyResult {
   return ((destroyPending) && (isResourceRetired(lastUsedSeqId, completedSeqId, replayResident)));
 }
 
+// Readback staging buffer pool & source residency policy (Dxmt9Lifetime.Lifetime).
+inline constexpr std::uint64_t kReadbackStagingMinSlotBytes = 4096ull;
+inline constexpr std::uint64_t kReadbackStagingMaxPooledBytes = 4194304ull;
+inline constexpr std::uint64_t kReadbackStagingMaxTotalBytes = 8388608ull;
+inline constexpr std::uint32_t kReadbackStagingMaxSlots = 4u;
+
+// @lean-extracted: Dxmt9Lifetime.readbackStagingBucketBytes
+[[nodiscard]] inline constexpr std::uint64_t readbackStagingBucketBytes(std::uint64_t requestedBytes) noexcept {
+  if ((((requestedBytes) == (0ull))) || (((requestedBytes) > (4194304ull)))) {
+    return static_cast<std::uint64_t>(0ull);
+  } else {
+    if ((requestedBytes) <= (4096ull)) {
+      return static_cast<std::uint64_t>(4096ull);
+    } else {
+      if ((requestedBytes) <= (8192ull)) {
+        return static_cast<std::uint64_t>(8192ull);
+      } else {
+        if ((requestedBytes) <= (16384ull)) {
+          return static_cast<std::uint64_t>(16384ull);
+        } else {
+          if ((requestedBytes) <= (32768ull)) {
+            return static_cast<std::uint64_t>(32768ull);
+          } else {
+            if ((requestedBytes) <= (65536ull)) {
+              return static_cast<std::uint64_t>(65536ull);
+            } else {
+              if ((requestedBytes) <= (131072ull)) {
+                return static_cast<std::uint64_t>(131072ull);
+              } else {
+                if ((requestedBytes) <= (262144ull)) {
+                  return static_cast<std::uint64_t>(262144ull);
+                } else {
+                  if ((requestedBytes) <= (524288ull)) {
+                    return static_cast<std::uint64_t>(524288ull);
+                  } else {
+                    if ((requestedBytes) <= (1048576ull)) {
+                      return static_cast<std::uint64_t>(1048576ull);
+                    } else {
+                      if ((requestedBytes) <= (2097152ull)) {
+                        return static_cast<std::uint64_t>(2097152ull);
+                      } else {
+                        return static_cast<std::uint64_t>(4194304ull);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Lifetime.readbackStagingSlotCanReuse
+[[nodiscard]] inline constexpr bool readbackStagingSlotCanReuse(std::uint32_t stateCode, std::uint64_t slotCapacityBytes, std::uint64_t bucketBytes, std::uint64_t lastUsedSeq, std::uint64_t completedSeq) noexcept {
+  return ((((((((((stateCode) == (1ull))) && (((bucketBytes) > (0ull))))) && (((slotCapacityBytes) >= (bucketBytes))))) && (((slotCapacityBytes) <= ((static_cast<std::uint64_t>(bucketBytes) * static_cast<std::uint64_t>(2ull))))))) && (((lastUsedSeq) <= (completedSeq))));
+}
+
+// @lean-extracted: Dxmt9Lifetime.readbackStagingReleaseNextState
+[[nodiscard]] inline constexpr std::uint8_t readbackStagingReleaseNextState(std::uint64_t submittedSeq, bool gpuCompleted) noexcept {
+  if ((((submittedSeq) == (0ull))) || (gpuCompleted)) {
+    return static_cast<std::uint8_t>(1ull);
+  } else {
+    return static_cast<std::uint8_t>(3ull);
+  }
+}
+
+// @lean-extracted: Dxmt9Lifetime.readbackStagingCanReclaimRetired
+[[nodiscard]] inline constexpr bool readbackStagingCanReclaimRetired(std::uint32_t stateCode, std::uint64_t retireAfterSeq, std::uint64_t completedSeq) noexcept {
+  return ((((stateCode) == (3ull))) && (((retireAfterSeq) <= (completedSeq))));
+}
+
+// @lean-extracted: Dxmt9Lifetime.readbackStagingCanEvictSlot
+[[nodiscard]] inline constexpr bool readbackStagingCanEvictSlot(std::uint32_t stateCode, std::uint64_t lastUsedSeq, std::uint64_t completedSeq) noexcept {
+  return ((((stateCode) == (1ull))) && (((lastUsedSeq) <= (completedSeq))));
+}
+
+// @lean-extracted: Dxmt9Lifetime.readbackStagingFitsBudget
+[[nodiscard]] inline constexpr bool readbackStagingFitsBudget(std::uint32_t liveSlots, std::uint64_t totalPooledBytes, std::uint64_t bucketBytes) noexcept {
+  return ((((((((bucketBytes) > (0ull))) && (((bucketBytes) <= (4194304ull))))) && (((liveSlots) < (4ull))))) && ((((static_cast<std::uint64_t>(totalPooledBytes) + static_cast<std::uint64_t>(bucketBytes))) <= (8388608ull))));
+}
+
+// @lean-extracted: Dxmt9Lifetime.readbackSourceResidencyMode
+[[nodiscard]] inline constexpr std::uint8_t readbackSourceResidencyMode(bool isAlias, bool hasResolve, bool aliasUsesParentTexture, bool parentIsHeapBacked, bool hasParentHeap) noexcept {
+  if (((!(isAlias))) || (hasResolve)) {
+    return static_cast<std::uint8_t>(0u);
+  } else {
+    if (!(aliasUsesParentTexture)) {
+      return static_cast<std::uint8_t>(2u);
+    } else {
+      if (parentIsHeapBacked) {
+        if (hasParentHeap) {
+          return static_cast<std::uint8_t>(1u);
+        } else {
+          return static_cast<std::uint8_t>(2u);
+        }
+      } else {
+        return static_cast<std::uint8_t>(0u);
+      }
+    }
+  }
+}
+
 // UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1).
 inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
     kPoolStorageModeTable = {{

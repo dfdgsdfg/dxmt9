@@ -12,6 +12,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -24,9 +25,16 @@ namespace dxmt9::encoders {
 
 namespace {
 
-bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec) noexcept {
+struct Metal4SyncSubmitResult {
+  std::uint64_t seq = 0u;
+  bool waitCompleted = false;
+  bool ok = false;
+};
+
+Metal4SyncSubmitResult submitMetal4AndWait(CommandQueue& queue,
+                                           metal4::Metal4ActiveRecording& rec) noexcept {
   auto* m4 = queue.metal4();
-  if (!m4 || !rec.valid()) return false;
+  if (!m4 || !rec.valid()) return {};
   queue.commitResidencySetIfDirty();
   std::atomic<bool> okFlag{false};
   const auto onDone = [](void* ud, bool ok, double, double) noexcept {
@@ -35,14 +43,50 @@ bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec
   const auto started = std::chrono::steady_clock::now();
   const std::uint64_t seq = m4->commitCommandBuffer(
       rec, kNullObjHandle, 0.0, metal4::Metal4Context::CommitCompletionCallback{onDone, &okFlag});
-  if (seq == 0u) return false;
-  m4->waitForSeq(seq);
+  if (seq == 0u) return {};
+  const bool waitCompleted = m4->waitForSeq(seq);
   perf::countSyncWait(
       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now() - started)
                                      .count()));
-  return okFlag.load(std::memory_order_acquire);
+  return Metal4SyncSubmitResult{
+      .seq = seq,
+      .waitCompleted = waitCompleted,
+      .ok = waitCompleted && okFlag.load(std::memory_order_acquire),
+  };
 }
+
+class ScopedStaticResidencyPin {
+public:
+  explicit ScopedStaticResidencyPin(ResidencySetTracker* tracker) noexcept : tracker_(tracker) {}
+  ~ScopedStaticResidencyPin() noexcept { releaseAll(); }
+  ScopedStaticResidencyPin(const ScopedStaticResidencyPin&) = delete;
+  ScopedStaticResidencyPin& operator=(const ScopedStaticResidencyPin&) = delete;
+
+  void pin(obj_handle_t handle) noexcept {
+    if (!tracker_ || !handle) return;
+    tracker_->addAllocation(handle);
+    if (count_ < handles_.size()) {
+      handles_[count_++] = handle;
+    }
+  }
+
+  void releaseAll() noexcept {
+    if (!tracker_) {
+      count_ = 0u;
+      return;
+    }
+    for (std::uint8_t i = 0u; i < count_; ++i) {
+      tracker_->removeAllocation(handles_[i]);
+    }
+    count_ = 0u;
+  }
+
+private:
+  ResidencySetTracker* tracker_ = nullptr;
+  std::array<obj_handle_t, 4> handles_{};
+  std::uint8_t count_ = 0u;
+};
 
 }  // namespace
 
@@ -70,6 +114,11 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
   core::Rect sourceRect{};
   u32 sourceLevel = desc.sourceLevel;
   u32 sourceSlice = 0u;
+  bool isAlias = false;
+  bool hasResolve = false;
+  bool aliasUsesParentTexture = false;
+  bool parentIsHeapBacked = false;
+  obj_handle_t parentHeapHandle = kNullObjHandle;
   {
     auto* surface = pool.findSurface(desc.source.value);
     if (!surface || !surface->texture) {
@@ -86,7 +135,16 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
         return false;
       }
     }
-    sourceTexture = surface->resolveTexture ? surface->resolveTexture : surface->texture;
+    hasResolve = static_cast<bool>(surface->resolveTexture);
+    sourceTexture = hasResolve ? surface->resolveTexture : surface->texture;
+    isAlias = static_cast<bool>(surface->aliasTexture);
+    if (isAlias && !hasResolve) {
+      if (const auto* parentTex = pool.findTexture(surface->aliasTexture.value)) {
+        aliasUsesParentTexture = (parentTex->texture.handle == sourceTexture.handle);
+        parentIsHeapBacked = parentTex->isHeapBacked;
+        parentHeapHandle = parentTex->heap.handle;
+      }
+    }
     format = surface->desc.format;
     sourceSlice = surface->slice;
     sourceRect = desc.sourceRect;
@@ -122,20 +180,35 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
     return false;
   }
 
-  void* readbackPtr = nullptr;
-  auto readbackBuf = metal_direct::newBufferDirect(
-      device, static_cast<std::size_t>(byteCount),
-      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &readbackPtr);
-  if (!readbackBuf || !readbackPtr) {
+  auto staging = pool.acquireReadbackStagingBuffer(device, byteCount, m4->completedSeqLockFree());
+  if (!staging.valid()) {
     return false;
   }
-  perf::countMetalBuffer(static_cast<std::size_t>(byteCount));
 
   (void)queue.flushInitializerUploads();
 
-  ScopedResidencyPin pin(&queue.residencySet());
-  pin.pin(sourceTexture.handle);
-  pin.pin(readbackBuf.handle);
+  const auto srcResMode = resources::classifyReadbackSourceResidencyMode(
+      isAlias, hasResolve, aliasUsesParentTexture, parentIsHeapBacked,
+      parentHeapHandle != kNullObjHandle);
+  ScopedStaticResidencyPin staticPin(&queue.residencySet());
+  ScopedResidencyPin transientPin(&queue.residencySet());
+  switch (srcResMode) {
+    case resources::ReadbackSourceResidencyMode::StaticDirect:
+      staticPin.pin(sourceTexture.handle);
+      break;
+    case resources::ReadbackSourceResidencyMode::StaticHeap:
+      staticPin.pin(parentHeapHandle);
+      break;
+    case resources::ReadbackSourceResidencyMode::TransientView:
+      transientPin.pin(sourceTexture.handle);
+      if (parentIsHeapBacked && parentHeapHandle != kNullObjHandle) {
+        staticPin.pin(parentHeapHandle);
+      }
+      break;
+  }
+  if (!staging.pooled()) {
+    transientPin.pin(staging.buffer().handle);
+  }
 
   auto rec = m4->beginCommandBuffer();
   if (!rec.valid()) return false;
@@ -154,7 +227,7 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
                         sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(sourceRect.left),
                                                    static_cast<NSUInteger>(sourceRect.top), 0u)
                           sourceSize:MTLSizeMake(width, height, 1u)
-                            toBuffer:metal_direct::mtlBuffer(readbackBuf)
+                            toBuffer:metal_direct::mtlBuffer(staging.buffer())
                    destinationOffset:0u
               destinationBytesPerRow:pitch
             destinationBytesPerImage:byteCount];
@@ -167,12 +240,15 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
     m4->abortCommandBuffer(rec);
     return false;
   }
-  if (!submitMetal4AndWait(queue, rec)) {
+  const auto submitRes = submitMetal4AndWait(queue, rec);
+  if (!submitRes.ok) {
+    staging.release(submitRes.seq, /*gpuCompleted=*/false);
     return false;
   }
   pixels.pitch = pitch;
   pixels.bytes.resize(static_cast<std::size_t>(byteCount));
-  std::memcpy(pixels.bytes.data(), readbackPtr, pixels.bytes.size());
+  std::memcpy(pixels.bytes.data(), staging.contents(), pixels.bytes.size());
+  staging.release(submitRes.seq, /*gpuCompleted=*/true);
   return true;
 }
 
@@ -240,7 +316,7 @@ bool uploadDepthSurface(CommandQueue& queue, resources::Pool& pool,
     m4->abortCommandBuffer(rec);
     return false;
   }
-  if (!submitMetal4AndWait(queue, rec)) return false;
+  if (!submitMetal4AndWait(queue, rec).ok) return false;
   pool.updateSurfaceUndefinedAspectMask(handle, 1u, 0u);
   return true;
 }
