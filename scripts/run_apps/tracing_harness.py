@@ -591,7 +591,7 @@ def verify_engine_receipt(
     if request.get("config_sha256") != canonical_digest(request_payload):
         errors.append("request_config_digest_mismatch")
     if (receipt.get("trigger_fired") is False
-            and receipt.get("status") in ("not_fired", "incomplete")):
+            and receipt.get("status") == "not_fired"):
         if not require_fire and not errors:
             return {
                 "status": "not_fired",

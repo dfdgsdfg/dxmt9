@@ -479,7 +479,7 @@ public:
                                                   flushedForCurrentIssue_)) {
               if (flags == D3DGETDATA_FLUSH && context_) {
                 const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
-                if (FAILED(preHr)) return preHr;
+                if (FAILED(preHr)) return D3DERR_DEVICELOST;
               }
               noteSharedPending(flags);
               return S_FALSE;
@@ -487,7 +487,7 @@ public:
             if (context_ && context_->RequestSharedRingFlushForQueryForChild()) {
               flushedForCurrentIssue_ = true;
               const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
-              if (FAILED(preHr)) return preHr;
+              if (FAILED(preHr)) return D3DERR_DEVICELOST;
               noteSharedPending(flags);
               return S_FALSE;
             }
@@ -496,14 +496,14 @@ public:
                                                      flushedForCurrentIssue_)) {
           if (flags == D3DGETDATA_FLUSH && context_) {
             const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
-            if (FAILED(preHr)) return preHr;
+            if (FAILED(preHr)) return D3DERR_DEVICELOST;
           }
           noteSharedPending(flags);
           return S_FALSE;
         } else if (context_ && context_->RequestSharedRingFlushForQueryForChild()) {
           flushedForCurrentIssue_ = true;
           const HRESULT preHr = context_->TryPrePublishPendingChunkForQueryForChild();
-          if (FAILED(preHr)) return preHr;
+          if (FAILED(preHr)) return D3DERR_DEVICELOST;
           noteSharedPending(flags);
           return S_FALSE;
         }

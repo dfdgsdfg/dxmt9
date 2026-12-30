@@ -37,6 +37,7 @@ struct TriggerRuntimeSnapshot {
   uint64_t fire_count = 0u;
   bool has_last_fire = false;
   TriggerFireRecord last_fire{};
+  uint64_t dispatch_drops = 0u;
   std::vector<TriggerRule> rules{};
   std::string capture_state{"Idle"};
   uint64_t capture_generation = 0u;
@@ -67,7 +68,7 @@ bool fire_manual_trigger(uint32_t duration_ms, uint32_t post_trigger_ms, uint32_
 void set_external_capture_state(ExternalCaptureState state) noexcept;
 void reset_trigger_state_for_test() noexcept;
 void flush_trigger_dispatch_for_test() noexcept;
-void shutdown_trigger_dispatch() noexcept;
+void shutdown_trigger_dispatch(bool permanent = false) noexcept;
 void notify_capture_state_changed(const char* state_name, uint64_t generation, bool collecting,
                                   uint32_t duration_ms, bool failed,
                                   const char* pftrace_path = nullptr,

@@ -371,6 +371,7 @@ struct ControlClientConn {
   uint64_t conn_id = 0u;
   int fd = -1;
   bool read_eof = false;
+  uint32_t pending_async_responses = 0u;
   std::string in_buf;
   std::string out_buf;
   size_t out_offset = 0u;
@@ -379,6 +380,11 @@ struct ControlClientConn {
 struct PendingClientResponse {
   uint64_t conn_id = 0u;
   std::string line;
+};
+
+struct PendingStopWaiter {
+  uint64_t conn_id = 0u;
+  std::string id_json;
 };
 
 struct ControlServerState {
@@ -402,7 +408,9 @@ struct ControlServerState {
   bool has_bound_identity = false;
   std::string socket_path;
   std::thread server_thread;
-  std::vector<std::thread> stop_workers;
+  std::thread stop_worker;
+  bool stop_worker_running = false;
+  std::vector<PendingStopWaiter> stop_waiters;
   std::deque<std::string> outbound_events;
   std::deque<PendingClientResponse> pending_responses;
 
@@ -725,8 +733,9 @@ std::string build_status_fields(ControlServerState& st) {
   }
   std::ostringstream out;
   out << "\"triggers_active\":" << (snap.triggers_active ? "true" : "false") << ",\"fire_count\":\""
-      << snap.fire_count << "\",\"control_event_drops\":\""
-      << st.event_drops.load(std::memory_order_relaxed) << "\",\"control_socket_failed\":"
+      << snap.fire_count << "\",\"dispatch_drops\":\"" << snap.dispatch_drops
+      << "\",\"control_event_drops\":\"" << st.event_drops.load(std::memory_order_relaxed)
+      << "\",\"control_socket_failed\":"
       << (st.socket_failed.load(std::memory_order_relaxed) ? "true" : "false")
       << ",\"socket_path\":\"" << json_escape(sock_path) << "\",\"capture_state\":\""
       << json_escape(snap.capture_state) << "\",\"capture_generation\":\""
@@ -777,7 +786,7 @@ std::string resolve_default_socket_path() {
 }
 
 void spawn_async_stop_capture(ControlServerState& st, uint64_t conn_id, std::string id_json) {
-  std::lock_guard<std::mutex> lock(st.server_mutex);
+  std::unique_lock<std::mutex> lock(st.server_mutex);
   if (!st.server_running || st.server_stop_requested) {
     st.pending_responses.push_back(
         PendingClientResponse{conn_id, build_error_response(id_json, "control server stopping")});
@@ -785,19 +794,76 @@ void spawn_async_stop_capture(ControlServerState& st, uint64_t conn_id, std::str
     return;
   }
   try {
-    st.stop_workers.emplace_back([&st, conn_id, id_json = std::move(id_json)]() mutable {
-      const bool ok = stop_and_finalize();
-      std::string resp = build_ok_response(
-          id_json, std::string("\"stopped_complete\":") + (ok ? "true" : "false"));
-      std::lock_guard<std::mutex> resp_lock(st.server_mutex);
-      if (st.server_running) {
-        st.pending_responses.push_back(PendingClientResponse{conn_id, std::move(resp)});
-        wake_server_locked(st);
+    st.stop_waiters.push_back(PendingStopWaiter{conn_id, std::move(id_json)});
+  } catch (...) {
+    st.pending_responses.push_back(
+        PendingClientResponse{conn_id, build_error_response("null", "failed to queue stop")});
+    wake_server_locked(st);
+    return;
+  }
+  if (st.stop_worker_running) {
+    return;
+  }
+  if (st.stop_worker.joinable()) {
+    std::thread prev_worker = std::move(st.stop_worker);
+    lock.unlock();
+    prev_worker.join();
+    lock.lock();
+    if (!st.server_running || st.server_stop_requested || st.stop_waiters.empty()) {
+      for (auto& w : st.stop_waiters) {
+        st.pending_responses.push_back(PendingClientResponse{
+            w.conn_id, build_error_response(w.id_json, "control server stopping")});
+      }
+      st.stop_waiters.clear();
+      wake_server_locked(st);
+      return;
+    }
+    if (st.stop_worker_running) {
+      return;
+    }
+  }
+  st.stop_worker_running = true;
+  try {
+    st.stop_worker = std::thread([&st]() noexcept {
+      for (;;) {
+        const bool ok = stop_and_finalize();
+        std::vector<PendingStopWaiter> waiters;
+        bool stop_more = false;
+        {
+          std::lock_guard<std::mutex> resp_lock(st.server_mutex);
+          waiters.swap(st.stop_waiters);
+          if (st.server_running) {
+            for (auto& w : waiters) {
+              try {
+                std::string resp = build_ok_response(
+                    w.id_json, std::string("\"stopped_complete\":") + (ok ? "true" : "false"));
+                st.pending_responses.push_back(PendingClientResponse{w.conn_id, std::move(resp)});
+              } catch (...) {
+                st.event_drops.fetch_add(1u, std::memory_order_relaxed);
+              }
+            }
+            if (!waiters.empty()) {
+              wake_server_locked(st);
+            }
+          }
+          if (st.server_stop_requested || !st.server_running || st.stop_waiters.empty()) {
+            st.stop_worker_running = false;
+            stop_more = true;
+          }
+        }
+        if (stop_more) {
+          return;
+        }
       }
     });
   } catch (...) {
-    st.pending_responses.push_back(
-        PendingClientResponse{conn_id, build_error_response(id_json, "failed to launch stop")});
+    st.stop_worker_running = false;
+    std::vector<PendingStopWaiter> waiters;
+    waiters.swap(st.stop_waiters);
+    for (auto& w : waiters) {
+      st.pending_responses.push_back(PendingClientResponse{
+          w.conn_id, build_error_response(w.id_json, "failed to launch stop")});
+    }
     wake_server_locked(st);
   }
 }
@@ -957,6 +1023,9 @@ void control_server_main(ControlServerState& st) noexcept {
         st.pending_responses.pop_front();
         for (auto it = clients.begin(); it != clients.end(); ++it) {
           if (it->conn_id == resp.conn_id) {
+            if (it->pending_async_responses > 0u) {
+              --it->pending_async_responses;
+            }
             if (!queue_client_output(*it, resp.line)) {
               st.event_drops.fetch_add(1u, std::memory_order_relaxed);
               ::close(it->fd);
@@ -1059,7 +1128,9 @@ void control_server_main(ControlServerState& st) noexcept {
               clients[i].in_buf.erase(0u, nl + 1u);
               if (line.empty()) continue;
               const std::string resp = handle_control_line(st, clients[i].conn_id, line);
-              if (!resp.empty() && !queue_client_output(clients[i], resp)) {
+              if (resp.empty()) {
+                ++clients[i].pending_async_responses;
+              } else if (!queue_client_output(clients[i], resp)) {
                 drop = true;
                 break;
               }
@@ -1088,7 +1159,8 @@ void control_server_main(ControlServerState& st) noexcept {
           drop = true;
         }
       }
-      if (!drop && clients[i].read_eof && clients[i].out_offset >= clients[i].out_buf.size()) {
+      if (!drop && clients[i].read_eof && clients[i].pending_async_responses == 0u &&
+          clients[i].out_offset >= clients[i].out_buf.size()) {
         drop = true;
       }
       if (drop) {
@@ -1164,7 +1236,7 @@ bool start_server_locked(ControlServerState& st, const std::string& path) noexce
 void stop_server(ControlServerState& st) noexcept {
   std::lock_guard<std::mutex> lifecycle_lock(st.lifecycle_mutex);
   std::thread thread_to_join;
-  std::vector<std::thread> stop_workers_to_join;
+  std::thread stop_worker_to_join;
   int listen_fd = -1;
   int wake_read_fd = -1;
   int wake_write_fd = -1;
@@ -1178,13 +1250,11 @@ void stop_server(ControlServerState& st) noexcept {
     st.server_stop_requested = true;
     wake_server_locked(st);
     thread_to_join = std::move(st.server_thread);
-    stop_workers_to_join = std::move(st.stop_workers);
-    st.stop_workers.clear();
+    stop_worker_to_join = std::move(st.stop_worker);
+    st.stop_waiters.clear();
   }
   if (thread_to_join.joinable()) thread_to_join.join();
-  for (auto& w : stop_workers_to_join) {
-    if (w.joinable()) w.join();
-  }
+  if (stop_worker_to_join.joinable()) stop_worker_to_join.join();
   {
     std::lock_guard<std::mutex> lock(st.server_mutex);
     listen_fd = st.listen_fd;
@@ -1200,6 +1270,8 @@ void stop_server(ControlServerState& st) noexcept {
     st.has_bound_identity = false;
     st.server_running = false;
     st.server_stop_requested = false;
+    st.stop_worker_running = false;
+    st.stop_waiters.clear();
     st.outbound_events.clear();
     st.pending_responses.clear();
   }
@@ -1269,7 +1341,17 @@ void initialize_triggers_and_control(std::string_view exe_basename,
   bool control_enabled = util::getenvFlag("DXMT9_TRACE_CONTROL");
   if (!control_enabled && sock_path.empty()) {
     if (auto cfg_ctl = util::lookupAuxiliaryConfigValue("dxmt9.trace.control", exe_basename)) {
-      control_enabled = !cfg_ctl->empty() && *cfg_ctl != "0" && *cfg_ctl != "false";
+      std::string lower;
+      lower.reserve(cfg_ctl->size());
+      for (char ch : *cfg_ctl) {
+        lower.push_back(static_cast<char>((ch >= 'A' && ch <= 'Z') ? (ch - 'A' + 'a') : ch));
+      }
+      if (lower == "1" || lower == "true" || lower == "on" || lower == "yes") {
+        control_enabled = true;
+      } else if (lower == "0" || lower == "false" || lower == "off" || lower == "no" ||
+                 lower.empty()) {
+        control_enabled = false;
+      }
     }
   }
   if (sock_path.empty() && control_enabled) {
@@ -1283,9 +1365,9 @@ void initialize_triggers_and_control(std::string_view exe_basename,
 
 void shutdown_triggers_and_control() noexcept {
   ControlServerState& st = control_state();
-  disarm_runtime_triggers();
-  shutdown_trigger_dispatch();
   stop_server(st);
+  disarm_runtime_triggers();
+  shutdown_trigger_dispatch(/*permanent=*/true);
 }
 
 bool start_control_server_for_test(const std::string& socket_path,

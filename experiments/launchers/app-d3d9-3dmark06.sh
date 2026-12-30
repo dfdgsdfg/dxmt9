@@ -343,12 +343,12 @@ schedule_3dmark06_autorun() {
     while (( i < attempts )); do
       sleep "$settle"
       echo "[3dmark06-autorun] click attempt $((i + 1))/$attempts (Run 3DMark, control id 1)"
-      "$wine_bin" "$winctl" click --window "3DMark06 - " --control-id 1 2>&1 \
+      run_bounded_3dmark06 20 "$wine_bin" "$winctl" click --window "3DMark06 - " --control-id 1 2>&1 \
         | sed 's/^/[3dmark06-autorun] /' || true
       sleep 3
       local head_line=""
       local state_dump=""
-      if state_dump=$("$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
+      if state_dump=$(run_bounded_3dmark06 20 "$wine_bin" "$winctl" dump --window "3DMark06 - " 2>&1); then
         head_line=$(grep -m1 '^hwnd=' <<< "$state_dump" || printf '%s' "${state_dump%%$'\n'*}")
       elif [[ "$state_dump" == *"no top-level window matching"* ]]; then
         head_line="window-gone"
@@ -357,7 +357,9 @@ schedule_3dmark06_autorun() {
         exit 1
       fi
       if [[ "$head_line" == "window-gone" || "$head_line" == *"enabled=0"* ]]; then
-        echo "[3dmark06-autorun] benchmark started (main window ${head_line:+disabled}${head_line:-gone})"
+        local win_state="disabled"
+        [[ "$head_line" == "window-gone" ]] && win_state="gone"
+        echo "[3dmark06-autorun] benchmark started (main window $win_state)"
         if [[ -n "$dxmt_3dmark06_gui_result_basename" ]]; then
           save_3dmark06_result "$wine_bin" "$winctl" || exit 1
         fi

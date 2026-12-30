@@ -96,6 +96,7 @@ struct TriggerCoordinatorState {
   size_t dispatch_count = 0u;
   bool dispatch_running = false;
   bool dispatch_stop = false;
+  bool dispatch_permanently_stopped = false;
   bool dispatch_busy = false;
   std::thread dispatch_thread;
   std::atomic<uint64_t> dispatch_drops{0u};
@@ -177,7 +178,7 @@ void dispatch_worker_main(TriggerCoordinatorState& st) noexcept {
 
 void ensure_dispatch_worker_started(TriggerCoordinatorState& st) noexcept {
   std::lock_guard<std::mutex> lock(st.dispatch_mutex);
-  if (st.dispatch_running) return;
+  if (st.dispatch_running || st.dispatch_permanently_stopped) return;
   st.dispatch_stop = false;
   st.dispatch_running = true;
   try {
@@ -191,7 +192,7 @@ void enqueue_dispatch_item(TriggerCoordinatorState& st, const PendingDispatchIte
   bool need_notify = false;
   {
     std::lock_guard<std::mutex> lock(st.dispatch_mutex);
-    if (!st.dispatch_running || st.dispatch_stop) {
+    if (!st.dispatch_running || st.dispatch_stop || st.dispatch_permanently_stopped) {
       st.dispatch_drops.fetch_add(1u, std::memory_order_relaxed);
       return;
     }
@@ -382,12 +383,17 @@ void flush_trigger_dispatch_for_test() noexcept {
   st.dispatch_idle_cv.wait(lock, [&] { return st.dispatch_count == 0u && !st.dispatch_busy; });
 }
 
-void shutdown_trigger_dispatch() noexcept {
-  if (!hudTraceTouched.load(std::memory_order_acquire)) return;
+void shutdown_trigger_dispatch(bool permanent) noexcept {
+  if (!permanent && !hudTraceTouched.load(std::memory_order_acquire)) return;
   TriggerCoordinatorState& st = coordinator();
   std::thread to_join;
   {
     std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+    if (permanent) {
+      st.dispatch_permanently_stopped = true;
+      st.dispatch_head = 0u;
+      st.dispatch_count = 0u;
+    }
     if (!st.dispatch_running || st.dispatch_stop) return;
     st.dispatch_stop = true;
     to_join = std::move(st.dispatch_thread);
@@ -415,8 +421,13 @@ void set_external_capture_state(ExternalCaptureState state) noexcept {
 void reset_trigger_state_for_test() noexcept {
   disarm_runtime_triggers();
   flush_trigger_dispatch_for_test();
-  shutdown_trigger_dispatch();
+  shutdown_trigger_dispatch(false);
   TriggerCoordinatorState& st = coordinator();
+  {
+    std::lock_guard<std::mutex> lock(st.dispatch_mutex);
+    st.dispatch_permanently_stopped = false;
+    st.dispatch_drops.store(0u, std::memory_order_relaxed);
+  }
   st.external_state.store(ExternalCaptureState::Idle, std::memory_order_release);
   st.capture_armed.store(false, std::memory_order_release);
   st.capture_collecting.store(false, std::memory_order_release);
@@ -436,20 +447,22 @@ void notify_capture_state_changed(const char* state_name, uint64_t generation, b
                                   const char* receipt_path) noexcept {
   TriggerCoordinatorState& st = coordinator();
   const bool armed = state_name && std::strcmp(state_name, "Armed") == 0;
-  st.capture_armed.store(armed, std::memory_order_release);
-  st.capture_collecting.store(collecting, std::memory_order_release);
-  st.capture_failed.store(failed, std::memory_order_release);
-  st.capture_generation.store(generation, std::memory_order_release);
-  st.capture_duration_ms.store(duration_ms, std::memory_order_release);
-  hudCaptureArmed.store(armed, std::memory_order_release);
-  hudCaptureCollecting.store(collecting, std::memory_order_release);
-  hudCaptureFailed.store(failed, std::memory_order_release);
-  hudCaptureDurationMs.store(duration_ms, std::memory_order_release);
   if (collecting) {
     const uint64_t start = now_ns();
     st.capture_started_ns.store(start, std::memory_order_release);
     hudCaptureStartedNs.store(start, std::memory_order_release);
   }
+  st.capture_armed.store(armed, std::memory_order_release);
+  st.capture_failed.store(failed, std::memory_order_release);
+  st.capture_generation.store(generation, std::memory_order_release);
+  st.capture_duration_ms.store(duration_ms, std::memory_order_release);
+  hudCaptureArmed.store(armed, std::memory_order_release);
+  hudCaptureFailed.store(failed, std::memory_order_release);
+  hudCaptureDurationMs.store(duration_ms, std::memory_order_release);
+  // Publish collecting last with release ordering so HUD readers observing
+  // collecting=true with acquire ordering always see the matching start timestamp.
+  st.capture_collecting.store(collecting, std::memory_order_release);
+  hudCaptureCollecting.store(collecting, std::memory_order_release);
   hudTraceTouched.store(true, std::memory_order_relaxed);
   try {
     std::lock_guard<std::mutex> lock(st.meta_mutex);
@@ -472,14 +485,14 @@ HudTraceStatusSnapshot read_hud_trace_status() noexcept {
     return snap;
   }
   snap.armed = triggers_active() || hudCaptureArmed.load(std::memory_order_relaxed);
-  snap.collecting = hudCaptureCollecting.load(std::memory_order_relaxed);
+  snap.collecting = hudCaptureCollecting.load(std::memory_order_acquire);
   snap.external_state = hudExternalState.load(std::memory_order_relaxed);
   snap.last_failed = hudCaptureFailed.load(std::memory_order_relaxed);
   snap.duration_ms = static_cast<uint32_t>(hudCaptureDurationMs.load(std::memory_order_relaxed));
   if (snap.collecting) {
-    const uint64_t started = hudCaptureStartedNs.load(std::memory_order_relaxed);
+    const uint64_t started = hudCaptureStartedNs.load(std::memory_order_acquire);
     const uint64_t now = now_ns();
-    snap.elapsed_collecting_ms = now >= started ? (now - started) / kNsPerMs : 0u;
+    snap.elapsed_collecting_ms = (started > 0u && now >= started) ? (now - started) / kNsPerMs : 0u;
   }
   snap.fire_count = hudFireCount.load(std::memory_order_relaxed);
   snap.active = snap.armed || snap.collecting || snap.last_failed ||
@@ -491,6 +504,7 @@ TriggerRuntimeSnapshot read_trigger_runtime_snapshot() noexcept {
   TriggerCoordinatorState& st = coordinator();
   TriggerRuntimeSnapshot snap{};
   snap.triggers_active = triggers_active();
+  snap.dispatch_drops = st.dispatch_drops.load(std::memory_order_relaxed);
   snap.external_state = st.external_state.load(std::memory_order_relaxed);
   snap.capture_generation = st.capture_generation.load(std::memory_order_relaxed);
   snap.capture_duration_ms = st.capture_duration_ms.load(std::memory_order_relaxed);

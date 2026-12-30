@@ -1430,7 +1430,7 @@ struct DirectMetalEncoder::ChunkSession {
                             tbdr, inspectRtMask, static_cast<bool>(inspectState.depthStencil),
                             inspectColorMask, inspectState.renderStates[core::RS_Z_ENABLE] != 0u,
                             inspectState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
-                            inspectWritesStencil, false)) {
+                            inspectWritesStencil, ops.hasActiveOcclusionQuery())) {
                       continue;
                     }
                     if (islandHasUma) {
@@ -1622,7 +1622,7 @@ struct DirectMetalEncoder::ChunkSession {
                             tbdr, inspectRtMask, static_cast<bool>(inspectState.depthStencil),
                             inspectColorMask, inspectState.renderStates[core::RS_Z_ENABLE] != 0u,
                             inspectState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
-                            inspectWritesStencil, false)) {
+                            inspectWritesStencil, ops.hasActiveOcclusionQuery())) {
                       continue;
                     }
                     if (islandHasUma) {
@@ -1795,7 +1795,7 @@ struct DirectMetalEncoder::ChunkSession {
                                           fusedColorMask,
                                           state_.renderStates[core::RS_Z_ENABLE] != 0u,
                                           state_.renderStates[core::RS_Z_WRITE_ENABLE] != 0u,
-                                          fusedWritesStencil, false)) {
+                                          fusedWritesStencil, ops.hasActiveOcclusionQuery())) {
                         ++result.deadDrawsSkipped;
                         continue;
                       }

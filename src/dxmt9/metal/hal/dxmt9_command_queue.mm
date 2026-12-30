@@ -763,10 +763,10 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
                      tracing::owner_id(&directEncodeQueue_), seq);
   }
   if (!succeeded) {
-    queryPendingTerminal_.store(true, std::memory_order_seq_cst);
     directEncodeQueue_.enterFailStop();
     {
       std::lock_guard lock(completionMutex_);
+      queryPendingTerminal_.store(true, std::memory_order_seq_cst);
       zeroWorkPiggyback_.clear();
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "completion failed seq=%llu present=%u ordinal=%llu",
@@ -777,10 +777,9 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
     presentCompletedCv_.notify_all();
     return;
   }
-  if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
-      directEncodeQueue_.isStoppedOrFailStoppedFast()) {
-    return;
-  }
+  // Allow failedSeqId-bounded prefix retirement (seq < failedSeqId) even after
+  // fail-stop; DirectEncodeQueue::advanceWaterlineAndRetire enforces the exact
+  // atomic bound under waterlineMutex_.
   if (!directEncodeQueue_.advanceWaterlineAndRetire(
           seq, present ? seq : directEncodeQueue_.presentCompletedSeqIdFast())) {
     return;
@@ -788,17 +787,18 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   std::uint64_t piggySeq = seq;
   {
     std::lock_guard lock(completionMutex_);
-    if (queryPendingTerminal_.load(std::memory_order_seq_cst) ||
-        directEncodeQueue_.isStoppedOrFailStoppedFast()) {
-      return;
-    }
     std::uint64_t cur = completedSeqId_.load(std::memory_order_acquire);
     while (seq > cur && !completedSeqId_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
                                                                std::memory_order_acquire)) {
     }
-    const std::uint64_t bestSeq = completedSeqId_.load(std::memory_order_acquire);
-    piggySeq = zeroWorkPiggyback_.drainEligible(
-        bestSeq, queryPendingTerminal_.load(std::memory_order_seq_cst));
+    const bool failOrStopped = queryPendingTerminal_.load(std::memory_order_seq_cst) ||
+                               directEncodeQueue_.isStoppedOrFailStoppedFast();
+    if (!failOrStopped) {
+      const std::uint64_t bestSeq = completedSeqId_.load(std::memory_order_acquire);
+      piggySeq = zeroWorkPiggyback_.drainEligible(bestSeq, false);
+    } else {
+      zeroWorkPiggyback_.clear();
+    }
     if (present) {
       perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ =

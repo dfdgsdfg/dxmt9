@@ -160,10 +160,13 @@ void DirectEncodeQueue::publishHealthWordLocked() noexcept {
 
 DirectEncodeQueue::FailStopNotification DirectEncodeQueue::enterFailStopLocked(
     bool shutdown) noexcept {
-  if (shutdown) {
-    stoppedAtomic_.store(true, std::memory_order_seq_cst);
-  } else {
-    failStopAtomic_.store(true, std::memory_order_seq_cst);
+  {
+    std::lock_guard wlock(waterlineMutex_);
+    if (shutdown) {
+      stoppedAtomic_.store(true, std::memory_order_seq_cst);
+    } else {
+      failStopAtomic_.store(true, std::memory_order_seq_cst);
+    }
   }
   publishHealthWordLocked();
   broadcast();
@@ -1281,11 +1284,11 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
       }
       coldPendingActiveAtomic_.store(pending_.size(), std::memory_order_seq_cst);
       if (isTerminal) {
-        std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_acquire);
-        while (prevFail == 0u || seq < prevFail) {
-          if (failedSeqIdAtomic_.compare_exchange_weak(prevFail, seq, std::memory_order_acq_rel,
-                                                       std::memory_order_acquire)) {
-            break;
+        {
+          std::lock_guard wlock(waterlineMutex_);
+          const std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_relaxed);
+          if (prevFail == 0u || seq < prevFail) {
+            failedSeqIdAtomic_.store(seq, std::memory_order_release);
           }
         }
         failStopNotify = enterFailStopLocked(/*shutdown=*/false);
@@ -1322,11 +1325,11 @@ void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
   FailStopNotification failStopNotify{};
   {
     std::lock_guard lock(mutex_);
-    std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_acquire);
-    while (prevFail == 0u || firstSeqId < prevFail) {
-      if (failedSeqIdAtomic_.compare_exchange_weak(prevFail, firstSeqId, std::memory_order_acq_rel,
-                                                   std::memory_order_acquire)) {
-        break;
+    {
+      std::lock_guard wlock(waterlineMutex_);
+      const std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_relaxed);
+      if (prevFail == 0u || firstSeqId < prevFail) {
+        failedSeqIdAtomic_.store(firstSeqId, std::memory_order_release);
       }
     }
     failStopNotify = enterFailStopLocked(/*shutdown=*/false);
@@ -1378,57 +1381,33 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
                                  lastAdmittedSeqAtomic_.load(std::memory_order_acquire))) {
     return false;
   }
-  const std::uint64_t failedSeq = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
-  if (failedSeq != 0u && completedSeqId >= failedSeq) {
-    return false;
-  }
-  if (completedSeqId < completedSeqAtomic_.load(std::memory_order_acquire) ||
-      presentCompletedSeqId < presentCompletedSeqAtomic_.load(std::memory_order_acquire)) {
-    return false;
-  }
-  // Atomically advance waterlines without regression or crossing failedSeqIdAtomic_.
+  // Atomically validate fail-stop/failedSeq bounds and advance both waterlines
+  // together under waterlineMutex_ (zero TOCTOU, zero partial advance).
   {
-    std::uint64_t curComp = completedSeqAtomic_.load(std::memory_order_seq_cst);
-    while (completedSeqId > curComp) {
-      const std::uint64_t curFail = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
-      if (curFail != 0u && completedSeqId >= curFail) {
-        return false;
-      }
-      if (curFail == 0u && (failStopAtomic_.load(std::memory_order_seq_cst) ||
-                            stoppedAtomic_.load(std::memory_order_seq_cst))) {
-        return false;
-      }
-      if (completedSeqAtomic_.compare_exchange_weak(
-              curComp, completedSeqId, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
-        break;
-      }
-    }
-    if (completedSeqId < curComp) {
+    std::lock_guard wlock(waterlineMutex_);
+    const std::uint64_t curComp = completedSeqAtomic_.load(std::memory_order_relaxed);
+    const std::uint64_t curPres = presentCompletedSeqAtomic_.load(std::memory_order_relaxed);
+    const std::uint64_t curFail = failedSeqIdAtomic_.load(std::memory_order_relaxed);
+    const bool failOrStopped = failStopAtomic_.load(std::memory_order_relaxed) ||
+                               stoppedAtomic_.load(std::memory_order_relaxed);
+    if (completedSeqId < curComp || presentCompletedSeqId < curPres) {
       return false;
     }
-  }
-  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    fetchMaxRaw(&sp->completedSeqId, completedSeqId);
-  }
-  {
-    std::uint64_t curPres = presentCompletedSeqAtomic_.load(std::memory_order_seq_cst);
-    while (presentCompletedSeqId > curPres) {
-      const std::uint64_t curFail = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
-      if (curFail != 0u && presentCompletedSeqId >= curFail) {
-        return false;
-      }
-      if (curFail == 0u && (failStopAtomic_.load(std::memory_order_seq_cst) ||
-                            stoppedAtomic_.load(std::memory_order_seq_cst))) {
-        return false;
-      }
-      if (presentCompletedSeqAtomic_.compare_exchange_weak(curPres, presentCompletedSeqId,
-                                                           std::memory_order_seq_cst,
-                                                           std::memory_order_seq_cst)) {
-        break;
+    if (curFail != 0u && (completedSeqId >= curFail || presentCompletedSeqId >= curFail)) {
+      return false;
+    }
+    if (curFail == 0u && failOrStopped &&
+        (completedSeqId > curComp || presentCompletedSeqId > curPres)) {
+      return false;
+    }
+    if (completedSeqId > curComp) {
+      completedSeqAtomic_.store(completedSeqId, std::memory_order_seq_cst);
+      if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+        fetchMaxRaw(&sp->completedSeqId, completedSeqId);
       }
     }
-    if (presentCompletedSeqId < curPres) {
-      return false;
+    if (presentCompletedSeqId > curPres) {
+      presentCompletedSeqAtomic_.store(presentCompletedSeqId, std::memory_order_seq_cst);
     }
   }
 
@@ -1705,12 +1684,16 @@ bool DirectEncodeQueue::resetAfterFailStop(
   retiringCompletionsAtomic_.store(0u, std::memory_order_release);
   fastPendingCountAtomic_.store(0u, std::memory_order_release);
   queuedBytesAtomic_.store(0u, std::memory_order_release);
-  failedSeqIdAtomic_.store(0u, std::memory_order_release);
+  {
+    std::lock_guard wlock(waterlineMutex_);
+    failedSeqIdAtomic_.store(0u, std::memory_order_release);
+    completedSeqAtomic_.store(rebase.completedSeq.value, std::memory_order_release);
+    presentCompletedSeqAtomic_.store(rebase.presentCompletedSeq.value, std::memory_order_release);
+    failStopAtomic_.store(false, std::memory_order_seq_cst);
+  }
   executingOrdinalAtomic_.store(0u, std::memory_order_release);
   nextExecuteOrdinalAtomic_.store(rebase.nextExecuteOrdinal.value, std::memory_order_release);
   encodedOrdinalAtomic_.store(rebase.encodedOrdinal.value, std::memory_order_release);
-  completedSeqAtomic_.store(rebase.completedSeq.value, std::memory_order_release);
-  presentCompletedSeqAtomic_.store(rebase.presentCompletedSeq.value, std::memory_order_release);
   committedSeqAtomic_.store(rebase.directEncodedSeq.value, std::memory_order_release);
   flushThroughSeqAtomic_.store(0u, std::memory_order_release);
   flushRequestedAtomic_.store(false, std::memory_order_release);
@@ -1719,7 +1702,6 @@ bool DirectEncodeQueue::resetAfterFailStop(
     entry.chunkSeqId.store(0u, std::memory_order_relaxed);
   }
   spinMissStreak_.store(0u, std::memory_order_relaxed);
-  failStopAtomic_.store(false, std::memory_order_seq_cst);
   (void)deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
     publishToSharedProgress(sp, rebase.completedSeq, rebase.encodedOrdinal, FifoOrdinal{lastOrd});

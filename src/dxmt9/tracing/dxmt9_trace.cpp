@@ -470,7 +470,16 @@ bool emit_batch_for_generation(std::span<const TraceEvent> inputs, uint64_t requ
 
 namespace {
 
-bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
+struct InitialTriggerFire {
+  bool fire_immediately = false;
+  uint32_t duration_ms = 0u;
+  uint64_t fire_seq = 0u;
+  uint32_t rule_id = 0u;
+  uint8_t kind = 0u;
+};
+
+bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm,
+                            const InitialTriggerFire& initial_fire = {}) noexcept {
   observations::install_diagnostic_consumer();
 #if !DXMT9_HAS_PERFETTO
   (void)config;
@@ -627,6 +636,9 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
       s.gpu_device_generation.fetch_add(1u, std::memory_order_acq_rel);
       s.gpu_active.store(true, std::memory_order_release);
     } else {
+      if (!is_rearm) {
+        s.attached_gpu_device = 0u;
+      }
       s.gpu_initialized = false;
       s.gpu_attach_attempted = false;
       s.gpu_active.store(false, std::memory_order_release);
@@ -732,6 +744,13 @@ bool prepare_and_start_impl(const TraceConfig& config, bool is_rearm) noexcept {
     }
 
     s.state.store(TraceState::Armed, std::memory_order_release);
+    if (initial_fire.fire_immediately && s.trigger_wait.load(std::memory_order_acquire)) {
+      s.trigger_override_duration_ms = initial_fire.duration_ms;
+      s.fired_trigger_seq = initial_fire.fire_seq;
+      s.fired_trigger_rule_id = initial_fire.rule_id;
+      s.fired_trigger_kind = initial_fire.kind;
+      s.trigger_fired.store(true, std::memory_order_release);
+    }
     traceDetailEnabled.store(false, std::memory_order_relaxed);
     const bool detail_enabled = std::find(parsed.categories.begin(), parsed.categories.end(),
                                           "detail") != parsed.categories.end();
@@ -1371,6 +1390,9 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
     std::lock_guard<std::mutex> lock(s.control);
     const TraceState st = s.state.load(std::memory_order_acquire);
     if (st == TraceState::Armed) {
+      if (!s.trigger_wait.load(std::memory_order_acquire)) {
+        return false;
+      }
       if (s.trigger_fired.exchange(true, std::memory_order_acq_rel)) {
         return false;
       }
@@ -1381,7 +1403,8 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
       s.condition.notify_all();
       return true;
     }
-    if (st != TraceState::Sealed || s.base_request_path.empty() || detail::session_quarantined() ||
+    if (st != TraceState::Sealed || !s.trigger_wait.load(std::memory_order_acquire) ||
+        s.base_request_path.empty() || detail::session_quarantined() ||
         !mayRearmDiagnostic(s.controller_done.load(std::memory_order_acquire),
                             s.drain_done.load(std::memory_order_acquire),
                             admissionWriters(s.admission_gate.load(std::memory_order_acquire)))) {
@@ -1412,20 +1435,8 @@ bool trigger_armed_session(uint32_t duration_ms, uint64_t fire_seq, uint32_t rul
   cfg.pftrace_path = fire_pftrace.c_str();
   cfg.receipt_path = fire_receipt.c_str();
   cfg.raw_path = fire_raw.c_str();
-  if (!prepare_and_start_impl(cfg, true)) {
-    return false;
-  }
-  std::lock_guard<std::mutex> lock(s.control);
-  if (s.state.load(std::memory_order_acquire) != TraceState::Armed) {
-    return false;
-  }
-  s.trigger_override_duration_ms = duration_ms;
-  s.fired_trigger_seq = fire_seq;
-  s.fired_trigger_rule_id = rule_id;
-  s.fired_trigger_kind = kind;
-  s.trigger_fired.store(true, std::memory_order_release);
-  s.condition.notify_all();
-  return true;
+  return prepare_and_start_impl(cfg, true,
+                                InitialTriggerFire{true, duration_ms, fire_seq, rule_id, kind});
 #endif
 }
 

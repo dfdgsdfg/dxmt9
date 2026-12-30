@@ -108,10 +108,14 @@ class ControlClient:
                     return None
             else:
                 remaining = None
-            ready, _, _ = select.select([self._sock], [], [], remaining)
-            if not ready:
-                return None
-            chunk = self._sock.recv(4096)
+            try:
+                ready, _, _ = select.select([self._sock], [], [], remaining)
+                if not ready:
+                    return None
+                chunk = self._sock.recv(4096)
+            except OSError as exc:
+                self.close()
+                raise ControlError(f"control socket read failed: {exc}") from exc
             if not chunk:
                 self.close()
                 return None

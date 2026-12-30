@@ -683,24 +683,41 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
       }
     }
   }
+  bool stillPendingStagedRef = false;
   if (hasPendingStagedRef) {
     // Materialize any pending staged switch/upload into the exact open chunk
     // (after any CapacityPre flush) before reading producerSeq so the returned
     // clock matches the chunk seq that carries this buffer reference.
     const HRESULT emitHr = maybeEmitInStreamSharedUploadRangesLocked(
         /*allowFlushBeforeDiscard=*/true);
-    if (emitHr != S_OK) {
+    if (FAILED(emitHr)) {
       return false;
     }
     hdr = state.sharedCommandRingHeader.load(std::memory_order_acquire);
     if (!state.sharedCommandRingActive.load(std::memory_order_acquire) || !hdr ||
-        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
+        recorderState_.chunkTransaction.poisoned() ||
+        recorderState_.stateBlockTransaction.isPoisoned()) {
       return false;
+    }
+    if (emitHr == S_FALSE && buffer.valid()) {
+      for (const auto& r : state.peStagedUploadRanges) {
+        if (r.objectId == buffer.identity.objectId && r.generation == buffer.identity.generation) {
+          stillPendingStagedRef = true;
+          break;
+        }
+      }
+      if (stillPendingStagedRef) {
+        const auto* const pendingOwner = semanticBatchOwner();
+        if (pendingOwner && pendingOwner->size() + 1u >= maxPendingCommandRecords()) {
+          return false;
+        }
+      }
     }
   }
   outClock.producerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
   outClock.completedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
-  bool hasOpenChunkStagedRef = state.openChunkStagedUploadOverflow;
+  bool hasOpenChunkStagedRef = state.openChunkStagedUploadOverflow || stillPendingStagedRef;
   if (!hasOpenChunkStagedRef && buffer.valid()) {
     for (const auto& id : state.openChunkStagedUploadBuffers) {
       if (id.objectId == buffer.identity.objectId && id.generation == buffer.identity.generation) {

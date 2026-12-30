@@ -328,6 +328,9 @@ private:
   // Cold sleep/wake, fail-stop, shutdown, and out-of-order completion fallback mutex.
   // Never acquired on steady-state enqueue, dequeue, commit, retire, or recycle.
   mutable std::mutex mutex_;
+  // Innermost leaf mutex serializing waterline advances against fail-stop / failedSeqId
+  // transitions (lock order: mutex_ -> waterlineMutex_; never invokes callbacks).
+  mutable std::mutex waterlineMutex_ DXMT9_ACQUIRED_AFTER(mutex_);
   std::condition_variable admissionCv_, consumerCv_, drainCv_;
   std::array<MpscRingSlot, kSpscRingCapacity> spscRing_{};
   alignas(128) std::atomic<std::uint64_t> spscTail_{0u};

@@ -202,7 +202,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
     std::uint64_t elidedSeq = 0u;
     std::uint64_t elidedDep = 0u;
     if (ops.takePendingZeroWorkElision(elidedSeq, elidedDep)) {
-      (void)completeOrPiggybackZeroWorkSeq(elidedSeq, elidedDep);
+      if (!completeOrPiggybackZeroWorkSeq(elidedSeq, elidedDep)) {
+        completeDirectWireChunk(0, false, 0, false);
+        return false;
+      }
     }
     return true;
   };
@@ -693,7 +696,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
     std::uint64_t elidedSeq = 0u;
     std::uint64_t elidedDep = 0u;
     if (ops.takePendingZeroWorkElision(elidedSeq, elidedDep)) {
-      (void)completeOrPiggybackZeroWorkSeq(elidedSeq, elidedDep);
+      if (!completeOrPiggybackZeroWorkSeq(elidedSeq, elidedDep)) {
+        completeDirectWireChunk(0, false, 0, false);
+        return;
+      }
     }
   }
   (void)flushDeferred();

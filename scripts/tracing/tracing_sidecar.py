@@ -509,6 +509,8 @@ def run_sidecar(
                 try:
                     rc = proc.wait(timeout=(dur_ms / 1000.0) + config.save_timeout_sec)
                     receipt["recorder_returncode"] = rc
+                    if on_recorder_pgid is not None and proc.poll() is not None:
+                        on_recorder_pgid(None)
                 except subprocess.TimeoutExpired:
                     _terminate_group(proc, signal.SIGTERM)
                     try:
@@ -516,6 +518,8 @@ def run_sidecar(
                     except subprocess.TimeoutExpired:
                         _terminate_group(proc, signal.SIGKILL)
                         proc.wait(timeout=3.0)
+                    if on_recorder_pgid is not None and proc.poll() is not None:
+                        on_recorder_pgid(None)
                     receipt["recorder_returncode"] = proc.returncode
                     receipt["status"] = "incomplete"
                     receipt["collector_status"] = "incomplete"
@@ -563,6 +567,8 @@ def run_sidecar(
             try:
                 rc = proc.wait(timeout=config.save_timeout_sec)
                 receipt["recorder_returncode"] = rc
+                if on_recorder_pgid is not None and proc.poll() is not None:
+                    on_recorder_pgid(None)
             except subprocess.TimeoutExpired:
                 _terminate_group(proc, signal.SIGTERM)
                 try:
@@ -570,6 +576,8 @@ def run_sidecar(
                 except subprocess.TimeoutExpired:
                     _terminate_group(proc, signal.SIGKILL)
                     proc.wait(timeout=3.0)
+                if on_recorder_pgid is not None and proc.poll() is not None:
+                    on_recorder_pgid(None)
                 receipt["recorder_returncode"] = proc.returncode
                 receipt["status"] = "incomplete"
                 receipt["collector_status"] = "incomplete"
