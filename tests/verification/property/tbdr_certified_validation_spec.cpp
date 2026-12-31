@@ -728,6 +728,70 @@ int main(int argc, char** argv) {
     bad.replace(gPos, 18u, "G 0 2 1 1 0 1 0 0 ");
     verifyReject(client, bad, 1, "sched_neg_drops_member_stencil_write");
   }
+  {
+    // Negative control 7: reorder across hasInPassClear via EX line.
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 0u, 1u),
+        makeSchedPass(20u, 0u, 1u),
+    };
+    evs[1].hasInPassClear = true;
+    PassReorderPlan swap = makeIdentityReorderPlan(2u);
+    swap.order[0] = 1u;
+    swap.order[1] = 0u;
+    const auto badStr = serializeReorderTraceV1(evs, swap);
+    check(badStr.find("\nEX 1 ") != std::string::npos, "expected EX 1 line for hasInPassClear");
+    verifyReject(client, badStr, 1, "sched_neg_crosses_in_pass_clear");
+  }
+  {
+    // Negative control 8: coalesce distinct NullRt handles via EX line.
+    std::array<ChunkPassDag::DagEvent, 2> evs{};
+    evs[0].kind = ChunkPassDag::EventKind::Pass;
+    evs[0].boundRtHandles[0] = 101u;
+    evs[0].dsHandle = 30u;
+    evs[0].dsOwningTex = 30u;
+    evs[0].usesDepth = true;
+    evs[0].hints.valid = true;
+    evs[1] = evs[0];
+    evs[1].boundRtHandles[0] = 102u;
+    const auto cert = certifyPassSchedule(evs, makeIdentityReorderPlan(2u), IslandSchedulePolicy{});
+    check(cert.groupCount == 2u, "certifyPassSchedule must keep distinct NullRt separate");
+    const auto goodStr = serializeCertifiedScheduleTraceV1(evs, cert);
+    check(goodStr.find("\nEX 0 101 0 0 0\n") != std::string::npos &&
+              goodStr.find("\nEX 0 102 0 0 0\n") != std::string::npos,
+          "expected EX lines for distinct NullRt handles");
+    verifyValid(client, goodStr, 1, "sched_distinct_null_rt_separate");
+    const auto firstG = goodStr.find("G ");
+    check(firstG != std::string::npos, "expected G lines");
+    const std::string bad =
+        goodStr.substr(0u, firstG) + "G 0 2 1 0 1 0 0 0 0 0 0 0 0 0 0 0\n";
+    verifyReject(client, bad, 1, "sched_neg_coalesces_distinct_null_rt");
+  }
+  {
+    // A-H1 regression: non-monotonic 3-stage fusion chain [0,3,1,2,4].
+    const std::array<std::uint16_t, 5> order{0u, 3u, 1u, 2u, 4u};
+    const std::array<std::uint8_t, 1> baseLive{0u};
+    const std::array<std::uint8_t, 1> clmLive{1u};
+    IslandComposeTraceInput in{};
+    in.islandLen = 5u;
+    in.pos = 0u;
+    in.chainLen = 3u;
+    in.candOrig = 3u;
+    in.evDsDiscardMask = 2u;
+    in.order = order;
+    in.baseLiveFlags = baseLive;
+    in.claimedLiveFlags = clmLive;
+    in.claimedHasInvertedTail = true;
+    in.claimedMergedDsDiscardMask = 0u;
+    verifyValid(client, serializeIslandComposeTraceV1(in), 4,
+                "island_non_monotonic_3stage_max_orig_valid");
+    in.candOrig = 1u;
+    in.claimedHasInvertedTail = false;
+    in.claimedMergedDsDiscardMask = 2u;
+    const std::array<std::uint8_t, 1> badLive{0u};
+    in.claimedLiveFlags = badLive;
+    verifyReject(client, serializeIslandComposeTraceV1(in), 4,
+                 "island_non_monotonic_3stage_stale_tail_reject");
+  }
 
   // ── 3. Multi-subpass fusion positive cases ────────────────────────────────
   std::string fusionGoodSample;

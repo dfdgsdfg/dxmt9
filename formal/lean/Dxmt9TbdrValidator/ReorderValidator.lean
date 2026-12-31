@@ -21,7 +21,8 @@ private def dedupAdd (xs : List Nat) (id : Nat) : List Nat :=
   if id == 0 || xs.contains id then xs else id :: xs
 
 def refExtractPassFootprint (ev : DagEventTrace) : PassFootprint :=
-  if ev.kind != .pass || ev.hitQuery || ev.isLookahead || ev.openAtChunkEnd || ev.splitByPerN then
+  if ev.kind != .pass || ev.hitQuery || ev.hasInPassClear || ev.isLookahead ||
+      ev.openAtChunkEnd || ev.splitByPerN then
     { isOpaqueBarrier := true, readsAll := true }
   else
     let (w1, r1) := (List.range 4).foldl (fun (ws, rs) s =>
@@ -87,7 +88,12 @@ def eventAt (events : List DagEventTrace) (idx : Nat) : DagEventTrace :=
   | [] => { kind := .barrier }
 
 def isNonOpaquePassEvent (ev : DagEventTrace) : Bool :=
-  ev.kind == .pass && !ev.hitQuery && !ev.isLookahead && !ev.splitByPerN
+  ev.kind == .pass && !ev.hitQuery && !ev.hasInPassClear && !ev.isLookahead && !ev.splitByPerN
+
+def effectiveBoundRtHandles (ev : DagEventTrace) : List Nat :=
+  (List.range 4).map fun s =>
+    let b := getNatAt ev.boundRtHandles s 0
+    if b != 0 then b else getNatAt ev.rtHandles s 0
 
 def groupsPartitionRangeAux (expectedBegin n : Nat) : List CoalescedGroupTrace → Bool
   | [] => expectedBegin == n
@@ -139,7 +145,7 @@ def groupMembersCoalescible (events : List DagEventTrace) (order : List Nat)
             isNonOpaquePassEvent curEv &&
             (more.isEmpty || !curEv.openAtChunkEnd) &&
             prevOrig < curOrig &&
-            prevEv.rtHandles == curEv.rtHandles &&
+            effectiveBoundRtHandles prevEv == effectiveBoundRtHandles curEv &&
             prevEv.dsHandle == curEv.dsHandle &&
             prevEv.srgbWriteEnable == curEv.srgbWriteEnable &&
             curEv.pendingClearAspects == 0 &&

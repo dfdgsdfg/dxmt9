@@ -187,12 +187,30 @@ std::string serializeDagTraceV1(const ChunkPassDag& dag) {
   return os.str();
 }
 
+void writeEventExtLineIfNeeded(std::ostringstream& os, const ChunkPassDag::DagEvent& ev) {
+  const auto eff = scheduler_detail::effectiveBoundRtHandles(ev);
+  bool diffBound = false;
+  for (std::size_t s = 0u; s < 4u; ++s) {
+    if (eff[s] != ev.rtHandles[s]) {
+      diffBound = true;
+      break;
+    }
+  }
+  if (!ev.hasInPassClear && !diffBound) return;
+  os << "EX " << (ev.hasInPassClear ? 1u : 0u);
+  for (std::size_t s = 0u; s < 4u; ++s) {
+    os << ' ' << eff[s];
+  }
+  os << '\n';
+}
+
 std::string serializeReorderTraceV1(std::span<const ChunkPassDag::DagEvent> events,
                                     const PassReorderPlan& plan) {
   std::ostringstream os;
   os << "REORDER_TRACE_V1\n";
   for (const auto& ev : events) {
     writeEventLine(os, ev);
+    writeEventExtLineIfNeeded(os, ev);
   }
   os << 'O';
   for (std::uint32_t i = 0u; i < plan.count && i < plan.order.size(); ++i) {
@@ -208,6 +226,7 @@ std::string serializeCertifiedScheduleTraceV1(std::span<const ChunkPassDag::DagE
   os << "REORDER_TRACE_V1\n";
   for (const auto& ev : events) {
     writeEventLine(os, ev);
+    writeEventExtLineIfNeeded(os, ev);
   }
   os << 'O';
   for (std::uint32_t i = 0u; i < schedule.eventCount && i < schedule.order.size(); ++i) {

@@ -246,6 +246,14 @@ private def negIslandInvertedTailDropsLive : IslandComposeTrace :=
 theorem neg_island_inverted_tail_drops_color_live :
     (validateIslandComposeWithReason negIslandInvertedTailDropsLive).isOk = false := by decide
 
+private def negIslandNonMonotonicStaleTail : IslandComposeTrace :=
+  { islandLen := 5, pos := 0, chainLen := 3, candOrig := 1, evDsDiscardMask := 2,
+    order := [0, 3, 1, 2, 4], baseLiveFlags := [false], claimedLiveFlags := [false],
+    claimedHasInvertedTail := false, claimedMergedDsDiscardMask := 2 }
+
+theorem neg_island_non_monotonic_3stage_stale_tail :
+    (validateIslandComposeWithReason negIslandNonMonotonicStaleTail).isOk = false := by decide
+
 -- ── 6. Eager Fallback Validator Negative Controls (4) ───────────────────────
 
 private def negEagerNullDsDiscard : EagerFallbackTrace :=
@@ -930,5 +938,31 @@ private def negReorderGrpDropsStencilWrite : ReorderTrace :=
 
 theorem neg_reorder_group_drops_member_stencil_write :
     (validateReorderWithReason negReorderGrpDropsStencilWrite).isOk = false := by decide
+
+private def negReorderCrossesInPassClear : ReorderTrace :=
+  { events := [
+      mkPass 10,
+      { (mkPass 20) with hasInPassClear := true }
+    ]
+    order := [1, 0] }
+
+theorem neg_reorder_crosses_in_pass_clear :
+    (validateReorderWithReason negReorderCrossesInPassClear).isOk = false := by decide
+
+private def negReorderDistinctNullRt : ReorderTrace :=
+  { events := [
+      { kind := .pass, rtHandles := [0, 0, 0, 0], boundRtHandles := [101, 0, 0, 0],
+        dsHandle := 30, dsOwningTex := 30, colorWrittenMask := 0, usesDepth := true },
+      { kind := .pass, rtHandles := [0, 0, 0, 0], boundRtHandles := [102, 0, 0, 0],
+        dsHandle := 30, dsOwningTex := 30, colorWrittenMask := 0, usesDepth := true }
+    ]
+    order := [0, 1]
+    groups := [
+      { gBegin := 0, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 0,
+        claimedUsesDepth := true }
+    ] }
+
+theorem neg_reorder_coalesces_distinct_null_rt :
+    (validateReorderWithReason negReorderDistinctNullRt).isOk = false := by decide
 
 end Dxmt9TbdrValidator

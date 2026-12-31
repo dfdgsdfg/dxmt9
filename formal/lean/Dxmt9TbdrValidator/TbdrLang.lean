@@ -28,6 +28,7 @@ structure TrackedSurfaceTrace where
 structure DagEventTrace where
   kind : DagEventKind := .barrier
   rtHandles : List Nat := [0, 0, 0, 0]
+  boundRtHandles : List Nat := [0, 0, 0, 0]
   rtOwningTex : List Nat := [0, 0, 0, 0]
   dsHandle : Nat := 0
   dsOwningTex : Nat := 0
@@ -53,6 +54,7 @@ structure DagEventTrace where
   writesStencil : Bool := false
   splitByPerN : Bool := false
   hitQuery : Bool := false
+  hasInPassClear : Bool := false
   readsAllTextures : Bool := false
   hasVertexSampledTex : Bool := false
   openAtChunkEnd : Bool := false

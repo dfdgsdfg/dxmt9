@@ -55,14 +55,17 @@ void applyDirectStateTransitionDirtyRules(DirectEncodeState& state, core::Handle
 }
 
 void mergeFusedPassDagHints(PassDagHints& mergedHints, const ChunkPassDag::DagEvent& ev,
-                            bool hasInvertedTail) noexcept {
+                            bool suppressDsDiscard) noexcept {
   if (ev.dsHandle != 0u) {
     mergedHints.passUsesDepth = mergedHints.passUsesDepth || ev.usesDepth;
     mergedHints.passUsesStencil = mergedHints.passUsesStencil || ev.usesStencil;
     mergedHints.passWritesDepth = mergedHints.passWritesDepth || ev.writesDepth;
     mergedHints.passWritesStencil = mergedHints.passWritesStencil || ev.writesStencil;
     mergedHints.dsDiscardMask =
-        generated::mergedFusionDsDiscardMask(hasInvertedTail, ev.hints.dsDiscardMask);
+        generated::mergedFusionDsDiscardMask(suppressDsDiscard, ev.hints.dsDiscardMask);
+  }
+  if (suppressDsDiscard) {
+    mergedHints.dsDiscardMask = 0u;
   }
   mergedHints.readsAllTextures = mergedHints.readsAllTextures || ev.readsAllTextures;
   mergedHints.hasVertexSampledTex = mergedHints.hasVertexSampledTex || ev.hasVertexSampledTex;
@@ -542,7 +545,7 @@ struct DirectMetalEncoder::ChunkSession {
               effHints.dsDiscardMask = 0u;
               effHints.deferDsStore = false;
             }
-          } else if (tbdr && passDs) {
+          } else if (tbdr && passDs && !suppressFallbackDagLookup) {
             const bool perNEnabled = options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                                      options.midChunkCap != 0u;
             const std::uint32_t perNRemaining = perNEnabled && options.midChunkCap > recordsInWindow
@@ -947,9 +950,9 @@ struct DirectMetalEncoder::ChunkSession {
         } else {
           if (curLen >= 2u && !islandHasPureBufferUpload && curHasUpload &&
               (!feeds ||
-               proposeTbdrPassSchedule(allEvents.subspan(islandBegin, curLen),
-                                       PassScheduleMode::Full, canFuse)
-                       .reorderedPassCount > 0u)) {
+               isNonIdentityPlan(proposeTbdrPassSchedule(allEvents.subspan(islandBegin, curLen),
+                                                         PassScheduleMode::Full, canFuse),
+                                 curLen))) {
             break;
           }
           segBeginRec[curLen] = curEv.firstSegmentRecordIndex;
@@ -979,22 +982,16 @@ struct DirectMetalEncoder::ChunkSession {
       // out-of-order replay: in-order pure-buffer uploads remain strictly serial;
       // UMA constant bank and shared UMA_UP islands require a live ring and
       // atomic single-CB retirement (F-BACK-46.12).
-      const bool useReorder =
-          generated::tbdrAllowIslandSchedule(schedPolicy.hasUmaConst, schedPolicy.hasSharedUp,
-                                             schedPolicy.hasInOrderUpload, schedPolicy.hasUmaRing,
-                                             schedPolicy.atomicSingleCb) &&
-          proposal.reorderedPassCount > 0u && verifyPassReorderSafety(islandEvents, proposal);
-      if (proposal.reorderedPassCount > 0u && !useReorder) {
-        proposal = makeIdentityReorderPlan(islandLen);
-      }
+      auto certified = certifyPassOrder(islandEvents, proposal, schedPolicy);
+      const bool useReorder = certified.isReordered;
 
       // Check whether this island contains any feeding pair before linearizing
       // preceding records or touching scratch state.
       bool hasFusionCandidate = false;
       if (canFuse) {
         for (std::uint32_t pos = 0u; pos + 1u < islandLen && !hasFusionCandidate; ++pos) {
-          const auto& prodEv = islandEvents[proposal.order[pos]];
-          const auto& consEv = islandEvents[proposal.order[pos + 1u]];
+          const auto& prodEv = islandEvents[certified.order[pos]];
+          const auto& consEv = islandEvents[certified.order[pos + 1u]];
           hasFusionCandidate = subpassFeedsTexture(prodEv, consEv);
         }
       }
@@ -1260,6 +1257,7 @@ struct DirectMetalEncoder::ChunkSession {
           MultiSubpassFusionPlan bestPlan{};
           std::uint8_t bestLen = 0u;
           bool bestHasInvertedTail = false;
+          bool bestChainNonMonotonic = false;
           std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> bestClears{};
           std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
               bestSamplers{};
@@ -1534,20 +1532,31 @@ struct DirectMetalEncoder::ChunkSession {
               req.stages[sp].clearAspects = curClears[sp].has_value() ? curClears[sp]->aspects : 0u;
               req.stageCount = len;
 
+              std::uint16_t maxOrigInChain = winOrder[pos];
+              bool chainNonMonotonic = false;
+              for (std::uint8_t stIdx = 1u; stIdx < len; ++stIdx) {
+                const std::uint16_t curOrig = winOrder[pos + stIdx];
+                if (curOrig < winOrder[pos + stIdx - 1u]) {
+                  chainNonMonotonic = true;
+                }
+                if (curOrig > maxOrigInChain) {
+                  maxOrigInChain = curOrig;
+                }
+              }
               bool hasInvertedTail = false;
               for (std::uint32_t tp = pos + len; tp < winLen; ++tp) {
-                if (winOrder[tp] < candOrig) {
+                if (winOrder[tp] < maxOrigInChain) {
                   hasInvertedTail = true;
                   break;
                 }
               }
-              const std::uint32_t globalCandEventIdx = winGlobalBase + candOrig;
+              const std::uint32_t globalMaxEventIdx = winGlobalBase + maxOrigInChain;
               for (std::uint8_t stIdx = 0u; stIdx < len; ++stIdx) {
                 for (std::uint8_t s = 0u; s < 4u; ++s) {
                   if (req.stages[stIdx].pass.rtHandles[s] == 0u) continue;
                   const std::uint64_t own = req.stages[stIdx].rts[s].owningTex;
                   const bool live =
-                      hasInvertedTail || passDag_.isColorLiveAfterEvent(globalCandEventIdx, own);
+                      hasInvertedTail || passDag_.isColorLiveAfterEvent(globalMaxEventIdx, own);
                   req.stages[stIdx].rts[s].liveAfterConsumer = live;
                 }
               }
@@ -1557,6 +1566,7 @@ struct DirectMetalEncoder::ChunkSession {
                 bestPlan = candPlan;
                 bestLen = len;
                 bestHasInvertedTail = hasInvertedTail;
+                bestChainNonMonotonic = chainNonMonotonic;
                 bestClears = curClears;
                 bestSamplers = curSamplers;
                 for (std::uint8_t s = 0u; s < 4u; ++s) {
@@ -1590,12 +1600,13 @@ struct DirectMetalEncoder::ChunkSession {
             mergedHints.passWritesDepth = false;
             mergedHints.passWritesStencil = false;
             core::Handle sharedDs{};
+            const bool suppressDsDiscard = bestHasInvertedTail || bestChainNonMonotonic;
             for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
               const auto& ev = winEvents[winOrder[pos + sp]];
               if (ev.dsHandle != 0u) {
                 sharedDs = core::Handle{ev.dsHandle};
               }
-              mergeFusedPassDagHints(mergedHints, ev, bestHasInvertedTail);
+              mergeFusedPassDagHints(mergedHints, ev, suppressDsDiscard);
             }
 
             std::array<std::uint8_t, kMaxFusedSubpasses> stageOverwriteMasks{};
@@ -2003,9 +2014,8 @@ struct DirectMetalEncoder::ChunkSession {
       for (std::uint32_t e = 0u; e < islandLen; ++e) {
         segHasClear[e] = segInfo[e].clear.has_value() || segInfo[e].complexClear;
       }
-      const auto certified = certifyPassSchedule(
-          islandEvents, proposal, schedPolicy, std::span<const bool>(segHasClear.data(), islandLen),
-          canFuse);
+      certifyPassGroups(islandEvents, certified,
+                        std::span<const bool>(segHasClear.data(), islandLen), canFuse);
 
       if (generated::tbdrShouldClosePassBeforeIsland(certified.isReordered) && state_.passOpen) {
         closeWithCarriedHints(Split::Island);

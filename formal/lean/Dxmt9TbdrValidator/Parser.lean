@@ -161,6 +161,17 @@ def parseReorderTraceV1 (lines : List String) : Except String ReorderTrace := do
       match toks with
       | [] => pure ()
       | "E" :: evToks => events := events.push (← parseEventToks evToks)
+      | ["EX", inPassClrS, b0S, b1S, b2S, b3S] =>
+        if events.isEmpty then throw "EX without preceding E line"
+        let inPassClr ← parseBoolE inPassClrS "EX.hasInPassClear"
+        let b0 ← parseNatE b0S "EX.b0"
+        let b1 ← parseNatE b1S "EX.b1"
+        let b2 ← parseNatE b2S "EX.b2"
+        let b3 ← parseNatE b3S "EX.b3"
+        let idx := events.size - 1
+        let prev := events[idx]!
+        events := events.set! idx {
+          prev with hasInPassClear := inPassClr, boundRtHandles := [b0, b1, b2, b3] }
       | "O" :: ordToks =>
         order := ← parseNatList ordToks "O"
         sawOrder := true

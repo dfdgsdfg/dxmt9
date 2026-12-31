@@ -98,8 +98,8 @@ struct PassResourceFootprint {
 
 inline PassResourceFootprint extractPassFootprint(const ChunkPassDag::DagEvent& ev) noexcept {
   PassResourceFootprint fp{};
-  if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.isLookahead ||
-      ev.openAtChunkEnd || ev.splitByPerN) {
+  if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.hasInPassClear ||
+      ev.isLookahead || ev.openAtChunkEnd || ev.splitByPerN) {
     fp.isOpaqueBarrier = true;
     fp.readsAll = true;
     return fp;
@@ -154,8 +154,8 @@ inline bool passesHaveHazard(const PassResourceFootprint& earlier,
 // for hoisting ahead of independent earlier passes (or out from between two passes
 // sharing the same main RT+DS).
 inline bool isShadowOrDepthOnlyPass(const ChunkPassDag::DagEvent& ev) noexcept {
-  if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.readsAllTextures ||
-      ev.isLookahead || ev.openAtChunkEnd || ev.splitByPerN) {
+  if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.hasInPassClear ||
+      ev.readsAllTextures || ev.isLookahead || ev.openAtChunkEnd || ev.splitByPerN) {
     return false;
   }
   std::uint32_t rtCount = 0u;
@@ -191,11 +191,28 @@ inline PassReorderPlan makeIdentityReorderPlan(std::uint32_t n) noexcept {
   return plan;
 }
 
+inline bool isNonIdentityPlan(const PassReorderPlan& plan, std::uint32_t n) noexcept {
+  if (plan.count != n) return false;
+  for (std::uint32_t i = 0u; i < n; ++i) {
+    if (plan.order[i] != i) return true;
+  }
+  return false;
+}
+
 namespace scheduler_detail {
 
 inline bool isNonOpaquePassEvent(const ChunkPassDag::DagEvent& ev) noexcept {
-  return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.isLookahead &&
-         !ev.splitByPerN;
+  return ev.kind == ChunkPassDag::EventKind::Pass && !ev.hitQuery && !ev.hasInPassClear &&
+         !ev.isLookahead && !ev.splitByPerN;
+}
+
+inline std::array<std::uint64_t, 4> effectiveBoundRtHandles(
+    const ChunkPassDag::DagEvent& ev) noexcept {
+  std::array<std::uint64_t, 4> out{};
+  for (std::size_t s = 0u; s < out.size(); ++s) {
+    out[s] = (ev.boundRtHandles[s] != 0u) ? ev.boundRtHandles[s] : ev.rtHandles[s];
+  }
+  return out;
 }
 
 inline bool sameRtDsSrgbTargets(const ChunkPassDag::DagEvent& a,
@@ -203,7 +220,7 @@ inline bool sameRtDsSrgbTargets(const ChunkPassDag::DagEvent& a,
   if (a.kind != ChunkPassDag::EventKind::Pass || b.kind != ChunkPassDag::EventKind::Pass) {
     return false;
   }
-  return a.rtHandles == b.rtHandles && a.dsHandle == b.dsHandle &&
+  return effectiveBoundRtHandles(a) == effectiveBoundRtHandles(b) && a.dsHandle == b.dsHandle &&
          a.srgbWriteEnable == b.srgbWriteEnable;
 }
 
@@ -212,7 +229,7 @@ inline bool sameRtDsTargetsOnly(const ChunkPassDag::DagEvent& a,
   if (a.kind != ChunkPassDag::EventKind::Pass || b.kind != ChunkPassDag::EventKind::Pass) {
     return false;
   }
-  return a.rtHandles == b.rtHandles && a.dsHandle == b.dsHandle;
+  return effectiveBoundRtHandles(a) == effectiveBoundRtHandles(b) && a.dsHandle == b.dsHandle;
 }
 
 struct AttachmentOwnerSet {
@@ -727,10 +744,9 @@ inline CertifiedPhysicalPassGroup synthesizePhysicalGroupHints(
   return grp;
 }
 
-inline CertifiedPassSchedule certifyPassSchedule(
-    std::span<const ChunkPassDag::DagEvent> events, const PassReorderPlan& proposal,
-    const IslandSchedulePolicy& policy, std::span<const bool> segHasClearBits = {},
-    bool fusionEnabled = true) noexcept {
+inline CertifiedPassSchedule certifyPassOrder(std::span<const ChunkPassDag::DagEvent> events,
+                                              const PassReorderPlan& proposal,
+                                              const IslandSchedulePolicy& policy) noexcept {
   const std::uint32_t n =
       static_cast<std::uint32_t>(std::min<std::size_t>(events.size(), PassReorderPlan::kMaxEvents));
   CertifiedPassSchedule out{};
@@ -740,17 +756,7 @@ inline CertifiedPassSchedule certifyPassSchedule(
   }
   if (n == 0u) return out;
 
-  bool proposalDiffers = (proposal.count == n);
-  if (proposalDiffers) {
-    proposalDiffers = false;
-    for (std::uint32_t i = 0u; i < n; ++i) {
-      if (proposal.order[i] != i) {
-        proposalDiffers = true;
-        break;
-      }
-    }
-  }
-
+  const bool proposalDiffers = isNonIdentityPlan(proposal, n);
   const bool policyAllows = generated::tbdrAllowIslandSchedule(
       policy.hasUmaConst, policy.hasSharedUp, policy.hasInOrderUpload, policy.hasUmaRing,
       policy.atomicSingleCb);
@@ -759,13 +765,36 @@ inline CertifiedPassSchedule certifyPassSchedule(
       out.order[i] = proposal.order[i];
     }
     out.isReordered = true;
-    out.hoistedShadowPassCount = proposal.hoistedPassCount;
-    out.reorderedPassCount = proposal.reorderedPassCount;
-    out.fusionUnlockedPairCount = proposal.fusionUnlockedPairCount;
+    // Compute telemetry strictly from the verified permutation rather than
+    // trusting counters populated by the untrusted scheduler proposal.
+    for (std::uint32_t p = 0u; p < n; ++p) {
+      const std::uint16_t orig = out.order[p];
+      if (orig != p) ++out.reorderedPassCount;
+      if (isShadowOrDepthOnlyPass(events[orig]) && p < orig) {
+        ++out.hoistedShadowPassCount;
+      }
+      if (p + 1u < n) {
+        const std::uint16_t nextOrig = out.order[p + 1u];
+        if (orig + 1u != nextOrig && subpassFeedsTexture(events[orig], events[nextOrig])) {
+          ++out.fusionUnlockedPairCount;
+        }
+      }
+    }
   }
+  return out;
+}
+
+inline void certifyPassGroups(std::span<const ChunkPassDag::DagEvent> events,
+                              CertifiedPassSchedule& out,
+                              std::span<const bool> segHasClearBits = {},
+                              bool fusionEnabled = true) noexcept {
+  const std::uint32_t n = out.eventCount;
+  out.groupCount = 0u;
+  out.coalescedSplitCount = 0u;
+  if (n == 0u) return;
 
   auto hasClearAt = [&](std::uint16_t origIdx) noexcept -> bool {
-    if (events[origIdx].pendingClearAspects != 0u) return true;
+    if (events[origIdx].pendingClearAspects != 0u || events[origIdx].hasInPassClear) return true;
     return origIdx < segHasClearBits.size() && segHasClearBits[origIdx];
   };
 
@@ -791,9 +820,6 @@ inline CertifiedPassSchedule certifyPassSchedule(
             fusionEnabled &&
             (subpassFeedsTexture(prevEv, curEv) ||
              (gEnd + 1u < n && subpassFeedsTexture(curEv, events[ord[gEnd + 1u]])));
-        // Also keep a singleton producer separate when `prevEv` feeds `curEv`
-        // (already covered above). Wait: keep `prevEv` separate from `curEv` if
-        // `gEnd - 1 == gBegin` and `prevEv` feeds `curEv`, so fusion sees both.
         if (!generated::tbdrCanCoalesceScheduledPair(
                 prevValid, curValid, scheduler_detail::sameRtDsTargetsOnly(prevEv, curEv),
                 prevEv.srgbWriteEnable == curEv.srgbWriteEnable, prevOrig < curOrig,
@@ -822,6 +848,14 @@ inline CertifiedPassSchedule certifyPassSchedule(
     out.coalescedSplitCount =
         (idGroupCount > out.groupCount) ? (idGroupCount - out.groupCount) : 0u;
   }
+}
+
+inline CertifiedPassSchedule certifyPassSchedule(
+    std::span<const ChunkPassDag::DagEvent> events, const PassReorderPlan& proposal,
+    const IslandSchedulePolicy& policy, std::span<const bool> segHasClearBits = {},
+    bool fusionEnabled = true) noexcept {
+  auto out = certifyPassOrder(events, proposal, policy);
+  certifyPassGroups(events, out, segHasClearBits, fusionEnabled);
   return out;
 }
 

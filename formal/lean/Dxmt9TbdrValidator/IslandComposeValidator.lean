@@ -51,8 +51,12 @@ def expectedCarriedMask (passOpen : Bool) (openedPasses : Nat) (hintsValid : Boo
   else
     explicitMask
 
-def computeHasInvertedTail (order : List Nat) (startPos candOrig : Nat) : Bool :=
-  (order.drop startPos).any (fun orig => orig < candOrig)
+def maxOrigInSlice (order : List Nat) (pos chainLen : Nat) : Nat :=
+  ((order.drop pos).take chainLen).foldl Nat.max 0
+
+def computeHasInvertedTail (order : List Nat) (pos chainLen : Nat) : Bool :=
+  let maxOrig := maxOrigInSlice order pos chainLen
+  (order.drop (pos + chainLen)).any (fun orig => orig < maxOrig)
 
 def expectedMergedDsDiscardMask (hasInvertedTail : Bool) (evMask : Nat) : Nat :=
   if hasInvertedTail then 0 else evMask
@@ -77,7 +81,9 @@ def validateIslandComposeWithReason (tr : IslandComposeTrace) : Except String Un
     throw s!"island_compose: order length mismatch ({tr.order.length} != {tr.islandLen})"
   if tr.pos + tr.chainLen > tr.islandLen then
     throw s!"island_compose: chain slice out of bounds ({tr.pos}+{tr.chainLen} > {tr.islandLen})"
-  let expInv := computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig
+  if tr.chainLen > 0 && tr.candOrig != maxOrigInSlice tr.order tr.pos tr.chainLen then
+    throw s!"island_compose: candOrig mismatch (expected {maxOrigInSlice tr.order tr.pos tr.chainLen}, got {tr.candOrig})"
+  let expInv := computeHasInvertedTail tr.order tr.pos tr.chainLen
   if tr.claimedHasInvertedTail != expInv then
     throw s!"island_compose: invertedTail mismatch (expected {expInv}, got {tr.claimedHasInvertedTail})"
   let expMerged := expectedMergedDsDiscardMask expInv tr.evDsDiscardMask
@@ -104,10 +110,11 @@ private theorem islandCompose_pass_all (tr : IslandComposeTrace)
       tr.explicitColor tr.hintColor tr.pendingColor ∧
     tr.order.length = tr.islandLen ∧
     tr.pos + tr.chainLen ≤ tr.islandLen ∧
-    tr.claimedHasInvertedTail = computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig ∧
+    (tr.chainLen > 0 → tr.candOrig = maxOrigInSlice tr.order tr.pos tr.chainLen) ∧
+    tr.claimedHasInvertedTail = computeHasInvertedTail tr.order tr.pos tr.chainLen ∧
     tr.claimedMergedDsDiscardMask = expectedMergedDsDiscardMask
-      (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig) tr.evDsDiscardMask ∧
-    checkLiveFlagsMatch (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig)
+      (computeHasInvertedTail tr.order tr.pos tr.chainLen) tr.evDsDiscardMask ∧
+    checkLiveFlagsMatch (computeHasInvertedTail tr.order tr.pos tr.chainLen)
       tr.baseLiveFlags tr.claimedLiveFlags = true := by
   unfold validateIslandComposeWithReason at h
   change (if tr.claimedBlockerOrd != expectedBlockerOrd tr.hasPrefixQuery tr.hasUmaBank tr.hasUmaRing
@@ -122,12 +129,14 @@ private theorem islandCompose_pass_all (tr : IslandComposeTrace)
     then _ else
     if tr.pos + tr.chainLen > tr.islandLen
     then _ else
-    if tr.claimedHasInvertedTail != computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig
+    if tr.chainLen > 0 && tr.candOrig != maxOrigInSlice tr.order tr.pos tr.chainLen
+    then _ else
+    if tr.claimedHasInvertedTail != computeHasInvertedTail tr.order tr.pos tr.chainLen
     then _ else
     if tr.claimedMergedDsDiscardMask != expectedMergedDsDiscardMask
-         (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig) tr.evDsDiscardMask
+         (computeHasInvertedTail tr.order tr.pos tr.chainLen) tr.evDsDiscardMask
     then _ else
-    if !checkLiveFlagsMatch (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig)
+    if !checkLiveFlagsMatch (computeHasInvertedTail tr.order tr.pos tr.chainLen)
          tr.baseLiveFlags tr.claimedLiveFlags
     then _ else Except.ok ()) = Except.ok () at h
   by_cases h1 : tr.claimedBlockerOrd != expectedBlockerOrd tr.hasPrefixQuery tr.hasUmaBank tr.hasUmaRing
@@ -147,18 +156,25 @@ private theorem islandCompose_pass_all (tr : IslandComposeTrace)
   by_cases h5 : tr.pos + tr.chainLen > tr.islandLen
   · rw [ite_eq_left h5] at h; cases h
   rw [ite_eq_right h5] at h
-  by_cases h6 : tr.claimedHasInvertedTail != computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig
+  by_cases h5b : (tr.chainLen > 0 && tr.candOrig != maxOrigInSlice tr.order tr.pos tr.chainLen) = true
+  · rw [ite_eq_left h5b] at h; cases h
+  rw [ite_eq_right h5b] at h
+  by_cases h6 : tr.claimedHasInvertedTail != computeHasInvertedTail tr.order tr.pos tr.chainLen
   · rw [ite_eq_left h6] at h; cases h
   rw [ite_eq_right h6] at h
   by_cases h7 : tr.claimedMergedDsDiscardMask != expectedMergedDsDiscardMask
-      (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig) tr.evDsDiscardMask
+      (computeHasInvertedTail tr.order tr.pos tr.chainLen) tr.evDsDiscardMask
   · rw [ite_eq_left h7] at h; cases h
   rw [ite_eq_right h7] at h
-  by_cases h8 : !checkLiveFlagsMatch (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig)
+  by_cases h8 : !checkLiveFlagsMatch (computeHasInvertedTail tr.order tr.pos tr.chainLen)
       tr.baseLiveFlags tr.claimedLiveFlags
   · rw [ite_eq_left h8] at h; cases h
-  simp only [bne_iff_ne, ne_eq, Decidable.not_not, Nat.not_lt, Bool.not_eq_true'] at h1 h2 h3 h4 h5 h6 h7 h8
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, by cases hb : checkLiveFlagsMatch (computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig) tr.baseLiveFlags tr.claimedLiveFlags <;> simp_all⟩
+  simp only [bne_iff_ne, ne_eq, Decidable.not_not, Nat.not_lt, Bool.not_eq_true',
+             Bool.and_eq_true, decide_eq_true_eq, not_and] at h1 h2 h3 h4 h5 h5b h6 h7 h8
+  refine ⟨h1, h2, h3, h4, h5, ?_, h6, h7, ?_⟩
+  · intro hPos
+    exact h5b hPos
+  · cases hb : checkLiveFlagsMatch (computeHasInvertedTail tr.order tr.pos tr.chainLen) tr.baseLiveFlags tr.claimedLiveFlags <;> simp_all
 
 theorem validateIslandCompose_carried_ds_eq (tr : IslandComposeTrace)
     (h : validateIslandComposeWithReason tr = .ok ()) :
@@ -176,8 +192,8 @@ theorem validateIslandCompose_merged_ds_zero_on_inverted_tail (tr : IslandCompos
     (h : validateIslandComposeWithReason tr = .ok ())
     (hInv : tr.claimedHasInvertedTail = true) :
     tr.claimedMergedDsDiscardMask = 0 := by
-  have ⟨_, _, _, _, _, hInvEq, hMergedEq, _⟩ := islandCompose_pass_all tr h
-  have hExp : computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig = true := by
+  have ⟨_, _, _, _, _, _, hInvEq, hMergedEq, _⟩ := islandCompose_pass_all tr h
+  have hExp : computeHasInvertedTail tr.order tr.pos tr.chainLen = true := by
     rw [← hInvEq, hInv]
   simp [expectedMergedDsDiscardMask, hExp] at hMergedEq
   exact hMergedEq
@@ -187,8 +203,8 @@ theorem validateIslandCompose_inverted_tail_forces_live (tr : IslandComposeTrace
     (hInv : tr.claimedHasInvertedTail = true)
     (b c : Bool) (hMem : (b, c) ∈ tr.baseLiveFlags.zip tr.claimedLiveFlags) :
     c = true := by
-  have ⟨_, _, _, _, _, hInvEq, _, hLiveOk⟩ := islandCompose_pass_all tr h
-  have hExp : computeHasInvertedTail tr.order (tr.pos + tr.chainLen) tr.candOrig = true := by
+  have ⟨_, _, _, _, _, _, hInvEq, _, hLiveOk⟩ := islandCompose_pass_all tr h
+  have hExp : computeHasInvertedTail tr.order tr.pos tr.chainLen = true := by
     rw [← hInvEq, hInv]
   simp only [checkLiveFlagsMatch, Bool.and_eq_true, List.all_eq_true] at hLiveOk
   have hPair := hLiveOk.2 (b, c) hMem

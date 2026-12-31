@@ -29,6 +29,8 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_reorder_group_coalesces_across_clear
 #print axioms Dxmt9TbdrValidator.neg_reorder_group_coalesces_self_raw_feedback
 #print axioms Dxmt9TbdrValidator.neg_reorder_group_drops_member_stencil_write
+#print axioms Dxmt9TbdrValidator.neg_reorder_crosses_in_pass_clear
+#print axioms Dxmt9TbdrValidator.neg_reorder_coalesces_distinct_null_rt
 #print axioms Dxmt9TbdrValidator.validateFusion_never_elides_live_attachment
 #print axioms Dxmt9TbdrValidator.validateFusion_elided_subset_consumed_tile
 #print axioms Dxmt9TbdrValidator.validateFusion_no_war_or_ds_alias
@@ -71,6 +73,7 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_island_carried_hints_after_pass_opened
 #print axioms Dxmt9TbdrValidator.neg_island_inverted_tail_keeps_ds_discard
 #print axioms Dxmt9TbdrValidator.neg_island_inverted_tail_drops_color_live
+#print axioms Dxmt9TbdrValidator.neg_island_non_monotonic_3stage_stale_tail
 #print axioms Dxmt9TbdrValidator.neg_eager_null_ds_discards
 #print axioms Dxmt9TbdrValidator.neg_eager_color_bit_in_ds_discard
 #print axioms Dxmt9TbdrValidator.neg_eager_query_claims_decided

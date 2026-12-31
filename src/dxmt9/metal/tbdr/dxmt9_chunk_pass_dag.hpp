@@ -19,10 +19,11 @@ namespace dxmt9::direct_wire {
 
 namespace detail {
 constexpr std::array<std::uint64_t, 4> makeDagRelevantRsMask() noexcept {
-  constexpr std::array<std::uint32_t, 18> kRelevantStates{
+  constexpr std::array<std::uint32_t, 19> kRelevantStates{
       core::RS_Z_ENABLE,
       core::RS_Z_WRITE_ENABLE,
       core::RS_Z_FUNC,
+      core::RS_CULL_MODE,
       core::RS_STENCIL_ENABLE,
       core::RS_STENCIL_WRITEMASK,
       core::RS_STENCIL_FAIL,
@@ -140,6 +141,9 @@ public:
     std::uint32_t firstSegmentRecordIndex = kInvalidIndex;
     std::uint32_t endSegmentRecordIndex = 0u;
     std::array<std::uint64_t, 4> rtHandles{};
+    // Preserves raw bound RT handles (including Format::NullRt where owningTex == 0)
+    // solely for target-equality checks in pass scheduling/coalescing.
+    std::array<std::uint64_t, 4> boundRtHandles{};
     std::array<std::uint64_t, 4> rtOwningTex{};
     std::uint64_t dsHandle = 0u;
     std::uint64_t dsOwningTex = 0u;
@@ -472,6 +476,7 @@ public:
       bool zEnable = false;
       bool zWriteEnable = false;
       std::uint32_t zFunc = 0u;
+      std::uint32_t cullMode = 0u;
       bool stencilEnable = false;
       std::uint32_t stencilWriteMask = 0u;
       std::uint32_t stencilFail = 0u;
@@ -529,6 +534,7 @@ public:
     st.zEnable = initialState.renderStates[core::RS_Z_ENABLE] != 0u;
     st.zWriteEnable = initialState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
     st.zFunc = initialState.renderStates[core::RS_Z_FUNC];
+    st.cullMode = initialState.renderStates[core::RS_CULL_MODE];
     st.stencilEnable = initialState.renderStates[core::RS_STENCIL_ENABLE] != 0u;
     st.stencilWriteMask = initialState.renderStates[core::RS_STENCIL_WRITEMASK];
     st.stencilFail = initialState.renderStates[core::RS_STENCIL_FAIL];
@@ -583,7 +589,8 @@ public:
     auto drawWritesStencil = [&]() noexcept -> bool {
       return drawWritesStencilState(st.stencilEnable, st.stencilWriteMask, st.stencilFail,
                                     st.stencilZFail, st.stencilPass, st.twoSidedStencil,
-                                    st.ccwStencilFail, st.ccwStencilZFail, st.ccwStencilPass);
+                                    st.ccwStencilFail, st.ccwStencilZFail, st.ccwStencilPass,
+                                    st.cullMode);
     };
     auto computeBoundRtMask = [&]() noexcept -> std::uint8_t {
       std::uint8_t mask = 0u;
@@ -623,6 +630,7 @@ public:
       for (std::size_t s = 0u; s < initialState.openRts.size(); ++s) {
         const auto openRt = initialState.openRts[s];
         if (!openRt) continue;
+        preEv.boundRtHandles[s] = openRt.value;
         const std::uint64_t id = resolveOwningTexId(openRt);
         if (id == 0u) continue;
         preEv.rtHandles[s] = openRt.value;
@@ -903,6 +911,10 @@ public:
                       break;
                     case core::RS_Z_FUNC:
                       st.zFunc = rs.value;
+                      break;
+                    case core::RS_CULL_MODE:
+                      st.cullMode = rs.value;
+                      stencilChanged = true;
                       break;
                     case core::RS_STENCIL_ENABLE:
                       st.stencilEnable = (rs.value != 0u);
@@ -1229,6 +1241,7 @@ public:
               ActivePassWriteTextures writes{};
               for (std::size_t s = 0u; s < st.rts.size(); ++s) {
                 if (!st.rts[s]) continue;
+                passEv.boundRtHandles[s] = st.rts[s].value;
                 const std::uint64_t id = resolveOwningTexId(st.rts[s]);
                 if (id == 0u) continue;
                 passEv.rtHandles[s] = st.rts[s].value;
@@ -1913,7 +1926,8 @@ private:
   };
 
   static_assert(core::RS_Z_ENABLE < 256u && core::RS_Z_WRITE_ENABLE < 256u &&
-                core::RS_Z_FUNC < 256u && core::RS_STENCIL_ENABLE < 256u &&
+                core::RS_Z_FUNC < 256u && core::RS_CULL_MODE < 256u &&
+                core::RS_STENCIL_ENABLE < 256u &&
                 core::RS_STENCIL_WRITEMASK < 256u && core::RS_STENCIL_FAIL < 256u &&
                 core::RS_STENCIL_ZFAIL < 256u && core::RS_STENCIL_PASS < 256u &&
                 core::RS_TWO_SIDED_STENCIL_MODE < 256u && core::RS_STENCIL_CCW_FAIL < 256u &&

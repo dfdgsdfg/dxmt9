@@ -821,7 +821,12 @@ std::uint32_t runIslandComposeMode(const Dxmt9TbdrChunkCommand& cmd, Dxmt9TbdrCh
   const std::uint32_t pos = rng.nextU32(islandLen - 1u);
   const std::uint32_t maxChain = islandLen - pos;
   const std::uint32_t chainLen = 1u + rng.nextU32(maxChain);
-  const std::uint32_t candOrig = order[pos + chainLen - 1u];
+  std::uint32_t candOrig = order[pos];
+  for (std::uint32_t s = 1u; s < chainLen; ++s) {
+    if (order[pos + s] > candOrig) {
+      candOrig = order[pos + s];
+    }
+  }
   bool hasInvTail = false;
   for (std::uint32_t tp = pos + chainLen; tp < islandLen; ++tp) {
     if (order[tp] < candOrig) {
