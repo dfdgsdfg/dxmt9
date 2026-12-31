@@ -70,6 +70,7 @@ public:
     out.discardedStencilStores = passLoweringDiscardedStencil_.load(std::memory_order_relaxed);
     out.hoistedShadowPasses = passLoweringHoistedShadows_.load(std::memory_order_relaxed);
     out.coalescedSplitPasses = passLoweringCoalescedSplits_.load(std::memory_order_relaxed);
+    out.reorderedPasses = passLoweringReorderedPasses_.load(std::memory_order_relaxed);
     out.fusedSubpasses = passLoweringFusedSubpasses_.load(std::memory_order_relaxed);
     out.elidedSubpassStores = passLoweringElidedSubpassStores_.load(std::memory_order_relaxed);
     out.subpassBlockedUmaConstIslands =
@@ -94,6 +95,7 @@ public:
     passLoweringDiscardedStencil_.store(0u, std::memory_order_relaxed);
     passLoweringHoistedShadows_.store(0u, std::memory_order_relaxed);
     passLoweringCoalescedSplits_.store(0u, std::memory_order_relaxed);
+    passLoweringReorderedPasses_.store(0u, std::memory_order_relaxed);
     passLoweringFusedSubpasses_.store(0u, std::memory_order_relaxed);
     passLoweringElidedSubpassStores_.store(0u, std::memory_order_relaxed);
     passLoweringSubpassBlockedUmaConst_.store(0u, std::memory_order_relaxed);
@@ -330,6 +332,7 @@ private:
   std::atomic<std::uint64_t> passLoweringDiscardedStencil_{0u};
   std::atomic<std::uint64_t> passLoweringHoistedShadows_{0u};
   std::atomic<std::uint64_t> passLoweringCoalescedSplits_{0u};
+  std::atomic<std::uint64_t> passLoweringReorderedPasses_{0u};
   std::atomic<std::uint64_t> passLoweringFusedSubpasses_{0u};
   std::atomic<std::uint64_t> passLoweringElidedSubpassStores_{0u};
   std::atomic<std::uint64_t> passLoweringSubpassBlockedUmaConst_{0u};

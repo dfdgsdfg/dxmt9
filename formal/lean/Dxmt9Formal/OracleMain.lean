@@ -135,6 +135,35 @@ private def handleLine (st : OracleState) (line : String) :
           (st, some s!"{subpassGateToNat g} {bool01 h}")
         | _, _, _, _, _ => (st, some "error bad_args")
       else (st, some "error bad_args")
+    | "pass_schedule_gate" =>
+      if toks.size == 6 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!,
+              parseNat? toks[4]!, parseNat? toks[5]! with
+        | some hu, some hs, some hup, some hr, some hat =>
+          let ok := Dxmt9Pass.allowIslandSchedule (hu != 0) (hs != 0) (hup != 0) (hr != 0) (hat != 0)
+          (st, some (bool01 ok))
+        | _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_coalesce_pair" =>
+      if toks.size == 9 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]!, parseNat? toks[7]!, parseNat? toks[8]! with
+        | some pv, some cv, some stg, some ss, some oi, some cc, some sr, some cf =>
+          let ok := Dxmt9Pass.canCoalesceScheduledPair
+            (pv != 0) (cv != 0) (stg != 0) (ss != 0) (oi != 0) (cc != 0) (sr != 0) (cf != 0)
+          (st, some (bool01 ok))
+        | _, _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
+    | "pass_group_store_hints" =>
+      if toks.size == 8 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,
+              parseNat? toks[5]!, parseNat? toks[6]!, parseNat? toks[7]! with
+        | some gv, some inv, some tcd, some tdd, some tdfc, some tdfd, some topen =>
+          let h := Dxmt9Pass.finalizeGroupStoreHints
+            (gv != 0) (inv != 0) tcd tdd tdfc (tdfd != 0) (topen != 0)
+          (st, some s!"{h.colorDiscardMask} {h.dsDiscardMask} {h.deferColorStoreMask} {bool01 h.deferDsStore} {bool01 h.openAtChunkEnd}")
+        | _, _, _, _, _, _, _ => (st, some "error bad_args")
+      else (st, some "error bad_args")
     | "pass_pair_gate" =>
       if toks.size == 8 then
         match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]!, parseNat? toks[4]!,

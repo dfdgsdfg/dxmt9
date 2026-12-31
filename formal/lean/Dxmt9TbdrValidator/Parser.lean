@@ -154,6 +154,7 @@ def parseReorderTraceV1 (lines : List String) : Except String ReorderTrace := do
     if hdr != "REORDER_TRACE_V1" then throw s!"expected REORDER_TRACE_V1, got '{hdr}'"
     let mut events : Array DagEventTrace := #[]
     let mut order : List Nat := []
+    let mut groups : Array CoalescedGroupTrace := #[]
     let mut sawOrder := false
     for ln in rest do
       let toks := splitToks ln
@@ -163,9 +164,33 @@ def parseReorderTraceV1 (lines : List String) : Except String ReorderTrace := do
       | "O" :: ordToks =>
         order := ← parseNatList ordToks "O"
         sawOrder := true
+      | "G" :: gBeginS :: gEndS :: validS :: colWrS :: useDS :: useSS :: wrDS :: wrSS ::
+        readsAllS :: hasVsS :: colDiscS :: dsDiscS :: defColS :: defDsS :: openEndS ::
+        numSampS :: sampToks =>
+        let numSamp ← parseNatE numSampS "G.numSamp"
+        if sampToks.length != numSamp then
+          throw s!"G.sampledTexIds count mismatch: expected {numSamp}, got {sampToks.length}"
+        groups := groups.push {
+          gBegin := ← parseNatE gBeginS "G.gBegin"
+          gEnd := ← parseNatE gEndS "G.gEnd"
+          claimedValid := ← parseBoolE validS "G.valid"
+          claimedColorWrittenMask := ← parseNatE colWrS "G.colWr"
+          claimedUsesDepth := ← parseBoolE useDS "G.useD"
+          claimedUsesStencil := ← parseBoolE useSS "G.useS"
+          claimedWritesDepth := ← parseBoolE wrDS "G.wrD"
+          claimedWritesStencil := ← parseBoolE wrSS "G.wrS"
+          claimedReadsAll := ← parseBoolE readsAllS "G.readsAll"
+          claimedHasVertexSampled := ← parseBoolE hasVsS "G.hasVs"
+          claimedColorDiscardMask := ← parseNatE colDiscS "G.colDisc"
+          claimedDsDiscardMask := ← parseNatE dsDiscS "G.dsDisc"
+          claimedDeferColorStoreMask := ← parseNatE defColS "G.defCol"
+          claimedDeferDsStore := ← parseBoolE defDsS "G.defDs"
+          claimedOpenAtChunkEnd := ← parseBoolE openEndS "G.openEnd"
+          claimedSampledTexIds := ← parseNatList sampToks "G.samp"
+        }
       | _ => throw s!"unexpected REORDER line: {ln}"
     if !sawOrder then throw "missing O line in REORDER_TRACE_V1"
-    pure { events := events.toList, order := order }
+    pure { events := events.toList, order := order, groups := groups.toList }
   | [] => throw "empty REORDER trace"
 
 private def setListAt {α : Type} (xs : List α) (i : Nat) (v : α) : List α :=

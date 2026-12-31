@@ -2916,6 +2916,7 @@ int main() {
     auto run28a = [&](PassLoweringMode mode) -> SceneOutput {
       ModeFixture f(mode);
       D9CSurface* scratch = f.createRt();
+      D9CSurface* scratch2 = f.createRt();
       D9CShader* vs = f.createVertexShader(makeVs3ColMajorMat4ZwBeforeXy());
       D9CShader* psSolid = f.createPixelShader(makePs3SolidColor(0.1f, 0.8f, 0.3f, 1.0f));
       D9CVertexDecl* decl = f.createVertexDecl(pos2UvDecl);
@@ -2924,9 +2925,12 @@ int main() {
       // Pass 0: write half-width red to backbuffer (not fullscreen).
       emitBindTargets(w, f.backbuffer, nullptr, baseRs);
       emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xffff2222u);
-      // Pass 1: write half-width blue to scratch (splits pass without sampling backbuffer).
+      // Pass 1: write half-width blue to scratch, followed by a non-pass
+      // StretchRect(scratch -> scratch2) island boundary that does not touch
+      // backbuffer liveness so clustering keeps Pass 0 and Pass 2 separate.
       emitBindTargets(w, scratch, nullptr, baseRs);
       emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xff2222ffu);
+      emitStretchRect(w, scratch, scratch2);
       // Pass 2: NO Clear! Fullscreen ColMajorMat4 FLOAT2 overwrite on backbuffer.
       emitBindProgVs(w, {f.backbuffer, nullptr, nullptr, nullptr}, {}, vs, psSolid, decl, baseRs);
       emitFsTri(w);
@@ -3479,6 +3483,373 @@ int main() {
     check(tbdr31b.stats.elidedSubpassStores == 1u, "scene31b TBDR elided intermediate RT store");
     check(tbdr31b.stats.fullscreenOverwriteDontCareLoads == 1u,
           "scene31b TBDR expected fullscreenOverwriteDontCareLoads == 1 on un-cleared backbuffer");
+  }
+
+  // Scene 32 (F-BACK-46.12): Interleaved independent Color RT clustering (A1, B1, A2, B2, A3, B3).
+  // TBDR clusters same-target passes into [A1+A2+A3, B1+B2+B3, Composite] (3 passes vs 7).
+  {
+    auto run32 = [&](PassLoweringMode mode) -> SceneOutput {
+      ModeFixture f(mode);
+      const auto rtA = f.createRtTexture();
+      const auto rtB = f.createRtTexture();
+      D9CShader* psComp = f.createPixelShader(makePs3DualSampleMul());
+      const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+          {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      };
+      // Chunk 1: pre-clear rtA and rtB so Chunk 2 has zero pending clears on A1..B3.
+      {
+        Wire init;
+        emitBindFusedPassState(init, {rtA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 1u, 0xff406080u);
+        emitBindFusedPassState(init, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 1u, 0xff305070u);
+        f.submit(init);
+      }
+      // Chunk 2: alternating independent Color RT writes (no trailing consumer
+      // in the same chunk so fusionEdge does not hold B3 out of clustering).
+      Wire w;
+      emitBindFusedPassState(w, {rtA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitDrawQuad(w, 0, 0, 10, kSize, 0.5f, 0xffe04020u);
+      emitBindFusedPassState(w, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitDrawQuad(w, 0, 0, 10, kSize, 0.5f, 0xff40e080u);
+
+      emitBindFusedPassState(w, {rtA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitDrawQuad(w, 10, 0, 21, kSize, 0.5f, 0xff20c0e0u);
+      emitBindFusedPassState(w, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitDrawQuad(w, 10, 0, 21, kSize, 0.5f, 0xffe0a040u);
+
+      emitBindFusedPassState(w, {rtA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitDrawQuad(w, 21, 0, kSize, kSize, 0.5f, 0xff8040f0u);
+      emitBindFusedPassState(w, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitDrawQuad(w, 21, 0, kSize, kSize, 0.5f, 0xffc0e030u);
+      f.submit(w);
+
+      // Chunk 3: composite both clustered render targets into backbuffer.
+      Wire comp;
+      emitBindFusedPassState(comp, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                             {rtA.tex, rtB.tex, nullptr, nullptr}, psComp, 0x144u, baseRs);
+      emitClear(comp, 1u, 0xff000000u);
+      emitDrawQuadUv(comp, 0.5f, 0xffffffffu);
+      f.submit(comp);
+      return {f.readback(f.backbuffer), f.stats()};
+    };
+    const auto cons32 = run32(PassLoweringMode::Conservative);
+    const auto tbdr32 = run32(PassLoweringMode::Tbdr);
+    checkExactParity("scene32-interleaved-color-rt-clustering", cons32, tbdr32);
+    check(cons32.stats.reorderedPasses == 0u, "scene32 conservative reorderedPasses == 0");
+    check(tbdr32.stats.reorderedPasses > 0u, "scene32 TBDR reordered alternating Color RT passes");
+    check(tbdr32.stats.coalescedSplitPasses >= 4u,
+          "scene32 TBDR coalesced >=4 split Color RT passes");
+    check(tbdr32.stats.openedPasses + 4u <= cons32.stats.openedPasses,
+          "scene32 TBDR opened >=4 fewer Metal 4 render passes than Conservative");
+    const std::size_t pxLeft = (8 * kSize + 4) * 4;
+    const std::size_t pxRight = (8 * kSize + 26) * 4;
+    check(cons32.pixels[pxLeft + 0] != cons32.pixels[pxRight + 0] ||
+              cons32.pixels[pxLeft + 1] != cons32.pixels[pxRight + 1] ||
+              cons32.pixels[pxLeft + 2] != cons32.pixels[pxRight + 2],
+          "scene32 composite produced distinct pixels across clustered thirds");
+  }
+
+  // Scene 33 (F-BACK-46.12): Coalesced group hint union safety under inverted tail.
+  // A1 (MRT0+MRT1+DS, COLORWRITEENABLE1=0, stencil KEEP/readonly) interleaved with
+  // independent B1 (rtB, no DS), then A2 (MRT0+MRT1+DS, COLORWRITEENABLE1=0xf, stencil REPLACE=7).
+  // Reorders to [A1, A2, B1, Read] so A1+A2 coalesce WITH hasInvertedTail=true; group hints MUST
+  // union colorWrittenMask (0x3) and writesStencil (true) and preserve DS stencil for Read.
+  {
+    auto run33 = [&](PassLoweringMode mode) -> SceneOutput {
+      ModeFixture f(mode);
+      const auto mrt0 = f.createRtTexture();
+      const auto mrt1 = f.createRtTexture();
+      const auto rtB = f.createRtTexture();
+      D9CSurface* ds = f.createDs(kSize, kSize, 0u, /*discard=*/0u);
+      D9CShader* psGBuf = f.createPixelShader(makePs3MrtGBufferWriter());
+      const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+          {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      };
+      // Chunk 1: pre-clear MRT0, MRT1, rtB, and DS (stencil = 1).
+      {
+        Wire init;
+        emitBindFusedPassState(init, {mrt0.surf, mrt1.surf, nullptr, nullptr}, ds, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 7u, 0xff102030u, 1.0f, 1u);
+        emitBindFusedPassState(init, {mrt1.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 1u, 0xff104020u);
+        emitBindFusedPassState(init, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 1u, 0xff050505u);
+        f.submit(init);
+      }
+      // Chunk 2: A1, B1, A2, Read(stencil == 7).
+      Wire w;
+      emitBindFusedPassState(
+          w, {mrt0.surf, mrt1.surf, nullptr, nullptr}, ds, {}, psGBuf, 0x44u,
+          {{core::RS_CULL_MODE, 1u},
+           {core::RS_LIGHTING, 0u},
+           {core::RS_Z_ENABLE, 0u},
+           {core::RS_Z_WRITE_ENABLE, 0u},
+           {core::RS_COLOR_WRITE_ENABLE1, 0x0u},
+           {core::RS_STENCIL_ENABLE, 1u},
+           {core::RS_STENCIL_FUNC, 8u /* ALWAYS */},
+           {core::RS_STENCIL_PASS, 1u /* KEEP */},
+           {core::RS_STENCIL_FAIL, 1u /* KEEP */},
+           {core::RS_STENCIL_ZFAIL, 1u /* KEEP */},
+           {core::RS_STENCIL_WRITEMASK, 0x00u},
+           {core::RS_SRGB_WRITE_ENABLE, 0u}});
+      emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xffffffffu);
+
+      emitBindFusedPassState(
+          w, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+          {{core::RS_CULL_MODE, 1u},
+           {core::RS_LIGHTING, 0u},
+           {core::RS_Z_ENABLE, 0u},
+           {core::RS_COLOR_WRITE_ENABLE1, 0xfu},
+           {core::RS_STENCIL_ENABLE, 0u},
+           {core::RS_SRGB_WRITE_ENABLE, 0u}});
+      emitDrawQuad(w, 0, 0, 20, kSize, 0.5f, 0xff33aaeeu);
+
+      emitBindFusedPassState(
+          w, {mrt0.surf, mrt1.surf, nullptr, nullptr}, ds, {}, psGBuf, 0x44u,
+          {{core::RS_CULL_MODE, 1u},
+           {core::RS_LIGHTING, 0u},
+           {core::RS_Z_ENABLE, 0u},
+           {core::RS_Z_WRITE_ENABLE, 0u},
+           {core::RS_COLOR_WRITE_ENABLE1, 0xfu},
+           {core::RS_STENCIL_ENABLE, 1u},
+           {core::RS_STENCIL_FUNC, 8u /* ALWAYS */},
+           {core::RS_STENCIL_PASS, 3u /* REPLACE */},
+           {core::RS_STENCIL_FAIL, 1u /* KEEP */},
+           {core::RS_STENCIL_ZFAIL, 1u /* KEEP */},
+           {core::RS_STENCIL_REF, 7u},
+           {core::RS_STENCIL_MASK, 0xffu},
+           {core::RS_STENCIL_WRITEMASK, 0xffu},
+           {core::RS_SRGB_WRITE_ENABLE, 0u}});
+      emitDrawQuad(w, kSize / 2, 0, kSize, kSize, 0.5f, 0xffffffffu);
+
+      emitBindFusedPassState(
+          w, {f.backbuffer, nullptr, nullptr, nullptr}, ds, {}, nullptr, 0x44u,
+          {{core::RS_CULL_MODE, 1u},
+           {core::RS_LIGHTING, 0u},
+           {core::RS_Z_ENABLE, 0u},
+           {core::RS_Z_WRITE_ENABLE, 0u},
+           {core::RS_STENCIL_ENABLE, 1u},
+           {core::RS_STENCIL_FUNC, 3u /* EQUAL */},
+           {core::RS_STENCIL_PASS, 1u /* KEEP */},
+           {core::RS_STENCIL_FAIL, 1u /* KEEP */},
+           {core::RS_STENCIL_ZFAIL, 1u /* KEEP */},
+           {core::RS_STENCIL_REF, 7u},
+           {core::RS_STENCIL_MASK, 0xffu},
+           {core::RS_STENCIL_WRITEMASK, 0x00u},
+           {core::RS_SRGB_WRITE_ENABLE, 0u}});
+      emitClear(w, 1u, 0xff000000u);
+      emitDrawQuad(w, 0, 0, kSize, kSize, 0.5f, 0xffffee22u);
+      f.submit(w);
+
+      // Concatenate MRT0, MRT1, rtB, and backbuffer so checkExactParity covers all 4 surfaces.
+      const auto p0 = f.readback(mrt0.surf);
+      const auto p1 = f.readback(mrt1.surf);
+      const auto pB = f.readback(rtB.surf);
+      const auto pBack = f.readback(f.backbuffer);
+      std::vector<unsigned char> all;
+      all.reserve(p0.size() + p1.size() + pB.size() + pBack.size());
+      all.insert(all.end(), p0.begin(), p0.end());
+      all.insert(all.end(), p1.begin(), p1.end());
+      all.insert(all.end(), pB.begin(), pB.end());
+      all.insert(all.end(), pBack.begin(), pBack.end());
+      return {std::move(all), f.stats()};
+    };
+    const auto cons33 = run33(PassLoweringMode::Conservative);
+    const auto tbdr33 = run33(PassLoweringMode::Tbdr);
+    checkExactParity("scene33-coalesced-group-hint-safety", cons33, tbdr33);
+    check(tbdr33.stats.reorderedPasses > 0u, "scene33 TBDR reordered A1/B1/A2");
+    check(tbdr33.stats.coalescedSplitPasses >= 1u, "scene33 TBDR coalesced A1+A2");
+    check(tbdr33.stats.openedPasses < cons33.stats.openedPasses,
+          "scene33 TBDR opened fewer passes than Conservative");
+    const std::size_t surfBytes = static_cast<std::size_t>(kSize) * kSize * 4u;
+    const std::size_t mrt1Left = surfBytes + (8 * kSize + 4) * 4;
+    const std::size_t mrt1Right = surfBytes + (8 * kSize + 24) * 4;
+    check(tbdr33.pixels[mrt1Left + 1] != tbdr33.pixels[mrt1Right + 1],
+          "scene33 MRT1 preserved mask on A1 and write on A2");
+    const std::size_t backLeft = 3u * surfBytes + (8 * kSize + 4) * 4;
+    const std::size_t backRight = 3u * surfBytes + (8 * kSize + 24) * 4;
+    check(tbdr33.pixels[backLeft + 2] == 0x00u && tbdr33.pixels[backRight + 2] > 0xd0u,
+          "scene33 preserved A2 stencil write for trailing stencil-EQUAL read pass");
+  }
+
+  // Scene 34 (F-BACK-46.12): General scheduler unlocks store-eliding subpass fusion.
+  // Pass 0: Write(inter), Pass 1: Independent Color RT C, Pass 2: 1:1 Read(inter)->backbuffer,
+  // Pass 3: trailing clear of inter. Move 3b advances Pass 0 -> [1, 0, 2, 3], avoiding an
+  // inverted tail so Pass 0+2 fuse with store elision intact.
+  {
+    auto run34 = [&](PassLoweringMode mode) -> SceneOutput {
+      ModeFixture f(mode);
+      const auto inter = f.createRtTexture();
+      const auto rtC = f.createRtTexture();
+      D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
+      const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+          {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      };
+      Wire w;
+      emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitClear(w, 1u, 0xff204060u);
+      emitDrawQuad(w, 0, 0, kSize / 2, kSize, 0.5f, 0xff804020u);
+
+      emitBindFusedPassState(w, {rtC.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                             baseRs);
+      emitClear(w, 1u, 0xff102030u);
+      emitDrawQuad(w, 4, 4, 28, 28, 0.5f, 0xff44cc88u);
+
+      emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                             {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+      emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+      emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                             0x44u, baseRs);
+      emitClear(w, 1u, 0xff000000u);
+
+      f.submit(w);
+      return {f.readback(f.backbuffer), f.stats()};
+    };
+    const auto cons34 = run34(PassLoweringMode::Conservative);
+    const auto tbdr34 = run34(PassLoweringMode::Tbdr);
+    checkExactParity("scene34-scheduler-unlocks-subpass-fusion", cons34, tbdr34);
+    check(tbdr34.stats.reorderedPasses > 0u,
+          "scene34 TBDR reordered producer past independent Color RT C");
+    check(tbdr34.stats.fusedSubpasses == 1u, "scene34 TBDR fused unlocked Producer+Consumer");
+    check(tbdr34.stats.elidedSubpassStores == 1u,
+          "scene34 TBDR preserved store elision via Move 3b forward-advance");
+  }
+
+  // Scene 35 (F-BACK-46.12): Atomic single-CB Color RT clustering with live UMA_UP and
+  // UMA_CONST_BANK slices under default MidChunkCommitPolicy::Off.
+  {
+    auto run35 = [&](PassLoweringMode mode) -> SceneOutput {
+      ModeFixture f(mode);
+      check(f.device->sharedConstRing && f.device->sharedConstRing->data &&
+                f.device->sharedConstRing->header && f.device->sharedConstRing->capacity >= 8192u,
+            "scene35 requires active UMA constant ring");
+      const auto& ring = f.device->sharedConstRing;
+      const auto rtA = f.createRtTexture();
+      const auto rtB = f.createRtTexture();
+      D9CShader* psConst = f.createPixelShader({
+          0xFFFF0300u,
+          d3dInst(1u /* MOV */, 2u),
+          d3dDst(8u /* COLOROUT */, 0u),
+          d3dSrc(2u /* CONST */, 0u),
+          0x0000FFFFu,
+      });
+      D9CShader* psComp = f.createPixelShader(makePs3DualSampleMul());
+      const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+          {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+          {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
+      };
+      // Chunk 1: pre-clear rtA and rtB.
+      {
+        Wire init;
+        emitBindFusedPassState(init, {rtA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 1u, 0xff203040u);
+        emitBindFusedPassState(init, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                               0x44u, baseRs);
+        emitClear(init, 1u, 0xff304050u);
+        f.submit(init);
+      }
+
+      const std::array<std::array<Vertex, 6>, 4> quads = {
+          quadVertices(0.0f, 0.0f, 16.0f, static_cast<float>(kSize), 0.5f, 0xffffffffu),
+          quadVertices(0.0f, 0.0f, 16.0f, static_cast<float>(kSize), 0.5f, 0xffffffffu),
+          quadVertices(16.0f, 0.0f, static_cast<float>(kSize), static_cast<float>(kSize), 0.5f,
+                       0xffffffffu),
+          quadVertices(16.0f, 0.0f, static_cast<float>(kSize), static_cast<float>(kSize), 0.5f,
+                       0xffffffffu),
+      };
+      const std::array<std::array<float, 4>, 4> colors = {{
+          {0.9f, 0.3f, 0.2f, 1.0f},
+          {0.4f, 0.9f, 0.5f, 1.0f},
+          {0.2f, 0.7f, 0.95f, 1.0f},
+          {0.95f, 0.8f, 0.25f, 1.0f},
+      }};
+      std::array<std::uint64_t, 4> upCursors{};
+      std::array<std::uint64_t, 4> bankCursors{};
+      const std::uint32_t quadBytes = static_cast<std::uint32_t>(quads[0].size() * sizeof(Vertex));
+      const auto upLayout = d3d9::umaUpLayout(quadBytes, 0u);
+      check(upLayout.span > 0u, "scene35 UMA_UP layout valid");
+      std::uint64_t cursor = 0u;
+      for (std::size_t i = 0u; i < 4u; ++i) {
+        upCursors[i] = cursor;
+        cursor += upLayout.span;
+      }
+      cursor = (cursor + 255ull) & ~255ull;
+      constexpr std::uint64_t kPsFlatBankBytes = 224ull * 16ull;  // 3584 B (256-aligned)
+      for (std::size_t i = 0u; i < 4u; ++i) {
+        bankCursors[i] = cursor;
+        cursor += kPsFlatBankBytes;
+      }
+      const std::uint64_t endCursor = cursor;
+      check(endCursor <= ring->capacity, "scene35 UMA ring fits slices");
+      std::memset(ring->data, 0, static_cast<std::size_t>(endCursor));
+      for (std::size_t i = 0u; i < 4u; ++i) {
+        std::memcpy(ring->data + upCursors[i], quads[i].data(), quadBytes);
+        std::memcpy(ring->data + bankCursors[i], colors[i].data(), sizeof(colors[i]));
+      }
+      __atomic_store_n(&ring->header->gpuCompletedCursor, 0ull, __ATOMIC_RELEASE);
+      __atomic_store_n(&ring->header->producerCursor, endCursor, __ATOMIC_RELEASE);
+
+      Wire w;
+      for (std::size_t i = 0u; i < 4u; ++i) {
+        D9CSurface* rt = (i % 2u == 0u) ? rtA.surf : rtB.surf;
+        emitBindFusedPassState(w, {rt, nullptr, nullptr, nullptr}, nullptr, {}, psConst, 0x44u,
+                               baseRs);
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4u;
+        h.primitiveCount = 2u;
+        h.stride = sizeof(Vertex);
+        const D9CCommandChunkWireUmaUp up{upCursors[i], quadBytes, 0u};
+        const std::array<D9CCommandChunkWireUmaConstBank, 1> umaBanks{
+            {{bankCursors[i], 1u, 0xffffu, 224u, 0u}}};
+        w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+                 makeStatePayload(h, {section(D9C_COMMAND_CHUNK_SECTION_UMA_UP, up),
+                                      arraySection(D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK,
+                                                   umaBanks)}));
+      }
+      f.submit(w);
+
+      // Chunk 3: composite both clustered UMA render targets into backbuffer.
+      Wire comp;
+      emitBindFusedPassState(comp, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                             {rtA.tex, rtB.tex, nullptr, nullptr}, psComp, 0x144u, baseRs);
+      emitClear(comp, 1u, 0xff000000u);
+      emitDrawQuadUv(comp, 0.5f, 0xffffffffu);
+      f.submit(comp);
+      auto pixels = f.readback(f.backbuffer);
+      auto stats = f.stats();
+      const std::uint64_t retired =
+          __atomic_load_n(&ring->header->gpuCompletedCursor, __ATOMIC_ACQUIRE);
+      check(retired >= endCursor, "scene35 gpuCompletedCursor retired past UMA slices");
+      return {std::move(pixels), stats};
+    };
+    const auto cons35 = run35(PassLoweringMode::Conservative);
+    const auto tbdr35 = run35(PassLoweringMode::Tbdr);
+    checkExactParity("scene35-atomic-cb-uma-color-clustering", cons35, tbdr35);
+    check(tbdr35.stats.reorderedPasses > 0u,
+          "scene35 TBDR reordered UMA Color RT passes under atomic single-CB policy");
+    check(tbdr35.stats.coalescedSplitPasses >= 2u,
+          "scene35 TBDR coalesced >=2 split UMA Color RT passes");
+    check(tbdr35.stats.openedPasses < cons35.stats.openedPasses,
+          "scene35 TBDR opened fewer render passes than Conservative");
   }
 
   if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {

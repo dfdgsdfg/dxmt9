@@ -340,7 +340,10 @@ struct DirectMetalEncoder::ChunkSession {
     return true;
   }
 
-  bool encodeSingleRecord(std::uint32_t recIdx, bool more, bool anyOrderHints) {
+  bool encodeSingleRecord(std::uint32_t recIdx, bool more, bool anyOrderHints,
+                          const PassDagHints* certifiedHints = nullptr,
+                          std::uint32_t certifiedHintDrawRec = ChunkPassDag::kInvalidIndex,
+                          bool suppressFallbackDagLookup = false) {
     auto& state_ = enc.state_;
     auto& passDag_ = enc.passDag_;
     i = recIdx;
@@ -514,7 +517,10 @@ struct DirectMetalEncoder::ChunkSession {
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
           core::Handle passDs = state_.depthStencil;
           const bool pendingNeedsDs = pending && ((pending->aspects & (2u | 4u)) != 0u);
-          if (tbdr && passDs && !needDs && !pendingNeedsDs && boundRtMask != 0u) {
+          const bool groupNeedsDs =
+              (certifiedHints != nullptr && i == certifiedHintDrawRec) &&
+              (certifiedHints->passUsesDepth || certifiedHints->passUsesStencil);
+          if (tbdr && passDs && !needDs && !groupNeedsDs && !pendingNeedsDs && boundRtMask != 0u) {
             const auto colorFacts =
                 ops.resolveAttachmentClearFacts(state_.renderTargets, core::Handle{}, 1u,
                                                 state_.viewport, state_.scissorRect, false);
@@ -523,8 +529,13 @@ struct DirectMetalEncoder::ChunkSession {
             }
           }
           PassDagHints effHints{};
-          const PassDagHints* dagHints = anyOrderHints ? passDag_.findHintsForDrawRecordAnyOrder(i)
-                                                       : passDag_.findHintsForDrawRecord(i);
+          const PassDagHints* dagHints = nullptr;
+          if (certifiedHints != nullptr && i == certifiedHintDrawRec) {
+            dagHints = certifiedHints;
+          } else if (!suppressFallbackDagLookup) {
+            dagHints = anyOrderHints ? passDag_.findHintsForDrawRecordAnyOrder(i)
+                                     : passDag_.findHintsForDrawRecord(i);
+          }
           if (dagHints && dagHints->valid) {
             effHints = *dagHints;
             if (!passDs) {
@@ -936,7 +947,9 @@ struct DirectMetalEncoder::ChunkSession {
         } else {
           if (curLen >= 2u && !islandHasPureBufferUpload && curHasUpload &&
               (!feeds ||
-               planShadowPassHoist(allEvents.subspan(islandBegin, curLen)).hoistedPassCount > 0u)) {
+               proposeTbdrPassSchedule(allEvents.subspan(islandBegin, curLen),
+                                       PassScheduleMode::Full, canFuse)
+                       .reorderedPassCount > 0u)) {
             break;
           }
           segBeginRec[curLen] = curEv.firstSegmentRecordIndex;
@@ -952,20 +965,27 @@ struct DirectMetalEncoder::ChunkSession {
       const auto islandEvents = allEvents.subspan(islandBegin, islandLen);
       const bool islandHasUma = islandHasUmaConstBank(islandEvents);
       const bool islandHasShUp = islandHasSharedUp(islandEvents);
-      auto activeOrder = planShadowPassHoist(islandEvents);
-      // Never reorder passes across an island that references the shared UMA
-      // ring (constant banks, UMA_UP snapshots, or in-order pure-buffer
-      // UploadCommits): strict in-order execution keeps mid-chunk CB retirement
-      // watermarks monotonic and pending upload overlays exact (proven in
-      // Dxmt9Pass.inOrder_split_preserves_cursor_order).
-      const bool useHoist = generated::tbdrAllowIslandHoistEx(islandHasUma, islandHasShUp,
-                                                              islandHasPureBufferUpload) &&
-                            activeOrder.hoistedPassCount > 0u &&
-                            verifyPassReorderSafety(islandEvents, activeOrder);
-      if (activeOrder.hoistedPassCount > 0u && !useHoist) {
-        for (std::uint32_t k = 0u; k < islandLen; ++k) {
-          activeOrder.order[k] = static_cast<std::uint16_t>(k);
-        }
+      const bool hasUmaConstRing = state_.umaConstRingCpuData != nullptr &&
+                                   d3d9::umaConstRingCapacityValid(state_.umaConstRingCapacity);
+      const IslandSchedulePolicy schedPolicy{
+          .hasUmaConst = islandHasUma,
+          .hasSharedUp = islandHasShUp,
+          .hasInOrderUpload = islandHasPureBufferUpload,
+          .hasUmaRing = hasUmaConstRing,
+          .atomicSingleCb = (options.midChunkPolicy == MidChunkCommitPolicy::Off),
+      };
+      auto proposal = proposeTbdrPassSchedule(islandEvents, PassScheduleMode::Full, canFuse);
+      // Untrusted scheduler proposal enters the certified boundary before any
+      // out-of-order replay: in-order pure-buffer uploads remain strictly serial;
+      // UMA constant bank and shared UMA_UP islands require a live ring and
+      // atomic single-CB retirement (F-BACK-46.12).
+      const bool useReorder =
+          generated::tbdrAllowIslandSchedule(schedPolicy.hasUmaConst, schedPolicy.hasSharedUp,
+                                             schedPolicy.hasInOrderUpload, schedPolicy.hasUmaRing,
+                                             schedPolicy.atomicSingleCb) &&
+          proposal.reorderedPassCount > 0u && verifyPassReorderSafety(islandEvents, proposal);
+      if (proposal.reorderedPassCount > 0u && !useReorder) {
+        proposal = makeIdentityReorderPlan(islandLen);
       }
 
       // Check whether this island contains any feeding pair before linearizing
@@ -973,12 +993,12 @@ struct DirectMetalEncoder::ChunkSession {
       bool hasFusionCandidate = false;
       if (canFuse) {
         for (std::uint32_t pos = 0u; pos + 1u < islandLen && !hasFusionCandidate; ++pos) {
-          const auto& prodEv = islandEvents[activeOrder.order[pos]];
-          const auto& consEv = islandEvents[activeOrder.order[pos + 1u]];
+          const auto& prodEv = islandEvents[proposal.order[pos]];
+          const auto& consEv = islandEvents[proposal.order[pos + 1u]];
           hasFusionCandidate = subpassFeedsTexture(prodEv, consEv);
         }
       }
-      if (!useHoist && !hasFusionCandidate) continue;
+      if (!useReorder && !hasFusionCandidate) continue;
 
       // Replay all preceding records `[recCursor, islandStartRec)` linearly so
       // `state_` reflects the exact logical state at `islandStartRec`.
@@ -1003,8 +1023,6 @@ struct DirectMetalEncoder::ChunkSession {
       // Keep the same serial fallback, including recCursor and any carried
       // pass. Scratch replay may read the live UMA constant ring read-only when
       // bound, but never mutates ring ownership or release cursors.
-      const bool hasUmaConstRing = state_.umaConstRingCpuData != nullptr &&
-                                   d3d9::umaConstRingCapacityValid(state_.umaConstRingCapacity);
       if (const auto reason = subpassReplayBlocker(islandEvents, hasUmaConstRing);
           reason != SubpassFusionDiagReason::None) {
         if (reason == SubpassFusionDiagReason::PreflightUmaConstIslands) {
@@ -1883,7 +1901,7 @@ struct DirectMetalEncoder::ChunkSession {
       }
       auto& scratch = *dryRunScratchState_;
 
-      if (!useHoist) {
+      if (!useReorder) {
         // Lazy in-order window: avoid whole-island dry-run, pre-island
         // Split::Island closes, and unfused state snapshots.
         std::array<std::uint16_t, kMaxFusedSubpasses> identityOrder{};
@@ -1981,41 +1999,83 @@ struct DirectMetalEncoder::ChunkSession {
         ops.noteSubpassFusionDiag(SubpassFusionDiagReason::DryRunRecords,
                                   islandEndRec - islandStartRec);
 
-      if (generated::tbdrShouldClosePassBeforeIsland(useHoist) && state_.passOpen) {
+      std::array<bool, ChunkPassDag::kMaxEvents> segHasClear{};
+      for (std::uint32_t e = 0u; e < islandLen; ++e) {
+        segHasClear[e] = segInfo[e].clear.has_value() || segInfo[e].complexClear;
+      }
+      const auto certified = certifyPassSchedule(
+          islandEvents, proposal, schedPolicy, std::span<const bool>(segHasClear.data(), islandLen),
+          canFuse);
+
+      if (generated::tbdrShouldClosePassBeforeIsland(certified.isReordered) && state_.passOpen) {
         closeWithCarriedHints(Split::Island);
         if (!split(true, true)) return false;
       }
 
       std::uint32_t pos = 0u;
+      std::uint32_t gi = 0u;
       while (pos < islandLen) {
-        bool fusedThisPos = false;
-        std::uint32_t fusedLen = 0u;
-        bool fatal = false;
-        if (!tryFuseAt(islandEvents, islandSegBegin,
-                       std::span<const std::uint16_t>(activeOrder.order.data(), islandLen),
-                       islandBegin, pos, fusedThisPos, fusedLen, fatal) ||
-            fatal) {
-          return false;
+        while (gi < certified.groupCount && certified.groups[gi].endPos <= pos) {
+          ++gi;
         }
-        if (fusedThisPos) {
-          pos += fusedLen;
-          continue;
-        }
-
-        const std::uint16_t origIdx = activeOrder.order[pos];
-        if (generated::tbdrShouldCopyStateBeforeUnfusedPass(useHoist)) {
-          state_.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
-          state_.pendingClear.reset();
-        }
-        const auto& ev = islandEvents[origIdx];
-        for (std::uint32_t r = islandSegBegin[origIdx]; r < ev.endSegmentRecordIndex; ++r) {
-          const bool more = (pos + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
-                            (islandEndRec < header.recordCount);
-          if (!encodeSingleRecord(r, more, /*anyOrderHints=*/true)) {
+        if (gi >= certified.groupCount) return false;
+        const auto& grp = certified.groups[gi];
+        const std::uint32_t gLen = grp.endPos - pos;
+        if (gLen == 1u && grp.beginPos == pos) {
+          bool fusedThisPos = false;
+          std::uint32_t fusedLen = 0u;
+          bool fatal = false;
+          if (!tryFuseAt(islandEvents, islandSegBegin,
+                         std::span<const std::uint16_t>(certified.order.data(), islandLen),
+                         islandBegin, pos, fusedThisPos, fusedLen, fatal) ||
+              fatal) {
             return false;
           }
+          if (fusedThisPos) {
+            pos += fusedLen;
+            continue;
+          }
         }
-        ++pos;
+
+        const CertifiedPhysicalPassGroup effGrp =
+            (pos == grp.beginPos)
+                ? grp
+                : synthesizePhysicalGroupHints(islandEvents, certified.order, islandLen, pos,
+                                               grp.endPos);
+        const bool useGroupSynthesis = certified.isReordered || (effGrp.endPos - pos) >= 2u;
+        if (useGroupSynthesis && state_.passOpen) {
+          closeWithCarriedHints(Split::Island);
+          if (!split(true, true)) return false;
+        }
+        for (std::uint32_t p = pos; p < effGrp.endPos; ++p) {
+          const std::uint16_t origIdx = certified.order[p];
+          if (generated::tbdrShouldCopyStateBeforeUnfusedPass(certified.isReordered)) {
+            state_.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
+            state_.pendingClear.reset();
+          }
+          const auto& ev = islandEvents[origIdx];
+          const bool isGroupHead = (p == pos);
+          const PassDagHints* grpHints =
+              (useGroupSynthesis && isGroupHead && effGrp.hints.valid) ? &effGrp.hints : nullptr;
+          for (std::uint32_t r = islandSegBegin[origIdx]; r < ev.endSegmentRecordIndex; ++r) {
+            const bool more = (p + 1u < islandLen) || (r + 1u < ev.endSegmentRecordIndex) ||
+                              (islandEndRec < header.recordCount);
+            if (!encodeSingleRecord(
+                    r, more, /*anyOrderHints=*/true, grpHints,
+                    (useGroupSynthesis && isGroupHead) ? ev.firstDrawRecordIndex
+                                                       : ChunkPassDag::kInvalidIndex,
+                    /*suppressFallbackDagLookup=*/useGroupSynthesis)) {
+              return false;
+            }
+          }
+        }
+        if (useGroupSynthesis && state_.passOpen &&
+            (effGrp.endPos < islandLen || islandEndRec < header.recordCount ||
+             !effGrp.hints.openAtChunkEnd)) {
+          closeWithCarriedHints(Split::Island);
+          if (!split(true, true)) return false;
+        }
+        pos = effGrp.endPos;
       }
 
       if (islandEndRec < header.recordCount && state_.passOpen) {
@@ -2027,9 +2087,10 @@ struct DirectMetalEncoder::ChunkSession {
         state_.umaConstRingHighWater = scratch.umaConstRingHighWater;
       }
       state_.pendingClear.reset();
-      if (useHoist) {
-        result.hoistedShadowPasses += activeOrder.hoistedPassCount;
-        result.coalescedSplitPasses += activeOrder.coalescedSplitCount;
+      if (certified.isReordered) {
+        result.hoistedShadowPasses += certified.hoistedShadowPassCount;
+        result.coalescedSplitPasses += certified.coalescedSplitCount;
+        result.reorderedPasses += certified.reorderedPassCount;
       }
       recCursor = islandEndRec;
       usedAnyIslandReplay = true;

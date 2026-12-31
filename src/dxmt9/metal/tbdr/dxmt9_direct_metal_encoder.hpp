@@ -69,6 +69,7 @@ struct PassLoweringStats {
   std::uint64_t discardedStencilStores = 0;
   std::uint64_t hoistedShadowPasses = 0;
   std::uint64_t coalescedSplitPasses = 0;
+  std::uint64_t reorderedPasses = 0;
   std::uint64_t fusedSubpasses = 0;
   std::uint64_t elidedSubpassStores = 0;
   std::uint64_t subpassBlockedUmaConstIslands = 0;
@@ -115,6 +116,7 @@ struct DirectEncodeChunkResult {
   std::uint32_t discardedStencilStores = 0;
   std::uint32_t hoistedShadowPasses = 0;
   std::uint32_t coalescedSplitPasses = 0;
+  std::uint32_t reorderedPasses = 0;
   std::uint32_t fusedSubpasses = 0;
   std::uint32_t elidedSubpassStores = 0;
   std::uint32_t subpassBlockedUmaConstIslands = 0;
@@ -126,37 +128,6 @@ struct DirectEncodeChunkResult {
 };
 
 using SubpassFusionDiagReason = perf::SubpassFusionDiagBucket;
-
-struct SubpassFeedSummary {
-  bool feedsRt = false;
-  bool fedRejectPsCoord = false;
-  bool fedRejectVs = false;
-};
-
-inline SubpassFeedSummary summarizeSubpassFeed(const ChunkPassDag::DagEvent& producer,
-                                               const ChunkPassDag::DagEvent& consumer) noexcept {
-  SubpassFeedSummary out{};
-  for (std::size_t s = 0u; s < producer.rtOwningTex.size(); ++s) {
-    const auto own = producer.rtOwningTex[s];
-    if (own == 0u) continue;
-    if ((producer.colorWrittenMask & (1u << s)) == 0u && (producer.pendingClearAspects & 1u) == 0u)
-      continue;
-    for (std::size_t k = 0u; k < consumer.sampledTexCount && k < consumer.sampledTexIds.size();
-         ++k) {
-      if (consumer.sampledTexIds[k] != own) continue;
-      out.feedsRt = true;
-      const std::uint32_t bit = 1u << k;
-      if ((consumer.sampledTexRejectPsCoordMask & bit) != 0u) out.fedRejectPsCoord = true;
-      if ((consumer.sampledTexRejectVsMask & bit) != 0u) out.fedRejectVs = true;
-    }
-  }
-  return out;
-}
-
-inline bool subpassFeedsTexture(const ChunkPassDag::DagEvent& producer,
-                                const ChunkPassDag::DagEvent& consumer) noexcept {
-  return summarizeSubpassFeed(producer, consumer).feedsRt;
-}
 
 inline bool boundedSubpassSegment(const ChunkPassDag::DagEvent& ev,
                                   std::uint32_t recordCount) noexcept {

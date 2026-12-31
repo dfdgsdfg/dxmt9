@@ -2,10 +2,10 @@
 # Generated from legacy scripts/check/verify_tla.sh during formal/ promotion.
 
 [counts]
-safety = 128
-progress = 34
-counterexample = 437
-total = 599
+safety = 129
+progress = 35
+counterexample = 443
+total = 607
 
 [generated]
 dir = "generated"
@@ -602,6 +602,13 @@ refines = "PassStoreElisionRefinement"
 scope = "Legal TBDR pass reordering and adjacent producer-consumer subpass fusion."
 
 [[model]]
+name = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+axis = "tbdr_opt"
+refines = "TbdrPassReorderAndSubpassFusion"
+scope = "Untrusted TBDR pass scheduler with certified hazard-free permutation, coalesced group hints, and atomic UMA single-CB retirement."
+
+[[model]]
 name = "DirectDynamicSlabRingAndConstBuckets"
 domain = "rings"
 unbound_reason = "Ring transport/pacing sub-protocol verified by TLC; primary anchors cover SharedUploadRing, ZeroCopyUmaRingAndRename, and DenseResourceIdAndSpscQueue."
@@ -953,6 +960,11 @@ scope = "Bounded readbackSurface staging buffer pooling, residency, eviction, an
 model = "InPassClearRefinement"
 domain = "direct_wire"
 config = "InPassClearRefinement.progress.cfg"
+
+[[progress]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+config = "TbdrPassScheduleRefinement.progress.cfg"
 
 [[progress]]
 model = "TracingGpuRetirement"
@@ -2540,6 +2552,42 @@ model = "TbdrPassReorderAndSubpassFusion"
 domain = "direct_wire"
 suffix = ".readonly-on-writing-stencil.counterexample"
 expected = "Invariant NoStencilWriteMisclassificationFault is violated"
+
+[[counterexample]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+suffix = ".bypass-hazard-verify.counterexample"
+expected = "Invariant FinalMemoryMatchesSerial is violated"
+
+[[counterexample]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+suffix = ".use-head-discard.counterexample"
+expected = "Invariant FinalMemoryMatchesSerial is violated"
+
+[[counterexample]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+suffix = ".ignore-inverted-tail.counterexample"
+expected = "Invariant NoCorruptedRead is violated"
+
+[[counterexample]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+suffix = ".coalesce-across-clear.counterexample"
+expected = "Invariant NoMidPassClearCorruption is violated"
+
+[[counterexample]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+suffix = ".drop-tail-write-hint.counterexample"
+expected = "Invariant NoDroppedWriteHint is violated"
+
+[[counterexample]]
+model = "TbdrPassScheduleRefinement"
+domain = "direct_wire"
+suffix = ".bypass-uma-atomic-guard.counterexample"
+expected = "Invariant NoPrematureUmaRetire is violated"
 
 [[counterexample]]
 model = "DirectDynamicSlabRingAndConstBuckets"

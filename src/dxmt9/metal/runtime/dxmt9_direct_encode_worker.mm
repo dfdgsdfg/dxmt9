@@ -594,6 +594,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       passLoweringHoistedShadows_.fetch_add(result.hoistedShadowPasses, std::memory_order_relaxed);
       passLoweringCoalescedSplits_.fetch_add(result.coalescedSplitPasses,
                                              std::memory_order_relaxed);
+      passLoweringReorderedPasses_.fetch_add(result.reorderedPasses, std::memory_order_relaxed);
       passLoweringFusedSubpasses_.fetch_add(result.fusedSubpasses, std::memory_order_relaxed);
       passLoweringElidedSubpassStores_.fetch_add(result.elidedSubpassStores,
                                                  std::memory_order_relaxed);

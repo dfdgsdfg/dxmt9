@@ -102,10 +102,14 @@ required_theorems = [
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Formal/AxiomAudit.lean"
-min_theorems = 71
+min_theorems = 85
 required_theorems = [
   "Dxmt9Pass.dontCare_store_refines_before_clear",
   "Dxmt9Pass.blendIsOpaqueOverwrite_sound",
+  "Dxmt9Pass.allowIslandSchedule_uma_requires_ring_and_atomic",
+  "Dxmt9Pass.canCoalesceScheduledPair_sound_preconditions",
+  "Dxmt9Pass.finalizeGroupStoreHints_inverted_tail_zero",
+  "Dxmt9Pass.coalesced_physical_pass_refines_serial",
   "Dxmt9Reduction.FiniteBounds.packSamplerTuple_injective",
 ]
 
@@ -628,7 +632,7 @@ key = "tbdr_pass_tables"
 target = "src/dxmt9/metal/generated/dxmt9_tbdr_pass_tables.generated.hpp"
 domain = "pass_lowering"
 lean_module = "Dxmt9Semantics.TbdrPassKernelSemantics"
-requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.2", "F-BACK-46.10", "F-BACK-46.11"]
+requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-2.1", "F-BACK-2.2", "F-BACK-2.3", "F-BACK-2.4", "F-BACK-5.2", "F-BACK-46.10", "F-BACK-46.11", "F-BACK-46.12"]
 
 [[generated_header]]
 key = "pipeline_policy_tables"
@@ -806,11 +810,14 @@ check_codegen = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
-min_theorems = 92
+min_theorems = 101
 required_theorems = [
   "Dxmt9TbdrValidator.validateDagHints_conforms_to_ref",
   "Dxmt9TbdrValidator.validateTbdrLowering_obs_equiv",
+  "Dxmt9TbdrValidator.validateReorder_groups_inverted_tail_no_discard",
+  "Dxmt9TbdrValidator.validateReorder_groups_cover_member_writes",
   "Dxmt9TbdrValidator.neg_lowering_unsound_shadow_reorder_raw",
+  "Dxmt9TbdrValidator.neg_reorder_group_inverted_tail_keeps_discard",
 ]
 
 [[lean_suite.oracle_smoke]]
@@ -1013,7 +1020,7 @@ exclusions = ["concrete GPU pixels without oracle", "wall-clock performance"]
 [[domain]]
 name = "pass_lowering"
 spec = "specs/backend/pass-lowering/requirements.md"
-requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-46.10", "F-BACK-46.11"]
+requirements = ["R-VERIF-12", "R-BACK-46", "F-BACK-46.10", "F-BACK-46.11", "F-BACK-46.12"]
 lean_modules = [
   "Dxmt9Pass.PassAndBarrier",
   "Dxmt9Reduction.PassReduction",
@@ -1050,6 +1057,7 @@ bound_sources = [
   "src/dxmt9/metal/tbdr/dxmt9_direct_metal_encoder.hpp",
   "src/dxmt9/metal/tbdr/dxmt9_chunk_pass_dag.hpp",
   "src/dxmt9/metal/tbdr/dxmt9_deferred_pass_close.hpp",
+  "src/dxmt9/metal/tbdr/dxmt9_tbdr_pass_scheduler.hpp",
   "src/dxmt9/metal/tbdr/dxmt9_tbdr_subpass_fusion.hpp",
   "src/dxmt9/metal/tbdr/dxmt9_tbdr_ps_coord_proof.hpp",
   "src/dxmt9/metal/tbdr/dxmt9_tbdr_shader_usage.hpp",

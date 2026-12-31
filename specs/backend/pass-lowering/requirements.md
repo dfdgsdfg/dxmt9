@@ -142,12 +142,14 @@ refinement (`R-VERIF-1.5`–`1.8`).
 - **R-BACK-46.7 (Hazard-free pass hoisting and exact read-only DS classification)**
   `TBDR` lowering may relax `R-BACK-46.3` items 5 and 6 only under exact
   canonical resource proofs (`R-BACK-2.28`):
-  1. **Shadow/prepass hoisting (`planShadowPassHoist`):** A pass may hoist
-     ahead of an earlier pass only when reordered record segments strictly
-     partition the chunk range, no in-stream upload sits inside the reordered
-     span, RAW/WAR/WAW hazards across the hoisted boundary are all zero, and
-     post-chunk logical D3D9 `DirectEncodeState` matches stream-order execution
-     identically.
+  1. **Hazard-free pass scheduling (`dxmt9_tbdr_pass_scheduler.hpp`, subsuming `planShadowPassHoist`):**
+     A pass may be reordered ahead of an earlier pass only when reordered
+     record segments strictly partition the chunk range, no in-stream upload
+     sits inside the reordered span, RAW/WAR/WAW/opaque hazards across every
+     inverted pair are all zero, post-chunk logical D3D9 `DirectEncodeState`
+     matches stream-order execution identically, and islands referencing UMA
+     constant banks or shared `UMA_UP` slices satisfy atomic single-CB
+     retirement (`midChunkPolicy == Off`, live UMA ring, no in-order upload).
   2. **Read-only DS hazard classification (`drawWritesStencil`):** A pass may
      classify a bound depth-stencil surface as read-only (omitting WAW
      barriers) only when depth writes are disabled and either
@@ -213,6 +215,7 @@ Traceability: `src/dxmt9/metal/dxmt9_pass_store_elision.hpp`,
 `formal/tla/direct_wire/CrossChunkRenderGraph.tla`,
 `formal/tla/direct_wire/TbdrBarrierLiveness.tla`,
 `formal/tla/direct_wire/TbdrPassReorderAndSubpassFusion.tla`,
+`formal/tla/direct_wire/TbdrPassScheduleRefinement.tla`,
 `formal/tla/direct_wire/MultiSubpassTbdrFusion.tla`.
 
 - **R-VERIF-12.1 (Pass load/store and clear elision soundness)**:
@@ -256,3 +259,36 @@ Traceability: `src/dxmt9/metal/dxmt9_pass_store_elision.hpp`,
   cross-`Present` full clears kill dead depth/stencil stores while preserving
   strict `R1`/`F1` soundness (zero speculative discard when lookahead is absent
   or partial; `CrossChunkRenderGraph.tla`).
+- **F-BACK-46.12 (Untrusted TBDR Pass Scheduler & Certified Safety Boundary)**:
+  Traces to `R-BACK-46.4`, `R-BACK-46.7`, `R-BACK-46.8`, `R-VERIF-12.2`.
+  Pass scheduling in `src/dxmt9/metal/tbdr/dxmt9_tbdr_pass_scheduler.hpp` MUST
+  enforce a strict unidirectional trust boundary: an untrusted heuristic
+  proposal (`proposeTbdrPassSchedule`: shadow hoisting, same-target
+  `(RT[0..3], DS, srgbWriteEnable)` clustering, and producer→consumer
+  adjacency for subpass fusion) feeds the Certified Safety Boundary
+  (`certifyPassSchedule`), which consumes Lean-extracted total kernels
+  (`tbdrAllowIslandSchedule`, `tbdrCanCoalesceScheduledPair`,
+  `tbdrFinalizeGroupStoreHints`) and independent bijection plus zero
+  RAW/WAR/WAW/opaque verification (`verifyPassReorderSafety` ↔
+  `Dxmt9TbdrValidator.ReorderValidator`, bounded temporal model
+  `TbdrPassScheduleRefinement.tla`) before emitting `CertifiedPassSchedule` to
+  `DirectMetalEncoder`.
+  1. Any uncertified proposal, policy violation, or non-permutation MUST fail
+     closed to the identity schedule with zero reorder counters.
+  2. Coalesced physical pass groups MUST contiguously partition `[0, n)` with a
+     1:1 `CertifiedPhysicalPassGroup`↔`MTL4RenderCommandEncoder` bijection,
+     strictly increasing original indices inside each group, identical
+     `(RT[0..3], DS, srgbWriteEnable)`, zero mid-group clears, zero self-RAW
+     feedback hazards, and no fusion-edge crossing inside a multi-pass group.
+  3. Group `PassDagHints` MUST union `colorWrittenMask`, `passUsesDepth`,
+     `passUsesStencil`, `passWritesDepth`, `passWritesStencil`,
+     `readsAllTextures`, `hasVertexSampledTex`, and `sampledTexIds` across all
+     members (overflowing to `readsAllTextures = true`), and MUST take
+     `colorDiscardMask`, `dsDiscardMask`, `deferColorStoreMask`, `deferDsStore`,
+     and `openAtChunkEnd` strictly from the group tail, forcing all five to
+     `0`/`false` whenever `!groupValid || hasInvertedTail`.
+  4. Islands referencing UMA constant banks or shared `UMA_UP` slices may be
+     reordered only under atomic single-CB retirement (`midChunkPolicy == Off`,
+     bound UMA ring, and no in-order pure-buffer `UploadCommit`).
+  Explicit exclusions: Apple Silicon hardware tile-memory internals and
+  wall-clock frame-time performance.

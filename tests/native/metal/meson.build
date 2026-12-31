@@ -541,3 +541,17 @@ bump_ring_policy_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-bump-ring-policy-prop-spec', bump_ring_policy_prop_spec, suite: ['metal', 'cpu'])
+
+tbdr_pass_scheduler_prop_spec = executable(
+  'dxmt9-tbdr-pass-scheduler-prop-spec',
+  'tbdr_pass_scheduler_prop_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_d3d9_wire_inc,
+    dxmt9_runtime_root_inc,
+    dxmt9_benchmarks_inc,
+  ],
+  dependencies: [dxmt9_util_dep, dxmt9_direct_wire_cpu_test_dep],
+)
+test('dxmt9-tbdr-pass-scheduler-prop-spec', tbdr_pass_scheduler_prop_spec,
+     suite: ['metal', 'cpu'])

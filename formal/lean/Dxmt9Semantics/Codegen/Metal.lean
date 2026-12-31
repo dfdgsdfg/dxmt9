@@ -1563,6 +1563,35 @@ def emitTbdrPassTablesHeader : String :=
         as "tbdrAllowIslandHoistEx"
         (hasUmaConst : "bool", hasSharedUp : "bool", hasInOrderUpload : "bool") -> "bool"
     , ""
+    , "struct TbdrGroupStoreHints {"
+    , "  std::uint8_t colorDiscardMask = 0u;"
+    , "  std::uint8_t dsDiscardMask = 0u;"
+    , "  std::uint8_t deferColorStoreMask = 0u;"
+    , "  bool deferDsStore = false;"
+    , "  bool openAtChunkEnd = false;"
+    , "};"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.allowIslandSchedule
+        as "tbdrAllowIslandSchedule"
+        (hasUmaConst : "bool", hasSharedUp : "bool", hasInOrderUpload : "bool",
+         hasUmaRing : "bool", atomicSingleCb : "bool") -> "bool"
+        using (Dxmt9Pass.allowIslandHoistEx => "tbdrAllowIslandHoistEx")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.canCoalesceScheduledPair
+        as "tbdrCanCoalesceScheduledPair"
+        (prevValid : "bool", curValid : "bool", sameTargets : "bool",
+         sameSrgb : "bool", origOrderIncreasing : "bool", curHasClear : "bool",
+         hasSelfRawHazard : "bool", curFeedsNextFusion : "bool") -> "bool"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Pass.finalizeGroupStoreHints
+        as "tbdrFinalizeGroupStoreHints"
+        (groupValid : "bool", hasInvertedTail : "bool",
+         tailColorDiscard : "std::uint8_t", tailDsDiscard : "std::uint8_t",
+         tailDeferColor : "std::uint8_t", tailDeferDs : "bool",
+         tailOpenAtEnd : "bool") -> "TbdrGroupStoreHints"
+        structs (Dxmt9Pass.GroupStoreHints.mk => "TbdrGroupStoreHints"
+                   ["std::uint8_t", "std::uint8_t", "std::uint8_t", "bool", "bool"])
+    , ""
     , dxmt9_cpp_fn% Dxmt9Pass.evalSubpassPairGateOrd
         as "tbdrSubpassPairGateOrd"
         (scanChunk : "bool", splitByPerN : "bool", hitQueryOrInPassClear : "bool",

@@ -43,6 +43,20 @@ import Dxmt9Formal
 #print axioms Dxmt9Pass.blendIsOpaqueOverwrite_sound
 #print axioms Dxmt9Pass.dontCare_store_refines_before_fullscreen_overwrite
 #print axioms Dxmt9Pass.isSatisfiedScalar_eq
+#print axioms Dxmt9Pass.allowIslandSchedule_inOrderUpload_false
+#print axioms Dxmt9Pass.allowIslandSchedule_nonAtomic_eq_hoistEx
+#print axioms Dxmt9Pass.allowIslandSchedule_uma_requires_ring_and_atomic
+#print axioms Dxmt9Pass.atomic_single_cb_permutation_preserves_cursor_liveness
+#print axioms Dxmt9Pass.canCoalesceScheduledPair_rejects_clear
+#print axioms Dxmt9Pass.canCoalesceScheduledPair_rejects_raw_hazard
+#print axioms Dxmt9Pass.canCoalesceScheduledPair_rejects_fusion_boundary
+#print axioms Dxmt9Pass.canCoalesceScheduledPair_sound_preconditions
+#print axioms Dxmt9Pass.finalizeGroupStoreHints_inverted_tail_zero
+#print axioms Dxmt9Pass.finalizeGroupStoreHints_invalid_zero
+#print axioms Dxmt9Pass.finalizeGroupStoreHints_bounds
+#print axioms Dxmt9Pass.coalesced_physical_pass_refines_serial
+#print axioms Dxmt9Pass.buggy_coalesced_using_head_dontCare_refuted
+#print axioms Dxmt9Pass.composeGroupUnionMask_covers_both
 
 -- Tier 2a (R-VERIF-13): Resource Lifetime, Replay Waterline, Slot Table & Warm Pin
 #print axioms Dxmt9Lifetime.markStampUpper_monotone

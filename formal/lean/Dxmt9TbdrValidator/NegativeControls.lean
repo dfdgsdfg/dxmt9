@@ -853,4 +853,82 @@ theorem pos_dag_full_overwrite_kills_prior_rt0 :
 theorem neg_dag_full_overwrite_with_sample_keeps_prior_rt0 :
     (validateDagHintsWithReason negDagFullOverwriteWithSampleKeepsRt0).isOk = false := by decide
 
+-- ── 8. Coalesced Group Scheduler Negative Controls (6) ──────────────────────
+
+private def negReorderGrpInvTailDiscard : ReorderTrace :=
+  let dsPass (rt : Nat) := { (mkPass rt) with dsHandle := 30, dsOwningTex := 30, usesDepth := true, claimedDsDiscardMask := 2 }
+  { events := [dsPass 10, dsPass 20]
+    order := [1, 0]
+    groups := [
+      { gBegin := 0, gEnd := 1, claimedValid := true, claimedColorWrittenMask := 1,
+        claimedUsesDepth := true, claimedDsDiscardMask := 2 },
+      { gBegin := 1, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 1,
+        claimedUsesDepth := true, claimedDsDiscardMask := 2 }
+    ] }
+
+theorem neg_reorder_group_inverted_tail_keeps_discard :
+    (validateReorderWithReason negReorderGrpInvTailDiscard).isOk = false := by decide
+
+private def negReorderGrpHeadDiscard : ReorderTrace :=
+  { events := [
+      { (mkPass 10) with claimedColorDiscardMask := 1 },
+      { (mkPass 10) with claimedColorDiscardMask := 0 }
+    ]
+    order := [0, 1]
+    groups := [
+      { gBegin := 0, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 1,
+        claimedColorDiscardMask := 1 }
+    ] }
+
+theorem neg_reorder_group_uses_head_discard_instead_of_tail :
+    (validateReorderWithReason negReorderGrpHeadDiscard).isOk = false := by decide
+
+private def negReorderGrpDropsColorWritten : ReorderTrace :=
+  { events := [
+      { (mkPass 10) with rtHandles := [10, 11, 0, 0], rtOwningTex := [10, 11, 0, 0], colorWrittenMask := 1 },
+      { (mkPass 10) with rtHandles := [10, 11, 0, 0], rtOwningTex := [10, 11, 0, 0], colorWrittenMask := 3 }
+    ]
+    order := [0, 1]
+    groups := [
+      { gBegin := 0, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 1 }
+    ] }
+
+theorem neg_reorder_group_drops_member_color_written :
+    (validateReorderWithReason negReorderGrpDropsColorWritten).isOk = false := by decide
+
+private def negReorderGrpAcrossClear : ReorderTrace :=
+  { events := [mkPass 10, { (mkPass 10) with pendingClearAspects := 1 }]
+    order := [0, 1]
+    groups := [
+      { gBegin := 0, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 1 }
+    ] }
+
+theorem neg_reorder_group_coalesces_across_clear :
+    (validateReorderWithReason negReorderGrpAcrossClear).isOk = false := by decide
+
+private def negReorderGrpSelfRaw : ReorderTrace :=
+  { events := [mkPass 10, mkPass 10 [10]]
+    order := [0, 1]
+    groups := [
+      { gBegin := 0, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 1,
+        claimedSampledTexIds := [10] }
+    ] }
+
+theorem neg_reorder_group_coalesces_self_raw_feedback :
+    (validateReorderWithReason negReorderGrpSelfRaw).isOk = false := by decide
+
+private def negReorderGrpDropsStencilWrite : ReorderTrace :=
+  { events := [
+      { (mkPass 10) with dsHandle := 30, dsOwningTex := 30, usesStencil := true, writesStencil := false },
+      { (mkPass 10) with dsHandle := 30, dsOwningTex := 30, usesStencil := true, writesStencil := true }
+    ]
+    order := [0, 1]
+    groups := [
+      { gBegin := 0, gEnd := 2, claimedValid := true, claimedColorWrittenMask := 1,
+        claimedUsesStencil := true, claimedWritesStencil := false }
+    ] }
+
+theorem neg_reorder_group_drops_member_stencil_write :
+    (validateReorderWithReason negReorderGrpDropsStencilWrite).isOk = false := by decide
+
 end Dxmt9TbdrValidator

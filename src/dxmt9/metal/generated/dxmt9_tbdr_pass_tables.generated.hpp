@@ -786,6 +786,41 @@ enum class TbdrHazardKind : std::uint8_t {
   return (!(((((hasUmaConst) || (hasSharedUp))) || (hasInOrderUpload))));
 }
 
+struct TbdrGroupStoreHints {
+  std::uint8_t colorDiscardMask = 0u;
+  std::uint8_t dsDiscardMask = 0u;
+  std::uint8_t deferColorStoreMask = 0u;
+  bool deferDsStore = false;
+  bool openAtChunkEnd = false;
+};
+
+// @lean-extracted: Dxmt9Pass.allowIslandSchedule
+[[nodiscard]] inline constexpr bool tbdrAllowIslandSchedule(bool hasUmaConst, bool hasSharedUp, bool hasInOrderUpload, bool hasUmaRing, bool atomicSingleCb) noexcept {
+  if (tbdrAllowIslandHoistEx(hasUmaConst, hasSharedUp, hasInOrderUpload)) {
+    return true;
+  } else {
+    if (hasInOrderUpload) {
+      return false;
+    } else {
+      return ((hasUmaRing) && (atomicSingleCb));
+    }
+  }
+}
+
+// @lean-extracted: Dxmt9Pass.canCoalesceScheduledPair
+[[nodiscard]] inline constexpr bool tbdrCanCoalesceScheduledPair(bool prevValid, bool curValid, bool sameTargets, bool sameSrgb, bool origOrderIncreasing, bool curHasClear, bool hasSelfRawHazard, bool curFeedsNextFusion) noexcept {
+  return ((((((((((((((prevValid) && (curValid))) && (sameTargets))) && (sameSrgb))) && (origOrderIncreasing))) && ((!(curHasClear))))) && ((!(hasSelfRawHazard))))) && ((!(curFeedsNextFusion))));
+}
+
+// @lean-extracted: Dxmt9Pass.finalizeGroupStoreHints
+[[nodiscard]] inline constexpr TbdrGroupStoreHints tbdrFinalizeGroupStoreHints(bool groupValid, bool hasInvertedTail, std::uint8_t tailColorDiscard, std::uint8_t tailDsDiscard, std::uint8_t tailDeferColor, bool tailDeferDs, bool tailOpenAtEnd) noexcept {
+  if ((groupValid) && ((!(hasInvertedTail)))) {
+    return TbdrGroupStoreHints{static_cast<std::uint8_t>(((tailColorDiscard) & (15u))), static_cast<std::uint8_t>(((tailDsDiscard) & (6u))), static_cast<std::uint8_t>(((tailDeferColor) & (15u))), static_cast<bool>(tailDeferDs), static_cast<bool>(tailOpenAtEnd)};
+  } else {
+    return TbdrGroupStoreHints{static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(false)};
+  }
+}
+
 // @lean-extracted: Dxmt9Pass.evalSubpassPairGateOrd
 [[nodiscard]] inline constexpr std::uint8_t tbdrSubpassPairGateOrd(bool scanChunk, bool splitByPerN, bool hitQueryOrInPassClear, bool hasSharedUp, bool hasUmaRing, bool boundedContiguous, bool hasBlockingUpload) noexcept {
   if (((!(scanChunk))) || (splitByPerN)) {

@@ -1598,6 +1598,58 @@ void testChunkPassDagAndFusionDifferential(LeanOracleClient& oracle) {
   CHECK(!generated::tbdrCanBridgeUploadGapInOrder(false, true));
   CHECK(!generated::tbdrCanBridgeUploadGapInOrder(true, false));
   CHECK(generated::tbdrCanBridgeUploadGapInOrder(true, true));
+  // F-BACK-46.12: Untrusted TBDR Pass Scheduler & Certified Safety Boundary kernels.
+  for (unsigned bits = 0u; bits < 32u; ++bits) {
+    const bool hu = (bits & 1u) != 0u;
+    const bool hs = (bits & 2u) != 0u;
+    const bool hup = (bits & 4u) != 0u;
+    const bool hr = (bits & 8u) != 0u;
+    const bool hat = (bits & 16u) != 0u;
+    const bool got = generated::tbdrAllowIslandSchedule(hu, hs, hup, hr, hat);
+    CHECK_EQ(oracle.query("pass_schedule_gate " + bool01(hu) + " " + bool01(hs) + " " +
+                          bool01(hup) + " " + bool01(hr) + " " + bool01(hat)),
+             bool01(got));
+  }
+  for (unsigned bits = 0u; bits < 256u; ++bits) {
+    const bool pv = (bits & 1u) != 0u;
+    const bool cv = (bits & 2u) != 0u;
+    const bool stg = (bits & 4u) != 0u;
+    const bool ss = (bits & 8u) != 0u;
+    const bool oi = (bits & 16u) != 0u;
+    const bool cc = (bits & 32u) != 0u;
+    const bool sr = (bits & 64u) != 0u;
+    const bool cf = (bits & 128u) != 0u;
+    const bool got = generated::tbdrCanCoalesceScheduledPair(pv, cv, stg, ss, oi, cc, sr, cf);
+    CHECK_EQ(oracle.query("pass_coalesce_pair " + bool01(pv) + " " + bool01(cv) + " " +
+                          bool01(stg) + " " + bool01(ss) + " " + bool01(oi) + " " +
+                          bool01(cc) + " " + bool01(sr) + " " + bool01(cf)),
+             bool01(got));
+  }
+  for (int gv = 0; gv <= 1; ++gv) {
+    for (int inv = 0; inv <= 1; ++inv) {
+      for (std::uint8_t tcd : std::array<std::uint8_t, 3>{0u, 1u, 0xffu}) {
+        for (std::uint8_t tdd : std::array<std::uint8_t, 3>{0u, 6u, 0x0fu}) {
+          for (std::uint8_t tdfc : std::array<std::uint8_t, 2>{0u, 0x13u}) {
+            for (int tdfd = 0; tdfd <= 1; ++tdfd) {
+              for (int topen = 0; topen <= 1; ++topen) {
+                const auto h = generated::tbdrFinalizeGroupStoreHints(
+                    gv != 0, inv != 0, tcd, tdd, tdfc, tdfd != 0, topen != 0);
+                const std::string got = std::to_string(h.colorDiscardMask) + " " +
+                                        std::to_string(h.dsDiscardMask) + " " +
+                                        std::to_string(h.deferColorStoreMask) + " " +
+                                        bool01(h.deferDsStore) + " " + bool01(h.openAtChunkEnd);
+                CHECK_EQ(oracle.query("pass_group_store_hints " + std::to_string(gv) + " " +
+                                      std::to_string(inv) + " " + std::to_string(tcd) + " " +
+                                      std::to_string(tdd) + " " + std::to_string(tdfc) + " " +
+                                      std::to_string(tdfd) + " " + std::to_string(topen)),
+                         got);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   const std::array<std::uint64_t, 7> lookupOffsets = {0u, 4u, 15u, 16u, 31u, 32u, 64u};
   const std::array<std::uint64_t, 3> lookupDsts = {0u, 16u, 32u};
   const std::array<std::uint64_t, 3> lookupSizes = {0u, 16u, 32u};

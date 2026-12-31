@@ -78,9 +78,29 @@ structure DagTrace where
   events : List DagEventTrace := []
   deriving Repr, DecidableEq, Inhabited
 
+structure CoalescedGroupTrace where
+  gBegin : Nat := 0
+  gEnd : Nat := 0
+  claimedValid : Bool := false
+  claimedColorWrittenMask : Nat := 0
+  claimedUsesDepth : Bool := false
+  claimedUsesStencil : Bool := false
+  claimedWritesDepth : Bool := false
+  claimedWritesStencil : Bool := false
+  claimedReadsAll : Bool := false
+  claimedHasVertexSampled : Bool := false
+  claimedColorDiscardMask : Nat := 0
+  claimedDsDiscardMask : Nat := 0
+  claimedDeferColorStoreMask : Nat := 0
+  claimedDeferDsStore : Bool := false
+  claimedOpenAtChunkEnd : Bool := false
+  claimedSampledTexIds : List Nat := []
+  deriving Repr, DecidableEq, Inhabited
+
 structure ReorderTrace where
   events : List DagEventTrace := []
   order : List Nat := []
+  groups : List CoalescedGroupTrace := []
   deriving Repr, DecidableEq, Inhabited
 
 structure SubpassSurfaceMetaTrace where

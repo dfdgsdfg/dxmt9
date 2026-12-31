@@ -122,6 +122,8 @@ struct GeomAlignTraceInput {
 std::string serializeDagTraceV1(const ChunkPassDag& dag);
 std::string serializeReorderTraceV1(std::span<const ChunkPassDag::DagEvent> events,
                                     const PassReorderPlan& plan);
+std::string serializeCertifiedScheduleTraceV1(std::span<const ChunkPassDag::DagEvent> events,
+                                              const CertifiedPassSchedule& schedule);
 std::string serializeFusionTraceV1(const MultiSubpassFusionRequest& req,
                                    const MultiSubpassFusionPlan& plan);
 std::string serializePsCoordTraceV1(const dxmt9::d3d9bc::ShaderIR& module,

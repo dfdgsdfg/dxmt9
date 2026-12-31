@@ -569,6 +569,166 @@ int main(int argc, char** argv) {
     verifyValid(client, serializeReorderTraceV1(evs, plan), 1, "reorder_raw_blocked_identity");
   }
 
+  // ── 2b. Certified schedule + coalesced group positive cases & 6 negative controls ─
+  auto makeSchedPass = [](std::uint64_t rt0, std::uint64_t ds, std::uint8_t colWr,
+                          std::vector<std::uint64_t> samp = {}, std::uint8_t pendClr = 0u,
+                          bool useD = false, bool useS = false, bool wrD = false,
+                          bool wrS = false, std::uint8_t colDisc = 0u,
+                          std::uint8_t dsDisc = 0u) -> ChunkPassDag::DagEvent {
+    auto ev = makePassEv(rt0, ds, pendClr);
+    ev.colorWrittenMask = colWr;
+    ev.usesDepth = useD;
+    ev.usesStencil = useS;
+    ev.writesDepth = wrD;
+    ev.writesStencil = wrS;
+    for (std::uint64_t s : samp) {
+      ev.sampledTexIds[ev.sampledTexCount++] = s;
+    }
+    ev.hints.valid = true;
+    ev.hints.colorDiscardMask = colDisc;
+    ev.hints.dsDiscardMask = dsDisc;
+    return ev;
+  };
+  {
+    // 48 alternating independent color RT passes (FFXI s00050 shape) -> 2 coalesced groups.
+    std::vector<ChunkPassDag::DagEvent> evs;
+    evs.reserve(48u);
+    for (std::uint32_t i = 0u; i < 24u; ++i) {
+      evs.push_back(makeSchedPass(100u, 200u, 1u, {}, 0u, true, false, true, false));
+      evs.push_back(makeSchedPass(300u, 0u, 1u));
+    }
+    const auto prop = proposeTbdrPassSchedule(evs, PassScheduleMode::Full, true);
+    const auto cert = certifyPassSchedule(evs, prop, IslandSchedulePolicy{});
+    check(cert.isReordered && cert.groupCount == 2u && cert.coalescedSplitCount == 46u,
+          "expected 48 alternating passes certified into 2 coalesced groups");
+    verifyValid(client, serializeCertifiedScheduleTraceV1(evs, cert), 1,
+                "sched_alt_color_48_to_2");
+  }
+  {
+    // Shadow hoist + main-pass coalescing.
+    std::array<ChunkPassDag::DagEvent, 3> evs = {
+        makeSchedPass(10u, 20u, 1u, {}, 0u, true, false, true, false),
+        makeSchedPass(0u, 30u, 0u, {}, 2u, true, false, true, false),
+        makeSchedPass(10u, 20u, 1u, {30u}, 0u, true, false, true, false),
+    };
+    const auto prop = proposeTbdrPassSchedule(evs, PassScheduleMode::Full, true);
+    const auto cert = certifyPassSchedule(evs, prop, IslandSchedulePolicy{});
+    check(cert.isReordered && cert.groupCount == 2u && cert.hoistedShadowPassCount == 1u,
+          "expected shadow hoist + coalesced main group");
+    verifyValid(client, serializeCertifiedScheduleTraceV1(evs, cert), 1,
+                "sched_shadow_hoist_coalesce");
+  }
+  {
+    // Producer->Consumer adjacency unlock: Write(10), Indep(30), Read(10)->Write(20).
+    std::array<ChunkPassDag::DagEvent, 3> evs = {
+        makeSchedPass(10u, 0u, 1u),
+        makeSchedPass(30u, 0u, 1u),
+        makeSchedPass(20u, 0u, 1u, {10u}),
+    };
+    const auto prop = proposeTbdrPassSchedule(evs, PassScheduleMode::Full, true);
+    const auto cert = certifyPassSchedule(evs, prop, IslandSchedulePolicy{});
+    check(cert.isReordered && cert.order[1] == 0u && cert.order[2] == 2u,
+          "expected producer hoisted right before consumer");
+    verifyValid(client, serializeCertifiedScheduleTraceV1(evs, cert), 1,
+                "sched_fusion_adjacency_unlock");
+  }
+  {
+    // Inverted-tail read-only DS discard suppression.
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 30u, 1u, {}, 0u, true, false, false, false, 0u, 2u),
+        makeSchedPass(20u, 30u, 1u, {}, 0u, true, false, false, false, 0u, 2u),
+    };
+    auto prop = makeIdentityReorderPlan(2u);
+    prop.order[0] = 1u;
+    prop.order[1] = 0u;
+    const auto cert = certifyPassSchedule(evs, prop, IslandSchedulePolicy{});
+    check(cert.isReordered && cert.groups[0].hasInvertedTail &&
+              cert.groups[0].hints.dsDiscardMask == 0u,
+          "expected inverted tail to suppress dsDiscardMask");
+    const std::string goodInv = serializeCertifiedScheduleTraceV1(evs, cert);
+    verifyValid(client, goodInv, 1, "sched_inverted_tail_ds_suppressed");
+
+    // Negative control 1: keep dsDiscardMask=2 under inverted tail.
+    auto badInv = goodInv;
+    const auto gPos = badInv.find("G 0 1 1 1 1 0 0 0 0 0 0 0 ");
+    check(gPos != std::string::npos, "expected G 0 1 line anchor");
+    badInv.replace(gPos, 26u, "G 0 1 1 1 1 0 0 0 0 0 0 2 ");
+    verifyReject(client, badInv, 1, "sched_neg_inverted_tail_keeps_ds_discard");
+  }
+  {
+    // Negative control 2: use head colorDiscardMask=1 instead of tail's 0.
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 0u, 1u, {}, 0u, false, false, false, false, 1u, 0u),
+        makeSchedPass(10u, 0u, 1u, {}, 0u, false, false, false, false, 0u, 0u),
+    };
+    const auto cert = certifyPassSchedule(evs, makeIdentityReorderPlan(2u), IslandSchedulePolicy{});
+    auto bad = serializeCertifiedScheduleTraceV1(evs, cert);
+    const auto gPos = bad.find("G 0 2 1 1 0 0 0 0 0 0 0 ");
+    check(gPos != std::string::npos, "expected G 0 2 head-discard anchor");
+    bad.replace(gPos, 24u, "G 0 2 1 1 0 0 0 0 0 0 1 ");
+    verifyReject(client, bad, 1, "sched_neg_uses_head_discard");
+  }
+  {
+    // Negative control 3: drop member colorWrittenMask bit.
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 0u, 1u),
+        makeSchedPass(10u, 0u, 3u),
+    };
+    evs[0].rtHandles[1] = 11u;
+    evs[0].rtOwningTex[1] = 11u;
+    evs[1].rtHandles[1] = 11u;
+    evs[1].rtOwningTex[1] = 11u;
+    const auto cert = certifyPassSchedule(evs, makeIdentityReorderPlan(2u), IslandSchedulePolicy{});
+    auto bad = serializeCertifiedScheduleTraceV1(evs, cert);
+    const auto gPos = bad.find("G 0 2 1 3 ");
+    check(gPos != std::string::npos, "expected G 0 2 colorWritten anchor");
+    bad.replace(gPos, 10u, "G 0 2 1 1 ");
+    verifyReject(client, bad, 1, "sched_neg_drops_member_color_written");
+  }
+  {
+    // Negative control 4: coalesce across a pending clear on the second pass.
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 0u, 1u),
+        makeSchedPass(10u, 0u, 1u, {}, 1u),
+    };
+    const auto cert = certifyPassSchedule(evs, makeIdentityReorderPlan(2u), IslandSchedulePolicy{});
+    check(cert.groupCount == 2u, "certifyPassSchedule must split on clear");
+    std::string bad = "REORDER_TRACE_V1\n";
+    const auto goodStr = serializeCertifiedScheduleTraceV1(evs, cert);
+    const auto firstG = goodStr.find("G ");
+    check(firstG != std::string::npos, "expected G lines");
+    bad = goodStr.substr(0u, firstG) + "G 0 2 1 1 0 0 0 0 0 0 0 0 0 0 0 0\n";
+    verifyReject(client, bad, 1, "sched_neg_coalesces_across_clear");
+  }
+  {
+    // Negative control 5: coalesce self-RAW feedback (pass 1 samples RT written by pass 0).
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 0u, 1u),
+        makeSchedPass(10u, 0u, 1u, {10u}),
+    };
+    const auto cert = certifyPassSchedule(evs, makeIdentityReorderPlan(2u), IslandSchedulePolicy{});
+    check(cert.groupCount == 2u, "certifyPassSchedule must split on self-RAW");
+    const auto goodStr = serializeCertifiedScheduleTraceV1(evs, cert);
+    const auto firstG = goodStr.find("G ");
+    check(firstG != std::string::npos, "expected G lines");
+    const std::string bad =
+        goodStr.substr(0u, firstG) + "G 0 2 1 1 0 0 0 0 0 0 0 0 0 0 0 1 10\n";
+    verifyReject(client, bad, 1, "sched_neg_coalesces_self_raw");
+  }
+  {
+    // Negative control 6: drop member writesStencil bit.
+    std::array<ChunkPassDag::DagEvent, 2> evs = {
+        makeSchedPass(10u, 30u, 1u, {}, 0u, false, true, false, false),
+        makeSchedPass(10u, 30u, 1u, {}, 0u, false, true, false, true),
+    };
+    const auto cert = certifyPassSchedule(evs, makeIdentityReorderPlan(2u), IslandSchedulePolicy{});
+    auto bad = serializeCertifiedScheduleTraceV1(evs, cert);
+    const auto gPos = bad.find("G 0 2 1 1 0 1 0 1 ");
+    check(gPos != std::string::npos, "expected G 0 2 stencilWrite anchor");
+    bad.replace(gPos, 18u, "G 0 2 1 1 0 1 0 0 ");
+    verifyReject(client, bad, 1, "sched_neg_drops_member_stencil_write");
+  }
+
   // ── 3. Multi-subpass fusion positive cases ────────────────────────────────
   std::string fusionGoodSample;
   {

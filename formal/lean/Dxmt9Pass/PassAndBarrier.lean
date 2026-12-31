@@ -644,4 +644,222 @@ def isSatisfiedScalar (waited hazardEpoch : Nat) : Bool :=
 theorem isSatisfiedScalar_eq (m : BarrierMatrix) (c p hazardEpoch : Nat) :
     isSatisfiedScalar (m.waited c p) hazardEpoch = isSatisfied m c p hazardEpoch := rfl
 
+/-! ### F-BACK-46.12: Untrusted Scheduler + Certified Safety Boundary -/
+
+/-- Island scheduling admission kernel extending `allowIslandHoistEx`.
+Islands with in-order pure-buffer uploads remain strictly in order.
+Islands referencing UMA constant banks or shared `UMA_UP` slices may be reordered
+ONLY when a live UMA ring is bound AND the island commits atomically in a single
+command buffer (`atomicSingleCb = true`, i.e. `midChunkPolicy == Off`). -/
+def allowIslandSchedule
+    (hasUmaConst hasSharedUp hasInOrderUpload hasUmaRing atomicSingleCb : Bool) : Bool :=
+  if allowIslandHoistEx hasUmaConst hasSharedUp hasInOrderUpload then
+    true
+  else if hasInOrderUpload then
+    false
+  else
+    hasUmaRing && atomicSingleCb
+
+theorem allowIslandSchedule_inOrderUpload_false
+    (hasUmaConst hasSharedUp hasUmaRing atomicSingleCb : Bool) :
+    allowIslandSchedule hasUmaConst hasSharedUp true hasUmaRing atomicSingleCb = false := by
+  unfold allowIslandSchedule allowIslandHoistEx islandNeedsInOrder
+  cases hasUmaConst <;> cases hasSharedUp <;> rfl
+
+theorem allowIslandSchedule_nonAtomic_eq_hoistEx
+    (hasUmaConst hasSharedUp hasInOrderUpload hasUmaRing : Bool) :
+    allowIslandSchedule hasUmaConst hasSharedUp hasInOrderUpload hasUmaRing false =
+      allowIslandHoistEx hasUmaConst hasSharedUp hasInOrderUpload := by
+  unfold allowIslandSchedule
+  cases allowIslandHoistEx hasUmaConst hasSharedUp hasInOrderUpload <;>
+    cases hasInOrderUpload <;> simp
+
+theorem allowIslandSchedule_uma_requires_ring_and_atomic
+    (hasUmaConst hasSharedUp hasInOrderUpload hasUmaRing atomicSingleCb : Bool)
+    (hUma : hasUmaConst = true ∨ hasSharedUp = true)
+    (hOk : allowIslandSchedule hasUmaConst hasSharedUp hasInOrderUpload hasUmaRing atomicSingleCb = true) :
+    hasUmaRing = true ∧ atomicSingleCb = true ∧ hasInOrderUpload = false := by
+  have hHoist : allowIslandHoistEx hasUmaConst hasSharedUp hasInOrderUpload = false := by
+    unfold allowIslandHoistEx islandNeedsInOrder
+    rcases hUma with rfl | rfl <;> simp
+  unfold allowIslandSchedule at hOk
+  rw [hHoist] at hOk
+  cases hasInOrderUpload
+  · simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hOk
+    exact ⟨hOk.1, hOk.2, rfl⟩
+  · simp at hOk
+
+def listMax : List Nat → Nat
+  | [] => 0
+  | x :: xs => max x (listMax xs)
+
+theorem mem_le_listMax {x : Nat} {xs : List Nat} (hMem : x ∈ xs) : x ≤ listMax xs := by
+  induction xs with
+  | nil => cases hMem
+  | cons y ys ih =>
+    unfold listMax
+    cases hMem with
+    | head => exact Nat.le_max_left x (listMax ys)
+    | tail _ hTail => exact Nat.le_trans (ih hTail) (Nat.le_max_right y (listMax ys))
+
+/-- Under atomic single-CB commit, retiring `listMax orig` after the entire
+reordered island completes can never overtake any cursor read by any pass in
+any permutation `reordered` of `orig`. -/
+theorem atomic_single_cb_permutation_preserves_cursor_liveness
+    (orig reordered : List Nat)
+    (hSubset : ∀ c, c ∈ reordered → c ∈ orig) :
+    ∀ c ∈ reordered, c ≤ listMax orig := by
+  intro c hc
+  exact mem_le_listMax (hSubset c hc)
+
+/-- Adjacent scheduled-pass coalescing decision kernel.
+Two consecutive events in a certified schedule may share one physical
+`MTL4RenderCommandEncoder` iff both are valid non-opaque passes, share exact
+`(RT[0..3], DS)` and `srgbWriteEnable`, preserve original order (`prevOrig < curOrig`),
+have no clear on the incoming pass, have no active-pass self-RAW feedback hazard,
+and neither crosses a fusion producer-consumer edge. -/
+def canCoalesceScheduledPair
+    (prevValid curValid sameTargets sameSrgb origOrderIncreasing
+     curHasClear hasSelfRawHazard curFeedsNextFusion : Bool) : Bool :=
+  prevValid && curValid && sameTargets && sameSrgb && origOrderIncreasing &&
+  !curHasClear && !hasSelfRawHazard && !curFeedsNextFusion
+
+theorem canCoalesceScheduledPair_rejects_clear
+    (prevValid curValid sameTargets sameSrgb origOrderIncreasing
+     hasSelfRawHazard curFeedsNextFusion : Bool) :
+    canCoalesceScheduledPair prevValid curValid sameTargets sameSrgb origOrderIncreasing
+      true hasSelfRawHazard curFeedsNextFusion = false := by
+  simp [canCoalesceScheduledPair]
+
+theorem canCoalesceScheduledPair_rejects_raw_hazard
+    (prevValid curValid sameTargets sameSrgb origOrderIncreasing
+     curHasClear curFeedsNextFusion : Bool) :
+    canCoalesceScheduledPair prevValid curValid sameTargets sameSrgb origOrderIncreasing
+      curHasClear true curFeedsNextFusion = false := by
+  simp [canCoalesceScheduledPair]
+
+theorem canCoalesceScheduledPair_rejects_fusion_boundary
+    (prevValid curValid sameTargets sameSrgb origOrderIncreasing
+     curHasClear hasSelfRawHazard : Bool) :
+    canCoalesceScheduledPair prevValid curValid sameTargets sameSrgb origOrderIncreasing
+      curHasClear hasSelfRawHazard true = false := by
+  simp [canCoalesceScheduledPair]
+
+theorem canCoalesceScheduledPair_sound_preconditions
+    (prevValid curValid sameTargets sameSrgb origOrderIncreasing
+     curHasClear hasSelfRawHazard curFeedsNextFusion : Bool)
+    (h : canCoalesceScheduledPair prevValid curValid sameTargets sameSrgb origOrderIncreasing
+           curHasClear hasSelfRawHazard curFeedsNextFusion = true) :
+    prevValid = true ∧ curValid = true ∧ sameTargets = true ∧ sameSrgb = true ∧
+    origOrderIncreasing = true ∧ curHasClear = false ∧ hasSelfRawHazard = false ∧
+    curFeedsNextFusion = false := by
+  simp only [canCoalesceScheduledPair, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact ⟨h.1.1.1.1.1.1.1, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, h.1.1.1.1.2,
+         h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+/-- Final store/defer/chunk-end hint tuple for a coalesced physical pass group. -/
+structure GroupStoreHints where
+  colorDiscardMask : Nat
+  dsDiscardMask : Nat
+  deferColorStoreMask : Nat
+  deferDsStore : Bool
+  openAtChunkEnd : Bool
+  deriving Repr, DecidableEq, BEq
+
+/-- Inherit store/defer/openAtChunkEnd hints strictly from the group's tail member,
+and force all five conservatively to `0`/`false` whenever the group is invalid or
+an earlier original pass appears after the group (`hasInvertedTail = true`). -/
+def finalizeGroupStoreHints
+    (groupValid hasInvertedTail : Bool)
+    (tailColorDiscard tailDsDiscard tailDeferColor : Nat)
+    (tailDeferDs tailOpenAtEnd : Bool) : GroupStoreHints :=
+  if groupValid && !hasInvertedTail then
+    { colorDiscardMask := tailColorDiscard &&& 0xf
+    , dsDiscardMask := tailDsDiscard &&& 0x6
+    , deferColorStoreMask := tailDeferColor &&& 0xf
+    , deferDsStore := tailDeferDs
+    , openAtChunkEnd := tailOpenAtEnd }
+  else
+    { colorDiscardMask := 0
+    , dsDiscardMask := 0
+    , deferColorStoreMask := 0
+    , deferDsStore := false
+    , openAtChunkEnd := false }
+
+theorem finalizeGroupStoreHints_inverted_tail_zero
+    (groupValid : Bool) (tcd tdd tdfc : Nat) (tdfd topen : Bool) :
+    finalizeGroupStoreHints groupValid true tcd tdd tdfc tdfd topen =
+      ⟨0, 0, 0, false, false⟩ := by
+  simp [finalizeGroupStoreHints]
+
+theorem finalizeGroupStoreHints_invalid_zero
+    (hasInvertedTail : Bool) (tcd tdd tdfc : Nat) (tdfd topen : Bool) :
+    finalizeGroupStoreHints false hasInvertedTail tcd tdd tdfc tdfd topen =
+      ⟨0, 0, 0, false, false⟩ := by
+  simp [finalizeGroupStoreHints]
+
+theorem finalizeGroupStoreHints_bounds
+    (groupValid hasInvertedTail : Bool) (tcd tdd tdfc : Nat) (tdfd topen : Bool) :
+    let h := finalizeGroupStoreHints groupValid hasInvertedTail tcd tdd tdfc tdfd topen
+    h.colorDiscardMask ≤ 0xf ∧ h.dsDiscardMask ≤ 0x6 ∧ h.deferColorStoreMask ≤ 0xf := by
+  unfold finalizeGroupStoreHints
+  split
+  · exact ⟨Nat.and_le_right, Nat.and_le_right, Nat.and_le_right⟩
+  · decide
+
+/-- Serial execution of two consecutive passes sharing one attachment. -/
+def evalTwoSerial (mem : Nat) (p1 p2 : AbstractPass) : (Nat × Nat) × Nat :=
+  let (obs1, mem1) := evalPass mem p1
+  let (obs2, mem2) := evalPass mem1 p2
+  ((obs1, obs2), mem2)
+
+/-- Coalesced execution of two passes inside a single physical TBDR render pass:
+load once via `p1.loadAct`, run `p1` then `p2` on tile memory, store once via `groupStore`. -/
+def evalCoalescedPhysical (mem : Nat) (p1 p2 : AbstractPass) (groupStore : StoreAction) :
+    (Nat × Nat) × Nat :=
+  let tile0 :=
+    match p1.loadAct with
+    | .load => mem
+    | .clear v => v
+    | .dontCare => 0
+  let obs1 := if p1.readsBeforeWrite then tile0 else 0
+  let tile1 :=
+    match p1.writeVal with
+    | some v => v
+    | none => tile0
+  let obs2 := if p2.readsBeforeWrite then tile1 else 0
+  let tile2 :=
+    match p2.writeVal with
+    | some v => v
+    | none => tile1
+  let nextMem :=
+    match groupStore with
+    | .store => tile2
+    | .dontCare => mem
+  ((obs1, obs2), nextMem)
+
+/-- Coalescing two passes with `p1.storeAct = .store`, `p2.loadAct = .load`, and
+`p2.storeAct = .store` refines serial execution for every initial memory state. -/
+theorem coalesced_physical_pass_refines_serial (mem : Nat) (p1 p2 : AbstractPass)
+    (hStore1 : p1.storeAct = .store) (hLoad2 : p2.loadAct = .load)
+    (hStore2 : p2.storeAct = .store) :
+    evalCoalescedPhysical mem p1 p2 p2.storeAct = evalTwoSerial mem p1 p2 := by
+  simp [evalCoalescedPhysical, evalTwoSerial, evalPass, hStore1, hLoad2, hStore2]
+
+/-- Negative control: adopting `p1.storeAct = .dontCare` for a coalesced group
+whose tail `p2` writes `v2 ≠ mem` and stores loses `p2`'s write. -/
+theorem buggy_coalesced_using_head_dontCare_refuted :
+    let p1 : AbstractPass := { loadAct := .load, readsBeforeWrite := false, writeVal := some 1, storeAct := .dontCare }
+    let p2 : AbstractPass := { loadAct := .load, readsBeforeWrite := false, writeVal := some 2, storeAct := .store }
+    evalCoalescedPhysical 0 p1 p2 p1.storeAct ≠ evalTwoSerial 0 p1 p2 := by
+  decide
+
+theorem composeGroupUnionMask_covers_both (a b i : Nat)
+    (h : a.testBit i = true ∨ b.testBit i = true) :
+    (a ||| b).testBit i = true := by
+  simp only [Nat.testBit_or]
+  rcases h with ha | hb
+  · simp [ha]
+  · simp [hb]
+
 end Dxmt9Pass

@@ -202,6 +202,39 @@ std::string serializeReorderTraceV1(std::span<const ChunkPassDag::DagEvent> even
   return os.str();
 }
 
+std::string serializeCertifiedScheduleTraceV1(std::span<const ChunkPassDag::DagEvent> events,
+                                              const CertifiedPassSchedule& schedule) {
+  std::ostringstream os;
+  os << "REORDER_TRACE_V1\n";
+  for (const auto& ev : events) {
+    writeEventLine(os, ev);
+  }
+  os << 'O';
+  for (std::uint32_t i = 0u; i < schedule.eventCount && i < schedule.order.size(); ++i) {
+    os << ' ' << static_cast<unsigned>(schedule.order[i]);
+  }
+  os << '\n';
+  for (std::uint32_t gi = 0u; gi < schedule.groupCount && gi < schedule.groups.size(); ++gi) {
+    const auto& g = schedule.groups[gi];
+    const auto& h = g.hints;
+    const std::uint8_t sc =
+        static_cast<std::uint8_t>(std::min<std::size_t>(h.sampledTexCount, h.sampledTexIds.size()));
+    os << "G " << g.beginPos << ' ' << g.endPos << ' ' << (h.valid ? 1u : 0u) << ' '
+       << static_cast<unsigned>(h.colorWrittenMask) << ' ' << (h.passUsesDepth ? 1u : 0u) << ' '
+       << (h.passUsesStencil ? 1u : 0u) << ' ' << (h.passWritesDepth ? 1u : 0u) << ' '
+       << (h.passWritesStencil ? 1u : 0u) << ' ' << (h.readsAllTextures ? 1u : 0u) << ' '
+       << (h.hasVertexSampledTex ? 1u : 0u) << ' ' << static_cast<unsigned>(h.colorDiscardMask)
+       << ' ' << static_cast<unsigned>(h.dsDiscardMask) << ' '
+       << static_cast<unsigned>(h.deferColorStoreMask) << ' ' << (h.deferDsStore ? 1u : 0u) << ' '
+       << (h.openAtChunkEnd ? 1u : 0u) << ' ' << static_cast<unsigned>(sc);
+    for (std::uint8_t k = 0u; k < sc; ++k) {
+      os << ' ' << h.sampledTexIds[k];
+    }
+    os << '\n';
+  }
+  return os.str();
+}
+
 std::string serializeFusionTraceV1(const MultiSubpassFusionRequest& req,
                                    const MultiSubpassFusionPlan& plan) {
   std::ostringstream os;
