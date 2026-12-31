@@ -40,7 +40,7 @@ predicates, yet four structural drift modes persist:
 
 Companions:
 
-- [requirements](../requirements.md) — normative meta-contracts (`R-VERIF-17`, `R-VERIF-21`, `R-VERIF-22.1`–`22.9`).
+- [requirements](../requirements.md) — normative meta-contracts (`R-VERIF-17`, `R-VERIF-21`, `R-VERIF-22.1`–`22.10`).
 - [parent verification spec](../spec.md) — Lean 4 proof suites, TLA+ execution limits, and reflection pipeline.
 - [gap tracker](../gap.md) — active implementation status.
 - [decision log](../log.md) — accepted architectural rationale.
@@ -182,11 +182,44 @@ concurrent correctness:
   and monotonic sequence waterlines) so raw atomic operations stay minimal and
   aligned 1:1 with TLA+ actions.
 
+### 6. Declarative Header-Unit Compilation, Shared Symbol Table & Typed C++ AST (`R-VERIF-22.10`)
+
+Independent string-returning macros (`dxmt9_cpp_enum%`, `dxmt9_cpp_struct%`,
+`dxmt9_cpp_fn%`) eliminate individual hand-written formulas, yet still leave
+`Codegen/{Wire,Metal,Config}.lean` concatenating `List String` fragments and
+repeating `ctors(...)`, `structs(...)`, `using(...)`, field-cast arrays, and
+`#include` directives per function.
+
+New and migrated headers **MUST** instead be compiled as one declarative header
+unit via `dxmt9_cpp_header%` backed by a typed C++ header AST (`CppDecl`) and
+a header-scoped shared symbol table (`HeaderSymTab`):
+
+- **Single declaration, automatic propagation:** `export_enum`, `export_struct`,
+  `export_const`, and `export_fn` register into `HeaderSymTab` so subsequent
+  declarations automatically inherit `ctorMap`, `structMap` + field casts,
+  `typeMap`, intra-header `callMap`, and default return initializers. Explicit
+  per-function clauses override `HeaderSymTab` entries by key without causing
+  duplicate-key errors (for example, preserving fail-closed `default` arms).
+- **Typed AST & automatic `#include` inference:** the unit renders `CppDecl`
+  nodes (`comment`, `constDecl`, `enumDecl`, `structDecl`, `fnDecl`, `rawDecl`)
+  and infers standard headers (`<algorithm>`, `<array>`, `<cstdint>`,
+  `<optional>`, `<span>`, `<string_view>`) directly from rendered text,
+  allowing explicit `includes(...)` solely for legacy `raw_expr` LUT splices
+  during migration.
+- **Fixed-width boundary preference:** new boundary Lean `structure` types
+  **SHOULD** use fixed-width integer types (`UInt8`/`UInt16`/`UInt32`/`UInt64`/
+  `Int32`/`Int64`) where proof ergonomics allow so field-width overrides vanish
+  entirely; existing `Nat`-based models **MAY** use declarative overrides.
+- **Incremental coexistence:** legacy `dxmt9_cpp_fn%` blocks remain valid
+  during per-header migration and **MUST** keep passing byte-exact `--check`
+  zero-drift checks.
+
 ## Building Blocks & Pilot Scope
 
 | Building Block | Location / Symbols | Role |
 |---|---|---|
-| Kernel-`Expr` type/loop/FSM extractor | `formal/lean/Dxmt9Semantics/Codegen/CppExtract.lean` | Emits POD `struct`, closed `enum class`, tagged-POD effect, bounded `for` loops, and pure `step` functions directly from Lean kernel `Environment`. |
+| Kernel-`Expr` type/loop/FSM & header-unit compiler | `formal/lean/Dxmt9Semantics/Codegen/CppExtract.lean` (`dxmt9_cpp_header%`, `CppDecl`, `HeaderSymTab`) | Emits whole headers with shared symbol table, auto-inferred `#include`s, POD `struct`, closed `enum class`, bounded `for` loops, and pure `step` functions directly from Lean kernel `Environment`. |
+| Initial header-unit migration wave | `Codegen/Config.lean` (`emitConfigPolicyTablesHeader`), `Codegen/Metal.lean` (`emitPolicyTablesHeader`), `Codegen/Wire.lean` (`emitLockFlagsHeader`) | Replaces `List String` assembly and duplicated `ctors`/`structs`/`using`/cast clauses across 3 production headers (`R-VERIF-22.10`). |
 | Unified drift checker | `formal/generator/generate.py` | Regenerates and enforces byte-exact `--check --lean --strict` parity across `src/*/generated/`. |
 | Shallow FSM & strong-type shell headers | Shared PE-safe header under `src/` (`FormalFsm`, `EffectHandlerFor`, `SeqId<Tag>`) | Zero-overhead state encapsulation, exhaustive effect dispatch, and sequence-domain type safety. |
 | Pilot 1 — DirectRing planner & rename scan | `formal/lean/Dxmt9Rings/RenameRing.lean` -> `src/dxmt9/metal_base/generated/dxmt9_policy_tables.generated.hpp` -> `src/dxmt9/resources/policy/dxmt9_buffer_rename_ring.hpp` (`planDirectRingWithBudget`, `directRingPlanBytes`, `selectDiscardRenameSlot`) | Validates kernel `struct`/constant/bounded-loop extraction by absorbing duplicated C++ planner loops and constants. |
@@ -257,4 +290,5 @@ architecture **MUST NOT** be claimed to prove:
 | `R-VERIF-22.7` | Positive `FormalFsm<Model, EffectOps>` tests with `MockOps` and negative compile-fail / `static_assert` concept checks proving missing effect handlers and silent `default:` bypasses are rejected. | Native C++23 unit/property specs under `tests/native/` with `-Werror=switch`. |
 | `R-VERIF-22.8` | `sizeof`/`is_trivially_copyable` and non-convertibility `static_assert` checks for `SeqId<Tag>`; zero Metal/ObjC++/`<windows.h>`/`std::variant` check in `wire/generated/` and shared shells; 4-way lockstep compilation. | `build/`, `build-x86_64-builtin/`, `build-win32-x64-builtin/`, `build-win32-x86-builtin/` under `-Werror` + `dxmt9-code-style-audit`. |
 | `R-VERIF-22.9` | Concurrency primitives remain validated by TLA+/TLC + TLAPS models and TSan stress specs, never substituted by Lean reflection checks. | `meson test -C build --suite tla`, `dxmt9-verify-tlaps`, and native TSan specs. |
+| `R-VERIF-22.10` | Declarative `dxmt9_cpp_header%` unit regression (enum renames, nested struct field casts, intra-header `callMap`, default return, auto-inferred `#include`s); zero drift; migrated-header differential & 4-way lockstep builds. | `r22_cpp_header_unit_regression` in `CppExtract.lean`, `formal/generator/generate.py --check --lean --strict`, differential specs, and 4-way `-Werror` builds. |
 | Spec hygiene | Frontmatter, relative links, index coverage, gap rows, ADR log format, and whitespace checks. | `bash scripts/run_python.sh scripts/check/audit_specs_hygiene.py --strict-gaps` and `git diff --check`. |

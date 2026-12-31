@@ -676,3 +676,24 @@ generated C++23 reflection headers across every owning domain:
   ordering, lock ordering, OS scheduling fairness, or liveness. Those claims
   MUST remain exclusively with TLA+/TLC + TLAPS models under `formal/tla/`,
   audited concurrency primitive templates, and TSan/trace-replay verification.
+- **R-VERIF-22.10 (Declarative header-unit compilation, shared symbol table & typed C++ AST)**:
+  New and migrated reflection headers MUST be authored as declarative header
+  compilation units (`dxmt9_cpp_header%` or an equivalent typed AST driver)
+  backed by a header-scoped shared symbol table and typed C++ header
+  AST/renderer (`CppDecl`, automatic `#include` inference) rather than
+  assembling independent string-returning macro fragments inside `List String`
+  templates. Within a header unit, `export_enum`, `export_struct`,
+  `export_const`, and `export_fn` declarations MUST register into the unit's
+  shared symbol table so subsequent declarations automatically inherit enum
+  constructor mappings, structure constructor/field cast tables, intra-header
+  `using` call mappings, and default return initializers without repeating
+  string clauses. Standard `#include` directives (`<algorithm>`, `<array>`,
+  `<cstdint>`, `<optional>`, `<span>`, `<string_view>`) MUST be inferred from
+  rendered AST declarations (with explicit supplementary includes permitted
+  only for legacy `raw_expr` LUT splices during migration). New boundary Lean
+  `structure` definitions SHOULD prefer fixed-width integer types
+  (`UInt8`/`UInt16`/`UInt32`/`UInt64`/`Int32`/`Int64`) where proof ergonomics
+  allow to eliminate field-width overrides; existing `Nat`-based models MAY
+  use declarative overrides during migration. Legacy `dxmt9_cpp_fn%` fragments
+  remain supported during incremental per-header migration and MUST pass
+  byte-exact `--check` zero-drift verification.

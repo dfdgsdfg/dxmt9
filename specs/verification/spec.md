@@ -616,11 +616,14 @@ domain-owned formal contracts listed in the ownership table above.
   `StatementsAudit.lean` that pins exact types of headline soundness/refinement
   theorems and runs unconditionally inside `formal/prove.py --lean` and
   `dxmt9-verify-lean-*` gates.
-- **Structured C++23 reflection & shallow FSM binding shells (`R-VERIF-22.5`–`22.9`):**
+- **Structured C++23 reflection, header-unit compilation & shallow FSM binding shells (`R-VERIF-22.5`–`22.10`):**
   Extend `CppExtract.lean` from flat scalar predicates to kernel-derived POD
   `struct`s, closed `enum class`es, trivial tagged-POD effects, bounded `for`
-  loops, and pure FSM `step(State, Event) -> StepResult{NextState, Effect}`
-  functions, hosted inside shallow C++23 `FormalFsm<Model, EffectOps>`
-  concept-enforced exhaustive dispatch shells and zero-cost `SeqId<Tag>`
-  wrappers while keeping concurrency strictly with TLA+/TLC + TLAPS and
-  audited primitives (see [cpp-reflection/spec.md](cpp-reflection/spec.md)).
+  loops, pure FSM `step(State, Event) -> StepResult{NextState, Effect}`
+  functions, and declarative `dxmt9_cpp_header%` compilation units with a
+  header-scoped shared symbol table and typed C++ header AST (`CppDecl` +
+  auto-inferred `#include`s), hosted inside shallow C++23
+  `FormalFsm<Model, EffectOps>` concept-enforced exhaustive dispatch shells and
+  zero-cost `SeqId<Tag>` wrappers while keeping concurrency strictly with
+  TLA+/TLC + TLAPS and audited primitives (see
+  [cpp-reflection/spec.md](cpp-reflection/spec.md)).
