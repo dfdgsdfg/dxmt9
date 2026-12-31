@@ -162,11 +162,13 @@ def emitLockFlagsHeader : String :=
          written : "bool", allowUmaFastPath : "bool",
          writableInitialManagedLock : "bool", hasPendingUmaUpload : "bool",
          umaUploadCompleted : "bool") -> "PeSubresourceLockPlan"
+        default "PeSubresourceLockPlan{true, 0u, PeSubresourceLockRoute::Reject, PeSubresourceFlushKind::None, false}"
       export_fn Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceUnlock
         as "planPeSubresourceUnlock"
         (kind : "PeSubresourceKind", curState : "SubresourceLockTag",
          hasUserMemory : "bool", isLevel0 : "bool", lockFlags : "std::uint32_t",
          pool : "std::uint32_t", useSurfaceHazardFlush : "bool") -> "PeSubresourceUnlockPlan"
+        default "PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, false, false, SubresourceLockTag::Idle}"
       export_fn Dxmt9Semantics.SubresourceLockFsm.isWriteDirtySubresourceLock
         as "isWriteDirtySubresourceLock"
         (flags : "std::uint32_t") -> "bool"
@@ -234,6 +236,7 @@ def emitLockFlagsHeader : String :=
         as "stepPeDirectRingLease"
         (st : "const PeDirectRingLeaseState&",
          ev : "const PeDirectRingLeaseEvent&") -> "PeDirectRingLeaseStepResult" wide64
+        default "PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::RejectInvalidEvent, 0u, 0ull}}"
 
       export_fn Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
         as "planPeDynamicMirrorLock"
@@ -1743,16 +1746,16 @@ def emitChunkLayoutTablesHeader : String :=
         as "validateContiguousChunkGeometry"
         (blobSize : "std::uint64_t", recOff : "std::uint64_t",
          hdlOff : "std::uint64_t", payOff : "std::uint64_t",
-         recCount : "std::uint32_t", hdlCount : "std::uint32_t",
-         paySize : "std::uint32_t") -> "bool"
+         recCount : "std::uint64_t", hdlCount : "std::uint64_t",
+         paySize : "std::uint64_t") -> "bool"
         wide64
     , ""
     , dxmt9_cpp_fn% Dxmt9Wire.validatePayloadFirstGeomU64
         as "validatePayloadFirstChunkGeometry"
         (blobSize : "std::uint64_t", recOff : "std::uint64_t",
          hdlOff : "std::uint64_t", payOff : "std::uint64_t",
-         recCount : "std::uint32_t", hdlCount : "std::uint32_t",
-         paySize : "std::uint32_t") -> "bool"
+         recCount : "std::uint64_t", hdlCount : "std::uint64_t",
+         paySize : "std::uint64_t") -> "bool"
         wide64
     , ""
     , dxmt9_cpp_fn% Dxmt9Wire.validateRecordSliceU64

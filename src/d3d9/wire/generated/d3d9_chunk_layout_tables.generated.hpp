@@ -11,38 +11,38 @@ namespace dxmt9::d3d9::generated {
 inline constexpr std::uint64_t kPayloadFirstArenaOffset = 64ull;
 
 // @lean-extracted: Dxmt9Wire.validateContiguousGeomU64
-[[nodiscard]] inline constexpr bool validateContiguousChunkGeometry(std::uint64_t blobSize, std::uint64_t recOff, std::uint64_t hdlOff, std::uint64_t payOff, std::uint32_t recCount, std::uint32_t hdlCount, std::uint32_t paySize) noexcept {
-  if ((((((recCount) > (4294967295ull))) || (((hdlCount) > (4294967295ull))))) || (((paySize) > (4294967295ull)))) {
+[[nodiscard]] inline constexpr bool validateContiguousChunkGeometry(std::uint64_t blobSize, std::uint64_t recOff, std::uint64_t hdlOff, std::uint64_t payOff, std::uint64_t recCount, std::uint64_t hdlCount, std::uint64_t paySize) noexcept {
+  if ((((((recCount) > (static_cast<std::uint64_t>(4294967295ull)))) || (((hdlCount) > (static_cast<std::uint64_t>(4294967295ull)))))) || (((paySize) > (static_cast<std::uint64_t>(4294967295ull))))) {
     return false;
   } else {
-    const auto recBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(32ull)));
-    const auto hdlBytes_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull)));
-    if ((recOff) != (48ull)) {
+    const auto recBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(32ull))));
+    const auto hdlBytes_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull))));
+    if ((recOff) != (static_cast<std::uint64_t>(48ull))) {
       return false;
     } else {
-      if ((recBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(recOff))))) {
+      if ((recBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(recOff))))) {
         return false;
       } else {
         const auto recEnd_2 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recOff)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(recBytes_0)));
-        if ((recEnd_2) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull))))) {
+        if ((recEnd_2) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull)))))) {
           return false;
         } else {
-          const auto expHdl_3 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recEnd_2)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull)))) / static_cast<std::uint64_t>(8ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull)));
+          const auto expHdl_3 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recEnd_2)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull))))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull))));
           if ((hdlOff) != (expHdl_3)) {
             return false;
           } else {
-            if ((hdlBytes_1) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlOff))))) {
+            if ((hdlBytes_1) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlOff))))) {
               return false;
             } else {
               const auto hdlEnd_4 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlOff)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlBytes_1)));
-              if ((hdlEnd_4) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(3ull))))) {
+              if ((hdlEnd_4) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(3ull)))))) {
                 return false;
               } else {
-                const auto expPay_5 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlEnd_4)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(3ull)))) / static_cast<std::uint64_t>(4ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull)));
+                const auto expPay_5 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlEnd_4)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(3ull))))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull))));
                 if ((payOff) != (expPay_5)) {
                   return false;
                 } else {
-                  if ((paySize) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payOff))))) {
+                  if ((paySize) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payOff))))) {
                     return false;
                   } else {
                     return ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payOff)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(paySize)))) == (blobSize));
@@ -58,34 +58,34 @@ inline constexpr std::uint64_t kPayloadFirstArenaOffset = 64ull;
 }
 
 // @lean-extracted: Dxmt9Wire.validatePayloadFirstGeomU64
-[[nodiscard]] inline constexpr bool validatePayloadFirstChunkGeometry(std::uint64_t blobSize, std::uint64_t recOff, std::uint64_t hdlOff, std::uint64_t payOff, std::uint32_t recCount, std::uint32_t hdlCount, std::uint32_t paySize) noexcept {
-  if ((((((recCount) > (4294967295ull))) || (((hdlCount) > (4294967295ull))))) || (((paySize) > (4294967295ull)))) {
+[[nodiscard]] inline constexpr bool validatePayloadFirstChunkGeometry(std::uint64_t blobSize, std::uint64_t recOff, std::uint64_t hdlOff, std::uint64_t payOff, std::uint64_t recCount, std::uint64_t hdlCount, std::uint64_t paySize) noexcept {
+  if ((((((recCount) > (static_cast<std::uint64_t>(4294967295ull)))) || (((hdlCount) > (static_cast<std::uint64_t>(4294967295ull)))))) || (((paySize) > (static_cast<std::uint64_t>(4294967295ull))))) {
     return false;
   } else {
-    const auto recBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(32ull)));
-    const auto hdlBytes_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull)));
-    if ((payOff) != (64ull)) {
+    const auto recBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(32ull))));
+    const auto hdlBytes_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull))));
+    if ((payOff) != (static_cast<std::uint64_t>(64ull))) {
       return false;
     } else {
-      if ((paySize) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payOff))))) {
+      if ((paySize) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payOff))))) {
         return false;
       } else {
         const auto payEnd_2 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payOff)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(paySize)));
-        if ((payEnd_2) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull))))) {
+        if ((payEnd_2) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull)))))) {
           return false;
         } else {
-          const auto expRec_3 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payEnd_2)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull)))) / static_cast<std::uint64_t>(8ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull)));
+          const auto expRec_3 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payEnd_2)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(7ull))))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(8ull))));
           if ((recOff) != (expRec_3)) {
             return false;
           } else {
-            if ((recBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(recOff))))) {
+            if ((recBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(recOff))))) {
               return false;
             } else {
               const auto recEnd_4 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(recOff)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(recBytes_0)));
               if ((hdlOff) != (recEnd_4)) {
                 return false;
               } else {
-                if ((hdlBytes_1) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlOff))))) {
+                if ((hdlBytes_1) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlOff))))) {
                   return false;
                 } else {
                   return ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlOff)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(hdlBytes_1)))) == (blobSize));
@@ -101,29 +101,29 @@ inline constexpr std::uint64_t kPayloadFirstArenaOffset = 64ull;
 
 // @lean-extracted: Dxmt9Wire.validateRecordSliceU64
 [[nodiscard]] inline constexpr bool validateRecordSlice(std::uint64_t payloadArenaBytes, std::uint64_t handleCount, std::uint64_t payloadOffset, std::uint64_t payloadSize, std::uint64_t firstHandle, std::uint64_t handleCountRec) noexcept {
-  return (((((((((((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(payloadOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset) % static_cast<std::uint64_t>(4ull)))) == (0ull))) && (((payloadOffset) <= (payloadArenaBytes))))) && (((payloadSize) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadArenaBytes)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset)))))))) && (((firstHandle) <= (handleCount))))) && (((handleCountRec) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(handleCount)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(firstHandle)))))));
+  return (((((((((((static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(payloadOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull))))) == (static_cast<std::uint64_t>(0ull)))) && (((payloadOffset) <= (payloadArenaBytes))))) && (((payloadSize) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadArenaBytes)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(payloadOffset)))))))) && (((firstHandle) <= (handleCount))))) && (((handleCountRec) <= (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(handleCount)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(firstHandle)))))));
 }
 
 // @lean-extracted: Dxmt9Wire.validateSectionSliceU64
 [[nodiscard]] inline constexpr bool validateSectionSlice(std::uint64_t recordPayloadSize, std::uint64_t sectionTableOffset, std::uint64_t sectionCount, std::uint64_t sectionPayloadOffset, std::uint64_t elementSize, std::uint64_t count, std::uint64_t payloadOffset, std::uint64_t byteSize, std::uint64_t extraHeaderBytes) noexcept {
-  if ((((((((((((sectionCount) > (27ull))) || (((elementSize) == (0ull))))) || (((count) == (0ull))))) || (((elementSize) > (4294967295ull))))) || (((count) > (4294967295ull))))) || (((extraHeaderBytes) > (4294967295ull)))) {
+  if ((((((((((((sectionCount) > (static_cast<std::uint64_t>(27ull)))) || (((elementSize) == (static_cast<std::uint64_t>(0ull)))))) || (((count) == (static_cast<std::uint64_t>(0ull)))))) || (((elementSize) > (static_cast<std::uint64_t>(4294967295ull)))))) || (((count) > (static_cast<std::uint64_t>(4294967295ull)))))) || (((extraHeaderBytes) > (static_cast<std::uint64_t>(4294967295ull))))) {
     return false;
   } else {
-    const auto tableBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull)));
+    const auto tableBytes_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionCount)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(16ull))));
     const auto elemBytes_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(count)) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(elementSize)));
-    if ((((sectionTableOffset) < (56ull))) || ((((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(sectionTableOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset) % static_cast<std::uint64_t>(4ull)))) != (0ull)))) {
+    if ((((sectionTableOffset) < (static_cast<std::uint64_t>(56ull)))) || ((((static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(sectionTableOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull))))) != (static_cast<std::uint64_t>(0ull))))) {
       return false;
     } else {
-      if ((tableBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset))))) {
+      if ((tableBytes_0) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset))))) {
         return false;
       } else {
         if ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionTableOffset)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(tableBytes_0)))) > (sectionPayloadOffset)) {
           return false;
         } else {
-          if (((((static_cast<std::uint64_t>(4ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(sectionPayloadOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionPayloadOffset) % static_cast<std::uint64_t>(4ull)))) != (0ull))) || (((sectionPayloadOffset) > (recordPayloadSize)))) {
+          if (((((static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(sectionPayloadOffset) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(sectionPayloadOffset) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(4ull))))) != (static_cast<std::uint64_t>(0ull)))) || (((sectionPayloadOffset) > (recordPayloadSize)))) {
             return false;
           } else {
-            if ((extraHeaderBytes) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(elemBytes_1))))) {
+            if ((extraHeaderBytes) > (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(18446744073709551615ull))) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(elemBytes_1))))) {
               return false;
             } else {
               if ((byteSize) != (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(elemBytes_1)) + static_cast<std::uint64_t>(static_cast<std::uint64_t>(extraHeaderBytes))))) {

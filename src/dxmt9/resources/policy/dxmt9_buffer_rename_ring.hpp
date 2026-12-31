@@ -1,6 +1,7 @@
 #pragma once
 
 // @formal-binding: domain=resources lean=Dxmt9Lifetime.Lifetime tla=formal/tla/resources/BufferBackingVersioning.tla
+// @formal-binding: domain=resources lean=Dxmt9Rings.RenameRing
 
 #include "metal_base/generated/dxmt9_policy_tables.generated.hpp"
 
@@ -100,43 +101,22 @@ protected:
 // `minKeep` have been GPU-idle for at least `ttlSeqs` and can be popped via
 // O(1) pop_back without shifting any earlier slot indices (preserving both
 // `renameActiveIndex` and any open `ManagedMutationLease::renameIndex`).
-inline constexpr std::uint32_t kRenameRingKeepMinSlots = 4u;
-inline constexpr std::uint64_t kRenameRingTrimTtlSeqs = 300u;
+inline constexpr std::uint32_t kRenameRingKeepMinSlots =
+    convert::generated::kRenameRingKeepMinSlots;
+inline constexpr std::uint64_t kRenameRingTrimTtlSeqs =
+    convert::generated::kRenameRingTrimTtlSeqs;
 
-[[nodiscard]] constexpr std::uint32_t computeRenameRingTrimCount(
-    std::span<const RenameSlotMeta> slots, std::uint32_t activeIndex,
-    std::uint32_t directRingSlabCount, std::uint64_t completedSeqId,
-    std::uint32_t minKeep = kRenameRingKeepMinSlots,
-    std::uint64_t ttlSeqs = kRenameRingTrimTtlSeqs) noexcept {
-  if (directRingSlabCount != 0u || slots.size() <= minKeep) {
-    return 0u;
-  }
-  std::uint32_t trimCount = 0u;
-  for (std::size_t idx = slots.size(); idx > minKeep; --idx) {
-    const std::size_t i = idx - 1u;
-    if (i == activeIndex) {
-      break;
-    }
-    const auto& meta = slots[i];
-    if (!convert::generated::isResourceRetired(meta.lastUsedSeqId, completedSeqId,
-                                               meta.replayResident)) {
-      break;
-    }
-    if ((completedSeqId - meta.lastUsedSeqId) < ttlSeqs) {
-      break;
-    }
-    ++trimCount;
-  }
-  return trimCount;
-}
+using convert::generated::computeRenameRingTrimCount;
 
 // Priority 3A — Large D3DPOOL_MANAGED small partial-lock GPU patch policy.
 // When an active backing of a large MANAGED buffer is GPU-busy (in-flight or
 // replay-resident) and the writable Lock covers at most 1/8 of the buffer,
 // avoid rotating + full-buffer CPU memcpy; stage only the locked range and
 // submit an ordered Metal 4 GPU compute copy into the active backing.
-inline constexpr std::uint64_t kManagedPartialPatchMinBufferBytes = 64u * 1024u;
-inline constexpr std::uint32_t kManagedPartialPatchMaxFractionDenom = 8u;
+inline constexpr std::uint64_t kManagedPartialPatchMinBufferBytes =
+    convert::generated::kManagedPartialPatchMinBufferBytes;
+inline constexpr std::uint32_t kManagedPartialPatchMaxFractionDenom =
+    convert::generated::kManagedPartialPatchMaxFractionDenom;
 
 [[nodiscard]] inline constexpr bool shouldUseManagedPartialGpuPatch(std::uint64_t bufferSize,
                                                                     std::uint64_t lockSize,

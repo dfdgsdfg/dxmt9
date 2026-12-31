@@ -42,6 +42,8 @@ struct PeDirectRingLeaseModel {
         { ops.onApplyConfigure() } noexcept -> std::same_as<bool>;
         { ops.onStampRejected() } noexcept -> std::same_as<bool>;
         { ops.onWriteSlabStamp(slabIndex, stampSeq) } noexcept -> std::same_as<bool>;
+        { ops.onRejectSlabSwitch() } noexcept -> std::same_as<bool>;
+        { ops.onRejectInvalidEvent() } noexcept -> std::same_as<bool>;
       };
 
   [[nodiscard]] [[gnu::always_inline]] static inline constexpr StepResult step(
@@ -64,6 +66,10 @@ struct PeDirectRingLeaseModel {
         return ops.onStampRejected();
       case EffectTag::WriteSlabStamp:
         return ops.onWriteSlabStamp(effect.slabIndex, dxmt9::formal::ProducerSeq{effect.stampSeq});
+      case EffectTag::RejectSlabSwitch:
+        return ops.onRejectSlabSwitch();
+      case EffectTag::RejectInvalidEvent:
+        return ops.onRejectInvalidEvent();
     }
     __builtin_unreachable();
   }
@@ -72,12 +78,25 @@ struct PeDirectRingLeaseModel {
 struct PeDirectRingSlabStorageOps {
   std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabPtrs{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
+  const D9CBufferDirectRingDesc* pendingConfigureDesc = nullptr;
 
   [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onNone() noexcept { return true; }
   [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onRejectConfigure() noexcept {
+    pendingConfigureDesc = nullptr;
     return false;
   }
-  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onApplyConfigure() noexcept {
+  [[nodiscard]] [[gnu::always_inline]] inline bool onApplyConfigure() noexcept {
+    if (!pendingConfigureDesc) {
+      return false;
+    }
+    const auto& ringDesc = *pendingConfigureDesc;
+    pendingConfigureDesc = nullptr;
+    slabPtrs.fill(nullptr);
+    for (std::uint32_t i = 0u; i < ringDesc.slabCount && i < slabPtrs.size(); ++i) {
+      slabPtrs[i] =
+          reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
+    }
+    slabLastProducerSeq.fill(0u);
     return true;
   }
   [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onStampRejected() noexcept {
@@ -90,6 +109,12 @@ struct PeDirectRingSlabStorageOps {
     }
     slabLastProducerSeq[slabIndex] = stampSeq.raw();
     return true;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onRejectSlabSwitch() noexcept {
+    return false;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onRejectInvalidEvent() noexcept {
+    return false;
   }
 };
 
@@ -173,7 +198,12 @@ public:
   bool configureFromDesc(const D9CBufferDirectRingDesc& ringDesc, std::uint32_t minSize) noexcept {
     const bool slabsValid = dxmt9::d3d9::directRingSlabsFitClient(
         ringDesc.slabAddrs, ringDesc.slabCount, ringDesc.slabSize);
-    const bool accepted = fsm_.dispatch(Event{
+    fsm_.ops().pendingConfigureDesc = &ringDesc;
+    struct PendingGuard {
+      const D9CBufferDirectRingDesc*& ptr;
+      ~PendingGuard() noexcept { ptr = nullptr; }
+    } clearGuard{fsm_.ops().pendingConfigureDesc};
+    return fsm_.dispatch(Event{
         .tag = EventTag::Configure,
         .slabCount = ringDesc.slabCount,
         .slabSize = ringDesc.slabSize,
@@ -181,17 +211,6 @@ public:
         .minSize = minSize,
         .slabsValid = slabsValid,
     });
-    if (!accepted) {
-      return false;
-    }
-    auto& storage = fsm_.ops();
-    storage.slabPtrs.fill(nullptr);
-    for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
-      storage.slabPtrs[i] =
-          reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
-    }
-    storage.slabLastProducerSeq.fill(0u);
-    return true;
   }
 
   bool stampOutgoingSlab(const DirectRingClockSnapshot& clock) noexcept {
@@ -215,8 +234,9 @@ public:
                              st.active, clock.completedProducerSeq);
   }
 
-  void commitSlabSwitch(std::uint32_t newSlab, std::uint64_t switchChunkSeq) noexcept {
-    (void)fsm_.dispatch(Event{
+  [[nodiscard]] bool commitSlabSwitch(std::uint32_t newSlab,
+                                      std::uint64_t switchChunkSeq) noexcept {
+    return fsm_.dispatch(Event{
         .tag = EventTag::CommitSlabSwitch,
         .newSlab = newSlab,
         .switchChunkSeq = switchChunkSeq,

@@ -34,6 +34,7 @@
 #include "wire/d3d9_format_pairs.hpp"
 #include "wire/generated/d3d9_fvf_topology_tables.generated.hpp"
 #include "wire/d3d9_lock_flags.hpp"
+#include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 #include "wire/generated/d3d9_present_params_tables.generated.hpp"
 #include "wire/generated/d3d9_query_api_tables.generated.hpp"
 #include "wire/generated/d3d9_resource_copy_tables.generated.hpp"
@@ -227,5 +228,7 @@ void testAluResourceBlendAndDrawBoundsDifferential(const std::string& oraclePath
 void testTbdrPassKernelDifferential(const std::string& oraclePath, std::uint64_t& totalQueries);
 void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
                                                  std::uint64_t& totalQueries);
+void testPeDirectRingLeaseDifferential(const std::string& oraclePath, std::uint64_t& totalQueries);
+void testTbdrClearTypedDifferential(const std::string& oraclePath, std::uint64_t& totalQueries);
 
 }  // namespace dxmt9::semantics_diff

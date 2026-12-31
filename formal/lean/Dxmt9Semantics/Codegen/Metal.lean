@@ -421,6 +421,16 @@ def emitPolicyTablesHeader : String :=
 
       export_const Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxBytes as "kManagedPartialPatchOverlayMaxBytes" : "std::uint64_t"
       export_const Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxEntries as "kManagedPartialPatchOverlayMaxEntries" : "std::uint32_t"
+      export_const Dxmt9Rings.RenameRing.kRenameRingKeepMinSlots as "kRenameRingKeepMinSlots" : "std::uint32_t"
+      export_const Dxmt9Rings.RenameRing.kRenameRingTrimTtlSeqs as "kRenameRingTrimTtlSeqs" : "std::uint64_t"
+      export_fn Dxmt9Rings.RenameRing.computeRenameRingTrimCountBounded
+        as "computeRenameRingTrimCount"
+        (slots : "std::span<const RenameSlotMeta>", activeIndex : "std::uint32_t",
+         directRingSlabCount : "std::uint32_t", completedSeqId : "std::uint64_t",
+         minKeep : "std::uint32_t" = "kRenameRingKeepMinSlots",
+         ttlSeqs : "std::uint64_t" = "kRenameRingTrimTtlSeqs") -> "std::uint32_t" wide64
+      export_const Dxmt9Rings.RenameRing.kManagedPartialPatchMinBufferBytes as "kManagedPartialPatchMinBufferBytes" : "std::uint64_t"
+      export_const Dxmt9Rings.RenameRing.kManagedPartialPatchMaxFractionDenom as "kManagedPartialPatchMaxFractionDenom" : "std::uint32_t"
       export_fn Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch
         as "shouldUseManagedPartialGpuPatch"
         (bufferSize : "std::uint64_t", lockSize : "std::uint64_t",

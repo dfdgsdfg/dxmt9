@@ -1350,4 +1350,214 @@ theorem planDirectRingWithBudgetExtracted_eq (size usedBytes budgetBytes : Nat) 
   unfold planDirectRingWithBudgetExtracted planDirectRingWithBudget
   simp only [planDirectRingBounded_eq_loop]
 
+/-- Bounded `Fin.foldl` variant of `computeRenameRingTrimCount` suitable for
+    direct C++23 `for`-loop extraction (`R-VERIF-22.6`). Uses a pure `Nat`
+    accumulator (`acc == step.val` while still trimming, locked `< step.val`
+    once stopped) and proof-indexed `slots[i]'h` so `CppExtract.lean` emits no
+    `Prod` or `GetElem!`. -/
+def computeRenameRingTrimCountBounded
+    (slots : Array RenameSlotMeta) (activeIndex directRingSlabCount completedSeqId : Nat)
+    (minKeep : Nat := kRenameRingKeepMinSlots)
+    (ttlSeqs : Nat := kRenameRingTrimTtlSeqs) : Nat :=
+  if h : directRingSlabCount != 0 || slots.size ≤ minKeep then
+    0
+  else
+    let count := slots.size - minKeep
+    Fin.foldl count (fun (acc : Nat) (step : Fin count) =>
+      if acc != step.val then
+        acc
+      else
+        let i := slots.size - 1 - step.val
+        let slotMeta := slots[i]'(by
+          simp only [Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq, not_or] at h
+          have hstep : step.val < slots.size - minKeep := step.isLt
+          omega)
+        if i == activeIndex || slotMeta.replayResident ||
+           slotMeta.lastUsedSeqId > completedSeqId ||
+           completedSeqId - slotMeta.lastUsedSeqId < ttlSeqs then
+          acc
+        else
+          acc + 1)
+      0
+
+private theorem trimFold_nat_stopped
+    (slots : Array RenameSlotMeta) (activeIndex completedSeqId ttlSeqs : Nat)
+    (m idx acc offset : Nat) (hle : idx ≤ slots.size) (hidx : m ≤ idx) (hlt : acc < offset) :
+    Fin.foldl m (fun (st : Nat) (step : Fin m) =>
+      if st != offset + step.val then st
+      else
+        if idx - 1 - step.val == activeIndex ||
+           (slots[idx - 1 - step.val]'(by
+             have hstep : step.val < m := step.isLt
+             omega)).replayResident ||
+           (slots[idx - 1 - step.val]'(by
+             have hstep : step.val < m := step.isLt
+             omega)).lastUsedSeqId > completedSeqId ||
+           completedSeqId - (slots[idx - 1 - step.val]'(by
+             have hstep : step.val < m := step.isLt
+             omega)).lastUsedSeqId < ttlSeqs then
+          st
+        else
+          st + 1) acc = acc := by
+  induction m generalizing idx offset with
+  | zero => exact Fin.foldl_zero _ _
+  | succ m ih =>
+    rw [Fin.foldl_succ]
+    have hne : (acc != offset + (0 : Fin (m + 1)).val) = true := by
+      simp only [Fin.val_zero, Nat.add_zero, bne_iff_ne]; omega
+    simp only [hne, ↓reduceIte]
+    have hfn :
+        (fun (st : Nat) (step : Fin m) =>
+          if st != offset + step.succ.val then st
+          else
+            if idx - 1 - step.succ.val == activeIndex ||
+               (slots[idx - 1 - step.succ.val]'(by
+                 have hstep : step.succ.val < m + 1 := step.succ.isLt
+                 omega)).replayResident ||
+               (slots[idx - 1 - step.succ.val]'(by
+                 have hstep : step.succ.val < m + 1 := step.succ.isLt
+                 omega)).lastUsedSeqId > completedSeqId ||
+               completedSeqId - (slots[idx - 1 - step.succ.val]'(by
+                 have hstep : step.succ.val < m + 1 := step.succ.isLt
+                 omega)).lastUsedSeqId < ttlSeqs then
+              st
+            else
+              st + 1) =
+        (fun (st : Nat) (step : Fin m) =>
+          if st != (offset + 1) + step.val then st
+          else
+            if (idx - 1) - 1 - step.val == activeIndex ||
+               (slots[(idx - 1) - 1 - step.val]'(by
+                 have hstep : step.val < m := step.isLt
+                 omega)).replayResident ||
+               (slots[(idx - 1) - 1 - step.val]'(by
+                 have hstep : step.val < m := step.isLt
+                 omega)).lastUsedSeqId > completedSeqId ||
+               completedSeqId - (slots[(idx - 1) - 1 - step.val]'(by
+                 have hstep : step.val < m := step.isLt
+                 omega)).lastUsedSeqId < ttlSeqs then
+              st
+            else
+              st + 1) := by
+      funext st step
+      have h1 : offset + step.succ.val = (offset + 1) + step.val := by
+        simp [Fin.val_succ]; omega
+      have h2 : idx - 1 - step.succ.val = (idx - 1) - 1 - step.val := by
+        simp [Fin.val_succ]; omega
+      simp only [h1, h2]
+    rw [hfn]
+    exact ih (idx - 1) (offset + 1) (by omega) (by omega) (by omega)
+
+theorem computeRenameRingTrimCountBounded_eq
+    (slots : Array RenameSlotMeta) (activeIndex directRingSlabCount completedSeqId minKeep ttlSeqs : Nat) :
+    computeRenameRingTrimCountBounded slots activeIndex directRingSlabCount completedSeqId minKeep ttlSeqs =
+    computeRenameRingTrimCount slots activeIndex directRingSlabCount completedSeqId minKeep ttlSeqs := by
+  unfold computeRenameRingTrimCountBounded computeRenameRingTrimCount
+  split
+  · rfl
+  · rename_i hcond
+    have hmain : ∀ (m idx offset : Nat) (hEq : idx = minKeep + m) (hle : idx ≤ slots.size),
+        Fin.foldl m (fun (st : Nat) (step : Fin m) =>
+          if st != offset + step.val then st
+          else
+            if idx - 1 - step.val == activeIndex ||
+               (slots[idx - 1 - step.val]'(by
+                 have hstep : step.val < m := step.isLt
+                 omega)).replayResident ||
+               (slots[idx - 1 - step.val]'(by
+                 have hstep : step.val < m := step.isLt
+                 omega)).lastUsedSeqId > completedSeqId ||
+               completedSeqId - (slots[idx - 1 - step.val]'(by
+                 have hstep : step.val < m := step.isLt
+                 omega)).lastUsedSeqId < ttlSeqs then
+              st
+            else
+              st + 1) offset =
+        trimLoop slots activeIndex completedSeqId minKeep ttlSeqs idx offset := by
+      intro m
+      induction m with
+      | zero =>
+        intro idx offset hEq _
+        rw [Fin.foldl_zero]
+        unfold trimLoop
+        have hnotgt : ¬ (idx > minKeep) := by omega
+        simp [hnotgt]
+      | succ m ih =>
+        intro idx offset hEq hle
+        rw [Fin.foldl_succ]
+        unfold trimLoop
+        have hgt : idx > minKeep := by omega
+        have hlt : idx - 1 < slots.size := by omega
+        simp only [hgt, hlt, ↓reduceDIte, Fin.val_zero, Nat.add_zero, Nat.sub_zero,
+          bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+        have hfn :
+            (fun (st : Nat) (step : Fin m) =>
+              if st != offset + step.succ.val then st
+              else
+                if idx - 1 - step.succ.val == activeIndex ||
+                   (slots[idx - 1 - step.succ.val]'(by
+                     have hstep : step.succ.val < m + 1 := step.succ.isLt
+                     omega)).replayResident ||
+                   (slots[idx - 1 - step.succ.val]'(by
+                     have hstep : step.succ.val < m + 1 := step.succ.isLt
+                     omega)).lastUsedSeqId > completedSeqId ||
+                   completedSeqId - (slots[idx - 1 - step.succ.val]'(by
+                     have hstep : step.succ.val < m + 1 := step.succ.isLt
+                     omega)).lastUsedSeqId < ttlSeqs then
+                  st
+                else
+                  st + 1) =
+            (fun (st : Nat) (step : Fin m) =>
+              if st != (offset + 1) + step.val then st
+              else
+                if (idx - 1) - 1 - step.val == activeIndex ||
+                   (slots[(idx - 1) - 1 - step.val]'(by
+                     have hstep : step.val < m := step.isLt
+                     omega)).replayResident ||
+                   (slots[(idx - 1) - 1 - step.val]'(by
+                     have hstep : step.val < m := step.isLt
+                     omega)).lastUsedSeqId > completedSeqId ||
+                   completedSeqId - (slots[(idx - 1) - 1 - step.val]'(by
+                     have hstep : step.val < m := step.isLt
+                     omega)).lastUsedSeqId < ttlSeqs then
+                  st
+                else
+                  st + 1) := by
+          funext st step
+          have h1 : offset + step.succ.val = (offset + 1) + step.val := by
+            simp [Fin.val_succ]; omega
+          have h2 : idx - 1 - step.succ.val = (idx - 1) - 1 - step.val := by
+            simp [Fin.val_succ]; omega
+          simp only [h1, h2]
+        rw [hfn]
+        by_cases hact : (idx - 1 == activeIndex) = true
+        · simp only [hact, Bool.true_or, ↓reduceIte]
+          exact trimFold_nat_stopped slots activeIndex completedSeqId ttlSeqs
+            m (idx - 1) offset (offset + 1) (by omega) (by omega) (by omega)
+        · have hactF : (idx - 1 == activeIndex) = false := by
+            cases hv : (idx - 1 == activeIndex) <;> simp_all
+          simp only [hactF, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+          by_cases hrep : slots[idx - 1].replayResident = true
+          · simp only [hrep, Bool.true_or, ↓reduceIte]
+            exact trimFold_nat_stopped slots activeIndex completedSeqId ttlSeqs
+              m (idx - 1) offset (offset + 1) (by omega) (by omega) (by omega)
+          · have hrepF : slots[idx - 1].replayResident = false := by
+              cases hv : slots[idx - 1].replayResident <;> simp_all
+            simp only [hrepF, Bool.false_or]
+            by_cases hseq : slots[idx - 1].lastUsedSeqId > completedSeqId
+            · simp only [hseq, decide_true, Bool.true_or, ↓reduceIte]
+              exact trimFold_nat_stopped slots activeIndex completedSeqId ttlSeqs
+                m (idx - 1) offset (offset + 1) (by omega) (by omega) (by omega)
+            · simp only [hseq, decide_false, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+              by_cases httl : completedSeqId - slots[idx - 1].lastUsedSeqId < ttlSeqs
+              · simp only [httl, decide_true, ↓reduceIte]
+                exact trimFold_nat_stopped slots activeIndex completedSeqId ttlSeqs
+                  m (idx - 1) offset (offset + 1) (by omega) (by omega) (by omega)
+              · simp only [httl, decide_false, Bool.false_eq_true, ↓reduceIte]
+                exact ih (idx - 1) (offset + 1) (by omega) (by omega)
+    have h0 := hmain (slots.size - minKeep) slots.size 0 (by
+      simp only [Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq, not_or] at hcond
+      omega) (Nat.le_refl _)
+    simpa only [Nat.zero_add] using h0
+
 end Dxmt9Rings.RenameRing

@@ -27,6 +27,7 @@ open Lean Meta Elab Term
 
 structure ExtractOptions where
   callMap : List (Name × String) := []
+  callParamTypes : List (Name × List String) := []
   ctorMap : List (Name × String) := []
   structMap : List (Name × String × List String) := []
   wideUint64 : Bool := false
@@ -116,7 +117,7 @@ private partial def extractRawNatLit? (e : Expr) : Option Nat :=
   | .lit (.natVal n) => some n
   | _ =>
     let (fn, args) := e.consumeMData.getAppFnArgs
-    if fn == ``OfNat.ofNat && args.size >= 2 then
+    if fn == ``OfNat.ofNat && args.size >= 2 && args[0]!.consumeMData.isConstOf ``Nat then
       match args[1]!.consumeMData with
       | .lit (.natVal n) => some n
       | _ => none
@@ -129,19 +130,29 @@ private partial def extractRawNatLit? (e : Expr) : Option Nat :=
 
 private partial def extractRawIntLit? (e : Expr) : Option Int :=
   let (fn, args) := e.consumeMData.getAppFnArgs
-  if fn == ``OfNat.ofNat && args.size >= 2 then
+  if fn == ``OfNat.ofNat && args.size >= 2 && args[0]!.consumeMData.isConstOf ``Int then
     (extractRawNatLit? args[1]!).map Int.ofNat
   else if fn == ``Int.ofNat && args.size == 1 then
     (extractRawNatLit? args[0]!).map Int.ofNat
   else if fn == ``Int.negSucc && args.size == 1 then
     (extractRawNatLit? args[0]!).map fun n => Int.negSucc n
-  else if fn == ``Neg.neg && args.size >= 3 then
+  else if fn == ``Neg.neg && args.size >= 3 && args[0]!.consumeMData.isConstOf ``Int then
     (extractRawIntLit? args[2]!).map (- ·)
   else
     none
 
-private def formatSignedIntLit (k : Int) : String :=
-  if k < 0 then s!"({k}ll)" else s!"{k}ll"
+private def kInt64Min : Int := -9223372036854775808
+private def kInt64Max : Int := 9223372036854775807
+
+private def formatSignedIntLit (k : Int) : MetaM String := do
+  if k < kInt64Min || k > kInt64Max then
+    throwError "dxmt9_cpp_fn%: Int literal {k} exceeds std::int64_t range"
+  if k == kInt64Min then
+    return "(-9223372036854775807ll - 1ll)"
+  else if k < 0 then
+    return s!"({k}ll)"
+  else
+    return s!"{k}ll"
 
 private def lookupFVar (vars : List (FVarId × String × String)) (id : FVarId) :
     Option (String × String) :=
@@ -153,13 +164,22 @@ private def sanitizeLocalName (n : Name) (depth : Nat) : String :=
   let base := match n with
     | .str _ s => s
     | _ => "v"
-  let clean := base.replace "'" "_" |>.replace "." "_"
+  let clean := base.replace "'" "_" |>.replace "." "_" |>.replace "\n" "_" |>.replace "\r" "_"
   let clean := if clean.isEmpty || clean == "_" then "v" else clean
-  if clean == "default" || clean == "switch" || clean == "case" ||
-     clean == "return" || clean == "const" || clean == "auto" then
-    s!"{clean}_{depth}"
-  else
-    s!"{clean}_{depth}"
+  let cppKeywords := [
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
+    "bool", "break", "case", "catch", "char", "class", "compl", "concept",
+    "const", "consteval", "constexpr", "constinit", "continue", "default",
+    "delete", "do", "double", "else", "enum", "explicit", "export", "extern",
+    "false", "float", "for", "friend", "goto", "if", "inline", "int", "long",
+    "mutable", "namespace", "new", "noexcept", "not", "nullptr", "operator",
+    "or", "private", "protected", "public", "register", "requires", "return",
+    "short", "signed", "sizeof", "static", "struct", "switch", "template",
+    "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned",
+    "using", "virtual", "void", "volatile", "while", "xor"
+  ]
+  let stem := if cppKeywords.contains clean then s!"kw_{clean}" else clean
+  s!"{stem}_{depth}"
 
 private def isCasesOnName (n : Name) : Bool :=
   match n with
@@ -221,12 +241,18 @@ private def isUnsupportedScalarProj (structName : Name) : Bool :=
   structName == ``UInt64 || structName == ``Int8 || structName == ``Int16 ||
   structName == ``Int32 || structName == ``Int64 || structName == ``BitVec
 
+private def isFixedSignedLeanType (ty : Expr) : Bool :=
+  let t := ty.consumeMData
+  t.isConstOf ``Int8 || t.isConstOf ``Int16 || t.isConstOf ``Int32 || t.isConstOf ``Int64
+
 private def isSignedLeanType (ty : Expr) : Bool :=
-  ty.consumeMData.isConstOf ``Int ||
-  ty.consumeMData.isConstOf ``Int8 ||
-  ty.consumeMData.isConstOf ``Int16 ||
-  ty.consumeMData.isConstOf ``Int32 ||
-  ty.consumeMData.isConstOf ``Int64
+  ty.consumeMData.isConstOf ``Int
+
+private def rejectUnsupportedScalarType (ctxMsg : String) (ty : Expr) : MetaM Unit := do
+  if isBitVecType ty then
+    throwError "dxmt9_cpp_fn%: unsupported BitVec in {ctxMsg}: `{ty}`"
+  if isFixedSignedLeanType ty then
+    throwError "dxmt9_cpp_fn%: unsupported fixed-width signed type in {ctxMsg}: `{ty}` (fail-closed)"
 
 /-- Strip a single pair of balanced enclosing parentheses `( ... )`, e.g. to
     avoid Clang `-Wparentheses-equality` inside `if (...)`. -/
@@ -289,6 +315,7 @@ private partial def compileProp (ctx : CompileCtx) (fuel : Nat) (e : Expr) : Met
     let b ← compileProp ctx (fuel - 1) args[1]!
     return s!"(({a}) || ({b}))"
   if fn == ``Eq && args.size == 3 then
+    rejectUnsupportedScalarType "Prop Eq" args[0]!
     if args[0]!.consumeMData.isConstOf ``Bool then
       if args[2]!.consumeMData.isConstOf ``Bool.true then
         return ← compileExpr ctx (fuel - 1) false args[1]!
@@ -303,26 +330,31 @@ private partial def compileProp (ctx : CompileCtx) (fuel : Nat) (e : Expr) : Met
     let b ← compileExpr ctx (fuel - 1) signed args[2]!
     return s!"(({a}) == ({b}))"
   if fn == ``Ne && args.size == 3 then
+    rejectUnsupportedScalarType "Prop Ne" args[0]!
     let signed := isSignedLeanType args[0]!
     let a ← compileExpr ctx (fuel - 1) signed args[1]!
     let b ← compileExpr ctx (fuel - 1) signed args[2]!
     return s!"(({a}) != ({b}))"
   if fn == ``LT.lt && args.size == 4 then
+    rejectUnsupportedScalarType "Prop LT" args[0]!
     let signed := isSignedLeanType args[0]!
     let a ← compileExpr ctx (fuel - 1) signed args[2]!
     let b ← compileExpr ctx (fuel - 1) signed args[3]!
     return s!"(({a}) < ({b}))"
   if fn == ``LE.le && args.size == 4 then
+    rejectUnsupportedScalarType "Prop LE" args[0]!
     let signed := isSignedLeanType args[0]!
     let a ← compileExpr ctx (fuel - 1) signed args[2]!
     let b ← compileExpr ctx (fuel - 1) signed args[3]!
     return s!"(({a}) <= ({b}))"
   if fn == ``GT.gt && args.size == 4 then
+    rejectUnsupportedScalarType "Prop GT" args[0]!
     let signed := isSignedLeanType args[0]!
     let a ← compileExpr ctx (fuel - 1) signed args[2]!
     let b ← compileExpr ctx (fuel - 1) signed args[3]!
     return s!"(({a}) > ({b}))"
   if fn == ``GE.ge && args.size == 4 then
+    rejectUnsupportedScalarType "Prop GE" args[0]!
     let signed := isSignedLeanType args[0]!
     let a ← compileExpr ctx (fuel - 1) signed args[2]!
     let b ← compileExpr ctx (fuel - 1) signed args[3]!
@@ -392,10 +424,10 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let bodyCpp ← compileExpr ctx' (fuel - 1) signedHint bodyInst
       return s!"([&]() constexpr noexcept \{ const auto {vName} = {valCpp}; return {bodyCpp}; }())"
   | _ =>
-    -- Fast literal recognition
+    -- Fast typed literal recognition (only matches `Nat` or `Int` explicitly)
     if signedHint then
       if let some k := extractRawIntLit? e then
-        return formatSignedIntLit k
+        return ← formatSignedIntLit k
     else
       if let some n := extractRawNatLit? e then
         return formatNatLit n false ctx.opts.wideUint64
@@ -427,15 +459,26 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
         fieldExprs := fieldExprs ++ [castCpp]
       return s!"{structCpp}\{{String.intercalate ", " fieldExprs}}"
 
-    -- Direct helper call mapping
+    -- Direct helper call mapping (with explicit scalar-int casts when parameter types are known)
     if let some (_, cppFn) := ctx.opts.callMap.find? (fun p => p.1 == fn) then
+      let pTypes := (ctx.opts.callParamTypes.find? (fun p => p.1 == fn)).map (·.2) |>.getD []
       let mut callArgs : List String := []
+      let mut runtimeIdx := 0
       for arg in args do
         let argTy ← inferType arg
         if argTy.isProp || argTy.isType then
           continue
-        let aCpp ← compileExpr ctx (fuel - 1) (isSignedLeanType argTy) arg
-        callArgs := callArgs ++ [aCpp]
+        let pTyOpt := pTypes[runtimeIdx]?
+        let signed := match pTyOpt with
+          | some pt => isSignedCppType pt
+          | none => isSignedLeanType argTy
+        let aCpp ← compileExpr ctx (fuel - 1) signed arg
+        let wrapped := match pTyOpt with
+          | some pt =>
+            if isScalarIntCppType pt then s!"static_cast<{pt}>({aCpp})" else aCpp
+          | none => aCpp
+        callArgs := callArgs ++ [wrapped]
+        runtimeIdx := runtimeIdx + 1
       return s!"{cppFn}({String.intercalate ", " callArgs})"
 
     -- Booleans & Decidable
@@ -456,25 +499,31 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
     if fn == ``Decidable.decide && args.size >= 1 then
       return ← compileProp ctx (fuel - 1) args[0]!
 
-    -- Int / Nat literals & conversions
+    -- Int / Nat / Fixed-width unsigned literals & conversions (fail-closed on others)
     if fn == ``OfNat.ofNat && args.size >= 2 then
+      rejectUnsupportedScalarType "OfNat" args[0]!
       if let some (cTy, bits) := fixedUnsignedInfo? args[0]! then
         if let some n := extractRawNatLit? args[1]! then
           let wrapped := n % (1 <<< bits)
-          return s!"static_cast<{cTy}>({wrapped}ull)"
-      let s := isSignedLeanType args[0]!
-      if let some n := extractRawNatLit? args[1]! then
-        return formatNatLit n s ctx.opts.wideUint64
+          let suffix := if bits == 64 then "ull" else "u"
+          return s!"static_cast<{cTy}>({wrapped}{suffix})"
+      if args[0]!.consumeMData.isConstOf ``Int then
+        if let some n := extractRawNatLit? args[1]! then
+          return ← formatSignedIntLit (Int.ofNat n)
+      if args[0]!.consumeMData.isConstOf ``Nat then
+        if let some n := extractRawNatLit? args[1]! then
+          return formatNatLit n false ctx.opts.wideUint64
+      throwError "dxmt9_cpp_fn%: unsupported OfNat literal type `{args[0]!}` in `{e}`"
     if fn == ``Int.ofNat && args.size == 1 then
       if let some n := extractRawNatLit? args[0]! then
-        return formatSignedIntLit (Int.ofNat n)
+        return ← formatSignedIntLit (Int.ofNat n)
       let x ← compileExpr ctx (fuel - 1) false args[0]!
       return s!"static_cast<std::int64_t>({x})"
     if fn == ``Int.negSucc && args.size == 1 then
       if let some n := extractRawNatLit? args[0]! then
-        return formatSignedIntLit (Int.negSucc n)
+        return ← formatSignedIntLit (Int.negSucc n)
       let x ← compileExpr ctx (fuel - 1) false args[0]!
-      return s!"(-static_cast<std::int64_t>({x}) - 1ll)"
+      return s!"static_cast<std::int64_t>(0ull - static_cast<std::uint64_t>({x}) - 1ull)"
     if fn == ``Int.toNat && args.size == 1 then
       let x ← compileExpr ctx (fuel - 1) true args[0]!
       if ctx.opts.wideUint64 then
@@ -482,20 +531,19 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       else
         return s!"(([&](std::int64_t v) constexpr noexcept -> std::uint32_t \{ return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>({x})))"
     if fn == ``Neg.neg && args.size >= 3 then
+      rejectUnsupportedScalarType "Neg" args[0]!
       let x ← compileExpr ctx (fuel - 1) true args[2]!
       return s!"static_cast<std::int64_t>(0ull - static_cast<std::uint64_t>(static_cast<std::int64_t>({x})))"
 
     -- Equality & ordering
     if fn == ``BEq.beq && args.size == 4 then
-      if isBitVecType args[0]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec equality in `{e}`"
+      rejectUnsupportedScalarType "BEq" args[0]!
       let s := isSignedLeanType args[0]!
       let a ← compileExpr ctx (fuel - 1) s args[2]!
       let b ← compileExpr ctx (fuel - 1) s args[3]!
       return s!"(({a}) == ({b}))"
     if fn == ``bne && args.size == 4 then
-      if isBitVecType args[0]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec inequality in `{e}`"
+      rejectUnsupportedScalarType "bne" args[0]!
       let s := isSignedLeanType args[0]!
       let a ← compileExpr ctx (fuel - 1) s args[2]!
       let b ← compileExpr ctx (fuel - 1) s args[3]!
@@ -515,8 +563,7 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
 
     -- Arithmetic & bitwise operators
     if fn == ``HAdd.hAdd && args.size == 6 then
-      if isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec add in `{e}`"
+      rejectUnsupportedScalarType "add" args[2]!
       if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
         let a ← compileExpr ctx (fuel - 1) false args[4]!
         let b ← compileExpr ctx (fuel - 1) false args[5]!
@@ -539,8 +586,7 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) true args[1]!
       return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) + static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HSub.hSub && args.size == 6 then
-      if isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec sub in `{e}`"
+      rejectUnsupportedScalarType "sub" args[2]!
       if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
         let a ← compileExpr ctx (fuel - 1) false args[4]!
         let b ← compileExpr ctx (fuel - 1) false args[5]!
@@ -561,8 +607,7 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) true args[1]!
       return s!"static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>({a})) - static_cast<std::uint64_t>(static_cast<std::int64_t>({b})))"
     if fn == ``HMul.hMul && args.size == 6 then
-      if isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec mul in `{e}`"
+      rejectUnsupportedScalarType "mul" args[2]!
       if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
         let a ← compileExpr ctx (fuel - 1) false args[4]!
         let b ← compileExpr ctx (fuel - 1) false args[5]!
@@ -578,8 +623,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       let b ← compileExpr ctx (fuel - 1) false args[1]!
       return s!"(static_cast<std::uint64_t>({a}) * static_cast<std::uint64_t>({b}))"
     if (fn == ``HDiv.hDiv && args.size == 6) || (fn == ``Int.ediv && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec div in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "div" args[2]!
       if args.size == 6 then
         if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
           let a ← compileExpr ctx (fuel - 1) false args[4]!
@@ -593,8 +638,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
         return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ if (db == 0ll) return 0ll; if (da == (-9223372036854775807ll - 1ll) && db == -1ll) return da; const std::int64_t q = da / db; const std::int64_t r = da % db; return r < 0ll ? (db > 0ll ? (q - 1ll) : (q + 1ll)) : q; })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
       return s!"((static_cast<std::uint64_t>({b})) == 0ull ? 0ull : (static_cast<std::uint64_t>({a}) / static_cast<std::uint64_t>({b})))"
     if (fn == ``HMod.hMod && args.size == 6) || (fn == ``Int.emod && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec mod in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "mod" args[2]!
       if args.size == 6 then
         if let some (cTy, _) := fixedUnsignedInfo? args[2]! then
           let a ← compileExpr ctx (fuel - 1) false args[4]!
@@ -608,8 +653,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
         return s!"(([&](std::int64_t da, std::int64_t db) constexpr noexcept -> std::int64_t \{ if (db == 0ll) return da; if (da == (-9223372036854775807ll - 1ll) && db == -1ll) return 0ll; const std::int64_t r = da % db; if (r >= 0ll) return r; const std::uint64_t abs_db = db > 0ll ? static_cast<std::uint64_t>(db) : (0ull - static_cast<std::uint64_t>(db)); return static_cast<std::int64_t>(static_cast<std::uint64_t>(r) + abs_db); })(static_cast<std::int64_t>({a}), static_cast<std::int64_t>({b})))"
       return s!"((static_cast<std::uint64_t>({b})) == 0ull ? static_cast<std::uint64_t>({a}) : (static_cast<std::uint64_t>({a}) % static_cast<std::uint64_t>({b})))"
     if (fn == ``HAnd.hAnd && args.size == 6) || (fn == ``Nat.land && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec and in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "and" args[2]!
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
@@ -618,8 +663,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) & static_cast<{cTy}>({b}))"
       return s!"(({a}) & ({b}))"
     if (fn == ``HOr.hOr && args.size == 6) || (fn == ``Nat.lor && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec or in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "or" args[2]!
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
@@ -628,8 +673,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) | static_cast<{cTy}>({b}))"
       return s!"(({a}) | ({b}))"
     if (fn == ``HXor.hXor && args.size == 6) || (fn == ``Nat.xor && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec xor in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "xor" args[2]!
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       let a ← compileExpr ctx (fuel - 1) false ae
       let b ← compileExpr ctx (fuel - 1) false be
@@ -638,8 +683,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
           return s!"static_cast<{cTy}>(static_cast<{cTy}>({a}) ^ static_cast<{cTy}>({b}))"
       return s!"(({a}) ^ ({b}))"
     if (fn == ``HShiftLeft.hShiftLeft && args.size == 6) || (fn == ``Nat.shiftLeft && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec shl in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "shl" args[2]!
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       if args.size == 6 && isSignedLeanType args[2]! then
         let a ← compileExpr ctx (fuel - 1) true ae
@@ -659,8 +704,8 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
       return s!"(([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t \{ return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a << sh_b); })(static_cast<std::uint64_t>({a}), static_cast<std::uint64_t>({b})))"
     if (fn == ``HShiftRight.hShiftRight && args.size == 6) || (fn == ``Nat.shiftRight && args.size == 2) ||
        (fn == ``Int.shiftRight && args.size == 2) then
-      if args.size == 6 && isBitVecType args[2]! then
-        throwError "dxmt9_cpp_fn%: unsupported BitVec shr in `{e}`"
+      if args.size == 6 then
+        rejectUnsupportedScalarType "shr" args[2]!
       let (ae, be) := if args.size == 6 then (args[4]!, args[5]!) else (args[0]!, args[1]!)
       if (args.size == 6 && isSignedLeanType args[2]!) || fn == ``Int.shiftRight then
         let a ← compileExpr ctx (fuel - 1) true ae
@@ -727,21 +772,38 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
         return s!"({arrCpp})[static_cast<std::size_t>({idxCpp})]"
       throwError "dxmt9_cpp_fn%: unsupported GetElem collection `{args[0]!}` in `{e}`"
     if fn == ``Fin.foldl && args.size == 4 then
+      let accTy := args[0]!.consumeMData
+      rejectUnsupportedScalarType "Fin.foldl accumulator" accTy
+      let accSigned := isSignedLeanType accTy
+      let accWide := ctx.opts.wideUint64 || accTy.isConstOf ``Nat
+      let accCppTy :=
+        if accTy.isConstOf ``Bool then "bool"
+        else if accTy.isConstOf ``Nat then "std::uint64_t"
+        else if accTy.isConstOf ``Int then "std::int64_t"
+        else match fixedUnsignedInfo? accTy with
+          | some (cTy, _) => cTy
+          | none => "auto"
+      let accOpts := { ctx.opts with wideUint64 := accWide }
+      let accCtx := { ctx with opts := accOpts }
       let nCpp ← compileExpr ctx (fuel - 1) false args[1]!
-      let initCpp ← compileExpr ctx (fuel - 1) signedHint args[3]!
+      let initRaw ← compileExpr accCtx (fuel - 1) accSigned args[3]!
+      let initCpp :=
+        if isScalarIntCppType accCppTy then s!"static_cast<{accCppTy}>({initRaw})" else initRaw
       let accVar := s!"fold_acc_{ctx.depth}"
       let boundVar := s!"fold_n_{ctx.depth}"
       let idxVar := s!"fold_i_{ctx.depth}"
-      let stepCpp ← lambdaBoundedTelescope args[2]! 2 fun fvs body => do
+      let stepRaw ← lambdaBoundedTelescope args[2]! 2 fun fvs body => do
         if fvs.size != 2 then
           throwError "dxmt9_cpp_fn%: Fin.foldl step must take 2 arguments (acc, idx)"
-        let ctx' := { ctx with
-          vars := (fvs[0]!.fvarId!, accVar, "auto") ::
+        let ctx' := { accCtx with
+          vars := (fvs[0]!.fvarId!, accVar, accCppTy) ::
                   (fvs[1]!.fvarId!, idxVar, "std::uint64_t") :: ctx.vars
           depth := ctx.depth + 1
         }
-        compileExpr ctx' (fuel - 1) signedHint body
-      return s!"([&]() constexpr noexcept \{ auto {accVar} = {initCpp}; const std::uint64_t {boundVar} = static_cast<std::uint64_t>({nCpp}); for (std::uint64_t {idxVar} = 0ull; {idxVar} < {boundVar}; ++{idxVar}) \{ {accVar} = {stepCpp}; } return {accVar}; }())"
+        compileExpr ctx' (fuel - 1) accSigned body
+      let stepCpp :=
+        if isScalarIntCppType accCppTy then s!"static_cast<{accCppTy}>({stepRaw})" else stepRaw
+      return s!"([&]() constexpr noexcept \{ {accCppTy} {accVar} = {initCpp}; const std::uint64_t {boundVar} = static_cast<std::uint64_t>({nCpp}); for (std::uint64_t {idxVar} = 0ull; {idxVar} < {boundVar}; ++{idxVar}) \{ {accVar} = {stepCpp}; } return {accVar}; }())"
     if fn == ``Complement.complement && args.size == 3 then
       let x ← compileExpr ctx (fuel - 1) false args[2]!
       if let some (cTy, _) := fixedUnsignedInfo? args[0]! then
@@ -848,17 +910,28 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
             let tCpp ← lambdaBoundedTelescope args[majorIdx + 2]! 1 fun _ tb =>
               compileExpr ctx (fuel - 1) signedHint tb
             return s!"(({c}) ? ({tCpp}) : ({fCpp}))"
-          -- Single-constructor structure destructuring (`casesOn` -> field projections)
+          -- Single-constructor structure destructuring (`casesOn` -> bind non-fvar scrutinee once)
           let fields := getStructureFields env indName
           if indInfo.ctors.length == 1 && !fields.isEmpty && majorIdx + 1 < args.size then
             let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
-            return ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
-              let mut nextVars := ctx.vars
-              for k in [0:fvs.size] do
-                let fTy ← inferType fvs[k]!
-                let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
-                nextVars := (fvs[k]!.fvarId!, s!"({scrutCpp}).{fields[k]!}", cppHint) :: nextVars
-              compileExpr { ctx with vars := nextVars } (fuel - 1) signedHint body
+            if scrut.isFVar then
+              return ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
+                let mut nextVars := ctx.vars
+                for k in [0:fvs.size] do
+                  let fTy ← inferType fvs[k]!
+                  let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
+                  nextVars := (fvs[k]!.fvarId!, s!"({scrutCpp}).{fields[k]!}", cppHint) :: nextVars
+                compileExpr { ctx with vars := nextVars } (fuel - 1) signedHint body
+            else
+              let scrutVar := s!"scrut_{ctx.depth}"
+              let bodyCpp ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
+                let mut nextVars := ctx.vars
+                for k in [0:fvs.size] do
+                  let fTy ← inferType fvs[k]!
+                  let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
+                  nextVars := (fvs[k]!.fvarId!, s!"({scrutVar}).{fields[k]!}", cppHint) :: nextVars
+                compileExpr { ctx with vars := nextVars, depth := ctx.depth + 1 } (fuel - 1) signedHint body
+              return s!"([&]() constexpr noexcept \{ const auto {scrutVar} = {scrutCpp}; return {bodyCpp}; }())"
           -- `Bool.casesOn`
           if indName == ``Bool && majorIdx + 2 < args.size then
             let c ← compileExpr ctx (fuel - 1) false scrut
@@ -984,17 +1057,28 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
             let tLines ← lambdaBoundedTelescope args[majorIdx + 2]! 1 fun _ tb =>
               compileReturn ctx (fuel - 1) (indent ++ "  ") tb
             return [s!"{indent}if ({formatIfCond c}) \{"] ++ tLines ++ [s!"{indent}} else \{"] ++ fLines ++ [s!"{indent}}"]
-          -- Single-constructor structure destructuring (`casesOn` -> field projections)
+          -- Single-constructor structure destructuring (`casesOn` -> bind non-fvar scrutinee once)
           let fields := getStructureFields env indName
           if indInfo.ctors.length == 1 && !fields.isEmpty && majorIdx + 1 < args.size then
             let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
-            return ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
-              let mut nextVars := ctx.vars
-              for k in [0:fvs.size] do
-                let fTy ← inferType fvs[k]!
-                let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
-                nextVars := (fvs[k]!.fvarId!, s!"({scrutCpp}).{fields[k]!}", cppHint) :: nextVars
-              compileReturn { ctx with vars := nextVars } (fuel - 1) indent body
+            if scrut.isFVar then
+              return ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
+                let mut nextVars := ctx.vars
+                for k in [0:fvs.size] do
+                  let fTy ← inferType fvs[k]!
+                  let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
+                  nextVars := (fvs[k]!.fvarId!, s!"({scrutCpp}).{fields[k]!}", cppHint) :: nextVars
+                compileReturn { ctx with vars := nextVars } (fuel - 1) indent body
+            else
+              let scrutVar := s!"scrut_{ctx.depth}"
+              let bodyLines ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
+                let mut nextVars := ctx.vars
+                for k in [0:fvs.size] do
+                  let fTy ← inferType fvs[k]!
+                  let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
+                  nextVars := (fvs[k]!.fvarId!, s!"({scrutVar}).{fields[k]!}", cppHint) :: nextVars
+                compileReturn { ctx with vars := nextVars, depth := ctx.depth + 1 } (fuel - 1) indent body
+              return (s!"{indent}const auto {scrutVar} = {scrutCpp};") :: bodyLines
           -- `Bool.casesOn`
           if indName == ``Bool && majorIdx + 2 < args.size then
             let c ← compileExpr ctx (fuel - 1) false scrut
@@ -1061,6 +1145,23 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
 
 end
 
+private def containsSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
+
+private def validateCppParamCompat (fnName : Name) (pName : String) (leanTy : Expr)
+    (cppTy : String) : MetaM Unit := do
+  let t := leanTy.consumeMData
+  rejectUnsupportedScalarType s!"param `{pName}` of `{fnName}`" t
+  if t.isConstOf ``Bool && cppTy != "bool" then
+    throwError "dxmt9_cpp_fn%: `{fnName}` param `{pName}` is Lean Bool but C++ type is '{cppTy}'"
+  if t.isConstOf ``Int && !isSignedCppType cppTy then
+    throwError "dxmt9_cpp_fn%: `{fnName}` param `{pName}` is Lean Int but C++ type '{cppTy}' is not signed"
+  if t.isAppOf ``Array && !containsSubstr cppTy "std::span<" then
+    throwError "dxmt9_cpp_fn%: `{fnName}` param `{pName}` is Lean Array but C++ type '{cppTy}' is not std::span<...>"
+  if let some (expectedTy, _) := fixedUnsignedInfo? t then
+    if cppTy != expectedTy then
+      throwError "dxmt9_cpp_fn%: `{fnName}` param `{pName}` is Lean '{t}' but C++ type is '{cppTy}' (expected '{expectedTy}')"
+
 /-- Extract a Lean `def` from the kernel `Environment` into a C++23 `constexpr` function. -/
 def extractCppFunction (leanName : Name) (cppName : String)
     (params : List (String × String × Option String)) (retType : String)
@@ -1097,6 +1198,8 @@ def extractCppFunction (leanName : Name) (cppName : String)
     let mut varBindings : List (FVarId × String × String) := []
     for i in [0:params.length] do
       let (pName, pTy, _) := params[i]!
+      let fTy ← inferType fvars[i]!
+      validateCppParamCompat leanName pName fTy pTy
       varBindings := varBindings ++ [(fvars[i]!.fvarId!, pName, pTy)]
     let ctx : CompileCtx := {
       vars := varBindings
@@ -1258,6 +1361,10 @@ elab_rules : term
           let some (.inductInfo indInfo) := env.find? indName
             | throwError "dxmt9_cpp_fn%: auto_enums `{indName}` is not an inductive type"
           for cn in indInfo.ctors do
+            let some (.ctorInfo ci) := env.find? cn
+              | throwError "dxmt9_cpp_fn%: missing constructor info for `{cn}`"
+            if ci.numFields != 0 then
+              throwError "dxmt9_cpp_fn%: auto_enums constructor `{cn}` has {ci.numFields} field(s); only nullary enums are supported"
             let leaf := match cn with
               | .str _ s => s
               | _ => toString cn
@@ -1314,13 +1421,13 @@ private def f20IntShr (a : Int) (n : Nat) : Int := a >>> n
 private theorem f20_cpp_extract_boundary_regression :
     (dxmt9_cpp_fn% f20U32SubWrap as "f20U32SubWrap"
       (a : "std::uint32_t", b : "std::uint32_t") -> "bool") =
-      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32SubWrap\n[[nodiscard]] inline constexpr bool f20U32SubWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) - static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) == (0u));\n}" ∧
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32SubWrap\n[[nodiscard]] inline constexpr bool f20U32SubWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) - static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) == (static_cast<std::uint32_t>(0u)));\n}" ∧
     (dxmt9_cpp_fn% f20U32AddWrap as "f20U32AddWrap"
       (a : "std::uint32_t", b : "std::uint32_t") -> "bool") =
       "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32AddWrap\n[[nodiscard]] inline constexpr bool f20U32AddWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) + static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) < (b));\n}" ∧
     (dxmt9_cpp_fn% f20U32MulWrap as "f20U32MulWrap"
       (a : "std::uint32_t", b : "std::uint32_t") -> "bool") =
-      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32MulWrap\n[[nodiscard]] inline constexpr bool f20U32MulWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) * static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) == (0u));\n}" ∧
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20U32MulWrap\n[[nodiscard]] inline constexpr bool f20U32MulWrap(std::uint32_t a, std::uint32_t b) noexcept {\n  return ((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) * static_cast<std::uint64_t>(static_cast<std::uint32_t>(b)))) == (static_cast<std::uint32_t>(0u)));\n}" ∧
     (dxmt9_cpp_fn% f20NatShr32 as "f20NatShr32"
       (a : "std::uint64_t") -> "std::uint64_t") =
       "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20NatShr32\n[[nodiscard]] inline constexpr std::uint64_t f20NatShr32(std::uint64_t a) noexcept {\n  return static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(1ull))) >> 1u));\n}" ∧
@@ -1340,6 +1447,20 @@ private theorem f20_cpp_extract_boundary_regression :
       (a : "std::int64_t", n : "std::uint64_t") -> "std::int64_t") =
       "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20IntShr\n[[nodiscard]] inline constexpr std::int64_t f20IntShr(std::int64_t a, std::uint64_t n) noexcept {\n  return static_cast<std::int64_t>((([&](std::int64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::int64_t { return sh_b >= 64ull ? (sh_a < 0ll ? -1ll : 0ll) : (sh_a >> sh_b); })(static_cast<std::int64_t>(a), static_cast<std::uint64_t>(n))));\n}" :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private def r22U8WrapLit (x : UInt8) : Bool := x == (256 : UInt8)
+private def r22Int64MinLit (x : Int) : Bool := x == (-9223372036854775808 : Int)
+private def r22FoldIntInBool (n : Nat) : Bool :=
+  (Fin.foldl n (fun (acc : Int) (i : Fin n) => acc - (Int.ofNat i.val)) 0) < 0
+
+private theorem r22_cpp_extract_soundness_regression :
+    (dxmt9_cpp_fn% r22U8WrapLit as "r22U8WrapLit" (x : "std::uint8_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22U8WrapLit\n[[nodiscard]] inline constexpr bool r22U8WrapLit(std::uint8_t x) noexcept {\n  return ((x) == (static_cast<std::uint8_t>(0u)));\n}" ∧
+    (dxmt9_cpp_fn% r22Int64MinLit as "r22Int64MinLit" (x : "std::int64_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22Int64MinLit\n[[nodiscard]] inline constexpr bool r22Int64MinLit(std::int64_t x) noexcept {\n  return ((x) == ((-9223372036854775807ll - 1ll)));\n}" ∧
+    (dxmt9_cpp_fn% r22FoldIntInBool as "r22FoldIntInBool" (n : "std::uint32_t") -> "bool") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22FoldIntInBool\n[[nodiscard]] inline constexpr bool r22FoldIntInBool(std::uint32_t n) noexcept {\n  return ((([&]() constexpr noexcept { std::int64_t fold_acc_0 = static_cast<std::int64_t>(0ll); const std::uint64_t fold_n_0 = static_cast<std::uint64_t>(n); for (std::uint64_t fold_i_0 = 0ull; fold_i_0 < fold_n_0; ++fold_i_0) { fold_acc_0 = static_cast<std::int64_t>(static_cast<std::int64_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(fold_acc_0)) - static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int64_t>(fold_i_0))))); } return fold_acc_0; }())) < (0ll));\n}" :=
+  ⟨rfl, rfl, rfl⟩
 
 private inductive R22TestTag where
   | idle
@@ -1365,7 +1486,7 @@ private theorem r22_cpp_extract_structured_regression :
     (dxmt9_cpp_struct% R22TestItem as "R22TestItem" types (R22TestTag => "R22TestTag") wide64) =
       "// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22TestItem\nstruct R22TestItem {\n  R22TestTag tag = {};\n  std::uint64_t count = 0ull;\n  bool flag = false;\n};" ∧
     (dxmt9_cpp_fn% r22SumFlags as "r22SumFlags" (items : "std::span<const R22TestItem>") -> "std::uint64_t") =
-      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22SumFlags\n[[nodiscard]] inline constexpr std::uint64_t r22SumFlags(std::span<const R22TestItem> items) noexcept {\n  return static_cast<std::uint64_t>(([&]() constexpr noexcept { auto fold_acc_0 = 0ull; const std::uint64_t fold_n_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>((items).size())); for (std::uint64_t fold_i_0 = 0ull; fold_i_0 < fold_n_0; ++fold_i_0) { fold_acc_0 = ([&]() constexpr noexcept { const auto item_1 = (items)[static_cast<std::size_t>(fold_i_0)]; return (((item_1).flag) ? ((static_cast<std::uint64_t>(fold_acc_0) + static_cast<std::uint64_t>((item_1).count))) : (fold_acc_0)); }()); } return fold_acc_0; }()));\n}" ∧
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22SumFlags\n[[nodiscard]] inline constexpr std::uint64_t r22SumFlags(std::span<const R22TestItem> items) noexcept {\n  return static_cast<std::uint64_t>(([&]() constexpr noexcept { std::uint64_t fold_acc_0 = static_cast<std::uint64_t>(0ull); const std::uint64_t fold_n_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>((items).size())); for (std::uint64_t fold_i_0 = 0ull; fold_i_0 < fold_n_0; ++fold_i_0) { fold_acc_0 = static_cast<std::uint64_t>(([&]() constexpr noexcept { const auto item_1 = (items)[static_cast<std::size_t>(fold_i_0)]; return (((item_1).flag) ? ((static_cast<std::uint64_t>(fold_acc_0) + static_cast<std::uint64_t>((item_1).count))) : (fold_acc_0)); }())); } return fold_acc_0; }()));\n}" ∧
     (dxmt9_cpp_fn% r22ReadTag as "r22ReadTag" (item : "const R22TestItem&") -> "R22TestTag"
       auto_enums (R22TestTag => "R22TestTag") default "R22TestTag::Idle") =
       "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22ReadTag\n[[nodiscard]] inline constexpr R22TestTag r22ReadTag(const R22TestItem& item) noexcept {\n  return (item).tag;\n}" :=
@@ -1374,9 +1495,6 @@ private theorem r22_cpp_extract_structured_regression :
 -- ============================================================================
 -- Declarative Header Compilation Unit: `dxmt9_cpp_header%` (`R-VERIF-22.10`)
 -- ============================================================================
-
-private def containsSubstr (haystack needle : String) : Bool :=
-  (haystack.splitOn needle).length > 1
 
 private def mergeMapByKey (base overrides : List (Name × String)) : List (Name × String) :=
   let filtered := base.filter fun p => overrides.all fun q => q.1 != p.1
@@ -1404,6 +1522,9 @@ private partial def evalNatConstExpr (fuel : Nat) (e : Expr) : MetaM Nat := do
   if fuel == 0 then
     throwError "dxmt9_cpp_header%: fuel exhausted evaluating Nat constant: {e}"
   let e := e.consumeMData.headBeta
+  let eTy ← inferType e
+  if !eTy.consumeMData.isConstOf ``Nat then
+    throwError "dxmt9_cpp_header%: export_const expression must have type Nat, got `{eTy}` in: {e}"
   if let some n := extractRawNatLit? e then
     return n
   let (fn, args) := e.getAppFnArgs
@@ -1452,15 +1573,11 @@ structure CppFieldDecl where
   defaultInit : String
 
 inductive CppDecl where
-  | comment (lines : List String)
   | constDecl (cppType name valueLit : String)
   | enumDecl (leanName cppName underlyingTy : String) (entries : List CppEnumEntry)
   | structDecl (leanName cppName : String) (fields : List CppFieldDecl)
-  | fnDecl (rendered : String)
-  | rawDecl (lines : List String)
 
 private def renderCppDecl : CppDecl → List String
-  | .comment lines => lines
   | .constDecl cppType name valueLit =>
     [s!"inline constexpr {cppType} {name} = {valueLit};"]
   | .enumDecl leanName cppName underlyingTy entries =>
@@ -1470,8 +1587,6 @@ private def renderCppDecl : CppDecl → List String
   | .structDecl leanName cppName fields =>
     let body := fields.map fun f => s!"  {f.cppType} {f.name} = {f.defaultInit};"
     [s!"// @lean-extracted-type: {leanName}", s!"struct {cppName} \{"] ++ body ++ ["};"]
-  | .fnDecl rendered => [rendered]
-  | .rawDecl lines => lines
 
 private def inferStdIncludes (chunks : List String) (extra : List String) : List String := Id.run do
   let allText := String.intercalate "\n" chunks
@@ -1482,6 +1597,8 @@ private def inferStdIncludes (chunks : List String) (extra : List String) : List
     incs := addInc incs "<algorithm>"
   if containsSubstr allText "std::array" then
     incs := addInc incs "<array>"
+  if containsSubstr allText "std::size_t" then
+    incs := addInc incs "<cstddef>"
   if containsSubstr allText "std::uint" || containsSubstr allText "std::int" then
     incs := addInc incs "<cstdint>"
   if containsSubstr allText "std::optional" || containsSubstr allText "std::nullopt" then
@@ -1497,7 +1614,8 @@ private structure HeaderSymTab where
   structMap : List (Name × String × List String) := []
   typeMap : List (Name × String) := []
   callMap : List (Name × String) := []
-  defaultByType : List (String × String) := []
+  callParamTypes : List (Name × List String) := []
+  fieldDefaultByType : List (String × String) := []
 
 private def buildCppEnumDecl (indName : Name) (cppName underlyingTy : String)
     (renamePairs : List (Name × String) := []) : MetaM (CppDecl × List (Name × String) × Option String) := do
@@ -1555,13 +1673,13 @@ private def buildCppStructDecl (structName : Name) (cppName : String)
       let (cppTy, dflt) ← match overrides.find? (fun p => p.1 == fName) with
         | some (_, ovTy, some ovDef) => pure (ovTy, ovDef)
         | some (_, ovTy, none) =>
-          let d := match symTab.defaultByType.find? (fun p => p.1 == ovTy) with
+          let d := match symTab.fieldDefaultByType.find? (fun p => p.1 == ovTy) with
             | some (_, v) => v
             | none => defaultCppInitForType ovTy
           pure (ovTy, d)
         | none =>
           let inferred ← inferCppFieldType fTy useWide64 symTab.typeMap
-          let d := match symTab.defaultByType.find? (fun p => p.1 == inferred) with
+          let d := match symTab.fieldDefaultByType.find? (fun p => p.1 == inferred) with
             | some (_, v) => v
             | none => defaultCppInitForType inferred
           pure (inferred, d)
@@ -1648,9 +1766,9 @@ elab_rules : term
         symTab := { symTab with
           typeMap := upsertMapEntry symTab.typeMap indName cppName.getString
           ctorMap := mergeMapByKey symTab.ctorMap ctorEntries
-          defaultByType := match firstVar with
-            | some d => upsertStrEntry symTab.defaultByType cppName.getString d
-            | none => symTab.defaultByType
+          fieldDefaultByType := match firstVar with
+            | some d => upsertStrEntry symTab.fieldDefaultByType cppName.getString d
+            | none => symTab.fieldDefaultByType
         }
         let rendered := renderCppDecl decl
         let txt := String.intercalate "\n" (if firstItem then rendered else "" :: rendered)
@@ -1665,7 +1783,7 @@ elab_rules : term
         symTab := { symTab with
           typeMap := upsertMapEntry symTab.typeMap stName cppName.getString
           structMap := upsertStructEntry symTab.structMap ctorName cppName.getString fieldCasts
-          defaultByType := upsertStrEntry symTab.defaultByType cppName.getString (cppName.getString ++ "{}")
+          fieldDefaultByType := upsertStrEntry symTab.fieldDefaultByType cppName.getString (cppName.getString ++ "{}")
         }
         let rendered := renderCppDecl decl
         let txt := String.intercalate "\n" (if firstItem then rendered else "" :: rendered)
@@ -1694,6 +1812,10 @@ elab_rules : term
                 | throwError "dxmt9_cpp_header%: auto_enums `{indName}` is not an inductive type"
               let mut autoEntries : List (Name × String) := []
               for cn in indInfo.ctors do
+                let some (.ctorInfo ci) := env.find? cn
+                  | throwError "dxmt9_cpp_header%: missing constructor info for `{cn}`"
+                if ci.numFields != 0 then
+                  throwError "dxmt9_cpp_header%: auto_enums constructor `{cn}` has {ci.numFields} field(s); only nullary enums are supported"
                 let leaf := match cn with
                   | .str _ s => s
                   | _ => toString cn
@@ -1714,14 +1836,17 @@ elab_rules : term
         let effCtorMap := mergeMapByKey symTab.ctorMap fnCtorMap
         let effStructMap := mergeStructMapByKey symTab.structMap fnStructMap
         let effCallMap := mergeMapByKey symTab.callMap fnCallMap
-        let effDefault := match fnDefault with
-          | some d => some d
-          | none => symTab.defaultByType.find? (fun p => p.1 == retTy.getString) |>.map (·.2)
+        -- Fail-closed (R-VERIF-22.11): NEVER inherit `fieldDefaultByType` into
+        -- switch `default:` arms; non-scalar enum returns must declare `default "..."`.
         let extracted ← extractCppFunction leanName cppName.getString params retTy.getString
-          { callMap := effCallMap, ctorMap := effCtorMap, structMap := effStructMap,
-            wideUint64 := fnWide64, defaultExpr := effDefault }
+          { callMap := effCallMap, callParamTypes := symTab.callParamTypes,
+            ctorMap := effCtorMap, structMap := effStructMap,
+            wideUint64 := fnWide64, defaultExpr := fnDefault }
+        let paramTypeList := params.map (·.2.1)
         symTab := { symTab with
           callMap := upsertMapEntry symTab.callMap leanName cppName.getString
+          callParamTypes := (symTab.callParamTypes.filter fun p => p.1 != leanName) ++
+                            [(leanName, paramTypeList)]
         }
         let txt := if firstItem then extracted else "\n" ++ extracted
         (bodyChunks, staticTexts) := pushStatic bodyChunks staticTexts txt

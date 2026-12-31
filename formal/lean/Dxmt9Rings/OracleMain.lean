@@ -334,6 +334,13 @@ private def handleLine (cmdState : CommandRing.State) (line : String) :
           (cmdState, some s!"{boolTo01 l.packed} {l.subStride} {l.totalBackingBytes}")
         | _, _ => (cmdState, some "error bad_args")
       else (cmdState, some "error bad_args")
+    | "ren_pref_slabs" =>
+      if toks.size == 2 then
+        match parseNat? toks[1]! with
+        | some sz =>
+          (cmdState, some s!"{RenameRing.preferredDirectRingSlabs sz}")
+        | none => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
     | "ren_plan" =>
       if toks.size == 3 then
         match parseNat? toks[1]!, parseNat? toks[2]! with
@@ -348,6 +355,20 @@ private def handleLine (cmdState : CommandRing.State) (line : String) :
         | some sz, some used, some budget =>
           let p := RenameRing.planDirectRingWithBudget sz used budget
           (cmdState, some s!"{p.slabs} {p.vaBytes} {boolTo01 p.packed.packed} {p.packed.subStride} {p.packed.totalBackingBytes}")
+        | _, _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
+    | "ren_plan_bytes" =>
+      if toks.size == 3 then
+        match parseNat? toks[1]!, parseNat? toks[2]! with
+        | some sz, some cnt =>
+          (cmdState, some s!"{RenameRing.directRingPlanBytes sz cnt}")
+        | _, _ => (cmdState, some "error bad_args")
+      else (cmdState, some "error bad_args")
+    | "ren_budget_cap" =>
+      if toks.size == 4 then
+        match parseNat? toks[1]!, parseNat? toks[2]!, parseNat? toks[3]! with
+        | some sz, some used, some budget =>
+          (cmdState, some s!"{RenameRing.directRingBudgetSlabCapForSize sz used budget}")
         | _, _, _ => (cmdState, some "error bad_args")
       else (cmdState, some "error bad_args")
     | "ren_trim" =>

@@ -1858,4 +1858,225 @@ void testSm1FramingAndSwapChainRouteDifferential(const std::string& oraclePath,
   }
 }
 
+void testPeDirectRingLeaseDifferential(const std::string& oraclePath,
+                                       std::uint64_t& totalQueries) {
+  using d3d9::generated::PeDirectRingLeaseEvent;
+  using d3d9::generated::PeDirectRingLeaseEventTag;
+  using d3d9::generated::PeDirectRingLeaseState;
+  using d3d9::generated::stepPeDirectRingLease;
+
+  struct Case {
+    PeDirectRingLeaseState st;
+    PeDirectRingLeaseEvent ev;
+  };
+  std::vector<Case> cases;
+  std::vector<std::string> cmds;
+
+  const auto pushCase = [&](const PeDirectRingLeaseState& st, const PeDirectRingLeaseEvent& ev) {
+    cases.push_back({st, ev});
+    std::ostringstream oss;
+    oss << "PE_DIRECT_RING_LEASE " << (st.probed ? 1 : 0) << " " << (st.enabled ? 1 : 0) << " "
+        << (st.active ? 1 : 0) << " " << st.priorWritableLocks << " " << st.slabCount << " "
+        << st.slabSize << " " << st.activeSlab << " " << st.activeSlabSwitchSeq << " "
+        << static_cast<unsigned>(ev.tag) << " " << ev.slabCount << " " << ev.slabSize << " "
+        << ev.requestedActiveSlab << " " << ev.minSize << " " << (ev.slabsValid ? 1 : 0) << " "
+        << ev.prevSlotSeq << " " << ev.producerSeq << " "
+        << (ev.openChunkReferencesBuffer ? 1 : 0) << " "
+        << (ev.lastCommitUsedSharedRing ? 1 : 0) << " " << ev.newSlab << " " << ev.switchChunkSeq
+        << " " << (ev.stampedOutgoing ? 1 : 0);
+    cmds.push_back(oss.str());
+  };
+
+  // Exhaustive boundary sweep across all 6 EventTags.
+  const std::array<std::uint32_t, 6> kSlabCounts{0u, 1u, 2u, 4u, 32u, 33u};
+  const std::array<std::uint32_t, 5> kActiveSlabs{0u, 1u, 3u, 31u, 32u};
+  const std::array<std::uint32_t, 7> kArgSlabs{0u, 1u, 2u, 3u, 31u, 32u, 64u};
+  for (unsigned tag = 0u; tag < 6u; ++tag) {
+    for (unsigned en = 0u; en < 2u; ++en) {
+      for (unsigned act = 0u; act < 2u; ++act) {
+        for (const std::uint32_t sc : kSlabCounts) {
+          for (const std::uint32_t as : kActiveSlabs) {
+            const PeDirectRingLeaseState st{
+                .probed = (act != 0u),
+                .enabled = (en != 0u),
+                .active = (act != 0u),
+                .priorWritableLocks = (en != 0u ? 1u : 0u),
+                .slabCount = sc,
+                .slabSize = 64u,
+                .activeSlab = as,
+                .activeSlabSwitchSeq = 10u,
+            };
+            const std::uint32_t argSlab = kArgSlabs[(tag + sc + as) % kArgSlabs.size()];
+            const PeDirectRingLeaseEvent ev{
+                .tag = static_cast<PeDirectRingLeaseEventTag>(tag),
+                .slabCount = sc,
+                .slabSize = (act != 0u) ? 64u : 63u,
+                .requestedActiveSlab = argSlab,
+                .minSize = 64u,
+                .slabsValid = (en == 0u),
+                .prevSlotSeq = 5u,
+                .producerSeq = 10u,
+                .openChunkReferencesBuffer = ((as & 1u) != 0u),
+                .lastCommitUsedSharedRing = ((sc & 1u) == 0u),
+                .newSlab = argSlab,
+                .switchChunkSeq = 11u + as,
+                .stampedOutgoing = ((as & 1u) != 0u),
+            };
+            pushCase(st, ev);
+          }
+        }
+      }
+    }
+  }
+
+  // Deterministic pseudo-random multi-step traces.
+  std::mt19937_64 rng(0xD1E61EAFULL);
+  for (int t = 0; t < 200; ++t) {
+    PeDirectRingLeaseState st{
+        .probed = (rng() & 1u) != 0u,
+        .enabled = (rng() & 1u) != 0u,
+        .active = (rng() & 1u) != 0u,
+        .priorWritableLocks = static_cast<std::uint32_t>(rng() % 3u),
+        .slabCount = kSlabCounts[rng() % kSlabCounts.size()],
+        .slabSize = static_cast<std::uint32_t>(rng() % 256u),
+        .activeSlab = kActiveSlabs[rng() % kActiveSlabs.size()],
+        .activeSlabSwitchSeq = rng() % 40u,
+    };
+    const PeDirectRingLeaseEvent ev{
+        .tag = static_cast<PeDirectRingLeaseEventTag>(rng() % 6u),
+        .slabCount = kSlabCounts[rng() % kSlabCounts.size()],
+        .slabSize = static_cast<std::uint32_t>(rng() % 256u),
+        .requestedActiveSlab = kArgSlabs[rng() % kArgSlabs.size()],
+        .minSize = static_cast<std::uint32_t>(rng() % 128u),
+        .slabsValid = (rng() & 1u) != 0u,
+        .prevSlotSeq = rng() % 40u,
+        .producerSeq = rng() % 40u,
+        .openChunkReferencesBuffer = (rng() & 1u) != 0u,
+        .lastCommitUsedSharedRing = (rng() & 1u) != 0u,
+        .newSlab = kArgSlabs[rng() % kArgSlabs.size()],
+        .switchChunkSeq = rng() % 40u,
+        .stampedOutgoing = (rng() & 1u) != 0u,
+    };
+    pushCase(st, ev);
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  CHECK_EQ(responses.size(), cases.size());
+  for (std::size_t i = 0u; i < cases.size(); ++i) {
+    const auto res = stepPeDirectRingLease(cases[i].st, cases[i].ev);
+    const auto& n = res.next;
+    const auto& e = res.effect;
+    std::ostringstream local;
+    local << (n.probed ? 1 : 0) << " " << (n.enabled ? 1 : 0) << " " << (n.active ? 1 : 0) << " "
+          << n.priorWritableLocks << " " << n.slabCount << " " << n.slabSize << " " << n.activeSlab
+          << " " << n.activeSlabSwitchSeq << " " << static_cast<unsigned>(e.tag) << " "
+          << e.slabIndex << " " << e.stampSeq;
+    CHECK_EQ(responses[i], local.str());
+  }
+}
+
+void testTbdrClearTypedDifferential(const std::string& oraclePath, std::uint64_t& totalQueries) {
+  using direct_wire::generated::canEmitInPassClearGuard;
+  using direct_wire::generated::ClearLoweringInput;
+  using direct_wire::generated::decideClearLoweringAction;
+  using direct_wire::generated::InPassClearGuardInput;
+
+  struct Case {
+    InPassClearGuardInput gIn;
+    ClearLoweringInput dIn;
+  };
+  std::vector<Case> cases;
+  std::vector<std::string> cmds;
+
+  const auto pushCase = [&](const InPassClearGuardInput& g, const ClearLoweringInput& d) {
+    cases.push_back({g, d});
+    std::ostringstream oss;
+    oss << "TBDR_CLEAR_TYPED " << (g.tbdr ? 1 : 0) << " " << (g.passOpen ? 1 : 0) << " "
+        << (g.fusedSubpassActive ? 1 : 0) << " " << (g.hasActiveOcclusion ? 1 : 0) << " "
+        << (g.validAspectMask ? 1 : 0) << " " << (g.colorOk ? 1 : 0) << " " << (g.depthOk ? 1 : 0)
+        << " " << (g.stencilOk ? 1 : 0) << " " << (g.noReadOnlyDsConflict ? 1 : 0) << " "
+        << (g.noMixedSrgbConflict ? 1 : 0) << " " << (d.fullCover ? 1 : 0) << " "
+        << (d.preservesUncleared ? 1 : 0) << " " << static_cast<unsigned>(d.requestedAspects) << " "
+        << static_cast<unsigned>(d.backingPresentAspects) << " "
+        << static_cast<unsigned>(d.openLiveAspects) << " " << (d.canInPassDraw ? 1 : 0);
+    cmds.push_back(oss.str());
+  };
+
+  // Exhaustive 2^10 = 1024 combinations of InPassClearGuardInput.
+  for (std::uint32_t mask = 0u; mask < 1024u; ++mask) {
+    const InPassClearGuardInput g{
+        .tbdr = (mask & (1u << 0)) != 0u,
+        .passOpen = (mask & (1u << 1)) != 0u,
+        .fusedSubpassActive = (mask & (1u << 2)) != 0u,
+        .hasActiveOcclusion = (mask & (1u << 3)) != 0u,
+        .validAspectMask = (mask & (1u << 4)) != 0u,
+        .colorOk = (mask & (1u << 5)) != 0u,
+        .depthOk = (mask & (1u << 6)) != 0u,
+        .stencilOk = (mask & (1u << 7)) != 0u,
+        .noReadOnlyDsConflict = (mask & (1u << 8)) != 0u,
+        .noMixedSrgbConflict = (mask & (1u << 9)) != 0u,
+    };
+    const ClearLoweringInput d{
+        .tbdr = g.tbdr,
+        .passOpen = g.passOpen,
+        .fullCover = g.colorOk,
+        .preservesUncleared = g.depthOk,
+        .requestedAspects = static_cast<std::uint8_t>((mask >> 5) & 7u),
+        .backingPresentAspects = static_cast<std::uint8_t>((mask >> 2) & 7u),
+        .openLiveAspects = static_cast<std::uint8_t>((mask >> 7) & 7u),
+        .canInPassDraw = g.stencilOk,
+    };
+    pushCase(g, d);
+  }
+
+  // Dense boundary sweep over ClearLoweringInput aspect combinations (8^3 * 2^5 = 16384 -> sample
+  // all full/preserves/canInPassDraw/open/tbdr with 0..7 requested, backing, openLive subset).
+  for (unsigned tbdr = 0u; tbdr < 2u; ++tbdr) {
+    for (unsigned passOpen = 0u; passOpen < 2u; ++passOpen) {
+      for (unsigned canInPass = 0u; canInPass < 2u; ++canInPass) {
+        for (unsigned req = 0u; req <= 7u; ++req) {
+          for (unsigned back = 0u; back <= 7u; ++back) {
+            const unsigned live = (req ^ back) & 7u;
+            const bool fullCover = ((req + back) & 1u) != 0u;
+            const bool preserves = ((req + live) & 1u) != 0u;
+            const InPassClearGuardInput g{
+                .tbdr = tbdr != 0u,
+                .passOpen = passOpen != 0u,
+                .fusedSubpassActive = false,
+                .hasActiveOcclusion = false,
+                .validAspectMask = (req != 0u),
+                .colorOk = true,
+                .depthOk = true,
+                .stencilOk = true,
+                .noReadOnlyDsConflict = true,
+                .noMixedSrgbConflict = true,
+            };
+            const ClearLoweringInput d{
+                .tbdr = tbdr != 0u,
+                .passOpen = passOpen != 0u,
+                .fullCover = fullCover,
+                .preservesUncleared = preserves,
+                .requestedAspects = static_cast<std::uint8_t>(req),
+                .backingPresentAspects = static_cast<std::uint8_t>(back),
+                .openLiveAspects = static_cast<std::uint8_t>(live),
+                .canInPassDraw = canInPass != 0u,
+            };
+            pushCase(g, d);
+          }
+        }
+      }
+    }
+  }
+
+  const auto responses = queryOracle(oraclePath, cmds, totalQueries);
+  CHECK_EQ(responses.size(), cases.size());
+  for (std::size_t i = 0u; i < cases.size(); ++i) {
+    const bool g = canEmitInPassClearGuard(cases[i].gIn);
+    const auto a = decideClearLoweringAction(cases[i].dIn);
+    std::ostringstream local;
+    local << (g ? 1 : 0) << " " << static_cast<unsigned>(a);
+    CHECK_EQ(responses[i], local.str());
+  }
+}
+
 }  // namespace dxmt9::semantics_diff

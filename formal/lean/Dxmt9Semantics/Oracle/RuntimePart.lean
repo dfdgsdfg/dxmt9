@@ -497,6 +497,93 @@ def handleRuntimePart? (toks : Array String) : Option String :=
           s!"{bool01 missed}"
         else "ERR"
       else "ERR"
+    | "PE_DIRECT_RING_LEASE" =>
+      -- PE_DIRECT_RING_LEASE <probed> <enabled> <active> <priorW> <slabCnt> <slabSz> <actSlab> <swSeq>
+      --   <evTag> <evSlabCnt> <evSlabSz> <evReqAct> <evMinSz> <evSlabsVal> <evPrevSeq> <evProdSeq>
+      --   <evOpenRef> <evShared> <evNewSlab> <evSwSeq> <evStamped>
+      -- -> <probed> <enabled> <active> <priorW> <slabCnt> <slabSz> <actSlab> <swSeq> <effTag> <effSlab> <effStamp>
+      if toks.size == 22 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let evTagOpt : Option SubresourceLockFsm.PeDirectRingLeaseEventTag :=
+            match arg 9 with
+            | 0 => some .markProbed
+            | 1 => some .noteWritableLock
+            | 2 => some .configure
+            | 3 => some .stampOutgoing
+            | 4 => some .commitSlabSwitch
+            | 5 => some .exitToFallback
+            | _ => none
+          match evTagOpt with
+          | some evTag =>
+            let st : SubresourceLockFsm.PeDirectRingLeaseState := {
+              probed := arg 1 != 0
+              enabled := arg 2 != 0
+              active := arg 3 != 0
+              priorWritableLocks := arg 4
+              slabCount := arg 5
+              slabSize := arg 6
+              activeSlab := arg 7
+              activeSlabSwitchSeq := arg 8
+            }
+            let ev : SubresourceLockFsm.PeDirectRingLeaseEvent := {
+              tag := evTag
+              slabCount := arg 10
+              slabSize := arg 11
+              requestedActiveSlab := arg 12
+              minSize := arg 13
+              slabsValid := arg 14 != 0
+              prevSlotSeq := arg 15
+              producerSeq := arg 16
+              openChunkReferencesBuffer := arg 17 != 0
+              lastCommitUsedSharedRing := arg 18 != 0
+              newSlab := arg 19
+              switchChunkSeq := arg 20
+              stampedOutgoing := arg 21 != 0
+            }
+            let res := SubresourceLockFsm.stepPeDirectRingLease st ev
+            let n := res.next
+            let e := res.effect
+            s!"{bool01 n.probed} {bool01 n.enabled} {bool01 n.active} {n.priorWritableLocks} {n.slabCount} {n.slabSize} {n.activeSlab} {n.activeSlabSwitchSeq} {e.tag.toNat} {e.slabIndex} {e.stampSeq}"
+          | none => "ERR"
+        else "ERR"
+      else "ERR"
+    | "TBDR_CLEAR_TYPED" =>
+      -- TBDR_CLEAR_TYPED <tbdr> <passOpen> <fused> <occ> <validMask> <cOk> <dOk> <sOk> <noRo> <noMix>
+      --   <fullCover> <presUnc> <reqAsp> <backAsp> <openLive> <canInPass>
+      -- -> <guard01> <actionOrd>
+      if toks.size == 17 then
+        let rest := toks.toList.drop 1
+        if rest.all (fun s => s.toNat?.isSome) then
+          let arg (i : Nat) : Nat := (toks[i]!.toNat?).getD 0
+          let gIn : InPassClearGuardInput := {
+            tbdr := arg 1 != 0
+            passOpen := arg 2 != 0
+            fusedSubpassActive := arg 3 != 0
+            hasActiveOcclusion := arg 4 != 0
+            validAspectMask := arg 5 != 0
+            colorOk := arg 6 != 0
+            depthOk := arg 7 != 0
+            stencilOk := arg 8 != 0
+            noReadOnlyDsConflict := arg 9 != 0
+            noMixedSrgbConflict := arg 10 != 0
+          }
+          let dIn : ClearLoweringInput := {
+            tbdr := arg 1 != 0
+            passOpen := arg 2 != 0
+            fullCover := arg 11 != 0
+            preservesUncleared := arg 12 != 0
+            requestedAspects := arg 13
+            backingPresentAspects := arg 14
+            openLiveAspects := arg 15
+            canInPassDraw := arg 16 != 0
+          }
+          let g := canEmitInPassClearGuardTyped gIn
+          let a := (decideClearLoweringActionTyped dIn).toNat
+          s!"{bool01 g} {a}"
+        else "ERR"
+      else "ERR"
     | _ => "__DXMT9_UNHANDLED__"
   if res == "__DXMT9_UNHANDLED__" then none else some res
 

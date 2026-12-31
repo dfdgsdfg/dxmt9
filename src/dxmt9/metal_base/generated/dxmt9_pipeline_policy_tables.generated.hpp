@@ -256,14 +256,14 @@ enum class ArchiveRemediationAction : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldEnableSessionCompaction
 [[nodiscard]] inline constexpr bool shouldEnableSessionCompaction(bool explicitRequest, std::uint32_t populatedDeltaSlots, std::uint32_t maxDeltaSlots, std::uint64_t totalDeltaBytes, std::uint64_t baseBytes) noexcept {
-  const auto byteTriggerMinSlots_0 = ((((maxDeltaSlots) >= (2ull))) ? ((static_cast<std::uint32_t>(2ull) == static_cast<std::uint32_t>(0) ? static_cast<std::uint32_t>(0) : static_cast<std::uint32_t>(static_cast<std::uint32_t>(maxDeltaSlots) / static_cast<std::uint32_t>(2ull)))) : (1ull));
+  const auto byteTriggerMinSlots_0 = ((((maxDeltaSlots) >= (static_cast<std::uint32_t>(2u)))) ? ((static_cast<std::uint32_t>(static_cast<std::uint32_t>(2u)) == static_cast<std::uint32_t>(0) ? static_cast<std::uint32_t>(0) : static_cast<std::uint32_t>(static_cast<std::uint32_t>(maxDeltaSlots) / static_cast<std::uint32_t>(static_cast<std::uint32_t>(2u))))) : (static_cast<std::uint32_t>(1u)));
   if (explicitRequest) {
     return true;
   } else {
-    if ((((populatedDeltaSlots) >= (maxDeltaSlots))) && (((totalDeltaBytes) > (0ull)))) {
+    if ((((populatedDeltaSlots) >= (maxDeltaSlots))) && (((totalDeltaBytes) > (static_cast<std::uint64_t>(0ull))))) {
       return true;
     } else {
-      if ((((((populatedDeltaSlots) >= (byteTriggerMinSlots_0))) && (((baseBytes) > (0ull))))) && (((totalDeltaBytes) >= (baseBytes)))) {
+      if ((((((populatedDeltaSlots) >= (byteTriggerMinSlots_0))) && (((baseBytes) > (static_cast<std::uint64_t>(0ull)))))) && (((totalDeltaBytes) >= (baseBytes)))) {
         return true;
       } else {
         return false;
@@ -274,32 +274,32 @@ enum class ArchiveRemediationAction : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldCommitCompactedBase
 [[nodiscard]] inline constexpr bool shouldCommitCompactedBase(bool compactionSessionActive, std::uint64_t capturedPipelines, std::uint64_t minCapturedForCommit) noexcept {
-  return ((((compactionSessionActive) && (((capturedPipelines) > (0ull))))) && (((capturedPipelines) >= (minCapturedForCommit))));
+  return ((((compactionSessionActive) && (((capturedPipelines) > (static_cast<std::uint64_t>(0ull)))))) && (((capturedPipelines) >= (minCapturedForCommit))));
 }
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.compactedBaseMinBytes
 [[nodiscard]] inline constexpr std::uint64_t compactedBaseMinBytes(std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
   const auto peakExisting_0 = ((((existingBaseBytes) >= (maxExistingDeltaBytes))) ? (existingBaseBytes) : (maxExistingDeltaBytes));
-  if ((minRetentionPercent) == (0ull)) {
-    return static_cast<std::uint64_t>(0ull);
+  if ((minRetentionPercent) == (static_cast<std::uint64_t>(0ull))) {
+    return static_cast<std::uint64_t>(static_cast<std::uint64_t>(0ull));
   } else {
-    if ((minRetentionPercent) >= (100ull)) {
+    if ((minRetentionPercent) >= (static_cast<std::uint64_t>(100ull))) {
       return static_cast<std::uint64_t>(peakExisting_0);
     } else {
-      return static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) / static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakExisting_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) % static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(100ull)))))));
+      return static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakExisting_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakExisting_0) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull))))))));
     }
   }
 }
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldPromoteCompactedBaseBytes
 [[nodiscard]] inline constexpr bool shouldPromoteCompactedBaseBytes(std::uint64_t candidateBytes, std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
-  return ((((candidateBytes) > (0ull))) && (((candidateBytes) >= (compactedBaseMinBytes(existingBaseBytes, maxExistingDeltaBytes, minRetentionPercent)))));
+  return ((((candidateBytes) > (static_cast<std::uint64_t>(0ull)))) && (((candidateBytes) >= (compactedBaseMinBytes(existingBaseBytes, maxExistingDeltaBytes, minRetentionPercent)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.compactionMinCapturedForCommit
 [[nodiscard]] inline constexpr std::uint64_t compactionMinCapturedForCommit(std::uint64_t minCapturedBase, std::uint64_t existingBasePsoCount, std::uint64_t maxExistingDeltaPsoCount, std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
   const auto peakPso_0 = ((((existingBasePsoCount) >= (maxExistingDeltaPsoCount))) ? (existingBasePsoCount) : (maxExistingDeltaPsoCount));
-  const auto psoFloor_1 = ((((peakPso_0) == (0ull))) ? ((static_cast<std::uint64_t>(32768ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(compactedBaseMinBytes(existingBaseBytes, maxExistingDeltaBytes, minRetentionPercent)) / static_cast<std::uint64_t>(32768ull)))) : (((((minRetentionPercent) == (0ull))) ? (0ull) : (((((minRetentionPercent) >= (100ull))) ? (peakPso_0) : (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) / static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(100ull) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakPso_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) % static_cast<std::uint64_t>(100ull))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(100ull))))))))))));
+  const auto psoFloor_1 = ((((peakPso_0) == (static_cast<std::uint64_t>(0ull)))) ? ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(32768ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(compactedBaseMinBytes(existingBaseBytes, maxExistingDeltaBytes, minRetentionPercent)) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(32768ull))))) : (((((minRetentionPercent) == (static_cast<std::uint64_t>(0ull)))) ? (static_cast<std::uint64_t>(0ull)) : (((((minRetentionPercent) >= (static_cast<std::uint64_t>(100ull)))) ? (peakPso_0) : (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakPso_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))))))))));
   if ((psoFloor_1) > (minCapturedBase)) {
     return static_cast<std::uint64_t>(psoFloor_1);
   } else {
@@ -327,10 +327,10 @@ enum class ArchiveRemediationAction : std::uint8_t {
             if ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(presentCount)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(lastNewEntryPresent)))) < (quiescencePresents)) {
               return false;
             } else {
-              if ((savesPerformed) == (0ull)) {
+              if ((savesPerformed) == (static_cast<std::uint64_t>(0ull))) {
                 return true;
               } else {
-                if ((savesPerformed) == (1ull)) {
+                if ((savesPerformed) == (static_cast<std::uint64_t>(1ull))) {
                   return ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(entriesAddedThisSession)) - static_cast<std::uint64_t>(static_cast<std::uint64_t>(entriesAddedAtLastSave)))) >= (reArmBatchEntries));
                 } else {
                   return false;
@@ -355,10 +355,10 @@ enum class ArchiveRemediationAction : std::uint8_t {
       if ((abiStampPresent) && ((!(abiMatches)))) {
         return ArchiveRemediationAction::RenameOutdated;
       } else {
-        if ((failureKind) == (1u)) {
+        if ((failureKind) == (static_cast<std::uint32_t>(1u))) {
           return ArchiveRemediationAction::RenameCorrupt;
         } else {
-          if ((failureKind) == (2u)) {
+          if ((failureKind) == (static_cast<std::uint32_t>(2u))) {
             return ArchiveRemediationAction::RenameOutdated;
           } else {
             if (((!(abiStampPresent))) && (loadSucceeded)) {

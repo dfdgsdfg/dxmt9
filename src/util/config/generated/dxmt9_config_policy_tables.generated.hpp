@@ -273,7 +273,7 @@ template <typename T>
 
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.computeAvailableTextureMem
 [[nodiscard]] inline constexpr std::uint32_t computeAvailableTextureMem(std::uint32_t maxAvailableMemoryMiB, std::uint64_t usedBytes) noexcept {
-  return static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) > static_cast<std::uint64_t>(usedBytes) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(clampAvailableVramMiB(maxAvailableMemoryMiB)) * static_cast<std::uint64_t>(1048576ull))) - static_cast<std::uint64_t>(usedBytes)) : 0ull));
+  return static_cast<std::uint32_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(clampAvailableVramMiB(static_cast<std::uint32_t>(maxAvailableMemoryMiB))) * static_cast<std::uint64_t>(1048576ull))) > static_cast<std::uint64_t>(usedBytes) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(clampAvailableVramMiB(static_cast<std::uint32_t>(maxAvailableMemoryMiB))) * static_cast<std::uint64_t>(1048576ull))) - static_cast<std::uint64_t>(usedBytes)) : 0ull));
 }
 
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.allowsDefaultPoolVidmemAlloc
@@ -281,7 +281,7 @@ template <typename T>
   if ((extended) || ((!(isDefaultPool)))) {
     return true;
   } else {
-    return ((allocBytes) <= (computeAvailableTextureMem(maxAvailableMemoryMiB, usedBytes)));
+    return ((allocBytes) <= (computeAvailableTextureMem(static_cast<std::uint32_t>(maxAvailableMemoryMiB), static_cast<std::uint64_t>(usedBytes))));
   }
 }
 

@@ -421,7 +421,7 @@ inline constexpr std::int32_t kMaxD3d9LoopIterations = 255;
 // @lean-extracted: Dxmt9Semantics.ShaderControlFlow.clampD3d9LoopCount
 [[nodiscard]] inline constexpr std::int32_t clampD3d9LoopCount(std::int32_t rawCount) noexcept {
   if ((rawCount) <= (0ll)) {
-    return static_cast<std::int32_t>(0ll);
+    return static_cast<std::int32_t>(0u);
   } else {
     return static_cast<std::int32_t>((((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(rawCount)))) < (255u) ? ((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(rawCount)))) : (255u)));
   }

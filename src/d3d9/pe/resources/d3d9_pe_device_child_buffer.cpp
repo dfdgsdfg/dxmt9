@@ -958,12 +958,22 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
 DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT commitUnlockPeBufferDirectSlabSwitchSync(
     D3D9PeBufferContext* recorder, const dxmt9::d3d9::pe::BufferRef& wireObject,
     D3D9PeBufferLockState& state, std::uint32_t switchSlab) noexcept {
-  if (!recorder) return D3DERR_DEVICELOST;
+  if (!recorder) {
+    state.directRing.exitToFallback(/*stampedOutgoing=*/false);
+    clearBufferLockStateNv(state);
+    return D3DERR_DEVICELOST;
+  }
   std::uint64_t switchChunkSeq = std::numeric_limits<std::uint64_t>::max();
   const HRESULT hr =
       recorder->CommitDirectSlabSwitchForChild(wireObject, switchSlab, &switchChunkSeq);
-  if (FAILED(hr)) return hr;
-  state.directRing.commitSlabSwitch(switchSlab, switchChunkSeq);
+  if (FAILED(hr)) {
+    state.directRing.exitToFallback(/*stampedOutgoing=*/false);
+    clearBufferLockStateNv(state);
+    return hr;
+  }
+  if (!state.directRing.commitSlabSwitch(switchSlab, switchChunkSeq)) {
+    state.directRing.exitToFallback(/*stampedOutgoing=*/false);
+  }
   clearBufferLockStateNv(state);
   return S_OK;
 }
@@ -1058,12 +1068,24 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT unlockPeBufferSlow(
         __atomic_thread_fence(__ATOMIC_RELEASE);
       }
       if (state.directRingSwitchPending) {
-        if (!recorder) return D3DERR_DEVICELOST;
+        if (!recorder) {
+          state.directRing.exitToFallback(/*stampedOutgoing=*/false);
+          clearState();
+          outerSucceeded = true;
+          return D3DERR_DEVICELOST;
+        }
         std::uint64_t switchChunkSeq = std::numeric_limits<std::uint64_t>::max();
         const HRESULT hr = recorder->CommitDirectSlabSwitchForChild(
             wireObject, state.directRingSwitchSlab, &switchChunkSeq);
-        if (FAILED(hr)) return hr;
-        state.directRing.commitSlabSwitch(state.directRingSwitchSlab, switchChunkSeq);
+        if (FAILED(hr)) {
+          state.directRing.exitToFallback(/*stampedOutgoing=*/false);
+          clearState();
+          outerSucceeded = true;
+          return hr;
+        }
+        if (!state.directRing.commitSlabSwitch(state.directRingSwitchSlab, switchChunkSeq)) {
+          state.directRing.exitToFallback(/*stampedOutgoing=*/false);
+        }
       }
       clearState();
       outerSucceeded = true;

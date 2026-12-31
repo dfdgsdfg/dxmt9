@@ -4,6 +4,7 @@
 // Source of truth: formal/lean/Dxmt9{Lifetime/Lifetime,Rings/{RenameRing,CommandRing},Query/ReplayReceipt}.lean
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -18,7 +19,7 @@ namespace dxmt9::convert::generated {
 
 // @lean-extracted: Dxmt9Lifetime.canReclaimRetiredRecord
 [[nodiscard]] inline constexpr bool canReclaimRetiredRecord(bool destroyPending, std::uint64_t lastUsedSeqId, std::uint64_t completedSeqId, bool replayResident) noexcept {
-  return ((destroyPending) && (isResourceRetired(lastUsedSeqId, completedSeqId, replayResident)));
+  return ((destroyPending) && (isResourceRetired(static_cast<std::uint64_t>(lastUsedSeqId), static_cast<std::uint64_t>(completedSeqId), replayResident)));
 }
 
 // Readback staging buffer pool & source residency policy (Dxmt9Lifetime.Lifetime).
@@ -128,7 +129,7 @@ inline constexpr std::uint32_t kReadbackStagingMaxSlots = 4u;
 
 // @lean-extracted: Dxmt9Rings.RenameRing.canCoalesceStagedRangeFlat
 [[nodiscard]] inline constexpr bool canCoalesceStagedRange(std::uint64_t prevObj, std::uint32_t prevGen, std::uint32_t prevDstOff, std::uint32_t prevSrcOff, std::uint32_t prevSize, std::uint64_t nextObj, std::uint32_t nextGen, std::uint32_t nextDstOff, std::uint32_t nextSrcOff, std::uint32_t nextFlags) noexcept {
-  if ((static_cast<std::uint32_t>(static_cast<std::uint32_t>(nextFlags) & static_cast<std::uint32_t>(1ull))) != (0ull)) {
+  if ((static_cast<std::uint32_t>(static_cast<std::uint32_t>(nextFlags) & static_cast<std::uint32_t>(static_cast<std::uint32_t>(1u)))) != (static_cast<std::uint32_t>(0u))) {
     return false;
   } else {
     return ((((((((prevObj) == (nextObj))) && (((prevGen) == (nextGen))))) && (((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(prevDstOff)) + static_cast<std::uint64_t>(static_cast<std::uint32_t>(prevSize)))) == (nextDstOff))))) && (((static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(prevSrcOff)) + static_cast<std::uint64_t>(static_cast<std::uint32_t>(prevSize)))) == (nextSrcOff))));
@@ -210,8 +211,8 @@ struct PackedDirectRingLayout {
 // @lean-extracted: Dxmt9Rings.RenameRing.directRingPlanBytes
 [[nodiscard]] inline constexpr std::uint64_t directRingPlanBytes(std::uint64_t size, std::uint32_t count) noexcept {
   const auto aligned_0 = (static_cast<std::uint64_t>(((static_cast<std::uint64_t>(16384ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(size) + static_cast<std::uint64_t>(16384ull))) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(size) + static_cast<std::uint64_t>(16384ull))) - static_cast<std::uint64_t>(1ull)) : 0ull)) / static_cast<std::uint64_t>(16384ull)))) * static_cast<std::uint64_t>(16384ull));
-  if ((computePackedDirectRingLayout(size, count)).packed) {
-    return static_cast<std::uint64_t>((computePackedDirectRingLayout(size, count)).totalBackingBytes);
+  if ((computePackedDirectRingLayout(static_cast<std::uint64_t>(size), static_cast<std::uint32_t>(count))).packed) {
+    return static_cast<std::uint64_t>((computePackedDirectRingLayout(static_cast<std::uint64_t>(size), static_cast<std::uint32_t>(count))).totalBackingBytes);
   } else {
     return static_cast<std::uint64_t>((static_cast<std::uint64_t>(aligned_0) * static_cast<std::uint64_t>(count)));
   }
@@ -237,11 +238,11 @@ struct PackedDirectRingLayout {
 
 // @lean-extracted: Dxmt9Rings.RenameRing.directRingBudgetSlabCapForSize
 [[nodiscard]] inline constexpr std::uint32_t directRingBudgetSlabCapForSize(std::uint64_t size, std::uint64_t usedBytes, std::uint64_t budgetBytes) noexcept {
-  const auto pref_0 = preferredDirectRingSlabs(size);
-  const auto b32_1 = directRingPlanBytes(size, ((pref_0) < (32ull) ? (pref_0) : (32ull)));
-  const auto b16_2 = directRingPlanBytes(size, ((pref_0) < (16ull) ? (pref_0) : (16ull)));
-  const auto b8_3 = directRingPlanBytes(size, ((pref_0) < (8ull) ? (pref_0) : (8ull)));
-  return static_cast<std::uint32_t>(directRingBudgetSlabCapForBytes(b32_1, b16_2, b8_3, usedBytes, budgetBytes));
+  const auto pref_0 = preferredDirectRingSlabs(static_cast<std::uint64_t>(size));
+  const auto b32_1 = directRingPlanBytes(static_cast<std::uint64_t>(size), static_cast<std::uint32_t>(((pref_0) < (32ull) ? (pref_0) : (32ull))));
+  const auto b16_2 = directRingPlanBytes(static_cast<std::uint64_t>(size), static_cast<std::uint32_t>(((pref_0) < (16ull) ? (pref_0) : (16ull))));
+  const auto b8_3 = directRingPlanBytes(static_cast<std::uint64_t>(size), static_cast<std::uint32_t>(((pref_0) < (8ull) ? (pref_0) : (8ull))));
+  return static_cast<std::uint32_t>(directRingBudgetSlabCapForBytes(static_cast<std::uint64_t>(b32_1), static_cast<std::uint64_t>(b16_2), static_cast<std::uint64_t>(b8_3), static_cast<std::uint64_t>(usedBytes), static_cast<std::uint64_t>(budgetBytes)));
 }
 
 // @lean-extracted-type: Dxmt9Rings.RenameRing.DirectRingPlan
@@ -258,12 +259,26 @@ struct DirectRingPlan {
   } else {
     const auto avail_0 = ((((usedBytes) <= (budgetBytes))) ? ((static_cast<std::uint64_t>(budgetBytes) > static_cast<std::uint64_t>(usedBytes) ? (static_cast<std::uint64_t>(budgetBytes) - static_cast<std::uint64_t>(usedBytes)) : 0ull)) : (0ull));
     const auto aligned_1 = (static_cast<std::uint64_t>(((static_cast<std::uint64_t>(16384ull)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(size) + static_cast<std::uint64_t>(16384ull))) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(size) + static_cast<std::uint64_t>(16384ull))) - static_cast<std::uint64_t>(1ull)) : 0ull)) / static_cast<std::uint64_t>(16384ull)))) * static_cast<std::uint64_t>(16384ull));
-    const auto cap_2 = ((preferredDirectRingSlabs(size)) < (directRingBudgetSlabCapForSize(size, usedBytes, budgetBytes)) ? (preferredDirectRingSlabs(size)) : (directRingBudgetSlabCapForSize(size, usedBytes, budgetBytes)));
-    return ([&]() constexpr noexcept { auto fold_acc_3 = DirectRingPlan{static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull), PackedDirectRingLayout{static_cast<bool>(false), static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}}; const std::uint64_t fold_n_3 = static_cast<std::uint64_t>(cap_2); for (std::uint64_t fold_i_3 = 0ull; fold_i_3 < fold_n_3; ++fold_i_3) { fold_acc_3 = ([&]() constexpr noexcept { const auto count_4 = (static_cast<std::uint64_t>(cap_2) > static_cast<std::uint64_t>(fold_i_3) ? (static_cast<std::uint64_t>(cap_2) - static_cast<std::uint64_t>(fold_i_3)) : 0ull); return (((((((fold_acc_3).slabs) != (0ull))) || (((count_4) < (2ull))))) ? (fold_acc_3) : (([&]() constexpr noexcept { const auto packed_5 = computePackedDirectRingLayout(size, count_4); return ([&]() constexpr noexcept { const auto bytes_6 = (((packed_5).packed) ? ((packed_5).totalBackingBytes) : ((static_cast<std::uint64_t>(aligned_1) * static_cast<std::uint64_t>(count_4)))); return ((((bytes_6) <= (avail_0))) ? (DirectRingPlan{static_cast<std::uint32_t>(count_4), static_cast<std::uint64_t>(bytes_6), packed_5}) : (fold_acc_3)); }()); }()))); }()); } return fold_acc_3; }());
+    const auto cap_2 = ((preferredDirectRingSlabs(static_cast<std::uint64_t>(size))) < (directRingBudgetSlabCapForSize(static_cast<std::uint64_t>(size), static_cast<std::uint64_t>(usedBytes), static_cast<std::uint64_t>(budgetBytes))) ? (preferredDirectRingSlabs(static_cast<std::uint64_t>(size))) : (directRingBudgetSlabCapForSize(static_cast<std::uint64_t>(size), static_cast<std::uint64_t>(usedBytes), static_cast<std::uint64_t>(budgetBytes))));
+    return ([&]() constexpr noexcept { auto fold_acc_3 = DirectRingPlan{static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull), PackedDirectRingLayout{static_cast<bool>(false), static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}}; const std::uint64_t fold_n_3 = static_cast<std::uint64_t>(cap_2); for (std::uint64_t fold_i_3 = 0ull; fold_i_3 < fold_n_3; ++fold_i_3) { fold_acc_3 = ([&]() constexpr noexcept { const auto count_4 = (static_cast<std::uint64_t>(cap_2) > static_cast<std::uint64_t>(fold_i_3) ? (static_cast<std::uint64_t>(cap_2) - static_cast<std::uint64_t>(fold_i_3)) : 0ull); return (((((((fold_acc_3).slabs) != (0ull))) || (((count_4) < (2ull))))) ? (fold_acc_3) : (([&]() constexpr noexcept { const auto packed_5 = computePackedDirectRingLayout(static_cast<std::uint64_t>(size), static_cast<std::uint32_t>(count_4)); return ([&]() constexpr noexcept { const auto bytes_6 = (((packed_5).packed) ? ((packed_5).totalBackingBytes) : ((static_cast<std::uint64_t>(aligned_1) * static_cast<std::uint64_t>(count_4)))); return ((((bytes_6) <= (avail_0))) ? (DirectRingPlan{static_cast<std::uint32_t>(count_4), static_cast<std::uint64_t>(bytes_6), packed_5}) : (fold_acc_3)); }()); }()))); }()); } return fold_acc_3; }());
   }
 }
 inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = 8388608ull;
 inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
+inline constexpr std::uint32_t kRenameRingKeepMinSlots = 4u;
+inline constexpr std::uint64_t kRenameRingTrimTtlSeqs = 300ull;
+
+// @lean-extracted: Dxmt9Rings.RenameRing.computeRenameRingTrimCountBounded
+[[nodiscard]] inline constexpr std::uint32_t computeRenameRingTrimCount(std::span<const RenameSlotMeta> slots, std::uint32_t activeIndex, std::uint32_t directRingSlabCount, std::uint64_t completedSeqId, std::uint32_t minKeep = kRenameRingKeepMinSlots, std::uint64_t ttlSeqs = kRenameRingTrimTtlSeqs) noexcept {
+  if ((((directRingSlabCount) != (0ull))) || (((static_cast<std::uint64_t>((slots).size())) <= (minKeep)))) {
+    return static_cast<std::uint32_t>(0ull);
+  } else {
+    const auto count_0 = (static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())) > static_cast<std::uint64_t>(minKeep) ? (static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())) - static_cast<std::uint64_t>(minKeep)) : 0ull);
+    return static_cast<std::uint32_t>(([&]() constexpr noexcept { std::uint64_t fold_acc_1 = static_cast<std::uint64_t>(0ull); const std::uint64_t fold_n_1 = static_cast<std::uint64_t>(count_0); for (std::uint64_t fold_i_1 = 0ull; fold_i_1 < fold_n_1; ++fold_i_1) { fold_acc_1 = static_cast<std::uint64_t>(((((fold_acc_1) != (fold_i_1))) ? (fold_acc_1) : (([&]() constexpr noexcept { const auto i_2 = (static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())) - static_cast<std::uint64_t>(1ull)) : 0ull)) > static_cast<std::uint64_t>(fold_i_1) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())) > static_cast<std::uint64_t>(1ull) ? (static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())) - static_cast<std::uint64_t>(1ull)) : 0ull)) - static_cast<std::uint64_t>(fold_i_1)) : 0ull); return ([&]() constexpr noexcept { const auto slotMeta_3 = (slots)[static_cast<std::size_t>(i_2)]; return ((((((((((i_2) == (activeIndex))) || ((slotMeta_3).replayResident))) || ((((slotMeta_3).lastUsedSeqId) > (completedSeqId))))) || ((((static_cast<std::uint64_t>(completedSeqId) > static_cast<std::uint64_t>((slotMeta_3).lastUsedSeqId) ? (static_cast<std::uint64_t>(completedSeqId) - static_cast<std::uint64_t>((slotMeta_3).lastUsedSeqId)) : 0ull)) < (ttlSeqs))))) ? (fold_acc_1) : ((static_cast<std::uint64_t>(fold_acc_1) + static_cast<std::uint64_t>(1ull)))); }()); }())))); } return fold_acc_1; }()));
+  }
+}
+inline constexpr std::uint64_t kManagedPartialPatchMinBufferBytes = 65536ull;
+inline constexpr std::uint32_t kManagedPartialPatchMaxFractionDenom = 8u;
 
 // @lean-extracted: Dxmt9Rings.RenameRing.shouldUseManagedPartialGpuPatch
 [[nodiscard]] inline constexpr bool shouldUseManagedPartialGpuPatch(std::uint64_t bufferSize, std::uint64_t lockSize, bool activeBusy) noexcept {
@@ -279,7 +294,7 @@ inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
       return static_cast<std::uint8_t>(2ull);
     }
   } else {
-    if ((((((shouldUseManagedPartialGpuPatch(bufferSize, lockSize, ((activeBusy) || (((pendingPatchCount) > (0ull)))))) && (((pendingPatchCount) < (64ull))))) && (((lockSize) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))))))) && (((pendingPatchBytes) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))) > static_cast<std::uint64_t>(lockSize) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))) - static_cast<std::uint64_t>(lockSize)) : 0ull))))) {
+    if ((((((shouldUseManagedPartialGpuPatch(static_cast<std::uint64_t>(bufferSize), static_cast<std::uint64_t>(lockSize), ((activeBusy) || (((pendingPatchCount) > (0ull)))))) && (((pendingPatchCount) < (64ull))))) && (((lockSize) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))))))) && (((pendingPatchBytes) <= ((static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))) > static_cast<std::uint64_t>(lockSize) ? (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(8ull) * static_cast<std::uint64_t>(1024ull))) * static_cast<std::uint64_t>(1024ull))) - static_cast<std::uint64_t>(lockSize)) : 0ull))))) {
       return static_cast<std::uint8_t>(1ull);
     } else {
       if ((pendingPatchCount) > (0ull)) {
@@ -293,7 +308,7 @@ inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
 
 // @lean-extracted: Dxmt9Rings.RenameRing.canDeferManagedLockRingIngest
 [[nodiscard]] inline constexpr bool canDeferManagedLockRingIngest(bool allowDirectMapping, bool isManaged, bool notShared, bool noCpuStorage, bool isReadOnly, bool notDrawTimeUpload, std::uint64_t bufferSize, std::uint64_t lockSize) noexcept {
-  return ((((((((((((allowDirectMapping) && (isManaged))) && (notShared))) && (noCpuStorage))) && ((!(isReadOnly))))) && (notDrawTimeUpload))) && (shouldUseManagedPartialGpuPatch(bufferSize, lockSize, true)));
+  return ((((((((((((allowDirectMapping) && (isManaged))) && (notShared))) && (noCpuStorage))) && ((!(isReadOnly))))) && (notDrawTimeUpload))) && (shouldUseManagedPartialGpuPatch(static_cast<std::uint64_t>(bufferSize), static_cast<std::uint64_t>(lockSize), true)));
 }
 
 // @lean-extracted: Dxmt9Rings.RenameRing.shouldFlushOrderedManagedPatchBeforeSlot

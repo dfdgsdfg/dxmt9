@@ -1071,6 +1071,83 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
                bool01(flushBefore));
     }
   }
+
+  // Boundary sweeps for Pilot 1 extracted RenameRing functions (R-VERIF-22.11).
+  {
+    constexpr std::uint64_t kMiB = 1024ull * 1024ull;
+    const std::array<std::uint64_t, 15> kSizes{
+        0ull,        1ull,       255ull,      256ull,      257ull,
+        16383ull,    16384ull,   16385ull,    kMiB - 1ull, kMiB,
+        kMiB + 1ull, 2ull * kMiB, 4ull * kMiB, 4ull * kMiB + 1ull, 1ull << 32,
+    };
+    const std::array<std::uint32_t, 8> kCounts{0u, 1u, 2u, 4u, 8u, 16u, 32u, 33u};
+    const std::array<std::uint64_t, 7> kBudgets{
+        0ull,
+        1ull,
+        16ull * kMiB,
+        32ull * kMiB,
+        160ull * kMiB,
+        std::numeric_limits<std::uint64_t>::max() - 1ull,
+        std::numeric_limits<std::uint64_t>::max(),
+    };
+
+    for (const std::uint64_t sz : kSizes) {
+      CHECK_EQ(oracle.query("ren_pref_slabs " + std::to_string(sz)),
+               std::to_string(preferredDirectRingSlabs(sz)));
+      for (const std::uint32_t cnt : kCounts) {
+        const auto layout = computePackedDirectRingLayout(sz, cnt);
+        CHECK_EQ(oracle.query("ren_packed " + std::to_string(sz) + " " + std::to_string(cnt)),
+                 bool01(layout.packed) + " " + std::to_string(layout.subStride) + " " +
+                     std::to_string(layout.totalBackingBytes));
+        CHECK_EQ(oracle.query("ren_plan_bytes " + std::to_string(sz) + " " + std::to_string(cnt)),
+                 std::to_string(directRingPlanBytes(sz, cnt)));
+      }
+      for (const std::uint64_t used : kBudgets) {
+        for (const std::uint64_t budget : kBudgets) {
+          CHECK_EQ(oracle.query("ren_budget_cap " + std::to_string(sz) + " " +
+                                std::to_string(used) + " " + std::to_string(budget)),
+                   std::to_string(directRingBudgetSlabCapForSize(sz, used, budget)));
+          const auto bPlan = planDirectRingWithBudget(sz, used, budget);
+          CHECK_EQ(oracle.query("ren_plan_budget " + std::to_string(sz) + " " +
+                                std::to_string(used) + " " + std::to_string(budget)),
+                   std::to_string(bPlan.slabs) + " " + std::to_string(bPlan.vaBytes) + " " +
+                       bool01(bPlan.packed.packed) + " " +
+                       std::to_string(bPlan.packed.subStride) + " " +
+                       std::to_string(bPlan.packed.totalBackingBytes));
+        }
+      }
+    }
+
+    // Edge cases for selectDiscardRenameSlot and computeRenameRingTrimCount.
+    const std::array<std::pair<std::vector<RenameSlotMeta>, std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::uint32_t, std::uint64_t>>, 7> kTrimCases{{
+        {{}, {0u, 0u, 100u, 2u, 10u}},
+        {{{0u, false}, {0u, false}}, {0u, 0u, 100u, 2u, 10u}},
+        {{{0u, false}, {0u, false}, {0u, false}, {0u, false}}, {0u, 4u, 100u, 1u, 0u}},
+        {{{0u, false}, {0u, false}, {0u, false}, {0u, false}}, {2u, 0u, 100u, 1u, 10u}},
+        {{{0u, false}, {0u, false}, {0u, true}, {0u, false}}, {0u, 0u, 100u, 1u, 10u}},
+        {{{0u, false}, {0u, false}, {101u, false}, {0u, false}}, {0u, 0u, 100u, 1u, 10u}},
+        {{{0u, false}, {90u, false}, {91u, false}, {89u, false}}, {0u, 0u, 100u, 1u, 10u}},
+    }};
+    for (const auto& [slots, args] : kTrimCases) {
+      const auto [activeIdx, directSlabs, completedSeq, minKeep, ttl] = args;
+      std::ostringstream dCmd;
+      dCmd << "ren_select " << activeIdx << " " << completedSeq << " " << slots.size();
+      std::ostringstream tCmd;
+      tCmd << "ren_trim " << activeIdx << " " << directSlabs << " " << completedSeq << " "
+           << minKeep << " " << ttl << " " << slots.size();
+      for (const auto& s : slots) {
+        dCmd << " " << s.lastUsedSeqId << " " << (s.replayResident ? 1 : 0);
+        tCmd << " " << s.lastUsedSeqId << " " << (s.replayResident ? 1 : 0);
+      }
+      const auto ch = selectDiscardRenameSlot(slots, activeIdx, completedSeq);
+      CHECK_EQ(oracle.query(dCmd.str()),
+               std::to_string(static_cast<std::uint32_t>(ch.selection)) + " " +
+                   std::to_string(ch.slotIndex));
+      const std::uint32_t k =
+          computeRenameRingTrimCount(slots, activeIdx, directSlabs, completedSeq, minKeep, ttl);
+      CHECK_EQ(oracle.query(tCmd.str()), std::to_string(k));
+    }
+  }
 }
 
 void partialFlushAndSlotMapWraparound(LeanOracleClient& oracle) {

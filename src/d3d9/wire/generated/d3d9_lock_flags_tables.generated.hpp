@@ -456,7 +456,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
             if (hasUserMemory) {
               return PeSubresourceLockPlan{static_cast<bool>(false), static_cast<std::uint32_t>(sanitizedFlags), PeSubresourceLockRoute::UserMemory, PeSubresourceFlushKind::None, static_cast<bool>(false)};
             } else {
-              const auto effFlags_2 = applyInitialManagedLockRule(kind, haveDesc, written, isFullExtent, pool, sanitizedFlags, writableInitialManagedLock);
+              const auto effFlags_2 = applyInitialManagedLockRule(kind, haveDesc, written, isFullExtent, static_cast<std::uint32_t>(pool), static_cast<std::uint32_t>(sanitizedFlags), writableInitialManagedLock);
               const auto isDiscard_3 = ((((effFlags_2) & (8192u))) != (0u));
               const auto isReadOnly_4 = ((((effFlags_2) & (16u))) != (0u));
               const auto umaPoolOk_5 = ((((pool) == (1u))) || (((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))));
@@ -485,7 +485,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
     case SubresourceLockTag::DcActive:
       return PeSubresourceLockPlan{static_cast<bool>(true), static_cast<std::uint32_t>(0u), PeSubresourceLockRoute::Reject, PeSubresourceFlushKind::None, static_cast<bool>(false)};
     default:
-      return PeSubresourceLockPlan{};
+      return PeSubresourceLockPlan{true, 0u, PeSubresourceLockRoute::Reject, PeSubresourceFlushKind::None, false};
   }
 }
 
@@ -506,7 +506,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
           case PeSubresourceKind::StandaloneSurface:
             return PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, static_cast<bool>(false), static_cast<bool>(false), SubresourceLockTag::Idle};
           default:
-            return PeSubresourceUnlockPlan{};
+            return PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, false, false, SubresourceLockTag::Idle};
         }
       } else {
         switch (kind) {
@@ -521,7 +521,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
           case PeSubresourceKind::StandaloneSurface:
             return PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, static_cast<bool>(false), static_cast<bool>(false), SubresourceLockTag::Idle};
           default:
-            return PeSubresourceUnlockPlan{};
+            return PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, false, false, SubresourceLockTag::Idle};
         }
       }
     }
@@ -547,7 +547,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
     case SubresourceLockTag::DcActive:
       return PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, static_cast<bool>(false), static_cast<bool>(false), SubresourceLockTag::DcActive};
     default:
-      return PeSubresourceUnlockPlan{};
+      return PeSubresourceUnlockPlan{PeSubresourceUnlockRoute::RejectInvalidCall, PeSubresourceFlushKind::None, false, false, SubresourceLockTag::Idle};
   }
 }
 
@@ -638,7 +638,7 @@ enum class ProviderBufferReadSource : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.advancePeBufferValidEnd
 [[nodiscard]] inline constexpr std::uint32_t advancePeBufferValidEnd(std::uint32_t prevValidEnd, std::uint32_t off, std::uint32_t size, std::uint32_t bufSize, bool isDiscard) noexcept {
-  const auto lockEnd_0 = clampedRangeEnd(off, size, bufSize);
+  const auto lockEnd_0 = clampedRangeEnd(static_cast<std::uint32_t>(off), static_cast<std::uint32_t>(size), static_cast<std::uint32_t>(bufSize));
   if (isDiscard) {
     return static_cast<std::uint32_t>(lockEnd_0);
   } else {
@@ -751,6 +751,8 @@ enum class PeDirectRingLeaseEffectTag : std::uint8_t {
   ApplyConfigure = 2u,
   StampRejected = 3u,
   WriteSlabStamp = 4u,
+  RejectSlabSwitch = 5u,
+  RejectInvalidEvent = 6u,
 };
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect
@@ -776,7 +778,7 @@ struct PeDirectRingLeaseStepResult {
       return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>((st).enabled), static_cast<bool>((st).active), static_cast<std::uint32_t>(nextWrites_0), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>((st).activeSlabSwitchSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
     }
     case PeDirectRingLeaseEventTag::Configure: {
-      if (((((((((ev).slabSize) < ((ev).minSize))) || ((!((ev).slabsValid))))) || ((((ev).slabCount) == (0ull))))) || ((((ev).slabCount) > (32ull)))) {
+      if (((((((((st).enabled) || ((((ev).slabSize) < ((ev).minSize))))) || ((!((ev).slabsValid))))) || ((((ev).slabCount) < (2ull))))) || ((((ev).slabCount) > (32ull)))) {
         return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::RejectConfigure, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
       } else {
         const auto clampedActive_0 = (((((ev).requestedActiveSlab) < ((ev).slabCount))) ? ((ev).requestedActiveSlab) : (0ull));
@@ -788,18 +790,23 @@ struct PeDirectRingLeaseStepResult {
         return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::StampRejected, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
       } else {
         const auto pendingInOpenChunk_0 = (((ev).openChunkReferencesBuffer) || ((((st).activeSlabSwitchSeq) > ((ev).producerSeq))));
-        const auto stamped_1 = directRingOutgoingSlabStampSeq((ev).prevSlotSeq, (ev).producerSeq, pendingInOpenChunk_0, (ev).lastCommitUsedSharedRing);
+        const auto stamped_1 = directRingOutgoingSlabStampSeq(static_cast<std::uint64_t>((ev).prevSlotSeq), static_cast<std::uint64_t>((ev).producerSeq), pendingInOpenChunk_0, (ev).lastCommitUsedSharedRing);
         return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::WriteSlabStamp, static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>(stamped_1)}};
       }
     }
-    case PeDirectRingLeaseEventTag::CommitSlabSwitch:
-      return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>((st).enabled), static_cast<bool>(true), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((ev).newSlab), static_cast<std::uint64_t>((ev).switchChunkSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+    case PeDirectRingLeaseEventTag::CommitSlabSwitch: {
+      if (((!((st).enabled))) || ((((ev).newSlab) >= ((st).slabCount)))) {
+        return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::RejectSlabSwitch, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+      } else {
+        return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>((st).enabled), static_cast<bool>(true), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((ev).newSlab), static_cast<std::uint64_t>((ev).switchChunkSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+      }
+    }
     case PeDirectRingLeaseEventTag::ExitToFallback: {
       const auto nextEnabled_0 = (((((st).active) && ((!((ev).stampedOutgoing))))) ? (false) : ((st).enabled));
       return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>(nextEnabled_0), static_cast<bool>(false), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>((st).activeSlabSwitchSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
     }
     default:
-      return PeDirectRingLeaseStepResult{};
+      return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::RejectInvalidEvent, 0u, 0ull}};
   }
 }
 
