@@ -14,9 +14,11 @@ necessary but not sufficient for these subsystems.
 
 ---
 
-DirectWireEncode is the sole documented execution architecture; cutover is in
-progress and T17/T18 Wine qualification remains open. The exact active model
-inventory is owned by [spec.md](spec.md) and `scripts/check/verify_tla.sh`.
+DirectWireEncode is the sole documented execution architecture; T17/T18 Wine
+qualification remains tracked in [gap.md](gap.md). The authoritative active
+model, theorem-suite, and generated-artifact inventory lives in
+`formal/MANIFEST.toml` and `formal/tla/MANIFEST.toml` (summarized in
+[spec.md](spec.md)).
 
 > **Meta-spec scope (`R-VERIF-41.1`):** `specs/verification/` owns
 > verification methodology, evidence ladders, Lean 4 hygiene & reflection
@@ -490,25 +492,31 @@ workspace:
   `F-*` / legacy `R-VERIF-*` formal obligations (and proved `R-*`
   requirements), Lean modules, TLA+ safety/progress/negative-control configs,
   generated headers, binding tests, and explicit exclusions.
-- `formal/lean/`: unified Lake package (`Dxmt9/`, `Oracles/`, `Generator/`).
-- `formal/tla/`: domain-partitioned TLA+ models plus transitional
-  `formal/tla/generated/` helper tables.
+- `formal/lean/`: unified Lake package (`Dxmt9*` proof/oracle/validator suites
+  and `Dxmt9Semantics/Codegen/`).
+- `formal/tla/`: domain-partitioned TLA+ models (`MANIFEST.toml`, safety/
+  progress/negative-control `.cfg`s, companion `*_Proofs.tla` TLAPS proofs, and
+  transitional `formal/tla/generated/` helper tables).
+- `formal/specs/`: machine-readable API/constant tables (such as
+  `d3d9_api_constants.toml`) feeding both Lean and C++ generators.
 - `formal/generator/`: formal↔code generator drivers and zero-drift checkers.
 - `formal/prove.py`: proof-layer runner for Lean 4 (build, static scan,
-  core-only axiom audit) and TLC (safety, progress, named negative controls).
+  core-only axiom audit, statement pins), TLC (safety, progress, named negative
+  controls), and TLAPS (unbounded inductive safety proofs).
 
 `specs/` MUST hold durable Markdown specifications only (no Lake build trees,
-executable proof packages, or `.tla` model sources after migration).
+executable proof packages, or `.tla` model sources).
 
 **R-VERIF-41.3 (`generator` ↔ `generated` symmetry & unidirectional dependency DAG)**
 Dependencies across the repository MUST form a strict acyclic flow:
 `specs/ -> formal/ -> src/ -> tests/`.
 - Formal-to-code generation sources MUST live under `formal/generator/` and
-  `formal/lean/Generator/`; `src/` MUST NEVER depend on `tests/`.
+  `formal/lean/Dxmt9Semantics/Codegen/`; `src/` MUST NEVER depend on `tests/`.
 - Checked-in Lean-generated C++23 `constexpr` reflection headers MUST follow
   symmetric `generated/` naming inside their owning architectural boundary:
-  `src/d3d9/wire/generated/` (PE↔Unix shared, strictly free of Metal/ObjC++
-  APIs), `src/dxmt9/metal_base/generated/`, and `src/dxmt9/shader/generated/`.
+  `src/d3d9/{pe,wire}/generated/` and `src/util/config/generated/` (PE-safe,
+  strictly free of Metal/ObjC++ APIs), plus
+  `src/dxmt9/{metal_base,metal,shader,tracing}/generated/`.
 - Transitional C++→TLA+ extracted helper tables MUST emit into
   `formal/tla/generated/` until replaced by formal-first generation.
 - `scripts/codegen/` remains strictly reserved for Wine bridge C ABI codegen
@@ -553,7 +561,7 @@ Each architectural pillar MUST own its native runner without introducing a
 second top-level `harness/` directory (preserving `experiments/` and
 `specs/experiments/harness/` for the 8-stage wild experiment pipeline):
 - `formal/` owns `formal/prove.py` and `formal/generator/`.
-- `tests/` owns Meson suites and `tests/verification/{generators,property,fuzz,hunt}/`
+- `tests/` owns Meson suites and `tests/verification/{seeds,property,fuzz,hunt}/`
   drivers.
 - `experiments/` owns `CATALOGUE.toml` and wild app/benchmark execution.
 
@@ -627,7 +635,7 @@ generated C++23 reflection headers across every owning domain:
   Finite total D3D9→Metal decision tables and closed ADT accessors MUST be
   generated directly from proved Lean 4 functions (`dxmt9-semantics-codegen`)
   into checked-in, zero-overhead, boundary-safe `*.generated.hpp` headers
-  verified byte-exact by `scripts/codegen/gen_lean_semantics_tables.sh --check`
+  verified byte-exact by `formal/generator/generate.py --check --lean --strict`
   inside `dxmt9-verify-lean-semantics` (Tier 1 reflection LUT/ADT, Tier 2
   executable differential oracles, Tier 3 GPU grounding).
 - **R-VERIF-22.5 (Kernel-driven POD `struct` & closed `enum class` reflection)**:

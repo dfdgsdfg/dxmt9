@@ -70,9 +70,12 @@ it because a wild test is convenient.
    domain spec (`R-VERIF-41.1`).
 2. Prove unbounded safety/refinement in Lean 4 and bounded concurrency,
    wakeups, liveness, and named negative controls in TLA+ (`TLC`).
-3. Bind model transitions to C++ through shared pure headers, zero-drift
-   `*.generated.hpp` reflection headers, executable Lean differential specs, and
-   seeded fuzzing ([verification.rules.md](verification.rules.md)).
+3. Bind model transitions to C++ through zero-drift `*.generated.hpp`
+   reflection headers (`formal/generator/generate.py --check --lean --strict`),
+   shallow `FormalFsm<Model, EffectOps>` + `SeqId<Tag>` shells
+   (`R-VERIF-22.7`–`22.8`), executable Lean differential specs (`R-VERIF-22.11`),
+   `dxmt9-formal-manifest-audit`, and seeded fuzzing
+   ([verification.rules.md](verification.rules.md)).
 4. Add a deterministic GPU oracle (`*_gpu_spec.mm`, `shader_runner_dxmt9`) when
    correctness depends on concrete shader layout, buffer bytes, attachments,
    floating point, or pixels.
@@ -105,7 +108,8 @@ it because a wild test is convenient.
 - Are cached/bound generations correct at every emitted draw, not only at the
   first draw of a pass or child?
 - Are model actions tied to production predicates and code owners
-  (`@formal-binding`)?
+  (`@formal-binding`), with reflected FSMs routed through `FormalFsm`
+  (`-Werror=switch`, no silent `default:`) rather than parallel C++ mutations?
 - Do API-boundary models start from raw D3D9 bitmasks/enums (covering combined
   or undocumented flag subsets) rather than pre-decoded booleans, with PE and
   Unix sharing a single pure decoder?

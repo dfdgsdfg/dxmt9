@@ -59,7 +59,7 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 - **Metal/ObjC++ ownership stays in `src/dxmt9/` + `src/winemetal/unix/`.**
 - **Resource lifetime is sequence-ID based.** Never free/recycle Metal
   resources before the queue completion waterline passes their last use. The
-  concurrent subsystems are formally verified in TLA+ (`specs/verification/`).
+  concurrent subsystems are formally verified in TLA+ (`formal/tla/`).
 
 Domain layout:
 - `src/d3d9/`: `pe/` (PE COM surface, recorder, semantic owner, PE-native StateBlock),

@@ -7,42 +7,13 @@ tags: [specs, verification, gap]
 
 # Verification Gaps
 
-Active meta-verification and infrastructure gaps against the
-[466-config TLA+ suite](spec.md) (`110` safety + `15` progress + `341` negative
-controls; `36` core models across all 8 families — `rings`, `direct_wire`, `pass_tbdr`,
-`lifetime`, `queries`, `present`, `pe`, `tracing` — covered by offline manifest/config-distinction
-plus Lean 4 / shared C++ differential replay, with live per-model TLC counterexample verification
-run separately via `--live-tlc` or `meson test -C build --suite tla`) and Lean 4 suites (`Dxmt9Rings` + `Dxmt9Formal`/`Dxmt9State` +
-`Dxmt9Semantics` (`556` core-only theorems including `RectBlitClearSemantics` surface ops
-and Present/Async Ring/WSI/macdrv/HUD SSOT bindings across `dxmt9_direct_metal_ops.mm`,
-`dxmt9_presenter.mm`, `dxmt9_presenter_macdrv.mm`, and `dxmt9_hud.mm`) +
-`Dxmt9AirValidator` (`71` core-only theorems including pure-Lean `MTLB` container,
-SHA-256, and LLVM 3.2 bitcode round-trip verifier in `BitcodeDecode.lean` +
-`BitcodeVerify.lean`, certified across 33/33 unit shaders with 10/10 mutation rejects and
-1,100/1,100 real `.metallib` binaries across 3DMark05/SFIV corpora) + `Dxmt9MslValidator` +
-`Dxmt9D3dbcValidator` + `Dxmt9TbdrValidator` (with `78` core-only theorems including
-end-to-end `LoweringValidator` (`LOWERING_TRACE_V1` with mandatory `DFW` fullscreen witnesses,
-subresource `(mip, slice)` bitmask granularity across `LOS`/`DC`/`DD2`/`MO2`/`MC`/`MXB`/`MR`/`MP`,
-`tileWritten` + `isActiveLogicalColorSubMask` self-feedback safety, and 8-slot `logToPhys` +
-bound PSO `[[color(k)]]` slot linkage in `MD2`), achieving zero rejections under
-`DXMT9_CERTIFY_TBDR=strict` across all 72+ DirectWire scenarios in
-`dxmt9-direct-wire-metal-oracle-spec`, `dxmt9-pass-lowering-certified-gpu-oracle-spec`, and
-`dxmt9-semantics-metal-gpu-oracle-spec`) +
-`Dxmt9CrossValidator` (`28` core-only theorems, `CROSS_TRACE_V1`, 5-stage composition theorem
-linking D3DBC/ABI/AIR/MSL/TBDR with `irFusedReplacementValid` discharged directly by
-`validateCrossBundle_checks_hold`, tightened `analyzeShaderUsageForTbdr` in
-`dxmt9_tbdr_shader_usage.hpp`, runtime gate `DXMT9_CERTIFY_CROSS=strict` enabled on
-`dxmt9-pass-lowering-certified-gpu-oracle-spec` and `dxmt9-semantics-metal-gpu-oracle-spec`,
-and `dxmt9-shader-tbdr-cross-certified-spec`),
-API/internal constant SSOT (`formal/specs/d3d9_api_constants.toml` generating
-`Dxmt9Semantics/ApiConstants.lean`, `dxmt9_api_constants.generated.hpp`, and PE SDK
-`static_assert` pins in `d3d9.dll` for both x64 and x86), `55` Lean-extracted TBDR
-kernels, single-source Metal 4 emission helpers,
-core pass-lowering and present files registered under `@formal-binding` in `formal/MANIFEST.toml`,
-runtime gate `DXMT9_CERTIFY_TBDR=strict`, and
-10-mode Ephyra `tbdr_chunk_certified` fuzzing, `16` zero-drift Lean generated headers / `24`
-total `.generated.*` artifacts — 16 Lean semantic + 1 API constants + 7 `.generated.inc`).
-Domain-specific formal gaps live in their owning `specs/<domain>/gap.md`.
+Active meta-verification and infrastructure gaps against
+[requirements.md](requirements.md) and [spec.md](spec.md). Authoritative active
+inventories of Lean 4 proof/validator suites, checked-in `src/*/generated/`
+reflection headers, `@formal-binding` files, TLC configs, and TLAPS proofs live
+in [formal/MANIFEST.toml](../../formal/MANIFEST.toml) and
+[formal/tla/MANIFEST.toml](../../formal/tla/MANIFEST.toml) rather than duplicated
+here. Domain-specific formal gaps live in their owning `specs/<domain>/gap.md`.
 
 ## Active Verification Gaps
 

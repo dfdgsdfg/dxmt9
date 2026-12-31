@@ -63,8 +63,13 @@ thin cross-layer orchestration.
 - Drive production C++ headers and compiled formal oracles
   (`dxmt9-ring-lean-oracle`, `dxmt9-state-lean-oracle`,
   `dxmt9-formal-lean-oracle`, `dxmt9-semantics-lean-oracle`) on identical
-  boundary and seeded valid traces. Never duplicate policy formulas inside
-  tests.
+  boundary (`0`, `1`, max/near-max width, shift/div/wrap edges) and seeded
+  valid traces to defend the unverified `CppExtract.lean` TCB (`R-VERIF-22.11`).
+  Never duplicate policy formulas inside tests.
+- For reflected FSMs hosted in `FormalFsm<Model, EffectOps>` (`R-VERIF-22.7`),
+  test through the exact same shell with recording `MockOps` plus negative
+  `static_assert` concept/`SeqId<Tag>` checks so missing handlers and
+  cross-domain sequence mixups fail at compile time under `-Werror=switch`.
 - On valid-grammar C ABI PBT (`direct_state`, `direct_encoder`,
   `pass_store_elision`, `query_lifecycle`), assert independent properties at
   every observable step and at drain, and verify zero warm-path C++ heap
@@ -111,10 +116,11 @@ thin cross-layer orchestration.
   benchmark timing evidence; promote worst-case stress seeds into clean
   release `dxmt9-bench` runs (`R-BENCH-8.*`).
 
-## Current Staging Commands
+## Canonical Verification Commands
 
 ```sh
-meson test -C build dxmt9-ring-lean-differential-spec dxmt9-state-lean-differential-spec dxmt9-formal-lean-differential-spec dxmt9-semantics-lean-differential-spec
+bash scripts/run_python.sh formal/generator/generate.py --check --lean --strict
+meson test -C build dxmt9-formal-manifest-audit dxmt9-ring-lean-differential-spec dxmt9-state-lean-differential-spec dxmt9-formal-lean-differential-spec dxmt9-semantics-lean-differential-spec
 meson test -C build dxmt9-ephyra-manifest-check dxmt9-test-check-ephyra-manifest dxmt9-test-hunt-ephyra dxmt9-test-temporal-hunt
 meson test -C build dxmt9-pe-query-stall-prop-spec dxmt9-pe-query-cost-prop-spec
 ```

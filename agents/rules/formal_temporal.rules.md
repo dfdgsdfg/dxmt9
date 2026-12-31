@@ -51,8 +51,9 @@ Author or update bounded TLA+ / TLC models when a change touches:
 - Bind model transitions to production code:
   - Keep `DXMT9_ASSERT` checks referencing the TLA+ invariant name in C++
     implementations (`R-VERIF-6.3`).
-  - Keep transitional C++→TLA+ extracted tables (`gen_pe_*.py` → target
-    `formal/tla/generated/`) byte-exact and drift-checked before TLC runs.
+  - Keep transitional C++→TLA+ extracted tables
+    (`formal/generator/gen_pe_formal_tables.py` → `formal/tla/generated/`)
+    byte-exact and drift-checked before TLC runs.
   - Project supported TLC counterexamples into deterministic native replays
     under [verification.rules.md](verification.rules.md).
 - Recheck the model-to-code mapping after changes to C++ alone.
@@ -82,8 +83,11 @@ while TLC retains bounded liveness properties and named
   theorems, since `tlapm` does not import unnamed module `ASSUME`s
   automatically.
 - Lean 4 suites remain in place for C++23 `constexpr` codegen
-  (`src/*/generated/`), executable differential oracles, and compiler trace
-  validators (`Dxmt9Semantics`, `Dxmt9*Validator`).
+  (`src/*/generated/`), pure single-threaded FSM/loop reflection, executable
+  differential oracles, and compiler trace validators (`Dxmt9Semantics`,
+  `Dxmt9*Validator`), while TLA+/TLC + TLAPS strictly own multi-agent
+  concurrency, memory-ordering protocols, waterlines, and liveness
+  (`R-VERIF-22.9`).
 
 ## Execution & Exclusions
 

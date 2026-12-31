@@ -5,9 +5,7 @@ paths:
   - "specs/**"
   - "src/**/generated/**"
   - "scripts/check/verify_*"
-  - "scripts/codegen/gen_lean_*"
-  - "scripts/codegen/gen_pe_*"
-globs: "{formal/**,specs/verification/**,src/**/generated/**,scripts/check/verify_*,scripts/codegen/gen_{lean,pe}_*}"
+globs: "{formal/**,specs/verification/**,src/**/generated/**,scripts/check/verify_*}"
 alwaysApply: false
 ---
 
@@ -23,7 +21,7 @@ pass under documentation. Normative contracts live in
 
 | Rule file | Owns |
 |---|---|
-| [formal_proven.rules.md](formal_proven.rules.md) | Unbounded theorem proving and formal-to-code reflection (currently Lean 4: `Init`/`Std` hygiene, independent `Sem_D3D9`/`Sem_Metal` models, `formal/generator/` → `src/*/generated/`) |
+| [formal_proven.rules.md](formal_proven.rules.md) | Unbounded theorem proving, certified compiler validators, and structured C++23 reflection (Lean 4: `Init`/`Std` hygiene, independent `Sem_D3D9`/`Sem_Metal` models, `dxmt9_cpp_header%` + `FormalFsm` + TCB defense, `formal/generator/` → `src/*/generated/`, `R-VERIF-17`, `21`, `22`) |
 | [formal_temporal.rules.md](formal_temporal.rules.md) | Protocol concurrency, temporal logic, bounded model checking (TLC: safety, weak-fair progress, named negative controls, bounds), and unbounded TLA+ inductive safety proofs (TLAPS: `*_Proofs.tla`, zero `OMITTED`/`AXIOM`, Isabelle `-C`) |
 | *(not adopted: standalone SMT / Alive2)* | Standalone general-purpose SMT / deductive-solver verification (e.g. Dafny/Boogie) and upstream LLVM `Alive2` (`alive-tv`) are **not** adopted (`R-VERIF-6.5`); `formal/` uses Lean 4 + TLA+ only. Optional lightweight Python `z3-solver` checks (zero LLVM dependency: `dxmt9::ir` bit/mask translation validation paired with Ephyra, or bitfield cache-key `UNSAT` checks) live under [verification.rules.md](verification.rules.md) and [verification_shader.rules.md](verification_shader.rules.md). |
 
@@ -47,9 +45,12 @@ Spec (WHAT) -> Prove (MODEL) -> Generate / Bind (CODE) -> Falsify (VERIFY) -> Gr
    ([formal_proven.rules.md](formal_proven.rules.md)) and bounded
    concurrency/liveness + negative controls
    ([formal_temporal.rules.md](formal_temporal.rules.md)).
-3. **Generate / Bind (`formal/generator/` -> `src/*/generated/`, `@formal-binding`)**:
-   Emit finite total tables from proved models into checked-in C++23 `constexpr`
-   headers and share pure decision headers across PE, Unix, and tests.
+3. **Generate / Bind (`formal/generator/` -> `src/*/generated/`, `FormalFsm`, `@formal-binding`)**:
+   Emit POD types, closed enums, bounded loops, pure FSM `step` functions, and
+   tables from proved Lean models via declarative `dxmt9_cpp_header%` units into
+   checked-in C++23 `constexpr` headers (`R-VERIF-22.5`–`22.12`), and host
+   stateful transitions inside shallow `FormalFsm<Model, EffectOps>` +
+   `SeqId<Tag>` shells shared across PE, Unix, and tests.
 4. **Falsify (`tests/verification/` + `tests/native/<domain>/`)**: Run
    differential oracles, TLC counterexample projection/replay, domain PBT,
    seeded fuzzing, and cost/temporal hunts ([verification.rules.md](verification.rules.md)).
@@ -64,9 +65,9 @@ reverse-include across layers):
 
 | Pillar | Owns | Must NOT own |
 |---|---|---|
-| `specs/` | Pure Markdown normative specs, requirements, gap trackers, and ADRs | Lake build trees, `.tla` sources, executable harnesses (after migration) |
-| `formal/` | `MANIFEST.toml` (SSOT), `lean/{Dxmt9,Oracles,Generator}/`, `tla/{<domain>/,generated/}`, `generator/`, `prove.py` | Runtime DLL/SO linkage, test-input fuzz generators |
-| `src/*/generated/` | Checked-in Lean-generated C++23 `constexpr` headers scoped to their boundary (`src/d3d9/wire/generated/`, `src/dxmt9/metal_base/generated/`, `src/dxmt9/shader/generated/`) | Hand-edits, Objective-C/Metal/Lean runtime deps (`wire/generated/` must remain PE-safe) |
+| `specs/` | Pure Markdown normative specs, requirements, gap trackers, and ADRs | Lake build trees, `.tla` sources, executable harnesses |
+| `formal/` | `MANIFEST.toml` (SSOT), `lean/` (`Dxmt9*` proof/oracle/validator suites + `Dxmt9Semantics/Codegen/`), `tla/{<domain>/,generated/,MANIFEST.toml}`, `specs/`, `generator/`, `prove.py` | Runtime DLL/SO linkage, test-input fuzz generators |
+| `src/*/generated/` | Checked-in Lean-generated C++23 `constexpr` headers scoped to their boundary (`src/d3d9/{pe,wire}/generated/`, `src/dxmt9/{metal_base,metal,shader,tracing}/generated/`, `src/util/config/generated/`) | Hand-edits, Objective-C/Metal/Lean runtime deps (`d3d9/{pe,wire}/generated/` and `util/config/generated/` must remain PE-safe) |
 | `tests/native/<domain>/` | Domain-scoped unit tests, domain PBT (`*_prop_spec.cpp`), and domain GPU oracles (`*_gpu_spec.mm`) mirroring `src/` 1:1 | Cross-cutting fuzz/hunt input generators |
 | `tests/verification/` | Cross-cutting `seeds/` (workload profiles & seed/schedule builders), `property/` (valid-grammar Lean↔C++ differential, C ABI PBT, TLC replay), `fuzz/` (malformed/adversarial mutation + promoted `fuzz/seeds/`), and `hunt/` (cost/temporal search) | Production code generators (`src/` must never depend on `tests/`) |
 | `experiments/` | Wild app catalogue (`CATALOGUE.toml`) and the existing 8-stage experiment harness (`specs/experiments/harness/`) | Unit/differential test ownership |
@@ -76,11 +77,12 @@ reverse-include across layers):
 
 Keep generator classes strictly separated:
 
-- **Formal-to-code reflection (`formal/generator/` + `formal/lean/Generator/`)**:
-  produces checked-in `src/{d3d9/wire,dxmt9/metal_base,dxmt9/shader}/generated/*.generated.hpp`
+- **Formal-to-code reflection (`formal/generator/` + `formal/lean/Dxmt9Semantics/Codegen/`)**:
+  produces checked-in `src/{d3d9/{pe,wire},dxmt9/{metal_base,metal,shader,tracing},util/config}/generated/*.generated.hpp`
   and transitional C++→TLA+ helper tables in `formal/tla/generated/*.tla`.
-  Never hand-edit `generated/` outputs; always regenerate and pass byte-exact
-  `--check` drift verification.
+  Never hand-edit `generated/` outputs; always regenerate via
+  `formal/generator/generate.py --write --lean` and pass byte-exact
+  `--check --lean --strict` drift verification.
 - **Verification seeds & workload profiles (`tests/verification/seeds/`)**:
   holds reviewed app profiles, provenance manifests, and seed/schedule builders
   consumed by `property/`, `fuzz/`, and `hunt/` (distinct from
@@ -105,14 +107,13 @@ Keep generator classes strictly separated:
 - Do not renumber relocated legacy `R-VERIF-*` IDs (`§2`–`5`, `§7`,
   `R-VERIF-2`–`40`).
 
-## CI Strictness & Current Staging Paths
+## CI Strictness & Canonical Runners
 
 - Local developer runs may exit with skip status (`77`) when optional
-  toolchains (`lake`, TLC) are absent. CI and `--strict` gates MUST fail on
-  missing toolchains, axiom violations, negative-control regressions, or
-  `generated/` drift (`R-VERIF-41.7`).
-- **Staging note:** While migrations tracked in
-  [specs/verification/gap.md](../../specs/verification/gap.md) are `planned`,
-  formal packages still reside under `specs/verification/{lean,tla}` and are
-  checked by `scripts/check/verify_lean_*.sh`, `scripts/check/verify_tla.sh`,
-  and `scripts/codegen/gen_lean_semantics_tables.sh`.
+  toolchains (`lake`, TLC, `tlapm`) are absent. CI and `--strict` gates MUST
+  fail on missing toolchains, axiom/statement-pin violations, negative-control
+  regressions, or `generated/` drift (`R-VERIF-41.7`).
+- Canonical entrypoints live in `formal/prove.py` (Lean 4, TLC, TLAPS),
+  `formal/generator/generate.py` (`--write`/`--check --lean --strict`), and the
+  thin `.mise.toml` (`verify:*`) + `scripts/verify/` facade backed by
+  `formal/MANIFEST.toml` and `formal/tla/MANIFEST.toml`.

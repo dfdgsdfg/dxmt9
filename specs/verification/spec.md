@@ -49,10 +49,10 @@ flowchart TD
 
 | Generation class | Canonical source | Generated output | Rationale |
 |---|---|---|---|
-| Formal-to-code reflection (Lean 4 → C++23 `constexpr`) | `formal/generator/` + `formal/lean/Generator/` | `src/d3d9/wire/generated/`, `src/dxmt9/metal_base/generated/`, `src/dxmt9/shader/generated/` | `src/` MUST NOT depend on `tests/`; layer-scoped `generated/` preserves PE/Unix/Metal include boundaries |
-| Transitional C++ → TLA+ tables | `formal/generator/` | `formal/tla/generated/` | Reverse-extracted helpers stay isolated until replaced by formal-first generation |
+| Formal-to-code reflection (Lean 4 → C++23 `constexpr`) | `formal/generator/` + `formal/lean/Dxmt9Semantics/Codegen/` + `formal/specs/` | `src/d3d9/{pe,wire}/generated/`, `src/dxmt9/{metal_base,metal,shader,tracing}/generated/`, `src/util/config/generated/` | `src/` MUST NOT depend on `tests/`; layer-scoped `generated/` preserves PE/Unix/Metal include boundaries |
+| Transitional C++ → TLA+ tables | `formal/generator/gen_pe_formal_tables.py` | `formal/tla/generated/` | Reverse-extracted helpers stay isolated until replaced by formal-first generation |
 | Verification seeds & workload profiles | `tests/verification/seeds/` | Reviewed `profiles/`, runtime valid/schedule seed builders, `dxmt9-v1` replay traces, scenario-hit matrices | Pure verification seeds never enter production binaries (distinct from `formal/generator/`) |
-| Executable Lean oracle vs. property/differential driver | Oracle: `formal/lean/Oracles/`; Driver: `tests/verification/property/` | `dxmt9-*-lean-oracle` binaries consumed by C++ differential specs and valid-grammar C ABI PBT | Oracles import Lean proofs directly; drivers live with test code |
+| Executable Lean oracle/validator vs. property/differential driver | Oracle/Validator: `formal/lean/Dxmt9*/{OracleMain,*ValidatorMain}.lean`; Driver: `tests/verification/property/` | `dxmt9-*-lean-oracle` and `dxmt9-*-validator` binaries consumed by C++ differential/certified specs and valid-grammar C ABI PBT | Oracles and validators stay isolated from proof-only `.c.o` closures (`R-VERIF-17.3`); drivers live with test code |
 | Adversarial fuzzing & cost/temporal hunting | `tests/verification/fuzz/`, `tests/verification/hunt/` | Crash/rejection findings, cost/schedule witnesses, promoted `seeds/` | Keeps malformed-input fuzzing separate from valid-grammar PBT and worst-case search |
 | Wine bridge C ABI codegen | `scripts/codegen/` (`include/dxmt9/device_c.h`) | `build*/dxmt9_*bridge*.generated.*` | C ABI contract codegen, distinct from formal proofs |
 
@@ -60,7 +60,7 @@ flowchart TD
 
 | Layer | Input class | Oracle / invariant | Key artifacts | Placement rule |
 |---|---|---|---|---|
-| **Proven** (`formal/lean/`) | Symbolic / unbounded | Core-only Lean 4 theorems (`Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))`) | `Dxmt9/`, `Oracles/`, `Generator/` → `src/*/generated/` | Mathematical invariants & finite total reflection tables |
+| **Proven** (`formal/lean/`) | Symbolic / unbounded | Core-only Lean 4 theorems (`Sem_Metal(Translate(x)) = Lift(Sem_D3D9(x))`) | `Dxmt9*` proof/oracle/validator suites, `Dxmt9Semantics/Codegen/` → `src/*/generated/` | Mathematical invariants, certified compiler/TBDR validators, & C++23 reflection |
 | **Temporal** (`formal/tla/`) | Bounded interleavings | TLC safety, weak-fair progress, named negative controls | `tla/<domain>/`, `tla/generated/` | Concurrency, wakeups, seq-ID waterlines, liveness |
 | **Seeds** (`tests/verification/seeds/`) | Reviewed app profiles & formal action alphabets | Valid vs. malformed separation, `require_hits!` coverage, provenance SHA-256 pins | `profiles/` (`PROVENANCE.json`, `BENCHMARKS.json`), seed/schedule builders, `workload_shape.py` | Verification input seeds & profiles (never inside `formal/generator/` or `src/`; `fuzz/seeds/` stays `MANIFEST.toml`-bound promoted counterexamples) |
 | **Property** (`tests/verification/property/`) vs. domain PBT | Valid-grammar states & histories | Executable Lean oracle, serial reference, `@formal-binding` invariants, optional lightweight Z3 | Differential specs, valid-grammar C ABI PBT (`direct_state`, `direct_encoder`, `pass_store_elision`, `query_lifecycle`), TLC projection replays, opt-in Ephyra + lightweight Z3 IR/key checks | Single-domain pure header → `tests/native/<domain>/*_prop_spec.cpp`; Lean oracle / cross-domain C ABI → `tests/verification/property/` |
@@ -109,24 +109,6 @@ thin `scripts/verify/` facade backed by `formal/MANIFEST.toml`:
 | `verify:unit` / `gpu` / `conformance` / `wild` | Meson / `tests/` / `experiments/` | Traditional test tiers and supervised wild runs |
 | `verify:gate` | All above in ladder order | Run `pr`/`merge`/`release` gate and emit a normalized Verification Receipt JSON |
 | `verify:matrix` | `scripts/verify/` | Print `R-* <-> formal <-> generated <-> tests <-> wild` coverage and orphan/gap report |
-
-### Current-to-target migration path map
-
-Until Phase 1–4 migrations land (tracked in [gap.md](gap.md)), continue using
-the current staging paths:
-
-| Current staging path | Target path (`R-VERIF-41`) |
-|---|---|
-| `specs/verification/lean/` | `formal/lean/` (`Dxmt9/`, `Oracles/`, `Generator/`) |
-| `specs/verification/tla/` | `formal/tla/<domain>/` and `formal/tla/generated/` |
-| `scripts/check/verify_lean_*.sh`, `scripts/check/verify_tla.sh` | `formal/prove.py` (wrapped during transition) |
-| `scripts/codegen/gen_lean_semantics_tables.sh`, `scripts/codegen/gen_pe_*.py` | `formal/generator/` |
-| `src/d3d9/wire/*.generated.hpp` | `src/d3d9/wire/generated/*.generated.hpp` |
-| `src/dxmt9/{metal_base,shader}/*.generated.hpp` | `src/dxmt9/{metal_base,shader}/generated/*.generated.hpp` |
-| `tests/native/metal/*_lean_differential_prop_spec.cpp` | `tests/verification/property/` |
-| `tests/ephyra/` | `tests/verification/fuzz/` (opt-in Ephyra Cargo crate, C ABI adapters, `MANIFEST.toml`, `seeds/`) |
-| `scripts/run_suites/hunt_{ephyra,temporal}.py`, `agents/skills/workload-hunt/assets/` | `tests/verification/hunt/` (drivers/monitors) and `tests/verification/seeds/` (+ `profiles/`) |
-| *(none — ad-hoc commands)* | `.mise.toml` (`verify:*`) + `scripts/verify/` |
 
 ## Temporal evidence
 
@@ -280,22 +262,33 @@ order nor its execution cost is a measured game trace.
 
 ## Exact active TLC inventory
 
-The [TLC manifest](../../formal/tla/MANIFEST.toml) declares **110 safety models + 15 progress
-configurations + 341 expected counterexamples = 466 configurations**. Every
-on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
-and count drift fail before TLC. Generated helper modules are imports, not
-standalone safety models.
+The [TLC & TLAPS manifest](../../formal/tla/MANIFEST.toml) is the single
+authoritative inventory of all active safety models (`[[model]]`), temporal
+progress configurations (`[[progress]]`), expected negative controls
+(`[[counterexample]]`), and unbounded TLAPS inductive safety proof modules
+(`[[tlaps]]`). Every on-disk `.cfg` and `*_Proofs.tla` file MUST be declared
+exactly once; missing pairs, duplicates, extras, and manifest drift fail
+`dxmt9-verify-tla-inventory` and `dxmt9-verify-tlaps-inventory` before TLC or
+`tlapm` runs. Generated helper modules under `formal/tla/generated/` are
+imports, not standalone safety models.
 
-| Owner | Safety models (`tla/<name>.tla` and `.cfg`) |
+| Domain directory | Coverage scope (`formal/tla/<domain>/`) |
 |---|---|
-| DirectWireEncode & pass DAG | [`CommandStreamRefinement`](../../formal/tla/direct_wire/CommandStreamRefinement.tla), [`PassElisionRulesRefinement`](../../formal/tla/direct_wire/PassElisionRulesRefinement.tla), [`DirectWireEncodeLifecycle`](../../formal/tla/direct_wire/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](../../formal/tla/direct_wire/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](../../formal/tla/direct_wire/DirectBindingShadowRefinement.tla), [`ChunkPassDagRefinement`](../../formal/tla/direct_wire/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](../../formal/tla/direct_wire/CrossChunkRenderGraph.tla), [`QueuedPassContinuation`](../../formal/tla/direct_wire/QueuedPassContinuation.tla), [`PhysicalPassHints`](../../formal/tla/direct_wire/PhysicalPassHints.tla), [`PassStoreElisionRefinement`](../../formal/tla/direct_wire/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](../../formal/tla/direct_wire/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](../../formal/tla/direct_wire/TbdrBarrierLiveness.tla), [`TbdrPassReorderAndSubpassFusion`](../../formal/tla/direct_wire/TbdrPassReorderAndSubpassFusion.tla), [`LiveSubpassTileRewriteAndHoistExecution`](../../formal/tla/direct_wire/LiveSubpassTileRewriteAndHoistExecution.tla), [`MultiSubpassTbdrFusion`](../../formal/tla/direct_wire/MultiSubpassTbdrFusion.tla), [`Metal4PassFenceAndVisibility`](../../formal/tla/direct_wire/Metal4PassFenceAndVisibility.tla), [`MultiReaderFenceAndPresentSync`](../../formal/tla/direct_wire/MultiReaderFenceAndPresentSync.tla), [`DualMaskConstUploadAndHazardRetirement`](../../formal/tla/direct_wire/DualMaskConstUploadAndHazardRetirement.tla), [`DepthAspectOmissionAndFixedPointIr`](../../formal/tla/direct_wire/DepthAspectOmissionAndFixedPointIr.tla) |
-| Queue, SPSC & shared rings | [`CommandQueue`](../../formal/tla/rings/CommandQueue.tla), [`ConcurrentProgressSignals`](../../formal/tla/rings/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](../../formal/tla/rings/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](../../formal/tla/rings/StateBlockOrderedReplay.tla), [`SharedCommandRing`](../../formal/tla/rings/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](../../formal/tla/rings/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](../../formal/tla/rings/SharedUploadRing.tla), [`SharedUploadRingConsumerTracker`](../../formal/tla/rings/SharedUploadRingConsumerTracker.tla), [`UmaConstRingDirectBind`](../../formal/tla/rings/UmaConstRingDirectBind.tla), [`PackedSuballocTrimAndUploadCursor`](../../formal/tla/rings/PackedSuballocTrimAndUploadCursor.tla), [`DirectRingPayloadAndUploadCommit`](../../formal/tla/rings/DirectRingPayloadAndUploadCommit.tla), [`ChunkSharedHandlesAndRingCacheLine`](../../formal/tla/rings/ChunkSharedHandlesAndRingCacheLine.tla), [`ZeroCopyUmaRingAndRename`](../../formal/tla/rings/ZeroCopyUmaRingAndRename.tla), [`UmaTextureUploadAndDynamicStream`](../../formal/tla/rings/UmaTextureUploadAndDynamicStream.tla), [`UmaSliceOverrideAndRingFlush`](../../formal/tla/rings/UmaSliceOverrideAndRingFlush.tla), [`DirectDynamicSlabRingAndConstBuckets`](../../formal/tla/rings/DirectDynamicSlabRingAndConstBuckets.tla), [`DenseResourceIdAndSpscQueue`](../../formal/tla/rings/DenseResourceIdAndSpscQueue.tla), [`SpscQueuePagedArenaAndCommitOptsPool`](../../formal/tla/rings/SpscQueuePagedArenaAndCommitOptsPool.tla), [`ConstRingCrossCbRetentionAndPresentPacing`](../../formal/tla/rings/ConstRingCrossCbRetentionAndPresentPacing.tla), [`ConstBankSliceCacheRetention`](../../formal/tla/rings/ConstBankSliceCacheRetention.tla), [`SharedRingPresentPacingAndLazyArena`](../../formal/tla/rings/SharedRingPresentPacingAndLazyArena.tla) |
-| Resources & synchronization | [`ResourceLifetime`](../../formal/tla/resources/ResourceLifetime.tla), [`Low4GBTextureBacking`](../../formal/tla/resources/Low4GBTextureBacking.tla), [`ReplayWaterlineAndNoSharedPtr`](../../formal/tla/resources/ReplayWaterlineAndNoSharedPtr.tla), [`WireObjectRegistry`](../../formal/tla/resources/WireObjectRegistry.tla), [`DirectWireWarmPinCache`](../../formal/tla/resources/DirectWireWarmPinCache.tla), [`LockFreeHandleCache`](../../formal/tla/resources/LockFreeHandleCache.tla), [`BufferBackingVersioning`](../../formal/tla/resources/BufferBackingVersioning.tla), [`ZeroCopyManagedUmaAndLockSplit`](../../formal/tla/resources/ZeroCopyManagedUmaAndLockSplit.tla), [`DynamicBufferStagedRingRefinement`](../../formal/tla/resources/DynamicBufferStagedRingRefinement.tla), [`NoOverwriteByteRange`](../../formal/tla/resources/NoOverwriteByteRange.tla), [`LockScopeRefinement`](../../formal/tla/resources/LockScopeRefinement.tla), [`ProducerMarkReclaim`](../../formal/tla/resources/ProducerMarkReclaim.tla), [`SurfaceUploadRing`](../../formal/tla/resources/SurfaceUploadRing.tla), [`InlineTextureStaging`](../../formal/tla/resources/InlineTextureStaging.tla), [`HeapUntrackedAndMirrorDedup`](../../formal/tla/resources/HeapUntrackedAndMirrorDedup.tla), [`AutogenMipGeneration`](../../formal/tla/resources/AutogenMipGeneration.tla), [`TrackCMemoryAndPassClosure`](../../formal/tla/resources/TrackCMemoryAndPassClosure.tla) |
-| Metal 4, PSO & encoders | [`DrawPsoIdentity`](../../formal/tla/pipeline/DrawPsoIdentity.tla), [`DirectPsoMemo`](../../formal/tla/pipeline/DirectPsoMemo.tla), [`PsoSlotPublication`](../../formal/tla/pipeline/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](../../formal/tla/pipeline/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](../../formal/tla/pipeline/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](../../formal/tla/pipeline/VsConstantBankSplit.tla), [`EncoderLifecycle`](../../formal/tla/pipeline/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](../../formal/tla/pipeline/Metal4CommandAllocatorAndSync.tla), [`EncodeInitResidencyAndCompletionPool`](../../formal/tla/pipeline/EncodeInitResidencyAndCompletionPool.tla), [`Metal4ArchiveAndCrossFrameElision`](../../formal/tla/pipeline/Metal4ArchiveAndCrossFrameElision.tla), [`LayeredArchiveMultiGenAndSubBankConsts`](../../formal/tla/pipeline/LayeredArchiveMultiGenAndSubBankConsts.tla), [`ArchiveSaveJoin`](../../formal/tla/pipeline/ArchiveSaveJoin.tla), [`ArchiveCompactionSafety`](../../formal/tla/pipeline/ArchiveCompactionSafety.tla), [`ShaderDualBackendCache`](../../formal/tla/pipeline/ShaderDualBackendCache.tla), [`DirectAirDefaultPromotionAndTileInput`](../../formal/tla/pipeline/DirectAirDefaultPromotionAndTileInput.tla), [`UnifiedShaderIrPipeline`](../../formal/tla/pipeline/UnifiedShaderIrPipeline.tla), [`AirDynamicBankSwitch`](../../formal/tla/pipeline/AirDynamicBankSwitch.tla) |
-| PE recorder & StateBlock | [`PeRecorderCommit`](../../formal/tla/pe/PeRecorderCommit.tla), [`PeRecorderSettlement`](../../formal/tla/pe/PeRecorderSettlement.tla), [`PeRecorderTransition`](../../formal/tla/pe/PeRecorderTransition.tla), [`PeDeferredUnixRelease`](../../formal/tla/pe/PeDeferredUnixRelease.tla), [`PeConstCutAndEventStallKick`](../../formal/tla/pe/PeConstCutAndEventStallKick.tla), [`IndexedConstTransport`](../../formal/tla/pe/IndexedConstTransport.tla), [`PeHotPathDietAndInlineBind`](../../formal/tla/pe/PeHotPathDietAndInlineBind.tla), [`PeStateBlockTransaction`](../../formal/tla/pe/PeStateBlockTransaction.tla), [`PeStateBlockValues`](../../formal/tla/pe/PeStateBlockValues.tla) |
-| Presentation & WSI | [`PresentFrameLatency`](../../formal/tla/present/PresentFrameLatency.tla), [`PresentIdAba`](../../formal/tla/present/PresentIdAba.tla), [`PresentCbSplit`](../../formal/tla/present/PresentCbSplit.tla), [`WsiPresenterReplacement`](../../formal/tla/present/WsiPresenterReplacement.tla), [`DeviceResetDrain`](../../formal/tla/present/DeviceResetDrain.tla) |
-| Queries | [`PeQuerySubmissionHints`](../../formal/tla/queries/PeQuerySubmissionHints.tla), [`PeOcclusionHistory`](../../formal/tla/queries/PeOcclusionHistory.tla), [`QuerySeqId`](../../formal/tla/queries/QuerySeqId.tla), [`QueryPublicationFence`](../../formal/tla/queries/QueryPublicationFence.tla), [`QueryCoveredPending`](../../formal/tla/queries/QueryCoveredPending.tla), [`QueryReplayReceipt`](../../formal/tla/queries/QueryReplayReceipt.tla), [`QueryInitializerFence`](../../formal/tla/queries/QueryInitializerFence.tla), [`QueryOcclusionResults`](../../formal/tla/queries/QueryOcclusionResults.tla), [`Metal4VisibilityAccumulation`](../../formal/tla/queries/Metal4VisibilityAccumulation.tla), [`SharedQueryTable`](../../formal/tla/queries/SharedQueryTable.tla) |
-| Tracing | [`TracingBatchTransport`](../../formal/tla/tracing/TracingBatchTransport.tla), [`TracingGpuRetirement`](../../formal/tla/tracing/TracingGpuRetirement.tla), [`TracingSessionLifecycle`](../../formal/tla/tracing/TracingSessionLifecycle.tla) |
+| `direct_wire/` | Command-stream refinement, state/binding shadow, chunk/cross-chunk pass DAG, queued continuations, store/load/clear elision, TBDR reorder/subpass fusion/certified scheduler, barriers, fences, and fixed-point IR. |
+| `rings/` | Command queues, SPSC/shared command & upload rings, doorbells, UMA constant/UP rings, suballocation trim, rename rings, slab buckets, cross-CB retention, and present pacing. |
+| `resources/` | Resource lifetime/replay waterlines, wire object registry, warm pin & handle caches, buffer versioning/UMA lock split, dynamic ring staging, `NOOVERWRITE`/lock scopes, mipgen, and heaps. |
+| `pipeline/` | Draw PSO identity/memo/publication/prefetch, function-constant specialization, VS constant-bank split, Metal 4 command allocators/residency/sync, layered archives/compaction/save-join, dual-backend cache, and unified shader IR. |
+| `pe/` | PE recorder commit/settlement/transitions, deferred unix release, const-cut/stall-kick, indexed const transport, StateBlock transactions & value snapshots, and COM container lifetime. |
+| `present/` | Frame latency, present-ID ABA, CB split, WSI presenter replacement, async latest-frame ring, and device reset drain. |
+| `queries/` | PE query submission hints, occlusion history, query seq-ID, publication/initializer fences, replay receipts, visibility accumulation, and shared query tables. |
+| `tracing/` | Batch transport, GPU retirement, and tracing session lifecycle. |
+
+Companion TLAPS inductive proofs (`*_Proofs.tla`, zero `OMITTED`/`AXIOM`/
+`ASSUMPTION`, verified with Isabelle `-C` via `formal/prove.py --tlaps`) cover
+unbounded multi-agent concurrency state machines outside Lean 4's protocol
+scope (`ResourceLifetime`, `QueryReplayReceipt`, `ArchiveCompactionSafety`,
+`DeviceResetDrain`, `AsyncLatestFrameRing`, `Metal4CommandAllocatorAndSync`,
+`TracingGpuRetirement`).
 
 `ArchiveSaveJoin` covers the second milestone joining the first save while
 holding the archive mutex. After successful base serialization the worker
@@ -303,7 +296,11 @@ must publish without that mutex. The replacement observes the base after
 join. The negative control restores the circular wait and violates
 `NoJoinCycle`. This safety check assumes the external serializer returns.
 
-### Progress configurations
+### Highlighted progress configurations
+
+Full active progress coverage is registered under `[[progress]]` in
+[formal/tla/MANIFEST.toml](../../formal/tla/MANIFEST.toml); representative
+temporal obligations include:
 
 - [DirectWireEncodeLifecycle.progress.cfg](../../formal/tla/direct_wire/DirectWireEncodeLifecycle.progress.cfg)
 - [PeQuerySubmissionHints.progress.cfg](../../formal/tla/queries/PeQuerySubmissionHints.progress.cfg)
@@ -578,32 +575,44 @@ Traceability: `R-VERIF-17`, `R-VERIF-21`, `R-VERIF-22` (meta contracts) and
 domain-owned formal contracts listed in the ownership table above.
 
 - **Rings (`Dxmt9Rings`, `dxmt9-verify-lean-rings`):** Unbounded parametric
-  proofs + executable oracle (`dxmt9-ring-lean-differential-spec`) + Ephyra
-  `ring-proof` across all 5 ring families — owned by
+  proofs, bounded `Fin.foldl` rename/DirectRing scanners, executable oracle
+  (`dxmt9-ring-lean-differential-spec`), and Ephyra `ring-proof` across all 5
+  ring families — owned by
   [specs/backend/memory-lifetime/](../backend/memory-lifetime/spec.md).
-- **Stateful & shader-policy subsystems (`Dxmt9Formal`, `dxmt9-verify-lean-formal`,
-  84 core-only theorems):** Unbounded proofs + differential oracle
-  (`dxmt9-state-lean-differential-spec`, `dxmt9-formal-lean-differential-spec`)
-  for state/binding shadow & PSO memo
+- **Stateful & shader-policy subsystems (`Dxmt9State`/`Dxmt9Formal`,
+  `dxmt9-verify-lean-formal`):** Unbounded core-only proofs + differential
+  oracles (`dxmt9-state-lean-differential-spec`,
+  `dxmt9-formal-lean-differential-spec`) for state/binding shadow & PSO memo
   ([direct-wire-encode](../backend/direct-wire-encode/spec.md)), pass elision &
   TBDR barriers ([pass-lowering](../backend/pass-lowering/spec.md)), resource
   lifetime & ABA ([memory-lifetime](../backend/memory-lifetime/spec.md)), query
   lifecycle ([queries](../d3d9/queries/spec.md)), V2 chunk validation
   ([recorder](../d3d9/recorder/spec.md)), and shader policy tables
   ([shader](../d3d9/shader/spec.md)).
-- **API semantic translation & `constexpr` reflection (`Dxmt9Semantics`,
-  `dxmt9-verify-lean-semantics`, 227 core-only theorems across 26 modules):**
-  Independent `Sem_D3D9` → `Translate` → `Sem_Metal` commutative proofs,
-  executable differential oracle (`dxmt9-semantics-lean-differential-spec`,
-  4,153 queries), Apple Silicon Metal GPU grounding
-  (`dxmt9-semantics-metal-gpu-oracle-spec`), and `dxmt9-semantics-codegen`
-  emitting 10 checked-in zero-drift C++23 `constexpr` reflection headers
-  (`scripts/codegen/gen_lean_semantics_tables.sh --check`) across
-  [specs/d3d9/](../d3d9/spec.md), [formats](../d3d9/formats/spec.md),
-  [caps](../d3d9/caps/spec.md), [shader](../d3d9/shader/spec.md),
-  [wsi](../d3d9/wsi/spec.md), [specs/backend/](../backend/spec.md),
-  [direct-wire-encode](../backend/direct-wire-encode/spec.md), and
-  [surface-ops](../backend/surface-ops/spec.md).
+- **API semantic translation, `constexpr` reflection & D3D8 shim
+  (`Dxmt9Semantics`, `Dxmt9D3d8`, `dxmt9-verify-lean-semantics`,
+  `dxmt9-verify-lean-d3d8`):** Independent `Sem_D3D9` → `Translate` →
+  `Sem_Metal` commutative proofs, executable differential oracle
+  (`dxmt9-semantics-lean-differential-spec`), Apple Silicon Metal GPU grounding
+  (`dxmt9-semantics-metal-gpu-oracle-spec`), API constant SSOT
+  (`formal/specs/d3d9_api_constants.toml`), and `dxmt9-semantics-codegen`
+  emitting checked-in zero-drift C++23 `constexpr` reflection headers
+  (`formal/generator/generate.py --check --lean --strict`, inventory owned by
+  `formal/MANIFEST.toml`) across [specs/d3d9/](../d3d9/spec.md),
+  [formats](../d3d9/formats/spec.md), [caps](../d3d9/caps/spec.md),
+  [shader](../d3d9/shader/spec.md), [wsi](../d3d9/wsi/spec.md),
+  [specs/backend/](../backend/spec.md),
+  [direct-wire-encode](../backend/direct-wire-encode/spec.md),
+  [surface-ops](../backend/surface-ops/spec.md),
+  [configuration](../configuration/spec.md), and
+  [tracing](../tracing/spec.md).
+- **Certified compiler & TBDR validators (`Dxmt9D3dbcValidator`,
+  `Dxmt9AirValidator`, `Dxmt9MslValidator`, `Dxmt9TbdrValidator`,
+  `Dxmt9CrossValidator`):** Pure-Lean certified trace/bitcode validators
+  (`MTLB`/SHA-256/LLVM 3.2 bitcode, MSL, D3DBC, `LOWERING_TRACE_V1`, and
+  5-stage `CROSS_TRACE_V1` composition) enforced via `dxmt9-verify-lean-*-validator`
+  and runtime strict certification gates (`DXMT9_CERTIFY_TBDR=strict`,
+  `DXMT9_CERTIFY_CROSS=strict`).
 - **Runtime/proof module boundary (`R-VERIF-17.3`):** Separate executable
   `*Defs`/`*Core` modules consumed by `ValidatorMain`/`OracleMain`/`CodegenMain`
   from proof-only `*Proofs`/`*Lemmas`/`*Sound`/`NegativeControls`/`AxiomAudit`/

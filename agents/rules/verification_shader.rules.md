@@ -27,9 +27,12 @@ evidence:
    - Maintain core-only Lean 4 theorems for `ShaderSemantics`, `D3dbcSemantics`,
      `FfpSemantics`, `OptSemantics`, `AirCacheFp16Semantics`,
      `ShaderControlFlowSemantics`, `FfpLightingSemantics`, and
-     `FfpSkinningPointSemantics` (plus `ShaderPolicy` and `sm3_varying`).
+     `FfpSkinningPointSemantics` (plus `ShaderPolicy`, `sm3_varying`, and the
+     certified trace/bitcode validators `Dxmt9D3dbcValidator`,
+     `Dxmt9AirValidator`, `Dxmt9MslValidator`, and `Dxmt9CrossValidator`).
    - Regenerate and drift-check Lean-owned `constexpr` tables under
-     `src/dxmt9/shader/` (target `src/dxmt9/shader/generated/`) rather than
+     `src/dxmt9/shader/generated/` via
+     `formal/generator/generate.py --check --lean --strict` rather than
      hand-editing `*.generated.hpp`.
    - Prove `def` overlays, address clamping, `dxmt9_mul(0, NaN/Inf) == 0`,
      `IFC`/`BREAKC` `NaN` semantics (`FCMP_UNE` vs `FCMP_ONE`), and SM3.0
@@ -80,6 +83,7 @@ evidence:
 
 ```sh
 meson test -C build dxmt9-shader-transform-spec dxmt9-shader-ssa-ir-spec dxmt9-shader-ir-opt-prop-spec
+meson test -C build dxmt9-verify-lean-air-validator dxmt9-verify-lean-cross-validator dxmt9-shader-tbdr-cross-certified-spec
 meson test -C build dxmt9-applegpu-pin dxmt9-shader-agx-manifest-check dxmt9-shader-agx-audit
 meson test -C build dxmt9-shader-corpus-air-diff dxmt9-semantics-metal-gpu-oracle-spec
 ```
