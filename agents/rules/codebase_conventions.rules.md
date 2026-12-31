@@ -218,6 +218,45 @@ General C++ rules:
   - Prefer `enum class`, `constexpr`, `static_cast`, and `std::bit_cast` over
     C-style casts and `#define` constants.
 
+### Cohesion, Simplicity & Unidirectional Boundaries
+
+Keep everyday C++ code small, readable, and isolated along one-way boundaries
+(aligned with [formal_proven.rules.md](formal_proven.rules.md) and
+[test.rules.md](test.rules.md)):
+
+- **Simplicity & reader first:** write the minimum explicit code that satisfies
+  the requirement; do not add speculative single-use abstractions or keep dead
+  code made unused by your change. Do not optimize without profiling evidence,
+  and do not silently swallow errors (propagate via `std::expected`,
+  `std::optional`, `HRESULT`, or `DXMT9_ASSERT`).
+- **Function cohesion & guard clauses:** keep high-level control flow (*what*)
+  separate from low-level manipulation (*how*), and keep pure value/state
+  decisions separate from side effects (COM locks, Metal encoder calls, atomic
+  stores; route reflected FSMs through `FormalFsm<Model, EffectOps>`). Invert
+  checks with early returns / guard clauses to keep nesting shallow (`<= 3`
+  levels). Pass a typed POD `struct` with C++23 designated initializers rather
+  than `>= 4` positional parameters or boolean flag arguments (`R-VERIF-22.5`).
+- **Enum cohesion:** keep one cohesive closed `enum class` per domain concept
+  in the shared owning boundary (`src/d3d9/wire/generated/` or
+  `src/dxmt9/metal_base/`) rather than duplicating per-module variant enums;
+  carry domain-specific context in adjacent struct fields.
+- **No barrel headers:** do not add export-only re-export headers that pull
+  wide transitive includes into hot TUs or `.mm` files; include only the narrow
+  headers directly used.
+- **Unidirectional dependency DAG (`src/`):** cross-boundary includes MUST form
+  an acyclic graph enforced by `dxmt9-pe-layer-boundaries-audit`,
+  `dxmt9-dxmt9-layer-boundaries-audit`, and `dxmt9-code-style-audit`:
+  - Shared leaf layer: `include/dxmt9/`, `src/util/`, `src/d3d9/wire/`
+    (PE-safe, zero Metal/ObjC++/`<windows.h>`).
+  - PE side: `src/d3d9/pe/` + `src/win32/` + `src/winemetal/` (PE) → shared
+    leaf layer only (never `src/d3d9/{core,provider}/` or `src/dxmt9/`).
+  - Unix side: `src/winemetal/unix/` → `src/d3d9/provider/` → `src/d3d9/core/`
+    & `src/dxmt9/` (`metal_base/` → `{resources,shader,pipeline,present,tracing}/`
+    → `metal/`); never reverse-include `pe/` or `tests/`.
+- **Three refactoring questions (before touching adjacent code):**
+  (1) Does this code change often? (2) Has it had recurring bugs? (3) Is the
+  diff small and independently verifiable? If not, keep the edit scoped.
+
 ## Wine / PE / Unix Boundary
 
 - PE-side code must not call Metal, Objective-C, or macOS framework APIs

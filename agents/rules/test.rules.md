@@ -64,6 +64,34 @@ practical. Keep malformed-input rejection cases separate from valid semantic
 histories, and include seed, case, step, and first mismatch in generated
 failure output.
 
+## Boundary-Isolated Testing & Forbidden Shortcuts
+
+**Outside a boundary → fake/mock (`MockOps`, `FakeMetalBackendOps`, fake bridge).
+Inside a boundary → run the real implementation.**
+
+Pick one external boundary per test rather than mocking internal helpers inside
+the system under test:
+
+| Layer Under Test | External Boundary → Fake / Double | Inside Boundary → Run Real |
+|---|---|---|
+| Pure headers & `generated/` policies (`src/d3d9/wire/`, `metal_base/`, `shader/`) | None (or compiled Lean oracle for differential specs) | Real `constexpr` functions, structs, and bounded loops |
+| Reflected FSMs (`FormalFsm<Model, EffectOps>`) | Recording `MockOps` (`EffectOps` concept) | Real `FormalFsm` shell, Lean-generated `Model::step`, `SeqId<Tag>` |
+| PE recorder / COM child (`src/d3d9/pe/`) | Fake `winemetal` bridge / `MockOps` | Real PE recorder, StateBlock, handle/lock FSMs, chunk framing |
+| DirectWire encoder / pass DAG (`src/dxmt9/metal/`) | `FakeMetalBackendOps` + `SerialReferenceOracle` | Real `DirectMetalEncoder`, `ChunkPassDag`, state shadow, TBDR lowering |
+| Shader lowering & SSA IR (`src/dxmt9/shader/`) | None (or offline AGX / `z3-solver` oracle) | Real D3DBC decoder, SSA IR optimizer, MSL / Direct AIR emitters |
+| Metal GPU / Wine / Wild (`*_gpu_spec.mm`, `conformance/`, `experiments/`) | Real hardware / Wine runtime (no fakes) | End-to-end concrete bytes, pixels, COM vtables, and present |
+
+**Forbidden shortcuts:**
+
+- Never weaken, delete, or `skip` an assertion to make a failing test pass.
+- Never compute the expected value with the function under test (tautological
+  oracle); use an independent serial reference, Lean oracle, or small
+  hand-checkable literal.
+- Never rely on fixed `sleep` / wall-clock delays to hide thread or GPU
+  synchronization races; drive completion waterlines or deterministic gates
+  explicitly.
+- Never mask a flaky test with silent retries; isolate and fix the root cause.
+
 ## Hunt Performance Bottlenecks
 
 Prefer existing profilers before adding custom in-code instrumentation:
