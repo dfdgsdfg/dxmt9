@@ -616,14 +616,15 @@ domain-owned formal contracts listed in the ownership table above.
   `StatementsAudit.lean` that pins exact types of headline soundness/refinement
   theorems and runs unconditionally inside `formal/prove.py --lean` and
   `dxmt9-verify-lean-*` gates.
-- **Structured C++23 reflection, header-unit compilation & shallow FSM binding shells (`R-VERIF-22.5`–`22.10`):**
-  Extend `CppExtract.lean` from flat scalar predicates to kernel-derived POD
-  `struct`s, closed `enum class`es, trivial tagged-POD effects, bounded `for`
-  loops, pure FSM `step(State, Event) -> StepResult{NextState, Effect}`
-  functions, and declarative `dxmt9_cpp_header%` compilation units with a
-  header-scoped shared symbol table and typed C++ header AST (`CppDecl` +
-  auto-inferred `#include`s), hosted inside shallow C++23
-  `FormalFsm<Model, EffectOps>` concept-enforced exhaustive dispatch shells and
-  zero-cost `SeqId<Tag>` wrappers while keeping concurrency strictly with
-  TLA+/TLC + TLAPS and audited primitives (see
+- **Five-pillar C++23 + Lean 4 (+ TLA+) coupling, header-unit compilation & shallow FSM binding shells (`R-VERIF-17.3`–`17.4`, `R-VERIF-22.5`–`22.12`):**
+  Combine (1) Lean pure functional kernels (POD `struct`s, closed `enum class`es,
+  trivial tagged-POD effects, bounded `for` loops, pure FSM `step` functions)
+  hosted in shallow C++23 `FormalFsm<Model, EffectOps>` + `SeqId<Tag>` shells
+  under `-Werror=switch`, (2) declarative `dxmt9_cpp_header%` header-unit
+  compilation (`CppDecl` AST, `HeaderSymTab`, auto `#include` inference, and
+  generated POD/ABI/cardinality `static_assert`s), (3) `CppExtract.lean` TCB
+  defense via fixed-width `UInt`/`Int`/`BitVec` kernels + mandatory boundary
+  differential oracles, (4) `StatementsAudit.lean` theorem-signature pins, and
+  (5) `*Defs`/`*Proof` module separation paired with TLA+/TLC + TLAPS for
+  concurrency/waterlines/liveness (see
   [cpp-reflection/spec.md](cpp-reflection/spec.md)).

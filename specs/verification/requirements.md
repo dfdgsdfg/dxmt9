@@ -609,13 +609,14 @@ generated C++23 reflection headers across every owning domain:
   Alongside core-only `#print axioms` checks (`AxiomAudit.lean`), every Lean 4
   verification package MUST maintain a proof-only `StatementsAudit.lean` module
   that type-checks exact pinned signatures (explicit typed assertions matching
-  the full statement) for all headline soundness, preservation, and
-  non-interference theorems so refactors cannot silently strengthen hypotheses,
-  drop conclusions, or make a headline theorem vacuous while `AxiomAudit.lean`
-  still passes. `StatementsAudit.lean` MUST NOT be imported by `lean_exe`
-  runtime targets and MUST be elaborated unconditionally by
-  `formal/prove.py --lean` and `dxmt9-verify-lean-*` gates (failing hard under
-  `--strict` / CI).
+  the full statement) for all headline soundness, preservation,
+  non-interference, bounded-loop equivalence (`Fin.foldl`/fixed-width ↔
+  abstract spec), and reflected FSM safety theorems so refactors cannot silently
+  strengthen hypotheses, drop conclusions, or make a headline theorem vacuous
+  while `AxiomAudit.lean` still passes. `StatementsAudit.lean` MUST NOT be
+  imported by `lean_exe` runtime targets and MUST be elaborated unconditionally
+  by `formal/prove.py --lean` and `dxmt9-verify-lean-*` gates (failing hard
+  under `--strict` / CI).
 - **R-VERIF-21.1–21.3 (Three-layer semantic verification triad)**:
   API-semantic translation proofs MUST combine (1) independent `Sem_D3D9` →
   `Translate` → `Sem_Metal` Lean 4 commutative theorems, (2) executable Lean
@@ -697,3 +698,26 @@ generated C++23 reflection headers across every owning domain:
   use declarative overrides during migration. Legacy `dxmt9_cpp_fn%` fragments
   remain supported during incremental per-header migration and MUST pass
   byte-exact `--check` zero-drift verification.
+- **R-VERIF-22.11 (Extractor TCB defense: fixed-width kernel arithmetic & mandatory differential oracle)**:
+  `CppExtract.lean` is an unverified Trusted Computing Base (TCB) translator
+  from Lean kernel terms to C++23 source; its translation soundness MUST be
+  defended by two mandatory rules. First, new reflected Lean kernel definitions
+  (boundary structs, state records, bit-packing, and ring/mask arithmetic) MUST
+  prefer fixed-width integer and bitvector types
+  (`UInt8`/`UInt16`/`UInt32`/`UInt64`/`Int32`/`Int64`/`BitVec`) over unbounded
+  `Nat` whenever overflow, shift width, or bit-width truncation is observable,
+  minimizing `wide64` overrides and `Nat`-vs-C++ wrap mismatches (existing
+  `Nat`-based kernels MUST retain explicit bounds/no-overflow proofs or
+  guarded/saturating lowering). Second, every newly reflected function, bounded
+  loop, or FSM `step` MUST be bound to an executable Lean oracle ↔ extracted
+  C++ differential spec under `tests/verification/property/` exercising
+  boundary inputs (`0`, `1`, max/near-max width, shift, division, and wrap
+  edges) so extractor bugs cannot pass undetected.
+- **R-VERIF-22.12 (Generated boundary layout & enum-cardinality static assertions)**:
+  `dxmt9_cpp_header%` MUST emit compile-time `static_assert` invariants for
+  reflected POD structs (`std::is_trivially_copyable_v<T>`,
+  `std::is_standard_layout_v<T>`) and, when a struct or closed `enum class` is
+  declared ABI-pinned across PE/Unix/Metal wire boundaries, MUST emit
+  compile-time `sizeof(T)`, underlying-type, or enumerator-cardinality checks
+  directly into the generated header so cross-boundary layout or enum ordinal
+  drift fails compilation across all four lockstep `-Werror` builds.

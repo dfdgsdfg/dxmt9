@@ -9,9 +9,12 @@ tags: [specs, verification, lean4, codegen, cpp23, formal-binding]
 
 ## Overview
 
-This meta-specification defines how dxmt9 extends Lean 4 kernel-`Expr` C++23
-reflection (`R-VERIF-22.1`–`22.4`) and C++23 binding templates to eliminate
-recurring formal-to-implementation drift and maintenance stalls (`R-VERIF-22.5`–`22.9`).
+This meta-specification defines how dxmt9 combines Lean 4 kernel-`Expr` C++23
+reflection (`R-VERIF-22.1`–`22.4`), shallow C++23 binding templates
+(`R-VERIF-22.5`–`22.12`), Lean runtime/proof hygiene (`R-VERIF-17.3`–`17.4`),
+and TLA+/TLC/TLAPS concurrency models into a unified **Verified Functional Core,
+Thin Imperative Shell** architecture that eliminates recurring
+formal-to-implementation drift and maintenance stalls.
 
 Scalar `dxmt9_cpp_fn%` extraction already eliminates many hand-transcribed
 predicates, yet four structural drift modes persist:
@@ -40,7 +43,7 @@ predicates, yet four structural drift modes persist:
 
 Companions:
 
-- [requirements](../requirements.md) — normative meta-contracts (`R-VERIF-17`, `R-VERIF-21`, `R-VERIF-22.1`–`22.10`).
+- [requirements](../requirements.md) — normative meta-contracts (`R-VERIF-17`, `R-VERIF-21`, `R-VERIF-22.1`–`22.12`).
 - [parent verification spec](../spec.md) — Lean 4 proof suites, TLA+ execution limits, and reflection pipeline.
 - [gap tracker](../gap.md) — active implementation status.
 - [decision log](../log.md) — accepted architectural rationale.
@@ -53,6 +56,16 @@ The reflection pipeline keeps a strict acyclic boundary (`R-VERIF-41.3`):
 `specs/ -> formal/ -> src/ -> tests/`. Concurrency, atomic memory ordering,
 and multi-agent interleavings remain outside Lean C++ reflection and stay
 exclusively with TLA+/TLC and TLAPS (`R-VERIF-22.9`).
+
+### Five-Pillar C++23 + Lean 4 (+ TLA+) Coupling Architecture
+
+| Pillar | Normative Contract | Mechanism | Drift Mode Eliminated |
+|---|---|---|---|
+| 1. Functional Core / Thin Imperative Shell | `R-VERIF-22.5`–`22.8` | Pure `(State, Event) -> (NextState, Effect)` + bounded `Fin.foldl` in Lean; 1-layer `FormalFsm<Model, EffectOps>` + `SeqId<Tag>` + `-Werror=switch` (no `default:`) in C++23. | Split guard-vs-mutation logic, unhandled effect variants, cross-domain seq mixups. |
+| 2. Declarative Header-Unit AST & Layout Guards | `R-VERIF-22.10`, `R-VERIF-22.12` | `dxmt9_cpp_header%`, typed `CppDecl` AST, `HeaderSymTab`, auto `#include` inference, and generated `static_assert` POD/ABI/cardinality checks. | String-concatenation boilerplate, repeated per-fn mappings, silent PE/Unix/Metal ABI drift. |
+| 3. Extractor TCB Defense | `R-VERIF-22.11` | Fixed-width `UInt8`–`UInt64`/`Int32`/`Int64`/`BitVec` kernel types + mandatory Lean-oracle ↔ extracted-C++ differential specs on boundary inputs. | `Nat`-vs-C++ wrap/shift mismatches and silent bugs in unverified `CppExtract.lean`. |
+| 4. Anti-Weakening Theorem Pins | `R-VERIF-17.4` | Proof-only `StatementsAudit.lean` pinning exact headline soundness, bounded-loop equivalence, and FSM safety theorem signatures. | Silent hypothesis strengthening or vacuous theorems that still pass `AxiomAudit.lean`. |
+| 5. Fast Lean-First Loop & TLA+ Concurrency Split | `R-VERIF-17.3`, `R-VERIF-22.9` | `*Defs`/`*Core` vs. `*Proof` module separation (codegen-only `import Lean`); TLA+/TLC/TLAPS + C++ trace projection for concurrency/waterlines/liveness. | Slow proof rebuilds tempting C++-only hotfixes; invalid single-threaded claims over concurrent code. |
 
 | Component | Location | Owned Responsibility | Explicitly Excluded |
 |---|---|---|---|
@@ -214,6 +227,59 @@ a header-scoped shared symbol table (`HeaderSymTab`):
   during per-header migration and **MUST** keep passing byte-exact `--check`
   zero-drift checks.
 
+### 7. Extractor TCB Defense: Fixed-Width Kernel Types & Mandatory Differential Oracles (`R-VERIF-22.11`)
+
+Because `CppExtract.lean` is an unverified meta-program (part of the Trusted
+Computing Base), proved Lean theorems alone do not guarantee that emitted C++23
+source preserves integer width, wrap-around, or shift behavior. Two controls
+**MUST** bound this TCB risk:
+
+- **Fixed-width kernel arithmetic by default:** new reflected Lean kernel
+  definitions (boundary inputs, state records, bit-packing, and ring/mask
+  arithmetic) **MUST** prefer fixed-width `UInt8`/`UInt16`/`UInt32`/`UInt64`/
+  `Int32`/`Int64`/`BitVec` types over unbounded `Nat` whenever bit-width
+  truncation, wrapping, or shift width is observable, eliminating `wide64`
+  annotations and `Nat`-to-C++ semantic gaps. Existing `Nat`-based kernels
+  **MUST** retain explicit range/no-overflow proofs or guarded/saturating
+  lowering.
+- **Mandatory boundary differential oracle:** every newly reflected function,
+  bounded `for` loop, or pure FSM `step` **MUST** be paired with an executable
+  Lean oracle ↔ extracted C++ differential spec under
+  `tests/verification/property/` covering edge inputs (`0`, `1`, max/near-max
+  width, shift-width limits, division-by-zero guards, and wrap transitions).
+
+### 8. Generated Boundary Layout & Enum-Cardinality Assertions (`R-VERIF-22.12`)
+
+To prevent silent ABI or enum-table divergence across PE (`i686`/`x86_64`),
+Unix (`x86_64`), and native host builds, `dxmt9_cpp_header%` **MUST** emit
+compile-time `static_assert` invariants directly into generated headers:
+
+- Every reflected POD `struct` **MUST** emit
+  `static_assert(std::is_trivially_copyable_v<T>);` and
+  `static_assert(std::is_standard_layout_v<T>);`.
+- Every wire/ABI-pinned `struct` or closed `enum class` declared as ABI-bound
+  in the header unit **MUST** emit explicit `sizeof(T)`, underlying-type, or
+  enumerator-cardinality `static_assert` checks so any layout or enum-count
+  change breaks compilation across all four lockstep `-Werror` builds rather
+  than failing at runtime.
+
+### 9. Anti-Weakening Theorem Pins & Fast Lean-First Feedback Loop (`R-VERIF-17.3`, `R-VERIF-17.4`)
+
+Formal-to-implementation drift is also driven by workflow friction and silent
+specification erosion:
+
+- **Fast incremental edits (`R-VERIF-17.3`):** separating executable
+  `*Defs`/`*Core` modules from proof-only `*Proofs`/`*Lemmas`/`*Sound`/
+  `NegativeControls`/`AxiomAudit`/`StatementsAudit` modules (and keeping
+  `import Lean` isolated to codegen-only binaries) prevents proof edits from
+  re-linking runtime validators/oracles and keeps Lean-first edits fast enough
+  that developers and agents do not bypass Lean to patch C++ directly.
+- **Locked theorem statements (`R-VERIF-17.4`):** every package's proof-only
+  `StatementsAudit.lean` **MUST** pin the exact types of headline soundness,
+  bounded-loop equivalence (`Fin.foldl`/fixed-width ↔ abstract spec), and
+  reflected FSM safety theorems alongside `AxiomAudit.lean`, preventing
+  refactors from silently strengthening preconditions or weakening conclusions.
+
 ## Building Blocks & Pilot Scope
 
 | Building Block | Location / Symbols | Role |
@@ -267,6 +333,7 @@ model explicitly encodes rollback/two-phase commit as separate `Event` and
 - **Considered alternatives:**
   - `std::variant` + `std::visit` and deep TMP policy stacks (rejected due to compile-time bloat across 4 lockstep builds, ObjC++ friction, and poorer hot-path codegen).
   - Full Lean-to-C runtime compilation / FFI linked into dxmt9 binaries (rejected because runtime DLL/SO binaries **MUST NOT** depend on Lean runtime libraries or GC objects per `R-VERIF-17.1`).
+  - Whole-project rewrite into an experimental dependently typed systems language such as Anthropic's research-preview **Rattle** or a Rust+Verus/Aeneas rewrite (rejected for dxmt9: Rattle is an unmaintained research preview targeting userspace x86-64 Linux without glibc, its macOS ARM64 community ports leave the backend/linker trusted, and external C/COM/Objective-C++ Metal 4 FFI calls become unverified axioms that cap verification at MIR — forcing the same functional-core/imperative-shell boundary at far higher 4-target build, COM, ObjC++, and Xcode/Instruments tooling cost).
   - Keeping flat scalar `dxmt9_cpp_fn%` extraction with hand-written C++ loops and mutation wrappers (rejected because it leaves the four observed drift and stall modes unaddressed).
 - **Why this won:** combining kernel-derived POD types/loops/FSM `step` functions with 1-layer C++23 concept shells closes the exact semantic gap between Lean models and C++ callers while keeping runtime cost and dependency hygiene unchanged.
 
@@ -291,4 +358,7 @@ architecture **MUST NOT** be claimed to prove:
 | `R-VERIF-22.8` | `sizeof`/`is_trivially_copyable` and non-convertibility `static_assert` checks for `SeqId<Tag>`; zero Metal/ObjC++/`<windows.h>`/`std::variant` check in `wire/generated/` and shared shells; 4-way lockstep compilation. | `build/`, `build-x86_64-builtin/`, `build-win32-x64-builtin/`, `build-win32-x86-builtin/` under `-Werror` + `dxmt9-code-style-audit`. |
 | `R-VERIF-22.9` | Concurrency primitives remain validated by TLA+/TLC + TLAPS models and TSan stress specs, never substituted by Lean reflection checks. | `meson test -C build --suite tla`, `dxmt9-verify-tlaps`, and native TSan specs. |
 | `R-VERIF-22.10` | Declarative `dxmt9_cpp_header%` unit regression (enum renames, nested struct field casts, intra-header `callMap`, default return, auto-inferred `#include`s); zero drift; migrated-header differential & 4-way lockstep builds. | `r22_cpp_header_unit_regression` in `CppExtract.lean`, `formal/generator/generate.py --check --lean --strict`, differential specs, and 4-way `-Werror` builds. |
+| `R-VERIF-22.11` | Fixed-width `UInt`/`Int`/`BitVec` kernel preference audit on new reflected definitions plus boundary-value Lean-oracle ↔ extracted-C++ differential checks defending the `CppExtract.lean` TCB. | `tests/verification/property/*-lean-differential-spec` + `dxmt9-verify-lean-{rings,formal,semantics}`. |
+| `R-VERIF-22.12` | Generated `static_assert` POD (`is_trivially_copyable`, `is_standard_layout`), `sizeof`, and enum-cardinality checks compiled across all 4 lockstep targets. | `CppExtract.lean` header-unit regression + `build/`, `build-x86_64-builtin/`, `build-win32-x64-builtin/`, `build-win32-x86-builtin/` under `-Werror`. |
+| `R-VERIF-17.3`–`17.4` | Runtime `lean_exe` import/`.rsp` exclusion of proof-only modules and `import Lean`; exact signature pins in `StatementsAudit.lean` for headline soundness, bounded-loop equivalence, and FSM safety theorems. | `formal/prove.py --lean --strict`, Lake import/`.rsp` audit, and `dxmt9-verify-lean-*` gates. |
 | Spec hygiene | Frontmatter, relative links, index coverage, gap rows, ADR log format, and whitespace checks. | `bash scripts/run_python.sh scripts/check/audit_specs_hygiene.py --strict-gaps` and `git diff --check`. |
