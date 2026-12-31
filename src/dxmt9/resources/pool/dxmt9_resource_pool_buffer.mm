@@ -882,23 +882,29 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
                                          u32 requestedSlabs, DirectRingMapper& mapper) {
   if (!device || requestedSlabs < 2u || requestedSlabs > kDirectRingMaxSlabs) return false;
 
-  // Keep the original allocation alive while preparing aliases without the
-  // arena lock. A concurrent rename, write or destroy invalidates the attempt.
+  // Keep existing allocations alive while preparing aliases without the arena
+  // lock. Supports upgrading warmed-up/rotated dynamic buffers (including
+  // multi-slot or heap-backed rename rings); any concurrent rename, write or
+  // destroy invalidates the attempt.
   const auto eligible = [](const BufferRecord& record) {
-    return record.isDynamicRename && !record.isHeapBacked && !record.destroyPending &&
-           record.desc.size > 0u && record.desc.size <= kDirectRingMaxSize &&
-           record.directRingSlabCount == 0u && record.renameRing.size() == 1u &&
-           record.renameActiveIndex == 0u && record.buffer && record.contents;
+    return record.isDynamicRename && !record.destroyPending && record.desc.size > 0u &&
+           record.desc.size <= kDirectRingMaxSize && record.directRingSlabCount == 0u &&
+           !record.renameRing.empty() && record.renameActiveIndex < record.renameRing.size() &&
+           record.buffer && record.contents;
   };
   metal_base::MtlBufferHandle original;
   core::BufferDesc desc{};
   u64 revision = 0u;
+  std::size_t origRingSize = 0u;
+  bool activeHeapBacked = false;
   std::array<void*, kDirectRingMaxSlabs> contents{};
   bufferArena_.inspect(handleValue, [&](const BufferRecord& record) {
     if (!eligible(record)) return;
     original = record.buffer;
     desc = record.desc;
     revision = record.contentRevision.load();
+    origRingSize = record.renameRing.size();
+    activeHeapBacked = record.isHeapBacked;
     contents[0] = record.contents;
   });
   if (!original) return false;
@@ -909,13 +915,14 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
   const auto isAligned = [](const void* ptr) {
     return ptr && (reinterpret_cast<std::uintptr_t>(ptr) & (kPackedDirectRingPageBytes - 1u)) == 0u;
   };
-  if (!layout.packed && !isAligned(contents[0])) return false;
+  const bool reuseActiveAsSlot0 = !layout.packed && !activeHeapBacked && isAligned(contents[0]);
 
-  // Reserve an extra ordinary slot for a captured original. No vector growth
-  // or address-space allocation can fail after the commit starts.
+  // Reserve room for every existing rename entry that may remain captured or
+  // GPU-busy. No vector growth or address-space allocation can fail after the
+  // commit starts.
   std::vector<BufferRenameRingEntry> slots;
   try {
-    slots.reserve(requestedSlabs + 1u);
+    slots.reserve(requestedSlabs + origRingSize);
     slots.resize(requestedSlabs);
   } catch (const std::bad_alloc&) {
     return false;
@@ -924,7 +931,7 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
       static_cast<MTLResourceOptions>(convert::toResourceOptions(desc.pool, desc.usage)) |
       MTLResourceHazardTrackingModeUntracked;
   const auto bytes = layout.packed ? layout.totalBackingBytes : aligned;
-  for (u32 i = layout.packed ? 0u : 1u; i < requestedSlabs; ++i) {
+  for (u32 i = reuseActiveAsSlot0 ? 1u : 0u; i < requestedSlabs; ++i) {
     auto& entry = slots[i];
     if (layout.packed && i != 0u) {
       entry.buffer = slots[0].buffer;
@@ -946,33 +953,58 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
   bool installed = false;
   bufferArena_.update(handleValue, [&](BufferRecord& record) {
     if (!eligible(record) || record.buffer.handle != original.handle ||
-        record.contentRevision.load() != revision)
+        record.contentRevision.load() != revision || record.renameRing.size() > origRingSize ||
+        record.isHeapBacked != activeHeapBacked) {
       return;
-    auto& old = record.renameRing[0];
-    if (layout.packed) {
+    }
+    const u64 replayCompleted = replayWaterline_.completedWaterline();
+    const u32 oldActiveIdx = record.renameActiveIndex;
+    if (reuseActiveAsSlot0) {
+      slots[0] = std::move(record.renameRing[oldActiveIdx]);
+      if (residencySet_) {
+        for (u32 i = 1u; i < requestedSlabs; ++i) {
+          residencySet_->addAllocation(slots[i].buffer.handle);
+        }
+      }
+    } else {
       std::memcpy(contents[0], record.contents, desc.size);
-      if (residencySet_) residencySet_->addAllocation(slots[0].buffer.handle);
-      // MappingSound: a capture can acquire a replay token during preparation.
-      // Keep that exact identity reachable by a later GPU stamp and by normal
-      // two-waterline retirement, outside the PE-managed prefix.
-      if (old.lastUsedSeqId.load() || old.replayResident(replayWaterline_.completedWaterline())) {
+      if (residencySet_) {
+        if (layout.packed) {
+          residencySet_->addAllocation(slots[0].buffer.handle);
+        } else {
+          for (u32 i = 0u; i < requestedSlabs; ++i) {
+            residencySet_->addAllocation(slots[i].buffer.handle);
+          }
+        }
+      }
+    }
+    // MappingSound: retain every captured or GPU-stamped prior rename entry
+    // outside the PE-managed [0, requestedSlabs) prefix; release idle ones.
+    for (std::size_t i = 0u; i < record.renameRing.size(); ++i) {
+      if (reuseActiveAsSlot0 && i == oldActiveIdx) {
+        continue;
+      }
+      auto& old = record.renameRing[i];
+      if (!old.buffer) {
+        continue;
+      }
+      if (old.lastUsedSeqId.load() != 0u || old.replayResident(replayCompleted)) {
         slots.push_back(std::move(old));
+      } else if (old.isHeapBacked && old.heap.handle != 0u) {
+        heapManager_.releaseHeapMember(old.heap.handle, 0u);
       } else if (residencySet_) {
         residencySet_->removeAllocation(old.buffer.handle);
       }
-    } else {
-      slots[0] = std::move(old);
-      if (residencySet_) {
-        for (u32 i = 1u; i < requestedSlabs; ++i)
-          residencySet_->addAllocation(slots[i].buffer.handle);
-      }
     }
     record.renameRing.swap(slots);
+    record.renameActiveIndex = 0u;
     const auto& first = record.renameRing[0];
     record.buffer = first.buffer;
     record.contents = first.contents;
     record.gpuAddress = first.gpuAddress;
     record.bufferSubOffset = first.subOffset;
+    record.isHeapBacked = false;
+    record.heap = {};
     record.directRingPackedPage = layout.packed;
     record.directRingSlabCount = requestedSlabs;
     std::array<DirectRingSlabMetalMeta, kDirectRingMaxSlabs> meta{};

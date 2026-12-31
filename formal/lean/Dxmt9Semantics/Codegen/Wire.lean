@@ -387,6 +387,13 @@ def emitLockFlagsHeader : String :=
          bufSize : "std::uint32_t", isDiscard : "bool") -> "std::uint32_t"
         using (Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd => "clampedRangeEnd")
     , ""
+    , s!"inline constexpr std::uint32_t kPeDirectRingWarmupWrites = {Dxmt9Semantics.SubresourceLockFsm.kPeDirectRingWarmupWrites}u;"
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.shouldProbePeDirectRing
+        as "shouldProbePeDirectRing"
+        (alreadyProbed : "bool", sanitizedLockFlags : "std::uint32_t",
+         priorWritableLocks : "std::uint32_t") -> "bool"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDirectRingLock
         as "planPeDirectRingLock"
         (pool : "std::uint32_t", usage : "std::uint32_t", sizeOk : "bool",

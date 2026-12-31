@@ -255,6 +255,25 @@ void testSlabs(std::mt19937& random) {
     const auto critPlan =
         resources::planDirectRingWithBudget(64ull * 1024ull, kBudget - 8ull * kMiB, kBudget);
     check(critPlan.slabs == 4u);
+    // Boundary overshoot checks: no tier may overshoot its post-allocation ceiling.
+    const auto noLowOvershoot1M =
+        resources::planDirectRingWithBudget(1ull * kMiB, 31ull * kMiB + 768ull * 1024ull, kBudget);
+    check(noLowOvershoot1M.slabs == 16u);
+    const auto noLowOvershoot256K =
+        resources::planDirectRingWithBudget(256ull * 1024ull, 28ull * kMiB, kBudget);
+    check(noLowOvershoot256K.slabs == 16u &&
+          28ull * kMiB + noLowOvershoot256K.vaBytes == 32ull * kMiB);
+    const auto noModOvershoot =
+        resources::planDirectRingWithBudget(256ull * 1024ull, 127ull * kMiB, kBudget);
+    check(noModOvershoot.slabs == 8u);
+    const auto noHighOvershoot =
+        resources::planDirectRingWithBudget(256ull * 1024ull, 143ull * kMiB, kBudget);
+    check(noHighOvershoot.slabs == 4u);
+    // Overflow safety when usedBytes is near UINT64_MAX.
+    constexpr std::uint64_t kMaxU64 = ~std::uint64_t{0u};
+    const auto overflowSafe =
+        resources::planDirectRingWithBudget(64ull * 1024ull, kMaxU64 - 1024ull, kMaxU64);
+    check(overflowSafe.slabs == 0u);
     // Simulate 297 FFXI-style 24 KiB dynamic buffers (already 111.5 MiB at 16 slabs).
     std::uint64_t used = 0ull;
     for (unsigned bufIdx = 0u; bufIdx < 297u; ++bufIdx) {

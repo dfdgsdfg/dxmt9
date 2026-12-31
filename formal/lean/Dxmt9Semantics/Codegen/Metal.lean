@@ -417,9 +417,10 @@ def emitPolicyTablesHeader : String :=
     , s!"inline constexpr std::uint32_t kDirectRingMaxSlabs = {Dxmt9Rings.RenameRing.kDirectRingMaxSlabs}u;"
     , s!"inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes = {Dxmt9Rings.RenameRing.kDirectRingGlobalVaBudgetBytes}ull;"
     , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.directRingBudgetSlabCap
-        as "directRingBudgetSlabCap"
-        (usedBytes : "std::uint64_t", budgetBytes : "std::uint64_t") -> "std::uint32_t"
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.directRingBudgetSlabCapForBytes
+        as "directRingBudgetSlabCapForBytes"
+        (bytes32 : "std::uint64_t", bytes16 : "std::uint64_t", bytes8 : "std::uint64_t",
+         usedBytes : "std::uint64_t", budgetBytes : "std::uint64_t") -> "std::uint32_t"
         wide64
     , s!"inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxBytes}ull;"
     , s!"inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxEntries}u;"

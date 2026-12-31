@@ -65,10 +65,21 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
   with a 256-byte aligned stride. The preferred counts are 32 up to 1 MiB,
   8 through 2 MiB and 4 through 4 MiB. `planDirectRingWithBudget` governs the
   global 160 MiB (`kDirectRingGlobalVaBudgetBytes`) low-4GB DirectRing VA pool
-  with pressure-tiered per-buffer slab caps (`32` while `used < 32 MiB` and
-  `avail >= 32 MiB`, `16` while `avail >= 32 MiB`, `8` while `avail >= 16 MiB`,
-  and `4` otherwise) and can reduce further down to two slabs. Larger buffers
-  and insufficient budgets use staging.
+  with overflow-free, post-allocation-aware pressure-tiered slab caps
+  (`directRingBudgetSlabCapForBytes`): `32` only when `used + bytes32 <= 32 MiB`
+  and remaining `>= 32 MiB`, `16` when remaining after allocation `>= 32 MiB`
+  (`<= 128 MiB`), `8` when remaining after allocation `>= 16 MiB` (`<= 144 MiB`),
+  and `4` down to `2` slabs otherwise. Larger buffers and insufficient budgets
+  use staging.
+- On the PE side, `shouldProbePeDirectRing` filters out 1-shot
+  `D3DUSAGE_DYNAMIC` buffers by deferring the DirectRing probe until a buffer
+  has observed `kPeDirectRingWarmupWrites` (`1`) prior writable lock. When
+  probing after warmup, PE flushes pending staged uploads and re-samples the
+  command sequence clock after installation, while
+  `dxmt9c_buffer_try_enable_direct_ring` quiesces `SharedCommandRing` ingestion
+  and the CPU `DirectEncodeQueue` (`waitDrained()`, zero GPU stall) before
+  `installDirectRing` so `Pool::enableDirectDynamicBufferRing` sees final
+  Lock #1 contents and a quiescent `contentRevision`.
 - When rotating off an active `DirectRing` slab, retirement watermarks are
   computed by `directRingOutgoingSlabStampSeq`: `curProducerSeq` when the
   buffer is unreferenced in the open chunk (no open-chunk draw reference, no
@@ -86,9 +97,14 @@ The layouts in `include/dxmt9/device_c.h` define the ABI.
 - The packed replacement keeps a captured or stamped original outside the
   PE-managed prefix. Late stamps locate its exact backing and offset.
   Ordinary staged DISCARD may reuse it only after both the replay and GPU
-  waterlines pass. The unpacked layout retains the original as slot zero.
-  The direct prefix is always excluded from ordinary rename selection.
-  A failed overflow allocation leaves the active bytes and revision intact.
+  waterlines pass. `Pool::enableDirectDynamicBufferRing` also supports
+  upgrading warmed-up/rotated dynamic buffers (multi-slot or heap-backed
+  `renameRing`), reusing an aligned non-heap active slot as slot zero when
+  unpacked or copying into fresh page-aligned slabs otherwise, while preserving
+  all stamped/replay-resident prior slots in the tail outside the PE prefix
+  (`MappingSound`). The direct prefix is always excluded from ordinary rename
+  selection. A failed overflow allocation leaves the active bytes and revision
+  intact.
 - **`D3DLOCK_DISCARD`:** Advances to the next idle `(slab, offset)` slice in
   the UMA dynamic ring. Prior in-flight draws retain their recorded
   `(buffer, offset)` slice untouched until `completedSeqId >= slice.lastUsedSeq`.

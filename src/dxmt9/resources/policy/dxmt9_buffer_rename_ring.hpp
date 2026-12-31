@@ -98,9 +98,23 @@ struct DirectRingPlan {
   return convert::generated::preferredDirectRingSlabs(size);
 }
 
-[[nodiscard]] constexpr std::uint32_t directRingBudgetSlabCap(std::uint64_t usedBytes,
-                                                              std::uint64_t budgetBytes) noexcept {
-  return convert::generated::directRingBudgetSlabCap(usedBytes, budgetBytes);
+[[nodiscard]] constexpr std::uint64_t directRingPlanBytes(std::uint64_t size,
+                                                          std::uint32_t count) noexcept {
+  const auto aligned =
+      (size + kPackedDirectRingPageBytes - 1u) & ~(kPackedDirectRingPageBytes - 1u);
+  const auto packed = computePackedDirectRingLayout(size, count);
+  return packed.packed ? packed.totalBackingBytes : aligned * count;
+}
+
+[[nodiscard]] constexpr std::uint32_t directRingBudgetSlabCapForSize(
+    std::uint64_t size, std::uint64_t usedBytes, std::uint64_t budgetBytes) noexcept {
+  const auto pref = preferredDirectRingSlabs(size);
+  const auto c32 = pref < kDirectRingMaxSlabs ? pref : kDirectRingMaxSlabs;
+  const auto c16 = pref < 16u ? pref : 16u;
+  const auto c8 = pref < 8u ? pref : 8u;
+  return convert::generated::directRingBudgetSlabCapForBytes(
+      directRingPlanBytes(size, c32), directRingPlanBytes(size, c16), directRingPlanBytes(size, c8),
+      usedBytes, budgetBytes);
 }
 
 // The reservation covers all immutable mappings for this buffer. A reduced
@@ -120,9 +134,8 @@ struct DirectRingPlan {
 
 // Pressure-tiered global-budget DirectRing planner (Lean SSOT:
 // Dxmt9Rings.RenameRing.planDirectRingWithBudget). Keeps the full 32-slab
-// ceiling under low pressure (used < 32 MiB, avail >= 32 MiB) and steps down
-// to 16/8/4 slabs as global usage grows so multi-buffer titles keep zero-copy
-// DirectRings instead of exhausting the global budget.
+// ceiling only when post-allocation usage stays within 32 MiB (and remaining
+// >= 32 MiB), and steps down to 16/8/4 slabs without overshooting tier floors.
 [[nodiscard]] constexpr DirectRingPlan planDirectRingWithBudget(
     std::uint64_t size, std::uint64_t usedBytes,
     std::uint64_t budgetBytes = kDirectRingGlobalVaBudgetBytes) noexcept {
@@ -131,7 +144,7 @@ struct DirectRingPlan {
   const auto page = kPackedDirectRingPageBytes;
   const auto aligned = (size + page - 1u) & ~(page - 1u);
   const auto pref = preferredDirectRingSlabs(size);
-  const auto cap = directRingBudgetSlabCap(usedBytes, budgetBytes);
+  const auto cap = directRingBudgetSlabCapForSize(size, usedBytes, budgetBytes);
   for (auto count = pref < cap ? pref : cap; count >= 2u; --count) {
     const auto packed = computePackedDirectRingLayout(size, count);
     const auto bytes = packed.packed ? packed.totalBackingBytes : aligned * count;

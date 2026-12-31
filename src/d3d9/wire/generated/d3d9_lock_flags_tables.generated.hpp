@@ -636,6 +636,13 @@ enum class ProviderBufferReadSource : std::uint8_t {
   }
 }
 
+inline constexpr std::uint32_t kPeDirectRingWarmupWrites = 1u;
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.shouldProbePeDirectRing
+[[nodiscard]] inline constexpr bool shouldProbePeDirectRing(bool alreadyProbed, std::uint32_t sanitizedLockFlags, std::uint32_t priorWritableLocks) noexcept {
+  return (((((!(alreadyProbed))) && (((((sanitizedLockFlags) & (16u))) == (0u))))) && (((priorWritableLocks) >= (1u))));
+}
+
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeDirectRingLock
 [[nodiscard]] inline constexpr PeDirectRingLockAction planPeDirectRingLock(std::uint32_t pool, std::uint32_t usage, bool sizeOk, bool ringEnabled, bool ringActive, std::uint32_t sanitizedLockFlags) noexcept {
   const auto eligible_0 = ((((((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))) && (sizeOk))) && (ringEnabled));

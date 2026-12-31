@@ -25,12 +25,19 @@ struct PeDirectRingSlabLease {
   bool probed = false;
   bool enabled = false;
   bool active = false;
+  std::uint32_t priorWritableLocks = 0u;
   std::uint32_t slabCount = 0u;
   std::uint32_t slabSize = 0u;
   std::uint32_t activeSlab = 0u;
   std::uint64_t activeSlabSwitchSeq = 0u;
   std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabPtrs{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
+
+  void noteWritableLock() noexcept {
+    if (priorWritableLocks < dxmt9::d3d9::generated::kPeDirectRingWarmupWrites) {
+      ++priorWritableLocks;
+    }
+  }
 
   [[nodiscard]] [[gnu::always_inline]] inline bool canUseSlab(
       std::uint32_t slabIndex, std::uint32_t minSize) const noexcept {

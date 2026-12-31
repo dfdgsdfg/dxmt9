@@ -476,6 +476,52 @@ void directRingMappingOracle() {
     pool.reclaimCompleted(seq);
     check(pool.findBuffer(handle.value) == nullptr, "last GPU use permits reclamation");
   }
+  // Post-warmup upgrade: dynamic buffers rotated by an initial DISCARD (e.g.
+  // after PE's 1-shot warmup deferral, possibly heap-backed with renameRing >= 2)
+  // must still upgrade to DirectRing while preserving Lock #1 bytes and
+  // keeping captured prior rename slots stampable outside the PE prefix.
+  for (unsigned size : {4097u, 24576u}) {
+    auto* vb =
+        dxmt9c_device_create_vertex_buffer_shared(f.device, size, 0x208, 0x44, 0, nullptr, nullptr);
+    check(vb != nullptr, "post-warmup dynamic candidate");
+    const auto handle = vb->obj->handle();
+    auto guard = pool.beginReplayToken();
+    const auto captured = pool.captureChunkBufferBinding(handle, guard.token()).snapshot;
+    check(captured.valid(), "post-warmup capture slot 0");
+    void* mapped = pool.finalizeBufferMap(queue.device(), handle, core::UsageDiscard,
+                                          queue.completedSeqIdAcquire());
+    check(mapped != nullptr, "post-warmup DISCARD rotation succeeds");
+    *static_cast<std::uint8_t*>(mapped) = 0x5au;
+    const auto* preRec = pool.findBuffer(handle.value);
+    check(preRec && preRec->renameRing.size() >= 2u && preRec->renameActiveIndex >= 1u,
+          "post-warmup DISCARD grew renameRing before DirectRing probe");
+    D9CBufferDirectRingDesc desc{};
+    check(dxmt9c_buffer_try_enable_direct_ring(vb, &desc) == 0 &&
+              desc.slabCount == resources::preferredDirectRingSlabs(size) &&
+              desc.slabSize == size && *reinterpret_cast<std::uint8_t*>(desc.slabAddrs[0]) == 0x5au,
+          "post-warmup upgrade succeeds and preserves Lock #1 bytes in slab 0");
+    const auto* rec = pool.findBuffer(handle.value);
+    check(rec && rec->renameActiveIndex == 0u && !rec->isHeapBacked &&
+              rec->directRingSlabCount == desc.slabCount,
+          "post-warmup upgrade resets active index and clears heap-backed flag");
+    std::size_t tailIdx = rec->renameRing.size();
+    for (std::size_t i = desc.slabCount; i < rec->renameRing.size(); ++i) {
+      if (rec->renameRing[i].buffer.handle == captured.metalHandle) {
+        tailIdx = i;
+        break;
+      }
+    }
+    check(tailIdx < rec->renameRing.size(),
+          "captured prior rename slot remains in tail outside PE prefix");
+    const auto seq = queue.completedSeqIdAcquire() + 48u;
+    pool.markBufferSnapshotUse(handle, captured, seq);
+    guard.release();
+    check(rec->renameRing[tailIdx].lastUsedSeqId.load() == seq,
+          "late stamp protects captured prior rename slot after upgrade");
+    dxmt9c_buffer_release(vb);
+    pool.reclaimCompleted(seq);
+    check(pool.findBuffer(handle.value) == nullptr, "post-warmup upgraded buffer reclaims cleanly");
+  }
 }
 
 void commandStreamOracle() {

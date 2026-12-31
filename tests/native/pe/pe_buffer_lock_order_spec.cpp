@@ -558,6 +558,28 @@ void testPeDirectRingSlabLeaseLifecycle() {
   }
 }
 
+void testPeDirectRingWarmupProbePolicy() {
+  using dxmt9::d3d9::generated::kPeDirectRingWarmupWrites;
+  using dxmt9::d3d9::generated::shouldProbePeDirectRing;
+  constexpr std::uint32_t kReadOnly = 0x10u;
+  constexpr std::uint32_t kNoOverwrite = 0x1000u;
+  constexpr std::uint32_t kDiscard = 0x2000u;
+
+  check(kPeDirectRingWarmupWrites == 1u, "warmup writes threshold matches Lean SSOT (1)");
+  // 1-shot writable locks must never probe DirectRing.
+  check(!shouldProbePeDirectRing(false, 0u, 0u), "first SyncWrite defers probe");
+  check(!shouldProbePeDirectRing(false, kDiscard, 0u), "first DISCARD defers probe");
+  check(!shouldProbePeDirectRing(false, kNoOverwrite, 0u), "first NOOVERWRITE defers probe");
+  check(!shouldProbePeDirectRing(false, kReadOnly, 0u), "first READONLY never probes");
+  // READONLY or already-probed locks never probe even after warmup.
+  check(!shouldProbePeDirectRing(false, kReadOnly, 1u), "READONLY after warmup never probes");
+  check(!shouldProbePeDirectRing(true, kDiscard, 5u), "already probed never re-probes");
+  // Second writable lock probes DirectRing.
+  check(shouldProbePeDirectRing(false, kDiscard, 1u), "second DISCARD probes DirectRing");
+  check(shouldProbePeDirectRing(false, kNoOverwrite, 1u), "second NOOVERWRITE probes DirectRing");
+  check(shouldProbePeDirectRing(false, 0u, 1u), "second SyncWrite probes DirectRing");
+}
+
 }  // namespace
 
 int main() {
@@ -573,6 +595,7 @@ int main() {
     testValidEndAndStagedFlushPredicates();
     testPeStagedUploadAlignAndBounds();
     testPeDirectRingSlabLeaseLifecycle();
+    testPeDirectRingWarmupProbePolicy();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;

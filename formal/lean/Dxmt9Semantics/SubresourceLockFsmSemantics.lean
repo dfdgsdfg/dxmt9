@@ -322,6 +322,35 @@ inductive PeDirectRingLockAction where
   | rotateRetiredSlabSyncWrite
   deriving Repr, DecidableEq, BEq
 
+def kPeDirectRingWarmupWrites : Nat := 1
+
+/-- Filter out 1-shot `D3DUSAGE_DYNAMIC` buffers by deferring the DirectRing
+    probe until a buffer has already observed at least `kPeDirectRingWarmupWrites`
+    prior writable locks. Read-only locks and already-probed buffers never probe. -/
+def shouldProbePeDirectRing (alreadyProbed : Bool) (sanitizedLockFlags : Nat)
+    (priorWritableLocks : Nat) : Bool :=
+  !alreadyProbed && (sanitizedLockFlags &&& kD3DLockReadOnly) == 0 &&
+  priorWritableLocks >= kPeDirectRingWarmupWrites
+
+theorem shouldProbePeDirectRing_filters_oneshot (alreadyProbed : Bool) (flags : Nat) :
+    shouldProbePeDirectRing alreadyProbed flags 0 = false := by
+  unfold shouldProbePeDirectRing kPeDirectRingWarmupWrites
+  simp
+
+theorem shouldProbePeDirectRing_never_readonly (alreadyProbed : Bool) (flags prior : Nat)
+    (hRo : (flags &&& kD3DLockReadOnly) ≠ 0) :
+    shouldProbePeDirectRing alreadyProbed flags prior = false := by
+  have hEqF : ((flags &&& kD3DLockReadOnly) == 0) = false := beq_false_of_ne hRo
+  unfold shouldProbePeDirectRing
+  simp [hEqF]
+
+theorem shouldProbePeDirectRing_enables_second_writable (flags prior : Nat)
+    (hNotRo : (flags &&& kD3DLockReadOnly) = 0)
+    (hPrior : prior >= kPeDirectRingWarmupWrites) :
+    shouldProbePeDirectRing false flags prior = true := by
+  unfold shouldProbePeDirectRing
+  simp [hNotRo, hPrior]
+
 def planPeDirectRingLock (pool usage : Nat) (sizeOk ringEnabled ringActive : Bool)
     (sanitizedLockFlags : Nat) : PeDirectRingLockAction :=
   let eligible :=

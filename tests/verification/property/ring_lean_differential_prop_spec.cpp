@@ -1004,6 +1004,24 @@ void testBufferRenameRingDifferential(LeanOracleClient& oracle) {
       CHECK_EQ(oracle.query("ren_plan_budget " + std::to_string(sz) + " " + std::to_string(used) +
                             " " + std::to_string(budget)),
                bLocal);
+      if (i < 3) {
+        constexpr std::uint64_t kMiB = 1024ull * 1024ull;
+        constexpr std::uint64_t kB = 160ull * kMiB;
+        const std::array<std::pair<std::uint64_t, std::uint64_t>, 3> kCliffs{{
+            {1ull * kMiB, 31ull * kMiB + 768ull * 1024ull},
+            {256ull * 1024ull, 127ull * kMiB},
+            {256ull * 1024ull, 143ull * kMiB},
+        }};
+        const auto [csz, cused] = kCliffs[i];
+        const auto cp = planDirectRingWithBudget(csz, cused, kB);
+        const std::string cLocal = std::to_string(cp.slabs) + " " + std::to_string(cp.vaBytes) +
+                                   " " + bool01(cp.packed.packed) + " " +
+                                   std::to_string(cp.packed.subStride) + " " +
+                                   std::to_string(cp.packed.totalBackingBytes);
+        CHECK_EQ(oracle.query("ren_plan_budget " + std::to_string(csz) + " " +
+                              std::to_string(cused) + " " + std::to_string(kB)),
+                 cLocal);
+      }
 
       const std::uint64_t bufSz = rng() % (256u * 1024u);
       const std::uint64_t lockSz = rng() % (64u * 1024u);

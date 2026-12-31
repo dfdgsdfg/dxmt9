@@ -1565,8 +1565,20 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   if (!b || !out || !b->obj || !b->device) return dxmt9::core::D3DERR_INVALIDCALL;
   *out = {};
   try {
-    if (b->directRingSlabCount < 2u && !installDirectRing(*b))
-      return dxmt9::core::D3DERR_NOTAVAILABLE;
+    if (b->directRingSlabCount < 2u) {
+      // Quiesce any prior warmup-lock staged uploads in SharedCommandRing /
+      // DirectEncodeQueue (CPU encode worker only; zero GPU stall) so
+      // Pool::enableDirectDynamicBufferRing sees final Lock #1 contents and
+      // a quiescent contentRevision.
+      if (dxmt9::d3d9::waitForSharedCommandRingIngested(b->device) != dxmt9::core::D3D_OK) {
+        return dxmt9::core::D3DERR_DEVICELOST;
+      }
+      if (const auto upper = b->device->dev().upperDevice();
+          upper && upper->directEncodeQueue() && !upper->directEncodeQueue()->waitDrained()) {
+        return dxmt9::core::D3DERR_NOTAVAILABLE;
+      }
+      if (!installDirectRing(*b)) return dxmt9::core::D3DERR_NOTAVAILABLE;
+    }
   } catch (...) {
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }

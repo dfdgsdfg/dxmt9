@@ -564,20 +564,25 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
   // [0, validEnd). All slabs use StorageModeShared so CPU reads remain coherent
   // even when D3DUSAGE_WRITEONLY is omitted.
   if (dynamicSizeOk && recorder != nullptr && wireObject.valid()) {
-    const bool wantsDirectProbe = !state.directRing.probed && (flags & D3DLOCK_READONLY) == 0u;
+    const bool wantsDirectProbe = dxmt9::d3d9::generated::shouldProbePeDirectRing(
+        state.directRing.probed, static_cast<std::uint32_t>(flags),
+        state.directRing.priorWritableLocks);
     const bool needSeqs =
         wantsDirectProbe ||
         (state.directRing.enabled && (lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ||
                                       lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
     dxmt9::d3d9::pe::DirectRingClockSnapshot directRingClock{};
-    const bool haveSeqs =
+    bool haveSeqs =
         needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(wireObject, directRingClock) : true;
     if (wantsDirectProbe && haveSeqs) {
       bool canProbe = true;
-      if (state.validEnd > 0u) {
+      bool flushedForProbe = false;
+      if (state.validEnd > 0u || state.directRing.priorWritableLocks > 0u) {
         const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
         if (FAILED(stagedFlushHr)) {
           canProbe = false;
+        } else {
+          flushedForProbe = true;
         }
       }
       if (canProbe) {
@@ -585,6 +590,9 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
         D9CBufferDirectRingDesc ringDesc{};
         if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc)))) {
           (void)state.directRing.configureFromDesc(ringDesc, desc.size);
+          if (flushedForProbe && state.directRing.enabled) {
+            haveSeqs = recorder->QueryDirectRingCommandSeqsForChild(wireObject, directRingClock);
+          }
         }
       }
     }
@@ -784,6 +792,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       state.size = actualSize;
       state.stagedSrcOffset = 0u;
       if (mirrorPlan.writable) {
+        state.directRing.noteWritableLock();
         state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
             state.validEnd, off, actualSize, desc.size,
             lockIntent == dxmt9::d3d9::BufferLockIntent::Discard);
@@ -812,6 +821,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
+      state.directRing.noteWritableLock();
       state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
           state.validEnd, off, actualSize, desc.size, /*isDiscard=*/false);
       state.dynamicMirrorValid = false;
@@ -846,6 +856,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
       state.offset = off;
       state.size = actualSize;
       state.stagedSrcOffset = stagedSrcOffset;
+      state.directRing.noteWritableLock();
       state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
           state.validEnd, off, actualSize, desc.size, /*isDiscard=*/true);
       state.dynamicMirrorValid = false;
@@ -896,6 +907,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
     state.mappedSize = backendEffectiveSize;
     state.mappingWritable = (flags & D3DLOCK_READONLY) == 0u;
     if (state.mappingWritable) {
+      state.directRing.noteWritableLock();
       if (descValid) {
         state.validEnd = dxmt9::d3d9::generated::advancePeBufferValidEnd(
             state.validEnd, off, effectiveSize, desc.size,
