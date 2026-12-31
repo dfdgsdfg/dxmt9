@@ -412,6 +412,59 @@ def emitLockFlagsHeader : String :=
          referencedInOpenChunk : "bool", lastCommitUsedSharedRing : "bool") -> "std::uint64_t"
         wide64
     , ""
+    , "// Pilot 2: Pure PeDirectRingSlabLease FSM types & step (R-VERIF-22.5..22.7)."
+    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState
+        as "PeDirectRingLeaseState"
+        (priorWritableLocks : "std::uint32_t" = "0u",
+         slabCount : "std::uint32_t" = "0u",
+         slabSize : "std::uint32_t" = "0u",
+         activeSlab : "std::uint32_t" = "0u",
+         activeSlabSwitchSeq : "std::uint64_t" = "0ull")
+    , ""
+    , dxmt9_cpp_enum% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag
+        as "PeDirectRingLeaseEventTag"
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEvent
+        as "PeDirectRingLeaseEvent"
+        (tag : "PeDirectRingLeaseEventTag" = "PeDirectRingLeaseEventTag::MarkProbed",
+         slabCount : "std::uint32_t" = "0u",
+         slabSize : "std::uint32_t" = "0u",
+         requestedActiveSlab : "std::uint32_t" = "0u",
+         minSize : "std::uint32_t" = "0u",
+         prevSlotSeq : "std::uint64_t" = "0ull",
+         producerSeq : "std::uint64_t" = "0ull",
+         newSlab : "std::uint32_t" = "0u",
+         switchChunkSeq : "std::uint64_t" = "0ull")
+    , ""
+    , dxmt9_cpp_enum% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag
+        as "PeDirectRingLeaseEffectTag"
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect
+        as "PeDirectRingLeaseEffect"
+        (tag : "PeDirectRingLeaseEffectTag" = "PeDirectRingLeaseEffectTag::None",
+         slabIndex : "std::uint32_t" = "0u",
+         stampSeq : "std::uint64_t" = "0ull")
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult
+        as "PeDirectRingLeaseStepResult"
+        types (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState => "PeDirectRingLeaseState",
+               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect => "PeDirectRingLeaseEffect")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease
+        as "stepPeDirectRingLease"
+        (st : "const PeDirectRingLeaseState&",
+         ev : "const PeDirectRingLeaseEvent&") -> "PeDirectRingLeaseStepResult"
+        auto_enums (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag => "PeDirectRingLeaseEventTag",
+                    Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag => "PeDirectRingLeaseEffectTag")
+        auto_structs (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState => "PeDirectRingLeaseState"
+                        ["bool", "bool", "bool", "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint64_t"],
+                      Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect => "PeDirectRingLeaseEffect"
+                        ["", "std::uint32_t", "std::uint64_t"],
+                      Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult => "PeDirectRingLeaseStepResult")
+        using (Dxmt9Semantics.SubresourceLockFsm.directRingOutgoingSlabStampSeq => "directRingOutgoingSlabStampSeq")
+        wide64
+        default "PeDirectRingLeaseStepResult{}"
+    , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
         as "planPeDynamicMirrorLock"
         (alreadyMirrored : "bool", pool : "std::uint32_t", usage : "std::uint32_t",

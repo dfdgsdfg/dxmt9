@@ -925,4 +925,192 @@ theorem peUploadSliceInBounds_iff
   simp only [Bool.and_eq_true, decide_eq_true_eq]
   omega
 
+/-! ### Pilot 2: Pure `PeDirectRingSlabLease` FSM (`R-VERIF-22.6`, `R-VERIF-22.7`) -/
+
+structure PeDirectRingLeaseState where
+  probed : Bool := false
+  enabled : Bool := false
+  active : Bool := false
+  priorWritableLocks : Nat := 0
+  slabCount : Nat := 0
+  slabSize : Nat := 0
+  activeSlab : Nat := 0
+  activeSlabSwitchSeq : Nat := 0
+  deriving Repr, DecidableEq, BEq
+
+inductive PeDirectRingLeaseEventTag where
+  | markProbed
+  | noteWritableLock
+  | configure
+  | stampOutgoing
+  | commitSlabSwitch
+  | exitToFallback
+  deriving Repr, DecidableEq, BEq
+
+structure PeDirectRingLeaseEvent where
+  tag : PeDirectRingLeaseEventTag := .markProbed
+  slabCount : Nat := 0
+  slabSize : Nat := 0
+  requestedActiveSlab : Nat := 0
+  minSize : Nat := 0
+  slabsValid : Bool := false
+  prevSlotSeq : Nat := 0
+  producerSeq : Nat := 0
+  openChunkReferencesBuffer : Bool := false
+  lastCommitUsedSharedRing : Bool := false
+  newSlab : Nat := 0
+  switchChunkSeq : Nat := 0
+  stampedOutgoing : Bool := false
+  deriving Repr, DecidableEq, BEq
+
+inductive PeDirectRingLeaseEffectTag where
+  | none
+  | rejectConfigure
+  | applyConfigure
+  | stampRejected
+  | writeSlabStamp
+  deriving Repr, DecidableEq, BEq
+
+structure PeDirectRingLeaseEffect where
+  tag : PeDirectRingLeaseEffectTag := .none
+  slabIndex : Nat := 0
+  stampSeq : Nat := 0
+  deriving Repr, DecidableEq, BEq
+
+structure PeDirectRingLeaseStepResult where
+  next : PeDirectRingLeaseState := {}
+  effect : PeDirectRingLeaseEffect := {}
+  deriving Repr, DecidableEq, BEq
+
+def stepPeDirectRingLease (st : PeDirectRingLeaseState) (ev : PeDirectRingLeaseEvent) :
+    PeDirectRingLeaseStepResult :=
+  match ev.tag with
+  | .markProbed =>
+    { next := { st with probed := true }, effect := { tag := .none, slabIndex := 0, stampSeq := 0 } }
+  | .noteWritableLock =>
+    let nextWrites :=
+      if st.priorWritableLocks < kPeDirectRingWarmupWrites then
+        st.priorWritableLocks + 1
+      else
+        st.priorWritableLocks
+    { next := { st with priorWritableLocks := nextWrites }
+    , effect := { tag := .none, slabIndex := 0, stampSeq := 0 } }
+  | .configure =>
+    if ev.slabSize < ev.minSize || !ev.slabsValid ||
+       ev.slabCount == 0 || ev.slabCount > Dxmt9Rings.RenameRing.kDirectRingMaxSlabs then
+      { next := st, effect := { tag := .rejectConfigure, slabIndex := 0, stampSeq := 0 } }
+    else
+      let clampedActive := if ev.requestedActiveSlab < ev.slabCount then ev.requestedActiveSlab else 0
+      { next := { st with
+          enabled := true
+          active := true
+          slabCount := ev.slabCount
+          slabSize := ev.slabSize
+          activeSlab := clampedActive
+          activeSlabSwitchSeq := 0 }
+      , effect := { tag := .applyConfigure, slabIndex := clampedActive, stampSeq := 0 } }
+  | .stampOutgoing =>
+    if !st.active || st.activeSlab >= st.slabCount then
+      { next := st, effect := { tag := .stampRejected, slabIndex := 0, stampSeq := 0 } }
+    else
+      let pendingInOpenChunk :=
+        ev.openChunkReferencesBuffer || st.activeSlabSwitchSeq > ev.producerSeq
+      let stamped :=
+        directRingOutgoingSlabStampSeq ev.prevSlotSeq ev.producerSeq pendingInOpenChunk
+          ev.lastCommitUsedSharedRing
+      { next := st, effect := { tag := .writeSlabStamp, slabIndex := st.activeSlab, stampSeq := stamped } }
+  | .commitSlabSwitch =>
+    { next := { st with
+        activeSlab := ev.newSlab
+        activeSlabSwitchSeq := ev.switchChunkSeq
+        active := true }
+    , effect := { tag := .none, slabIndex := 0, stampSeq := 0 } }
+  | .exitToFallback =>
+    let nextEnabled := if st.active && !ev.stampedOutgoing then false else st.enabled
+    { next := { st with enabled := nextEnabled, active := false }
+    , effect := { tag := .none, slabIndex := 0, stampSeq := 0 } }
+
+theorem stepPeDirectRingLease_configure_bounds
+    (st : PeDirectRingLeaseState) (ev : PeDirectRingLeaseEvent)
+    (hTag : ev.tag = .configure)
+    (hOk : (stepPeDirectRingLease st ev).effect.tag = .applyConfigure) :
+    let st' := (stepPeDirectRingLease st ev).next
+    st'.enabled = true ∧ st'.active = true ∧
+    0 < st'.slabCount ∧ st'.slabCount ≤ Dxmt9Rings.RenameRing.kDirectRingMaxSlabs ∧
+    st'.activeSlab < st'.slabCount ∧ ev.minSize ≤ st'.slabSize := by
+  unfold stepPeDirectRingLease at hOk ⊢
+  rw [hTag] at hOk ⊢
+  dsimp only at hOk ⊢
+  split at hOk
+  · cases hOk
+  · rename_i hValid
+    have hCond : (ev.slabSize < ev.minSize || !ev.slabsValid ||
+        ev.slabCount == 0 || ev.slabCount > Dxmt9Rings.RenameRing.kDirectRingMaxSlabs) = false := by
+      cases hv : (ev.slabSize < ev.minSize || !ev.slabsValid ||
+          ev.slabCount == 0 || ev.slabCount > Dxmt9Rings.RenameRing.kDirectRingMaxSlabs)
+      · rfl
+      · exact absurd hv hValid
+    simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq, not_or] at hValid
+    refine ⟨trivial, trivial, by omega, by omega, ?_, by omega⟩
+    split <;> omega
+
+theorem stepPeDirectRingLease_stamp_requires_active_and_covers_uncommitted_switch
+    (st : PeDirectRingLeaseState) (ev : PeDirectRingLeaseEvent)
+    (hTag : ev.tag = .stampOutgoing)
+    (hOk : (stepPeDirectRingLease st ev).effect.tag = .writeSlabStamp) :
+    st.active = true ∧ st.activeSlab < st.slabCount ∧
+    (stepPeDirectRingLease st ev).effect.slabIndex = st.activeSlab ∧
+    (st.activeSlabSwitchSeq > ev.producerSeq →
+      ev.producerSeq + 1 ≤ (stepPeDirectRingLease st ev).effect.stampSeq) := by
+  unfold stepPeDirectRingLease at hOk ⊢
+  rw [hTag] at hOk ⊢
+  dsimp only at hOk ⊢
+  split at hOk
+  · cases hOk
+  · rename_i hValid
+    have hCond : (!st.active || st.activeSlab >= st.slabCount) = false := by
+      cases hv : (!st.active || st.activeSlab >= st.slabCount)
+      · rfl
+      · exact absurd hv hValid
+    simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, not_or] at hValid
+    have hAct : st.active = true := by
+      cases ha : st.active
+      · exact absurd ha hValid.1
+      · rfl
+    refine ⟨hAct, by omega, trivial, fun hUncommitted => ?_⟩
+    have hPending : (ev.openChunkReferencesBuffer || decide (st.activeSlabSwitchSeq > ev.producerSeq)) = true := by
+      simp [hUncommitted]
+    exact (directRingOutgoingSlabStampSeq_covers_live_use ev.prevSlotSeq ev.producerSeq
+      (ev.openChunkReferencesBuffer || decide (st.activeSlabSwitchSeq > ev.producerSeq))
+      ev.lastCommitUsedSharedRing).1 (Or.inl hPending)
+
+theorem stepPeDirectRingLease_exit_unstamped_active_clears_enabled
+    (st : PeDirectRingLeaseState) (ev : PeDirectRingLeaseEvent)
+    (hTag : ev.tag = .exitToFallback) :
+    (stepPeDirectRingLease st ev).next.active = false ∧
+    (st.active = true → ev.stampedOutgoing = false →
+      (stepPeDirectRingLease st ev).next.enabled = false) ∧
+    (st.active = false →
+      (stepPeDirectRingLease st ev).next.enabled = st.enabled) := by
+  unfold stepPeDirectRingLease
+  rw [hTag]
+  dsimp only
+  refine ⟨rfl, ?_, ?_⟩
+  · intro ha hs
+    simp [ha, hs]
+  · intro ha
+    simp [ha]
+
+theorem stepPeDirectRingLease_noteWritableLock_bounded
+    (st : PeDirectRingLeaseState) (ev : PeDirectRingLeaseEvent)
+    (hTag : ev.tag = .noteWritableLock)
+    (hBound : st.priorWritableLocks ≤ kPeDirectRingWarmupWrites) :
+    (stepPeDirectRingLease st ev).next.priorWritableLocks ≤ kPeDirectRingWarmupWrites := by
+  unfold stepPeDirectRingLease
+  rw [hTag]
+  dsimp only
+  split <;> omega
+
 end Dxmt9Semantics.SubresourceLockFsm

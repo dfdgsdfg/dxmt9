@@ -686,6 +686,105 @@ inline constexpr std::uint32_t kPeDirectRingWarmupWrites = 1u;
   }
 }
 
+// Pilot 2: Pure PeDirectRingSlabLease FSM types & step (R-VERIF-22.5..22.7).
+// @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState
+struct PeDirectRingLeaseState {
+  bool probed = false;
+  bool enabled = false;
+  bool active = false;
+  std::uint32_t priorWritableLocks = 0u;
+  std::uint32_t slabCount = 0u;
+  std::uint32_t slabSize = 0u;
+  std::uint32_t activeSlab = 0u;
+  std::uint64_t activeSlabSwitchSeq = 0ull;
+};
+
+// @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag
+enum class PeDirectRingLeaseEventTag : std::uint8_t {
+  MarkProbed = 0u,
+  NoteWritableLock = 1u,
+  Configure = 2u,
+  StampOutgoing = 3u,
+  CommitSlabSwitch = 4u,
+  ExitToFallback = 5u,
+};
+
+// @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEvent
+struct PeDirectRingLeaseEvent {
+  PeDirectRingLeaseEventTag tag = PeDirectRingLeaseEventTag::MarkProbed;
+  std::uint32_t slabCount = 0u;
+  std::uint32_t slabSize = 0u;
+  std::uint32_t requestedActiveSlab = 0u;
+  std::uint32_t minSize = 0u;
+  bool slabsValid = false;
+  std::uint64_t prevSlotSeq = 0ull;
+  std::uint64_t producerSeq = 0ull;
+  bool openChunkReferencesBuffer = false;
+  bool lastCommitUsedSharedRing = false;
+  std::uint32_t newSlab = 0u;
+  std::uint64_t switchChunkSeq = 0ull;
+  bool stampedOutgoing = false;
+};
+
+// @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag
+enum class PeDirectRingLeaseEffectTag : std::uint8_t {
+  None = 0u,
+  RejectConfigure = 1u,
+  ApplyConfigure = 2u,
+  StampRejected = 3u,
+  WriteSlabStamp = 4u,
+};
+
+// @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect
+struct PeDirectRingLeaseEffect {
+  PeDirectRingLeaseEffectTag tag = PeDirectRingLeaseEffectTag::None;
+  std::uint32_t slabIndex = 0u;
+  std::uint64_t stampSeq = 0ull;
+};
+
+// @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult
+struct PeDirectRingLeaseStepResult {
+  PeDirectRingLeaseState next = {};
+  PeDirectRingLeaseEffect effect = {};
+};
+
+// @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease
+[[nodiscard]] inline constexpr PeDirectRingLeaseStepResult stepPeDirectRingLease(const PeDirectRingLeaseState& st, const PeDirectRingLeaseEvent& ev) noexcept {
+  switch ((ev).tag) {
+    case PeDirectRingLeaseEventTag::MarkProbed:
+      return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>(true), static_cast<bool>((st).enabled), static_cast<bool>((st).active), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>((st).activeSlabSwitchSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+    case PeDirectRingLeaseEventTag::NoteWritableLock: {
+      const auto nextWrites_0 = (((((st).priorWritableLocks) < (1ull))) ? ((static_cast<std::uint64_t>((st).priorWritableLocks) + static_cast<std::uint64_t>(1ull))) : ((st).priorWritableLocks));
+      return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>((st).enabled), static_cast<bool>((st).active), static_cast<std::uint32_t>(nextWrites_0), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>((st).activeSlabSwitchSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+    }
+    case PeDirectRingLeaseEventTag::Configure: {
+      if (((((((((ev).slabSize) < ((ev).minSize))) || ((!((ev).slabsValid))))) || ((((ev).slabCount) == (0ull))))) || ((((ev).slabCount) > (32ull)))) {
+        return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::RejectConfigure, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+      } else {
+        const auto clampedActive_0 = (((((ev).requestedActiveSlab) < ((ev).slabCount))) ? ((ev).requestedActiveSlab) : (0ull));
+        return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>(true), static_cast<bool>(true), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((ev).slabCount), static_cast<std::uint32_t>((ev).slabSize), static_cast<std::uint32_t>(clampedActive_0), static_cast<std::uint64_t>(0ull)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::ApplyConfigure, static_cast<std::uint32_t>(clampedActive_0), static_cast<std::uint64_t>(0ull)}};
+      }
+    }
+    case PeDirectRingLeaseEventTag::StampOutgoing: {
+      if (((!((st).active))) || ((((st).activeSlab) >= ((st).slabCount)))) {
+        return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::StampRejected, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+      } else {
+        const auto pendingInOpenChunk_0 = (((ev).openChunkReferencesBuffer) || ((((st).activeSlabSwitchSeq) > ((ev).producerSeq))));
+        const auto stamped_1 = directRingOutgoingSlabStampSeq((ev).prevSlotSeq, (ev).producerSeq, pendingInOpenChunk_0, (ev).lastCommitUsedSharedRing);
+        return PeDirectRingLeaseStepResult{st, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::WriteSlabStamp, static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>(stamped_1)}};
+      }
+    }
+    case PeDirectRingLeaseEventTag::CommitSlabSwitch:
+      return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>((st).enabled), static_cast<bool>(true), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((ev).newSlab), static_cast<std::uint64_t>((ev).switchChunkSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+    case PeDirectRingLeaseEventTag::ExitToFallback: {
+      const auto nextEnabled_0 = (((((st).active) && ((!((ev).stampedOutgoing))))) ? (false) : ((st).enabled));
+      return PeDirectRingLeaseStepResult{PeDirectRingLeaseState{static_cast<bool>((st).probed), static_cast<bool>(nextEnabled_0), static_cast<bool>(false), static_cast<std::uint32_t>((st).priorWritableLocks), static_cast<std::uint32_t>((st).slabCount), static_cast<std::uint32_t>((st).slabSize), static_cast<std::uint32_t>((st).activeSlab), static_cast<std::uint64_t>((st).activeSlabSwitchSeq)}, PeDirectRingLeaseEffect{PeDirectRingLeaseEffectTag::None, static_cast<std::uint32_t>(0ull), static_cast<std::uint64_t>(0ull)}};
+    }
+    default:
+      return PeDirectRingLeaseStepResult{};
+  }
+}
+
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
 [[nodiscard]] inline constexpr PeDynamicMirrorLockPlan planPeDynamicMirrorLock(bool alreadyMirrored, std::uint32_t pool, std::uint32_t usage, bool sizeOk, bool sharedUploadReady, std::uint32_t sanitizedLockFlags) noexcept {
   const auto eligible_0 = ((((((((pool) == (0u))) && (((((usage) & (512u))) != (0u))))) && (sizeOk))) && (sharedUploadReady));

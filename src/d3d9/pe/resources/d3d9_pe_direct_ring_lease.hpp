@@ -5,10 +5,12 @@
 
 #include "dxmt9/device_c.h"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
+#include "wire/d3d9_formal_fsm.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <span>
 
@@ -21,99 +23,215 @@ struct DirectRingClockSnapshot {
   bool lastCommitUsedSharedRing = false;
 };
 
-struct PeDirectRingSlabLease {
-  bool probed = false;
-  bool enabled = false;
-  bool active = false;
-  std::uint32_t priorWritableLocks = 0u;
-  std::uint32_t slabCount = 0u;
-  std::uint32_t slabSize = 0u;
-  std::uint32_t activeSlab = 0u;
-  std::uint64_t activeSlabSwitchSeq = 0u;
+// Pure Lean FSM model binding (`R-VERIF-22.7`) over `stepPeDirectRingLease`.
+// Missing any effect handler fails `EffectHandlerFor` at compile time, and
+// adding a new enumerator to `PeDirectRingLeaseEffectTag` fails `-Werror=switch`.
+struct PeDirectRingLeaseModel {
+  using State = dxmt9::d3d9::generated::PeDirectRingLeaseState;
+  using Event = dxmt9::d3d9::generated::PeDirectRingLeaseEvent;
+  using EventTag = dxmt9::d3d9::generated::PeDirectRingLeaseEventTag;
+  using Effect = dxmt9::d3d9::generated::PeDirectRingLeaseEffect;
+  using EffectTag = dxmt9::d3d9::generated::PeDirectRingLeaseEffectTag;
+  using StepResult = dxmt9::d3d9::generated::PeDirectRingLeaseStepResult;
+
+  template <typename Ops>
+  static constexpr bool Handles =
+      requires(Ops& ops, std::uint32_t slabIndex, dxmt9::formal::ProducerSeq stampSeq) {
+        { ops.onNone() } noexcept -> std::same_as<bool>;
+        { ops.onRejectConfigure() } noexcept -> std::same_as<bool>;
+        { ops.onApplyConfigure() } noexcept -> std::same_as<bool>;
+        { ops.onStampRejected() } noexcept -> std::same_as<bool>;
+        { ops.onWriteSlabStamp(slabIndex, stampSeq) } noexcept -> std::same_as<bool>;
+      };
+
+  [[nodiscard]] [[gnu::always_inline]] static inline constexpr StepResult step(
+      const State& state, const Event& event) noexcept {
+    return dxmt9::d3d9::generated::stepPeDirectRingLease(state, event);
+  }
+
+  template <typename Ops>
+    requires Handles<Ops>
+  [[gnu::always_inline]] static inline constexpr bool dispatchEffect(const Effect& effect,
+                                                                     Ops& ops) noexcept {
+    switch (effect.tag) {
+      case EffectTag::None:
+        return ops.onNone();
+      case EffectTag::RejectConfigure:
+        return ops.onRejectConfigure();
+      case EffectTag::ApplyConfigure:
+        return ops.onApplyConfigure();
+      case EffectTag::StampRejected:
+        return ops.onStampRejected();
+      case EffectTag::WriteSlabStamp:
+        return ops.onWriteSlabStamp(effect.slabIndex, dxmt9::formal::ProducerSeq{effect.stampSeq});
+    }
+    __builtin_unreachable();
+  }
+};
+
+struct PeDirectRingSlabStorageOps {
   std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabPtrs{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
 
-  void noteWritableLock() noexcept {
-    if (priorWritableLocks < dxmt9::d3d9::generated::kPeDirectRingWarmupWrites) {
-      ++priorWritableLocks;
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onNone() noexcept { return true; }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onRejectConfigure() noexcept {
+    return false;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onApplyConfigure() noexcept {
+    return true;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onStampRejected() noexcept {
+    return false;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool onWriteSlabStamp(
+      std::uint32_t slabIndex, dxmt9::formal::ProducerSeq stampSeq) noexcept {
+    if (slabIndex >= slabLastProducerSeq.size()) {
+      return false;
     }
+    slabLastProducerSeq[slabIndex] = stampSeq.raw();
+    return true;
+  }
+};
+
+static_assert(dxmt9::formal::EffectHandlerFor<PeDirectRingSlabStorageOps, PeDirectRingLeaseModel>);
+
+class PeDirectRingSlabLease {
+public:
+  using Event = PeDirectRingLeaseModel::Event;
+  using EventTag = PeDirectRingLeaseModel::EventTag;
+
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool isProbed() const noexcept {
+    return fsm_.state().probed;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool isEnabled() const noexcept {
+    return fsm_.state().enabled;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr bool isActive() const noexcept {
+    return fsm_.state().active;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr std::uint32_t priorWritableLocks()
+      const noexcept {
+    return fsm_.state().priorWritableLocks;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr std::uint32_t slabCount() const noexcept {
+    return fsm_.state().slabCount;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr std::uint32_t slabSize() const noexcept {
+    return fsm_.state().slabSize;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr std::uint32_t activeSlab() const noexcept {
+    return fsm_.state().activeSlab;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr std::uint64_t activeSlabSwitchSeq()
+      const noexcept {
+    return fsm_.state().activeSlabSwitchSeq;
+  }
+  [[nodiscard]] [[gnu::always_inline]] inline constexpr const std::array<
+      std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS>&
+  slabLastProducerSeq() const noexcept {
+    return fsm_.ops().slabLastProducerSeq;
+  }
+
+  [[gnu::always_inline]] inline constexpr void markProbed() noexcept {
+    (void)fsm_.dispatch(Event{.tag = EventTag::MarkProbed});
+  }
+
+  [[gnu::always_inline]] inline constexpr void noteWritableLock() noexcept {
+    (void)fsm_.dispatch(Event{.tag = EventTag::NoteWritableLock});
   }
 
   [[nodiscard]] [[gnu::always_inline]] inline bool canUseSlab(
       std::uint32_t slabIndex, std::uint32_t minSize) const noexcept {
-    return slabIndex < slabCount && slabPtrs[slabIndex] != nullptr && slabSize >= minSize;
+    const auto& st = fsm_.state();
+    return slabIndex < st.slabCount && fsm_.ops().slabPtrs[slabIndex] != nullptr &&
+           st.slabSize >= minSize;
   }
 
   [[nodiscard]] [[gnu::always_inline]] inline void* slabBase(
       std::uint32_t slabIndex) const noexcept {
-    return slabIndex < slabCount ? slabPtrs[slabIndex] : nullptr;
+    return slabIndex < fsm_.state().slabCount ? fsm_.ops().slabPtrs[slabIndex] : nullptr;
   }
 
   [[nodiscard]] [[gnu::always_inline]] inline bool canUseActiveSlab(
       std::uint32_t minSize) const noexcept {
-    return active && canUseSlab(activeSlab, minSize);
+    const auto& st = fsm_.state();
+    return st.active && canUseSlab(st.activeSlab, minSize);
   }
 
   [[nodiscard]] [[gnu::always_inline]] inline void* activeSlabBase() const noexcept {
-    return slabBase(activeSlab);
+    return slabBase(fsm_.state().activeSlab);
   }
 
   [[nodiscard]] [[gnu::always_inline]] inline bool canReadActiveRange(
       std::uint32_t offset, std::uint32_t size) const noexcept {
-    return active && activeSlab < slabCount && slabPtrs[activeSlab] != nullptr &&
-           offset <= slabSize && size <= slabSize - offset;
+    const auto& st = fsm_.state();
+    return st.active && st.activeSlab < st.slabCount &&
+           fsm_.ops().slabPtrs[st.activeSlab] != nullptr && offset <= st.slabSize &&
+           size <= st.slabSize - offset;
   }
 
   bool configureFromDesc(const D9CBufferDirectRingDesc& ringDesc, std::uint32_t minSize) noexcept {
-    if (ringDesc.slabSize < minSize ||
-        !dxmt9::d3d9::directRingSlabsFitClient(ringDesc.slabAddrs, ringDesc.slabCount,
-                                               ringDesc.slabSize)) {
+    const bool slabsValid = dxmt9::d3d9::directRingSlabsFitClient(
+        ringDesc.slabAddrs, ringDesc.slabCount, ringDesc.slabSize);
+    const bool accepted = fsm_.dispatch(Event{
+        .tag = EventTag::Configure,
+        .slabCount = ringDesc.slabCount,
+        .slabSize = ringDesc.slabSize,
+        .requestedActiveSlab = ringDesc.activeSlab,
+        .minSize = minSize,
+        .slabsValid = slabsValid,
+    });
+    if (!accepted) {
       return false;
     }
-    slabPtrs.fill(nullptr);
+    auto& storage = fsm_.ops();
+    storage.slabPtrs.fill(nullptr);
     for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
-      slabPtrs[i] = reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
+      storage.slabPtrs[i] =
+          reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
     }
-    enabled = true;
-    active = true;
-    slabCount = ringDesc.slabCount;
-    slabSize = ringDesc.slabSize;
-    activeSlab = ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
-    activeSlabSwitchSeq = 0u;
-    slabLastProducerSeq.fill(0u);
+    storage.slabLastProducerSeq.fill(0u);
     return true;
   }
 
   bool stampOutgoingSlab(const DirectRingClockSnapshot& clock) noexcept {
-    if (!active || activeSlab >= slabCount) {
-      return false;
-    }
-    const bool pendingInOpenChunk =
-        clock.openChunkReferencesBuffer || activeSlabSwitchSeq > clock.producerSeq;
-    auto& slotSeq = slabLastProducerSeq[activeSlab];
-    slotSeq = dxmt9::d3d9::generated::directRingOutgoingSlabStampSeq(
-        slotSeq, clock.producerSeq, pendingInOpenChunk, clock.lastCommitUsedSharedRing);
-    return true;
+    const auto& st = fsm_.state();
+    const std::uint64_t prevSlotSeq = st.activeSlab < fsm_.ops().slabLastProducerSeq.size()
+                                          ? fsm_.ops().slabLastProducerSeq[st.activeSlab]
+                                          : 0u;
+    return fsm_.dispatch(Event{
+        .tag = EventTag::StampOutgoing,
+        .prevSlotSeq = prevSlotSeq,
+        .producerSeq = clock.producerSeq,
+        .openChunkReferencesBuffer = clock.openChunkReferencesBuffer,
+        .lastCommitUsedSharedRing = clock.lastCommitUsedSharedRing,
+    });
   }
 
   [[nodiscard]] std::uint32_t selectRetiredSlab(
       const DirectRingClockSnapshot& clock) const noexcept {
-    return chooseRetiredSlab({slabLastProducerSeq.data(), slabCount}, activeSlab, active,
-                             clock.completedProducerSeq);
+    const auto& st = fsm_.state();
+    return chooseRetiredSlab({fsm_.ops().slabLastProducerSeq.data(), st.slabCount}, st.activeSlab,
+                             st.active, clock.completedProducerSeq);
   }
 
   void commitSlabSwitch(std::uint32_t newSlab, std::uint64_t switchChunkSeq) noexcept {
-    activeSlab = newSlab;
-    activeSlabSwitchSeq = switchChunkSeq;
-    active = true;
+    (void)fsm_.dispatch(Event{
+        .tag = EventTag::CommitSlabSwitch,
+        .newSlab = newSlab,
+        .switchChunkSeq = switchChunkSeq,
+    });
   }
 
   void exitToFallback(bool stampedOutgoing) noexcept {
-    if (active && !stampedOutgoing) {
-      enabled = false;
-    }
-    active = false;
+    (void)fsm_.dispatch(Event{
+        .tag = EventTag::ExitToFallback,
+        .stampedOutgoing = stampedOutgoing,
+    });
   }
+
+private:
+  dxmt9::formal::FormalFsm<PeDirectRingLeaseModel, PeDirectRingSlabStorageOps> fsm_{};
 };
 
 }  // namespace dxmt9::d3d9::pe

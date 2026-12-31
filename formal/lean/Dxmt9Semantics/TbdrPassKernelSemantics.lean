@@ -1410,4 +1410,83 @@ theorem in_pass_clear_guard_blocks_occlusion_and_fused
   unfold canEmitInPassClearGuard
   rcases hBad with h | h | h | h <;> simp [h]
 
+/-! ### Pilot 2: Typed Input Structs & Closed Return Enum (`R-VERIF-22.5`) -/
+
+inductive ClearLoweringAction where
+  | coalesceLoadAction
+  | closeAndCoalesce
+  | inPassClearDraw
+  | closeAndImmediateClear
+  deriving DecidableEq, Repr, BEq
+
+def ClearLoweringAction.toNat : ClearLoweringAction → Nat
+  | .coalesceLoadAction => 0
+  | .closeAndCoalesce => 1
+  | .inPassClearDraw => 2
+  | .closeAndImmediateClear => 3
+
+structure InPassClearGuardInput where
+  tbdr : Bool := false
+  passOpen : Bool := false
+  fusedSubpassActive : Bool := false
+  hasActiveOcclusion : Bool := false
+  validAspectMask : Bool := false
+  colorOk : Bool := false
+  depthOk : Bool := false
+  stencilOk : Bool := false
+  noReadOnlyDsConflict : Bool := false
+  noMixedSrgbConflict : Bool := false
+  deriving DecidableEq, Repr, BEq
+
+structure ClearLoweringInput where
+  tbdr : Bool := false
+  passOpen : Bool := false
+  fullCover : Bool := false
+  preservesUncleared : Bool := false
+  requestedAspects : Nat := 0
+  backingPresentAspects : Nat := 0
+  openLiveAspects : Nat := 0
+  canInPassDraw : Bool := false
+  deriving DecidableEq, Repr, BEq
+
+def canEmitInPassClearGuardTyped (input : InPassClearGuardInput) : Bool :=
+  canEmitInPassClearGuard input.tbdr input.passOpen input.fusedSubpassActive
+    input.hasActiveOcclusion input.validAspectMask input.colorOk input.depthOk
+    input.stencilOk input.noReadOnlyDsConflict input.noMixedSrgbConflict
+
+def decideClearLoweringActionTyped (input : ClearLoweringInput) : ClearLoweringAction :=
+  let validReq := input.requestedAspects != 0 && input.requestedAspects <= 7
+  let validCoalesce :=
+    input.fullCover && input.preservesUncleared && validReq &&
+    ((input.requestedAspects &&& input.backingPresentAspects) == input.requestedAspects)
+  let overwritesAllOpen :=
+    validCoalesce && ((input.openLiveAspects &&& input.requestedAspects) == input.openLiveAspects)
+  if !input.passOpen then
+    if validCoalesce then .coalesceLoadAction else .closeAndImmediateClear
+  else if input.tbdr && overwritesAllOpen then .closeAndCoalesce
+  else if input.tbdr && input.canInPassDraw && validReq then .inPassClearDraw
+  else if validCoalesce then .closeAndCoalesce
+  else .closeAndImmediateClear
+
+theorem canEmitInPassClearGuardTyped_eq (input : InPassClearGuardInput) :
+    canEmitInPassClearGuardTyped input =
+    canEmitInPassClearGuard input.tbdr input.passOpen input.fusedSubpassActive
+      input.hasActiveOcclusion input.validAspectMask input.colorOk input.depthOk
+      input.stencilOk input.noReadOnlyDsConflict input.noMixedSrgbConflict := rfl
+
+theorem decideClearLoweringActionTyped_toNat_eq (input : ClearLoweringInput) :
+    (decideClearLoweringActionTyped input).toNat =
+    decideClearLoweringActionOrd input.tbdr input.passOpen input.fullCover
+      input.preservesUncleared input.requestedAspects input.backingPresentAspects
+      input.openLiveAspects input.canInPassDraw := by
+  unfold decideClearLoweringActionTyped decideClearLoweringActionOrd
+  dsimp only
+  split
+  · split <;> rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · split <;> rfl
+
 end Dxmt9Semantics.TbdrPassKernel

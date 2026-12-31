@@ -1140,30 +1140,32 @@ def emitTbdrPassTablesHeader : String :=
          requestedAspects : "std::uint8_t", backingPresentAspects : "std::uint8_t",
          clearRectCount : "std::uint32_t") -> "std::uint8_t"
     , ""
-    , "enum class ClearLoweringAction : std::uint8_t {"
-    , "  CoalesceLoadAction = 0u,"
-    , "  CloseAndCoalesce = 1u,"
-    , "  InPassClearDraw = 2u,"
-    , "  CloseAndImmediateClear = 3u,"
-    , "};"
+    , dxmt9_cpp_enum% Dxmt9Semantics.TbdrPassKernel.ClearLoweringAction
+        as "ClearLoweringAction"
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Semantics.TbdrPassKernel.InPassClearGuardInput
+        as "InPassClearGuardInput"
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Semantics.TbdrPassKernel.ClearLoweringInput
+        as "ClearLoweringInput"
+        (requestedAspects : "std::uint8_t" = "0u",
+         backingPresentAspects : "std::uint8_t" = "0u",
+         openLiveAspects : "std::uint8_t" = "0u")
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.clearCoversFullAttachment
         as "clearCoversFullAttachment"
         (rectCount : "std::uint32_t", anyRectCoversFull : "bool",
          viewportCovers : "bool", scissorEnabled : "bool", scissorCovers : "bool") -> "bool"
     , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.canEmitInPassClearGuard
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.canEmitInPassClearGuardTyped
         as "canEmitInPassClearGuard"
-        (tbdr : "bool", passOpen : "bool", fusedSubpassActive : "bool",
-         hasActiveOcclusion : "bool", validAspectMask : "bool",
-         colorOk : "bool", depthOk : "bool", stencilOk : "bool",
-         noReadOnlyDsConflict : "bool", noMixedSrgbConflict : "bool") -> "bool"
+        (input : "const InPassClearGuardInput&") -> "bool"
     , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.decideClearLoweringActionOrd
+    , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.decideClearLoweringActionTyped
         as "decideClearLoweringAction"
-        (tbdr : "bool", passOpen : "bool", fullCover : "bool", preservesUncleared : "bool",
-         requestedAspects : "std::uint8_t", backingPresentAspects : "std::uint8_t",
-         openLiveAspects : "std::uint8_t", canInPassDraw : "bool") -> "std::uint8_t"
+        (input : "const ClearLoweringInput&") -> "ClearLoweringAction"
+        auto_enums (Dxmt9Semantics.TbdrPassKernel.ClearLoweringAction => "ClearLoweringAction")
+        default "ClearLoweringAction::CloseAndImmediateClear"
     , ""
     , dxmt9_cpp_fn% Dxmt9Semantics.TbdrPassKernel.lookaheadTailShouldFlushPendingClear
         as "lookaheadTailShouldFlushPendingClear"

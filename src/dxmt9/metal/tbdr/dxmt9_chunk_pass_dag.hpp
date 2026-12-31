@@ -1456,14 +1456,29 @@ public:
               !wantColor ||
               !(st.openSrgbWrite && (st.preexistingOpen ? initialState.openColorHasMixedSrgb
                                                         : facts.hasMixedSrgbCapability));
-          const bool canInPass = generated::canEmitInPassClearGuard(
-              inPassClearSupported, st.passOpen && st.activePassEventIndex != kInvalidIndex, false,
-              hasActiveOcclusion(), clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk,
-              depthOk, stencilOk, noReadOnlyDs, noMixedSrgb);
-          const auto action =
-              static_cast<generated::ClearLoweringAction>(generated::decideClearLoweringAction(
-                  inPassClearSupported, st.passOpen, fullCover, facts.preservesUnclearedAspects,
-                  facts.requestedAspects, facts.backingPresentAspects, openLiveAspects, canInPass));
+          const bool canInPass =
+              generated::canEmitInPassClearGuard(generated::InPassClearGuardInput{
+                  .tbdr = inPassClearSupported,
+                  .passOpen = st.passOpen && st.activePassEventIndex != kInvalidIndex,
+                  .fusedSubpassActive = false,
+                  .hasActiveOcclusion = hasActiveOcclusion(),
+                  .validAspectMask = clear.flags != 0u && (clear.flags & ~7u) == 0u,
+                  .colorOk = colorOk,
+                  .depthOk = depthOk,
+                  .stencilOk = stencilOk,
+                  .noReadOnlyDsConflict = noReadOnlyDs,
+                  .noMixedSrgbConflict = noMixedSrgb,
+              });
+          const auto action = generated::decideClearLoweringAction(generated::ClearLoweringInput{
+              .tbdr = inPassClearSupported,
+              .passOpen = st.passOpen,
+              .fullCover = fullCover,
+              .preservesUncleared = facts.preservesUnclearedAspects,
+              .requestedAspects = facts.requestedAspects,
+              .backingPresentAspects = facts.backingPresentAspects,
+              .openLiveAspects = openLiveAspects,
+              .canInPassDraw = canInPass,
+          });
           if (action == generated::ClearLoweringAction::InPassClearDraw) {
             auto& passEv = events_[st.activePassEventIndex];
             passEv.hasInPassClear = true;

@@ -311,7 +311,7 @@ DXMT9_PE_EFFECT_RING_PAYLOAD_ATTR DXMT9_PE_NV_NOINLINE_ATTR
                              (cachedDesc.usage & D3DUSAGE_DYNAMIC) != 0u && bufSize > 0u &&
                              bufSize <= kPeDirectAndMirrorMaxBytes && effectiveSize > 0u &&
                              off <= bufSize && effectiveSize <= bufSize - off;
-  if (!dynamicSizeOk || !state.directRing.enabled || !state.directRing.active) {
+  if (!dynamicSizeOk || !state.directRing.isEnabled() || !state.directRing.isActive()) {
     return Outcome::needsFallback(Fallback::NeedsProbeOrSlowPath);
   }
 
@@ -565,19 +565,19 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
   // even when D3DUSAGE_WRITEONLY is omitted.
   if (dynamicSizeOk && recorder != nullptr && wireObject.valid()) {
     const bool wantsDirectProbe = dxmt9::d3d9::generated::shouldProbePeDirectRing(
-        state.directRing.probed, static_cast<std::uint32_t>(flags),
-        state.directRing.priorWritableLocks);
+        state.directRing.isProbed(), static_cast<std::uint32_t>(flags),
+        state.directRing.priorWritableLocks());
     const bool needSeqs =
         wantsDirectProbe ||
-        (state.directRing.enabled && (lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ||
-                                      lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
+        (state.directRing.isEnabled() && (lockIntent == dxmt9::d3d9::BufferLockIntent::Discard ||
+                                          lockIntent == dxmt9::d3d9::BufferLockIntent::SyncWrite));
     dxmt9::d3d9::pe::DirectRingClockSnapshot directRingClock{};
     bool haveSeqs =
         needSeqs ? recorder->QueryDirectRingCommandSeqsForChild(wireObject, directRingClock) : true;
     if (wantsDirectProbe && haveSeqs) {
       bool canProbe = true;
       bool flushedForProbe = false;
-      if (state.validEnd > 0u || state.directRing.priorWritableLocks > 0u) {
+      if (state.validEnd > 0u || state.directRing.priorWritableLocks() > 0u) {
         const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
         if (FAILED(stagedFlushHr)) {
           canProbe = false;
@@ -586,19 +586,19 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
         }
       }
       if (canProbe) {
-        state.directRing.probed = true;
+        state.directRing.markProbed();
         D9CBufferDirectRingDesc ringDesc{};
         if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc)))) {
           (void)state.directRing.configureFromDesc(ringDesc, desc.size);
-          if (flushedForProbe && state.directRing.enabled) {
+          if (flushedForProbe && state.directRing.isEnabled()) {
             haveSeqs = recorder->QueryDirectRingCommandSeqsForChild(wireObject, directRingClock);
           }
         }
       }
     }
     const auto directAction = dxmt9::d3d9::generated::planPeDirectRingLock(
-        desc.pool, desc.usage, dynamicSizeOk, state.directRing.enabled, state.directRing.active,
-        static_cast<std::uint32_t>(flags));
+        desc.pool, desc.usage, dynamicSizeOk, state.directRing.isEnabled(),
+        state.directRing.isActive(), static_cast<std::uint32_t>(flags));
     switch (directAction) {
       case dxmt9::d3d9::generated::PeDirectRingLockAction::ReadActiveSlab:
         if (state.directRing.canUseActiveSlab(desc.size)) {
@@ -890,7 +890,7 @@ DXMT9_PE_SYNC_COLD_ATTR [[nodiscard]] static HRESULT lockPeBufferSlow(
                 : backendSize;
   const HRESULT lockHr = hr32(dxmt9c_buffer_lock(buffer, backendOff, backendSize, pp, flags));
   if (SUCCEEDED(lockHr)) {
-    if ((flags & D3DLOCK_DISCARD) && state.directRing.active) {
+    if ((flags & D3DLOCK_DISCARD) && state.directRing.isActive()) {
       // A synchronous DISCARD can rotate to a backend-only allocation.
       // Without a sampled producer sequence the old slabs cannot be reused.
       state.directRing.exitToFallback(stampedActiveDirectSlab);

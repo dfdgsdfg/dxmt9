@@ -83,6 +83,7 @@ struct TbdrBarrierSyncDecision {
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.ClearLoweringAction
 enum class ClearLoweringAction : std::uint8_t {
   CoalesceLoadAction = 0u,
   CloseAndCoalesce = 1u,
@@ -90,38 +91,64 @@ enum class ClearLoweringAction : std::uint8_t {
   CloseAndImmediateClear = 3u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.InPassClearGuardInput
+struct InPassClearGuardInput {
+  bool tbdr = false;
+  bool passOpen = false;
+  bool fusedSubpassActive = false;
+  bool hasActiveOcclusion = false;
+  bool validAspectMask = false;
+  bool colorOk = false;
+  bool depthOk = false;
+  bool stencilOk = false;
+  bool noReadOnlyDsConflict = false;
+  bool noMixedSrgbConflict = false;
+};
+
+// @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.ClearLoweringInput
+struct ClearLoweringInput {
+  bool tbdr = false;
+  bool passOpen = false;
+  bool fullCover = false;
+  bool preservesUncleared = false;
+  std::uint8_t requestedAspects = 0u;
+  std::uint8_t backingPresentAspects = 0u;
+  std::uint8_t openLiveAspects = 0u;
+  bool canInPassDraw = false;
+};
+
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.clearCoversFullAttachment
 [[nodiscard]] inline constexpr bool clearCoversFullAttachment(std::uint32_t rectCount, bool anyRectCoversFull, bool viewportCovers, bool scissorEnabled, bool scissorCovers) noexcept {
   return ((((((((rectCount) == (0u))) || (anyRectCoversFull))) && (viewportCovers))) && ((((!(scissorEnabled))) || (scissorCovers))));
 }
 
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.canEmitInPassClearGuard
-[[nodiscard]] inline constexpr bool canEmitInPassClearGuard(bool tbdr, bool passOpen, bool fusedSubpassActive, bool hasActiveOcclusion, bool validAspectMask, bool colorOk, bool depthOk, bool stencilOk, bool noReadOnlyDsConflict, bool noMixedSrgbConflict) noexcept {
-  return ((((((((((((((((((tbdr) && (passOpen))) && ((!(fusedSubpassActive))))) && ((!(hasActiveOcclusion))))) && (validAspectMask))) && (colorOk))) && (depthOk))) && (stencilOk))) && (noReadOnlyDsConflict))) && (noMixedSrgbConflict));
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.canEmitInPassClearGuardTyped
+[[nodiscard]] inline constexpr bool canEmitInPassClearGuard(const InPassClearGuardInput& input) noexcept {
+  return (((((((((((((((((((input).tbdr) && ((input).passOpen))) && ((!((input).fusedSubpassActive))))) && ((!((input).hasActiveOcclusion))))) && ((input).validAspectMask))) && ((input).colorOk))) && ((input).depthOk))) && ((input).stencilOk))) && ((input).noReadOnlyDsConflict))) && ((input).noMixedSrgbConflict));
 }
 
-// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.decideClearLoweringActionOrd
-[[nodiscard]] inline constexpr std::uint8_t decideClearLoweringAction(bool tbdr, bool passOpen, bool fullCover, bool preservesUncleared, std::uint8_t requestedAspects, std::uint8_t backingPresentAspects, std::uint8_t openLiveAspects, bool canInPassDraw) noexcept {
-  const auto validReq_0 = ((((requestedAspects) != (0u))) && (((requestedAspects) <= (7u))));
-  const auto validCoalesce_1 = ((((((fullCover) && (preservesUncleared))) && (validReq_0))) && (((((requestedAspects) & (backingPresentAspects))) == (requestedAspects))));
-  const auto overwritesAllOpen_2 = ((validCoalesce_1) && (((((openLiveAspects) & (requestedAspects))) == (openLiveAspects))));
-  if (!(passOpen)) {
+// @lean-extracted: Dxmt9Semantics.TbdrPassKernel.decideClearLoweringActionTyped
+[[nodiscard]] inline constexpr ClearLoweringAction decideClearLoweringAction(const ClearLoweringInput& input) noexcept {
+  const auto validReq_0 = (((((input).requestedAspects) != (0u))) && ((((input).requestedAspects) <= (7u))));
+  const auto validCoalesce_1 = (((((((input).fullCover) && ((input).preservesUncleared))) && (validReq_0))) && ((((((input).requestedAspects) & ((input).backingPresentAspects))) == ((input).requestedAspects))));
+  const auto overwritesAllOpen_2 = ((validCoalesce_1) && ((((((input).openLiveAspects) & ((input).requestedAspects))) == ((input).openLiveAspects))));
+  if (!((input).passOpen)) {
     if (validCoalesce_1) {
-      return static_cast<std::uint8_t>(0u);
+      return ClearLoweringAction::CoalesceLoadAction;
     } else {
-      return static_cast<std::uint8_t>(3u);
+      return ClearLoweringAction::CloseAndImmediateClear;
     }
   } else {
-    if ((tbdr) && (overwritesAllOpen_2)) {
-      return static_cast<std::uint8_t>(1u);
+    if (((input).tbdr) && (overwritesAllOpen_2)) {
+      return ClearLoweringAction::CloseAndCoalesce;
     } else {
-      if ((((tbdr) && (canInPassDraw))) && (validReq_0)) {
-        return static_cast<std::uint8_t>(2u);
+      if (((((input).tbdr) && ((input).canInPassDraw))) && (validReq_0)) {
+        return ClearLoweringAction::InPassClearDraw;
       } else {
         if (validCoalesce_1) {
-          return static_cast<std::uint8_t>(1u);
+          return ClearLoweringAction::CloseAndCoalesce;
         } else {
-          return static_cast<std::uint8_t>(3u);
+          return ClearLoweringAction::CloseAndImmediateClear;
         }
       }
     }

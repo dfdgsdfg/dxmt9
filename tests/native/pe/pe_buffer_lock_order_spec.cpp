@@ -419,7 +419,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
     PeDirectRingSlabLease lease{};
     auto badSize = makeValidDesc();
     check(!lease.configureFromDesc(badSize, 65u), "undersized slabSize rejected");
-    check(!lease.enabled && !lease.active, "failed configure leaves lease disabled");
+    check(!lease.isEnabled() && !lease.isActive(), "failed configure leaves lease disabled");
 
     auto badZeroCount = makeValidDesc();
     badZeroCount.slabCount = 0u;
@@ -436,8 +436,8 @@ void testPeDirectRingSlabLeaseLifecycle() {
     auto valid = makeValidDesc();
     valid.activeSlab = 99u;
     check(lease.configureFromDesc(valid, 64u), "valid 3-slab descriptor accepted");
-    check(lease.enabled && lease.active, "configured lease is enabled and active");
-    check(lease.activeSlab == 0u, "out-of-range activeSlab clamps to 0");
+    check(lease.isEnabled() && lease.isActive(), "configured lease is enabled and active");
+    check(lease.activeSlab() == 0u, "out-of-range activeSlab clamps to 0");
     check(lease.canUseActiveSlab(64u) && !lease.canUseActiveSlab(65u),
           "canUseActiveSlab enforces minSize");
     check(lease.activeSlabBase() == slab0.data(), "activeSlabBase returns slab 0");
@@ -459,7 +459,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
         .lastCommitUsedSharedRing = true,
     };
     check(lease.stampOutgoingSlab(clock), "active lease stamps outgoing slab");
-    check(lease.slabLastProducerSeq[0] == 10u,
+    check(lease.slabLastProducerSeq()[0] == 10u,
           "unreferenced shared commit stamps exact producerSeq");
     const auto retired = lease.selectRetiredSlab(clock);
     check(retired == 1u, "selectRetiredSlab picks next retired slab");
@@ -486,7 +486,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
               .completedProducerSeq = 9u,
               .openChunkReferencesBuffer = false,
               .lastCommitUsedSharedRing = true,
-          }) == lease.slabCount,
+          }) == lease.slabCount(),
           "selectRetiredSlab returns slabCount when all slabs are in flight");
     check(lease.selectRetiredSlab(DirectRingClockSnapshot{
               .producerSeq = 10u,
@@ -508,7 +508,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
               .lastCommitUsedSharedRing = true,
           }),
           "stamp with open-chunk ref");
-    check(lease.slabLastProducerSeq[0] == 11u, "open-chunk ref stamps producerSeq + 1");
+    check(lease.slabLastProducerSeq()[0] == 11u, "open-chunk ref stamps producerSeq + 1");
 
     lease.commitSlabSwitch(1u, 10u);
     check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
@@ -518,7 +518,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
               .lastCommitUsedSharedRing = false,
           }),
           "stamp with non-shared last commit");
-    check(lease.slabLastProducerSeq[1] == 11u, "non-shared commit stamps producerSeq + 1");
+    check(lease.slabLastProducerSeq()[1] == 11u, "non-shared commit stamps producerSeq + 1");
   }
 
   // 4. TLC counterexample regression: activeSlabSwitchSeq > producerSeq must stamp + 1.
@@ -526,7 +526,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
     PeDirectRingSlabLease lease{};
     check(lease.configureFromDesc(makeValidDesc(), 64u), "configure succeeds");
     lease.commitSlabSwitch(1u, /*switchChunkSeq=*/11u);
-    check(lease.active && lease.activeSlab == 1u && lease.activeSlabSwitchSeq == 11u,
+    check(lease.isActive() && lease.activeSlab() == 1u && lease.activeSlabSwitchSeq() == 11u,
           "commitSlabSwitch records active slab and switch seq");
     check(lease.stampOutgoingSlab(DirectRingClockSnapshot{
               .producerSeq = 10u,
@@ -535,7 +535,7 @@ void testPeDirectRingSlabLeaseLifecycle() {
               .lastCommitUsedSharedRing = true,
           }),
           "stamp after uncommitted switch");
-    check(lease.slabLastProducerSeq[1] == 11u,
+    check(lease.slabLastProducerSeq()[1] == 11u,
           "activeSlabSwitchSeq > producerSeq stamps producerSeq + 1");
   }
 
@@ -544,17 +544,118 @@ void testPeDirectRingSlabLeaseLifecycle() {
     PeDirectRingSlabLease lease{};
     check(lease.configureFromDesc(makeValidDesc(), 64u), "configure succeeds");
     lease.exitToFallback(/*stampedOutgoing=*/true);
-    check(lease.enabled && !lease.active, "stamped fallback exit keeps enabled for later return");
+    check(lease.isEnabled() && !lease.isActive(),
+          "stamped fallback exit keeps enabled for later return");
     check(!lease.stampOutgoingSlab(DirectRingClockSnapshot{}),
           "inactive lease stampOutgoingSlab returns false");
     lease.exitToFallback(/*stampedOutgoing=*/false);
-    check(lease.enabled && !lease.active,
+    check(lease.isEnabled() && !lease.isActive(),
           "exitToFallback(false) while already inactive does not clear enabled");
 
     lease.commitSlabSwitch(0u, 12u);
     lease.exitToFallback(/*stampedOutgoing=*/false);
-    check(!lease.enabled && !lease.active,
+    check(!lease.isEnabled() && !lease.isActive(),
           "unstamped active exit permanently clears enabled and active");
+  }
+
+  // 6. Pilot 2: FormalFsm<PeDirectRingLeaseModel, MockOps> + concept/SeqId negative checks.
+  {
+    struct IncompleteLeaseOps {
+      bool onNone() noexcept { return true; }
+    };
+    static_assert(!dxmt9::d3d9::pe::PeDirectRingLeaseModel::Handles<IncompleteLeaseOps>);
+    static_assert(!dxmt9::formal::EffectHandlerFor<IncompleteLeaseOps,
+                                                   dxmt9::d3d9::pe::PeDirectRingLeaseModel>);
+    static_assert(
+        !std::is_convertible_v<dxmt9::formal::ProducerSeq, dxmt9::formal::CompletedProducerSeq>);
+    static_assert(!std::is_convertible_v<std::uint64_t, dxmt9::formal::ProducerSeq>);
+
+    struct RecordingLeaseOps {
+      std::uint32_t noneCount = 0u;
+      std::uint32_t rejectCfgCount = 0u;
+      std::uint32_t applyCfgCount = 0u;
+      std::uint32_t stampRejectCount = 0u;
+      std::uint32_t writeStampCount = 0u;
+      std::uint32_t lastSlab = 0u;
+      std::uint64_t lastStamp = 0u;
+
+      bool onNone() noexcept {
+        ++noneCount;
+        return true;
+      }
+      bool onRejectConfigure() noexcept {
+        ++rejectCfgCount;
+        return false;
+      }
+      bool onApplyConfigure() noexcept {
+        ++applyCfgCount;
+        return true;
+      }
+      bool onStampRejected() noexcept {
+        ++stampRejectCount;
+        return false;
+      }
+      bool onWriteSlabStamp(std::uint32_t slabIndex, dxmt9::formal::ProducerSeq stampSeq) noexcept {
+        ++writeStampCount;
+        lastSlab = slabIndex;
+        lastStamp = stampSeq.raw();
+        return true;
+      }
+    };
+    static_assert(dxmt9::formal::EffectHandlerFor<RecordingLeaseOps,
+                                                  dxmt9::d3d9::pe::PeDirectRingLeaseModel>);
+
+    using Model = dxmt9::d3d9::pe::PeDirectRingLeaseModel;
+    dxmt9::formal::FormalFsm<Model, RecordingLeaseOps> fsm{};
+    check(!fsm.dispatch(Model::Event{.tag = Model::EventTag::StampOutgoing}),
+          "MockOps rejects stamp before configure");
+    check(!fsm.dispatch(Model::Event{
+              .tag = Model::EventTag::Configure,
+              .slabCount = 0u,
+              .slabSize = 64u,
+              .minSize = 64u,
+              .slabsValid = true,
+          }),
+          "MockOps rejects zero-slab configure");
+    check(fsm.dispatch(Model::Event{.tag = Model::EventTag::NoteWritableLock}),
+          "MockOps records warmup write");
+    check(fsm.dispatch(Model::Event{.tag = Model::EventTag::NoteWritableLock}),
+          "MockOps saturates warmup write");
+    check(fsm.state().priorWritableLocks == 1u, "FSM saturates priorWritableLocks at 1");
+    check(fsm.dispatch(Model::Event{
+              .tag = Model::EventTag::Configure,
+              .slabCount = 3u,
+              .slabSize = 64u,
+              .requestedActiveSlab = 2u,
+              .minSize = 64u,
+              .slabsValid = true,
+          }),
+          "MockOps accepts valid configure");
+    check(fsm.dispatch(Model::Event{
+              .tag = Model::EventTag::CommitSlabSwitch,
+              .newSlab = 1u,
+              .switchChunkSeq = 25u,
+          }),
+          "MockOps commits switch");
+    check(fsm.dispatch(Model::Event{
+              .tag = Model::EventTag::StampOutgoing,
+              .prevSlotSeq = 0u,
+              .producerSeq = 20u,
+              .openChunkReferencesBuffer = false,
+              .lastCommitUsedSharedRing = true,
+          }),
+          "MockOps stamps outgoing slab after uncommitted switch");
+    check(fsm.dispatch(Model::Event{
+              .tag = Model::EventTag::ExitToFallback,
+              .stampedOutgoing = false,
+          }),
+          "MockOps exits unstamped");
+    check(!fsm.state().enabled && !fsm.state().active, "MockOps unstamped exit disables lease");
+    check(fsm.ops().noneCount == 4u && fsm.ops().rejectCfgCount == 1u &&
+              fsm.ops().applyCfgCount == 1u && fsm.ops().stampRejectCount == 1u &&
+              fsm.ops().writeStampCount == 1u && fsm.ops().lastSlab == 1u &&
+              fsm.ops().lastStamp == 21u,
+          "MockOps observed exact effect trace and stampSeq=21");
   }
 }
 

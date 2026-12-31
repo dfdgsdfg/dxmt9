@@ -1955,10 +1955,18 @@ InPassClearResult MetalDirectBackendOps::tryEmitInPassClear(DirectEncodeState& s
   const bool noReadOnlyDsConflict = !(wantDepth || wantStencil) || (activeHazardDsReadId_ == 0u);
   const bool noMixedSrgbConflict = !wantColor || !activeColorHasMixedSrgb_;
   const bool passOpenOk = renderPassOpen_ && static_cast<bool>(activeMetal4RenderEncoder_);
-  if (!generated::canEmitInPassClearGuard(
-          passLoweringMode_ == PassLoweringMode::Tbdr, passOpenOk, activeFusedSubpassActive_,
-          hasActiveOcclusionQuery() || activePassVisibilityCounting_, validAspects, colorOk,
-          depthOk, stencilOk, noReadOnlyDsConflict, noMixedSrgbConflict)) {
+  if (!generated::canEmitInPassClearGuard(generated::InPassClearGuardInput{
+          .tbdr = passLoweringMode_ == PassLoweringMode::Tbdr,
+          .passOpen = passOpenOk,
+          .fusedSubpassActive = activeFusedSubpassActive_,
+          .hasActiveOcclusion = hasActiveOcclusionQuery() || activePassVisibilityCounting_,
+          .validAspectMask = validAspects,
+          .colorOk = colorOk,
+          .depthOk = depthOk,
+          .stencilOk = stencilOk,
+          .noReadOnlyDsConflict = noReadOnlyDsConflict,
+          .noMixedSrgbConflict = noMixedSrgbConflict,
+      })) {
     return InPassClearResult::Declined;
   }
   const std::uint8_t actualClearedAspects = static_cast<std::uint8_t>(

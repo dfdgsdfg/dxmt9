@@ -675,15 +675,28 @@ struct DirectMetalEncoder::ChunkSession {
         const bool noReadOnlyDs = !(wantDepth || wantStencil) || !state_.openDsHazardReadOnly;
         const bool noMixedSrgb =
             !wantColor || !(state_.openPassSrgbWrite && state_.openColorHasMixedSrgb);
-        const bool canInPass = generated::canEmitInPassClearGuard(
-            inPassClearAllowed, state_.passOpen, false,
-            ops.hasActiveOcclusionQuery() || chunkHadInitialOcclusion,
-            clear.flags != 0u && (clear.flags & ~7u) == 0u, colorOk, depthOk, stencilOk,
-            noReadOnlyDs, noMixedSrgb);
-        const auto action =
-            static_cast<generated::ClearLoweringAction>(generated::decideClearLoweringAction(
-                inPassClearAllowed, state_.passOpen, fullCover, facts.preservesUnclearedAspects,
-                facts.requestedAspects, facts.backingPresentAspects, openLiveAspects, canInPass));
+        const bool canInPass = generated::canEmitInPassClearGuard(generated::InPassClearGuardInput{
+            .tbdr = inPassClearAllowed,
+            .passOpen = state_.passOpen,
+            .fusedSubpassActive = false,
+            .hasActiveOcclusion = ops.hasActiveOcclusionQuery() || chunkHadInitialOcclusion,
+            .validAspectMask = clear.flags != 0u && (clear.flags & ~7u) == 0u,
+            .colorOk = colorOk,
+            .depthOk = depthOk,
+            .stencilOk = stencilOk,
+            .noReadOnlyDsConflict = noReadOnlyDs,
+            .noMixedSrgbConflict = noMixedSrgb,
+        });
+        const auto action = generated::decideClearLoweringAction(generated::ClearLoweringInput{
+            .tbdr = inPassClearAllowed,
+            .passOpen = state_.passOpen,
+            .fullCover = fullCover,
+            .preservesUncleared = facts.preservesUnclearedAspects,
+            .requestedAspects = facts.requestedAspects,
+            .backingPresentAspects = facts.backingPresentAspects,
+            .openLiveAspects = openLiveAspects,
+            .canInPassDraw = canInPass,
+        });
         if (action == generated::ClearLoweringAction::InPassClearDraw) {
           const auto inPassRes = ops.tryEmitInPassClear(state_, clear, clearRects, scissorEnabled);
           if (inPassRes == InPassClearResult::Failed) return false;
