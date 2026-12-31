@@ -156,8 +156,11 @@ def parseReorderTraceV1 (lines : List String) : Except String ReorderTrace := do
     let mut order : List Nat := []
     let mut groups : Array CoalescedGroupTrace := #[]
     let mut sawOrder := false
+    let mut sawEnd := false
     for ln in rest do
       let toks := splitToks ln
+      if sawEnd && !toks.isEmpty then
+        throw s!"unexpected trailing line after REORDER_END: {ln}"
       match toks with
       | [] => pure ()
       | "E" :: evToks => events := events.push (← parseEventToks evToks)
@@ -173,6 +176,7 @@ def parseReorderTraceV1 (lines : List String) : Except String ReorderTrace := do
         events := events.set! idx {
           prev with hasInPassClear := inPassClr, boundRtHandles := [b0, b1, b2, b3] }
       | "O" :: ordToks =>
+        if sawOrder then throw "duplicate O line in REORDER_TRACE_V1"
         order := ← parseNatList ordToks "O"
         sawOrder := true
       | "G" :: gBeginS :: gEndS :: validS :: colWrS :: useDS :: useSS :: wrDS :: wrSS ::
@@ -199,8 +203,16 @@ def parseReorderTraceV1 (lines : List String) : Except String ReorderTrace := do
           claimedOpenAtChunkEnd := ← parseBoolE openEndS "G.openEnd"
           claimedSampledTexIds := ← parseNatList sampToks "G.samp"
         }
+      | ["REORDER_END", evCountS, grpCountS] =>
+        if sawEnd then throw "duplicate REORDER_END line"
+        let expEv ← parseNatE evCountS "REORDER_END.events"
+        let expGrp ← parseNatE grpCountS "REORDER_END.groups"
+        if events.size != expEv || groups.size != expGrp then
+          throw s!"REORDER_END count mismatch (got {events.size}/{groups.size}, exp {expEv}/{expGrp})"
+        sawEnd := true
       | _ => throw s!"unexpected REORDER line: {ln}"
     if !sawOrder then throw "missing O line in REORDER_TRACE_V1"
+    if !sawEnd then throw "missing REORDER_END terminator in REORDER_TRACE_V1"
     pure { events := events.toList, order := order, groups := groups.toList }
   | [] => throw "empty REORDER trace"
 

@@ -147,6 +147,7 @@ struct RuntimeTbdrCertifyStats {
 RuntimeTbdrCertifyMode runtimeTbdrCertifyMode() noexcept;
 std::string resolveRuntimeTbdrValidatorPath();
 TbdrValidatorVerdict certifyRuntimeTbdrLoweringTrace(std::string_view traceV1Text);
+TbdrValidatorVerdict certifyRuntimeTbdrReorderTrace(std::string_view traceV1Text);
 RuntimeTbdrCertifyStats runtimeTbdrCertifyStats() noexcept;
 void resetRuntimeTbdrCertifyStatsForTest() noexcept;
 

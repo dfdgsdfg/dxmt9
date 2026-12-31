@@ -55,6 +55,10 @@ import Dxmt9Formal
 #print axioms Dxmt9Pass.finalizeGroupStoreHints_invalid_zero
 #print axioms Dxmt9Pass.finalizeGroupStoreHints_bounds
 #print axioms Dxmt9Pass.coalesced_physical_pass_refines_serial
+#print axioms Dxmt9Pass.dontCare_store_refines_before_clear_nd
+#print axioms Dxmt9Pass.dontCare_store_refines_before_fullscreen_overwrite_nd
+#print axioms Dxmt9Pass.coalesced_physical_pass_refines_serial_nd
+#print axioms Dxmt9Pass.buggy_coalesced_head_dontCare_corrupts_nd
 #print axioms Dxmt9Pass.buggy_coalesced_using_head_dontCare_refuted
 #print axioms Dxmt9Pass.composeGroupUnionMask_covers_both
 

@@ -73,8 +73,10 @@ public:
   using Event = typename Model::Event;
   using Effect = typename Model::Effect;
 
-  constexpr FormalFsm() noexcept = default;
-  explicit constexpr FormalFsm(EffectOps ops) noexcept : ops_(std::move(ops)) {}
+  constexpr FormalFsm() noexcept(std::is_nothrow_default_constructible_v<EffectOps>) = default;
+  explicit constexpr FormalFsm(EffectOps ops) noexcept(
+      std::is_nothrow_move_constructible_v<EffectOps>)
+      : ops_(std::move(ops)) {}
 
   [[nodiscard]] [[gnu::always_inline]] inline constexpr const State& state() const noexcept {
     return state_;

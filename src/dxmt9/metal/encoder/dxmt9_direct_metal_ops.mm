@@ -1658,4 +1658,21 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(
   return true;
 }
 
+void MetalDirectBackendOps::onCertifiedPassSchedule(
+    std::span<const ChunkPassDag::DagEvent> events, const CertifiedPassSchedule& schedule) {
+  const auto mode = runtimeTbdrCertifyMode();
+  if (mode == RuntimeTbdrCertifyMode::Off) {
+    return;
+  }
+  const std::string traceText = serializeCertifiedScheduleTraceV1(events, schedule);
+  const auto verdict = certifyRuntimeTbdrReorderTrace(traceText);
+  if (!verdict.valid) {
+    util::logf(util::LogLevel::Error, "dxmt9-tbdr-certify", "TBDR reorder REJECT: %s",
+               verdict.reason.c_str());
+    if (mode == RuntimeTbdrCertifyMode::Strict) {
+      std::abort();
+    }
+  }
+}
+
 }  // namespace dxmt9::direct_wire

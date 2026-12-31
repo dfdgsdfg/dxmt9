@@ -697,7 +697,7 @@ int main(int argc, char** argv) {
     const auto goodStr = serializeCertifiedScheduleTraceV1(evs, cert);
     const auto firstG = goodStr.find("G ");
     check(firstG != std::string::npos, "expected G lines");
-    bad = goodStr.substr(0u, firstG) + "G 0 2 1 1 0 0 0 0 0 0 0 0 0 0 0 0\n";
+    bad = goodStr.substr(0u, firstG) + "G 0 2 1 1 0 0 0 0 0 0 0 0 0 0 0 0\nREORDER_END 2 1\n";
     verifyReject(client, bad, 1, "sched_neg_coalesces_across_clear");
   }
   {
@@ -711,8 +711,8 @@ int main(int argc, char** argv) {
     const auto goodStr = serializeCertifiedScheduleTraceV1(evs, cert);
     const auto firstG = goodStr.find("G ");
     check(firstG != std::string::npos, "expected G lines");
-    const std::string bad =
-        goodStr.substr(0u, firstG) + "G 0 2 1 1 0 0 0 0 0 0 0 0 0 0 0 1 10\n";
+    const std::string bad = goodStr.substr(0u, firstG) +
+                            "G 0 2 1 1 0 0 0 0 0 0 0 0 0 0 0 1 10\nREORDER_END 2 1\n";
     verifyReject(client, bad, 1, "sched_neg_coalesces_self_raw");
   }
   {
@@ -763,8 +763,23 @@ int main(int argc, char** argv) {
     const auto firstG = goodStr.find("G ");
     check(firstG != std::string::npos, "expected G lines");
     const std::string bad =
-        goodStr.substr(0u, firstG) + "G 0 2 1 0 1 0 0 0 0 0 0 0 0 0 0 0\n";
+        goodStr.substr(0u, firstG) + "G 0 2 1 0 1 0 0 0 0 0 0 0 0 0 0 0\nREORDER_END 2 1\n";
     verifyReject(client, bad, 1, "sched_neg_coalesces_distinct_null_rt");
+
+    // A-H4 REORDER_END framing negative controls.
+    const auto endPos = goodStr.find("REORDER_END ");
+    check(endPos != std::string::npos, "expected REORDER_END terminator");
+    verifyReject(client, goodStr.substr(0u, endPos), 1, "reorder_neg_truncated_no_end");
+    const auto oPos = goodStr.find("O ");
+    check(oPos != std::string::npos, "expected O line");
+    const auto oEnd = goodStr.find('\n', oPos);
+    const std::string oLine = goodStr.substr(oPos, oEnd - oPos + 1u);
+    verifyReject(client, goodStr.substr(0u, oEnd + 1u) + oLine + goodStr.substr(oEnd + 1u), 1,
+                 "reorder_neg_duplicate_order");
+    verifyReject(client, goodStr + "G 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n", 1,
+                 "reorder_neg_trailing_after_end");
+    verifyReject(client, goodStr.substr(0u, endPos) + "REORDER_END 2 99\n", 1,
+                 "reorder_neg_end_group_count_mismatch");
   }
   {
     // A-H1 regression: non-monotonic 3-stage fusion chain [0,3,1,2,4].
@@ -1789,7 +1804,173 @@ int main(int argc, char** argv) {
           "W3.2 verifier must reject hasSrgbWrite stage");
   }
 
+  // A-H4: End-to-end live DirectMetalEncoder -> onCertifiedPassSchedule -> dxmt9-tbdr-validator.
+  {
+    struct ScheduleCaptureFakeOps final : public DirectMetalBackendOps {
+      std::vector<std::string> capturedTraces;
+      std::uint64_t nextOwner(core::Handle h) const noexcept {
+        switch (h.value) {
+          case 10u:
+            return 100u;
+          case 11u:
+            return 110u;
+          case 12u:
+            return 120u;
+          case 13u:
+            return 130u;
+          default:
+            return 0u;
+        }
+      }
+      bool openRenderPass(const std::array<core::Handle, 4>&, core::Handle, const PendingClearState*,
+                          ActivePassWriteTextures& writesOut, std::uint8_t, bool) override {
+        writesOut.count = 0u;
+        return true;
+      }
+      void closeRenderPass() override {}
+      bool emitImmediateClear(const D9CCommandChunkWireClear&, std::span<const D9CRect>,
+                              const std::array<core::Handle, 4>&, core::Handle, const D9CViewport&,
+                              const D9CRect&, bool) override {
+        return true;
+      }
+      std::uint64_t resolveOwningTextureId(core::Handle h) const override { return nextOwner(h); }
+      PendingClearEligibilityInput resolveAttachmentClearFacts(const std::array<core::Handle, 4>& rts,
+                                                               core::Handle ds,
+                                                               std::uint32_t flags,
+                                                               const D9CViewport&, const D9CRect&,
+                                                               bool scissorEn) const override {
+        PendingClearEligibilityInput f{};
+        f.scissorEnabled = scissorEn;
+        f.scissorCoversAttachment = !scissorEn;
+        f.viewportCoversAttachment = true;
+        f.requestedAspects = static_cast<std::uint8_t>(flags & 0x7u);
+        f.backingPresentAspects =
+            static_cast<std::uint8_t>((rts[0] ? 1u : 0u) | (ds ? (2u | 4u) : 0u));
+        f.preservesUnclearedAspects = true;
+        return f;
+      }
+      bool flushDirtyBindingsAndDraw(DirectEncodeState&, std::uint32_t,
+                                     const D9CCommandChunkWireDrawHeader&,
+                                     std::span<const DirectWireHandleRef>,
+                                     std::span<const DirectWireBufferSnapshot>,
+                                     const DirectUpData&) override {
+        return true;
+      }
+      bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
+                         std::span<const DirectWireHandleRef>,
+                         const DirectUpdateTextureDirtySnapshot*) override {
+        return true;
+      }
+      bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                          std::uint64_t) override {
+        return true;
+      }
+      bool emitReadback(std::span<const std::byte>, std::span<const DirectWireHandleRef>) override {
+        return true;
+      }
+      bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                           std::uint64_t, std::uint64_t) override {
+        return true;
+      }
+      bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override { return true; }
+      bool drainCommittedPrefixFence() override { return true; }
+      void onCertifiedPassSchedule(std::span<const ChunkPassDag::DagEvent> events,
+                                   const CertifiedPassSchedule& schedule) override {
+        capturedTraces.push_back(serializeCertifiedScheduleTraceV1(events, schedule));
+      }
+    };
+
+    auto encodeAndValidate = [&](const SimpleChunk& src, const char* label) {
+      DirectWireSlabPool pool{1};
+      auto slab = pool.tryAcquire(src.slab.size());
+      check(slab.has_value(), std::string(label) + ": slab acquire");
+      std::memcpy(slab->data(), src.slab.data(), src.slab.size());
+      ValidatedWireChunk chunk{};
+      chunk.slab = std::move(*slab);
+      chunk.handles = src.handles;
+      chunk.chunkSeqId = 99u;
+      chunk.recordCount = static_cast<std::uint32_t>(src.recs.size());
+      chunk.handleCount = static_cast<std::uint32_t>(src.handles.size());
+      chunk.sectionsValidated = true;
+
+      DirectMetalEncoder encoder{};
+      ScheduleCaptureFakeOps ops{};
+      DirectEncodeChunkOptions opts{};
+      opts.passLoweringMode = PassLoweringMode::Tbdr;
+      opts.traceLowering = true;
+      const auto res = encoder.encodeWireChunk(chunk, ops, opts);
+      check(res.succeeded, std::string(label) + ": encodeWireChunk failed");
+      check(!ops.capturedTraces.empty(),
+            std::string(label) + ": expected live onCertifiedPassSchedule capture");
+      for (const auto& tr : ops.capturedTraces) {
+        verifyValid(client, tr, 1, label);
+      }
+      check(chunk.slab.finishDecode() && pool.release(std::move(chunk.slab)),
+            std::string(label) + ": slab release");
+    };
+
+    // Alternating independent color RTs: A1, B1, A2, B2.
+    {
+      SimpleChunk ch{};
+      ch.handles.clear();
+      for (std::uint32_t id : {10u, 11u}) {
+        DirectWireHandleRef ref{};
+        ref.handle = core::Handle{id};
+        ch.handles.push_back(std::move(ref));
+      }
+      ch.addRt(0u, 0u);
+      ch.addDraw();
+      ch.addRt(0u, 1u);
+      ch.addDraw();
+      ch.addRt(0u, 0u);
+      ch.addDraw();
+      ch.addRt(0u, 1u);
+      ch.addDraw();
+      ch.seal();
+      encodeAndValidate(ch, "live_onCertifiedPassSchedule_alt_color_rt");
+    }
+
+    // Shadow-hoist chunk: color A, shadow depth S (RT0 unbound via valid=1 + NULL handle), color A.
+    {
+      SimpleChunk ch{};
+      ch.handles.clear();
+      for (std::uint32_t id : {10u, 12u}) {
+        DirectWireHandleRef ref{};
+        ref.handle = core::Handle{id};
+        ch.handles.push_back(std::move(ref));
+      }
+      auto setRt = [&](std::uint32_t handleIdx) {
+        D9CCommandChunkWireRenderTargetBinding rt{};
+        rt.slot = 0u;
+        rt.valid = 1u;
+        rt.handleIndex = handleIdx;
+        ch.addRec(D9C_COMMAND_RECORD_APPLY_STATE,
+                  makeDrawPayload({makeSec(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rt)}));
+      };
+      auto setDs = [&](std::uint32_t handleIdx) {
+        D9CCommandChunkWireDepthStencilBinding ds{};
+        ds.valid = 1u;
+        ds.handleIndex = handleIdx;
+        ch.addRec(D9C_COMMAND_RECORD_APPLY_STATE,
+                  makeDrawPayload({makeSec(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, ds)}));
+      };
+      setRt(0u);
+      setDs(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+      ch.addDraw();
+      setRt(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+      setDs(1u);
+      ch.addRs(core::RS_Z_ENABLE, 1u);
+      ch.addRs(core::RS_Z_WRITE_ENABLE, 1u);
+      ch.addDraw();
+      setRt(0u);
+      setDs(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+      ch.addDraw();
+      ch.seal();
+      encodeAndValidate(ch, "live_onCertifiedPassSchedule_shadow_hoist");
+    }
+  }
+
   client.close();
-  std::puts("tbdr_certified_validation_spec OK (positive + 49 mutation rejects)");
+  std::puts("tbdr_certified_validation_spec OK (positive + 53 mutation rejects + live schedule)");
   return 0;
 }

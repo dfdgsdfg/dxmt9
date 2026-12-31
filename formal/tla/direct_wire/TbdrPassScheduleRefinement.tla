@@ -30,16 +30,18 @@ ASSUME CoalesceAcrossClear \in BOOLEAN
 ASSUME DropTailWriteHint \in BOOLEAN
 ASSUME BypassUmaAtomicGuard \in BOOLEAN
 
-Resources == {"A", "B", "D"}
+Resources == {"A", "B", "D", "S"}
 None == "None"
 Scenarios == {
   "AltColor",
   "HeadTailDiscard",
   "ReadOnlyDsInv",
   "RawBlocked",
+  "DsConflict",
   "MidClear",
   "StencilExpand",
-  "UmaAtomic"
+  "UmaNonAtomicSplit",
+  "UmaAtomicAllowed"
 }
 
 Perms3 == {
@@ -53,80 +55,131 @@ Perms3 == {
 
 PassDesc(sc, idx) ==
   CASE sc = "AltColor" ->
-    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
+    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
   [] sc = "HeadTailDiscard" ->
-    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> TRUE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] idx = 1 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] OTHER   -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
+    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> TRUE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
   [] sc = "ReadOnlyDsInv" ->
-    CASE idx = 0 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> TRUE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] idx = 1 -> [rt |-> "B", ds |-> "D", read |-> None, readD |-> FALSE,
-                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> TRUE, usesUma |-> FALSE, cursor |-> 0]
-      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
+    CASE idx = 0 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> TRUE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "B", ds |-> "D", read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> TRUE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
   [] sc = "RawBlocked" ->
-    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> "A", readD |-> FALSE,
-                     val |-> 10, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
+    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> "A", readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 10, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+  [] sc = "DsConflict" ->
+    CASE idx = 0 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> FALSE, wrD |-> TRUE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "B", ds |-> "D", read |-> None, readD |-> TRUE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
   [] sc = "MidClear" ->
-    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] idx = 1 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 2, hasClear |-> TRUE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] OTHER   -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
+    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> TRUE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
   [] sc = "StencilExpand" ->
-    CASE idx = 0 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> FALSE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] idx = 1 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> FALSE,
-                     val |-> 2, hasClear |-> FALSE, wrStencil |-> TRUE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-      [] OTHER   -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> FALSE, cursor |-> 0]
-  [] OTHER -> \* "UmaAtomic" (non-atomic split CB policy: atomicCb = FALSE)
-    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> TRUE, cursor |-> 1]
-      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> TRUE, cursor |-> 2]
-      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE,
-                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE,
-                     discC |-> FALSE, discD |-> FALSE, usesUma |-> TRUE, cursor |-> 3]
+    CASE idx = 0 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] idx = 1 -> [rt |-> "A", ds |-> "D", read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> TRUE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+      [] OTHER   -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> FALSE, atomicCb |-> FALSE, cursor |-> 0]
+  [] sc = "UmaNonAtomicSplit" ->
+    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> TRUE, atomicCb |-> FALSE, cursor |-> 1]
+      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> TRUE, atomicCb |-> FALSE, cursor |-> 2]
+      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> TRUE, atomicCb |-> FALSE, cursor |-> 3]
+  [] OTHER -> \* "UmaAtomicAllowed" (single atomic CB: atomicCb = TRUE)
+    CASE idx = 0 -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 1, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> TRUE, atomicCb |-> TRUE, cursor |-> 1]
+      [] idx = 1 -> [rt |-> "B", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 2, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> TRUE, atomicCb |-> TRUE, cursor |-> 2]
+      [] OTHER   -> [rt |-> "A", ds |-> None, read |-> None, readD |-> FALSE, wrD |-> FALSE,
+                     val |-> 3, hasClear |-> FALSE, wrStencil |-> FALSE, srgb |-> FALSE,
+                     openAtEnd |-> FALSE, discC |-> FALSE, discD |-> FALSE,
+                     usesUma |-> TRUE, atomicCb |-> TRUE, cursor |-> 3]
 
 \* Reference serial D3D9 memory after executing 0, 1, 2 in order.
 SerialStep(m, p) ==
   LET readBonus == IF p.read # None THEN m[p.read] ELSE 0
-  IN [m EXCEPT ![p.rt] = p.val + readBonus]
+      depthBonus == IF p.readD THEN m["D"] ELSE 0
+      m1 == [m EXCEPT ![p.rt] = p.val + readBonus + depthBonus]
+      m2 == IF p.wrD /\ p.ds = "D" THEN [m1 EXCEPT !["D"] = p.val] ELSE m1
+      m3 == IF p.wrStencil /\ p.ds = "D" THEN [m2 EXCEPT !["S"] = p.val] ELSE m2
+  IN m3
 
 InitMem == [r \in Resources |-> IF r = "D" THEN 9 ELSE 0]
 
@@ -137,6 +190,7 @@ PassesConflict(pE, pL) ==
   \/ pE.rt = pL.rt
   \/ pE.rt = pL.read
   \/ pL.rt = pE.read
+  \/ (pE.ds # None /\ pE.ds = pL.ds /\ (pE.wrD \/ pL.wrD \/ pE.wrStencil \/ pL.wrStencil))
 
 PosOf(ord, target) ==
   IF ord[1] = target THEN 1
@@ -152,6 +206,9 @@ OrderHazardFree(sc, ord) ==
 CanCoalesce(pPrev, pCur, prevOrig, curOrig) ==
   /\ pPrev.rt = pCur.rt
   /\ pPrev.ds = pCur.ds
+  /\ pPrev.srgb = pCur.srgb
+  /\ ~pPrev.openAtEnd
+  /\ pCur.read # pPrev.rt
   /\ prevOrig < curOrig
   /\ (CoalesceAcrossClear \/ ~pCur.hasClear)
 
@@ -179,7 +236,7 @@ ExecGroup(sc, ord, mem, gBegin, gEnd) ==
       invTail == HasInvTail(ord, gEnd, tailOrig)
       \* Step tile draws inside the single physical encoder.
       m0 == mem
-      readBad == \E k \in gBegin..gEnd : PassDesc(sc, ord[k]).readD /\ m0["D"] # 9
+      readBad == \E k \in gBegin..gEnd : PassDesc(sc, ord[k]).readD /\ m0["D"] # RefFinalMem(sc)["D"] /\ m0["D"] # 9
       m1 == SerialStep(m0, headP)
       m2 == IF gEnd >= gBegin + 1 THEN SerialStep(m1, PassDesc(sc, ord[gBegin + 1])) ELSE m1
       m3 == IF gEnd = gBegin + 2 THEN SerialStep(m2, tailP) ELSE m2
@@ -187,10 +244,13 @@ ExecGroup(sc, ord, mem, gBegin, gEnd) ==
       anyWrStencil == \E k \in gBegin..gEnd : PassDesc(sc, ord[k]).wrStencil
       groupWrStencil == IF DropTailWriteHint THEN headP.wrStencil ELSE anyWrStencil
       dropHintBad == anyWrStencil /\ ~groupWrStencil
+      \* Dropping tail write hints drops stencil store; mid-clear corrupts cleared RT slot.
+      mWithHint == IF dropHintBad THEN [m3 EXCEPT !["S"] = 0] ELSE m3
+      mWithClear == IF midClearBad THEN [mWithHint EXCEPT ![tailP.rt] = 0] ELSE mWithHint
       allowDisc == (~invTail) \/ IgnoreInvertedTailDiscard
       effDiscC == IF allowDisc THEN (IF UseHeadDiscardMask THEN headP.discC ELSE tailP.discC) ELSE FALSE
       effDiscD == IF allowDisc THEN (IF UseHeadDiscardMask THEN headP.discD ELSE tailP.discD) ELSE FALSE
-      mAfterC == IF effDiscC THEN [m3 EXCEPT ![tailP.rt] = 0] ELSE m3
+      mAfterC == IF effDiscC THEN [mWithClear EXCEPT ![tailP.rt] = 0] ELSE mWithClear
       mAfterD == IF effDiscD /\ tailP.ds = "D" THEN [mAfterC EXCEPT !["D"] = 0] ELSE mAfterC
   IN [mem |-> mAfterD,
       readBad |-> readBad,
@@ -231,8 +291,8 @@ Init ==
 ProposeAndCertify ==
   /\ phase = "Propose"
   /\ \E prop \in Perms3 :
-     LET hasUma == (scenario = "UmaAtomic")
-         atomicOk == (~hasUma) \/ BypassUmaAtomicGuard
+     LET hasUma == (scenario \in {"UmaNonAtomicSplit", "UmaAtomicAllowed"})
+         atomicOk == (~hasUma) \/ (scenario = "UmaAtomicAllowed") \/ BypassUmaAtomicGuard
          hazOk == OrderHazardFree(scenario, prop) \/ BypassHazardVerify
          certified == IF (prop # <<0, 1, 2>>) /\ atomicOk /\ hazOk
                       THEN prop
@@ -251,15 +311,22 @@ ExecuteNextGroup ==
   /\ LET g == groups[groupIdx]
          res == ExecGroup(scenario, activeOrder, mem, g[1], g[2])
          tailCur == PassDesc(scenario, activeOrder[g[2]]).cursor
-         umaBad == (scenario = "UmaAtomic") /\ (tailCur > retiredCursor + 1)
+         isFinal == (groupIdx = Len(groups))
+         \* For UmaAtomicAllowed, cursor retirement is deferred to Done (single CB commit),
+         \* advancing to the island max atomically. For UmaNonAtomicSplit, any out-of-order
+         \* step commits prematurely across CB splits.
+         nextCursor == IF scenario = "UmaAtomicAllowed"
+                       THEN (IF isFinal THEN 3 ELSE retiredCursor)
+                       ELSE (IF tailCur > retiredCursor THEN tailCur ELSE retiredCursor)
+         umaBad == (scenario = "UmaNonAtomicSplit") /\ (tailCur > retiredCursor + 1)
      IN /\ mem' = res.mem
-        /\ retiredCursor' = IF tailCur > retiredCursor THEN tailCur ELSE retiredCursor
+        /\ retiredCursor' = nextCursor
         /\ corruptedReadFault' = (corruptedReadFault \/ res.readBad)
         /\ droppedWriteHintFault' = (droppedWriteHintFault \/ res.dropHintBad)
         /\ midPassClearFault' = (midPassClearFault \/ res.midClearBad)
         /\ prematureUmaRetireFault' = (prematureUmaRetireFault \/ umaBad)
         /\ groupIdx' = groupIdx + 1
-        /\ phase' = IF groupIdx = Len(groups) THEN "Done" ELSE "Execute"
+        /\ phase' = IF isFinal THEN "Done" ELSE "Execute"
         /\ UNCHANGED <<scenario, activeOrder, groups>>
 
 Done ==
@@ -284,7 +351,10 @@ TypeOK ==
 
 FinalMemoryMatchesSerial ==
   phase = "Done" =>
-    (mem["A"] = RefFinalMem(scenario)["A"] /\ mem["B"] = RefFinalMem(scenario)["B"])
+    (mem["A"] = RefFinalMem(scenario)["A"] /\
+     mem["B"] = RefFinalMem(scenario)["B"] /\
+     (scenario = "ReadOnlyDsInv" \/ mem["D"] = RefFinalMem(scenario)["D"]) /\
+     mem["S"] = RefFinalMem(scenario)["S"])
 
 NoCorruptedRead == ~corruptedReadFault
 NoDroppedWriteHint == ~droppedWriteHintFault

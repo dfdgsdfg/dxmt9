@@ -217,6 +217,7 @@ std::string serializeReorderTraceV1(std::span<const ChunkPassDag::DagEvent> even
     os << ' ' << static_cast<unsigned>(plan.order[i]);
   }
   os << '\n';
+  os << "REORDER_END " << events.size() << " 0\n";
   return os.str();
 }
 
@@ -233,7 +234,9 @@ std::string serializeCertifiedScheduleTraceV1(std::span<const ChunkPassDag::DagE
     os << ' ' << static_cast<unsigned>(schedule.order[i]);
   }
   os << '\n';
-  for (std::uint32_t gi = 0u; gi < schedule.groupCount && gi < schedule.groups.size(); ++gi) {
+  const std::size_t emittedGroups =
+      std::min<std::size_t>(schedule.groupCount, schedule.groups.size());
+  for (std::size_t gi = 0u; gi < emittedGroups; ++gi) {
     const auto& g = schedule.groups[gi];
     const auto& h = g.hints;
     const std::uint8_t sc =
@@ -251,6 +254,7 @@ std::string serializeCertifiedScheduleTraceV1(std::span<const ChunkPassDag::DagE
     }
     os << '\n';
   }
+  os << "REORDER_END " << events.size() << ' ' << emittedGroups << '\n';
   return os.str();
 }
 
@@ -530,6 +534,28 @@ TbdrValidatorVerdict certifyRuntimeTbdrLoweringTrace(std::string_view traceV1Tex
     }
   }
   const auto verdict = client.validateLoweringTrace(traceV1Text);
+  if (verdict.valid) {
+    tbdrValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else if (!client.isRunning()) {
+    tbdrErrorCounter().fetch_add(1u, std::memory_order_relaxed);
+  } else {
+    tbdrRejectedCounter().fetch_add(1u, std::memory_order_relaxed);
+  }
+  return verdict;
+}
+
+TbdrValidatorVerdict certifyRuntimeTbdrReorderTrace(std::string_view traceV1Text) {
+  std::lock_guard<std::mutex> lock(runtimeTbdrValidatorMutex());
+  auto& client = runtimeTbdrValidatorClient();
+  const std::string path = resolveRuntimeTbdrValidatorPath();
+  if (!client.isRunning() || client.binaryPath() != path) {
+    std::string err;
+    if (!client.start(path, &err)) {
+      tbdrErrorCounter().fetch_add(1u, std::memory_order_relaxed);
+      return {false, "validator launch failed (" + path + "): " + err};
+    }
+  }
+  const auto verdict = client.validateReorderTrace(traceV1Text);
   if (verdict.valid) {
     tbdrValidatedCounter().fetch_add(1u, std::memory_order_relaxed);
   } else if (!client.isRunning()) {

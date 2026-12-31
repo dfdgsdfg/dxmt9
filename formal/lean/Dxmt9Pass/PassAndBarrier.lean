@@ -862,4 +862,95 @@ theorem composeGroupUnionMask_covers_both (a b i : Nat)
   · simp [ha]
   · simp [hb]
 
+/-! ### Nondeterministic / Undefined-Memory Model for `StoreAction.dontCare` (A-H4) -/
+
+/-- Attachment cell value tracking indeterminate contents produced by `LoadAction.dontCare`
+or `StoreAction.dontCare` (which may clobber DRAM on TBDR GPUs instead of preserving `mem`). -/
+inductive CellVal where
+  | undef
+  | val (v : Nat)
+  deriving Repr, DecidableEq, BEq
+
+def evalPassND (mem : CellVal) (p : AbstractPass) : CellVal × CellVal :=
+  let tile0 :=
+    match p.loadAct with
+    | .load => mem
+    | .clear v => .val v
+    | .dontCare => .undef
+  let observed := if p.readsBeforeWrite then tile0 else .val 0
+  let tile1 :=
+    match p.writeVal with
+    | some v => .val v
+    | none => tile0
+  let nextMem :=
+    match p.storeAct with
+    | .store => tile1
+    | .dontCare => .undef
+  (observed, nextMem)
+
+def evalTwoSerialND (mem : CellVal) (p1 p2 : AbstractPass) : (CellVal × CellVal) × CellVal :=
+  let (obs1, mem1) := evalPassND mem p1
+  let (obs2, mem2) := evalPassND mem1 p2
+  ((obs1, obs2), mem2)
+
+def evalCoalescedPhysicalND (mem : CellVal) (p1 p2 : AbstractPass) (groupStore : StoreAction) :
+    (CellVal × CellVal) × CellVal :=
+  let tile0 :=
+    match p1.loadAct with
+    | .load => mem
+    | .clear v => .val v
+    | .dontCare => .undef
+  let obs1 := if p1.readsBeforeWrite then tile0 else .val 0
+  let tile1 :=
+    match p1.writeVal with
+    | some v => .val v
+    | none => tile0
+  let obs2 := if p2.readsBeforeWrite then tile1 else .val 0
+  let tile2 :=
+    match p2.writeVal with
+    | some v => .val v
+    | none => tile1
+  let nextMem :=
+    match groupStore with
+    | .store => tile2
+    | .dontCare => .undef
+  ((obs1, obs2), nextMem)
+
+/-- Replacing `StoreAction.store` with `.dontCare` on pass 1 is sound under the `.undef`
+clobber model when pass 2 clears the attachment before reading. -/
+theorem dontCare_store_refines_before_clear_nd (mem : CellVal) (p1 : AbstractPass) (cv : Nat)
+    (p2 : AbstractPass) (hClear : p2.loadAct = .clear cv) :
+    let (_, m1a) := evalPassND mem { p1 with storeAct := .dontCare }
+    let (_, m1b) := evalPassND mem { p1 with storeAct := .store }
+    evalPassND m1a p2 = evalPassND m1b p2 := by
+  simp [evalPassND, hClear]
+
+/-- Replacing `StoreAction.store` with `.dontCare` on pass 1 is sound under the `.undef`
+clobber model when pass 2 loads `.dontCare`, does not read before writing, and overwrites
+every pixel unconditionally. -/
+theorem dontCare_store_refines_before_fullscreen_overwrite_nd
+    (mem : CellVal) (p1 : AbstractPass) (p2 : AbstractPass) (v : Nat)
+    (_hLoad : p2.loadAct = .dontCare) (hNoRead : p2.readsBeforeWrite = false)
+    (hWrite : p2.writeVal = some v) :
+    let (_, m1a) := evalPassND mem { p1 with storeAct := .dontCare }
+    let (_, m1b) := evalPassND mem { p1 with storeAct := .store }
+    evalPassND m1a p2 = evalPassND m1b p2 := by
+  simp [evalPassND, hNoRead, hWrite]
+
+/-- Coalescing two passes with `p1.storeAct = .store` and `p2.loadAct = .load` refines
+serial execution under the `.undef` clobber model for both `p2.storeAct = .store` and
+`p2.storeAct = .dontCare`. -/
+theorem coalesced_physical_pass_refines_serial_nd (mem : CellVal) (p1 p2 : AbstractPass)
+    (hStore1 : p1.storeAct = .store) (hLoad2 : p2.loadAct = .load) :
+    evalCoalescedPhysicalND mem p1 p2 p2.storeAct = evalTwoSerialND mem p1 p2 := by
+  cases h2 : p2.storeAct <;> simp [evalCoalescedPhysicalND, evalTwoSerialND, evalPassND, hStore1, hLoad2, h2]
+
+/-- Negative control: adopting `p1.storeAct = .dontCare` when tail `p2` stores a concrete
+value yields `.undef`, corrupting memory even when `p2.writeVal = mem`. -/
+theorem buggy_coalesced_head_dontCare_corrupts_nd :
+    let p1 : AbstractPass := { loadAct := .load, readsBeforeWrite := false, writeVal := some 1, storeAct := .dontCare }
+    let p2 : AbstractPass := { loadAct := .load, readsBeforeWrite := false, writeVal := some 7, storeAct := .store }
+    evalCoalescedPhysicalND (.val 7) p1 p2 p1.storeAct ≠ evalTwoSerialND (.val 7) p1 p2 := by
+  decide
+
 end Dxmt9Pass

@@ -3860,22 +3860,22 @@ int main() {
   }
   if (certifyMode != dxmt9::direct_wire::RuntimeTbdrCertifyMode::Off) {
     const auto stats = dxmt9::direct_wire::runtimeTbdrCertifyStats();
-    check(stats.validated >= 26u && stats.rejected == 0u && stats.validatorErrors == 0u,
-          "DXMT9_CERTIFY_TBDR gate failed (expected >=26 validated, 0 rejected, 0 errors)");
+    check(stats.validated >= 35u && stats.rejected == 0u && stats.validatorErrors == 0u,
+          "DXMT9_CERTIFY_TBDR gate failed (expected >=35 validated, 0 rejected, 0 errors)");
     if (crossCertifyMode != dxmt9::direct_wire::RuntimeCrossCertifyMode::Off) {
       const auto crossStats = dxmt9::direct_wire::runtimeCrossCertifyStats();
-      std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
+      std::printf("PASS: pass_lowering_differential_oracle_spec (35 Metal 4 GPU scenes + resolver, "
                   "certified=%llu cross_certified=%llu)\n",
                   static_cast<unsigned long long>(stats.validated),
                   static_cast<unsigned long long>(crossStats.validated));
     } else {
-      std::printf("PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver, "
+      std::printf("PASS: pass_lowering_differential_oracle_spec (35 Metal 4 GPU scenes + resolver, "
                   "certified=%llu)\n",
                   static_cast<unsigned long long>(stats.validated));
     }
   } else {
     std::printf(
-        "PASS: pass_lowering_differential_oracle_spec (26 Metal 4 GPU scenes + resolver)\n");
+        "PASS: pass_lowering_differential_oracle_spec (35 Metal 4 GPU scenes + resolver)\n");
   }
   return 0;
 }

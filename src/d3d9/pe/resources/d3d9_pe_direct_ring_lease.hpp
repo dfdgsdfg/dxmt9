@@ -4,8 +4,8 @@
 #pragma once
 
 #include "dxmt9/device_c.h"
+#include "dxmt9/formal_fsm.hpp"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
-#include "wire/d3d9_formal_fsm.hpp"
 #include "wire/d3d9_shared_ring_abi.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 

@@ -2016,6 +2016,9 @@ struct DirectMetalEncoder::ChunkSession {
       }
       certifyPassGroups(islandEvents, certified,
                         std::span<const bool>(segHasClear.data(), islandLen), canFuse);
+      if (options.traceLowering) {
+        ops.onCertifiedPassSchedule(islandEvents, certified);
+      }
 
       if (generated::tbdrShouldClosePassBeforeIsland(certified.isReordered) && state_.passOpen) {
         closeWithCarriedHints(Split::Island);

@@ -43,6 +43,7 @@ required_theorems = [
   "Dxmt9Rings.CommandRing.fifo_refinement",
   "Dxmt9Rings.UploadRing.tryAllocate_sound",
   "Dxmt9Rings.RenameRing.computeRenameRingTrimCount_safe",
+  "Dxmt9Rings.RenameRing.computeRenameRingTrimCountBounded_eq",
 ]
 
 [[lean_suite.oracle_smoke]]
@@ -110,6 +111,10 @@ required_theorems = [
   "Dxmt9Pass.canCoalesceScheduledPair_sound_preconditions",
   "Dxmt9Pass.finalizeGroupStoreHints_inverted_tail_zero",
   "Dxmt9Pass.coalesced_physical_pass_refines_serial",
+  "Dxmt9Pass.dontCare_store_refines_before_clear_nd",
+  "Dxmt9Pass.dontCare_store_refines_before_fullscreen_overwrite_nd",
+  "Dxmt9Pass.coalesced_physical_pass_refines_serial_nd",
+  "Dxmt9Pass.buggy_coalesced_head_dontCare_corrupts_nd",
   "Dxmt9Reduction.FiniteBounds.packSamplerTuple_injective",
 ]
 
@@ -253,6 +258,10 @@ required_theorems = [
   "Dxmt9Semantics.Coord.half_pixel_fixup_clip_div_equiv",
   "Dxmt9Semantics.Shader.dual_backend_const_load_equiv",
   "Dxmt9Semantics.Shader.d3d9_cmp_threshold_sound",
+  "Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease_init_wf",
+  "Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease_commitSlabSwitch_disabled_rejected",
+  "Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease_commitSlabSwitch_oob_rejected",
+  "Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease_preserves_wf",
 ]
 
 [[lean_suite.oracle_smoke]]
@@ -826,6 +835,11 @@ required_theorems = [
   "Dxmt9TbdrValidator.validateReorder_groups_cover_member_writes",
   "Dxmt9TbdrValidator.neg_lowering_unsound_shadow_reorder_raw",
   "Dxmt9TbdrValidator.neg_reorder_group_inverted_tail_keeps_discard",
+  "Dxmt9TbdrValidator.neg_island_non_monotonic_3stage_stale_tail",
+  "Dxmt9TbdrValidator.neg_reorder_crosses_in_pass_clear",
+  "Dxmt9TbdrValidator.neg_reorder_coalesces_distinct_null_rt",
+  "Dxmt9TbdrValidator.hazardFree_swap_commutes",
+  "Dxmt9TbdrValidator.validateReorder_refines_serial_mem",
 ]
 
 [[lean_suite.oracle_smoke]]

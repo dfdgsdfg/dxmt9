@@ -5,6 +5,7 @@
 #include "metal/tbdr/dxmt9_cross_validator_client.hpp"
 #include "metal/tbdr/dxmt9_direct_metal_encoder.hpp"
 #include "metal/tbdr/dxmt9_tbdr_lowering_trace.hpp"
+#include "metal/tbdr/dxmt9_tbdr_validator_client.hpp"
 #include "metal/state/dxmt9_flat_encode_cache.hpp"
 #include "metal/tbdr/dxmt9_tbdr_ps_coord_proof.hpp"
 #include "metal/abi/dxmt9_direct_wire_query_adapter.hpp"
@@ -284,6 +285,8 @@ public:
   void syncSharedConstRingBinding() noexcept;
   void noteSubpassFusionDiag(SubpassFusionDiagReason reason,
                              std::uint64_t delta = 1u) noexcept override;
+  void onCertifiedPassSchedule(std::span<const ChunkPassDag::DagEvent> events,
+                               const CertifiedPassSchedule& schedule) override;
   bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const override;
   SubpassDrawFusionCheck inspectSubpassDrawFusion(
       const DirectEncodeState& state, std::uint32_t recordType,

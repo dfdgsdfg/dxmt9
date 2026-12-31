@@ -121,3 +121,5 @@ Every theorem must depend only on standard Lean 4 axioms (`propext`,
 #print axioms Dxmt9TbdrValidator.neg_lowering_draw_srgb_tile_read_rejected
 #print axioms Dxmt9TbdrValidator.pos_dag_full_overwrite_kills_prior_rt0
 #print axioms Dxmt9TbdrValidator.neg_dag_full_overwrite_with_sample_keeps_prior_rt0
+#print axioms Dxmt9TbdrValidator.hazardFree_swap_commutes
+#print axioms Dxmt9TbdrValidator.validateReorder_refines_serial_mem

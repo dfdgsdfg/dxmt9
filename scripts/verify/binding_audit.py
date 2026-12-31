@@ -542,6 +542,33 @@ def _collect_qualified_lean_defs(lean_root: Path, proof_modules: list[str]) -> s
     return defs
 
 
+def _collect_qualified_lean_types(lean_root: Path, proof_modules: list[str]) -> set[str]:
+    types: set[str] = set()
+    for rel in proof_modules:
+        p = lean_root / rel
+        if not p.is_file():
+            continue
+        cur_ns: list[str] = []
+        for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            m_ns = re.match(r"^\s*namespace\s+([A-Za-z0-9_.]+)", ln)
+            if m_ns:
+                cur_ns.extend(m_ns.group(1).split("."))
+                continue
+            m_end = re.match(r"^\s*end\s+([A-Za-z0-9_.]+)", ln)
+            if m_end:
+                parts = m_end.group(1).split(".")
+                if parts and cur_ns[-len(parts):] == parts:
+                    del cur_ns[-len(parts):]
+                continue
+            m_ty = re.match(
+                r"^\s*(?:private\s+|protected\s+)?(?:inductive|structure)\s+([A-Za-z0-9_.]+)\b",
+                ln,
+            )
+            if m_ty:
+                types.add(".".join(cur_ns + [m_ty.group(1)]))
+    return types
+
+
 _LITERAL_ARG_RE = re.compile(
     r"^(?:true|false|nullptr|0[xX][0-9a-fA-F]+[uUlL]*|\d+[uUlL]*|(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z_][A-Za-z0-9_]*)$"
 )
@@ -1009,12 +1036,16 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                     f"generated function {entry['target']}::{fn_name} has 0 callers in src/"
                 )
 
-    # 5c. Audit `// @lean-extracted: <LeanConst>` kernel-extracted functions in generated headers.
+    # 5c. Audit `// @lean-extracted: <LeanConst>` and `// @lean-extracted-type: <LeanType>` markers.
     lean_extract_re = re.compile(r"^//\s*@lean-extracted:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
+    lean_extract_type_re = re.compile(
+        r"^//\s*@lean-extracted-type:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE
+    )
     all_proof_modules: list[str] = []
     for suite in manifest.get("lean_suite", []):
         all_proof_modules.extend(suite.get("proof_modules", []))
     qualified_defs = _collect_qualified_lean_defs(repo_root / lean_dir, all_proof_modules)
+    qualified_types = _collect_qualified_lean_types(repo_root / lean_dir, all_proof_modules)
     lean_extracted_count = 0
     for entry in manifest.get("generated_header", []):
         hdr_path = repo_root / entry["target"]
@@ -1027,6 +1058,12 @@ def audit(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
                 errors.append(
                     f"generated header {entry['target']} cites @lean-extracted '{full_name}' "
                     f"whose qualified def was not found in formal/lean proof_modules"
+                )
+        for full_type in lean_extract_type_re.findall(hdr_text):
+            if full_type not in qualified_types:
+                errors.append(
+                    f"generated header {entry['target']} cites @lean-extracted-type '{full_type}' "
+                    f"whose inductive/structure was not found in formal/lean proof_modules"
                 )
     if lean_extracted_count == 0:
         errors.append("no @lean-extracted kernel-compiled functions found across generated headers")
@@ -1077,18 +1114,25 @@ def main() -> int:
     manifest = load_formal_manifest(DEFAULT_REPO_ROOT)
     anchors = scan_formal_bindings(DEFAULT_REPO_ROOT)
     lean_extract_re = re.compile(r"^//\s*@lean-extracted:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
+    lean_extract_type_re = re.compile(
+        r"^//\s*@lean-extracted-type:\s*([A-Za-z0-9_.]+)\s*$", re.MULTILINE
+    )
     extracted_total = 0
+    extracted_types_total = 0
     for entry in manifest.get("generated_header", []):
         hdr_path = DEFAULT_REPO_ROOT / entry["target"]
         if hdr_path.is_file():
-            extracted_total += len(lean_extract_re.findall(hdr_path.read_text(encoding="utf-8", errors="ignore")))
+            hdr_text = hdr_path.read_text(encoding="utf-8", errors="ignore")
+            extracted_total += len(lean_extract_re.findall(hdr_text))
+            extracted_types_total += len(lean_extract_type_re.findall(hdr_text))
     print(
         f"formal binding audit ok: {len(manifest['domain'])} domains, "
         f"{len(manifest['generated_header'])} generated headers, "
         f"{len(manifest['tla_generated_table'])} TLA tables, "
         f"{len(manifest.get('api_constants_generated', []))} API constant outputs, "
         f"{len(anchors)} @formal-binding anchors, "
-        f"{extracted_total} @lean-extracted functions"
+        f"{extracted_total} @lean-extracted functions, "
+        f"{extracted_types_total} @lean-extracted-type declarations"
     )
     return 0
 

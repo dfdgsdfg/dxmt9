@@ -170,8 +170,9 @@ inline SubpassFusionDiagReason subpassPairGate(const ChunkPassDag::DagEvent& a,
 }
 
 // Returns true if any pass event in the island references the shared UMA constant
-// ring. UMA islands preserve in-order pass execution (no shadow-pass hoisting) so
-// mid-chunk CB retirement watermarks stay strictly monotonic across splits.
+// ring. Under F-BACK-46.12, scheduling/reordering UMA islands is permitted only
+// when running inside one atomic command buffer (`MidChunkCommitPolicy::Off`) with
+// a live UMA ring binding so max cursor retirement stays strictly monotonic.
 inline bool islandHasUmaConstBank(std::span<const ChunkPassDag::DagEvent> island) noexcept {
   for (const auto& pass : island) {
     if (pass.hasUmaConstBank) return true;
@@ -180,8 +181,9 @@ inline bool islandHasUmaConstBank(std::span<const ChunkPassDag::DagEvent> island
 }
 
 // Returns true if any pass event in the island reads `D9C_COMMAND_CHUNK_SECTION_UMA_UP`
-// slices from the shared UMA ring. Shared-UP islands require a live UMA ring and
-// disable pass hoisting so ring cursor retirement stays strictly monotonic.
+// slices from the shared UMA ring. Under F-BACK-46.12, shared-UP islands require a
+// live UMA ring binding and permit scheduling/hoisting only under atomic single-CB
+// execution (`MidChunkCommitPolicy::Off`) with deferred max cursor retirement.
 inline bool islandHasSharedUp(std::span<const ChunkPassDag::DagEvent> island) noexcept {
   for (const auto& pass : island) {
     if (pass.hasSharedUp) return true;
@@ -191,8 +193,9 @@ inline bool islandHasSharedUp(std::span<const ChunkPassDag::DagEvent> island) no
 
 // Scratch replay has no query interpreter. UMA constant bank and shared `UMA_UP`
 // descriptors are safe to replay read-only when a valid UMA constant ring is bound
-// on state_ (with hoisting disabled for cursor monotonicity); without a ring binding,
-// such islands decline cleanly onto the serial path.
+// on state_ (with F-BACK-46.12 atomic single-CB scheduling allowed only under
+// `MidChunkCommitPolicy::Off`); without a ring binding, such islands decline
+// cleanly onto the serial path.
 inline SubpassFusionDiagReason subpassReplayBlocker(std::span<const ChunkPassDag::DagEvent> island,
                                                     bool hasUmaConstRing = false) noexcept {
   using Reason = SubpassFusionDiagReason;
@@ -245,6 +248,8 @@ struct DirectUpData {
   std::uint32_t vertexOffset = 0u;
   std::uint32_t indexOffset = 0u;
 };
+
+struct CertifiedPassSchedule;
 
 // Worker-only backend boundary shared by the real Metal sink and deterministic
 // Fake-Metal recorders. All input references/spans are synchronous borrows;
@@ -462,6 +467,11 @@ public:
                                      std::uint64_t delta = 1u) noexcept {
     (void)reason;
     (void)delta;
+  }
+  virtual void onCertifiedPassSchedule(std::span<const ChunkPassDag::DagEvent> events,
+                                       const CertifiedPassSchedule& schedule) {
+    (void)events;
+    (void)schedule;
   }
   virtual bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const {
     (void)surface;
