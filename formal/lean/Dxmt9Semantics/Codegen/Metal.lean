@@ -321,6 +321,7 @@ def emitPolicyTablesHeader : String :=
     banner "formal/lean/Dxmt9{Lifetime/Lifetime,Rings/{RenameRing,CommandRing},Query/ReplayReceipt}.lean" ++
     [ ""
     , "#include <cstdint>"
+    , "#include <span>"
     , ""
     , "namespace dxmt9::convert::generated {"
     , ""
@@ -396,17 +397,45 @@ def emitPolicyTablesHeader : String :=
         as "requiresChunkSealBeforeStagedLock"
         (isDiscard : "bool", referencedInPendingChunk : "bool") -> "bool"
     , ""
-    , "struct PackedDirectRingLayout {"
-    , "  bool packed = false;"
-    , "  std::uint32_t subStride = 0u;"
-    , "  std::uint64_t totalBackingBytes = 0u;"
-    , "};"
+    , "// Pilot 1: Kernel-derived RenameRing types & bounded scans (R-VERIF-22.5, 22.6)."
+    , dxmt9_cpp_enum% Dxmt9Rings.RenameRing.BufferBackingSelection
+        as "BufferBackingSelection"
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Rings.RenameRing.RenameSlotMeta
+        as "RenameSlotMeta"
+        wide64
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Rings.RenameRing.RenameSlotChoice
+        as "RenameSlotChoice"
+        (selection : "BufferBackingSelection" = "BufferBackingSelection::Fresh",
+         slotIndex : "std::uint32_t" = "0u")
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.selectDiscardRenameSlotBounded
+        as "selectDiscardRenameSlot"
+        (slots : "std::span<const RenameSlotMeta>", activeIndex : "std::uint32_t",
+         completedSeqId : "std::uint64_t") -> "RenameSlotChoice"
+        auto_enums (Dxmt9Rings.RenameRing.BufferBackingSelection => "BufferBackingSelection")
+        auto_structs (Dxmt9Rings.RenameRing.RenameSlotChoice => "RenameSlotChoice"
+                        ["", "std::uint32_t"])
+        wide64
+        default "RenameSlotChoice{}"
+    , ""
+    , s!"inline constexpr std::uint32_t kPackedDirectRingSubAlign = {Dxmt9Rings.RenameRing.kPackedDirectRingSubAlign}u;"
+    , s!"inline constexpr std::uint64_t kPackedDirectRingPageBytes = {Dxmt9Rings.RenameRing.kPackedDirectRingPageBytes}ull;"
+    , s!"inline constexpr std::uint32_t kDirectRingMaxSlabs = {Dxmt9Rings.RenameRing.kDirectRingMaxSlabs}u;"
+    , s!"inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes = {Dxmt9Rings.RenameRing.kDirectRingGlobalVaBudgetBytes}ull;"
+    , s!"inline constexpr std::uint64_t kDirectRingMaxSize = {Dxmt9Rings.RenameRing.kDirectRingMaxSize}ull;"
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Rings.RenameRing.PackedDirectRingLayout
+        as "PackedDirectRingLayout"
+        (subStride : "std::uint32_t" = "0u")
+        wide64
     , ""
     , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.computePackedDirectRingLayout
         as "computePackedDirectRingLayout"
         (descSize : "std::uint64_t", requestedSlabs : "std::uint32_t") -> "PackedDirectRingLayout"
-        structs (Dxmt9Rings.RenameRing.PackedDirectRingLayout.mk => "PackedDirectRingLayout"
-                   ["bool", "std::uint32_t", "std::uint64_t"])
+        auto_structs (Dxmt9Rings.RenameRing.PackedDirectRingLayout => "PackedDirectRingLayout"
+                        ["bool", "std::uint32_t", "std::uint64_t"])
         wide64
     , ""
     , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.preferredDirectRingSlabs
@@ -414,14 +443,46 @@ def emitPolicyTablesHeader : String :=
         (size : "std::uint64_t") -> "std::uint32_t"
         wide64
     , ""
-    , s!"inline constexpr std::uint32_t kDirectRingMaxSlabs = {Dxmt9Rings.RenameRing.kDirectRingMaxSlabs}u;"
-    , s!"inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes = {Dxmt9Rings.RenameRing.kDirectRingGlobalVaBudgetBytes}ull;"
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.directRingPlanBytes
+        as "directRingPlanBytes"
+        (size : "std::uint64_t", count : "std::uint32_t") -> "std::uint64_t"
+        using (Dxmt9Rings.RenameRing.computePackedDirectRingLayout => "computePackedDirectRingLayout")
+        wide64
     , ""
     , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.directRingBudgetSlabCapForBytes
         as "directRingBudgetSlabCapForBytes"
         (bytes32 : "std::uint64_t", bytes16 : "std::uint64_t", bytes8 : "std::uint64_t",
          usedBytes : "std::uint64_t", budgetBytes : "std::uint64_t") -> "std::uint32_t"
         wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.directRingBudgetSlabCapForSize
+        as "directRingBudgetSlabCapForSize"
+        (size : "std::uint64_t", usedBytes : "std::uint64_t",
+         budgetBytes : "std::uint64_t") -> "std::uint32_t"
+        using (Dxmt9Rings.RenameRing.preferredDirectRingSlabs => "preferredDirectRingSlabs",
+               Dxmt9Rings.RenameRing.directRingPlanBytes => "directRingPlanBytes",
+               Dxmt9Rings.RenameRing.directRingBudgetSlabCapForBytes => "directRingBudgetSlabCapForBytes")
+        wide64
+    , ""
+    , dxmt9_cpp_struct% Dxmt9Rings.RenameRing.DirectRingPlan
+        as "DirectRingPlan"
+        (slabs : "std::uint32_t" = "0u")
+        types (Dxmt9Rings.RenameRing.PackedDirectRingLayout => "PackedDirectRingLayout")
+        wide64
+    , ""
+    , dxmt9_cpp_fn% Dxmt9Rings.RenameRing.planDirectRingWithBudgetExtracted
+        as "planDirectRingWithBudget"
+        (size : "std::uint64_t", usedBytes : "std::uint64_t",
+         budgetBytes : "std::uint64_t" = "kDirectRingGlobalVaBudgetBytes") -> "DirectRingPlan"
+        auto_structs (Dxmt9Rings.RenameRing.PackedDirectRingLayout => "PackedDirectRingLayout"
+                        ["bool", "std::uint32_t", "std::uint64_t"],
+                      Dxmt9Rings.RenameRing.DirectRingPlan => "DirectRingPlan"
+                        ["std::uint32_t", "std::uint64_t", ""])
+        using (Dxmt9Rings.RenameRing.computePackedDirectRingLayout => "computePackedDirectRingLayout",
+               Dxmt9Rings.RenameRing.preferredDirectRingSlabs => "preferredDirectRingSlabs",
+               Dxmt9Rings.RenameRing.directRingBudgetSlabCapForSize => "directRingBudgetSlabCapForSize")
+        wide64
+        default "DirectRingPlan{}"
     , s!"inline constexpr std::uint64_t kManagedPartialPatchOverlayMaxBytes = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxBytes}ull;"
     , s!"inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = {Dxmt9Rings.RenameRing.kManagedPartialPatchOverlayMaxEntries}u;"
     , ""

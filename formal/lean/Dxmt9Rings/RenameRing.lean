@@ -1071,4 +1071,283 @@ theorem shouldFlushOrderedManagedPatchBeforeSlot_strict_order
   unfold shouldFlushOrderedManagedPatchBeforeSlot
   exact decide_eq_true_iff
 
+/-! ### Bounded `Fin.foldl` Extracted Variants (`R-VERIF-22.6`) -/
+
+def selectDiscardRenameSlotBounded (slots : Array RenameSlotMeta)
+    (activeIndex completedSeqId : Nat) : RenameSlotChoice :=
+  let activeOk :=
+    if h : activeIndex < slots.size then
+      isSlotReusable slots[activeIndex] completedSeqId
+    else
+      false
+  if activeOk then
+    { selection := .activeIdle, slotIndex := activeIndex }
+  else
+    Fin.foldl slots.size (fun acc idx =>
+      let i := idx.val
+      if acc.selection != .fresh then
+        acc
+      else if i != activeIndex && isSlotReusable slots[i] completedSeqId then
+        { selection := .reusedIdle, slotIndex := i }
+      else
+        acc)
+      { selection := .fresh, slotIndex := slots.size }
+
+private def findReusedFoldStep (slots : Array RenameSlotMeta) (activeIndex completedSeqId : Nat)
+    (acc : RenameSlotChoice) (pos : Nat) : RenameSlotChoice :=
+  if h : pos < slots.size then
+    if acc.selection != .fresh then
+      acc
+    else if pos != activeIndex && isSlotReusable slots[pos] completedSeqId then
+      { selection := .reusedIdle, slotIndex := pos }
+    else
+      acc
+  else
+    acc
+
+private theorem selection_bne_fresh_true {s : BufferBackingSelection} (h : s ≠ .fresh) :
+    (s != .fresh) = true := by
+  cases s with
+  | activeIdle => rfl
+  | reusedIdle => rfl
+  | fresh => exact absurd rfl h
+
+private theorem fin_foldl_findReused_keep (slots : Array RenameSlotMeta)
+    (activeIndex completedSeqId : Nat) :
+    ∀ (m start : Nat) (acc : RenameSlotChoice), acc.selection ≠ .fresh →
+      Fin.foldl m (fun a i => findReusedFoldStep slots activeIndex completedSeqId a (start + i.val)) acc = acc := by
+  intro m
+  induction m with
+  | zero =>
+    intro start acc _
+    exact Fin.foldl_zero _ _
+  | succ m ih =>
+    intro start acc hne
+    rw [Fin.foldl_succ]
+    simp only [Fin.val_zero, Nat.add_zero]
+    have hstep : findReusedFoldStep slots activeIndex completedSeqId acc start = acc := by
+      unfold findReusedFoldStep
+      split
+      · simp [selection_bne_fresh_true hne]
+      · rfl
+    rw [hstep]
+    have hfn : (fun a (i : Fin m) =>
+        findReusedFoldStep slots activeIndex completedSeqId a (start + i.succ.val)) =
+      (fun a (i : Fin m) =>
+        findReusedFoldStep slots activeIndex completedSeqId a ((start + 1) + i.val)) := by
+      funext a i
+      have : start + i.succ.val = (start + 1) + i.val := by simp [Fin.val_succ]; omega
+      rw [this]
+    rw [hfn]
+    exact ih (start + 1) acc hne
+
+private theorem fin_foldl_findReused_eq_aux (slots : Array RenameSlotMeta)
+    (activeIndex completedSeqId : Nat) :
+    ∀ (rem : Nat) (_hrem : rem ≤ slots.size),
+      Fin.foldl rem (fun a i =>
+        findReusedFoldStep slots activeIndex completedSeqId a (slots.size - rem + i.val))
+        { selection := .fresh, slotIndex := slots.size } =
+      match findReusedIdleAux slots activeIndex completedSeqId rem with
+      | some idx => { selection := .reusedIdle, slotIndex := idx }
+      | none => { selection := .fresh, slotIndex := slots.size } := by
+  intro rem
+  induction rem with
+  | zero =>
+    intro _
+    rw [Fin.foldl_zero]
+    rfl
+  | succ r ih =>
+    intro hrem
+    rw [Fin.foldl_succ]
+    simp only [Fin.val_zero, Nat.add_zero]
+    have hi : slots.size - (r + 1) < slots.size := by omega
+    unfold findReusedIdleAux
+    simp only [hi, ↓reduceDIte]
+    have hstep : findReusedFoldStep slots activeIndex completedSeqId
+        { selection := .fresh, slotIndex := slots.size } (slots.size - (r + 1)) =
+      if (slots.size - (r + 1) != activeIndex &&
+          isSlotReusable slots[slots.size - (r + 1)] completedSeqId) = true then
+        { selection := .reusedIdle, slotIndex := slots.size - (r + 1) }
+      else
+        { selection := .fresh, slotIndex := slots.size } := by
+      unfold findReusedFoldStep
+      simp only [hi, ↓reduceDIte]
+      have hff : (BufferBackingSelection.fresh != BufferBackingSelection.fresh) = false := rfl
+      simp [hff]
+    rw [hstep]
+    split
+    · rename_i hhit
+      have hfn : (fun a (i : Fin r) =>
+          findReusedFoldStep slots activeIndex completedSeqId a (slots.size - (r + 1) + i.succ.val)) =
+        (fun a (i : Fin r) =>
+          findReusedFoldStep slots activeIndex completedSeqId a ((slots.size - (r + 1) + 1) + i.val)) := by
+        funext a i
+        have : slots.size - (r + 1) + i.succ.val = (slots.size - (r + 1) + 1) + i.val := by
+          simp [Fin.val_succ]; omega
+        rw [this]
+      rw [hfn]
+      exact fin_foldl_findReused_keep slots activeIndex completedSeqId r
+        (slots.size - (r + 1) + 1)
+        { selection := .reusedIdle, slotIndex := slots.size - (r + 1) }
+        (fun h => by cases h)
+    · rename_i hmiss
+      have hfn : (fun a (i : Fin r) =>
+          findReusedFoldStep slots activeIndex completedSeqId a (slots.size - (r + 1) + i.succ.val)) =
+        (fun a (i : Fin r) =>
+          findReusedFoldStep slots activeIndex completedSeqId a (slots.size - r + i.val)) := by
+        funext a i
+        have : slots.size - (r + 1) + i.succ.val = slots.size - r + i.val := by
+          simp [Fin.val_succ]; omega
+        rw [this]
+      rw [hfn]
+      exact ih (by omega)
+
+theorem selectDiscardRenameSlotBounded_eq (slots : Array RenameSlotMeta)
+    (activeIndex completedSeqId : Nat) :
+    selectDiscardRenameSlotBounded slots activeIndex completedSeqId =
+    selectDiscardRenameSlot slots activeIndex completedSeqId := by
+  unfold selectDiscardRenameSlotBounded selectDiscardRenameSlot
+  by_cases hact : activeIndex < slots.size
+  · simp only [hact, ↓reduceDIte]
+    by_cases hre : isSlotReusable slots[activeIndex] completedSeqId = true
+    · simp [hre]
+    · simp only [hre, Bool.false_eq_true, ↓reduceIte]
+      have hfold := fin_foldl_findReused_eq_aux slots activeIndex completedSeqId
+        slots.size (Nat.le_refl _)
+      rw [← hfold]
+      have hfn : (fun (acc : RenameSlotChoice) (idx : Fin slots.size) =>
+          if acc.selection != .fresh then acc
+          else if idx.val != activeIndex && isSlotReusable slots[idx.val] completedSeqId then
+            { selection := .reusedIdle, slotIndex := idx.val }
+          else acc) =
+        (fun a (i : Fin slots.size) =>
+          findReusedFoldStep slots activeIndex completedSeqId a (slots.size - slots.size + i.val)) := by
+        funext a i
+        simp only [Nat.sub_self, Nat.zero_add, findReusedFoldStep, i.isLt, ↓reduceDIte]
+      rw [hfn]
+  · simp only [hact, ↓reduceDIte, Bool.false_eq_true, ↓reduceIte]
+    have hfold := fin_foldl_findReused_eq_aux slots activeIndex completedSeqId
+      slots.size (Nat.le_refl _)
+    rw [← hfold]
+    have hfn : (fun (acc : RenameSlotChoice) (idx : Fin slots.size) =>
+        if acc.selection != .fresh then acc
+        else if idx.val != activeIndex && isSlotReusable slots[idx.val] completedSeqId then
+          { selection := .reusedIdle, slotIndex := idx.val }
+        else acc) =
+      (fun a (i : Fin slots.size) =>
+        findReusedFoldStep slots activeIndex completedSeqId a (slots.size - slots.size + i.val)) := by
+      funext a i
+      simp only [Nat.sub_self, Nat.zero_add, findReusedFoldStep, i.isLt, ↓reduceDIte]
+    rw [hfn]
+
+def planDirectRingBounded (size aligned available cap : Nat) : DirectRingPlan :=
+  Fin.foldl cap (fun acc idx =>
+    let count := cap - idx.val
+    if acc.slabs != 0 || count < 2 then
+      acc
+    else
+      let packed := computePackedDirectRingLayout size count
+      let bytes := ringPlanBytes packed aligned count
+      if bytes ≤ available then
+        { slabs := count, vaBytes := bytes, packed := packed }
+      else
+        acc)
+    { slabs := 0, vaBytes := 0, packed := { packed := false, subStride := 0, totalBackingBytes := 0 } }
+
+theorem planDirectRingBounded_eq_loop (size aligned available cap : Nat) :
+    planDirectRingBounded size aligned available cap =
+    planDirectRingLoop size aligned available cap := by
+  let stepFn := fun (acc : DirectRingPlan) (count : Nat) =>
+    if acc.slabs != 0 || count < 2 then
+      acc
+    else
+      let packed := computePackedDirectRingLayout size count
+      let bytes := ringPlanBytes packed aligned count
+      if bytes ≤ available then
+        { slabs := count, vaBytes := bytes, packed := packed }
+      else
+        acc
+  have hkeep : ∀ (m top : Nat) (acc : DirectRingPlan), acc.slabs ≠ 0 →
+      Fin.foldl m (fun a i => stepFn a (top - i.val)) acc = acc := by
+    intro m
+    induction m with
+    | zero =>
+      intro top acc _
+      exact Fin.foldl_zero _ _
+    | succ m ih =>
+      intro top acc hne
+      rw [Fin.foldl_succ]
+      simp only [Fin.val_zero, Nat.sub_zero, stepFn, bne_iff_ne.mpr hne, Bool.true_or, ↓reduceIte]
+      have hfn : (fun a (i : Fin m) => stepFn a (top - i.succ.val)) =
+          (fun a (i : Fin m) => stepFn a ((top - 1) - i.val)) := by
+        funext a i
+        have : top - i.succ.val = (top - 1) - i.val := by simp [Fin.val_succ]; omega
+        rw [this]
+      rw [hfn]
+      exact ih (top - 1) acc hne
+  have hmain : ∀ (c : Nat),
+      Fin.foldl c (fun a i => stepFn a (c - i.val))
+        { slabs := 0, vaBytes := 0,
+          packed := { packed := false, subStride := 0, totalBackingBytes := 0 } } =
+      planDirectRingLoop size aligned available c := by
+    intro c
+    induction c with
+    | zero =>
+      rw [Fin.foldl_zero]
+      simp [planDirectRingLoop]
+    | succ c ih =>
+      rw [Fin.foldl_succ]
+      unfold planDirectRingLoop
+      simp only [Fin.val_zero, Nat.sub_zero, Nat.add_sub_cancel, stepFn,
+        bne_self_eq_false, Bool.false_or]
+      have hfn : (fun a (i : Fin c) => stepFn a (c + 1 - i.succ.val)) =
+          (fun a (i : Fin c) => stepFn a (c - i.val)) := by
+        funext a i
+        have : c + 1 - i.succ.val = c - i.val := by simp [Fin.val_succ]
+        rw [this]
+      by_cases hlt : c + 1 < 2
+      · simp only [hlt, decide_true, ↓reduceIte]
+        rw [hfn, ih]
+        unfold planDirectRingLoop
+        have hltC : c < 2 := by omega
+        simp [hltC]
+      · simp only [hlt, decide_false, Bool.false_eq_true, ↓reduceIte]
+        rw [hfn]
+        by_cases hfit :
+            ringPlanBytes (computePackedDirectRingLayout size (c + 1)) aligned (c + 1) ≤ available
+        · simp only [hfit, ↓reduceIte]
+          exact hkeep c c { slabs := c + 1
+                          , vaBytes := ringPlanBytes (computePackedDirectRingLayout size (c + 1)) aligned (c + 1)
+                          , packed := computePackedDirectRingLayout size (c + 1) } (Nat.succ_ne_zero c)
+        · simp only [hfit, ↓reduceIte]
+          exact ih
+  exact hmain cap
+
+def planDirectRingExtracted (size available : Nat) : DirectRingPlan :=
+  if size == 0 || size > kDirectRingMaxSize then
+    { slabs := 0, vaBytes := 0, packed := { packed := false, subStride := 0, totalBackingBytes := 0 } }
+  else
+    let aligned := alignUpConst size kPackedDirectRingPageBytes
+    planDirectRingBounded size aligned available (preferredDirectRingSlabs size)
+
+def planDirectRingWithBudgetExtracted (size usedBytes budgetBytes : Nat) : DirectRingPlan :=
+  if size == 0 || size > kDirectRingMaxSize then
+    { slabs := 0, vaBytes := 0, packed := { packed := false, subStride := 0, totalBackingBytes := 0 } }
+  else
+    let avail := if usedBytes ≤ budgetBytes then budgetBytes - usedBytes else 0
+    let aligned := alignUpConst size kPackedDirectRingPageBytes
+    let cap := min (preferredDirectRingSlabs size) (directRingBudgetSlabCapForSize size usedBytes budgetBytes)
+    planDirectRingBounded size aligned avail cap
+
+theorem planDirectRingExtracted_eq (size available : Nat) :
+    planDirectRingExtracted size available = planDirectRing size available := by
+  unfold planDirectRingExtracted planDirectRing
+  simp only [planDirectRingBounded_eq_loop]
+
+theorem planDirectRingWithBudgetExtracted_eq (size usedBytes budgetBytes : Nat) :
+    planDirectRingWithBudgetExtracted size usedBytes budgetBytes =
+    planDirectRingWithBudget size usedBytes budgetBytes := by
+  unfold planDirectRingWithBudgetExtracted planDirectRingWithBudget
+  simp only [planDirectRingBounded_eq_loop]
+
 end Dxmt9Rings.RenameRing

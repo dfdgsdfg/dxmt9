@@ -50,6 +50,59 @@ private def isScalarIntCppType (ty : String) : Bool :=
 private def isUint64CppType (ty : String) : Bool :=
   ty == "std::uint64_t"
 
+private def toPascalCase (s : String) : String :=
+  match s.toList with
+  | [] => s
+  | c :: cs => String.ofList (c.toUpper :: cs)
+
+private def isDoNotUnfoldBuiltin (fn : Name) : Bool :=
+  fn == ``Bool.true || fn == ``Bool.false || fn == ``Bool.not || fn == ``not ||
+  fn == ``Bool.and || fn == ``and || fn == ``Bool.or || fn == ``or ||
+  fn == ``Decidable.decide || fn == ``BEq.beq || fn == ``bne ||
+  fn == ``Nat.beq || fn == ``Nat.ble || fn == ``Nat.blt ||
+  fn == ``HAdd.hAdd || fn == ``HSub.hSub || fn == ``HMul.hMul ||
+  fn == ``HDiv.hDiv || fn == ``HMod.hMod ||
+  fn == ``Int.ediv || fn == ``Int.emod || fn == ``Int.shiftRight ||
+  fn == ``HAnd.hAnd || fn == ``HOr.hOr || fn == ``HXor.hXor ||
+  fn == ``HShiftLeft.hShiftLeft || fn == ``HShiftRight.hShiftRight ||
+  fn == ``Min.min || fn == ``Max.max ||
+  fn == ``OfNat.ofNat || fn == ``Int.ofNat || fn == ``Int.negSucc ||
+  fn == ``Int.toNat || fn == ``Neg.neg ||
+  fn == ``Option.none || fn == ``Option.some || fn == ``Option.isSome ||
+  fn == ``Fin.val || fn == ``Fin.foldl ||
+  fn == ``Array.size || fn == ``Array.getInternal || fn == ``GetElem.getElem ||
+  fn == ``Complement.complement || fn == ``Nat.testBit ||
+  fn == ``UInt8.ofNat || fn == ``UInt16.ofNat || fn == ``UInt32.ofNat || fn == ``UInt64.ofNat ||
+  fn == ``UInt8.toNat || fn == ``UInt16.toNat || fn == ``UInt32.toNat || fn == ``UInt64.toNat
+
+private def defaultCppInitForType (cppTy : String) : String :=
+  if cppTy == "bool" then "false"
+  else if cppTy == "std::uint64_t" then "0ull"
+  else if cppTy == "std::int64_t" then "0ll"
+  else if cppTy == "std::uint8_t" || cppTy == "std::uint16_t" || cppTy == "std::uint32_t" then "0u"
+  else if cppTy == "std::int8_t" || cppTy == "std::int16_t" || cppTy == "std::int32_t" ||
+          cppTy == "int" || cppTy == "long" then "0"
+  else "{}"
+
+private def inferCppFieldType (ty : Expr) (wide64 : Bool) (typeMap : List (Name × String)) :
+    MetaM String := do
+  let t := ty.consumeMData
+  if t.isConstOf ``Bool then return "bool"
+  if t.isConstOf ``UInt8 then return "std::uint8_t"
+  if t.isConstOf ``UInt16 then return "std::uint16_t"
+  if t.isConstOf ``UInt32 then return "std::uint32_t"
+  if t.isConstOf ``UInt64 then return "std::uint64_t"
+  if t.isConstOf ``Int8 then return "std::int8_t"
+  if t.isConstOf ``Int16 then return "std::int16_t"
+  if t.isConstOf ``Int32 then return "std::int32_t"
+  if t.isConstOf ``Int64 then return "std::int64_t"
+  if t.isConstOf ``Int then return "std::int64_t"
+  if t.isConstOf ``Nat then return if wide64 then "std::uint64_t" else "std::uint32_t"
+  if let .const nm _ := t then
+    if let some (_, mapped) := typeMap.find? (fun p => p.1 == nm) then
+      return mapped
+  throwError "dxmt9_cpp_struct%: cannot infer C++ type for Lean field type `{t}`; pass explicit field override or `types(...)` entry"
+
 private def formatNatLit (n : Nat) (signed : Bool) (wide64 : Bool) : String :=
   if signed then
     s!"{n}ll"
@@ -660,6 +713,35 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
 
     if fn == ``Fin.val && args.size == 2 then
       return ← compileExpr ctx (fuel - 1) false args[1]!
+    if fn == ``Array.size && args.size == 2 then
+      let arrCpp ← compileExpr ctx (fuel - 1) false args[1]!
+      return s!"static_cast<std::uint64_t>(({arrCpp}).size())"
+    if fn == ``Array.getInternal && args.size == 4 then
+      let arrCpp ← compileExpr ctx (fuel - 1) false args[1]!
+      let idxCpp ← compileExpr ctx (fuel - 1) false args[2]!
+      return s!"({arrCpp})[static_cast<std::size_t>({idxCpp})]"
+    if fn == ``GetElem.getElem && args.size == 8 then
+      if args[0]!.consumeMData.isAppOf ``Array then
+        let arrCpp ← compileExpr ctx (fuel - 1) false args[5]!
+        let idxCpp ← compileExpr ctx (fuel - 1) false args[6]!
+        return s!"({arrCpp})[static_cast<std::size_t>({idxCpp})]"
+      throwError "dxmt9_cpp_fn%: unsupported GetElem collection `{args[0]!}` in `{e}`"
+    if fn == ``Fin.foldl && args.size == 4 then
+      let nCpp ← compileExpr ctx (fuel - 1) false args[1]!
+      let initCpp ← compileExpr ctx (fuel - 1) signedHint args[3]!
+      let accVar := s!"fold_acc_{ctx.depth}"
+      let boundVar := s!"fold_n_{ctx.depth}"
+      let idxVar := s!"fold_i_{ctx.depth}"
+      let stepCpp ← lambdaBoundedTelescope args[2]! 2 fun fvs body => do
+        if fvs.size != 2 then
+          throwError "dxmt9_cpp_fn%: Fin.foldl step must take 2 arguments (acc, idx)"
+        let ctx' := { ctx with
+          vars := (fvs[0]!.fvarId!, accVar, "auto") ::
+                  (fvs[1]!.fvarId!, idxVar, "std::uint64_t") :: ctx.vars
+          depth := ctx.depth + 1
+        }
+        compileExpr ctx' (fuel - 1) signedHint body
+      return s!"([&]() constexpr noexcept \{ auto {accVar} = {initCpp}; const std::uint64_t {boundVar} = static_cast<std::uint64_t>({nCpp}); for (std::uint64_t {idxVar} = 0ull; {idxVar} < {boundVar}; ++{idxVar}) \{ {accVar} = {stepCpp}; } return {accVar}; }())"
     if fn == ``Complement.complement && args.size == 3 then
       let x ← compileExpr ctx (fuel - 1) false args[2]!
       if let some (cTy, _) := fixedUnsignedInfo? args[0]! then
@@ -766,6 +848,17 @@ private partial def compileExpr (ctx : CompileCtx) (fuel : Nat) (signedHint : Bo
             let tCpp ← lambdaBoundedTelescope args[majorIdx + 2]! 1 fun _ tb =>
               compileExpr ctx (fuel - 1) signedHint tb
             return s!"(({c}) ? ({tCpp}) : ({fCpp}))"
+          -- Single-constructor structure destructuring (`casesOn` -> field projections)
+          let fields := getStructureFields env indName
+          if indInfo.ctors.length == 1 && !fields.isEmpty && majorIdx + 1 < args.size then
+            let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
+            return ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
+              let mut nextVars := ctx.vars
+              for k in [0:fvs.size] do
+                let fTy ← inferType fvs[k]!
+                let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
+                nextVars := (fvs[k]!.fvarId!, s!"({scrutCpp}).{fields[k]!}", cppHint) :: nextVars
+              compileExpr { ctx with vars := nextVars } (fuel - 1) signedHint body
           -- `Bool.casesOn`
           if indName == ``Bool && majorIdx + 2 < args.size then
             let c ← compileExpr ctx (fuel - 1) false scrut
@@ -891,6 +984,17 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
             let tLines ← lambdaBoundedTelescope args[majorIdx + 2]! 1 fun _ tb =>
               compileReturn ctx (fuel - 1) (indent ++ "  ") tb
             return [s!"{indent}if ({formatIfCond c}) \{"] ++ tLines ++ [s!"{indent}} else \{"] ++ fLines ++ [s!"{indent}}"]
+          -- Single-constructor structure destructuring (`casesOn` -> field projections)
+          let fields := getStructureFields env indName
+          if indInfo.ctors.length == 1 && !fields.isEmpty && majorIdx + 1 < args.size then
+            let scrutCpp ← compileExpr ctx (fuel - 1) false scrut
+            return ← lambdaBoundedTelescope args[majorIdx + 1]! fields.size fun fvs body => do
+              let mut nextVars := ctx.vars
+              for k in [0:fvs.size] do
+                let fTy ← inferType fvs[k]!
+                let cppHint := if isSignedLeanType fTy then "std::int64_t" else "auto"
+                nextVars := (fvs[k]!.fvarId!, s!"({scrutCpp}).{fields[k]!}", cppHint) :: nextVars
+              compileReturn { ctx with vars := nextVars } (fuel - 1) indent body
           -- `Bool.casesOn`
           if indName == ``Bool && majorIdx + 2 < args.size then
             let c ← compileExpr ctx (fuel - 1) false scrut
@@ -948,22 +1052,7 @@ private partial def compileReturn (ctx : CompileCtx) (fuel : Nat) (indent : Stri
     if ctx.opts.callMap.all (fun p => p.1 != fn) &&
        ctx.opts.ctorMap.all (fun p => p.1 != fn) &&
        ctx.opts.structMap.all (fun p => p.1 != fn) &&
-       fn != ``Bool.true && fn != ``Bool.false && fn != ``Bool.not && fn != ``not &&
-       fn != ``Bool.and && fn != ``and && fn != ``Bool.or && fn != ``or &&
-       fn != ``Decidable.decide && fn != ``BEq.beq && fn != ``bne &&
-       fn != ``Nat.beq && fn != ``Nat.ble && fn != ``Nat.blt &&
-       fn != ``HAdd.hAdd && fn != ``HSub.hSub && fn != ``HMul.hMul &&
-       fn != ``HDiv.hDiv && fn != ``HMod.hMod &&
-       fn != ``Int.ediv && fn != ``Int.emod && fn != ``Int.shiftRight &&
-       fn != ``HAnd.hAnd && fn != ``HOr.hOr && fn != ``HXor.hXor &&
-       fn != ``HShiftLeft.hShiftLeft && fn != ``HShiftRight.hShiftRight &&
-       fn != ``Min.min && fn != ``Max.max &&
-       fn != ``OfNat.ofNat && fn != ``Int.ofNat && fn != ``Int.negSucc &&
-       fn != ``Int.toNat && fn != ``Neg.neg &&
-       fn != ``Option.none && fn != ``Option.some && fn != ``Option.isSome &&
-       fn != ``Fin.val && fn != ``Complement.complement && fn != ``Nat.testBit &&
-       fn != ``UInt8.ofNat && fn != ``UInt16.ofNat && fn != ``UInt32.ofNat && fn != ``UInt64.ofNat &&
-       fn != ``UInt8.toNat && fn != ``UInt16.toNat && fn != ``UInt32.toNat && fn != ``UInt64.toNat then
+       !isDoNotUnfoldBuiltin fn then
       if let some (.defnInfo di) := env.find? fn then
         return ← compileReturn ctx (fuel - 1) indent (di.value.beta args)
 
@@ -1027,8 +1116,68 @@ def extractCppFunction (leanName : Name) (cppName : String)
       ] ++ bodyLines ++ [ "}" ]
     return String.intercalate "\n" lines
 
+/-- Extract a finite nullary Lean `inductive` into a closed C++23 `enum class`. -/
+def extractCppEnum (indName : Name) (cppName : String)
+    (underlyingTy : String := "std::uint8_t") : MetaM String := do
+  let env ← getEnv
+  let some (.inductInfo indInfo) := env.find? indName
+    | throwError "dxmt9_cpp_enum%: `{indName}` is not an inductive type"
+  if indInfo.ctors.isEmpty then
+    throwError "dxmt9_cpp_enum%: `{indName}` has no constructors"
+  let mut lines : List String :=
+    [ s!"// @lean-extracted-type: {indName}"
+    , s!"enum class {cppName} : {underlyingTy} \{"
+    ]
+  let mut idx := 0
+  for ctorName in indInfo.ctors do
+    let some (.ctorInfo ci) := env.find? ctorName
+      | throwError "dxmt9_cpp_enum%: missing constructor info for `{ctorName}`"
+    if ci.numFields != 0 then
+      throwError "dxmt9_cpp_enum%: constructor `{ctorName}` has {ci.numFields} field(s); only nullary enums are supported"
+    let leaf := match ctorName with
+      | .str _ s => s
+      | _ => toString ctorName
+    lines := lines ++ [s!"  {toPascalCase leaf} = {idx}u,"]
+    idx := idx + 1
+  lines := lines ++ ["};"]
+  return String.intercalate "\n" lines
+
+/-- Extract a Lean `structure` into a standard-layout C++23 POD `struct` with default initializers. -/
+def extractCppStruct (structName : Name) (cppName : String)
+    (overrides : List (String × String × Option String) := [])
+    (typeMap : List (Name × String) := [])
+    (wide64 : Bool := false) : MetaM String := do
+  let env ← getEnv
+  if !isStructure env structName then
+    throwError "dxmt9_cpp_struct%: `{structName}` is not a Lean structure"
+  let fields := getStructureFields env structName
+  let ctorInfo := getStructureCtor env structName
+  for (ovName, _, _) in overrides do
+    if fields.all (fun f => f.toString != ovName) then
+      throwError "dxmt9_cpp_struct%: unknown field override `{ovName}` for structure `{structName}`"
+  let fieldLines ← forallTelescope ctorInfo.type fun fvars _ => do
+    if fvars.size < ctorInfo.numParams + fields.size then
+      throwError "dxmt9_cpp_struct%: constructor arity mismatch for `{structName}`"
+    let mut out : List String := []
+    for i in [0:fields.size] do
+      let fName := fields[i]!.toString
+      let fTy ← inferType fvars[ctorInfo.numParams + i]!
+      let (cppTy, dflt) ← match overrides.find? (fun p => p.1 == fName) with
+        | some (_, ovTy, some ovDef) => pure (ovTy, ovDef)
+        | some (_, ovTy, none) => pure (ovTy, defaultCppInitForType ovTy)
+        | none =>
+          let inferred ← inferCppFieldType fTy wide64 typeMap
+          pure (inferred, defaultCppInitForType inferred)
+      out := out ++ [s!"  {cppTy} {fName} = {dflt};"]
+    return out
+  let lines :=
+    [ s!"// @lean-extracted-type: {structName}"
+    , s!"struct {cppName} \{"
+    ] ++ fieldLines ++ ["};"]
+  return String.intercalate "\n" lines
+
 -- ============================================================================
--- Compile-time Term Elaborator Syntax: `dxmt9_cpp_fn%`
+-- Compile-time Term Elaborator Syntax: `dxmt9_cpp_fn%`, `dxmt9_cpp_enum%`, `dxmt9_cpp_struct%`
 -- ============================================================================
 
 declare_syntax_cat dxmt9CppParam
@@ -1044,10 +1193,14 @@ declare_syntax_cat dxmt9CppClause
 syntax "using" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "ctors" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
 syntax "structs" "(" dxmt9CppStructEntry,* ")" : dxmt9CppClause
+syntax "auto_enums" "(" dxmt9CppMapEntry,* ")" : dxmt9CppClause
+syntax "auto_structs" "(" dxmt9CppStructEntry,* ")" : dxmt9CppClause
 syntax "wide64" : dxmt9CppClause
 syntax "default" str : dxmt9CppClause
 
 syntax "dxmt9_cpp_fn%" ident "as" str "(" dxmt9CppParam,* ")" "->" str dxmt9CppClause* : term
+syntax "dxmt9_cpp_enum%" ident "as" str (":" str)? : term
+syntax "dxmt9_cpp_struct%" ident "as" str ("(" dxmt9CppParam,* ")")? ("types" "(" dxmt9CppMapEntry,* ")")? ("wide64")? : term
 
 private def parseMapEntries (entries : Array (TSyntax `dxmt9CppMapEntry)) :
     TermElabM (List (Name × String)) := do
@@ -1099,6 +1252,23 @@ elab_rules : term
         ctorMap := ctorMap ++ (← parseMapEntries entries.getElems)
       | `(dxmt9CppClause| structs ( $entries,* )) =>
         structMap := structMap ++ (← parseStructEntries entries.getElems)
+      | `(dxmt9CppClause| auto_enums ( $entries,* )) =>
+        let env ← getEnv
+        for (indName, cppEnum) in (← parseMapEntries entries.getElems) do
+          let some (.inductInfo indInfo) := env.find? indName
+            | throwError "dxmt9_cpp_fn%: auto_enums `{indName}` is not an inductive type"
+          for cn in indInfo.ctors do
+            let leaf := match cn with
+              | .str _ s => s
+              | _ => toString cn
+            ctorMap := ctorMap ++ [(cn, s!"{cppEnum}::{toPascalCase leaf}")]
+      | `(dxmt9CppClause| auto_structs ( $entries,* )) =>
+        let env ← getEnv
+        for (structName, cppStruct, casts) in (← parseStructEntries entries.getElems) do
+          if !isStructure env structName then
+            throwError "dxmt9_cpp_fn%: auto_structs `{structName}` is not a Lean structure"
+          let ci := getStructureCtor env structName
+          structMap := structMap ++ [(ci.name, cppStruct, casts)]
       | `(dxmt9CppClause| wide64) =>
         wideUint64 := true
       | `(dxmt9CppClause| default $d:str) =>
@@ -1106,6 +1276,29 @@ elab_rules : term
       | _ => throwUnsupportedSyntax
     let extracted ← extractCppFunction leanName cppName.getString params retTy.getString
       { callMap, ctorMap, structMap, wideUint64, defaultExpr }
+    return mkStrLit extracted
+  | `(dxmt9_cpp_enum% $indId:ident as $cppName:str $[: $underlyingTy:str]?) => do
+    let indName ← realizeGlobalConstNoOverloadWithInfo indId
+    let uTy := match underlyingTy with
+      | some s => s.getString
+      | none => "std::uint8_t"
+    let extracted ← extractCppEnum indName cppName.getString uTy
+    return mkStrLit extracted
+  | `(dxmt9_cpp_struct% $stId:ident as $cppName:str $[( $ovParams:dxmt9CppParam,* )]? $[types ( $tyEntries:dxmt9CppMapEntry,* )]? $[wide64%$w64]?) => do
+    let stName ← realizeGlobalConstNoOverloadWithInfo stId
+    let mut overrides : List (String × String × Option String) := []
+    if let some ps := ovParams then
+      for p in ps.getElems do
+        match p with
+        | `(dxmt9CppParam| $pId:ident : $pTy:str) =>
+          overrides := overrides ++ [(pId.getId.toString, pTy.getString, none)]
+        | `(dxmt9CppParam| $pId:ident : $pTy:str = $dflt:str) =>
+          overrides := overrides ++ [(pId.getId.toString, pTy.getString, some dflt.getString)]
+        | _ => throwUnsupportedSyntax
+    let typeMap ← match tyEntries with
+      | some es => parseMapEntries es.getElems
+      | none => pure []
+    let extracted ← extractCppStruct stName cppName.getString overrides typeMap w64.isSome
     return mkStrLit extracted
 
 private def f20U32SubWrap (a b : UInt32) : Bool := (a - b) == 0
@@ -1147,5 +1340,35 @@ private theorem f20_cpp_extract_boundary_regression :
       (a : "std::int64_t", n : "std::uint64_t") -> "std::int64_t") =
       "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.f20IntShr\n[[nodiscard]] inline constexpr std::int64_t f20IntShr(std::int64_t a, std::uint64_t n) noexcept {\n  return static_cast<std::int64_t>((([&](std::int64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::int64_t { return sh_b >= 64ull ? (sh_a < 0ll ? -1ll : 0ll) : (sh_a >> sh_b); })(static_cast<std::int64_t>(a), static_cast<std::uint64_t>(n))));\n}" :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private inductive R22TestTag where
+  | idle
+  | activeItem
+
+private structure R22TestItem where
+  tag : R22TestTag
+  count : Nat
+  flag : Bool
+
+private def r22SumFlags (items : Array R22TestItem) : Nat :=
+  Fin.foldl items.size (fun acc idx =>
+    let item := items[idx.val]'idx.isLt
+    if item.flag then acc + item.count else acc) 0
+
+private def r22ReadTag (item : R22TestItem) : R22TestTag :=
+  match item with
+  | { tag := t, .. } => t
+
+private theorem r22_cpp_extract_structured_regression :
+    (dxmt9_cpp_enum% R22TestTag as "R22TestTag") =
+      "// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22TestTag\nenum class R22TestTag : std::uint8_t {\n  Idle = 0u,\n  ActiveItem = 1u,\n};" ∧
+    (dxmt9_cpp_struct% R22TestItem as "R22TestItem" types (R22TestTag => "R22TestTag") wide64) =
+      "// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22TestItem\nstruct R22TestItem {\n  R22TestTag tag = {};\n  std::uint64_t count = 0ull;\n  bool flag = false;\n};" ∧
+    (dxmt9_cpp_fn% r22SumFlags as "r22SumFlags" (items : "std::span<const R22TestItem>") -> "std::uint64_t") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22SumFlags\n[[nodiscard]] inline constexpr std::uint64_t r22SumFlags(std::span<const R22TestItem> items) noexcept {\n  return static_cast<std::uint64_t>(([&]() constexpr noexcept { auto fold_acc_0 = 0ull; const std::uint64_t fold_n_0 = static_cast<std::uint64_t>(static_cast<std::uint64_t>((items).size())); for (std::uint64_t fold_i_0 = 0ull; fold_i_0 < fold_n_0; ++fold_i_0) { fold_acc_0 = ([&]() constexpr noexcept { const auto item_1 = (items)[static_cast<std::size_t>(fold_i_0)]; return (((item_1).flag) ? ((static_cast<std::uint64_t>(fold_acc_0) + static_cast<std::uint64_t>((item_1).count))) : (fold_acc_0)); }()); } return fold_acc_0; }()));\n}" ∧
+    (dxmt9_cpp_fn% r22ReadTag as "r22ReadTag" (item : "const R22TestItem&") -> "R22TestTag"
+      auto_enums (R22TestTag => "R22TestTag") default "R22TestTag::Idle") =
+      "// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22ReadTag\n[[nodiscard]] inline constexpr R22TestTag r22ReadTag(const R22TestItem& item) noexcept {\n  return (item).tag;\n}" :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
 end Dxmt9Semantics.Codegen.CppExtract

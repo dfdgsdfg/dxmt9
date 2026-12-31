@@ -9,46 +9,16 @@
 
 namespace dxmt9::resources {
 
-enum class BufferBackingSelection : std::uint8_t {
-  ActiveIdle = 0,
-  ReusedIdle = 1,
-  Fresh = 2,
-};
-
-struct RenameSlotMeta {
-  std::uint64_t lastUsedSeqId = 0;
-  bool replayResident = false;
-};
-
-struct RenameSlotChoice {
-  BufferBackingSelection selection = BufferBackingSelection::Fresh;
-  std::uint32_t slotIndex = 0;
-};
+using BufferBackingSelection = convert::generated::BufferBackingSelection;
+using RenameSlotMeta = convert::generated::RenameSlotMeta;
+using RenameSlotChoice = convert::generated::RenameSlotChoice;
 
 // Pure rename-ring slot selection for D3DLOCK_DISCARD / managed-versioned
-// rotations:
+// rotations (Lean SSOT: Dxmt9Rings.RenameRing.selectDiscardRenameSlotBounded):
 //  1) If activeIndex points to an idle, non-replay-resident slot, reuse it in place.
 //  2) Otherwise scan other slots for the first idle, non-replay-resident slot.
 //  3) Otherwise allocate/append a fresh slot at index slots.size().
-constexpr RenameSlotChoice selectDiscardRenameSlot(std::span<const RenameSlotMeta> slots,
-                                                   std::uint32_t activeIndex,
-                                                   std::uint64_t completedSeqId) noexcept {
-  if (activeIndex < slots.size() &&
-      convert::generated::isResourceRetired(slots[activeIndex].lastUsedSeqId, completedSeqId,
-                                            slots[activeIndex].replayResident)) {
-    return RenameSlotChoice{BufferBackingSelection::ActiveIdle, activeIndex};
-  }
-  for (std::size_t i = 0; i < slots.size(); ++i) {
-    if (i == activeIndex) {
-      continue;
-    }
-    if (convert::generated::isResourceRetired(slots[i].lastUsedSeqId, completedSeqId,
-                                              slots[i].replayResident)) {
-      return RenameSlotChoice{BufferBackingSelection::ReusedIdle, static_cast<std::uint32_t>(i)};
-    }
-  }
-  return RenameSlotChoice{BufferBackingSelection::Fresh, static_cast<std::uint32_t>(slots.size())};
-}
+using convert::generated::selectDiscardRenameSlot;
 
 // Staged dynamic uploads can coalesce an adjacent NOOVERWRITE append onto the
 // tail of the previous queued upload (whether that previous entry was DISCARD
@@ -74,80 +44,33 @@ constexpr bool requiresChunkSealBeforeStagedLock(bool isDiscard,
 
 // A small dynamic buffer uses one shared Metal allocation and one alias
 // for the entire ring. Each logical slot starts at a 256-byte boundary.
-inline constexpr std::uint32_t kPackedDirectRingSubAlign = 256u;
-inline constexpr std::uint64_t kPackedDirectRingPageBytes = 16384u;
+inline constexpr std::uint32_t kPackedDirectRingSubAlign =
+    convert::generated::kPackedDirectRingSubAlign;
+inline constexpr std::uint64_t kPackedDirectRingPageBytes =
+    convert::generated::kPackedDirectRingPageBytes;
 inline constexpr std::uint32_t kDirectRingMaxSlabs = convert::generated::kDirectRingMaxSlabs;
 inline constexpr std::uint64_t kDirectRingGlobalVaBudgetBytes =
     convert::generated::kDirectRingGlobalVaBudgetBytes;
-inline constexpr std::uint64_t kDirectRingMaxSize = 4u * 1024u * 1024u;
+inline constexpr std::uint64_t kDirectRingMaxSize = convert::generated::kDirectRingMaxSize;
 
 using PackedDirectRingLayout = convert::generated::PackedDirectRingLayout;
+using DirectRingPlan = convert::generated::DirectRingPlan;
 
-[[nodiscard]] constexpr PackedDirectRingLayout computePackedDirectRingLayout(
-    std::uint64_t descSize, std::uint32_t requestedSlabs) noexcept {
-  return convert::generated::computePackedDirectRingLayout(descSize, requestedSlabs);
-}
+using convert::generated::computePackedDirectRingLayout;
+using convert::generated::directRingBudgetSlabCapForSize;
+using convert::generated::directRingPlanBytes;
+using convert::generated::planDirectRingWithBudget;
+using convert::generated::preferredDirectRingSlabs;
 
-struct DirectRingPlan {
-  std::uint32_t slabs = 0u;
-  std::uint64_t vaBytes = 0u;
-  PackedDirectRingLayout packed{};
-};
-
-[[nodiscard]] constexpr std::uint32_t preferredDirectRingSlabs(std::uint64_t size) noexcept {
-  return convert::generated::preferredDirectRingSlabs(size);
-}
-
-[[nodiscard]] constexpr std::uint64_t directRingPlanBytes(std::uint64_t size,
-                                                          std::uint32_t count) noexcept {
-  const auto aligned =
-      (size + kPackedDirectRingPageBytes - 1u) & ~(kPackedDirectRingPageBytes - 1u);
-  const auto packed = computePackedDirectRingLayout(size, count);
-  return packed.packed ? packed.totalBackingBytes : aligned * count;
-}
-
-[[nodiscard]] constexpr std::uint32_t directRingBudgetSlabCapForSize(
-    std::uint64_t size, std::uint64_t usedBytes, std::uint64_t budgetBytes) noexcept {
-  const auto pref = preferredDirectRingSlabs(size);
-  const auto c32 = pref < kDirectRingMaxSlabs ? pref : kDirectRingMaxSlabs;
-  const auto c16 = pref < 16u ? pref : 16u;
-  const auto c8 = pref < 8u ? pref : 8u;
-  return convert::generated::directRingBudgetSlabCapForBytes(
-      directRingPlanBytes(size, c32), directRingPlanBytes(size, c16), directRingPlanBytes(size, c8),
-      usedBytes, budgetBytes);
-}
-
-// The reservation covers all immutable mappings for this buffer. A reduced
-// count changes pressure only. DISCARD still needs a different, retired slot.
+// Un-tiered capacity-only planner kept for test/differential coverage of the
+// pre-budget Lean model (`Dxmt9Rings.RenameRing.planDirectRing`). Production
+// callers use `planDirectRingWithBudget` above.
 [[nodiscard]] constexpr DirectRingPlan planDirectRing(std::uint64_t size,
                                                       std::uint64_t available) noexcept {
   if (size == 0u || size > kDirectRingMaxSize) return {};
-  const auto page = kPackedDirectRingPageBytes;
-  const auto aligned = (size + page - 1u) & ~(page - 1u);
   for (auto count = preferredDirectRingSlabs(size); count >= 2u; --count) {
     const auto packed = computePackedDirectRingLayout(size, count);
-    const auto bytes = packed.packed ? packed.totalBackingBytes : aligned * count;
-    if (bytes <= available) return {count, bytes, packed};
-  }
-  return {};
-}
-
-// Pressure-tiered global-budget DirectRing planner (Lean SSOT:
-// Dxmt9Rings.RenameRing.planDirectRingWithBudget). Keeps the full 32-slab
-// ceiling only when post-allocation usage stays within 32 MiB (and remaining
-// >= 32 MiB), and steps down to 16/8/4 slabs without overshooting tier floors.
-[[nodiscard]] constexpr DirectRingPlan planDirectRingWithBudget(
-    std::uint64_t size, std::uint64_t usedBytes,
-    std::uint64_t budgetBytes = kDirectRingGlobalVaBudgetBytes) noexcept {
-  if (size == 0u || size > kDirectRingMaxSize) return {};
-  const auto available = usedBytes <= budgetBytes ? (budgetBytes - usedBytes) : 0u;
-  const auto page = kPackedDirectRingPageBytes;
-  const auto aligned = (size + page - 1u) & ~(page - 1u);
-  const auto pref = preferredDirectRingSlabs(size);
-  const auto cap = directRingBudgetSlabCapForSize(size, usedBytes, budgetBytes);
-  for (auto count = pref < cap ? pref : cap; count >= 2u; --count) {
-    const auto packed = computePackedDirectRingLayout(size, count);
-    const auto bytes = packed.packed ? packed.totalBackingBytes : aligned * count;
+    const auto bytes = directRingPlanBytes(size, count);
     if (bytes <= available) return {count, bytes, packed};
   }
   return {};

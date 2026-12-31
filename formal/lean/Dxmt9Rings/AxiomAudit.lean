@@ -95,6 +95,10 @@ and rejects any output containing `sorryAx` or any axiom outside Lean's core set
 
 -- R-VERIF-10.7: Dynamic Buffer Rename & Packed Direct Ring
 #print axioms Dxmt9Rings.RenameRing.selectDiscardRenameSlot_safe
+#print axioms Dxmt9Rings.RenameRing.selectDiscardRenameSlotBounded_eq
+#print axioms Dxmt9Rings.RenameRing.planDirectRingBounded_eq_loop
+#print axioms Dxmt9Rings.RenameRing.planDirectRingExtracted_eq
+#print axioms Dxmt9Rings.RenameRing.planDirectRingWithBudgetExtracted_eq
 #print axioms Dxmt9Rings.RenameRing.canCoalesceStagedRange_discard_false
 #print axioms Dxmt9Rings.RenameRing.canCoalesceStagedRangeFlat_eq
 #print axioms Dxmt9Rings.RenameRing.requiresChunkSeal_nooverwrite_false
