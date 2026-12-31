@@ -629,3 +629,50 @@ generated C++23 reflection headers across every owning domain:
   verified byte-exact by `scripts/codegen/gen_lean_semantics_tables.sh --check`
   inside `dxmt9-verify-lean-semantics` (Tier 1 reflection LUT/ADT, Tier 2
   executable differential oracles, Tier 3 GPU grounding).
+- **R-VERIF-22.5 (Kernel-driven POD `struct` & closed `enum class` reflection)**:
+  `CppExtract.lean` MUST emit standard-layout POD `struct` aggregates (with
+  default member initializers), closed `enum class` declarations (with explicit
+  unsigned underlying types), and trivial POD tagged effect structs
+  (`{ Tag tag; Payload payload; }`) directly from Lean kernel `structure` /
+  `inductive` definitions rather than duplicated manual C++ mapping strings in
+  `Codegen/*.lean` (manual overrides remain restricted to pre-existing external
+  or evolving internal C++ enums). New reflected APIs MUST NOT expose `>= 4`
+  flat `bool` parameters or untyped integer action ordinals where a reflected
+  input `struct` and closed `enum class` / tagged effect POD apply (see
+  [cpp-reflection/spec.md](cpp-reflection/spec.md)).
+- **R-VERIF-22.6 (Bounded iteration & pure FSM `step` extraction)**:
+  Deterministic bounded folds/scans (`Fin.foldl`, fixed-bound countdown loops,
+  and bounded slice/array scans) MUST compile to explicit non-recursive `for`
+  loops with zero heap allocation and exact Lean arithmetic semantics (zero
+  C++ signed-overflow UB, zero-guarded division, explicit wrap/saturating
+  casts). Stateful reflected policies MUST expose pure
+  `step(State, Event) -> StepResult{NextState, Effect}` transitions uniting
+  guards and state mutations in one proved Lean definition.
+- **R-VERIF-22.7 (Shallow C++23 concept-constrained FSM shells & exhaustive effect dispatch)**:
+  Reflected FSMs MUST be hosted behind a shallow (1-layer), `vtable`-free,
+  `noexcept` C++23 policy shell (`FormalFsm<Model, EffectOps>`) that keeps
+  `Model::State` private, exposes read-only state observation, routes all
+  mutations through `dispatch(Event)` (`step` -> state update -> effect
+  dispatch), and enforces exhaustive effect handling at compile time via
+  C++23 `requires` concepts and `-Werror=switch` with NO silent `default:` arm
+  swallowing valid enumerators. Production code and unit/differential tests
+  MUST instantiate the same shell with production `EffectOps` vs. recording
+  `MockOps`.
+- **R-VERIF-22.8 (Zero-cost strong-typed domain tokens & hot-path/4-way-build guardrails)**:
+  Distinct sequence and index domains (`ProducerSeq`, `SubmittedSeq`,
+  `CompletedSeq`, `GpuWaterlineSeq`, slab indices) SHOULD use thin zero-cost
+  tagged POD wrappers (`SeqId<Tag>`, `sizeof == sizeof(Raw)`, trivially
+  copyable, explicit conversion) to prevent cross-domain mixups. Generated
+  `src/d3d9/wire/generated/` headers and shared binding shells MUST stay free
+  of Metal, ObjC++, `<windows.h>`, Lean runtime headers, heap allocation,
+  `std::function`, virtual dispatch, RTTI, `std::variant`/`std::visit` on hot
+  paths, and deep template metaprogramming, keeping ObjC++ (`.mm`) parsing and
+  all four lockstep `-Werror` staging builds (`build/`, `build-x86_64-builtin/`,
+  `build-win32-x64-builtin/`, `build-win32-x86-builtin/`) fast.
+- **R-VERIF-22.9 (Explicit concurrency & TLA+ boundary)**:
+  Lean C++23 reflection and binding templates cover deterministic
+  single-threaded transforms, bounded scans, and pure FSM transitions only; they
+  MUST NOT be cited as evidence for multi-thread interleaving, atomic memory
+  ordering, lock ordering, OS scheduling fairness, or liveness. Those claims
+  MUST remain exclusively with TLA+/TLC + TLAPS models under `formal/tla/`,
+  audited concurrency primitive templates, and TSan/trace-replay verification.
