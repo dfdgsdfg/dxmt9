@@ -7,12 +7,16 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace dxmt9::d3d9::generated {
 
 // Proved D3D9 FVF position classification using exact D3DFVF_POSITION_MASK = 0x400E
 // (R-VERIF-30.1). Distinguishes D3DFVF_XYZW (0x4002) from D3DFVF_XYZ (0x0002).
+
+// @lean-extracted-type: Dxmt9Semantics.FvfTopology.FvfPositionKind
 enum class FvfPositionKind : std::uint8_t {
+  None = 0u,
   Xyz = 1u,
   XyzRhw = 2u,
   Xyzw = 3u,
@@ -23,42 +27,45 @@ enum class FvfPositionKind : std::uint8_t {
   XyzB5 = 8u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.FvfTopology.FvfPositionInfo
 struct FvfPositionInfo {
-  FvfPositionKind kind;
-  std::uint8_t declType;
-  std::uint8_t usage;
-  std::uint8_t byteSize;
-  std::uint8_t betaCount;
-  bool pretransformed;
-  bool hasW;
+  FvfPositionKind kind = FvfPositionKind::None;
+  std::uint8_t declType = 0u;
+  std::uint8_t usage = 0u;
+  std::uint8_t byteSize = 0u;
+  std::uint8_t betaCount = 0u;
+  bool pretransformed = false;
+  bool hasW = false;
 };
+static_assert(std::is_trivially_copyable_v<FvfPositionInfo>);
+static_assert(std::is_standard_layout_v<FvfPositionInfo>);
 
 // @lean-extracted: Dxmt9Semantics.FvfTopology.lookupFvfPosition
 [[nodiscard]] inline constexpr std::optional<FvfPositionInfo> lookupFvfPosition(std::uint32_t rawFvf) noexcept {
   const auto pos_0 = ((rawFvf) & (16398u));
   if ((pos_0) == (2u)) {
-    return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::Xyz), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(false)};
+    return FvfPositionInfo{FvfPositionKind::Xyz, static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(false)};
   } else {
     if ((pos_0) == (4u)) {
-      return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzRhw), static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(9u), static_cast<std::uint8_t>(16u), static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
+      return FvfPositionInfo{FvfPositionKind::XyzRhw, static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(9u), static_cast<std::uint8_t>(16u), static_cast<std::uint8_t>(0u), static_cast<bool>(true), static_cast<bool>(true)};
     } else {
       if ((pos_0) == (16386u)) {
-        return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::Xyzw), static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(16u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(true)};
+        return FvfPositionInfo{FvfPositionKind::Xyzw, static_cast<std::uint8_t>(3u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(16u), static_cast<std::uint8_t>(0u), static_cast<bool>(false), static_cast<bool>(true)};
       } else {
         if ((pos_0) == (6u)) {
-          return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB1), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(1u), static_cast<bool>(false), static_cast<bool>(false)};
+          return FvfPositionInfo{FvfPositionKind::XyzB1, static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(1u), static_cast<bool>(false), static_cast<bool>(false)};
         } else {
           if ((pos_0) == (8u)) {
-            return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB2), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(2u), static_cast<bool>(false), static_cast<bool>(false)};
+            return FvfPositionInfo{FvfPositionKind::XyzB2, static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(2u), static_cast<bool>(false), static_cast<bool>(false)};
           } else {
             if ((pos_0) == (10u)) {
-              return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB3), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(3u), static_cast<bool>(false), static_cast<bool>(false)};
+              return FvfPositionInfo{FvfPositionKind::XyzB3, static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(3u), static_cast<bool>(false), static_cast<bool>(false)};
             } else {
               if ((pos_0) == (12u)) {
-                return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB4), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(4u), static_cast<bool>(false), static_cast<bool>(false)};
+                return FvfPositionInfo{FvfPositionKind::XyzB4, static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(4u), static_cast<bool>(false), static_cast<bool>(false)};
               } else {
                 if ((pos_0) == (14u)) {
-                  return FvfPositionInfo{static_cast<FvfPositionKind>(FvfPositionKind::XyzB5), static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(5u), static_cast<bool>(false), static_cast<bool>(false)};
+                  return FvfPositionInfo{FvfPositionKind::XyzB5, static_cast<std::uint8_t>(2u), static_cast<std::uint8_t>(0u), static_cast<std::uint8_t>(12u), static_cast<std::uint8_t>(5u), static_cast<bool>(false), static_cast<bool>(false)};
                 } else {
                   return std::nullopt;
                 }
@@ -71,11 +78,14 @@ struct FvfPositionInfo {
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.FvfTopology.FvfTexcoordFormat
 struct FvfTexcoordFormat {
-  std::uint8_t declType;
-  std::uint8_t components;
-  std::uint8_t byteSize;
+  std::uint8_t declType = 0u;
+  std::uint8_t components = 0u;
+  std::uint8_t byteSize = 0u;
 };
+static_assert(std::is_trivially_copyable_v<FvfTexcoordFormat>);
+static_assert(std::is_standard_layout_v<FvfTexcoordFormat>);
 
 // Proved D3D9 2-bit D3DFVF_TEXTUREFORMAT* table: 0->FLOAT2, 1->FLOAT3, 2->FLOAT4, 3->FLOAT1.
 inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
@@ -106,6 +116,7 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 // Proved D3D9 primitive topology vertex/index count (R-VERIF-30.2).
 // Returns 0u for primitiveCount == 0 across all valid topologies, and
 // std::nullopt for invalid primitive types or 32-bit overflow.
+
 // @lean-extracted: Dxmt9Semantics.FvfTopology.checkedPrimitiveVertexCount
 [[nodiscard]] inline constexpr std::optional<std::uint32_t> checkedPrimitiveVertexCount(std::uint32_t d3dPrimitiveType, std::uint32_t primitiveCount) noexcept {
   if ((((d3dPrimitiveType) < (1ull))) || (((d3dPrimitiveType) > (6ull)))) {
@@ -127,10 +138,9 @@ inline constexpr std::array<FvfTexcoordFormat, 4> kFvfTexcoordFormatTable = {{
 // ============================================================================
 // F-BACK-5.1: Shared-Ring Flat Opcode Framing, OP_WRAP & Producer Identity
 // ============================================================================
-
 inline constexpr std::uint32_t kFlatCodecMinOpcode = 1u;
 inline constexpr std::uint32_t kFlatCodecMaxOpcode = 23u;
-inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;
+inline constexpr std::uint32_t kFlatCodecOpWrap = 65535u;
 
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.alignUp8
 [[nodiscard]] inline constexpr std::uint64_t alignUp8(std::uint64_t bytes) noexcept {
@@ -139,12 +149,12 @@ inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;
 
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.totalFrameBytes
 [[nodiscard]] inline constexpr std::uint64_t flatPacketFrameBytes(std::uint32_t payloadBytes) noexcept {
-  return static_cast<std::uint64_t>(alignUp8((static_cast<std::uint64_t>((static_cast<std::uint64_t>(3ull) * static_cast<std::uint64_t>(4ull))) + static_cast<std::uint64_t>(payloadBytes))));
+  return static_cast<std::uint64_t>(alignUp8(static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(3ull) * static_cast<std::uint64_t>(4ull))) + static_cast<std::uint64_t>(payloadBytes)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.validateFlatRecordHeader
 [[nodiscard]] inline constexpr bool validateFlatRecordHeader(std::uint32_t opcode, std::uint32_t payloadBytes, std::uint64_t remainingBytes) noexcept {
-  return ((((((((opcode) >= (1ull))) && (((opcode) <= (23ull))))) && (((((payloadBytes) & (3ull))) == (0ull))))) && (((flatPacketFrameBytes(payloadBytes)) <= (remainingBytes))));
+  return ((((((((opcode) >= (1ull))) && (((opcode) <= (23ull))))) && (((((payloadBytes) & (3ull))) == (0ull))))) && (((flatPacketFrameBytes(static_cast<std::uint32_t>(payloadBytes))) <= (remainingBytes))));
 }
 
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.producerIdentityImportable
@@ -156,6 +166,7 @@ inline constexpr std::uint32_t kFlatCodecOpWrap = 0xFFFFu;
 
 // F-REC-1.2: Public vs. internal UP post-draw stream0/IB reset predicates (R-CORE-REC-7.72).
 // Kind ordinals: 0=PublicNonIndexed, 1=PublicIndexed, 2=InternalRegularLowering.
+
 // @lean-extracted: Dxmt9Semantics.FlatOpcodeCodec.upPostDrawClearsStream0
 [[nodiscard]] inline constexpr bool upPostDrawClearsStream0(std::uint8_t upKindOrd, bool admitted) noexcept {
   return ((admitted) && (((((upKindOrd) == (0u))) || (((upKindOrd) == (1u))))));

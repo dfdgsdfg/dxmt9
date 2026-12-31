@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <type_traits>
 #include <variant>
 
 namespace dxmt9::shaders::generated {
@@ -13,6 +14,7 @@ namespace dxmt9::shaders::generated {
 inline constexpr std::uint32_t kSm3MaxUsageCount = 14u;
 inline constexpr std::uint32_t kSm3MaxUsageIndexCount = 16u;
 
+// @lean-extracted-type: Dxmt9Semantics.Shader.Sm3VaryingKind
 enum class Sm3VaryingKind : std::uint8_t {
   Position0 = 0u,
   PointSize0 = 1u,
@@ -42,6 +44,7 @@ using Sm3ResolvedVarying = std::variant<Sm3SystemPosition, Sm3SystemPointSize, S
                                         Sm3LocnScalarF32, Sm3FallbackOne, Sm3FallbackZero,
                                         Sm3FallbackTexDefault>;
 
+// @lean-extracted-type: Dxmt9Semantics.Shader.ResolvedVaryingKind
 enum class ResolvedVaryingKind : std::uint8_t {
   SystemPosition = 0u,
   SystemPointSize = 1u,
@@ -52,13 +55,19 @@ enum class ResolvedVaryingKind : std::uint8_t {
   FallbackTexDefault = 6u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.Shader.ResolvedVaryingSlot
 struct ResolvedVaryingSlot {
   ResolvedVaryingKind kind = ResolvedVaryingKind::FallbackZero;
   std::uint32_t locn = 0u;
   int extraSlot = -1;
-
-  constexpr bool operator==(const ResolvedVaryingSlot&) const noexcept = default;
 };
+static_assert(std::is_trivially_copyable_v<ResolvedVaryingSlot>);
+static_assert(std::is_standard_layout_v<ResolvedVaryingSlot>);
+
+[[nodiscard]] inline constexpr bool operator==(const ResolvedVaryingSlot& a,
+                                               const ResolvedVaryingSlot& b) noexcept {
+  return a.kind == b.kind && a.locn == b.locn && a.extraSlot == b.extraSlot;
+}
 
 // Complete Fin 14 x Fin 16 (224-entry) SM3.0 (D3DDECLUSAGE, usageIndex)
 // varying classification table proved in ShaderSemantics.lean.
@@ -101,6 +110,7 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
     {{3u, 4u}},
     {{0u, 4u}},
 }};
+
 
 // @lean-extracted: Dxmt9Semantics.Shader.texcoordLocn
 [[nodiscard]] inline constexpr std::uint32_t texcoordLocationIndex(std::uint32_t tcIdx) noexcept {
@@ -175,7 +185,7 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Shader.isSm3Interpolator
 [[nodiscard]] inline constexpr bool isSm3Interpolator(std::uint32_t usage, std::uint32_t usageIndex) noexcept {
-  switch (classifySm3Varying(usage, usageIndex)) {
+  switch (classifySm3Varying(static_cast<std::uint32_t>(usage), static_cast<std::uint32_t>(usageIndex))) {
     case Sm3VaryingKind::Position0:
       return false;
     case Sm3VaryingKind::PointSize0:
@@ -197,47 +207,47 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Shader.resolveSm3VaryingSlotFlat
 [[nodiscard]] inline constexpr ResolvedVaryingSlot resolveSm3VaryingSlotFlat(bool hasColor, bool hasSecondary, bool hasFog, std::uint32_t texcoordMask, int extraSlot, std::uint32_t usage, std::uint32_t usageIndex) noexcept {
-  switch (classifySm3Varying(usage, usageIndex)) {
+  switch (classifySm3Varying(static_cast<std::uint32_t>(usage), static_cast<std::uint32_t>(usageIndex))) {
     case Sm3VaryingKind::Position0:
-      return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::SystemPosition), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+      return ResolvedVaryingSlot{ResolvedVaryingKind::SystemPosition, static_cast<std::uint32_t>(0u), (-1ll)};
     case Sm3VaryingKind::PointSize0:
-      return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::SystemPointSize), static_cast<std::uint32_t>(11u), static_cast<int>((-1ll))};
+      return ResolvedVaryingSlot{ResolvedVaryingKind::SystemPointSize, static_cast<std::uint32_t>(11u), (-1ll)};
     case Sm3VaryingKind::Color0: {
       if (hasColor) {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4, static_cast<std::uint32_t>(0u), (-1ll)};
       } else {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackOne), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackOne, static_cast<std::uint32_t>(0u), (-1ll)};
       }
     }
     case Sm3VaryingKind::Color1: {
       if (hasSecondary) {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(1u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4, static_cast<std::uint32_t>(1u), (-1ll)};
       } else {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackZero), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackZero, static_cast<std::uint32_t>(0u), (-1ll)};
       }
     }
     case Sm3VaryingKind::Texcoord: {
       if ((((usageIndex) < (16u))) && ((((((([&](std::uint64_t sh_a, std::uint64_t sh_b) constexpr noexcept -> std::uint64_t { return sh_b >= 64ull ? 0ull : static_cast<std::uint64_t>(sh_a >> sh_b); })(static_cast<std::uint64_t>(texcoordMask), static_cast<std::uint64_t>(usageIndex)))) & (1u))) != (0u)))) {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(texcoordLocationIndex(usageIndex)), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4, static_cast<std::uint32_t>(texcoordLocationIndex(static_cast<std::uint32_t>(usageIndex))), (-1ll)};
       } else {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackTexDefault, static_cast<std::uint32_t>(0u), (-1ll)};
       }
     }
     case Sm3VaryingKind::Fog0: {
       if (hasFog) {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnScalarF32), static_cast<std::uint32_t>(10u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::LocnScalarF32, static_cast<std::uint32_t>(10u), (-1ll)};
       } else {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackOne), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackOne, static_cast<std::uint32_t>(0u), (-1ll)};
       }
     }
     case Sm3VaryingKind::Extra: {
       if ((extraSlot) >= (0ll)) {
-        return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::LocnFloat4), static_cast<std::uint32_t>(extraVaryingLocationIndex((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(extraSlot))))), static_cast<int>(extraSlot)};
+        return ResolvedVaryingSlot{ResolvedVaryingKind::LocnFloat4, static_cast<std::uint32_t>(extraVaryingLocationIndex(static_cast<std::uint32_t>((([&](std::int64_t v) constexpr noexcept -> std::uint32_t { return v <= 0ll ? 0u : (v >= 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<std::uint32_t>(v)); })(static_cast<std::int64_t>(extraSlot)))))), extraSlot};
       } else {
         if ((usage) == (10u)) {
-          return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackZero), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+          return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackZero, static_cast<std::uint32_t>(0u), (-1ll)};
         } else {
-          return ResolvedVaryingSlot{static_cast<ResolvedVaryingKind>(ResolvedVaryingKind::FallbackTexDefault), static_cast<std::uint32_t>(0u), static_cast<int>((-1ll))};
+          return ResolvedVaryingSlot{ResolvedVaryingKind::FallbackTexDefault, static_cast<std::uint32_t>(0u), (-1ll)};
         }
       }
     }
@@ -248,7 +258,7 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 5> kFogConfigTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Shader.resolveSm3VaryingAdtFlat
 [[nodiscard]] inline constexpr Sm3ResolvedVarying resolveSm3VaryingAdtFlat(bool hasColor, bool hasSecondary, bool hasFog, std::uint32_t texcoordMask, int extraSlot, std::uint32_t usage, std::uint32_t usageIndex) noexcept {
-  const auto slot_0 = resolveSm3VaryingSlotFlat(hasColor, hasSecondary, hasFog, texcoordMask, extraSlot, usage, usageIndex);
+  const auto slot_0 = resolveSm3VaryingSlotFlat(hasColor, hasSecondary, hasFog, static_cast<std::uint32_t>(texcoordMask), extraSlot, static_cast<std::uint32_t>(usage), static_cast<std::uint32_t>(usageIndex));
   switch ((slot_0).kind) {
     case ResolvedVaryingKind::SystemPosition:
       return Sm3SystemPosition{};

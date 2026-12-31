@@ -4,20 +4,23 @@
 // Source of truth: formal/lean/Dxmt9Semantics/{FormatLayout,FormatCaps}Semantics.lean (R-VERIF-34, R-VERIF-35)
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
-#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace dxmt9::d3d9::generated {
 
+// @lean-extracted-type: Dxmt9Semantics.FormatLayout.FormatLayoutInfo
 struct FormatLayoutInfo {
-  std::uint8_t blockWidth;
-  std::uint8_t blockHeight;
-  std::uint8_t blockBytes;
-  bool compressed;
-  bool umaDirectUpload;
-  bool needsX8AlphaFill;
+  std::uint8_t blockWidth = 0u;
+  std::uint8_t blockHeight = 0u;
+  std::uint8_t blockBytes = 0u;
+  bool compressed = false;
+  bool umaDirectUpload = false;
+  bool needsX8AlphaFill = false;
 };
+static_assert(std::is_trivially_copyable_v<FormatLayoutInfo>);
+static_assert(std::is_standard_layout_v<FormatLayoutInfo>);
 
 [[nodiscard]] inline constexpr std::optional<FormatLayoutInfo> lookupD3d9FormatLayout(
     std::uint32_t d3dFmt) noexcept {
@@ -194,11 +197,14 @@ struct FormatLayoutInfo {
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.FormatLayout.UmaUploadLayout
 struct UmaUploadLayout {
-  std::uint32_t rowPitch;
-  std::uint32_t byteSize;
-  bool needsX8AlphaFill;
+  std::uint32_t rowPitch = 0u;
+  std::uint32_t byteSize = 0u;
+  bool needsX8AlphaFill = false;
 };
+static_assert(std::is_trivially_copyable_v<UmaUploadLayout>);
+static_assert(std::is_standard_layout_v<UmaUploadLayout>);
 
 // @lean-extracted: Dxmt9Semantics.FormatLayout.computeDirectUmaUploadLayout
 [[nodiscard]] inline constexpr std::optional<UmaUploadLayout> computeDirectUmaUploadLayout(std::uint32_t d3dFmt, std::uint32_t width, std::uint32_t height) noexcept {
@@ -209,8 +215,8 @@ struct UmaUploadLayout {
       if (!(((*opt_0)).umaDirectUpload)) {
         return std::nullopt;
       } else {
-        const auto pitch_1 = formatRowPitch64((*opt_0), width);
-        const auto total_2 = (static_cast<std::uint64_t>(formatRowPitch64((*opt_0), width)) * static_cast<std::uint64_t>(formatRowCount64((*opt_0), height)));
+        const auto pitch_1 = formatRowPitch64((*opt_0), static_cast<std::uint32_t>(width));
+        const auto total_2 = (static_cast<std::uint64_t>(formatRowPitch64((*opt_0), static_cast<std::uint32_t>(width))) * static_cast<std::uint64_t>(formatRowCount64((*opt_0), static_cast<std::uint32_t>(height))));
         if ((((((((pitch_1) == (0ull))) || (((total_2) == (0ull))))) || (((pitch_1) > (2147483647ull))))) || (((total_2) > (4294967295ull)))) {
           return std::nullopt;
         } else {
@@ -224,6 +230,7 @@ struct UmaUploadLayout {
 }
 
 // Proved raw D3DFORMAT depth-stencil & stencil-aspect classifiers (R-VERIF-34.3).
+
 // @lean-extracted: Dxmt9Semantics.FormatLayout.isDepthStencilD3dFormat
 [[nodiscard]] inline constexpr bool isDepthStencilD3dFormat(std::uint32_t d3dFmt) noexcept {
   return ((((((((((((((((((((((((((d3dFmt) == (70u))) || (((d3dFmt) == (71u))))) || (((d3dFmt) == (73u))))) || (((d3dFmt) == (75u))))) || (((d3dFmt) == (77u))))) || (((d3dFmt) == (79u))))) || (((d3dFmt) == (80u))))) || (((d3dFmt) == (82u))))) || (((d3dFmt) == (83u))))) || (((d3dFmt) == (84u))))) || (((d3dFmt) == (909198916u))))) || (((d3dFmt) == (875710020u))))) || (((d3dFmt) == (1515474505u))));
@@ -235,6 +242,7 @@ struct UmaUploadLayout {
 }
 
 // Proved PE CheckDeviceFormat capability gates (FormatCapsSemantics.lean, R-VERIF-35.3).
+
 // @lean-extracted: Dxmt9Semantics.FormatCaps.isDepthAsTextureAllowed
 [[nodiscard]] inline constexpr bool isDepthAsTextureAllowed(std::uint32_t d3dFmt) noexcept {
   return (!(((((((((((((d3dFmt) == (71u))) || (((d3dFmt) == (73u))))) || (((d3dFmt) == (79u))))) || (((d3dFmt) == (82u))))) || (((d3dFmt) == (70u))))) || (((d3dFmt) == (84u))))));
@@ -249,12 +257,14 @@ struct UmaUploadLayout {
 // F-CAPS-1.1..1.3: Factory Validation & Capability Cross-Consistency Algebra
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.FactoryCapsAlgebra.FactoryCheckOutcome
 enum class FactoryCheckOutcome : std::uint8_t {
   Ok = 0u,
   InvalidCall = 1u,
   NotAvailable = 2u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.FactoryCapsAlgebra.ShaderModelCaps
 struct ShaderModelCaps {
   std::uint32_t vsVersion = 0xfffe0300u;
   std::uint32_t psVersion = 0xffff0300u;
@@ -262,6 +272,8 @@ struct ShaderModelCaps {
   bool supportsPs20 = true;
   std::uint32_t maxVsConst = 256u;
 };
+static_assert(std::is_trivially_copyable_v<ShaderModelCaps>);
+static_assert(std::is_standard_layout_v<ShaderModelCaps>);
 
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isKnownDeviceType
 [[nodiscard]] inline constexpr bool isKnownFactoryDeviceType(std::uint32_t rawDevType) noexcept {
@@ -273,7 +285,7 @@ struct ShaderModelCaps {
   if ((adapter) >= (adapterCount)) {
     return FactoryCheckOutcome::InvalidCall;
   } else {
-    if (!(isKnownFactoryDeviceType(rawDevType))) {
+    if (!(isKnownFactoryDeviceType(static_cast<std::uint32_t>(rawDevType)))) {
       return FactoryCheckOutcome::InvalidCall;
     } else {
       if ((rawDevType) != (1u)) {
@@ -292,9 +304,9 @@ struct ShaderModelCaps {
 
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkDeviceTypePair
 [[nodiscard]] inline constexpr FactoryCheckOutcome checkDeviceTypePair(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t adapterFmt, std::uint32_t backBufFmt, bool windowed) noexcept {
-  switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
+  switch (validateFactoryAdapterAndDevType(static_cast<std::uint32_t>(adapter), static_cast<std::uint32_t>(adapterCount), static_cast<std::uint32_t>(rawDevType))) {
     case FactoryCheckOutcome::Ok: {
-      if (((!(isFactoryDisplayModeFormat(adapterFmt)))) || ((!(isFactoryDisplayModeFormat(backBufFmt))))) {
+      if (((!(isFactoryDisplayModeFormat(static_cast<std::uint32_t>(adapterFmt))))) || ((!(isFactoryDisplayModeFormat(static_cast<std::uint32_t>(backBufFmt)))))) {
         return FactoryCheckOutcome::NotAvailable;
       } else {
         if (((((!(windowed))) && (((adapterFmt) != (backBufFmt))))) && ((!(((((adapterFmt) == (22u))) && (((backBufFmt) == (21u)))))))) {
@@ -328,7 +340,7 @@ struct ShaderModelCaps {
 
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.isDepthStencilFormatCompatible
 [[nodiscard]] inline constexpr bool isDepthStencilFormatCompatible(std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
-  const auto dsBits_0 = factoryDsBitDepth(dsFmt);
+  const auto dsBits_0 = factoryDsBitDepth(static_cast<std::uint32_t>(dsFmt));
   if ((dsBits_0) == (0u)) {
     return false;
   } else {
@@ -343,9 +355,9 @@ struct ShaderModelCaps {
 
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkDepthStencilMatch
 [[nodiscard]] inline constexpr FactoryCheckOutcome checkDepthStencilMatch(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t rtFmt, std::uint32_t dsFmt) noexcept {
-  switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
+  switch (validateFactoryAdapterAndDevType(static_cast<std::uint32_t>(adapter), static_cast<std::uint32_t>(adapterCount), static_cast<std::uint32_t>(rawDevType))) {
     case FactoryCheckOutcome::Ok: {
-      if (isDepthStencilFormatCompatible(rtFmt, dsFmt)) {
+      if (isDepthStencilFormatCompatible(static_cast<std::uint32_t>(rtFmt), static_cast<std::uint32_t>(dsFmt))) {
         return FactoryCheckOutcome::Ok;
       } else {
         return FactoryCheckOutcome::NotAvailable;
@@ -378,7 +390,7 @@ struct ShaderModelCaps {
     if ((srcFmt) == (dstFmt)) {
       return true;
     } else {
-      if ((isYuvFourcc(srcFmt)) && (isStretchRgbTarget(dstFmt))) {
+      if ((isYuvFourcc(static_cast<std::uint32_t>(srcFmt))) && (isStretchRgbTarget(static_cast<std::uint32_t>(dstFmt)))) {
         return true;
       } else {
         return ((((((srcFmt) == (21u))) || (((srcFmt) == (22u))))) && (((((dstFmt) == (21u))) || (((dstFmt) == (22u))))));
@@ -389,9 +401,9 @@ struct ShaderModelCaps {
 
 // @lean-extracted: Dxmt9Semantics.FactoryCapsAlgebra.checkFormatConversion
 [[nodiscard]] inline constexpr FactoryCheckOutcome checkFormatConversion(std::uint32_t adapter, std::uint32_t adapterCount, std::uint32_t rawDevType, std::uint32_t srcFmt, std::uint32_t dstFmt) noexcept {
-  switch (validateFactoryAdapterAndDevType(adapter, adapterCount, rawDevType)) {
+  switch (validateFactoryAdapterAndDevType(static_cast<std::uint32_t>(adapter), static_cast<std::uint32_t>(adapterCount), static_cast<std::uint32_t>(rawDevType))) {
     case FactoryCheckOutcome::Ok: {
-      if (canConvertFormatPair(srcFmt, dstFmt)) {
+      if (canConvertFormatPair(static_cast<std::uint32_t>(srcFmt), static_cast<std::uint32_t>(dstFmt))) {
         return FactoryCheckOutcome::Ok;
       } else {
         return FactoryCheckOutcome::NotAvailable;

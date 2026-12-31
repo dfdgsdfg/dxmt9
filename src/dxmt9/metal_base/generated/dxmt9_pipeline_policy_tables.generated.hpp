@@ -5,6 +5,7 @@
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
 #include <cstdint>
+#include <type_traits>
 
 namespace dxmt9::pipeline::generated {
 
@@ -22,6 +23,7 @@ namespace dxmt9::pipeline::generated {
   return ((((((rtBound) && (sampledBound))) && (((rtTexId) != (0ull))))) && (((rtTexId) == (sampledTexId))));
 }
 
+// @lean-extracted-type: Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeKind
 enum class PresentPacingModeKind : std::uint8_t {
   Headless = 0u,
   ImmediateUnlocked = 1u,
@@ -29,12 +31,16 @@ enum class PresentPacingModeKind : std::uint8_t {
   PacedDuration = 3u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.TexturePolicyPresent.PresentPacingModeResult
 struct PresentPacingModeResult {
   PresentPacingModeKind kind = PresentPacingModeKind::ImmediateUnlocked;
   std::uint32_t effectiveInterval = 0u;
 };
+static_assert(std::is_trivially_copyable_v<PresentPacingModeResult>);
+static_assert(std::is_standard_layout_v<PresentPacingModeResult>);
 
 // App interval ordinals match core::PresentInterval: 0=Immediate, 1=Default, 2=Two.
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolveEffectivePresentIntervalOrd
 [[nodiscard]] inline constexpr std::uint32_t resolveEffectivePresentInterval(std::uint32_t appIntervalOrd, std::int32_t overrideInterval, bool disableVsync) noexcept {
   if ((disableVsync) || (((overrideInterval) == (0ll)))) {
@@ -59,16 +65,16 @@ struct PresentPacingModeResult {
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentPacingModeOrd
 [[nodiscard]] inline constexpr PresentPacingModeResult resolvePresentPacingMode(std::uint32_t appIntervalOrd, std::int32_t overrideInterval, bool disableVsync, bool layerDisplaySync, bool headless) noexcept {
   if (headless) {
-    return PresentPacingModeResult{PresentPacingModeKind::Headless, 0u};
+    return PresentPacingModeResult{PresentPacingModeKind::Headless, static_cast<std::uint32_t>(0u)};
   } else {
-    const auto eff_0 = resolveEffectivePresentInterval(appIntervalOrd, overrideInterval, disableVsync);
+    const auto eff_0 = resolveEffectivePresentInterval(static_cast<std::uint32_t>(appIntervalOrd), static_cast<std::int32_t>(overrideInterval), disableVsync);
     if ((eff_0) == (0u)) {
-      return PresentPacingModeResult{PresentPacingModeKind::ImmediateUnlocked, 0u};
+      return PresentPacingModeResult{PresentPacingModeKind::ImmediateUnlocked, static_cast<std::uint32_t>(0u)};
     } else {
       if (layerDisplaySync) {
-        return PresentPacingModeResult{PresentPacingModeKind::DisplaySynced, eff_0};
+        return PresentPacingModeResult{PresentPacingModeKind::DisplaySynced, static_cast<std::uint32_t>(eff_0)};
       } else {
-        return PresentPacingModeResult{PresentPacingModeKind::PacedDuration, eff_0};
+        return PresentPacingModeResult{PresentPacingModeKind::PacedDuration, static_cast<std::uint32_t>(eff_0)};
       }
     }
   }
@@ -130,7 +136,7 @@ struct PresentPacingModeResult {
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.halfRefreshProducerPeriodNs
 [[nodiscard]] inline constexpr std::uint64_t halfRefreshProducerPeriodNs(std::uint32_t refreshHz) noexcept {
-  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(([&]() constexpr noexcept { const auto safeHz_0 = ((((((refreshHz) >= (24ull))) && (((refreshHz) <= (480ull))))) ? (refreshHz) : (60ull)); return ((static_cast<std::uint64_t>(safeHz_0)) == 0ull ? 0ull : (static_cast<std::uint64_t>(1000000000ull) / static_cast<std::uint64_t>(safeHz_0))); }()))));
+  return static_cast<std::uint64_t>((static_cast<std::uint64_t>(2ull) * static_cast<std::uint64_t>(halfRefreshDisplayPeriodNs(static_cast<std::uint32_t>(refreshHz)))));
 }
 
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.computeHalfRefreshPacerDelayNs
@@ -147,7 +153,6 @@ struct PresentPacingModeResult {
 [[nodiscard]] inline constexpr std::uint64_t dualTickRealPresentNs(std::uint64_t anchorReadyNs, std::uint64_t displayPeriodNs, std::uint64_t gpuFgEstNs) noexcept {
   return static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(anchorReadyNs) + static_cast<std::uint64_t>(gpuFgEstNs))) + static_cast<std::uint64_t>(displayPeriodNs)));
 }
-
 inline constexpr std::uint64_t kHeapEligibilityMaxBytes = 65536ull;
 inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 
@@ -157,12 +162,13 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 }
 
 // Returns HeapFamily ordinal (0=PrivateTexture, 1=SharedTextureUm), or 0xFFu for direct.
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.classifyTextureHeapWithSharedOrd
 [[nodiscard]] inline constexpr std::uint8_t classifyTextureHeapFamily(std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage, bool isShared = false) noexcept {
   if (isShared) {
     return static_cast<std::uint8_t>(255ull);
   } else {
-    if ((((((footprintBytes) == (0ull))) || (((footprintBytes) > (65536ull))))) || (usageBlocksHeapAllocation(usage))) {
+    if ((((((footprintBytes) == (0ull))) || (((footprintBytes) > (65536ull))))) || (usageBlocksHeapAllocation(static_cast<std::uint32_t>(usage)))) {
       return static_cast<std::uint8_t>(255ull);
     } else {
       if ((poolOrd) == (0ull)) {
@@ -179,12 +185,14 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 }
 
 // Track 3a: MTLHeap family storage-mode guard (aa52c991).
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.heapStorageModeCompatible
 [[nodiscard]] inline constexpr bool heapStorageModeCompatible(std::uint32_t familyStorageMode, std::uint32_t texStorageMode) noexcept {
   return ((familyStorageMode) == (texStorageMode));
 }
 
 // Track 3a: Core buffer versioned-backing / rename predicates (0823c701).
+
 // @lean-extracted: Dxmt9Semantics.ResourceCreate.coreBufferIsDynamicRename
 [[nodiscard]] inline constexpr bool coreBufferIsDynamicRename(std::uint32_t corePool, std::uint32_t coreUsage) noexcept {
   return ((((corePool) == (0u))) && (((((coreUsage) & (8u))) != (0u))));
@@ -197,13 +205,14 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 
 // @lean-extracted: Dxmt9Semantics.ResourceCreate.coreBufferHasVersionedBacking
 [[nodiscard]] inline constexpr bool coreBufferHasVersionedBacking(std::uint32_t corePool, std::uint32_t coreUsage) noexcept {
-  return ((coreBufferIsManagedVersioned(corePool)) || (coreBufferIsDynamicRename(corePool, coreUsage)));
+  return ((coreBufferIsManagedVersioned(static_cast<std::uint32_t>(corePool))) || (coreBufferIsDynamicRename(static_cast<std::uint32_t>(corePool), static_cast<std::uint32_t>(coreUsage))));
 }
 
 // Returns HeapFamily ordinal (2=SharedBuffer), or 0xFFu for direct.
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.classifyBufferHeapOrd
 [[nodiscard]] inline constexpr std::uint8_t classifyBufferHeapFamily(std::uint64_t footprintBytes, std::uint32_t poolOrd, std::uint32_t usage) noexcept {
-  if ((((((footprintBytes) == (0ull))) || (((footprintBytes) > (65536ull))))) || (usageBlocksHeapAllocation(usage))) {
+  if ((((((footprintBytes) == (0ull))) || (((footprintBytes) > (65536ull))))) || (usageBlocksHeapAllocation(static_cast<std::uint32_t>(usage)))) {
     return static_cast<std::uint8_t>(255ull);
   } else {
     if ((poolOrd) == (0ull)) {
@@ -247,6 +256,8 @@ inline constexpr std::uint64_t kManagedHeapBufferMaxBytes = 16384ull;
 }
 
 // Wave 2 (W2.3): Archive compaction, milestone save, and remediation policies.
+
+// @lean-extracted-type: Dxmt9Semantics.PsoCacheNonInterference.ArchiveRemediationAction
 enum class ArchiveRemediationAction : std::uint8_t {
   None = 0u,
   WriteAbiStamp = 1u,
@@ -293,13 +304,13 @@ enum class ArchiveRemediationAction : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.shouldPromoteCompactedBaseBytes
 [[nodiscard]] inline constexpr bool shouldPromoteCompactedBaseBytes(std::uint64_t candidateBytes, std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
-  return ((((candidateBytes) > (static_cast<std::uint64_t>(0ull)))) && (((candidateBytes) >= (compactedBaseMinBytes(existingBaseBytes, maxExistingDeltaBytes, minRetentionPercent)))));
+  return ((((candidateBytes) > (static_cast<std::uint64_t>(0ull)))) && (((candidateBytes) >= (compactedBaseMinBytes(static_cast<std::uint64_t>(existingBaseBytes), static_cast<std::uint64_t>(maxExistingDeltaBytes), static_cast<std::uint64_t>(minRetentionPercent))))));
 }
 
 // @lean-extracted: Dxmt9Semantics.PsoCacheNonInterference.compactionMinCapturedForCommit
 [[nodiscard]] inline constexpr std::uint64_t compactionMinCapturedForCommit(std::uint64_t minCapturedBase, std::uint64_t existingBasePsoCount, std::uint64_t maxExistingDeltaPsoCount, std::uint64_t existingBaseBytes, std::uint64_t maxExistingDeltaBytes, std::uint64_t minRetentionPercent) noexcept {
   const auto peakPso_0 = ((((existingBasePsoCount) >= (maxExistingDeltaPsoCount))) ? (existingBasePsoCount) : (maxExistingDeltaPsoCount));
-  const auto psoFloor_1 = ((((peakPso_0) == (static_cast<std::uint64_t>(0ull)))) ? ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(32768ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(compactedBaseMinBytes(existingBaseBytes, maxExistingDeltaBytes, minRetentionPercent)) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(32768ull))))) : (((((minRetentionPercent) == (static_cast<std::uint64_t>(0ull)))) ? (static_cast<std::uint64_t>(0ull)) : (((((minRetentionPercent) >= (static_cast<std::uint64_t>(100ull)))) ? (peakPso_0) : (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakPso_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))))))))));
+  const auto psoFloor_1 = ((((peakPso_0) == (static_cast<std::uint64_t>(0ull)))) ? ((static_cast<std::uint64_t>(static_cast<std::uint64_t>(32768ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(compactedBaseMinBytes(static_cast<std::uint64_t>(existingBaseBytes), static_cast<std::uint64_t>(maxExistingDeltaBytes), static_cast<std::uint64_t>(minRetentionPercent))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(32768ull))))) : (((((minRetentionPercent) == (static_cast<std::uint64_t>(0ull)))) ? (static_cast<std::uint64_t>(0ull)) : (((((minRetentionPercent) >= (static_cast<std::uint64_t>(100ull)))) ? (peakPso_0) : (static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent))))) + static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>(static_cast<std::uint64_t>((static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)) == static_cast<std::uint64_t>(0) ? static_cast<std::uint64_t>(peakPso_0) : static_cast<std::uint64_t>(static_cast<std::uint64_t>(peakPso_0) % static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))) * static_cast<std::uint64_t>(static_cast<std::uint64_t>(minRetentionPercent)))) / static_cast<std::uint64_t>(static_cast<std::uint64_t>(100ull)))))))))))));
   if ((psoFloor_1) > (minCapturedBase)) {
     return static_cast<std::uint64_t>(psoFloor_1);
   } else {
@@ -374,6 +385,7 @@ enum class ArchiveRemediationAction : std::uint8_t {
 }
 
 // Track 5: Memoryless -> Private promotion & MTLResidencySet constraints.
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.surfaceEligibleForMemoryless
 [[nodiscard]] inline constexpr bool surfaceEligibleForMemoryless(bool depthAliased, bool tbdrOpts, bool supportsApple3, bool discardable, bool lockable, bool shared, bool isDepthStencil, bool sampleCountGt1, bool isPrivateStorage) noexcept {
   return (((((((((((((((!(depthAliased))) && (tbdrOpts))) && (supportsApple3))) && (discardable))) && ((!(lockable))))) && ((!(shared))))) && (((isDepthStencil) || (sampleCountGt1))))) && (isPrivateStorage));
@@ -404,6 +416,7 @@ enum class ArchiveRemediationAction : std::uint8_t {
 }
 
 // Track C (3.9): Present / Async Ring / HUD Policy SSOT.
+
 // @lean-extracted: Dxmt9Semantics.TexturePolicyPresent.resolvePresentHdrActive
 [[nodiscard]] inline constexpr bool resolvePresentHdrActive(bool hdrCfg, bool isOffscreen, bool supportsEdr) noexcept {
   return ((((hdrCfg) && ((!(isOffscreen))))) && (supportsEdr));

@@ -8,9 +8,11 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace dxmt9::d3d9::generated {
 
+// @lean-extracted-type: Dxmt9Semantics.ResourceCopy.CopyOp
 enum class CopyOpKind : std::uint8_t {
   UpdateTexture = 0u,
   UpdateSurface = 1u,
@@ -64,11 +66,14 @@ inline constexpr std::array<std::array<std::array<bool, 4>, 4>, 4> kCopyOpPoolVa
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.ResourceCopy.UpdateTextureMipPlan
 struct UpdateTextureMipPlan {
   std::uint32_t srcBase = 0u;
   std::uint32_t dstBase = 0u;
   std::uint32_t copyLevels = 0u;
 };
+static_assert(std::is_trivially_copyable_v<UpdateTextureMipPlan>);
+static_assert(std::is_standard_layout_v<UpdateTextureMipPlan>);
 
 // @lean-extracted: Dxmt9Semantics.ResourceCopy.mipDimClamped
 [[nodiscard]] inline constexpr std::uint32_t mipDimClamped(std::uint32_t base, std::uint32_t level) noexcept {
@@ -126,6 +131,7 @@ struct UpdateTextureMipPlan {
 // F-CORE-1.1..1.4: D3D9 / D3D9Ex Resource Creation Pool, Usage, Mip & SharedHandle
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.ResourceCreate.ResourceKind
 enum class ResourceKind : std::uint8_t {
   Texture2D = 0u,
   VolumeTexture = 1u,
@@ -137,6 +143,7 @@ enum class ResourceKind : std::uint8_t {
   DepthStencilSurface = 7u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.ResourceCreate.ResourceCreateStatus
 enum class ResourceCreateStatus : std::uint8_t {
   Ok = 0u,
   InvalidCall = 1u,
@@ -294,6 +301,7 @@ enum class ResourceCreateStatus : std::uint8_t {
 // Proved RT/DS bind-time validation (F-CORE-1.5): intentionally independent
 // of the opposite attachment's MultiSampleType so MSAA <-> non-MSAA target
 // switches never deadlock.
+
 // @lean-extracted: Dxmt9Semantics.ResourceCreate.validateRenderTargetBind
 [[nodiscard]] inline constexpr bool validateRenderTargetBind(std::uint32_t idx, bool hasSurf, std::uint32_t pool, std::uint32_t usage) noexcept {
   if ((idx) >= (4u)) {
@@ -391,12 +399,14 @@ enum class ResourceCreateStatus : std::uint8_t {
 }
 
 // Track 3a: Raw D3D9 buffer versioned-backing predicate (0823c701).
+
 // @lean-extracted: Dxmt9Semantics.ResourceCreate.d3d9BufferMayHaveVersionedBacking
 [[nodiscard]] inline constexpr bool d3d9BufferMayHaveVersionedBacking(std::uint32_t rawPool, std::uint32_t rawUsage) noexcept {
   return ((((rawPool) == (1u))) || (((((rawPool) == (0u))) && (((((rawUsage) & (512u))) != (0u))))));
 }
 
 // Track 3a: MANAGED texture CPU mirror release eligibility (30a7042d).
+
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.canReleaseManagedCpuMirror
 [[nodiscard]] inline constexpr bool canReleaseManagedCpuMirror(bool isManaged, bool formatEligible, bool isShared, bool backendSupports, bool locked, std::uint32_t lockCount, bool isLow4GBPromoted, std::uint64_t byteSize) noexcept {
   return ((((((((((((((isManaged) && (formatEligible))) && ((!(isShared))))) && (backendSupports))) && ((!(locked))))) && (((lockCount) <= (1ull))))) && ((!(isLow4GBPromoted))))) && (((byteSize) >= (16384ull))));

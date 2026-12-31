@@ -1,6 +1,5 @@
 import Dxmt9Semantics
 import Dxmt9Rings.BumpRingPolicy
-import Dxmt9Semantics.Codegen.Common
 import Dxmt9Semantics.Codegen.CppExtract
 
 open Dxmt9Semantics.Coord
@@ -345,209 +344,191 @@ def emitStateTablesHeader : String :=
   let stencilCases : List String :=
     cppCoreFormats.filterMap fun (n, f) =>
       if formatHasStencilAspect f then some s!"    case core::Format::{n}:" else none
-  joinLines <|
-    banner "formal/lean/Dxmt9Semantics/{CoordSemantics,StateFormatSemantics}.lean (R-VERIF-18.3, R-VERIF-20.1..20.3)" ++
-    [ ""
-    , "#include \"dxmt9/core_constants.hpp\""
-    , "#include \"metal_base/dxmt9_metal_types.hpp\""
-    , "#include \"metal_base/generated/dxmt9_policy_tables.generated.hpp\""
-    , ""
-    , "#include <algorithm>"
-    , "#include <array>"
-    , "#include <cstdint>"
-    , "#include <optional>"
-    , ""
-    , "namespace dxmt9::convert::generated {"
-    , ""
-    , "inline constexpr std::array<metal_base::CompareFunction, 9> kCompareFunctionTable = {{"
-    ] ++ compareRows ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<metal_base::BlendOperation, 6> kBlendOperationTable = {{"
-    ] ++ blendOpRows ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<std::array<metal_base::BlendFactor, 2>, 16> kBlendFactorTable = {{"
-    ] ++ blendFactorRows ++
-    [ "}};"
-    , ""
-    , "struct LegacyBothBlendPair {"
-    , "  std::uint32_t src;"
-    , "  std::uint32_t dst;"
-    , "};"
-    , ""
-    , "struct LegacyBothBlendPairEntry {"
-    , "  std::uint32_t src;"
-    , "  std::uint32_t dst;"
-    , "  bool overridesDst;"
-    , "};"
-    , ""
-    , "inline constexpr std::array<LegacyBothBlendPairEntry, 16> kLegacyBothBlendPairTable = {{"
-    ] ++ legacyBothRows ++
-    [ "}};"
-    , ""
-    , "// Tier-2 ADT lookup over the compact Tier-1 LUT: returns std::nullopt unless"
-    , "// `src` is D3DBLEND_BOTHSRCALPHA or D3DBLEND_BOTHINVSRCALPHA."
-    , "[[nodiscard]] inline constexpr std::optional<LegacyBothBlendPair> lookupLegacyBothBlendPair("
-    , "    std::uint32_t src) noexcept {"
-    , "  if (src >= kLegacyBothBlendPairTable.size()) return std::nullopt;"
-    , "  const auto& entry = kLegacyBothBlendPairTable[src];"
-    , "  if (!entry.overridesDst) return std::nullopt;"
-    , "  return LegacyBothBlendPair{entry.src, entry.dst};"
-    , "}"
-    , ""
-    , "inline constexpr std::array<metal_base::CullMode, 4> kCullModeTable = {{"
-    ] ++ cullRows ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<metal_base::StencilOperation, 9> kStencilOperationTable = {{"
-    ] ++ stencilRows ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{"
-    ] ++ writeMaskRows ++
-    [ "}};"
-    , ""
-    , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupMetalPixelFormat("
-    , "    core::Format format, bool supportsDepth24Stencil8,"
-    , "    bool supportsDepth32FloatStencil8) noexcept {"
-    , "  switch (format) {"
-    ] ++ pixelFmtCases ++
-    [ "    default:"
-    , "      return metal_base::PixelFormat::BGRA8Unorm;"
-    , "  }"
-    , "}"
-    , ""
-    , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupSrgbPixelFormat("
-    , "    metal_base::PixelFormat format) noexcept {"
-    , "  switch (format) {"
-    ] ++ srgbCases ++
-    [ "    default:"
-    , "      return format;"
-    , "  }"
-    , "}"
-    , ""
-    , "// Tier-2 ADT lookup: returns std::nullopt when format requires identity swizzle."
-    , "[[nodiscard]] inline constexpr std::optional<metal_base::TextureSwizzleChannels>"
-    , "lookupShaderReadSwizzle(core::Format format) noexcept {"
-    , "  switch (format) {"
-    ] ++ swizzleCases ++
-    [ "    default:"
-    , "      return std::nullopt;"
-    , "  }"
-    , "}"
-    , ""
-    , "[[nodiscard]] inline constexpr bool lookupFormatHasDepthAspect(core::Format format) noexcept {"
-    , "  switch (format) {"
-    ] ++ depthCases ++
-    [ "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
-    , ""
-    , "[[nodiscard]] inline constexpr bool lookupFormatHasStencilAspect(core::Format format) noexcept {"
-    , "  switch (format) {"
-    ] ++ stencilCases ++
-    [ "      return true;"
-    , "    default:"
-    , "      return false;"
-    , "  }"
-    , "}"
-    , ""
-    , "// Sampler state tables reflected from SamplerSemantics.lean (R-VERIF-24)."
-    , "inline constexpr std::array<metal_base::SamplerAddressMode, 6> kSamplerAddressModeTable = {{"
-    ] ++ ((List.range 6).map fun i =>
-      let m := toMetalSamplerAddressNat i
-      let s := match m with
-        | .clampToEdge => "metal_base::SamplerAddressMode::ClampToEdge"
-        | .mirrorClampToEdge => "metal_base::SamplerAddressMode::MirrorClampToEdge"
-        | .repeat => "metal_base::SamplerAddressMode::Repeat"
-        | .mirrorRepeat => "metal_base::SamplerAddressMode::MirrorRepeat"
-        | .clampToBorderColor => "metal_base::SamplerAddressMode::ClampToBorderColor"
-      s!"    {s},") ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<metal_base::SamplerMinMagFilter, 8> kSamplerMinMagFilterTable = {{"
-    ] ++ ((List.range 8).map fun i =>
-      let s := match toMetalMinMagFilter i with
-        | .nearest => "metal_base::SamplerMinMagFilter::Nearest"
-        | .linear => "metal_base::SamplerMinMagFilter::Linear"
-      s!"    {s},") ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTable = {{"
-    ] ++ ((List.range 8).map fun i =>
-      let s := match toMetalMipFilter i with
-        | .notMipmapped => "metal_base::SamplerMipFilter::NotMipmapped"
-        | .nearest => "metal_base::SamplerMipFilter::Nearest"
-        | .linear => "metal_base::SamplerMipFilter::Linear"
-      s!"    {s},") ++
-    [ "}};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.toMetalBorderColor
+  let compareAndBlendLutBlock : String :=
+    String.intercalate "\n" <|
+      [ "inline constexpr std::array<metal_base::CompareFunction, 9> kCompareFunctionTable = {{" ] ++
+      compareRows ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<metal_base::BlendOperation, 6> kBlendOperationTable = {{" ] ++
+      blendOpRows ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<std::array<metal_base::BlendFactor, 2>, 16> kBlendFactorTable = {{" ] ++
+      blendFactorRows ++
+      [ "}};" ]
+  let legacyFormatSamplerLutBlock : String :=
+    String.intercalate "\n" <|
+      [ ""
+      , "inline constexpr std::array<LegacyBothBlendPairEntry, 16> kLegacyBothBlendPairTable = {{" ] ++
+      legacyBothRows ++
+      [ "}};"
+      , ""
+      , "// Tier-2 ADT lookup over the compact Tier-1 LUT: returns std::nullopt unless"
+      , "// `src` is D3DBLEND_BOTHSRCALPHA or D3DBLEND_BOTHINVSRCALPHA."
+      , "[[nodiscard]] inline constexpr std::optional<LegacyBothBlendPair> lookupLegacyBothBlendPair("
+      , "    std::uint32_t src) noexcept {"
+      , "  if (src >= kLegacyBothBlendPairTable.size()) return std::nullopt;"
+      , "  const auto& entry = kLegacyBothBlendPairTable[src];"
+      , "  if (!entry.overridesDst) return std::nullopt;"
+      , "  return LegacyBothBlendPair{entry.src, entry.dst};"
+      , "}"
+      , ""
+      , "inline constexpr std::array<metal_base::CullMode, 4> kCullModeTable = {{" ] ++
+      cullRows ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<metal_base::StencilOperation, 9> kStencilOperationTable = {{" ] ++
+      stencilRows ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<std::uint8_t, 16> kColorWriteMaskTable = {{" ] ++
+      writeMaskRows ++
+      [ "}};"
+      , ""
+      , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupMetalPixelFormat("
+      , "    core::Format format, bool supportsDepth24Stencil8,"
+      , "    bool supportsDepth32FloatStencil8) noexcept {"
+      , "  switch (format) {" ] ++
+      pixelFmtCases ++
+      [ "    default:"
+      , "      return metal_base::PixelFormat::BGRA8Unorm;"
+      , "  }"
+      , "}"
+      , ""
+      , "[[nodiscard]] inline constexpr metal_base::PixelFormat lookupSrgbPixelFormat("
+      , "    metal_base::PixelFormat format) noexcept {"
+      , "  switch (format) {" ] ++
+      srgbCases ++
+      [ "    default:"
+      , "      return format;"
+      , "  }"
+      , "}"
+      , ""
+      , "// Tier-2 ADT lookup: returns std::nullopt when format requires identity swizzle."
+      , "[[nodiscard]] inline constexpr std::optional<metal_base::TextureSwizzleChannels>"
+      , "lookupShaderReadSwizzle(core::Format format) noexcept {"
+      , "  switch (format) {" ] ++
+      swizzleCases ++
+      [ "    default:"
+      , "      return std::nullopt;"
+      , "  }"
+      , "}"
+      , ""
+      , "[[nodiscard]] inline constexpr bool lookupFormatHasDepthAspect(core::Format format) noexcept {"
+      , "  switch (format) {" ] ++
+      depthCases ++
+      [ "      return true;"
+      , "    default:"
+      , "      return false;"
+      , "  }"
+      , "}"
+      , ""
+      , "[[nodiscard]] inline constexpr bool lookupFormatHasStencilAspect(core::Format format) noexcept {"
+      , "  switch (format) {" ] ++
+      stencilCases ++
+      [ "      return true;"
+      , "    default:"
+      , "      return false;"
+      , "  }"
+      , "}"
+      , ""
+      , "// Sampler state tables reflected from SamplerSemantics.lean (R-VERIF-24)."
+      , "inline constexpr std::array<metal_base::SamplerAddressMode, 6> kSamplerAddressModeTable = {{" ] ++
+      ((List.range 6).map fun i =>
+        let m := toMetalSamplerAddressNat i
+        let s := match m with
+          | .clampToEdge => "metal_base::SamplerAddressMode::ClampToEdge"
+          | .mirrorClampToEdge => "metal_base::SamplerAddressMode::MirrorClampToEdge"
+          | .repeat => "metal_base::SamplerAddressMode::Repeat"
+          | .mirrorRepeat => "metal_base::SamplerAddressMode::MirrorRepeat"
+          | .clampToBorderColor => "metal_base::SamplerAddressMode::ClampToBorderColor"
+        s!"    {s},") ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<metal_base::SamplerMinMagFilter, 8> kSamplerMinMagFilterTable = {{" ] ++
+      ((List.range 8).map fun i =>
+        let s := match toMetalMinMagFilter i with
+          | .nearest => "metal_base::SamplerMinMagFilter::Nearest"
+          | .linear => "metal_base::SamplerMinMagFilter::Linear"
+        s!"    {s},") ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTable = {{" ] ++
+      ((List.range 8).map fun i =>
+        let s := match toMetalMipFilter i with
+          | .notMipmapped => "metal_base::SamplerMipFilter::NotMipmapped"
+          | .nearest => "metal_base::SamplerMipFilter::Nearest"
+          | .linear => "metal_base::SamplerMipFilter::Linear"
+        s!"    {s},") ++
+      [ "}};" ]
+  let poolStorageModeLutBlock : String :=
+    String.intercalate "\n" <|
+      [ ""
+      , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
+      , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
+      , "    kPoolStorageModeTable = {{" ] ++
+      ((List.range 4).map fun pIdx =>
+        let p := (d3dPoolOfNat? pIdx).getD .default
+        let f0 := match toMetalStorageMode p false with
+          | .shared => "metal_base::ResourceOptions::StorageModeShared"
+          | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
+        let f1 := match toMetalStorageMode p true with
+          | .shared => "metal_base::ResourceOptions::StorageModeShared"
+          | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
+        s!"    \{\{{f0}, {f1}}},") ++
+      [ "}};" ]
+  dxmt9_cpp_header%
+    namespace "dxmt9::convert::generated"
+    source "formal/lean/Dxmt9Semantics/{CoordSemantics,StateFormatSemantics}.lean (R-VERIF-18.3, R-VERIF-20.1..20.3)"
+    includes ("\"dxmt9/core_constants.hpp\"",
+              "\"metal_base/dxmt9_metal_types.hpp\"",
+              "\"metal_base/generated/dxmt9_policy_tables.generated.hpp\"",
+              "<array>")
+    {
+      raw_expr compareAndBlendLutBlock
+      export_struct Dxmt9Semantics.BlendMrtPso.LegacyBothBlendPair as "LegacyBothBlendPair"
+      verbatim "struct LegacyBothBlendPairEntry {\n  std::uint32_t src;\n  std::uint32_t dst;\n  bool overridesDst;\n};"
+      raw_expr legacyFormatSamplerLutBlock
+
+      export_fn Dxmt9Semantics.Sampler.toMetalBorderColor
         as "lookupSamplerBorderColor"
         (argb : "std::uint32_t") -> "metal_base::SamplerBorderColor"
         ctors (Dxmt9Semantics.Sampler.MetalBorderColor.transparentBlack => "metal_base::SamplerBorderColor::TransparentBlack",
                Dxmt9Semantics.Sampler.MetalBorderColor.opaqueBlack => "metal_base::SamplerBorderColor::OpaqueBlack",
                Dxmt9Semantics.Sampler.MetalBorderColor.opaqueWhite => "metal_base::SamplerBorderColor::OpaqueWhite")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.resolveEffectiveAnisotropy
+      export_fn Dxmt9Semantics.Sampler.resolveEffectiveAnisotropy
         as "lookupEffectiveAnisotropy"
         (minFilter : "std::uint32_t", magFilter : "std::uint32_t",
          rawMaxAniso : "std::uint32_t", depthCompare : "bool") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.isFetch4Sentinel
+      export_fn Dxmt9Semantics.Sampler.isFetch4Sentinel
         as "isFetch4Sentinel" (rawBias : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.Sampler.resolveEffectiveAnisotropyWithOverride
+      export_fn Dxmt9Semantics.Sampler.resolveEffectiveAnisotropyWithOverride
         as "resolveEffectiveAnisotropyWithOverride"
         (minFilter : "std::uint32_t", magFilter : "std::uint32_t", rawMaxAniso : "std::uint32_t",
          depthCompare : "bool", isFetch4 : "bool", hasOverride : "bool",
          overrideLevel : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , "// Proved 16-bit render target ordered 4x4 Bayer dither classifier (StateFormatSemantics.lean)."
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.ditherTargetKindFromMetalFormat
+
+      verbatim "// Proved 16-bit render target ordered 4x4 Bayer dither classifier (StateFormatSemantics.lean)."
+      export_fn Dxmt9Semantics.StateFormat.ditherTargetKindFromMetalFormat
         as "ditherTargetKindRaw"
         (metalFmtRaw : "std::uint32_t") -> "std::uint8_t"
-    , ""
-    , "// W1.2: Unified view & shader-read one-fill suppression policy (StateFormatSemantics.lean)."
-    , "enum class SuppressedSwizzleKind : std::uint8_t {"
-    , "  None = 0u,"
-    , "  X8AlphaOne = 1u,"
-    , "  FloatR1 = 2u,"
-    , "  FloatRG1 = 3u,"
-    , "};"
-    , ""
-    , "struct TextureViewPolicyResult {"
-    , "  bool needsShaderReadView = false;"
-    , "  bool supportsSrgbView = false;"
-    , "  SuppressedSwizzleKind suppressedSwizzle = SuppressedSwizzleKind::None;"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd
+
+      verbatim "// W1.2: Unified view & shader-read one-fill suppression policy (StateFormatSemantics.lean)."
+      export_enum Dxmt9Semantics.StateFormat.SuppressedSwizzleKind as "SuppressedSwizzleKind"
+      export_struct Dxmt9Semantics.StateFormat.TextureViewPolicyResult as "TextureViewPolicyResult"
+      export_fn Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd
         as "resolveSuppressedSwizzleKindOrd"
         (rawFmt : "std::uint32_t", isRt : "bool",
          suppressFloatRt : "bool", suppressX8Rt : "bool") -> "SuppressedSwizzleKind"
-        ctors (Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.none => "SuppressedSwizzleKind::None",
-               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.x8AlphaOne => "SuppressedSwizzleKind::X8AlphaOne",
-               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatR1 => "SuppressedSwizzleKind::FloatR1",
-               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatRG1 => "SuppressedSwizzleKind::FloatRG1")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.resolveTextureViewPolicyFromFlags
+      export_fn Dxmt9Semantics.StateFormat.resolveTextureViewPolicyFromFlags
         as "resolveTextureViewPolicy"
         (needsSwizzle : "bool", hasSrgb : "bool", isRt : "bool",
          suppressFloatRt : "bool", suppressX8Rt : "bool",
          rawFmt : "std::uint32_t") -> "TextureViewPolicyResult"
-        using (Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd => "resolveSuppressedSwizzleKindOrd")
-        ctors (Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.none => "SuppressedSwizzleKind::None",
-               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.x8AlphaOne => "SuppressedSwizzleKind::X8AlphaOne",
-               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatR1 => "SuppressedSwizzleKind::FloatR1",
-               Dxmt9Semantics.StateFormat.SuppressedSwizzleKind.floatRG1 => "SuppressedSwizzleKind::FloatRG1")
-        structs (Dxmt9Semantics.StateFormat.TextureViewPolicyResult.mk => "TextureViewPolicyResult" ["bool", "bool", "SuppressedSwizzleKind"])
-    , ""
-    , "// W1.2: Proved depth-bias scale factor (CoordSemantics.lean, R-VERIF-18.4)."
-    , dxmt9_cpp_fn% Dxmt9Semantics.Coord.depthBiasScale
+
+      verbatim "// W1.2: Proved depth-bias scale factor (CoordSemantics.lean, R-VERIF-18.4)."
+      export_fn Dxmt9Semantics.Coord.depthBiasScale
         as "lookupDepthBiasScale"
         (logical : "core::Format", metal : "metal_base::PixelFormat") -> "std::uint32_t"
         ctors (Dxmt9Semantics.Coord.LogicalDepthFmt.d16 => "core::Format::D16",
@@ -563,28 +544,14 @@ def emitStateTablesHeader : String :=
                Dxmt9Semantics.Coord.MetalDepthFmt.depth32Float => "metal_base::PixelFormat::Depth32Float",
                Dxmt9Semantics.Coord.MetalDepthFmt.depth32FloatStencil8 => "metal_base::PixelFormat::Depth32Float_Stencil8")
         default "0u"
-    , ""
-    , "// UMA pool/usage -> Metal storage mode table (ResourceCopySemantics.lean, R-VERIF-25.1)."
-    , "inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>"
-    , "    kPoolStorageModeTable = {{"
-    ] ++ ((List.range 4).map fun pIdx =>
-      let p := (d3dPoolOfNat? pIdx).getD .default
-      let f0 := match toMetalStorageMode p false with
-        | .shared => "metal_base::ResourceOptions::StorageModeShared"
-        | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
-      let f1 := match toMetalStorageMode p true with
-        | .shared => "metal_base::ResourceOptions::StorageModeShared"
-        | .gpuPrivate => "metal_base::ResourceOptions::StorageModePrivate"
-      s!"    \{\{{f0}, {f1}}},") ++
-    [ "}};"
-    , ""
-    , "// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers"
-    , "// (DepthStencilSemantics.lean, R-VERIF-33)."
-    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil
+
+      raw_expr poolStorageModeLutBlock
+
+      verbatim "// Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers\n// (DepthStencilSemantics.lean, R-VERIF-33)."
+      export_fn Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil
         as "effectiveTwoSidedStencil"
         (twoSided : "bool", cullMode : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.stencilOpIsMutating
+      export_fn Dxmt9Semantics.DepthStencil.stencilOpIsMutating
         as "stencilOpIsMutating" (rawOp : "std::uint32_t") -> "bool"
         ctors (Dxmt9Semantics.StateFormat.D3dStencilOp.keep => "0u",
                Dxmt9Semantics.StateFormat.D3dStencilOp.zero => "1u",
@@ -594,23 +561,18 @@ def emitStateTablesHeader : String :=
                Dxmt9Semantics.StateFormat.D3dStencilOp.invert => "5u",
                Dxmt9Semantics.StateFormat.D3dStencilOp.incr => "6u",
                Dxmt9Semantics.StateFormat.D3dStencilOp.decr => "7u")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.drawWritesStencilState
+      export_fn Dxmt9Semantics.DepthStencil.drawWritesStencilState
         as "drawWritesStencilState"
         (stencilEnable : "bool", stencilWriteMask : "std::uint32_t",
          failOp : "std::uint32_t", zFailOp : "std::uint32_t", passOp : "std::uint32_t",
          twoSided : "bool", cullMode : "std::uint32_t",
          ccwFailOp : "std::uint32_t", ccwZFailOp : "std::uint32_t",
          ccwPassOp : "std::uint32_t") -> "bool"
-        using (Dxmt9Semantics.DepthStencil.stencilOpIsMutating => "stencilOpIsMutating",
-               Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil => "effectiveTwoSidedStencil")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.stencilTestIsAlwaysPass
+      export_fn Dxmt9Semantics.DepthStencil.stencilTestIsAlwaysPass
         as "stencilTestIsAlwaysPass"
         (stencilEnable : "bool", stencilFunc : "std::uint32_t",
          twoSided : "bool", cullMode : "std::uint32_t",
          ccwFunc : "std::uint32_t") -> "bool"
-        using (Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil => "effectiveTwoSidedStencil")
         ctors (Dxmt9Semantics.StateFormat.D3dCompare.never => "0u",
                Dxmt9Semantics.StateFormat.D3dCompare.less => "1u",
                Dxmt9Semantics.StateFormat.D3dCompare.equal => "2u",
@@ -619,29 +581,18 @@ def emitStateTablesHeader : String :=
                Dxmt9Semantics.StateFormat.D3dCompare.notEqual => "5u",
                Dxmt9Semantics.StateFormat.D3dCompare.greaterEqual => "6u",
                Dxmt9Semantics.StateFormat.D3dCompare.always => "7u")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.DepthStencil.depthCanWrite
+      export_fn Dxmt9Semantics.DepthStencil.depthCanWrite
         as "depthCanWrite"
         (hasDepth : "bool", zEnable : "bool", zWriteEnable : "bool") -> "bool"
-    , ""
-    , "// Proved Metal Scissor/Clear rect clamping & StretchRect path classifier"
-    , "// (RectBlitClearSemantics.lean, R-VERIF-38)."
-    , "struct MetalScissorRect {"
-    , "  std::uint64_t x;"
-    , "  std::uint64_t y;"
-    , "  std::uint64_t width;"
-    , "  std::uint64_t height;"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.clampScissorRectFlat
+
+      verbatim "// Proved Metal Scissor/Clear rect clamping & StretchRect path classifier\n// (RectBlitClearSemantics.lean, R-VERIF-38)."
+      export_struct Dxmt9Semantics.RectBlitClear.MetalScissor as "MetalScissorRect" wide64
+      export_fn Dxmt9Semantics.RectBlitClear.clampScissorRectFlat
         as "clampMetalScissorRect"
         (scissorEnabled : "bool", left : "std::int64_t", top : "std::int64_t",
          right : "std::int64_t", bottom : "std::int64_t",
          rtW : "std::uint32_t", rtH : "std::uint32_t") -> "MetalScissorRect"
-        structs (Dxmt9Semantics.RectBlitClear.MetalScissor.mk => "MetalScissorRect"
-                   ["std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.computeClearClipRectFlat
+      export_fn Dxmt9Semantics.RectBlitClear.computeClearClipRectFlat
         as "computeClearClipRect"
         (vpLeft : "std::int64_t", vpTop : "std::int64_t",
          vpRight : "std::int64_t", vpBottom : "std::int64_t",
@@ -650,146 +601,90 @@ def emitStateTablesHeader : String :=
          scissorEnabled : "bool", scLeft : "std::int64_t", scTop : "std::int64_t",
          scRight : "std::int64_t", scBottom : "std::int64_t",
          rtW : "std::uint32_t", rtH : "std::uint32_t") -> "std::optional<MetalScissorRect>"
-        structs (Dxmt9Semantics.RectBlitClear.MetalScissor.mk => "MetalScissorRect"
-                   ["std::uint64_t", "std::uint64_t", "std::uint64_t", "std::uint64_t"])
-    , ""
-    , "enum class StretchRectPath : std::uint8_t {"
-    , "  BlitFastPath = 0u,"
-    , "  RenderPassFallback = 1u,"
-    , "  Invalid = 2u,"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.classifyStretchRectPath
+      export_enum Dxmt9Semantics.RectBlitClear.StretchRectPath as "StretchRectPath"
+      export_fn Dxmt9Semantics.RectBlitClear.classifyStretchRectPath
         as "classifyStretchRectPath"
         (srcDepth : "bool", dstDepth : "bool", formatBlitCompat : "bool",
          srcW : "std::uint32_t", srcH : "std::uint32_t",
          dstW : "std::uint32_t", dstH : "std::uint32_t",
          srcHasResolve : "bool", dstHasResolve : "bool",
          srcSamples : "std::uint32_t", dstSamples : "std::uint32_t") -> "StretchRectPath"
-        ctors (Dxmt9Semantics.RectBlitClear.StretchRectPath.blitFastPath => "StretchRectPath::BlitFastPath",
-               Dxmt9Semantics.RectBlitClear.StretchRectPath.renderPassFallback => "StretchRectPath::RenderPassFallback",
-               Dxmt9Semantics.RectBlitClear.StretchRectPath.invalid => "StretchRectPath::Invalid")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.isSurfaceRectFullExtent
+      export_fn Dxmt9Semantics.RectBlitClear.isSurfaceRectFullExtent
         as "isSurfaceRectFullExtent"
         (hasRect : "bool", left : "std::int64_t", top : "std::int64_t",
          right : "std::int64_t", bottom : "std::int64_t",
          w : "std::uint32_t", h : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.surfaceClearUndefinedAspectMask
+      export_fn Dxmt9Semantics.RectBlitClear.surfaceClearUndefinedAspectMask
         as "surfaceClearUndefinedAspectMask"
         (isDepthStencil : "bool", hasDepth : "bool", hasStencil : "bool") -> "std::uint8_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.colorFillUsesLoadClear
+      export_fn Dxmt9Semantics.RectBlitClear.colorFillUsesLoadClear
         as "colorFillUsesLoadClear"
         (fullRectFill : "bool") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.RectBlitClear.colorFillStoreAction
+      export_fn Dxmt9Semantics.RectBlitClear.colorFillStoreAction
         as "colorFillStoreAction"
         (hasResolve : "bool") -> "std::uint32_t"
-    , ""
-    , "// ============================================================================"
-    , "// F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization"
-    , "// ============================================================================"
-    , ""
-    , "struct CanonicalBlendKey {"
-    , "  std::uint32_t pixelFormat = 0u;"
-    , "  bool blendingEnabled = false;"
-    , "  std::uint32_t rgbBlendOperation = 1u;"
-    , "  std::uint32_t alphaBlendOperation = 1u;"
-    , "  std::uint32_t sourceRGBBlendFactor = 2u;"
-    , "  std::uint32_t destinationRGBBlendFactor = 1u;"
-    , "  std::uint32_t sourceAlphaBlendFactor = 2u;"
-    , "  std::uint32_t destinationAlphaBlendFactor = 1u;"
-    , "  std::uint32_t colorWriteMask = 0xfu;"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable
+
+      heading "F-BACK-1.1..1.3: MRT Blend, MULTISAMPLEMASK & AlphaToCoverage Canonicalization"
+      verbatim "struct CanonicalBlendKey {\n  std::uint32_t pixelFormat = 0u;\n  bool blendingEnabled = false;\n  std::uint32_t rgbBlendOperation = 1u;\n  std::uint32_t alphaBlendOperation = 1u;\n  std::uint32_t sourceRGBBlendFactor = 2u;\n  std::uint32_t destinationRGBBlendFactor = 1u;\n  std::uint32_t sourceAlphaBlendFactor = 2u;\n  std::uint32_t destinationAlphaBlendFactor = 1u;\n  std::uint32_t colorWriteMask = 0xfu;\n};"
+      export_fn Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable
         as "metalPixelFormatIsBlendable" (pixelFormat : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.canonicalizeBlendKeyFlat
+      export_fn Dxmt9Semantics.BlendMrtPso.canonicalizeBlendKeyFlat
         as "canonicalizeBlendKeyFlat"
         (pixelFormat : "std::uint32_t", blendEnabled : "bool",
          rgbOp : "std::uint32_t", alphaOp : "std::uint32_t",
          srcRgb : "std::uint32_t", dstRgb : "std::uint32_t",
          srcAlpha : "std::uint32_t", dstAlpha : "std::uint32_t",
          colorWriteMask : "std::uint32_t") -> "CanonicalBlendKey"
-        using (Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable => "metalPixelFormatIsBlendable")
         structs (Dxmt9Semantics.BlendMrtPso.BlendKey.mk => "CanonicalBlendKey"
                    ["std::uint32_t", "bool", "std::uint32_t", "std::uint32_t",
                     "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint32_t",
                     "std::uint32_t"])
-    , ""
-    , "[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey("
-    , "    CanonicalBlendKey key) noexcept {"
-    , "  return canonicalizeBlendKeyFlat(key.pixelFormat, key.blendingEnabled,"
-    , "                                  key.rgbBlendOperation, key.alphaBlendOperation,"
-    , "                                  key.sourceRGBBlendFactor, key.destinationRGBBlendFactor,"
-    , "                                  key.sourceAlphaBlendFactor, key.destinationAlphaBlendFactor,"
-    , "                                  key.colorWriteMask);"
-    , "}"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair
+      verbatim "[[nodiscard]] inline constexpr CanonicalBlendKey canonicalizeBlendKey(\n    CanonicalBlendKey key) noexcept {\n  return canonicalizeBlendKeyFlat(key.pixelFormat, key.blendingEnabled,\n                                  key.rgbBlendOperation, key.alphaBlendOperation,\n                                  key.sourceRGBBlendFactor, key.destinationRGBBlendFactor,\n                                  key.sourceAlphaBlendFactor, key.destinationAlphaBlendFactor,\n                                  key.colorWriteMask);\n}"
+      export_fn Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair
         as "resolveLegacyBothPair"
         (rawSrc : "std::uint32_t", rawDst : "std::uint32_t") -> "LegacyBothBlendPair"
-        structs (Dxmt9Semantics.BlendMrtPso.LegacyBothBlendPair.mk => "LegacyBothBlendPair"
-                   ["std::uint32_t", "std::uint32_t"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.BlendMrtPso.resolveBlendKeyStruct
+      export_fn Dxmt9Semantics.BlendMrtPso.resolveBlendKeyStruct
         as "resolveBlendKey"
         (pixelFormat : "std::uint32_t", blendEnabled : "bool", separateAlpha : "bool",
          rawRgbOp : "std::uint32_t", rawAlphaOp : "std::uint32_t",
          rawSrcRgb : "std::uint32_t", rawDstRgb : "std::uint32_t",
          rawSrcAlpha : "std::uint32_t", rawDstAlpha : "std::uint32_t",
          rawWriteMask : "std::uint32_t") -> "CanonicalBlendKey"
-        using (Dxmt9Semantics.BlendMrtPso.metalPixelFormatIsBlendable => "metalPixelFormatIsBlendable",
-               Dxmt9Semantics.BlendMrtPso.resolveLegacyBothPair => "resolveLegacyBothPair")
         structs (Dxmt9Semantics.BlendMrtPso.BlendKey.mk => "CanonicalBlendKey"
                    ["std::uint32_t", "bool", "std::uint32_t", "std::uint32_t",
                     "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint32_t",
                     "std::uint32_t"])
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.msMaskActive
+      export_fn Dxmt9Semantics.PsoCacheNonInterference.msMaskActive
         as "multisampleMaskActive" (sampleCount : "std::uint32_t", rawMask : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.PsoCacheNonInterference.a2cActive
+      export_fn Dxmt9Semantics.PsoCacheNonInterference.a2cActive
         as "alphaToCoverageEnabled" (adaptiveTessY : "std::uint32_t", pointSize : "std::uint32_t") -> "bool"
-    , ""
-    , "// ============================================================================"
-    , "// R-VERIF-10.6..10.7: BumpRingPolicy & RenameRing Direct-Extracted Kernels"
-    , "// ============================================================================"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked
+
+      heading "R-VERIF-10.6..10.7: BumpRingPolicy & RenameRing Direct-Extracted Kernels"
+      export_fn Dxmt9Rings.BumpRingPolicy.alignUpPow2Checked
         as "bumpRingAlignUpPow2Checked"
         (value : "std::uint64_t", align : "std::uint64_t") -> "std::optional<std::uint64_t>"
         wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.spanOverlapsFlat
+      export_fn Dxmt9Rings.BumpRingPolicy.spanOverlapsFlat
         as "bumpRingSpanOverlaps"
         (cand : "std::uint64_t", payloadBytes : "std::uint64_t",
          lo : "std::uint64_t", hi : "std::uint64_t") -> "bool"
         wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacityFlat
+      export_fn Dxmt9Rings.BumpRingPolicy.computeNextRingSegmentCapacityFlat
         as "computeNextRingSegmentCapacity"
         (currentCapacity : "std::uint64_t", initialCapacity : "std::uint64_t",
          maxSegmentCapacity : "std::uint64_t", requiredTail : "std::uint64_t") -> "std::uint64_t"
         wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment
+      export_fn Dxmt9Rings.BumpRingPolicy.shouldPoolCompletedRingSegment
         as "shouldPoolCompletedRingSegment"
         (segmentCapacity : "std::uint64_t", activeCapacity : "std::uint64_t",
          initialCapacity : "std::uint64_t", maxSegmentCapacity : "std::uint64_t",
          currentPoolSize : "std::uint64_t", maxPoolSize : "std::uint64_t") -> "bool"
         wide64
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Rings.BumpRingPolicy.isPooledSegmentExpired
+      export_fn Dxmt9Rings.BumpRingPolicy.isPooledSegmentExpired
         as "isPooledSegmentExpired"
         (completedSeq : "std::uint64_t", retiredSeq : "std::uint64_t",
          idleTtlSeqs : "std::uint64_t") -> "bool"
         wide64
-    , ""
-    , "}  // namespace dxmt9::convert::generated"
-    ]
+    }
 
 end Dxmt9Semantics.Codegen

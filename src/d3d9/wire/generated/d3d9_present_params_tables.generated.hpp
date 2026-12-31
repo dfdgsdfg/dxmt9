@@ -9,6 +9,7 @@
 
 namespace dxmt9::d3d9::generated {
 
+// @lean-extracted-type: Dxmt9Semantics.PresentParams.PresentValidationResult
 enum class PresentValidationResult : std::uint8_t {
   Ok = 0u,
   InvalidSwapEffect = 1u,
@@ -39,6 +40,7 @@ enum class PresentValidationResult : std::uint8_t {
 }
 
 // Proved extraFrontbuffer adjustment preserving D3DSWAPEFFECT_COPY <= 1 (R-VERIF-39.4).
+
 // @lean-extracted: Dxmt9Semantics.PresentParams.effectiveBackBufferCountWithExtraFrontbuffer
 [[nodiscard]] inline constexpr std::uint32_t effectiveBackBufferCountWithExtraFrontbuffer(std::uint32_t swapEffect, std::uint32_t count, bool extraFrontbuffer) noexcept {
   if ((((extraFrontbuffer) && (((swapEffect) != (3u))))) && (((count) < (3u)))) {
@@ -49,6 +51,7 @@ enum class PresentValidationResult : std::uint8_t {
 }
 
 // Proved D3D9Ex SetMaximumFrameLatency contract (R-VERIF-39.5): 0 -> 3, 1..30 -> req, >30 -> nullopt.
+
 // @lean-extracted: Dxmt9Semantics.PresentParams.normalizeMaxFrameLatency
 [[nodiscard]] inline constexpr std::optional<std::uint32_t> normalizeMaxFrameLatency(std::uint32_t requested) noexcept {
   if ((requested) > (30u)) {
@@ -64,7 +67,7 @@ enum class PresentValidationResult : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.PresentParams.validatePresentParametersFlat
 [[nodiscard]] inline constexpr PresentValidationResult validatePresentParameters(std::uint32_t swapEffect, std::uint32_t backBufferCount, std::uint32_t presentationInterval, std::uint32_t multiSampleType, std::uint32_t multiSampleQuality, bool extended) noexcept {
-  if (!(isValidSwapEffect(swapEffect, extended))) {
+  if (!(isValidSwapEffect(static_cast<std::uint32_t>(swapEffect), extended))) {
     return PresentValidationResult::InvalidSwapEffect;
   } else {
     if ((backBufferCount) > (((extended) ? (30u) : (3u)))) {
@@ -73,7 +76,7 @@ enum class PresentValidationResult : std::uint8_t {
       if ((((swapEffect) == (3u))) && (((backBufferCount) > (1u)))) {
         return PresentValidationResult::CopySwapBackBufferLimit;
       } else {
-        if (!(isValidPresentationIntervalRaw(presentationInterval))) {
+        if (!(isValidPresentationIntervalRaw(static_cast<std::uint32_t>(presentationInterval)))) {
           return PresentValidationResult::InvalidPresentationInterval;
         } else {
           if ((((multiSampleType) != (0u))) && (((swapEffect) != (1u)))) {
@@ -127,12 +130,14 @@ inline constexpr void multiplyTransformRowMajor(const float cur[16], const float
 // F-CORE-2.1..2.2: Device Lifecycle, Cooperative Level, Reset & Scene FSM
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.DeviceLifecycle.DevicePhase
 enum class DevicePhase : std::uint8_t {
   Active = 0u,
   Lost = 1u,
   NotReset = 2u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.DeviceLifecycle.LifecycleOutcome
 enum class LifecycleOutcome : std::uint8_t {
   Ok = 0u,
   InvalidCall = 1u,
@@ -240,6 +245,7 @@ struct SceneStepResult {
 // F-WSI-1.1..1.2: WSI Adapter Selection Priority & Surface Lifecycle FSM
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.WsiLifecycle.WsiAdapter
 enum class WsiAdapterKind : std::uint8_t {
   WineSurfaceUnixCall = 0u,
   OwnedLayer = 1u,
@@ -339,6 +345,8 @@ enum class WsiAdapterKind : std::uint8_t {
 }
 
 // F-WSI-1.3: Primary & additional SwapChain Present DirectWire routing.
+
+// @lean-extracted-type: Dxmt9Semantics.WsiLifecycle.SwapChainPresentRoute
 enum class SwapChainPresentRoute : std::uint8_t {
   DirectWirePrimary = 0u,
   DirectWireAdditional = 1u,
@@ -363,6 +371,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
 }
 
 // R-BACK-6.15: MetalFX Spatial upscaling factor clamp, target dimensions & eligibility.
+
 // @lean-extracted: Dxmt9Semantics.WsiLifecycle.clampMetalFxSpatialFactorMilli
 [[nodiscard]] inline constexpr std::uint32_t clampMetalFxSpatialFactorMilli(std::uint32_t milli) noexcept {
   return static_cast<std::uint32_t>(((1000u) > (((milli) < (4000u) ? (milli) : (4000u))) ? (1000u) : (((milli) < (4000u) ? (milli) : (4000u)))));
@@ -373,7 +382,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
   if ((((srcDim) == (0u))) || (((maxDim) == (0u)))) {
     return static_cast<std::uint32_t>(0u);
   } else {
-    const auto scaled_0 = ((static_cast<std::uint64_t>(1000u)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(srcDim) * static_cast<std::uint64_t>(((1000u) > (((factorMilli) < (4000u) ? (factorMilli) : (4000u))) ? (1000u) : (((factorMilli) < (4000u) ? (factorMilli) : (4000u))))))) + static_cast<std::uint64_t>(500u))) / static_cast<std::uint64_t>(1000u)));
+    const auto scaled_0 = ((static_cast<std::uint64_t>(1000u)) == 0ull ? 0ull : (static_cast<std::uint64_t>((static_cast<std::uint64_t>((static_cast<std::uint64_t>(srcDim) * static_cast<std::uint64_t>(clampMetalFxSpatialFactorMilli(static_cast<std::uint32_t>(factorMilli))))) + static_cast<std::uint64_t>(500u))) / static_cast<std::uint64_t>(1000u)));
     return static_cast<std::uint32_t>(((maxDim) < (((srcDim) > (scaled_0) ? (srcDim) : (scaled_0))) ? (maxDim) : (((srcDim) > (scaled_0) ? (srcDim) : (scaled_0)))));
   }
 }
@@ -384,6 +393,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
 }
 
 // Track C (3.9): macdrv Objective-C handle & layer token guards.
+
 // @lean-extracted: Dxmt9Semantics.WsiLifecycle.isPlausibleObjCHandle
 [[nodiscard]] inline constexpr bool isPlausibleObjCHandle(std::uint64_t handle) noexcept {
   return ((((((handle) >= (4294967296ull))) && ((((static_cast<std::uint64_t>(handle) >> 47u)) == (0ull))))) && (((((handle) & (7ull))) == (0ull))));
@@ -395,6 +405,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
 }
 
 // F-CORE-3.1: Implicit backbuffer/container child pool-default reset contribution.
+
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.poolDefaultResetContribution
 [[nodiscard]] inline constexpr std::uint32_t poolDefaultResetContribution(std::uint32_t poolOrd, bool isImplicitContainerChild) noexcept {
   if (isImplicitContainerChild) {
@@ -410,6 +421,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
 
 // F-CORE-3.1: D3D9 surface/subresource COM ownership classification and delegated
 // container-subresource refcount/device/default-pool policy.
+
 // @lean-extracted: Dxmt9Semantics.ComOwnershipVram.classifySurfaceComOwnership
 [[nodiscard]] inline constexpr std::uint32_t classifySurfaceComOwnership(bool hasContainer, bool containerIsTexture) noexcept {
   if (hasContainer) {
@@ -462,6 +474,7 @@ enum class SwapChainPresentRoute : std::uint8_t {
 // F-CORE-4.2: Wire Fail-Closed HRESULT Codec
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.TracingHresult.Dxmt9Status
 enum class Dxmt9WireStatus : std::uint8_t {
   Ok = 0u,
   FalsePending = 1u,

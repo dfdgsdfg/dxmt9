@@ -294,8 +294,8 @@ private def mkColMat4Vs (defReg : Option Nat := none) (dropW : Bool := false)
     (writeZwBeforeXy : Bool := false) : DecodedD3dbc :=
   let defInst : Array D3dbcInst := match defReg with
     | some r => #[{ opcode := 81, controls := 0, predicated := false, coissue := false,
-                    predicateToken := 0, operands := #[0xa00f0000 ||| r.toUInt32],
-                    relAddrTokens := #[0] }]
+                    predicateToken := 0, operands := #[0xa00f0000 ||| r.toUInt32, 0, 0, 0, 0],
+                    relAddrTokens := #[0, 0, 0, 0, 0] }]
     | none => #[]
   let wInst : Array D3dbcInst :=
     if dropW then

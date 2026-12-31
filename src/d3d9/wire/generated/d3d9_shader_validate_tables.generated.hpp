@@ -6,17 +6,20 @@
 
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace dxmt9::d3d9::generated {
 
-inline constexpr std::uint32_t kD3dbcHeaderVS = 0xFFFEu;
-inline constexpr std::uint32_t kD3dbcHeaderPS = 0xFFFFu;
+inline constexpr std::uint32_t kD3dbcHeaderVS = 65534u;
+inline constexpr std::uint32_t kD3dbcHeaderPS = 65535u;
 inline constexpr std::uint32_t kD3dbcMaxMajor = 3u;
-inline constexpr std::uint32_t kD3dbcTokenEnd = 0x0000FFFFu;
-inline constexpr std::uint32_t kD3dbcTokenCommentOpcode = 0xFFFEu;
-inline constexpr std::uint32_t kD3dbcTokenRunawaySentinel = 0xFFFFFFFFu;
+inline constexpr std::uint32_t kD3dbcTokenEnd = 65535u;
+inline constexpr std::uint32_t kD3dbcTokenCommentOpcode = 65534u;
+inline constexpr std::uint32_t kD3dbcTokenRunawaySentinel = 4294967295u;
+
 inline constexpr std::uint32_t kD3dbcImplicitVs11AddrXToken = 0xB0000000u;
 
+// @lean-extracted-type: Dxmt9Semantics.D3dbcTexSample.D3dbcTokenClass
 enum class D3dbcTokenClass : std::uint8_t {
   EndToken = 0u,
   Comment = 1u,
@@ -24,10 +27,13 @@ enum class D3dbcTokenClass : std::uint8_t {
   Regular = 3u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.D3dbcTexSample.D3dbcClassifiedTokenFlat
 struct D3dbcClassifiedToken {
   D3dbcTokenClass kind = D3dbcTokenClass::Regular;
   std::uint32_t commentPayloadWords = 0u;
 };
+static_assert(std::is_trivially_copyable_v<D3dbcClassifiedToken>);
+static_assert(std::is_standard_layout_v<D3dbcClassifiedToken>);
 
 // @lean-extracted: Dxmt9Semantics.D3dbcTexSample.validateD3dbcVersionHeader
 [[nodiscard]] inline constexpr bool validateD3dbcVersionHeader(std::uint32_t token, bool expectVertex) noexcept {
@@ -40,20 +46,21 @@ struct D3dbcClassifiedToken {
 // @lean-extracted: Dxmt9Semantics.D3dbcTexSample.classifyD3dbcTokenFlat
 [[nodiscard]] inline constexpr D3dbcClassifiedToken classifyD3dbcToken(std::uint32_t word) noexcept {
   if ((word) == (65535u)) {
-    return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::EndToken), static_cast<std::uint32_t>(0u)};
+    return D3dbcClassifiedToken{D3dbcTokenClass::EndToken, static_cast<std::uint32_t>(0u)};
   } else {
     if ((((word) & (65535u))) == (65534u)) {
-      return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::Comment), static_cast<std::uint32_t>((((static_cast<std::uint64_t>(word) >> 16u)) & (32767u)))};
+      return D3dbcClassifiedToken{D3dbcTokenClass::Comment, static_cast<std::uint32_t>((((static_cast<std::uint64_t>(word) >> 16u)) & (32767u)))};
     } else {
       if ((word) == (4294967295u)) {
-        return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::RunawaySentinel), static_cast<std::uint32_t>(0u)};
+        return D3dbcClassifiedToken{D3dbcTokenClass::RunawaySentinel, static_cast<std::uint32_t>(0u)};
       } else {
-        return D3dbcClassifiedToken{static_cast<D3dbcTokenClass>(D3dbcTokenClass::Regular), static_cast<std::uint32_t>(0u)};
+        return D3dbcClassifiedToken{D3dbcTokenClass::Regular, static_cast<std::uint32_t>(0u)};
       }
     }
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.D3dbcTexSample.StrictRegKind
 enum class D3dbcStrictRegKind : std::uint8_t {
   Temp = 0u,
   ConstFloat = 1u,
@@ -231,6 +238,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   }
 }
 
+
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcLegacyPixelOperandCount
 [[nodiscard]] inline constexpr std::optional<std::uint32_t> d3dbcLegacyPixelOperandCount(std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor) noexcept {
   if ((isVertex) || (((major) != (1u)))) {
@@ -360,7 +368,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcResolveLogicalOperandCount
 [[nodiscard]] inline constexpr std::optional<std::uint32_t> d3dbcResolveLogicalOperandCount(std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor, std::uint32_t encodedInstLen) noexcept {
-  if (const auto opt_0 = d3dbcLegacyPixelOperandCount(opcode, isVertex, major, minor); opt_0.has_value()) {
+  if (const auto opt_0 = d3dbcLegacyPixelOperandCount(static_cast<std::uint32_t>(opcode), isVertex, static_cast<std::uint32_t>(major), static_cast<std::uint32_t>(minor)); opt_0.has_value()) {
     return std::optional<std::uint32_t>{static_cast<std::uint32_t>((*opt_0))};
   } else {
     if ((((((major) >= (2u))) && (((encodedInstLen) > (0u))))) && (((((((opcode) == (94u))) || (((opcode) == (96u))))) || (((opcode) == (34u)))))) {
@@ -381,7 +389,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.D3dbc.d3dbcResolveLogicalOperandCountEx
 [[nodiscard]] inline constexpr std::optional<std::uint32_t> d3dbcResolveLogicalOperandCountEx(std::uint32_t opcode, bool isVertex, std::uint32_t major, std::uint32_t minor, std::uint32_t encodedInstLen, bool predicated) noexcept {
-  if (const auto opt_0 = d3dbcResolveLogicalOperandCount(opcode, isVertex, major, minor, encodedInstLen); opt_0.has_value()) {
+  if (const auto opt_0 = d3dbcResolveLogicalOperandCount(static_cast<std::uint32_t>(opcode), isVertex, static_cast<std::uint32_t>(major), static_cast<std::uint32_t>(minor), static_cast<std::uint32_t>(encodedInstLen)); opt_0.has_value()) {
     if ((((predicated) && (((major) >= (2u))))) && (((encodedInstLen) > ((*opt_0))))) {
       return std::optional<std::uint32_t>{static_cast<std::uint32_t>((static_cast<std::uint64_t>((*opt_0)) + static_cast<std::uint64_t>(1u)))};
     } else {
@@ -402,7 +410,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
   if ((((major) >= (2u))) && (((encodedInstLen) > (0u)))) {
     return static_cast<std::uint32_t>(encodedInstLen);
   } else {
-    if (const auto opt_0 = d3dbcLegacyPixelOperandCount(opcode, isVertex, major, minor); opt_0.has_value()) {
+    if (const auto opt_0 = d3dbcLegacyPixelOperandCount(static_cast<std::uint32_t>(opcode), isVertex, static_cast<std::uint32_t>(major), static_cast<std::uint32_t>(minor)); opt_0.has_value()) {
       return static_cast<std::uint32_t>((*opt_0));
     } else {
       if ((opcode) == (37u)) {
@@ -456,6 +464,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
 
 // Proved operand-skip count after a regular D3DBC instruction token during
 // bounded END scan (D3dbcTexSampleSemantics.lean, F-SHADER-2.1).
+
 // @lean-extracted: Dxmt9Semantics.D3dbcTexSample.d3dbcScanSkipAfterRegularToken
 [[nodiscard]] inline constexpr std::uint32_t d3dbcScanSkipAfterRegularToken(std::uint32_t token, bool isVertex, std::uint32_t major, std::uint32_t minor) noexcept {
   const auto opcode_0 = ((token) & (65535u));
@@ -469,7 +478,7 @@ enum class D3dbcStrictRegKind : std::uint8_t {
       if ((major) >= (2u)) {
         return static_cast<std::uint32_t>(encodedInstLen_1);
       } else {
-        return static_cast<std::uint32_t>(d3dbcResolveStreamSkipWords(opcode_0, isVertex, major, minor, encodedInstLen_1));
+        return static_cast<std::uint32_t>(d3dbcResolveStreamSkipWords(static_cast<std::uint32_t>(opcode_0), isVertex, static_cast<std::uint32_t>(major), static_cast<std::uint32_t>(minor), static_cast<std::uint32_t>(encodedInstLen_1)));
       }
     }
   }

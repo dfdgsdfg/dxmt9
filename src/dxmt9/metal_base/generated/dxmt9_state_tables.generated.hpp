@@ -8,10 +8,10 @@
 #include "metal_base/dxmt9_metal_types.hpp"
 #include "metal_base/generated/dxmt9_policy_tables.generated.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace dxmt9::convert::generated {
 
@@ -55,10 +55,13 @@ inline constexpr std::array<std::array<metal_base::BlendFactor, 2>, 16> kBlendFa
     {{metal_base::BlendFactor::OneMinusBlendColor, metal_base::BlendFactor::OneMinusBlendAlpha}},
 }};
 
+// @lean-extracted-type: Dxmt9Semantics.BlendMrtPso.LegacyBothBlendPair
 struct LegacyBothBlendPair {
-  std::uint32_t src;
-  std::uint32_t dst;
+  std::uint32_t src = 0u;
+  std::uint32_t dst = 0u;
 };
+static_assert(std::is_trivially_copyable_v<LegacyBothBlendPair>);
+static_assert(std::is_standard_layout_v<LegacyBothBlendPair>);
 
 struct LegacyBothBlendPairEntry {
   std::uint32_t src;
@@ -454,28 +457,13 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
         }
       }
     } else {
-      if (false) {
-        return static_cast<std::uint32_t>(1u);
-      } else {
-        if ((((minFilter) == (3u))) || (((magFilter) == (3u)))) {
-          if ((rawMaxAniso) < (1u)) {
-            return static_cast<std::uint32_t>(1u);
-          } else {
-            if ((rawMaxAniso) > (16u)) {
-              return static_cast<std::uint32_t>(16u);
-            } else {
-              return static_cast<std::uint32_t>(rawMaxAniso);
-            }
-          }
-        } else {
-          return static_cast<std::uint32_t>(1u);
-        }
-      }
+      return static_cast<std::uint32_t>(lookupEffectiveAnisotropy(static_cast<std::uint32_t>(minFilter), static_cast<std::uint32_t>(magFilter), static_cast<std::uint32_t>(rawMaxAniso), false));
     }
   }
 }
 
 // Proved 16-bit render target ordered 4x4 Bayer dither classifier (StateFormatSemantics.lean).
+
 // @lean-extracted: Dxmt9Semantics.StateFormat.ditherTargetKindFromMetalFormat
 [[nodiscard]] inline constexpr std::uint8_t ditherTargetKindRaw(std::uint32_t metalFmtRaw) noexcept {
   if ((metalFmtRaw) == (40u)) {
@@ -494,6 +482,8 @@ inline constexpr std::array<metal_base::SamplerMipFilter, 8> kSamplerMipFilterTa
 }
 
 // W1.2: Unified view & shader-read one-fill suppression policy (StateFormatSemantics.lean).
+
+// @lean-extracted-type: Dxmt9Semantics.StateFormat.SuppressedSwizzleKind
 enum class SuppressedSwizzleKind : std::uint8_t {
   None = 0u,
   X8AlphaOne = 1u,
@@ -501,11 +491,14 @@ enum class SuppressedSwizzleKind : std::uint8_t {
   FloatRG1 = 3u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.StateFormat.TextureViewPolicyResult
 struct TextureViewPolicyResult {
   bool needsShaderReadView = false;
   bool supportsSrgbView = false;
   SuppressedSwizzleKind suppressedSwizzle = SuppressedSwizzleKind::None;
 };
+static_assert(std::is_trivially_copyable_v<TextureViewPolicyResult>);
+static_assert(std::is_standard_layout_v<TextureViewPolicyResult>);
 
 // @lean-extracted: Dxmt9Semantics.StateFormat.resolveSuppressedSwizzleKindOrd
 [[nodiscard]] inline constexpr SuppressedSwizzleKind resolveSuppressedSwizzleKindOrd(std::uint32_t rawFmt, bool isRt, bool suppressFloatRt, bool suppressX8Rt) noexcept {
@@ -530,12 +523,13 @@ struct TextureViewPolicyResult {
 
 // @lean-extracted: Dxmt9Semantics.StateFormat.resolveTextureViewPolicyFromFlags
 [[nodiscard]] inline constexpr TextureViewPolicyResult resolveTextureViewPolicy(bool needsSwizzle, bool hasSrgb, bool isRt, bool suppressFloatRt, bool suppressX8Rt, std::uint32_t rawFmt) noexcept {
-  const auto sup_0 = resolveSuppressedSwizzleKindOrd(rawFmt, isRt, suppressFloatRt, suppressX8Rt);
+  const auto sup_0 = resolveSuppressedSwizzleKindOrd(static_cast<std::uint32_t>(rawFmt), isRt, suppressFloatRt, suppressX8Rt);
   const auto suppressed_1 = ((sup_0) != (SuppressedSwizzleKind::None));
-  return TextureViewPolicyResult{static_cast<bool>(((needsSwizzle) && ((!(suppressed_1))))), static_cast<bool>(((hasSrgb) && ((!(suppressed_1))))), static_cast<SuppressedSwizzleKind>(sup_0)};
+  return TextureViewPolicyResult{static_cast<bool>(((needsSwizzle) && ((!(suppressed_1))))), static_cast<bool>(((hasSrgb) && ((!(suppressed_1))))), sup_0};
 }
 
 // W1.2: Proved depth-bias scale factor (CoordSemantics.lean, R-VERIF-18.4).
+
 // @lean-extracted: Dxmt9Semantics.Coord.depthBiasScale
 [[nodiscard]] inline constexpr std::uint32_t lookupDepthBiasScale(core::Format logical, metal_base::PixelFormat metal) noexcept {
   const auto metalScale_0 = (((metal) == metal_base::PixelFormat::Depth16Unorm) ? (65536u) : ((((metal) == metal_base::PixelFormat::Depth24Unorm_Stencil8) ? (16777216u) : ((((metal) == metal_base::PixelFormat::Depth32Float) ? (8388608u) : ((((metal) == metal_base::PixelFormat::Depth32Float_Stencil8) ? (8388608u) : (0u))))))));
@@ -572,6 +566,7 @@ inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
 
 // Proved Depth/Stencil, Two-Sided Stencil & Write-Predicate helpers
 // (DepthStencilSemantics.lean, R-VERIF-33).
+
 // @lean-extracted: Dxmt9Semantics.DepthStencil.effectiveTwoSidedStencil
 [[nodiscard]] inline constexpr bool effectiveTwoSidedStencil(bool twoSided, std::uint32_t cullMode) noexcept {
   return ((twoSided) && (((cullMode) == (1u))));
@@ -587,8 +582,8 @@ inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
   if (((!(stencilEnable))) || (((((stencilWriteMask) & (255u))) == (0u)))) {
     return false;
   } else {
-    const auto frontWrites_0 = ((((stencilOpIsMutating(failOp)) || (stencilOpIsMutating(zFailOp)))) || (stencilOpIsMutating(passOp)));
-    const auto backWrites_1 = ((effectiveTwoSidedStencil(twoSided, cullMode)) && (((((stencilOpIsMutating(ccwFailOp)) || (stencilOpIsMutating(ccwZFailOp)))) || (stencilOpIsMutating(ccwPassOp)))));
+    const auto frontWrites_0 = ((((stencilOpIsMutating(static_cast<std::uint32_t>(failOp))) || (stencilOpIsMutating(static_cast<std::uint32_t>(zFailOp))))) || (stencilOpIsMutating(static_cast<std::uint32_t>(passOp))));
+    const auto backWrites_1 = ((effectiveTwoSidedStencil(twoSided, static_cast<std::uint32_t>(cullMode))) && (((((stencilOpIsMutating(static_cast<std::uint32_t>(ccwFailOp))) || (stencilOpIsMutating(static_cast<std::uint32_t>(ccwZFailOp))))) || (stencilOpIsMutating(static_cast<std::uint32_t>(ccwPassOp))))));
     return ((frontWrites_0) || (backWrites_1));
   }
 }
@@ -601,7 +596,7 @@ inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
     if ((((((stencilFunc) == (1u))) ? (0u) : (((((stencilFunc) == (2u))) ? (1u) : (((((stencilFunc) == (3u))) ? (2u) : (((((stencilFunc) == (4u))) ? (3u) : (((((stencilFunc) == (5u))) ? (4u) : (((((stencilFunc) == (6u))) ? (5u) : (((((stencilFunc) == (7u))) ? (6u) : (7u))))))))))))))) != (7u)) {
       return false;
     } else {
-      return (((!(effectiveTwoSidedStencil(twoSided, cullMode)))) || (((((((ccwFunc) == (1u))) ? (0u) : (((((ccwFunc) == (2u))) ? (1u) : (((((ccwFunc) == (3u))) ? (2u) : (((((ccwFunc) == (4u))) ? (3u) : (((((ccwFunc) == (5u))) ? (4u) : (((((ccwFunc) == (6u))) ? (5u) : (((((ccwFunc) == (7u))) ? (6u) : (7u))))))))))))))) == (7u))));
+      return (((!(effectiveTwoSidedStencil(twoSided, static_cast<std::uint32_t>(cullMode))))) || (((((((ccwFunc) == (1u))) ? (0u) : (((((ccwFunc) == (2u))) ? (1u) : (((((ccwFunc) == (3u))) ? (2u) : (((((ccwFunc) == (4u))) ? (3u) : (((((ccwFunc) == (5u))) ? (4u) : (((((ccwFunc) == (6u))) ? (5u) : (((((ccwFunc) == (7u))) ? (6u) : (7u))))))))))))))) == (7u))));
     }
   }
 }
@@ -613,12 +608,16 @@ inline constexpr std::array<std::array<metal_base::ResourceOptions, 2>, 4>
 
 // Proved Metal Scissor/Clear rect clamping & StretchRect path classifier
 // (RectBlitClearSemantics.lean, R-VERIF-38).
+
+// @lean-extracted-type: Dxmt9Semantics.RectBlitClear.MetalScissor
 struct MetalScissorRect {
-  std::uint64_t x;
-  std::uint64_t y;
-  std::uint64_t width;
-  std::uint64_t height;
+  std::uint64_t x = 0ull;
+  std::uint64_t y = 0ull;
+  std::uint64_t width = 0ull;
+  std::uint64_t height = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<MetalScissorRect>);
+static_assert(std::is_standard_layout_v<MetalScissorRect>);
 
 // @lean-extracted: Dxmt9Semantics.RectBlitClear.clampScissorRectFlat
 [[nodiscard]] inline constexpr MetalScissorRect clampMetalScissorRect(bool scissorEnabled, std::int64_t left, std::int64_t top, std::int64_t right, std::int64_t bottom, std::uint32_t rtW, std::uint32_t rtH) noexcept {
@@ -656,6 +655,7 @@ struct MetalScissorRect {
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.RectBlitClear.StretchRectPath
 enum class StretchRectPath : std::uint8_t {
   BlitFastPath = 0u,
   RenderPassFallback = 1u,
@@ -737,7 +737,7 @@ struct CanonicalBlendKey {
   if ((pixelFormat) == (0u)) {
     return CanonicalBlendKey{static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(15u)};
   } else {
-    if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(pixelFormat))))) {
+    if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(static_cast<std::uint32_t>(pixelFormat)))))) {
       return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(colorWriteMask) : (static_cast<std::uint64_t>(colorWriteMask) % static_cast<std::uint64_t>(16u))))};
     } else {
       return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rgbOp), static_cast<std::uint32_t>(alphaOp), static_cast<std::uint32_t>(srcRgb), static_cast<std::uint32_t>(dstRgb), static_cast<std::uint32_t>(srcAlpha), static_cast<std::uint32_t>(dstAlpha), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(colorWriteMask) : (static_cast<std::uint64_t>(colorWriteMask) % static_cast<std::uint64_t>(16u))))};
@@ -772,12 +772,12 @@ struct CanonicalBlendKey {
   if ((pixelFormat) == (0u)) {
     return CanonicalBlendKey{static_cast<std::uint32_t>(0u), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(15u)};
   } else {
-    if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(pixelFormat))))) {
+    if (((!(blendEnabled))) || ((!(metalPixelFormatIsBlendable(static_cast<std::uint32_t>(pixelFormat)))))) {
       return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(false), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(2u), static_cast<std::uint32_t>(1u), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(rawWriteMask) : (static_cast<std::uint64_t>(rawWriteMask) % static_cast<std::uint64_t>(16u))))};
     } else {
-      const auto rgbPair_0 = resolveLegacyBothPair(rawSrcRgb, rawDstRgb);
+      const auto rgbPair_0 = resolveLegacyBothPair(static_cast<std::uint32_t>(rawSrcRgb), static_cast<std::uint32_t>(rawDstRgb));
       const auto aOp_1 = ((separateAlpha) ? (rawAlphaOp) : (rawRgbOp));
-      const auto alphaPair_2 = ((separateAlpha) ? (resolveLegacyBothPair(rawSrcAlpha, rawDstAlpha)) : (rgbPair_0));
+      const auto alphaPair_2 = ((separateAlpha) ? (resolveLegacyBothPair(static_cast<std::uint32_t>(rawSrcAlpha), static_cast<std::uint32_t>(rawDstAlpha))) : (rgbPair_0));
       return CanonicalBlendKey{static_cast<std::uint32_t>(pixelFormat), static_cast<bool>(true), static_cast<std::uint32_t>(rawRgbOp), static_cast<std::uint32_t>(aOp_1), static_cast<std::uint32_t>((rgbPair_0).src), static_cast<std::uint32_t>((rgbPair_0).dst), static_cast<std::uint32_t>((alphaPair_2).src), static_cast<std::uint32_t>((alphaPair_2).dst), static_cast<std::uint32_t>(((static_cast<std::uint64_t>(16u)) == 0ull ? static_cast<std::uint64_t>(rawWriteMask) : (static_cast<std::uint64_t>(rawWriteMask) % static_cast<std::uint64_t>(16u))))};
     }
   }

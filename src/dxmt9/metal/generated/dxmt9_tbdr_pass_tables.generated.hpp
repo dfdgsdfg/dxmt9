@@ -5,6 +5,7 @@
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
 #include <cstdint>
+#include <type_traits>
 
 namespace dxmt9::direct_wire::generated {
 
@@ -38,6 +39,7 @@ namespace dxmt9::direct_wire::generated {
 // ============================================================================
 
 // Policy ordinals match MidChunkCommitPolicy: 0=Off, 1=PerRenderPass, 2=PerNRecords.
+
 // @lean-extracted: Dxmt9Semantics.CrossPathRefinement.shouldSplitSubCbOrd
 [[nodiscard]] inline constexpr bool shouldSplitMidChunkSubCb(std::uint8_t policyOrd, bool moreRecords, bool passBoundary, std::uint32_t committedSubCbs, std::uint32_t recordsInWindow, std::uint32_t cap) noexcept {
   if (((!(moreRecords))) || (((policyOrd) == (0u)))) {
@@ -64,10 +66,13 @@ namespace dxmt9::direct_wire::generated {
 // R-VERIF-12 / R-BACK-46: TBDR Pass-Coalescing, Store-Elision & Barrier Sync
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.TbdrBarrierDecision
 struct TbdrBarrierSyncDecision {
   bool waitNeeded = false;
   bool needsDeviceVisibility = false;
 };
+static_assert(std::is_trivially_copyable_v<TbdrBarrierSyncDecision>);
+static_assert(std::is_standard_layout_v<TbdrBarrierSyncDecision>);
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.canCoalescePendingClear
 [[nodiscard]] inline constexpr bool canCoalescePendingClear(std::uint32_t rectCount, bool scissorEnabled, bool scissorCoversAttachment, bool viewportCoversAttachment, std::uint8_t requestedAspects, std::uint8_t backingPresentAspects, bool activePassOpen, bool preservesUnclearedAspects) noexcept {
@@ -104,6 +109,8 @@ struct InPassClearGuardInput {
   bool noReadOnlyDsConflict = false;
   bool noMixedSrgbConflict = false;
 };
+static_assert(std::is_trivially_copyable_v<InPassClearGuardInput>);
+static_assert(std::is_standard_layout_v<InPassClearGuardInput>);
 
 // @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.ClearLoweringInput
 struct ClearLoweringInput {
@@ -116,6 +123,8 @@ struct ClearLoweringInput {
   std::uint8_t openLiveAspects = 0u;
   bool canInPassDraw = false;
 };
+static_assert(std::is_trivially_copyable_v<ClearLoweringInput>);
+static_assert(std::is_standard_layout_v<ClearLoweringInput>);
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.clearCoversFullAttachment
 [[nodiscard]] inline constexpr bool clearCoversFullAttachment(std::uint32_t rectCount, bool anyRectCoversFull, bool viewportCovers, bool scissorEnabled, bool scissorCovers) noexcept {
@@ -180,18 +189,16 @@ struct ClearLoweringInput {
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.decideTbdrBarrierSync
 [[nodiscard]] inline constexpr TbdrBarrierSyncDecision decideTbdrBarrierSync(std::uint64_t hazardEpoch, std::uint64_t waitedEpoch, bool isWriteHazard) noexcept {
   const auto wait_0 = ((hazardEpoch) > (waitedEpoch));
-  return TbdrBarrierSyncDecision{wait_0, ((wait_0) && (isWriteHazard))};
+  return TbdrBarrierSyncDecision{static_cast<bool>(wait_0), static_cast<bool>(((wait_0) && (isWriteHazard)))};
 }
 
 // ============================================================================
-// TBDR Stage 1: Deferred Hazard 5-Bitmask FSM, depthAliasGroupId,
-// CbHazardTracker & D3D9-Discard-Only Cross-Frame Elision Kernels
+// TBDR Stage 1: Deferred Hazard 5-Bitmask FSM, depthAliasGroupId, CbHazardTracker & Cross-Frame Elision
 // ============================================================================
-
-inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 0xfffffu;
-inline constexpr std::uint32_t kTbdrFragSlotsMask = 0x0000ffffu;
-inline constexpr std::uint32_t kTbdrVertSlotsMask = 0x000f0000u;
-inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
+inline constexpr std::uint32_t kTbdrAllTexSlotsMask = 1048575u;
+inline constexpr std::uint32_t kTbdrFragSlotsMask = 65535u;
+inline constexpr std::uint32_t kTbdrVertSlotsMask = 983040u;
+inline constexpr std::uint64_t kTbdrAllSubresourcesMask = 18446744073709551615ull;
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrShouldBindFragmentStage
 [[nodiscard]] inline constexpr bool tbdrShouldBindFragmentStage(bool fragmentlessDepthOnly) noexcept {
@@ -206,7 +213,7 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrActiveDrawSampledMask
 [[nodiscard]] inline constexpr std::uint32_t tbdrActiveDrawSampledMask(std::uint32_t rawSampledMask, std::uint32_t activeFusedMask, bool fragmentlessDepthOnly) noexcept {
   const auto stageMask_0 = ((fragmentlessDepthOnly) ? (983040u) : (1048575u));
-  return static_cast<std::uint32_t>(tbdrEffectiveSampledMask(((rawSampledMask) & (stageMask_0)), activeFusedMask));
+  return static_cast<std::uint32_t>(tbdrEffectiveSampledMask(static_cast<std::uint32_t>(((rawSampledMask) & (stageMask_0))), static_cast<std::uint32_t>(activeFusedMask)));
 }
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrActiveSampBindMask
@@ -229,7 +236,7 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDeferredTexBindMask
 [[nodiscard]] inline constexpr std::uint32_t tbdrDeferredTexBindMask(std::uint32_t effectiveTexDirtyMask, std::uint32_t deferredTexBindMask, std::uint32_t activeDrawSampledMask, std::uint32_t boundWritableMask, std::uint32_t activeWriteCount) noexcept {
   const auto pending_0 = ((((effectiveTexDirtyMask) | (deferredTexBindMask))) & (1048575u));
-  const auto active_1 = tbdrActiveTexBindMask(effectiveTexDirtyMask, deferredTexBindMask, activeDrawSampledMask, boundWritableMask, activeWriteCount);
+  const auto active_1 = tbdrActiveTexBindMask(static_cast<std::uint32_t>(effectiveTexDirtyMask), static_cast<std::uint32_t>(deferredTexBindMask), static_cast<std::uint32_t>(activeDrawSampledMask), static_cast<std::uint32_t>(boundWritableMask), static_cast<std::uint32_t>(activeWriteCount));
   return static_cast<std::uint32_t>(((pending_0) & (((1048575u) ^ (active_1)))));
 }
 
@@ -357,6 +364,7 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
 }
 
 // Tracks 1-5: Compute coalescing, DirectEncodeState, island/carried, geom/opaque, waterline.
+
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.computeEffectiveSubresourceMask
 [[nodiscard]] inline constexpr std::uint64_t computeEffectiveSubresourceMask(std::uint64_t subMask) noexcept {
   if ((subMask) != (0ull)) {
@@ -467,6 +475,7 @@ inline constexpr std::uint64_t kTbdrAllSubresourcesMask = ~0ull;
   }
 }
 
+// @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.DeferredCloseReason
 enum class DeferredCloseReason : std::uint8_t {
   NormalFlush = 0u,
   OrphanCb = 1u,
@@ -474,11 +483,14 @@ enum class DeferredCloseReason : std::uint8_t {
   Conservative = 3u,
 };
 
+// @lean-extracted-type: Dxmt9Semantics.TbdrPassKernel.CarriedDiscardDelta
 struct CarriedDiscardDelta {
   std::uint32_t colorCount = 0u;
   std::uint32_t depthCount = 0u;
   std::uint32_t stencilCount = 0u;
 };
+static_assert(std::is_trivially_copyable_v<CarriedDiscardDelta>);
+static_assert(std::is_standard_layout_v<CarriedDiscardDelta>);
 
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.shouldPollDeferredCloseLookahead
 [[nodiscard]] inline constexpr bool shouldPollDeferredCloseLookahead(DeferredCloseReason reason, bool tbdr, bool passOpen, bool hasPendingStore, bool resetPending) noexcept {
@@ -589,6 +601,7 @@ struct CarriedDiscardDelta {
 }
 
 // Track 3a: Draw-Access & Fullscreen State Eligibility SSOT Kernels.
+
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrDrawColorWriteMask
 [[nodiscard]] inline constexpr std::uint8_t tbdrDrawColorWriteMask(std::uint8_t boundRtMask, std::uint32_t cwe0, std::uint32_t cwe1, std::uint32_t cwe2, std::uint32_t cwe3) noexcept {
   const auto m0_0 = ((((((((boundRtMask) & (1u))) != (0u))) && (((((cwe0) & (15u))) != (0u))))) ? (1u) : (0u));
@@ -637,6 +650,7 @@ struct CarriedDiscardDelta {
 }
 
 // Wave 3 (W3.2): Unified regular/fused pass engine & state-transition kernels.
+
 // @lean-extracted: Dxmt9Semantics.TbdrPassKernel.tbdrPassColorStripMask
 [[nodiscard]] inline constexpr std::uint8_t tbdrPassColorStripMask(bool tbdr, bool hintsValid, std::uint8_t presentColorMask, std::uint8_t writtenColorMask, std::uint8_t clearedColorMask, bool hasDepthOrStencil) noexcept {
   if (((!(tbdr))) || ((!(hintsValid)))) {
@@ -751,6 +765,7 @@ struct CarriedDiscardDelta {
 // R-VERIF-11.1 / 12: DirectBindingShadow & PassAndBarrier Extracted Kernels
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Pass.HazardKind
 enum class TbdrHazardKind : std::uint8_t {
   Raw = 0u,
   War = 1u,
@@ -786,6 +801,7 @@ enum class TbdrHazardKind : std::uint8_t {
   return (!(((((hasUmaConst) || (hasSharedUp))) || (hasInOrderUpload))));
 }
 
+// @lean-extracted-type: Dxmt9Pass.GroupStoreHints
 struct TbdrGroupStoreHints {
   std::uint8_t colorDiscardMask = 0u;
   std::uint8_t dsDiscardMask = 0u;
@@ -793,6 +809,8 @@ struct TbdrGroupStoreHints {
   bool deferDsStore = false;
   bool openAtChunkEnd = false;
 };
+static_assert(std::is_trivially_copyable_v<TbdrGroupStoreHints>);
+static_assert(std::is_standard_layout_v<TbdrGroupStoreHints>);
 
 // @lean-extracted: Dxmt9Pass.allowIslandSchedule
 [[nodiscard]] inline constexpr bool tbdrAllowIslandSchedule(bool hasUmaConst, bool hasSharedUp, bool hasInOrderUpload, bool hasUmaRing, bool atomicSingleCb) noexcept {
@@ -974,12 +992,14 @@ struct TbdrGroupStoreHints {
   return ((((kind) == (4u))) || (((kind) == (5u))));
 }
 
+// @lean-extracted-type: Dxmt9State.BindingShadow.BufferBindAction
 enum class ShadowBufferBindAction : std::uint8_t {
   Skip = 0u,
   SetBuffer = 1u,
   SetOffset = 2u,
 };
 
+// @lean-extracted-type: Dxmt9State.BindingShadow.RasterizerBindDelta
 struct ShadowRasterizerDelta {
   bool initClipWinding = false;
   bool fillChanged = false;
@@ -987,6 +1007,8 @@ struct ShadowRasterizerDelta {
   bool biasChanged = false;
   bool depthClipChanged = false;
 };
+static_assert(std::is_trivially_copyable_v<ShadowRasterizerDelta>);
+static_assert(std::is_standard_layout_v<ShadowRasterizerDelta>);
 
 // @lean-extracted: Dxmt9State.BindingShadow.decidePsoBindScalar
 [[nodiscard]] inline constexpr bool shadowDecidePsoBind(std::uint64_t lastPso, std::uint64_t psoHandle) noexcept {
@@ -1041,25 +1063,31 @@ struct ShadowRasterizerDelta {
 // Stage 1-B2: ProgressLedger Monotonic Watermark & Fail-Stop Rebase Kernels
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.ProgressLedger.QueueFailStopRebaseResult
 struct QueueFailStopRebaseDecision {
-  std::uint64_t newCompletedSeq = 0u;
-  std::uint64_t newPresentCompletedSeq = 0u;
-  std::uint64_t newDirectEncodedSeq = 0u;
-  std::uint64_t newCompletedPresentOrdinal = 0u;
-  std::uint64_t newEncodedOrdinal = 0u;
-  std::uint64_t newNextExecuteOrdinal = 0u;
-  std::uint64_t newSpscHead = 0u;
-  std::uint64_t newSpscTail = 0u;
+  std::uint64_t newCompletedSeq = 0ull;
+  std::uint64_t newPresentCompletedSeq = 0ull;
+  std::uint64_t newDirectEncodedSeq = 0ull;
+  std::uint64_t newCompletedPresentOrdinal = 0ull;
+  std::uint64_t newEncodedOrdinal = 0ull;
+  std::uint64_t newNextExecuteOrdinal = 0ull;
+  std::uint64_t newSpscHead = 0ull;
+  std::uint64_t newSpscTail = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<QueueFailStopRebaseDecision>);
+static_assert(std::is_standard_layout_v<QueueFailStopRebaseDecision>);
 
+// @lean-extracted-type: Dxmt9Semantics.ProgressLedger.SharedRingRebaseResult
 struct SharedRingRebaseDecision {
-  std::uint64_t newConsumerSeq = 0u;
-  std::uint64_t newCompletedProducerSeq = 0u;
-  std::uint64_t newRequestedFlushSeq = 0u;
-  std::uint64_t newCompletedPresentOrdinal = 0u;
-  std::uint64_t newUploadConsumerCursor = 0u;
-  std::uint64_t newConstGpuCompletedCursor = 0u;
+  std::uint64_t newConsumerSeq = 0ull;
+  std::uint64_t newCompletedProducerSeq = 0ull;
+  std::uint64_t newRequestedFlushSeq = 0ull;
+  std::uint64_t newCompletedPresentOrdinal = 0ull;
+  std::uint64_t newUploadConsumerCursor = 0ull;
+  std::uint64_t newConstGpuCompletedCursor = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<SharedRingRebaseDecision>);
+static_assert(std::is_standard_layout_v<SharedRingRebaseDecision>);
 
 // @lean-extracted: Dxmt9Semantics.ProgressLedger.advanceWatermarkMonotonic
 [[nodiscard]] inline constexpr std::uint64_t advanceWatermarkMonotonic(std::uint64_t cur, std::uint64_t target) noexcept {
@@ -1072,7 +1100,7 @@ struct SharedRingRebaseDecision {
 
 // @lean-extracted: Dxmt9Semantics.ProgressLedger.computeQueueFailStopRebase
 [[nodiscard]] inline constexpr QueueFailStopRebaseDecision computeQueueFailStopRebase(std::uint64_t curCompletedSeq, std::uint64_t curPresentCompletedSeq, std::uint64_t curDirectEncodedSeq, std::uint64_t curCompletedPresentOrd, std::uint64_t lastAdmittedSeq, std::uint64_t lastAdmittedOrd, std::uint64_t lastPresentOrd) noexcept {
-  return QueueFailStopRebaseDecision{static_cast<std::uint64_t>(((((curCompletedSeq) >= (lastAdmittedSeq))) ? (curCompletedSeq) : (lastAdmittedSeq))), static_cast<std::uint64_t>(((((curPresentCompletedSeq) >= (lastAdmittedSeq))) ? (curPresentCompletedSeq) : (lastAdmittedSeq))), static_cast<std::uint64_t>(((((curDirectEncodedSeq) >= (lastAdmittedSeq))) ? (curDirectEncodedSeq) : (lastAdmittedSeq))), static_cast<std::uint64_t>(((((curCompletedPresentOrd) >= (lastPresentOrd))) ? (curCompletedPresentOrd) : (lastPresentOrd))), static_cast<std::uint64_t>(lastAdmittedOrd), static_cast<std::uint64_t>((static_cast<std::uint64_t>(lastAdmittedOrd) + static_cast<std::uint64_t>(1ull))), static_cast<std::uint64_t>(lastAdmittedOrd), static_cast<std::uint64_t>(lastAdmittedOrd)};
+  return QueueFailStopRebaseDecision{static_cast<std::uint64_t>(advanceWatermarkMonotonic(static_cast<std::uint64_t>(curCompletedSeq), static_cast<std::uint64_t>(lastAdmittedSeq))), static_cast<std::uint64_t>(advanceWatermarkMonotonic(static_cast<std::uint64_t>(curPresentCompletedSeq), static_cast<std::uint64_t>(lastAdmittedSeq))), static_cast<std::uint64_t>(advanceWatermarkMonotonic(static_cast<std::uint64_t>(curDirectEncodedSeq), static_cast<std::uint64_t>(lastAdmittedSeq))), static_cast<std::uint64_t>(advanceWatermarkMonotonic(static_cast<std::uint64_t>(curCompletedPresentOrd), static_cast<std::uint64_t>(lastPresentOrd))), static_cast<std::uint64_t>(lastAdmittedOrd), static_cast<std::uint64_t>((static_cast<std::uint64_t>(lastAdmittedOrd) + static_cast<std::uint64_t>(1ull))), static_cast<std::uint64_t>(lastAdmittedOrd), static_cast<std::uint64_t>(lastAdmittedOrd)};
 }
 
 // @lean-extracted: Dxmt9Semantics.ProgressLedger.computeSharedRingRebase

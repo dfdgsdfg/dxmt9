@@ -16,6 +16,7 @@ inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>
     {{{{7u, 15u}}, {{7u, 15u}}}},
 }};
 
+
 // @lean-extracted: Dxmt9Semantics.Opt.sampleTexDemandedCoordMask
 [[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMask(bool is3d, bool mayCompareZ, bool needsW) noexcept {
   const auto baseMask_0 = ((((is3d) || (mayCompareZ))) ? (7u) : (3u));
@@ -29,6 +30,7 @@ inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>
 // Proved SM 1.x pre-ABI unresolved-sampler-aware coordinate/derivative demand masks
 // (OptSemantics.lean, R-VERIF-28.1). declaredTexType uses core::TextureType ordinals
 // (0=TwoD, 1=Cube, 2=Volume, 3=Array2D).
+
 // @lean-extracted: Dxmt9Semantics.Opt.isSm1UnresolvedSampler
 [[nodiscard]] inline constexpr bool isSm1UnresolvedSampler(bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract) noexcept {
   return (((((!(hasAbiContract))) && (isPixelStage))) && (((shaderMajor) == (1u))));
@@ -36,12 +38,12 @@ inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>
 
 // @lean-extracted: Dxmt9Semantics.Opt.effectiveSampleTexIs3d
 [[nodiscard]] inline constexpr bool effectiveSampleTexIs3d(bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract, std::uint32_t declaredTexType) noexcept {
-  return ((((isSm1UnresolvedSampler(isPixelStage, shaderMajor, hasAbiContract)) || (((declaredTexType) == (1u))))) || (((declaredTexType) == (2u))));
+  return ((((isSm1UnresolvedSampler(isPixelStage, static_cast<std::uint32_t>(shaderMajor), hasAbiContract)) || (((declaredTexType) == (1u))))) || (((declaredTexType) == (2u))));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskEx
 [[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskEx(bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract, std::uint32_t declaredTexType, bool mayCompareZ, bool needsW) noexcept {
-  return static_cast<std::uint8_t>(sampleTexDemandedCoordMask(effectiveSampleTexIs3d(isPixelStage, shaderMajor, hasAbiContract, declaredTexType), mayCompareZ, needsW));
+  return static_cast<std::uint8_t>(sampleTexDemandedCoordMask(effectiveSampleTexIs3d(isPixelStage, static_cast<std::uint32_t>(shaderMajor), hasAbiContract, static_cast<std::uint32_t>(declaredTexType)), mayCompareZ, needsW));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskFull
@@ -50,9 +52,10 @@ inline constexpr std::array<std::array<std::array<std::uint8_t, 2>, 2>, 2>
   const auto needsProjectW_1 = ((((projected) || (((sampleKind) == (1u))))) && (((declaredTexType) != (1u))));
   const auto needsInlineLodW_2 = ((((((sampleKind) == (2u))) || (((sampleKind) == (4u))))) && ((!(hasExplicitBiasOrLod))));
   const auto needsW_3 = ((needsProjectW_1) || (needsInlineLodW_2));
-  return static_cast<std::uint8_t>(sampleTexDemandedCoordMaskEx(isPixelStage, shaderMajor, hasAbiContract, declaredTexType, mayCompareZ_0, needsW_3));
+  return static_cast<std::uint8_t>(sampleTexDemandedCoordMaskEx(isPixelStage, static_cast<std::uint32_t>(shaderMajor), hasAbiContract, static_cast<std::uint32_t>(declaredTexType), mayCompareZ_0, needsW_3));
 }
 
+// @lean-extracted-type: Dxmt9Semantics.Opt.OptDemandPassKind
 enum class OptDemandPassKind : std::uint8_t {
   Splat = 0u,
   Dce = 1u,
@@ -78,12 +81,12 @@ enum class OptDemandPassKind : std::uint8_t {
 
 // @lean-extracted: Dxmt9Semantics.Opt.sampleTexDemandedCoordMaskForPass
 [[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedCoordMaskForPass(OptDemandPassKind pass, bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract, std::uint32_t declaredTexType, bool abiShadowCompareBit, std::uint32_t sampleKind, bool projected, bool hasExplicitBiasOrLod) noexcept {
-  return static_cast<std::uint8_t>(sampleTexDemandedCoordMaskFull(isPixelStage, shaderMajor, hasAbiContract, declaredTexType, abiShadowCompareBit, preserveShadowCompareZForPass(pass), sampleKind, projected, hasExplicitBiasOrLod));
+  return static_cast<std::uint8_t>(sampleTexDemandedCoordMaskFull(isPixelStage, static_cast<std::uint32_t>(shaderMajor), hasAbiContract, static_cast<std::uint32_t>(declaredTexType), abiShadowCompareBit, preserveShadowCompareZForPass(pass), static_cast<std::uint32_t>(sampleKind), projected, hasExplicitBiasOrLod));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.sampleTexDemandedDerivMaskEx
 [[nodiscard]] inline constexpr std::uint8_t sampleTexDemandedDerivMaskEx(bool isPixelStage, std::uint32_t shaderMajor, bool hasAbiContract, std::uint32_t declaredTexType) noexcept {
-  if (effectiveSampleTexIs3d(isPixelStage, shaderMajor, hasAbiContract, declaredTexType)) {
+  if (effectiveSampleTexIs3d(isPixelStage, static_cast<std::uint32_t>(shaderMajor), hasAbiContract, static_cast<std::uint32_t>(declaredTexType))) {
     return static_cast<std::uint8_t>(7u);
   } else {
     return static_cast<std::uint8_t>(3u);
@@ -111,6 +114,7 @@ inline constexpr std::array<std::array<std::uint8_t, 16>, 16> kWriteMaskShadowTa
     {{0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u}},
 }};
 
+
 // @lean-extracted: Dxmt9Semantics.Opt.writeMaskShadowsInnerNat
 [[nodiscard]] inline constexpr bool writeMaskShadowsInner(std::uint8_t innerMask, std::uint8_t outerMask) noexcept {
   return ((((((innerMask) & (15u))) & (((15u) ^ (((outerMask) & (15u))))))) == (0u));
@@ -131,6 +135,7 @@ enum class PowStrengthReduceKind : std::uint8_t {
 inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
     0u, 1u, 2u, 3u, 4u, 0u, 0u, 0u, 5u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 6u
 }};
+
 
 // @lean-extracted: Dxmt9Semantics.Opt.classifyPowStrengthReduceOrd
 [[nodiscard]] inline constexpr std::uint8_t classifyPowStrengthReduceOrd(std::uint32_t expNat) noexcept {
@@ -208,32 +213,32 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkFromConstF32Bits
 [[nodiscard]] inline constexpr std::uint8_t vlkFromConstF32Bits(std::uint32_t b) noexcept {
-  return static_cast<std::uint8_t>(mkVlk(((f32BitsGe1e6(b)) ? (2u) : (((f32BitsGe0(b)) ? (1u) : (0u)))), f32BitsLe1(b)));
+  return static_cast<std::uint8_t>(mkVlk(static_cast<std::uint8_t>(((f32BitsGe1e6(static_cast<std::uint32_t>(b))) ? (2u) : (((f32BitsGe0(static_cast<std::uint32_t>(b))) ? (1u) : (0u))))), f32BitsLe1(static_cast<std::uint32_t>(b))));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkJoin
 [[nodiscard]] inline constexpr std::uint8_t vlkJoin(std::uint8_t a, std::uint8_t b) noexcept {
-  return static_cast<std::uint8_t>(mkVlk(((vlkLb(a)) < (vlkLb(b)) ? (vlkLb(a)) : (vlkLb(b))), ((vlkUbLe1(a)) && (vlkUbLe1(b)))));
+  return static_cast<std::uint8_t>(mkVlk(static_cast<std::uint8_t>(((vlkLb(static_cast<std::uint8_t>(a))) < (vlkLb(static_cast<std::uint8_t>(b))) ? (vlkLb(static_cast<std::uint8_t>(a))) : (vlkLb(static_cast<std::uint8_t>(b))))), ((vlkUbLe1(static_cast<std::uint8_t>(a))) && (vlkUbLe1(static_cast<std::uint8_t>(b))))));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkSatisfiesGe0
 [[nodiscard]] inline constexpr bool vlkSatisfiesGe0(std::uint8_t v) noexcept {
-  return ((vlkLb(v)) >= (1u));
+  return ((vlkLb(static_cast<std::uint8_t>(v))) >= (1u));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkSatisfiesGe1e6
 [[nodiscard]] inline constexpr bool vlkSatisfiesGe1e6(std::uint8_t v) noexcept {
-  return ((vlkLb(v)) >= (2u));
+  return ((vlkLb(static_cast<std::uint8_t>(v))) >= (2u));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkSatisfiesLe1
 [[nodiscard]] inline constexpr bool vlkSatisfiesLe1(std::uint8_t v) noexcept {
-  return vlkUbLe1(v);
+  return vlkUbLe1(static_cast<std::uint8_t>(v));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkSatisfiesUnit01
 [[nodiscard]] inline constexpr bool vlkSatisfiesUnit01(std::uint8_t v) noexcept {
-  return ((((vlkLb(v)) >= (1u))) && (vlkUbLe1(v)));
+  return ((((vlkLb(static_cast<std::uint8_t>(v))) >= (1u))) && (vlkUbLe1(static_cast<std::uint8_t>(v))));
 }
 
 // @lean-extracted: Dxmt9Semantics.Opt.vlkTransferUnary
@@ -245,14 +250,14 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
       return static_cast<std::uint8_t>(1u);
     } else {
       if ((unaryOpOrd) == (4u)) {
-        if ((vlkLb(srcVlk)) >= (1u)) {
+        if ((vlkLb(static_cast<std::uint8_t>(srcVlk))) >= (1u)) {
           return static_cast<std::uint8_t>(1u);
         } else {
           return static_cast<std::uint8_t>(0u);
         }
       } else {
         if ((((unaryOpOrd) == (2u))) || (((unaryOpOrd) == (3u)))) {
-          if ((vlkLb(srcVlk)) == (2u)) {
+          if ((vlkLb(static_cast<std::uint8_t>(srcVlk))) == (2u)) {
             return static_cast<std::uint8_t>(1u);
           } else {
             return static_cast<std::uint8_t>(0u);
@@ -278,15 +283,15 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
       }
     } else {
       if ((binOpOrd) == (2u)) {
-        const auto la_0 = vlkLb(lhsVlk);
-        const auto lb_1 = vlkLb(rhsVlk);
+        const auto la_0 = vlkLb(static_cast<std::uint8_t>(lhsVlk));
+        const auto lb_1 = vlkLb(static_cast<std::uint8_t>(rhsVlk));
         const auto outLb_2 = ((((sameOperand) || (((((la_0) >= (1u))) && (((lb_1) >= (1u))))))) ? (1u) : (0u));
-        const auto outUb_3 = ((((((((la_0) >= (1u))) && (vlkUbLe1(lhsVlk)))) && (((lb_1) >= (1u))))) && (vlkUbLe1(rhsVlk)));
-        return static_cast<std::uint8_t>(mkVlk(outLb_2, outUb_3));
+        const auto outUb_3 = ((((((((la_0) >= (1u))) && (vlkUbLe1(static_cast<std::uint8_t>(lhsVlk))))) && (((lb_1) >= (1u))))) && (vlkUbLe1(static_cast<std::uint8_t>(rhsVlk))));
+        return static_cast<std::uint8_t>(mkVlk(static_cast<std::uint8_t>(outLb_2), outUb_3));
       } else {
         if ((binOpOrd) == (0u)) {
-          const auto la_0 = vlkLb(lhsVlk);
-          const auto lb_1 = vlkLb(rhsVlk);
+          const auto la_0 = vlkLb(static_cast<std::uint8_t>(lhsVlk));
+          const auto lb_1 = vlkLb(static_cast<std::uint8_t>(rhsVlk));
           if ((((((la_0) == (2u))) && (((lb_1) >= (1u))))) || (((((la_0) >= (1u))) && (((lb_1) == (2u)))))) {
             return static_cast<std::uint8_t>(2u);
           } else {
@@ -299,16 +304,16 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
         } else {
           if ((binOpOrd) == (1u)) {
             if (lhsIsConstOne) {
-              return static_cast<std::uint8_t>(mkVlk(((vlkUbLe1(rhsVlk)) ? (1u) : (0u)), ((vlkLb(rhsVlk)) >= (1u))));
+              return static_cast<std::uint8_t>(mkVlk(static_cast<std::uint8_t>(((vlkUbLe1(static_cast<std::uint8_t>(rhsVlk))) ? (1u) : (0u))), ((vlkLb(static_cast<std::uint8_t>(rhsVlk))) >= (1u))));
             } else {
               return static_cast<std::uint8_t>(0u);
             }
           } else {
             if ((binOpOrd) == (5u)) {
-              return static_cast<std::uint8_t>(mkVlk(((vlkLb(lhsVlk)) > (vlkLb(rhsVlk)) ? (vlkLb(lhsVlk)) : (vlkLb(rhsVlk))), ((vlkUbLe1(lhsVlk)) && (vlkUbLe1(rhsVlk)))));
+              return static_cast<std::uint8_t>(mkVlk(static_cast<std::uint8_t>(((vlkLb(static_cast<std::uint8_t>(lhsVlk))) > (vlkLb(static_cast<std::uint8_t>(rhsVlk))) ? (vlkLb(static_cast<std::uint8_t>(lhsVlk))) : (vlkLb(static_cast<std::uint8_t>(rhsVlk))))), ((vlkUbLe1(static_cast<std::uint8_t>(lhsVlk))) && (vlkUbLe1(static_cast<std::uint8_t>(rhsVlk))))));
             } else {
               if ((binOpOrd) == (4u)) {
-                return static_cast<std::uint8_t>(mkVlk(((vlkLb(lhsVlk)) < (vlkLb(rhsVlk)) ? (vlkLb(lhsVlk)) : (vlkLb(rhsVlk))), ((vlkUbLe1(lhsVlk)) || (vlkUbLe1(rhsVlk)))));
+                return static_cast<std::uint8_t>(mkVlk(static_cast<std::uint8_t>(((vlkLb(static_cast<std::uint8_t>(lhsVlk))) < (vlkLb(static_cast<std::uint8_t>(rhsVlk))) ? (vlkLb(static_cast<std::uint8_t>(lhsVlk))) : (vlkLb(static_cast<std::uint8_t>(rhsVlk))))), ((vlkUbLe1(static_cast<std::uint8_t>(lhsVlk))) || (vlkUbLe1(static_cast<std::uint8_t>(rhsVlk))))));
               } else {
                 return static_cast<std::uint8_t>(0u);
               }
@@ -323,15 +328,15 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
 // @lean-extracted: Dxmt9Semantics.Opt.vlkTransferTernary
 [[nodiscard]] inline constexpr std::uint8_t vlkTransferTernary(std::uint32_t ternOpOrd, std::uint8_t aVlk, std::uint8_t bVlk, std::uint8_t cVlk, bool sameAB) noexcept {
   if ((ternOpOrd) == (4u)) {
-    if ((sameAB) && (((vlkLb(cVlk)) >= (1u)))) {
+    if ((sameAB) && (((vlkLb(static_cast<std::uint8_t>(cVlk))) >= (1u)))) {
       return static_cast<std::uint8_t>(1u);
     } else {
       return static_cast<std::uint8_t>(0u);
     }
   } else {
     if ((ternOpOrd) == (0u)) {
-      const auto lc_0 = vlkLb(cVlk);
-      const auto pos_1 = ((sameAB) || (((((vlkLb(aVlk)) >= (1u))) && (((vlkLb(bVlk)) >= (1u))))));
+      const auto lc_0 = vlkLb(static_cast<std::uint8_t>(cVlk));
+      const auto pos_1 = ((sameAB) || (((((vlkLb(static_cast<std::uint8_t>(aVlk))) >= (1u))) && (((vlkLb(static_cast<std::uint8_t>(bVlk))) >= (1u))))));
       if ((lc_0) == (2u)) {
         if (pos_1) {
           return static_cast<std::uint8_t>(2u);
@@ -351,14 +356,14 @@ inline constexpr std::array<std::uint8_t, 17> kPowStrengthReduceKindTable = {{
       }
     } else {
       if ((ternOpOrd) == (1u)) {
-        if ((((vlkLb(aVlk)) >= (1u))) && (vlkUbLe1(aVlk))) {
-          return static_cast<std::uint8_t>(vlkJoin(bVlk, cVlk));
+        if ((((vlkLb(static_cast<std::uint8_t>(aVlk))) >= (1u))) && (vlkUbLe1(static_cast<std::uint8_t>(aVlk)))) {
+          return static_cast<std::uint8_t>(vlkJoin(static_cast<std::uint8_t>(bVlk), static_cast<std::uint8_t>(cVlk)));
         } else {
           return static_cast<std::uint8_t>(0u);
         }
       } else {
         if ((((((ternOpOrd) == (2u))) || (((ternOpOrd) == (3u))))) || (((ternOpOrd) == (5u)))) {
-          return static_cast<std::uint8_t>(vlkJoin(bVlk, cVlk));
+          return static_cast<std::uint8_t>(vlkJoin(static_cast<std::uint8_t>(bVlk), static_cast<std::uint8_t>(cVlk)));
         } else {
           return static_cast<std::uint8_t>(0u);
         }

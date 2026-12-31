@@ -25,6 +25,7 @@ required_files = [
   "Dxmt9Rings/BumpRingPolicy.lean",
   "Dxmt9Rings/RenameRing.lean",
   "Dxmt9Rings/AxiomAudit.lean",
+  "Dxmt9Rings/StatementsAudit.lean",
   "Dxmt9Rings/OracleMain.lean",
 ]
 proof_modules = [
@@ -34,6 +35,7 @@ proof_modules = [
   "Dxmt9Rings/BumpRingPolicy.lean",
   "Dxmt9Rings/RenameRing.lean",
 ]
+statements_audit = ["Dxmt9Rings/StatementsAudit.lean"]
 check_codegen = true
 runtime_isolation_check = false
 
@@ -63,6 +65,7 @@ required_files = [
   "Dxmt9State/PsoMemo.lean",
   "Dxmt9State/ConstDirty.lean",
   "Dxmt9State/AxiomAudit.lean",
+  "Dxmt9State/StatementsAudit.lean",
   "Dxmt9State/OracleMain.lean",
   "Dxmt9Pass/PassAndBarrier.lean",
   "Dxmt9Lifetime/Lifetime.lean",
@@ -75,6 +78,7 @@ required_files = [
   "Dxmt9Reduction/FiniteBounds.lean",
   "Dxmt9Formal.lean",
   "Dxmt9Formal/AxiomAudit.lean",
+  "Dxmt9Formal/StatementsAudit.lean",
   "Dxmt9Formal/OracleMain.lean",
 ]
 proof_modules = [
@@ -90,6 +94,10 @@ proof_modules = [
   "Dxmt9Reduction/PassReduction.lean",
   "Dxmt9Reduction/Shrinker.lean",
   "Dxmt9Reduction/FiniteBounds.lean",
+]
+statements_audit = [
+  "Dxmt9State/StatementsAudit.lean",
+  "Dxmt9Formal/StatementsAudit.lean",
 ]
 check_codegen = true
 runtime_isolation_check = false
@@ -187,6 +195,7 @@ required_files = [
   "Dxmt9Semantics/ProgressLedgerSemantics.lean",
   "Dxmt9Semantics/MeshPrimitiveSemantics.lean",
   "Dxmt9Semantics/AxiomAudit.lean",
+  "Dxmt9Semantics/StatementsAudit.lean",
   "Dxmt9Semantics/Oracle/Common.lean",
   "Dxmt9Semantics/Oracle/CorePart.lean",
   "Dxmt9Semantics/Oracle/ShaderAndStatePart.lean",
@@ -269,6 +278,7 @@ proof_modules = [
   "Dxmt9Semantics/ProgressLedgerSemantics.lean",
   "Dxmt9Semantics/MeshPrimitiveSemantics.lean",
 ]
+statements_audit = ["Dxmt9Semantics/StatementsAudit.lean"]
 check_codegen = true
 runtime_isolation_check = false
 
@@ -495,6 +505,7 @@ required_files = [
   "Dxmt9AirValidator/Validator.lean",
   "Dxmt9AirValidator/NegativeControls.lean",
   "Dxmt9AirValidator/AxiomAudit.lean",
+  "Dxmt9AirValidator/StatementsAudit.lean",
   "Dxmt9AirValidator/Parser.lean",
   "Dxmt9AirValidator/BitcodeDecode.lean",
   "Dxmt9AirValidator/BitcodeVerify.lean",
@@ -516,6 +527,7 @@ proof_modules = [
   "Dxmt9AirValidator/BitcodeVerify.lean",
   "Dxmt9AirValidator/NegativeControls.lean",
 ]
+statements_audit = ["Dxmt9AirValidator/StatementsAudit.lean"]
 check_codegen = false
 runtime_isolation_check = false
 
@@ -552,6 +564,7 @@ required_files = [
   "Dxmt9MslValidator/NegativeControls.lean",
   "Dxmt9MslValidator/SplitCondBlock.lean",
   "Dxmt9MslValidator/AxiomAudit.lean",
+  "Dxmt9MslValidator/StatementsAudit.lean",
   "Dxmt9MslValidator/Parser.lean",
   "Dxmt9MslValidator/ValidatorMain.lean",
 ]
@@ -567,6 +580,7 @@ proof_modules = [
   "Dxmt9MslValidator/NegativeControls.lean",
   "Dxmt9MslValidator/SplitCondBlock.lean",
 ]
+statements_audit = ["Dxmt9MslValidator/StatementsAudit.lean"]
 check_codegen = false
 runtime_isolation_check = false
 
@@ -785,6 +799,7 @@ required_files = [
   "Dxmt9D3dbcValidator/Parser.lean",
   "Dxmt9D3dbcValidator/ValidatorMain.lean",
   "Dxmt9D3dbcValidator/AxiomAudit.lean",
+  "Dxmt9D3dbcValidator/StatementsAudit.lean",
 ]
 proof_modules = [
   "Dxmt9D3dbcValidator/D3dbcDecode.lean",
@@ -794,6 +809,7 @@ proof_modules = [
   "Dxmt9D3dbcValidator/LowerValidator.lean",
   "Dxmt9D3dbcValidator/NegativeControls.lean",
 ]
+statements_audit = ["Dxmt9D3dbcValidator/StatementsAudit.lean"]
 check_codegen = false
 runtime_isolation_check = false
 
@@ -833,6 +849,7 @@ required_files = [
   "Dxmt9TbdrValidator/Parser.lean",
   "Dxmt9TbdrValidator/ValidatorMain.lean",
   "Dxmt9TbdrValidator/AxiomAudit.lean",
+  "Dxmt9TbdrValidator/StatementsAudit.lean",
 ]
 proof_modules = [
   "Dxmt9TbdrValidator/TbdrLang.lean",
@@ -847,6 +864,7 @@ proof_modules = [
   "Dxmt9TbdrValidator/LoweringValidator.lean",
   "Dxmt9TbdrValidator/NegativeControls.lean",
 ]
+statements_audit = ["Dxmt9TbdrValidator/StatementsAudit.lean"]
 check_codegen = false
 runtime_isolation_check = false
 
@@ -884,6 +902,7 @@ required_files = [
   "Dxmt9CrossValidator/TileEquivProof.lean",
   "Dxmt9CrossValidator/NegativeControls.lean",
   "Dxmt9CrossValidator/AxiomAudit.lean",
+  "Dxmt9CrossValidator/StatementsAudit.lean",
   "Dxmt9CrossValidator/Parser.lean",
   "Dxmt9CrossValidator/ValidatorMain.lean",
 ]
@@ -893,6 +912,7 @@ proof_modules = [
   "Dxmt9CrossValidator/TileEquivProof.lean",
   "Dxmt9CrossValidator/NegativeControls.lean",
 ]
+statements_audit = ["Dxmt9CrossValidator/StatementsAudit.lean"]
 check_codegen = false
 runtime_isolation_check = false
 

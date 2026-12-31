@@ -5,15 +5,20 @@
 // DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean
 
 #include <cstdint>
+#include <type_traits>
 
 namespace dxmt9::ir::generated {
 
+// @lean-extracted-type: Dxmt9Semantics.PpNarrowPolicy.PpTernaryBackpropMasks
 struct PpTernaryBackpropMasks {
   std::uint8_t aMask = 0u;
   std::uint8_t bMask = 0u;
   std::uint8_t cMask = 0u;
 };
+static_assert(std::is_trivially_copyable_v<PpTernaryBackpropMasks>);
+static_assert(std::is_standard_layout_v<PpTernaryBackpropMasks>);
 
+// @lean-extracted-type: Dxmt9Semantics.PpNarrowPolicy.PpBoundaryAction
 enum class PpBoundaryAction : std::uint8_t {
   Keep = 0u,
   CloneExactF16Literal = 1u,
