@@ -53,6 +53,10 @@ from scripts.run_apps.benchmark_result_artifacts import (  # noqa: E402
     prepare_benchmark_result_capture,
 )
 from scripts.run_apps.benchmark_conditions import benchmark_conditions  # noqa: E402
+from scripts.run_apps.macos_foreground import (  # noqa: E402
+    MacOSForegroundController,
+    resolve_foreground_config,
+)
 from scripts.run_apps.tracing_harness import (  # noqa: E402
     TRACE_PROFILES,
     attempt_paths,
@@ -1930,76 +1934,104 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             sidecar_thread = threading.Thread(target=_sidecar_worker, daemon=True)
             sidecar_thread.start()
 
-        with log_path.open("wb") as log_fp:
-            process_started_at = time.monotonic()
-            process = subprocess.Popen(
-                ["bash", str(app.launcher_path)],
-                cwd=REPO_ROOT,
-                env=env,
-                stdout=log_fp,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
+        fg_config = resolve_foreground_config(
+            cli_mode=getattr(args, "foreground", None),
+            cli_no_restore=bool(getattr(args, "no_restore_focus", False)),
+            env=os.environ,
+            requires_wine=app.requires_wine,
+            dry_run=bool(
+                getattr(args, "dry_run", False)
+                or getattr(args, "trace_dry_run", False)
+            ),
+        )
+        fg_controller: MacOSForegroundController | None = None
+        if fg_config.enabled:
+            fg_controller = MacOSForegroundController(
+                expected_title=app.window_title or "",
+                restore_focus=fg_config.restore_focus,
+                mode=fg_config.mode,
+                source=fg_config.source,
             )
-            try:
-                capture_delay_sec = (
-                    float(args.capture_delay_sec)
-                    if args.capture_delay_sec is not None
-                    else app.capture_delay_sec
+            fg_controller.start()
+
+        try:
+            with log_path.open("wb") as log_fp:
+                process_started_at = time.monotonic()
+                process = subprocess.Popen(
+                    ["bash", str(app.launcher_path)],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    stdout=log_fp,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
                 )
-                if capture_delay_sec < 0.0:
-                    raise ValueError("--capture-delay-sec must be >= 0")
-                deadline = time.monotonic() + capture_delay_sec
-                while time.monotonic() < deadline and process.poll() is None:
-                    time.sleep(0.1)
-                if process.poll() is None and not actual_dump_path.exists():
-                    try:
-                        if app.window_title:
-                            window_info = capture_window_by_title(
-                                actual_path, app.window_title, timeout_sec=10.0,
-                                process_group=process.pid if app.capture_offscreen_window else None,
-                            )
-                        else:
-                            window_info = capture_frontmost_window(actual_path, app.window_title, timeout_sec=10.0)
-                    except Exception as exc:  # noqa: BLE001
-                        capture_error = str(exc)
-                        if not arm64:
-                            fallback_path = output_dir / "capture_fallback.png"
-                            try:
-                                window_info = capture_full_screen(fallback_path)
-                                capture_fallback_path = fallback_path
-                            except Exception:  # noqa: BLE001
-                                pass
-                wait_timeout_sec = app.run_timeout_sec if args.timeout is None else args.timeout
-                process.wait(timeout=None if wait_timeout_sec <= 0.0 else wait_timeout_sec)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                terminate_process_group(process, signal.SIGTERM)
+                if fg_controller is not None:
+                    fg_controller.attach_process_group(process.pid)
                 try:
-                    process.wait(timeout=5)
+                    capture_delay_sec = (
+                        float(args.capture_delay_sec)
+                        if args.capture_delay_sec is not None
+                        else app.capture_delay_sec
+                    )
+                    if capture_delay_sec < 0.0:
+                        raise ValueError("--capture-delay-sec must be >= 0")
+                    deadline = time.monotonic() + capture_delay_sec
+                    while time.monotonic() < deadline and process.poll() is None:
+                        time.sleep(0.1)
+                    if process.poll() is None and not actual_dump_path.exists():
+                        if fg_controller is not None:
+                            fg_controller.ensure_foreground(timeout_sec=3.0)
+                        try:
+                            if app.window_title:
+                                window_info = capture_window_by_title(
+                                    actual_path, app.window_title, timeout_sec=10.0,
+                                    process_group=process.pid if app.capture_offscreen_window else None,
+                                )
+                            else:
+                                window_info = capture_frontmost_window(actual_path, app.window_title, timeout_sec=10.0)
+                        except Exception as exc:  # noqa: BLE001
+                            capture_error = str(exc)
+                            if not arm64:
+                                fallback_path = output_dir / "capture_fallback.png"
+                                try:
+                                    window_info = capture_full_screen(fallback_path)
+                                    capture_fallback_path = fallback_path
+                                except Exception:  # noqa: BLE001
+                                    pass
+                    wait_timeout_sec = app.run_timeout_sec if args.timeout is None else args.timeout
+                    process.wait(timeout=None if wait_timeout_sec <= 0.0 else wait_timeout_sec)
                 except subprocess.TimeoutExpired:
-                    terminate_process_group(process, signal.SIGKILL)
-                    process.wait(timeout=5)
-            except BaseException:
-                if process.poll() is None:
+                    timed_out = True
                     terminate_process_group(process, signal.SIGTERM)
                     try:
                         process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         terminate_process_group(process, signal.SIGKILL)
                         process.wait(timeout=5)
-                raise
-            finally:
-                process_finished_at = time.monotonic()
-                log_fp.flush()
-                if sidecar_thread is not None:
-                    sidecar_stop.set()
-                    try:
-                        sidecar_thread.join(timeout=45.0)
-                    except BaseException:
-                        _kill_sidecar_pgid()
-                        raise
-                    if sidecar_thread.is_alive():
-                        _kill_sidecar_pgid()
+                except BaseException:
+                    if process.poll() is None:
+                        terminate_process_group(process, signal.SIGTERM)
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            terminate_process_group(process, signal.SIGKILL)
+                            process.wait(timeout=5)
+                    raise
+                finally:
+                    process_finished_at = time.monotonic()
+                    log_fp.flush()
+                    if sidecar_thread is not None:
+                        sidecar_stop.set()
+                        try:
+                            sidecar_thread.join(timeout=45.0)
+                        except BaseException:
+                            _kill_sidecar_pgid()
+                            raise
+                        if sidecar_thread.is_alive():
+                            _kill_sidecar_pgid()
+        finally:
+            if fg_controller is not None:
+                fg_controller.stop()
 
         if benchmark_result_plan is not None:
             benchmark_result_payload = collect_benchmark_result_files(
@@ -2175,6 +2207,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         }
         if fex_l1_control is not None:
             result["fex_l1_control"] = fex_l1_control
+        if fg_controller is not None:
+            result["foreground"] = fg_controller.summary()
         benchmark_lane = extract_3dmark_lane(log_path)
         if benchmark_lane is not None:
             result["benchmark_lane"] = benchmark_lane
@@ -2646,6 +2680,17 @@ def main() -> int:
     run_parser.add_argument("--keep-temp-prefix", action="store_true", help="Keep the auto-created temp prefix after the run (default: delete it)")
     run_parser.add_argument("--output-suffix", help="Append a suffix to the output directory name")
     run_parser.add_argument("--capture-delay-sec", type=float, default=None, help="Override CATALOGUE capture_delay_sec for this run")
+    run_parser.add_argument(
+        "--foreground",
+        choices=("auto", "on", "off"),
+        default=None,
+        help="macOS Desktop-1 exit and Wine window foregrounding policy (default: auto).",
+    )
+    run_parser.add_argument(
+        "--no-restore-focus",
+        action="store_true",
+        help="Do not reactivate the previously frontmost macOS app after the run exits.",
+    )
     run_parser.add_argument(
         "--retina-mode",
         choices=("on", "off"),
