@@ -1575,39 +1575,65 @@ structure CppFieldDecl where
 inductive CppDecl where
   | constDecl (cppType name valueLit : String)
   | enumDecl (leanName cppName underlyingTy : String) (entries : List CppEnumEntry)
+      (abiCount : Option Nat := none)
   | structDecl (leanName cppName : String) (fields : List CppFieldDecl)
+      (abiSize : Option Nat := none)
 
 private def renderCppDecl : CppDecl → List String
   | .constDecl cppType name valueLit =>
     [s!"inline constexpr {cppType} {name} = {valueLit};"]
-  | .enumDecl leanName cppName underlyingTy entries =>
+  | .enumDecl leanName cppName underlyingTy entries abiCount =>
     let body := entries.map fun e => s!"  {e.name} = {e.value}u,"
+    let trailing := match abiCount with
+      | some count =>
+        [ s!"static_assert(sizeof({cppName}) == sizeof({underlyingTy}));"
+        , s!"inline constexpr std::size_t k{cppName}Count = {count}u;"
+        ]
+      | none => []
     [s!"// @lean-extracted-type: {leanName}", s!"enum class {cppName} : {underlyingTy} \{"] ++
-      body ++ ["};"]
-  | .structDecl leanName cppName fields =>
+      body ++ ["};"] ++ trailing
+  | .structDecl leanName cppName fields abiSize =>
     let body := fields.map fun f => s!"  {f.cppType} {f.name} = {f.defaultInit};"
-    [s!"// @lean-extracted-type: {leanName}", s!"struct {cppName} \{"] ++ body ++ ["};"]
+    let asserts :=
+      [ s!"static_assert(std::is_trivially_copyable_v<{cppName}>);"
+      , s!"static_assert(std::is_standard_layout_v<{cppName}>);"
+      ] ++ match abiSize with
+        | some sz => [s!"static_assert(sizeof({cppName}) == {sz}u);"]
+        | none => []
+    [s!"// @lean-extracted-type: {leanName}", s!"struct {cppName} \{"] ++
+      body ++ ["};"] ++ asserts
 
-private def inferStdIncludes (chunks : List String) (extra : List String) : List String := Id.run do
+private def inferStdIncludes (chunks : List String) (extra : List String) :
+    (List String × List String) := Id.run do
   let allText := String.intercalate "\n" chunks
-  let mut incs : List String := extra
   let addInc (acc : List String) (hdr : String) : List String :=
     if acc.contains hdr then acc else acc ++ [hdr]
+  let mut localIncs : List String := []
+  let mut stdIncs : List String := []
+  for hdr in extra do
+    if hdr.startsWith "\"" then
+      localIncs := addInc localIncs hdr
+    else
+      stdIncs := addInc stdIncs hdr
   if containsSubstr allText "std::min" || containsSubstr allText "std::max" then
-    incs := addInc incs "<algorithm>"
+    stdIncs := addInc stdIncs "<algorithm>"
   if containsSubstr allText "std::array" then
-    incs := addInc incs "<array>"
-  if containsSubstr allText "std::size_t" then
-    incs := addInc incs "<cstddef>"
+    stdIncs := addInc stdIncs "<array>"
+  if containsSubstr allText "std::size_t" || containsSubstr allText "std::byte" then
+    stdIncs := addInc stdIncs "<cstddef>"
   if containsSubstr allText "std::uint" || containsSubstr allText "std::int" then
-    incs := addInc incs "<cstdint>"
+    stdIncs := addInc stdIncs "<cstdint>"
   if containsSubstr allText "std::optional" || containsSubstr allText "std::nullopt" then
-    incs := addInc incs "<optional>"
+    stdIncs := addInc stdIncs "<optional>"
   if containsSubstr allText "std::span" then
-    incs := addInc incs "<span>"
+    stdIncs := addInc stdIncs "<span>"
   if containsSubstr allText "std::string_view" then
-    incs := addInc incs "<string_view>"
-  return (incs.toArray.qsort (fun a b => a < b)).toList
+    stdIncs := addInc stdIncs "<string_view>"
+  if containsSubstr allText "std::is_trivially_copyable_v" ||
+     containsSubstr allText "std::is_standard_layout_v" ||
+     containsSubstr allText "std::underlying_type_t" then
+    stdIncs := addInc stdIncs "<type_traits>"
+  return (localIncs, (stdIncs.toArray.qsort (fun a b => a < b)).toList)
 
 private structure HeaderSymTab where
   ctorMap : List (Name × String) := []
@@ -1618,12 +1644,17 @@ private structure HeaderSymTab where
   fieldDefaultByType : List (String × String) := []
 
 private def buildCppEnumDecl (indName : Name) (cppName underlyingTy : String)
-    (renamePairs : List (Name × String) := []) : MetaM (CppDecl × List (Name × String) × Option String) := do
+    (renamePairs : List (Name × String) := [])
+    (abiCount : Option Nat := none) :
+    MetaM (CppDecl × List (Name × String) × Option String) := do
   let env ← getEnv
   let some (.inductInfo indInfo) := env.find? indName
     | throwError "dxmt9_cpp_header%: `{indName}` is not an inductive type"
   if indInfo.ctors.isEmpty then
     throwError "dxmt9_cpp_header%: `{indName}` has no constructors"
+  if let some expectedCount := abiCount then
+    if indInfo.ctors.length != expectedCount then
+      throwError "dxmt9_cpp_header%: enum `{indName}` ({cppName}) abi_count mismatch: expected {expectedCount}, found {indInfo.ctors.length}"
   for (rk, _) in renamePairs do
     if !indInfo.ctors.contains rk then
       throwError "dxmt9_cpp_header%: rename key `{rk}` is not a constructor of `{indName}`"
@@ -1648,11 +1679,12 @@ private def buildCppEnumDecl (indName : Name) (cppName underlyingTy : String)
     entries := entries ++ [{ name := variant, value := idx }]
     ctorEntries := ctorEntries ++ [(ctorName, s!"{cppName}::{variant}")]
     idx := idx + 1
-  return (.enumDecl indName.toString cppName underlyingTy entries, ctorEntries, firstVariant)
+  return (.enumDecl indName.toString cppName underlyingTy entries abiCount, ctorEntries, firstVariant)
 
 private def buildCppStructDecl (structName : Name) (cppName : String)
     (overrides : List (String × String × Option String))
-    (symTab : HeaderSymTab) (useWide64 : Bool) :
+    (symTab : HeaderSymTab) (useWide64 : Bool)
+    (abiSize : Option Nat := none) :
     MetaM (CppDecl × Name × List String) := do
   let env ← getEnv
   if !isStructure env structName then
@@ -1687,13 +1719,13 @@ private def buildCppStructDecl (structName : Name) (cppName : String)
       let castTy := if isScalarIntCppType cppTy || cppTy == "bool" then cppTy else ""
       outCasts := outCasts ++ [castTy]
     return (outDecls, outCasts)
-  return (.structDecl structName.toString cppName fieldDecls, ctorInfo.name, fieldCasts)
+  return (.structDecl structName.toString cppName fieldDecls abiSize, ctorInfo.name, fieldCasts)
 
 declare_syntax_cat dxmt9CppHeaderItem
 syntax "heading" str : dxmt9CppHeaderItem
 syntax "export_const" ident "as" str (":" str)? : dxmt9CppHeaderItem
-syntax "export_enum" ident "as" str (":" str)? ("renames" "(" dxmt9CppMapEntry,* ")")? : dxmt9CppHeaderItem
-syntax "export_struct" ident "as" str ("(" dxmt9CppParam,* ")")? ("wide64")? : dxmt9CppHeaderItem
+syntax "export_enum" ident "as" str (":" str)? ("renames" "(" dxmt9CppMapEntry,* ")")? ("abi_count" num)? : dxmt9CppHeaderItem
+syntax "export_struct" ident "as" str ("(" dxmt9CppParam,* ")")? ("wide64")? ("abi_size" num)? : dxmt9CppHeaderItem
 syntax "export_fn" ident "as" str "(" dxmt9CppParam,* ")" "->" str dxmt9CppClause* : dxmt9CppHeaderItem
 syntax "verbatim" str : dxmt9CppHeaderItem
 syntax "raw_expr" term : dxmt9CppHeaderItem
@@ -1754,7 +1786,7 @@ elab_rules : term
         let txt := String.intercalate "\n" (renderCppDecl decl)
         (bodyChunks, staticTexts) := pushStatic bodyChunks staticTexts txt
         firstItem := false
-      | `(dxmt9CppHeaderItem| export_enum $indId:ident as $cppName:str $[: $underlyingTy:str]? $[renames ( $renEntries,* )]?) =>
+      | `(dxmt9CppHeaderItem| export_enum $indId:ident as $cppName:str $[: $underlyingTy:str]? $[renames ( $renEntries,* )]? $[abi_count $abiCountNum:num]?) =>
         let indName ← realizeGlobalConstNoOverloadWithInfo indId
         let uTy := match underlyingTy with
           | some t => t.getString
@@ -1762,7 +1794,8 @@ elab_rules : term
         let renamePairs ← match renEntries with
           | some es => parseMapEntries es.getElems
           | none => pure []
-        let (decl, ctorEntries, firstVar) ← buildCppEnumDecl indName cppName.getString uTy renamePairs
+        let abiCountOpt := abiCountNum.map (·.getNat)
+        let (decl, ctorEntries, firstVar) ← buildCppEnumDecl indName cppName.getString uTy renamePairs abiCountOpt
         symTab := { symTab with
           typeMap := upsertMapEntry symTab.typeMap indName cppName.getString
           ctorMap := mergeMapByKey symTab.ctorMap ctorEntries
@@ -1774,12 +1807,13 @@ elab_rules : term
         let txt := String.intercalate "\n" (if firstItem then rendered else "" :: rendered)
         (bodyChunks, staticTexts) := pushStatic bodyChunks staticTexts txt
         firstItem := false
-      | `(dxmt9CppHeaderItem| export_struct $stId:ident as $cppName:str $[( $ovParams:dxmt9CppParam,* )]? $[wide64%$w64]?) =>
+      | `(dxmt9CppHeaderItem| export_struct $stId:ident as $cppName:str $[( $ovParams:dxmt9CppParam,* )]? $[wide64%$w64]? $[abi_size $abiSizeNum:num]?) =>
         let stName ← realizeGlobalConstNoOverloadWithInfo stId
         let overrides ← match ovParams with
           | some ps => parseParamList ps.getElems
           | none => pure []
-        let (decl, ctorName, fieldCasts) ← buildCppStructDecl stName cppName.getString overrides symTab w64.isSome
+        let abiSizeOpt := abiSizeNum.map (·.getNat)
+        let (decl, ctorName, fieldCasts) ← buildCppStructDecl stName cppName.getString overrides symTab w64.isSome abiSizeOpt
         symTab := { symTab with
           typeMap := upsertMapEntry symTab.typeMap stName cppName.getString
           structMap := upsertStructEntry symTab.structMap ctorName cppName.getString fieldCasts
@@ -1862,19 +1896,24 @@ elab_rules : term
         firstItem := false
       | _ => throwUnsupportedSyntax
 
-    let incs := inferStdIncludes staticTexts extraIncList
-    let incLines := incs.map fun h => s!"#include {h}"
+    let (localIncs, stdIncs) := inferStdIncludes staticTexts extraIncList
+    let localIncLines := localIncs.map fun h => s!"#include {h}"
+    let stdIncLines := stdIncs.map fun h => s!"#include {h}"
+    let incLines :=
+      if !localIncLines.isEmpty && !stdIncLines.isEmpty then
+        localIncLines ++ [""] ++ stdIncLines
+      else
+        localIncLines ++ stdIncLines
+    let incBlock := if incLines.isEmpty then [] else [""] ++ incLines
     let preambleLines :=
       [ "#pragma once"
       , ""
       , "// GENERATED BY dxmt9-semantics-codegen (R-VERIF-22)."
       , s!"// Source of truth: {src.getString}"
       , "// DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean"
-      , ""
-      ] ++ incLines ++
+      ] ++ incBlock ++
       [ ""
       , "namespace " ++ ns.getString ++ " {"
-      , ""
       , ""
       ]
     let footer := "\n\n}  // namespace " ++ ns.getString ++ "\n"
@@ -1886,7 +1925,7 @@ elab_rules : term
       let bodyStr := String.intercalate "\n" <| bodyChunks.map fun
         | .static s => s
         | .dynamic _ => ""
-      return mkStrLit (preamble ++ bodyStr ++ footer)
+      return mkStrLit (preamble ++ "\n" ++ bodyStr ++ footer)
     else
       -- Coalesce adjacent static chunks into minimal String literals around dynamic splices.
       let mut exprs : List Expr := []
@@ -1932,6 +1971,18 @@ private theorem r22_cpp_header_unit_regression :
         export_fn r22HdrIsFast as "isFast" (m : "HdrMode") -> "bool"
         export_fn r22HdrMakePacket as "makePacket" (m : "HdrMode", n : "std::uint32_t") -> "HdrPacket"
       }) =
-    "#pragma once\n\n// GENERATED BY dxmt9-semantics-codegen (R-VERIF-22).\n// Source of truth: formal/lean/Dxmt9Semantics/Codegen/CppExtract.lean\n// DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean\n\n#include <cstdint>\n\nnamespace dxmt9::test::generated {\n\ninline constexpr std::uint32_t kBaseLimit = 8u;\n\n// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22HdrMode\nenum class HdrMode : std::uint8_t {\n  Off = 0u,\n  Fast = 1u,\n};\n\n// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22HdrPacket\nstruct HdrPacket {\n  HdrMode mode = HdrMode::Off;\n  std::uint32_t count = 0u;\n};\n\n// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22HdrIsFast\n[[nodiscard]] inline constexpr bool isFast(HdrMode m) noexcept {\n  switch (m) {\n    case HdrMode::Off:\n      return false;\n    case HdrMode::Fast:\n      return true;\n    default:\n      return false;\n  }\n}\n\n// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22HdrMakePacket\n[[nodiscard]] inline constexpr HdrPacket makePacket(HdrMode m, std::uint32_t n) noexcept {\n  if (isFast(m)) {\n    return HdrPacket{m, static_cast<std::uint32_t>((static_cast<std::uint64_t>(n) + static_cast<std::uint64_t>(1u)))};\n  } else {\n    return HdrPacket{HdrMode::Off, static_cast<std::uint32_t>(0u)};\n  }\n}\n\n}  // namespace dxmt9::test::generated\n" := rfl
+    "#pragma once\n\n// GENERATED BY dxmt9-semantics-codegen (R-VERIF-22).\n// Source of truth: formal/lean/Dxmt9Semantics/Codegen/CppExtract.lean\n// DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean\n\n#include <cstdint>\n#include <type_traits>\n\nnamespace dxmt9::test::generated {\n\ninline constexpr std::uint32_t kBaseLimit = 8u;\n\n// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22HdrMode\nenum class HdrMode : std::uint8_t {\n  Off = 0u,\n  Fast = 1u,\n};\n\n// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22HdrPacket\nstruct HdrPacket {\n  HdrMode mode = HdrMode::Off;\n  std::uint32_t count = 0u;\n};\nstatic_assert(std::is_trivially_copyable_v<HdrPacket>);\nstatic_assert(std::is_standard_layout_v<HdrPacket>);\n\n// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22HdrIsFast\n[[nodiscard]] inline constexpr bool isFast(HdrMode m) noexcept {\n  switch (m) {\n    case HdrMode::Off:\n      return false;\n    case HdrMode::Fast:\n      return true;\n    default:\n      return false;\n  }\n}\n\n// @lean-extracted: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.r22HdrMakePacket\n[[nodiscard]] inline constexpr HdrPacket makePacket(HdrMode m, std::uint32_t n) noexcept {\n  if (isFast(m)) {\n    return HdrPacket{m, static_cast<std::uint32_t>((static_cast<std::uint64_t>(n) + static_cast<std::uint64_t>(1u)))};\n  } else {\n    return HdrPacket{HdrMode::Off, static_cast<std::uint32_t>(0u)};\n  }\n}\n\n}  // namespace dxmt9::test::generated\n" := rfl
+
+private theorem r22_cpp_header_abi_and_local_inc_regression :
+    (dxmt9_cpp_header%
+      namespace "dxmt9::test::abi"
+      source "formal/lean/Dxmt9Semantics/Codegen/CppExtract.lean"
+      includes ("\"dxmt9/z_local.hpp\"", "\"dxmt9/a_local.hpp\"", "\"dxmt9/z_local.hpp\"", "<array>")
+      {
+        export_enum R22HdrMode as "HdrMode" : "std::uint16_t"
+          renames (R22HdrMode.fastMode => "Fast") abi_count 2
+        export_struct R22HdrPacket as "HdrPacket" (count : "std::uint32_t" = "0u") abi_size 8
+      }) =
+    "#pragma once\n\n// GENERATED BY dxmt9-semantics-codegen (R-VERIF-22).\n// Source of truth: formal/lean/Dxmt9Semantics/Codegen/CppExtract.lean\n// DO NOT EDIT BY HAND. Regenerate via: bash scripts/run_python.sh formal/generator/generate.py --write --lean\n\n#include \"dxmt9/z_local.hpp\"\n#include \"dxmt9/a_local.hpp\"\n\n#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <type_traits>\n\nnamespace dxmt9::test::abi {\n\n// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22HdrMode\nenum class HdrMode : std::uint16_t {\n  Off = 0u,\n  Fast = 1u,\n};\nstatic_assert(sizeof(HdrMode) == sizeof(std::uint16_t));\ninline constexpr std::size_t kHdrModeCount = 2u;\n\n// @lean-extracted-type: _private.Dxmt9Semantics.Codegen.CppExtract.0.Dxmt9Semantics.Codegen.CppExtract.R22HdrPacket\nstruct HdrPacket {\n  HdrMode mode = HdrMode::Off;\n  std::uint32_t count = 0u;\n};\nstatic_assert(std::is_trivially_copyable_v<HdrPacket>);\nstatic_assert(std::is_standard_layout_v<HdrPacket>);\nstatic_assert(sizeof(HdrPacket) == 8u);\n\n}  // namespace dxmt9::test::abi\n" := rfl
 
 end Dxmt9Semantics.Codegen.CppExtract

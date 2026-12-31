@@ -1,8 +1,10 @@
+#include "dxmt9/formal_fsm.hpp"
 #include "pe/resources/d3d9_pe_buffer_hazard.hpp"
 #include "pe/resources/d3d9_pe_direct_ring_lease.hpp"
 #include "wire/generated/d3d9_lock_flags_tables.generated.hpp"
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -10,6 +12,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -742,6 +746,166 @@ void testPeDirectRingWarmupProbePolicy() {
   check(shouldProbePeDirectRing(false, 0u, 1u), "second SyncWrite probes DirectRing");
 }
 
+struct VoidModel {
+  enum class EventKind : std::uint8_t { Advance, Reset };
+  enum class EffectKind : std::uint8_t { None, Issued, ResetDone };
+
+  struct State {
+    dxmt9::formal::QuerySeq seq{};
+    dxmt9::formal::FrameEpoch epoch{};
+  };
+  struct Event {
+    EventKind kind{EventKind::Advance};
+  };
+  struct Effect {
+    EffectKind kind{EffectKind::None};
+    dxmt9::formal::QuerySeq seq{};
+    dxmt9::formal::FrameEpoch epoch{};
+  };
+  struct StepResult {
+    State next{};
+    Effect effect{};
+  };
+
+  template <typename Ops>
+  static constexpr bool Handles =
+      requires(Ops& ops, dxmt9::formal::QuerySeq seq, dxmt9::formal::FrameEpoch epoch) {
+        { ops.onNone() } noexcept -> std::same_as<void>;
+        { ops.onIssued(seq) } noexcept -> std::same_as<void>;
+        { ops.onResetDone(epoch) } noexcept -> std::same_as<void>;
+      };
+
+  static constexpr StepResult step(const State& state, const Event& event) noexcept {
+    if (event.kind == EventKind::Advance) {
+      State next = state;
+      next.seq = state.seq.next();
+      return StepResult{next, Effect{EffectKind::Issued, next.seq, next.epoch}};
+    }
+    State next{};
+    next.epoch = state.epoch.next();
+    return StepResult{next, Effect{EffectKind::ResetDone, next.seq, next.epoch}};
+  }
+
+  template <typename Ops>
+    requires Handles<Ops>
+  static constexpr void dispatchEffect(const Effect& effect, Ops& ops) noexcept {
+    switch (effect.kind) {
+      case EffectKind::None:
+        ops.onNone();
+        return;
+      case EffectKind::Issued:
+        ops.onIssued(effect.seq);
+        return;
+      case EffectKind::ResetDone:
+        ops.onResetDone(effect.epoch);
+        return;
+    }
+  }
+};
+
+struct IncompleteVoidOps {
+  void onNone() noexcept {}
+};
+
+struct VoidMockOps {
+  std::uint32_t noneCount = 0u;
+  std::uint32_t issuedCount = 0u;
+  std::uint32_t resetCount = 0u;
+  dxmt9::formal::QuerySeq lastIssued{};
+  dxmt9::formal::FrameEpoch lastResetEpoch{};
+
+  constexpr void onNone() noexcept { ++noneCount; }
+  constexpr void onIssued(dxmt9::formal::QuerySeq seq) noexcept {
+    ++issuedCount;
+    lastIssued = seq;
+  }
+  constexpr void onResetDone(dxmt9::formal::FrameEpoch epoch) noexcept {
+    ++resetCount;
+    lastResetEpoch = epoch;
+  }
+};
+
+void testFormalFsmDomainTagsAndVoidEffect() {
+  using dxmt9::formal::EffectHandlerFor;
+  using dxmt9::formal::FormalFsm;
+  using dxmt9::formal::FormalFsmModel;
+  using dxmt9::formal::FrameEpoch;
+  using dxmt9::formal::GpuWaterlineSeq;
+  using dxmt9::formal::PresentSeq;
+  using dxmt9::formal::ProducerSeq;
+  using dxmt9::formal::QuerySeq;
+
+  // Strong-typed domain SeqId aliases: size, triviality, and cross-domain non-convertibility.
+  static_assert(sizeof(QuerySeq) == sizeof(std::uint64_t));
+  static_assert(sizeof(PresentSeq) == sizeof(std::uint64_t));
+  static_assert(sizeof(FrameEpoch) == sizeof(std::uint64_t));
+  static_assert(std::is_trivially_copyable_v<QuerySeq>);
+  static_assert(std::is_trivially_copyable_v<PresentSeq>);
+  static_assert(std::is_trivially_copyable_v<FrameEpoch>);
+  static_assert(!std::is_convertible_v<QuerySeq, ProducerSeq>);
+  static_assert(!std::is_convertible_v<ProducerSeq, QuerySeq>);
+  static_assert(!std::is_convertible_v<QuerySeq, GpuWaterlineSeq>);
+  static_assert(!std::is_convertible_v<GpuWaterlineSeq, QuerySeq>);
+  static_assert(!std::is_convertible_v<QuerySeq, PresentSeq>);
+  static_assert(!std::is_convertible_v<PresentSeq, QuerySeq>);
+  static_assert(!std::is_convertible_v<QuerySeq, FrameEpoch>);
+  static_assert(!std::is_convertible_v<FrameEpoch, QuerySeq>);
+  static_assert(!std::is_convertible_v<PresentSeq, ProducerSeq>);
+  static_assert(!std::is_convertible_v<ProducerSeq, PresentSeq>);
+  static_assert(!std::is_convertible_v<PresentSeq, GpuWaterlineSeq>);
+  static_assert(!std::is_convertible_v<GpuWaterlineSeq, PresentSeq>);
+  static_assert(!std::is_convertible_v<PresentSeq, FrameEpoch>);
+  static_assert(!std::is_convertible_v<FrameEpoch, PresentSeq>);
+  static_assert(!std::is_convertible_v<FrameEpoch, ProducerSeq>);
+  static_assert(!std::is_convertible_v<ProducerSeq, FrameEpoch>);
+  static_assert(!std::is_convertible_v<FrameEpoch, GpuWaterlineSeq>);
+  static_assert(!std::is_convertible_v<GpuWaterlineSeq, FrameEpoch>);
+  static_assert(!std::is_convertible_v<std::uint64_t, QuerySeq>);
+  static_assert(!std::is_convertible_v<QuerySeq, std::uint64_t>);
+  static_assert(!std::is_convertible_v<std::uint64_t, PresentSeq>);
+  static_assert(!std::is_convertible_v<PresentSeq, std::uint64_t>);
+  static_assert(!std::is_convertible_v<std::uint64_t, FrameEpoch>);
+  static_assert(!std::is_convertible_v<FrameEpoch, std::uint64_t>);
+  static_assert(!std::equality_comparable_with<QuerySeq, PresentSeq>);
+  static_assert(!std::equality_comparable_with<PresentSeq, FrameEpoch>);
+  static_assert(!std::equality_comparable_with<FrameEpoch, ProducerSeq>);
+
+  constexpr QuerySeq q0{};
+  constexpr QuerySeq q1 = q0.next();
+  static_assert(q0.raw() == 0u && q1.raw() == 1u && q0 < q1);
+
+  constexpr PresentSeq p5{5u};
+  static_assert(p5.raw() == 5u && p5.next() == PresentSeq{6u});
+
+  constexpr FrameEpoch e2{2u};
+  static_assert(e2.raw() == 2u && e2.next() == FrameEpoch{3u});
+
+  // Void-returning FormalFsm<VoidModel, VoidMockOps> model + encapsulated Reset event.
+  static_assert(FormalFsmModel<VoidModel>);
+  static_assert(!VoidModel::Handles<IncompleteVoidOps>);
+  static_assert(!EffectHandlerFor<IncompleteVoidOps, VoidModel>);
+  static_assert(EffectHandlerFor<VoidMockOps, VoidModel>);
+  static_assert(std::is_same_v<decltype(std::declval<FormalFsm<VoidModel, VoidMockOps>&>().dispatch(
+                                   std::declval<const VoidModel::Event&>())),
+                               void>);
+
+  FormalFsm<VoidModel, VoidMockOps> fsm{};
+  fsm.dispatch(VoidModel::Event{VoidModel::EventKind::Advance});
+  fsm.dispatch(VoidModel::Event{VoidModel::EventKind::Advance});
+  check(fsm.state().seq == QuerySeq{2u} && fsm.state().epoch == FrameEpoch{0u},
+        "void-effect FormalFsm advances QuerySeq through dispatch");
+  check(fsm.ops().issuedCount == 2u && fsm.ops().lastIssued == QuerySeq{2u},
+        "void-effect FormalFsm invokes onIssued with strong QuerySeq");
+
+  fsm.dispatch(VoidModel::Event{VoidModel::EventKind::Reset});
+  check(fsm.state().seq == QuerySeq{0u} && fsm.state().epoch == FrameEpoch{1u},
+        "void-effect FormalFsm resets state via Reset event while advancing FrameEpoch");
+  check(std::as_const(fsm).ops().resetCount == 1u &&
+            std::as_const(fsm).ops().lastResetEpoch == FrameEpoch{1u} &&
+            std::as_const(fsm).ops().noneCount == 0u,
+        "void-effect FormalFsm records exact ResetDone effect");
+}
+
 }  // namespace
 
 int main() {
@@ -758,6 +922,7 @@ int main() {
     testPeStagedUploadAlignAndBounds();
     testPeDirectRingSlabLeaseLifecycle();
     testPeDirectRingWarmupProbePolicy();
+    testFormalFsmDomainTagsAndVoidEffect();
   } catch (const TestFailure& error) {
     std::cerr << "pe_buffer_lock_order_spec failed: " << error.what() << '\n';
     return 1;

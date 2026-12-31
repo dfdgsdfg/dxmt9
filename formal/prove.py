@@ -9,12 +9,15 @@ are absent; fails with exit 1 when `--strict` is specified.
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from dataclasses import dataclass
+import fnmatch
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -29,6 +32,17 @@ MANIFEST_PATH = REPO_ROOT / "formal/MANIFEST.toml"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 FORBIDDEN_SORRY_RE = re.compile(r"(^|[^A-Za-z0-9_])(sorry|admit)([^A-Za-z0-9_]|$)")
 FORBIDDEN_AXIOM_RE = re.compile(r"^[ \t]*axiom[ \t]+")
+PROOF_ONLY_MODULE_NAMES = frozenset({"AxiomAudit", "StatementsAudit", "NegativeControls"})
+PROOF_ONLY_MODULE_SUFFIXES = ("Proofs", "Proof", "Lemmas", "Sound")
+CODEGEN_EXE_TARGETS = frozenset({"dxmt9-semantics-codegen"})
+_LAKE_EXE_RE = re.compile(
+    r"^\s*lean_exe\s+(?:«([^»]+)»|\"([^\"]+)\"|([A-Za-z0-9_.-]+))\s+where\b"
+    r"(?:(?!^\s*(?:lean_exe|lean_lib|package)\b)[\s\S])*?^\s*root\s*:=\s*`([A-Za-z0-9_.']+)",
+    re.MULTILINE,
+)
+_LEAN_IMPORT_RE = re.compile(
+    r"^\s*(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+([A-Za-z0-9_.']+)"
+)
 FORBIDDEN_TLAPS_OMITTED_RE = re.compile(r"\bOMITTED\b")
 FORBIDDEN_TLAPS_AXIOM_RE = re.compile(r"^[ \t]*(?:AXIOM|ASSUMPTION)\b", re.MULTILINE)
 TLAPS_OBLIGATIONS_RE = re.compile(r"\[INFO\]: All (\d+) obligations? proved\.")
@@ -305,7 +319,276 @@ def _audit_axioms(
     return True, count
 
 
-def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
+def _strip_lean_comments(text: str) -> str:
+    """Strip Lean line (`--`) and nested block (`/- ... -/`) comments while preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    block_depth = 0
+    in_string = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "/" and nxt == "-":
+                block_depth += 1
+                i += 2
+                continue
+            if ch == "-" and nxt == "/":
+                block_depth -= 1
+                out.append(" ")
+                i += 2
+                continue
+            if ch == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and nxt:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == "-" and nxt == "-":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "-":
+            block_depth = 1
+            i += 2
+            continue
+        if ch == '"':
+            in_string = True
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _parse_lakefile_exes(lean_dir: Path) -> dict[str, str]:
+    lakefile = lean_dir / "lakefile.lean"
+    if not lakefile.is_file():
+        return {}
+    stripped = _strip_lean_comments(lakefile.read_text(encoding="utf-8"))
+    exes: dict[str, str] = {}
+    for m in _LAKE_EXE_RE.finditer(stripped):
+        target = m.group(1) or m.group(2) or m.group(3)
+        root = m.group(4)
+        if target and root:
+            exes[target] = root
+    return exes
+
+
+def _extract_lean_imports(lean_file: Path) -> list[str]:
+    stripped = _strip_lean_comments(lean_file.read_text(encoding="utf-8"))
+    imports: list[str] = []
+    for line in stripped.splitlines():
+        m = _LEAN_IMPORT_RE.match(line)
+        if m:
+            imports.append(m.group(1))
+    return imports
+
+
+def _is_proof_only_module(mod: str, extra_forbidden: list[str] | tuple[str, ...] = ()) -> bool:
+    leaf = mod.rsplit(".", 1)[-1]
+    if leaf in PROOF_ONLY_MODULE_NAMES:
+        return True
+    if any(leaf.endswith(suf) for suf in PROOF_ONLY_MODULE_SUFFIXES):
+        return True
+    for pat in extra_forbidden:
+        if mod == pat or leaf == pat or fnmatch.fnmatch(mod, pat) or fnmatch.fnmatch(leaf, pat):
+            return True
+    return False
+
+
+def _audit_statements_files(lean_dir: Path, suite: dict) -> list[str]:
+    errors: list[str] = []
+    for rel in suite.get("statements_audit", []):
+        path = lean_dir / rel
+        if not path.is_file():
+            errors.append(f"missing statements_audit file: {path}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        for idx, line in enumerate(text.splitlines(), start=1):
+            if FORBIDDEN_SORRY_RE.search(line):
+                errors.append(f"forbidden sorry/admit at {rel}:{idx}")
+            if FORBIDDEN_AXIOM_RE.search(line):
+                errors.append(f"forbidden custom axiom at {rel}:{idx}")
+    return errors
+
+
+def _resolve_suite_runtime_exes(
+    lean_dir: Path, suite: dict
+) -> tuple[list[tuple[str, str, bool]], list[str]]:
+    """Return list of (exe_name, root_module, allow_import_lean) and resolution errors."""
+    lake_exes = _parse_lakefile_exes(lean_dir)
+    suite_allow_lean = bool(suite.get("allow_import_lean", False))
+    raw = suite.get("runtime_exes")
+    resolved: list[tuple[str, str, bool]] = []
+    errors: list[str] = []
+
+    if isinstance(raw, dict):
+        for target, root in raw.items():
+            resolved.append((str(target), str(root), suite_allow_lean))
+        return resolved, errors
+
+    if isinstance(raw, list) and raw:
+        for item in raw:
+            if isinstance(item, dict):
+                target = str(item.get("target") or item.get("name") or "")
+                root = str(item.get("root") or lake_exes.get(target, ""))
+                allow_lean = bool(item.get("allow_import_lean", suite_allow_lean))
+                if not target or not root:
+                    errors.append(f"runtime_exes entry missing target or root module: {item!r}")
+                    continue
+                resolved.append((target, root, allow_lean))
+            elif isinstance(item, str):
+                if ":" in item:
+                    target, root = item.split(":", 1)
+                    resolved.append((target.strip(), root.strip(), suite_allow_lean))
+                elif "=" in item:
+                    target, root = item.split("=", 1)
+                    resolved.append((target.strip(), root.strip(), suite_allow_lean))
+                else:
+                    target = item.strip()
+                    root = lake_exes.get(target, "")
+                    if not root:
+                        errors.append(
+                            f"runtime exe '{target}' has no root module in lakefile.lean"
+                        )
+                        continue
+                    resolved.append((target, root, suite_allow_lean))
+        return resolved, errors
+
+    for tgt in suite.get("lake_targets", []):
+        if tgt in CODEGEN_EXE_TARGETS:
+            continue
+        if tgt in lake_exes:
+            resolved.append((tgt, lake_exes[tgt], suite_allow_lean))
+    return resolved, errors
+
+
+def _rsp_object_module_name(token: str) -> str | None:
+    norm = token.replace("\\", "/")
+    for suffix in (".c.o.export", ".c.o", ".o"):
+        if norm.endswith(suffix):
+            stem = norm[: -len(suffix)]
+            for marker in ("/.lake/build/ir/", "/build/ir/", "/ir/"):
+                if marker in stem:
+                    return stem.split(marker, 1)[1].replace("/", ".")
+            return Path(stem).name
+    return None
+
+
+def _audit_runtime_isolation(lean_dir: Path, suite: dict) -> list[str]:
+    """Audit R-VERIF-17.3 runtime/proof separation for non-codegen lean_exe targets.
+
+    Checks:
+      1. Transitive Lean import closure from each runtime exe's root module
+         contains no proof-only modules (`AxiomAudit`, `StatementsAudit`,
+         `NegativeControls`, `*Proofs`, `*Proof`, `*Lemmas`, `*Sound`, plus
+         optional per-suite `forbidden_runtime_imports`).
+      2. No transitive `import Lean` / `import Lean.*` on non-codegen executables
+         (`allow_import_lean = false` by default).
+      3. `.lake/build/bin/<exe>.rsp` and `.lake/build/ir/<exe>.rsp` (when present)
+         contain no proof-only `.c.o`/`.c.o.export`/`.o` object files.
+    """
+    errors: list[str] = []
+    extra_forbidden = list(suite.get("forbidden_runtime_imports", []))
+    runtime_exes, resolve_errors = _resolve_suite_runtime_exes(lean_dir, suite)
+    errors.extend(resolve_errors)
+
+    for exe_name, root_mod, allow_import_lean in runtime_exes:
+        root_path = lean_dir / (root_mod.replace(".", "/") + ".lean")
+        if not root_path.is_file():
+            errors.append(
+                f"runtime exe '{exe_name}' root module file not found: {root_path}"
+            )
+            continue
+
+        visited: set[str] = {root_mod}
+        queue: deque[tuple[str, list[str]]] = deque([(root_mod, [root_mod])])
+        while queue:
+            cur_mod, chain = queue.popleft()
+            if _is_proof_only_module(cur_mod, extra_forbidden):
+                errors.append(
+                    f"runtime exe '{exe_name}' transitively imports proof-only module "
+                    f"'{cur_mod}' (chain: {' -> '.join(chain)})"
+                )
+            if not allow_import_lean and (cur_mod == "Lean" or cur_mod.startswith("Lean.")):
+                errors.append(
+                    f"runtime exe '{exe_name}' transitively imports '{cur_mod}' "
+                    f"(chain: {' -> '.join(chain)}); `import Lean` is forbidden on non-codegen executables"
+                )
+
+            cur_path = lean_dir / (cur_mod.replace(".", "/") + ".lean")
+            if not cur_path.is_file():
+                continue
+            for imp in _extract_lean_imports(cur_path):
+                if imp in visited:
+                    continue
+                visited.add(imp)
+                queue.append((imp, [*chain, imp]))
+
+        for rsp_rel in (
+            Path(".lake/build/bin") / f"{exe_name}.rsp",
+            Path(".lake/build/ir") / f"{exe_name}.rsp",
+        ):
+            rsp_path = lean_dir / rsp_rel
+            if not rsp_path.is_file():
+                continue
+            for raw_line in rsp_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    tokens = shlex.split(line)
+                except ValueError:
+                    tokens = [line.strip('"').strip("'")]
+                for tok in tokens:
+                    obj_mod = _rsp_object_module_name(tok)
+                    if obj_mod is None:
+                        continue
+                    if _is_proof_only_module(obj_mod, extra_forbidden):
+                        errors.append(
+                            f"runtime exe '{exe_name}' link rsp ({rsp_rel.as_posix()}) "
+                            f"includes proof-only object '{tok}' (module '{obj_mod}')"
+                        )
+
+    return errors
+
+
+def run_runtime_isolation(manifest: dict, suite_names: list[str]) -> int:
+    lean_dir = REPO_ROOT / manifest["meta"]["lean_dir"]
+    suites = {s["name"]: s for s in manifest["lean_suite"]}
+    selected = list(suites.keys()) if suite_names == ["all"] else suite_names
+    for name in selected:
+        if name not in suites:
+            print(f"formal/prove: unknown lean suite: {name}", file=sys.stderr)
+            return 2
+
+    failed = False
+    for name in selected:
+        errs = _audit_runtime_isolation(lean_dir, suites[name])
+        if errs:
+            failed = True
+            for err in errs:
+                print(f"formal/prove(lean:{name}): {err}", file=sys.stderr)
+        else:
+            print(f"prove(lean:{name}): runtime isolation PASS")
+    return 1 if failed else 0
+
+
+def run_lean(
+    manifest: dict,
+    suite_names: list[str],
+    *,
+    strict: bool,
+    check_runtime_isolation: bool = False,
+) -> int:
     lake = _find_lake()
     if lake is None:
         msg = "formal/prove: lake/lean4 toolchain not installed"
@@ -351,6 +634,11 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
                         file=sys.stderr,
                     )
                     return 1
+        stmt_errors = _audit_statements_files(lean_dir, suite)
+        if stmt_errors:
+            for err in stmt_errors:
+                print(f"formal/prove(lean:{name}): {err}", file=sys.stderr)
+            return 1
 
     # 2. Build targets (deduplicated preserving order)
     build_targets: list[str] = []
@@ -362,7 +650,7 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
     if build_res.returncode != 0:
         return build_res.returncode
 
-    # 3. Axiom audits & oracle smokes
+    # 3. Axiom audits, statements audits, runtime isolation, & oracle smokes
     for name in selected:
         suite = suites[name]
         declared_theorems = _collect_declared_theorems(lean_dir, suite["proof_modules"])
@@ -388,6 +676,32 @@ def run_lean(manifest: dict, suite_names: list[str], *, strict: bool) -> int:
             if not ok:
                 return 1
             print(f"prove(lean:{name}): {audit['file']} PASS ({count} core-only theorems)")
+
+        for rel in suite.get("statements_audit", []):
+            res = subprocess.run(
+                [lake, "env", "lean", rel],
+                cwd=lean_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            combined = res.stdout + res.stderr
+            if res.returncode != 0:
+                sys.stderr.write(combined)
+                print(
+                    f"formal/prove(lean:{name}): statements_audit failed for {rel} (exit {res.returncode})",
+                    file=sys.stderr,
+                )
+                return res.returncode
+            print(f"prove(lean:{name}): {rel} PASS")
+
+        if check_runtime_isolation or suite.get("runtime_isolation_check", False):
+            iso_errors = _audit_runtime_isolation(lean_dir, suite)
+            if iso_errors:
+                for err in iso_errors:
+                    print(f"formal/prove(lean:{name}): {err}", file=sys.stderr)
+                return 1
+            print(f"prove(lean:{name}): runtime isolation PASS")
 
         for smoke in suite.get("oracle_smoke", []):
             oracle_bin = lean_dir / ".lake/build/bin" / smoke["binary"]
@@ -886,6 +1200,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Validate TLA+/TLAPS inventory without invoking TLC or tlapm",
     )
     parser.add_argument(
+        "--check-runtime-isolation",
+        action="store_true",
+        help="Run R-VERIF-17.3 runtime/proof import and .rsp closure audit on selected Lean suite(s)",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Fail instead of returning exit 77 when required toolchains are missing",
@@ -896,16 +1215,30 @@ def main(argv: list[str] | None = None) -> int:
     manifest = _load_toml(MANIFEST_PATH)
     do_lean = args.lean is not None
     do_tlaps = args.tlaps
-    do_tla = args.tla or (
-        (not args.tlaps) and (args.inventory_only or args.domain is not None or args.model is not None)
+    do_runtime_iso_only = args.check_runtime_isolation and (
+        (not do_lean and not args.tla and not do_tlaps)
+        or (do_lean and args.inventory_only and not args.tla and not do_tlaps)
     )
-    if not do_lean and not do_tla and not do_tlaps:
+    do_tla = args.tla or (
+        (not args.tlaps)
+        and (not do_runtime_iso_only)
+        and (args.inventory_only or args.domain is not None or args.model is not None)
+    )
+    if not do_lean and not do_tla and not do_tlaps and not do_runtime_iso_only:
         do_lean = True
         do_tla = True
         args.lean = "all"
 
+    if do_runtime_iso_only:
+        return run_runtime_isolation(manifest, [args.lean or "all"])
+
     if do_lean:
-        rc = run_lean(manifest, [args.lean], strict=strict)
+        rc = run_lean(
+            manifest,
+            [args.lean],
+            strict=strict,
+            check_runtime_isolation=args.check_runtime_isolation,
+        )
         if rc != 0:
             return rc
     if do_tla:

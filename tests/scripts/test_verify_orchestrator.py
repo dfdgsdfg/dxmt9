@@ -443,6 +443,247 @@ class VerifyOrchestratorTests(unittest.TestCase):
         self.assertNotEqual(typo.returncode, 0)
         self.assertIn("matched 0", typo.stderr)
 
+    def test_generate_only_filtering_and_unknown_key_rejection(self) -> None:
+        sys.path.insert(0, str(ROOT / "formal/generator"))
+        try:
+            import generate
+        finally:
+            sys.path.remove(str(ROOT / "formal/generator"))
+
+        self.assertEqual(
+            generate._parse_only_keys(["config_policy,lock_flags", "config_policy", " sm3_varying "]),
+            ["config_policy", "lock_flags", "sm3_varying"],
+        )
+
+        manifest = generate._load_manifest()
+        selected, unknown = generate.select_generated_headers(manifest, ["config_policy", "lock_flags"])
+        self.assertEqual(unknown, [])
+        self.assertEqual({entry["key"] for entry in selected}, {"config_policy", "lock_flags"})
+
+        all_headers, unknown_all = generate.select_generated_headers(manifest, None)
+        self.assertEqual(unknown_all, [])
+        self.assertEqual(len(all_headers), len(manifest["generated_header"]))
+
+        selected_bad, unknown_bad = generate.select_generated_headers(
+            manifest, ["config_policy", "does_not_exist"]
+        )
+        self.assertEqual(selected_bad, [])
+        self.assertEqual(unknown_bad, ["does_not_exist"])
+
+        res_bad = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts/run_python.sh"),
+                str(ROOT / "formal/generator/generate.py"),
+                "--check",
+                "--lean",
+                "--only",
+                "config_policy,nonexistent_key_xyz",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res_bad.returncode, 0)
+        self.assertIn("unknown --only header key", res_bad.stderr)
+        self.assertIn("nonexistent_key_xyz", res_bad.stderr)
+
+        res_empty = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts/run_python.sh"),
+                str(ROOT / "formal/generator/generate.py"),
+                "--check",
+                "--lean",
+                "--only",
+                " , ",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res_empty.returncode, 0)
+        self.assertIn("at least one non-empty header key", res_empty.stderr)
+
+        res_tla = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts/run_python.sh"),
+                str(ROOT / "formal/generator/generate.py"),
+                "--check",
+                "--tla",
+                "--only",
+                "config_policy",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res_tla.returncode, 0)
+        self.assertIn("requires Lean codegen scope", res_tla.stderr)
+
+    def test_prove_statements_audit_sorry_axiom_rejection_and_d3d8_wiring(self) -> None:
+        sys.path.insert(0, str(ROOT / "formal"))
+        try:
+            import prove
+        finally:
+            sys.path.remove(str(ROOT / "formal"))
+
+        manifest = prove._load_toml(ROOT / "formal/MANIFEST.toml")
+        suites = {s["name"]: s for s in manifest["lean_suite"]}
+        self.assertIn("d3d8", suites)
+        d3d8 = suites["d3d8"]
+        self.assertIn("Dxmt9D3d8/StatementsAudit.lean", d3d8.get("statements_audit", []))
+        self.assertEqual(
+            prove._audit_statements_files(ROOT / manifest["meta"]["lean_dir"], d3d8),
+            [],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lean_dir = Path(tmp)
+            (lean_dir / "Dxmt9Demo").mkdir(parents=True)
+            suite = {"name": "demo", "statements_audit": ["Dxmt9Demo/StatementsAudit.lean"]}
+
+            # Missing file rejected
+            errs_missing = prove._audit_statements_files(lean_dir, suite)
+            self.assertTrue(any("missing statements_audit file" in e for e in errs_missing), errs_missing)
+
+            # Clean file passes
+            audit_file = lean_dir / "Dxmt9Demo/StatementsAudit.lean"
+            audit_file.write_text("import Dxmt9Demo\nexample : True := trivial\n", encoding="utf-8")
+            self.assertEqual(prove._audit_statements_files(lean_dir, suite), [])
+
+            # sorry rejected
+            audit_file.write_text("import Dxmt9Demo\nexample : False := by sorry\n", encoding="utf-8")
+            errs_sorry = prove._audit_statements_files(lean_dir, suite)
+            self.assertTrue(any("forbidden sorry/admit" in e for e in errs_sorry), errs_sorry)
+
+            # admit rejected
+            audit_file.write_text("import Dxmt9Demo\nexample : False := by admit\n", encoding="utf-8")
+            errs_admit = prove._audit_statements_files(lean_dir, suite)
+            self.assertTrue(any("forbidden sorry/admit" in e for e in errs_admit), errs_admit)
+
+            # custom axiom rejected
+            audit_file.write_text("import Dxmt9Demo\naxiom cheat : False\n", encoding="utf-8")
+            errs_axiom = prove._audit_statements_files(lean_dir, suite)
+            self.assertTrue(any("forbidden custom axiom" in e for e in errs_axiom), errs_axiom)
+
+    def test_prove_audit_runtime_isolation_positive_and_negative(self) -> None:
+        sys.path.insert(0, str(ROOT / "formal"))
+        try:
+            import prove
+        finally:
+            sys.path.remove(str(ROOT / "formal"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lean_dir = Path(tmp)
+            (lean_dir / "Dxmt9Demo").mkdir(parents=True)
+            (lean_dir / ".lake/build/bin").mkdir(parents=True)
+            (lean_dir / ".lake/build/ir").mkdir(parents=True)
+
+            (lean_dir / "lakefile.lean").write_text(
+                "import Lake\nopen Lake DSL\n\n"
+                "lean_exe «dxmt9-demo-validator» where\n"
+                "  root := `Dxmt9Demo.ValidatorMain\n\n"
+                "lean_exe «dxmt9-semantics-codegen» where\n"
+                "  root := `Dxmt9Semantics.CodegenMain\n",
+                encoding="utf-8",
+            )
+            (lean_dir / "Dxmt9Demo/ValidatorMain.lean").write_text(
+                "-- import Dxmt9Demo.AxiomAudit\n"
+                "/- import Dxmt9Demo.SymExecSound\n"
+                "   /- nested import Lean.Meta -/ -/\n"
+                "import Dxmt9Demo.CoreDefs -- trailing comment\n"
+                "def main : IO Unit := pure ()\n",
+                encoding="utf-8",
+            )
+            (lean_dir / "Dxmt9Demo/CoreDefs.lean").write_text(
+                "def check : Bool := true\n",
+                encoding="utf-8",
+            )
+            bin_rsp = lean_dir / ".lake/build/bin/dxmt9-demo-validator.rsp"
+            bin_rsp.write_text(
+                f'"{lean_dir}/.lake/build/ir/Dxmt9Demo/ValidatorMain.c.o.export"\n'
+                f'"{lean_dir}/.lake/build/ir/Dxmt9Demo/CoreDefs.c.o.export"\n'
+                '"-lLean"\n',
+                encoding="utf-8",
+            )
+
+            # Positive: clean *Defs exe (derived from lakefile.lean; codegen exe ignored)
+            suite_derived = {
+                "name": "demo",
+                "lake_targets": ["Dxmt9Demo", "dxmt9-demo-validator", "dxmt9-semantics-codegen"],
+            }
+            self.assertEqual(prove._audit_runtime_isolation(lean_dir, suite_derived), [])
+
+            # Positive: explicit runtime_exes mapping
+            suite_explicit = {
+                "name": "demo",
+                "runtime_exes": [{"target": "dxmt9-demo-validator", "root": "Dxmt9Demo.ValidatorMain"}],
+            }
+            self.assertEqual(prove._audit_runtime_isolation(lean_dir, suite_explicit), [])
+
+            # Negative 1: transitive SymExecSound import
+            (lean_dir / "Dxmt9Demo/SymExecSound.lean").write_text("theorem t : True := trivial\n")
+            (lean_dir / "Dxmt9Demo/CoreDefs.lean").write_text(
+                "import Dxmt9Demo.SymExecSound\ndef check : Bool := true\n",
+                encoding="utf-8",
+            )
+            errs_sound = prove._audit_runtime_isolation(lean_dir, suite_derived)
+            self.assertTrue(
+                any("Dxmt9Demo.SymExecSound" in e and "ValidatorMain -> Dxmt9Demo.CoreDefs -> Dxmt9Demo.SymExecSound" in e for e in errs_sound),
+                errs_sound,
+            )
+
+            # Negative 2: transitive AxiomAudit import
+            (lean_dir / "Dxmt9Demo/AxiomAudit.lean").write_text("#print axioms Nat.add_comm\n")
+            (lean_dir / "Dxmt9Demo/CoreDefs.lean").write_text(
+                "import Dxmt9Demo.AxiomAudit\ndef check : Bool := true\n",
+                encoding="utf-8",
+            )
+            errs_audit = prove._audit_runtime_isolation(lean_dir, suite_derived)
+            self.assertTrue(any("Dxmt9Demo.AxiomAudit" in e for e in errs_audit), errs_audit)
+
+            # Negative 3: transitive `import Lean` / `import Lean.*`
+            (lean_dir / "Dxmt9Demo/CoreDefs.lean").write_text(
+                "import Lean.Elab.Command\ndef check : Bool := true\n",
+                encoding="utf-8",
+            )
+            errs_lean = prove._audit_runtime_isolation(lean_dir, suite_derived)
+            self.assertTrue(
+                any("Lean.Elab.Command" in e and "import Lean" in e for e in errs_lean),
+                errs_lean,
+            )
+            self.assertEqual(
+                prove._audit_runtime_isolation(lean_dir, {**suite_derived, "allow_import_lean": True}),
+                [],
+            )
+
+            # Negative 4: per-suite forbidden_runtime_imports
+            (lean_dir / "Dxmt9Demo/HeavySpec.lean").write_text("def spec : Nat := 0\n")
+            (lean_dir / "Dxmt9Demo/CoreDefs.lean").write_text(
+                "import Dxmt9Demo.HeavySpec\ndef check : Bool := true\n",
+                encoding="utf-8",
+            )
+            errs_custom = prove._audit_runtime_isolation(
+                lean_dir,
+                {**suite_derived, "forbidden_runtime_imports": ["Dxmt9Demo.HeavySpec"]},
+            )
+            self.assertTrue(any("Dxmt9Demo.HeavySpec" in e for e in errs_custom), errs_custom)
+
+            # Negative 5: clean Lean imports, but .rsp contains ValidatorLemmas.c.o
+            (lean_dir / "Dxmt9Demo/CoreDefs.lean").write_text("def check : Bool := true\n", encoding="utf-8")
+            ir_rsp = lean_dir / ".lake/build/ir/dxmt9-demo-validator.rsp"
+            ir_rsp.write_text(
+                f'"{lean_dir}/.lake/build/ir/Dxmt9AirValidator/ValidatorLemmas.c.o"\n',
+                encoding="utf-8",
+            )
+            errs_rsp = prove._audit_runtime_isolation(lean_dir, suite_derived)
+            self.assertTrue(
+                any("ValidatorLemmas.c.o" in e and "proof-only object" in e for e in errs_rsp),
+                errs_rsp,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

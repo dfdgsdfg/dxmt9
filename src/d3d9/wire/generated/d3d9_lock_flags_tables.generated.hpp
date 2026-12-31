@@ -6,9 +6,9 @@
 
 #include <array>
 #include <cstdint>
+#include <type_traits>
 
 namespace dxmt9::d3d9::generated {
-
 
 // @lean-extracted-type: Dxmt9Semantics.StateFormat.BufferLockIntent
 enum class BufferLockIntent : std::uint8_t {
@@ -335,6 +335,8 @@ struct PeSubresourceLockPlan {
   PeSubresourceFlushKind bridgeFlush = PeSubresourceFlushKind::None;
   bool clearPendingUmaSync = false;
 };
+static_assert(std::is_trivially_copyable_v<PeSubresourceLockPlan>);
+static_assert(std::is_standard_layout_v<PeSubresourceLockPlan>);
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockPlan
 struct PeSubresourceUnlockPlan {
@@ -344,6 +346,8 @@ struct PeSubresourceUnlockPlan {
   bool acceptRedundantBridgeInvalidCallAsOk = false;
   SubresourceLockTag nextStateOnFailure = SubresourceLockTag::Idle;
 };
+static_assert(std::is_trivially_copyable_v<PeSubresourceUnlockPlan>);
+static_assert(std::is_standard_layout_v<PeSubresourceUnlockPlan>);
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeBufferLockMode
 enum class PeBufferLockMode : std::uint8_t {
@@ -372,6 +376,8 @@ struct PeDynamicMirrorLockPlan {
   bool fullRenameOnUnlock = false;
   bool restrictMappedToLockRange = false;
 };
+static_assert(std::is_trivially_copyable_v<PeDynamicMirrorLockPlan>);
+static_assert(std::is_standard_layout_v<PeDynamicMirrorLockPlan>);
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode
 enum class ProviderBufferLockMode : std::uint8_t {
@@ -716,6 +722,8 @@ struct PeDirectRingLeaseState {
   std::uint32_t activeSlab = 0u;
   std::uint64_t activeSlabSwitchSeq = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<PeDirectRingLeaseState>);
+static_assert(std::is_standard_layout_v<PeDirectRingLeaseState>);
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag
 enum class PeDirectRingLeaseEventTag : std::uint8_t {
@@ -743,6 +751,8 @@ struct PeDirectRingLeaseEvent {
   std::uint64_t switchChunkSeq = 0ull;
   bool stampedOutgoing = false;
 };
+static_assert(std::is_trivially_copyable_v<PeDirectRingLeaseEvent>);
+static_assert(std::is_standard_layout_v<PeDirectRingLeaseEvent>);
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag
 enum class PeDirectRingLeaseEffectTag : std::uint8_t {
@@ -761,12 +771,16 @@ struct PeDirectRingLeaseEffect {
   std::uint32_t slabIndex = 0u;
   std::uint64_t stampSeq = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<PeDirectRingLeaseEffect>);
+static_assert(std::is_standard_layout_v<PeDirectRingLeaseEffect>);
 
 // @lean-extracted-type: Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult
 struct PeDirectRingLeaseStepResult {
   PeDirectRingLeaseState next = PeDirectRingLeaseState{};
   PeDirectRingLeaseEffect effect = PeDirectRingLeaseEffect{};
 };
+static_assert(std::is_trivially_copyable_v<PeDirectRingLeaseStepResult>);
+static_assert(std::is_standard_layout_v<PeDirectRingLeaseStepResult>);
 
 // @lean-extracted: Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease
 [[nodiscard]] inline constexpr PeDirectRingLeaseStepResult stepPeDirectRingLease(const PeDirectRingLeaseState& st, const PeDirectRingLeaseEvent& ev) noexcept {

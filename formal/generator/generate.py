@@ -39,7 +39,56 @@ def _load_manifest() -> dict:
     return tomllib.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def run_lean_codegen(manifest: dict, *, write: bool, strict: bool) -> int:
+def _parse_only_keys(raw_only: list[str] | None) -> list[str]:
+    if not raw_only:
+        return []
+    keys: list[str] = []
+    seen: set[str] = set()
+    for item in raw_only:
+        for part in item.split(","):
+            key = part.strip()
+            if key and key not in seen:
+                seen.add(key)
+                keys.append(key)
+    return keys
+
+
+def select_generated_headers(
+    manifest: dict, only_keys: list[str] | None = None
+) -> tuple[list[dict], list[str]]:
+    headers = manifest.get("generated_header", [])
+    if not only_keys:
+        return headers, []
+    known = {entry["key"] for entry in headers}
+    unknown = [key for key in only_keys if key not in known]
+    if unknown:
+        return [], unknown
+    selected_set = set(only_keys)
+    return [entry for entry in headers if entry["key"] in selected_set], []
+
+
+def run_lean_codegen(
+    manifest: dict,
+    *,
+    write: bool,
+    strict: bool,
+    only_keys: list[str] | None = None,
+) -> int:
+    all_headers = manifest.get("generated_header", [])
+    if not all_headers:
+        print("formal/generator: no generated_header entries in formal/MANIFEST.toml", file=sys.stderr)
+        return 1
+
+    headers, unknown_keys = select_generated_headers(manifest, only_keys)
+    if unknown_keys:
+        valid_keys = ", ".join(entry["key"] for entry in all_headers)
+        print(
+            f"formal/generator: unknown --only header key(s): {', '.join(unknown_keys)} "
+            f"(valid keys: {valid_keys})",
+            file=sys.stderr,
+        )
+        return 2
+
     lake = _find_lake()
     if lake is None:
         msg = "formal/generator: lake/lean4 toolchain not installed"
@@ -50,10 +99,6 @@ def run_lean_codegen(manifest: dict, *, write: bool, strict: bool) -> int:
         return 77
 
     lean_dir = REPO_ROOT / manifest["meta"]["lean_dir"]
-    headers = manifest.get("generated_header", [])
-    if not headers:
-        print("formal/generator: no generated_header entries in formal/MANIFEST.toml", file=sys.stderr)
-        return 1
 
     env = os.environ.copy()
     lake_parent = str(Path(lake).parent)
@@ -122,8 +167,9 @@ def run_lean_codegen(manifest: dict, *, write: bool, strict: bool) -> int:
             drifted = True
 
     if drifted:
+        only_hint = f" --only {','.join(only_keys)}" if only_keys else ""
         print(
-            "Run: bash scripts/run_python.sh formal/generator/generate.py --write --lean",
+            f"Run: bash scripts/run_python.sh formal/generator/generate.py --write --lean{only_hint}",
             file=sys.stderr,
         )
         return 1
@@ -200,6 +246,13 @@ def main(argv: list[str] | None = None) -> int:
     scope.add_argument("--tla", action="store_true", help="Run C++->TLA+ table generators only")
 
     parser.add_argument(
+        "--only",
+        action="append",
+        default=None,
+        metavar="KEY[,KEY...]",
+        help="Restrict Lean header codegen/drift-check to selected generated_header key(s) (comma-separated or repeatable)",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Fail instead of returning exit 77 when Lean toolchain is missing",
@@ -212,7 +265,32 @@ def main(argv: list[str] | None = None) -> int:
     do_lean = args.lean or args.all or not explicit_scope
     do_tla = args.tla or args.all or not explicit_scope
 
+    only_keys: list[str] | None = None
+    if args.only is not None:
+        only_keys = _parse_only_keys(args.only)
+        if not only_keys:
+            print("formal/generator: --only requires at least one non-empty header key", file=sys.stderr)
+            return 2
+        if not do_lean:
+            print(
+                "formal/generator: --only requires Lean codegen scope (--lean or --all)",
+                file=sys.stderr,
+            )
+            return 2
+
     manifest = _load_manifest()
+    if only_keys is not None:
+        all_headers = manifest.get("generated_header", [])
+        _, unknown_keys = select_generated_headers(manifest, only_keys)
+        if unknown_keys:
+            valid_keys = ", ".join(entry["key"] for entry in all_headers)
+            print(
+                f"formal/generator: unknown --only header key(s): {', '.join(unknown_keys)} "
+                f"(valid keys: {valid_keys})",
+                file=sys.stderr,
+            )
+            return 2
+
     if do_constants:
         rc = run_api_constants_generator(manifest, write=write)
         if rc != 0:
@@ -222,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         if rc != 0:
             return rc
     if do_lean:
-        rc = run_lean_codegen(manifest, write=write, strict=args.strict)
+        rc = run_lean_codegen(manifest, write=write, strict=args.strict, only_keys=only_keys)
         if rc != 0:
             return rc
     return 0

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 namespace dxmt9::convert::generated {
 
@@ -155,12 +156,16 @@ struct RenameSlotMeta {
   std::uint64_t lastUsedSeqId = 0ull;
   bool replayResident = false;
 };
+static_assert(std::is_trivially_copyable_v<RenameSlotMeta>);
+static_assert(std::is_standard_layout_v<RenameSlotMeta>);
 
 // @lean-extracted-type: Dxmt9Rings.RenameRing.RenameSlotChoice
 struct RenameSlotChoice {
   BufferBackingSelection selection = BufferBackingSelection::Fresh;
   std::uint32_t slotIndex = 0u;
 };
+static_assert(std::is_trivially_copyable_v<RenameSlotChoice>);
+static_assert(std::is_standard_layout_v<RenameSlotChoice>);
 
 // @lean-extracted: Dxmt9Rings.RenameRing.selectDiscardRenameSlotBounded
 [[nodiscard]] inline constexpr RenameSlotChoice selectDiscardRenameSlot(std::span<const RenameSlotMeta> slots, std::uint32_t activeIndex, std::uint64_t completedSeqId) noexcept {
@@ -183,6 +188,8 @@ struct PackedDirectRingLayout {
   std::uint32_t subStride = 0u;
   std::uint64_t totalBackingBytes = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<PackedDirectRingLayout>);
+static_assert(std::is_standard_layout_v<PackedDirectRingLayout>);
 
 // @lean-extracted: Dxmt9Rings.RenameRing.computePackedDirectRingLayout
 [[nodiscard]] inline constexpr PackedDirectRingLayout computePackedDirectRingLayout(std::uint64_t descSize, std::uint32_t requestedSlabs) noexcept {
@@ -251,6 +258,8 @@ struct DirectRingPlan {
   std::uint64_t vaBytes = 0ull;
   PackedDirectRingLayout packed = PackedDirectRingLayout{};
 };
+static_assert(std::is_trivially_copyable_v<DirectRingPlan>);
+static_assert(std::is_standard_layout_v<DirectRingPlan>);
 
 // @lean-extracted: Dxmt9Rings.RenameRing.planDirectRingWithBudgetExtracted
 [[nodiscard]] inline constexpr DirectRingPlan planDirectRingWithBudget(std::uint64_t size, std::uint64_t usedBytes, std::uint64_t budgetBytes = kDirectRingGlobalVaBudgetBytes) noexcept {
@@ -374,6 +383,8 @@ struct ZeroWorkWaterlineStep {
   bool canAdvanceNow = false;
   std::uint64_t nextCompletedSeq = 0ull;
 };
+static_assert(std::is_trivially_copyable_v<ZeroWorkWaterlineStep>);
+static_assert(std::is_standard_layout_v<ZeroWorkWaterlineStep>);
 
 // @lean-extracted: Dxmt9Query.resolveZeroWorkWaterlineStep
 [[nodiscard]] inline constexpr ZeroWorkWaterlineStep resolveZeroWorkWaterlineStep(std::uint64_t completedSeq, std::uint64_t depSeq, std::uint64_t targetSeq, bool terminalFailed) noexcept {

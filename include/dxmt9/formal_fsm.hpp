@@ -32,16 +32,44 @@ struct ProducerSeqTag {};
 struct CompletedProducerSeqTag {};
 struct SubmittedSeqTag {};
 struct GpuWaterlineSeqTag {};
+struct QuerySeqTag {};
+struct PresentSeqTag {};
+struct FrameEpochTag {};
 
 using ProducerSeq = SeqId<ProducerSeqTag>;
 using CompletedProducerSeq = SeqId<CompletedProducerSeqTag>;
 using SubmittedSeq = SeqId<SubmittedSeqTag>;
 using GpuWaterlineSeq = SeqId<GpuWaterlineSeqTag>;
+using QuerySeq = SeqId<QuerySeqTag>;
+using PresentSeq = SeqId<PresentSeqTag>;
+using FrameEpoch = SeqId<FrameEpochTag>;
 
 static_assert(sizeof(ProducerSeq) == sizeof(std::uint64_t));
 static_assert(std::is_trivially_copyable_v<ProducerSeq>);
 static_assert(!std::is_convertible_v<ProducerSeq, CompletedProducerSeq>);
 static_assert(!std::is_convertible_v<std::uint64_t, ProducerSeq>);
+
+static_assert(sizeof(QuerySeq) == sizeof(std::uint64_t));
+static_assert(sizeof(PresentSeq) == sizeof(std::uint64_t));
+static_assert(sizeof(FrameEpoch) == sizeof(std::uint64_t));
+static_assert(std::is_trivially_copyable_v<QuerySeq>);
+static_assert(std::is_trivially_copyable_v<PresentSeq>);
+static_assert(std::is_trivially_copyable_v<FrameEpoch>);
+static_assert(!std::is_convertible_v<QuerySeq, ProducerSeq>);
+static_assert(!std::is_convertible_v<QuerySeq, GpuWaterlineSeq>);
+static_assert(!std::is_convertible_v<QuerySeq, PresentSeq>);
+static_assert(!std::is_convertible_v<QuerySeq, FrameEpoch>);
+static_assert(!std::is_convertible_v<std::uint64_t, QuerySeq>);
+static_assert(!std::is_convertible_v<QuerySeq, std::uint64_t>);
+static_assert(!std::is_convertible_v<PresentSeq, ProducerSeq>);
+static_assert(!std::is_convertible_v<PresentSeq, GpuWaterlineSeq>);
+static_assert(!std::is_convertible_v<PresentSeq, FrameEpoch>);
+static_assert(!std::is_convertible_v<std::uint64_t, PresentSeq>);
+static_assert(!std::is_convertible_v<PresentSeq, std::uint64_t>);
+static_assert(!std::is_convertible_v<FrameEpoch, ProducerSeq>);
+static_assert(!std::is_convertible_v<FrameEpoch, GpuWaterlineSeq>);
+static_assert(!std::is_convertible_v<std::uint64_t, FrameEpoch>);
+static_assert(!std::is_convertible_v<FrameEpoch, std::uint64_t>);
 
 // Shallow C++23 concept constraining a Lean-extracted pure FSM model (R-VERIF-22.7).
 template <typename Model>

@@ -35,6 +35,7 @@ proof_modules = [
   "Dxmt9Rings/RenameRing.lean",
 ]
 check_codegen = true
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Rings/AxiomAudit.lean"
@@ -91,6 +92,7 @@ proof_modules = [
   "Dxmt9Reduction/FiniteBounds.lean",
 ]
 check_codegen = true
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9State/AxiomAudit.lean"
@@ -193,8 +195,26 @@ required_files = [
   "Dxmt9Semantics/Codegen/Common.lean",
   "Dxmt9Semantics/Codegen/CppExtract.lean",
   "Dxmt9Semantics/Codegen/Wire.lean",
+  "Dxmt9Semantics/Codegen/Wire/LockFlags.lean",
+  "Dxmt9Semantics/Codegen/Wire/ResourceCopy.lean",
+  "Dxmt9Semantics/Codegen/Wire/StateBlockTables.lean",
+  "Dxmt9Semantics/Codegen/Wire/FvfTopologyTables.lean",
+  "Dxmt9Semantics/Codegen/Wire/FormatLayoutTables.lean",
+  "Dxmt9Semantics/Codegen/Wire/PresentParamsTables.lean",
+  "Dxmt9Semantics/Codegen/Wire/QueryApiTables.lean",
+  "Dxmt9Semantics/Codegen/Wire/ShaderValidateTables.lean",
+  "Dxmt9Semantics/Codegen/Wire/ChunkLayoutTables.lean",
   "Dxmt9Semantics/Codegen/Metal.lean",
+  "Dxmt9Semantics/Codegen/Metal/PolicyTables.lean",
+  "Dxmt9Semantics/Codegen/Metal/StateTables.lean",
+  "Dxmt9Semantics/Codegen/Metal/TbdrPassTables.lean",
+  "Dxmt9Semantics/Codegen/Metal/PipelinePolicyTables.lean",
+  "Dxmt9Semantics/Codegen/Metal/TracingPolicyTables.lean",
   "Dxmt9Semantics/Codegen/Shader.lean",
+  "Dxmt9Semantics/Codegen/Shader/Sm3Varying.lean",
+  "Dxmt9Semantics/Codegen/Shader/ShaderSemantics.lean",
+  "Dxmt9Semantics/Codegen/Shader/OptTables.lean",
+  "Dxmt9Semantics/Codegen/Shader/PpNarrowTables.lean",
   "Dxmt9Semantics/Codegen/Config.lean",
   "Dxmt9Semantics/CodegenMain.lean",
 ]
@@ -250,6 +270,7 @@ proof_modules = [
   "Dxmt9Semantics/MeshPrimitiveSemantics.lean",
 ]
 check_codegen = true
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9Semantics/AxiomAudit.lean"
@@ -496,6 +517,7 @@ proof_modules = [
   "Dxmt9AirValidator/NegativeControls.lean",
 ]
 check_codegen = false
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9AirValidator/AxiomAudit.lean"
@@ -546,6 +568,7 @@ proof_modules = [
   "Dxmt9MslValidator/SplitCondBlock.lean",
 ]
 check_codegen = false
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9MslValidator/AxiomAudit.lean"
@@ -772,6 +795,7 @@ proof_modules = [
   "Dxmt9D3dbcValidator/NegativeControls.lean",
 ]
 check_codegen = false
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9D3dbcValidator/AxiomAudit.lean"
@@ -824,6 +848,7 @@ proof_modules = [
   "Dxmt9TbdrValidator/NegativeControls.lean",
 ]
 check_codegen = false
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9TbdrValidator/AxiomAudit.lean"
@@ -869,6 +894,7 @@ proof_modules = [
   "Dxmt9CrossValidator/NegativeControls.lean",
 ]
 check_codegen = false
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9CrossValidator/AxiomAudit.lean"
@@ -907,7 +933,9 @@ proof_modules = [
   "Dxmt9D3d8/StateTranslateSemantics.lean",
   "Dxmt9D3d8/WrapperCacheSemantics.lean",
 ]
+statements_audit = ["Dxmt9D3d8/StatementsAudit.lean"]
 check_codegen = false
+runtime_isolation_check = false
 
 [[lean_suite.axiom_audit]]
 file = "Dxmt9D3d8/AxiomAudit.lean"
