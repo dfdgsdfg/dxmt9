@@ -23,6 +23,20 @@ thin cross-layer orchestration.
 | [verification_rendering.rules.md](verification_rendering.rules.md) | Stateful rendering performance lanes: promotion order, wrong-pixel blocking, ring gates, review checklist |
 | [verification_shader.rules.md](verification_shader.rules.md) | Shader translation verification: formal shader/IR proofs, stateless transforms, offline AGX disassembly (`R-VERIF-9`), D3DBC `batch-gate`, MSL↔Direct AIR parity, GPU pixel grounding |
 
+## When to Trigger Post-Green Fuzz & Hunt (`R-VERIF-1.9` Stage 5)
+
+Run targeted fuzzing or hunting **after** Stage 4 (unit, `MockOps`, and
+differential checks) is green whenever a change touches a high-combinatorics
+surface; skip when exhaustive Stage 2–4 checks already cover the full domain:
+
+| Changed Surface | Post-Green Trigger | Primary Target |
+|---|---|---|
+| Wire codec, V2 chunk parsing, handle/bounds validation | **Run** malformed-input fuzzing | `tests/verification/fuzz/` (`v2_validator`) |
+| Pass DAG, TBDR reorder/fusion/clear elision, state shadow | **Run** valid-grammar C ABI PBT + cost/schedule hunt | `tests/verification/property/` + `tests/verification/hunt/` |
+| Rings, lifetime/waterlines, query stall/FLUSH scheduling | **Run** temporal/cost schedule hunt + TLC replay | `tests/verification/hunt/` + `tests/verification/property/` |
+| Shader SSA IR optimization passes or bitfield cache keys | **Run** optional Ephyra + lightweight `z3-solver` IR/key checks | `tests/verification/property/` + `tests/verification/fuzz/` |
+| Isolated scalar/config/lookup-table edits with exhaustive proof + differential check | **Skip** (Stages 2–4 already exhaustive) | `formal/prove.py` + `tests/native/` |
+
 ## Placement Decision Table (`R-VERIF-41.4`–`41.6`)
 
 | What you are building | Placement | Input class / oracle |

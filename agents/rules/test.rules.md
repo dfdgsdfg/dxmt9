@@ -27,11 +27,16 @@ subdomain promotion gates, see the peer rule families:
 - [test_wild.rules.md](test_wild.rules.md) — supervised wild D3D9 binaries
   under Wine (`experiments/`).
 
-## Choose the Observation
+## Choose the Observation (Red-First, `R-VERIF-1.9`)
 
 1. Name the requirement, production operation, expected effect, and first point
-   where a wrong result is visible. For a defect, reproduce the failure before
-   changing the implementation and retain the smallest reliable regression.
+   where a wrong result is visible. Follow the six-stage execution loop
+   ([formal.rules.md](formal.rules.md#six-stage-execution-loop-r-verif-19)):
+   **write a failing deterministic native unit, property, or `FormalFsm<Model, MockOps>`
+   test before modifying production runtime logic** — reproducing the failure
+   for defects, or pinning the intended contract, effect trace, and boundary
+   edges for new features and optimizations — then implement to turn it green
+   and retain the smallest reliable regression.
 2. Exercise the real owner. Control inputs, downstream effects, and pending
    completions outside that boundary. Assert the exact result and any forbidden
    effects, including events that reset or teardown could erase.

@@ -30,31 +30,39 @@ subdomain promotion gates, see [verification.rules.md](verification.rules.md).
 For traditional domain tests, GPU grounding, Wine conformance, and wild runs,
 see [test.rules.md](test.rules.md).
 
-## Five-Stage Verification Loop
+## Six-Stage Execution Loop (`R-VERIF-1.9`)
 
-Follow the unidirectional evidence loop for every protocol, lifetime,
-state-shadow, pass-lowering, shader-policy, or API-semantic change:
+Follow the unidirectional execution order for every behavioral change,
+protocol, lifetime, state-shadow, pass-lowering, shader-policy, API-semantic
+change, or defect fix:
 
 ```text
-Spec (WHAT) -> Prove (MODEL) -> Generate / Bind (CODE) -> Falsify (VERIFY) -> Ground (GPU/WILD)
+1. Spec (WHAT) -> 2. Prove & Reflect (MODEL) -> 3. Failing Unit/MockOps Test (RED)
+   -> 4. Implement & Bind (GREEN) -> 5. Conditional Fuzz/Hunt (IF TRIGGERED) -> 6. Ground (GPU/WILD)
 ```
 
 1. **Spec (`specs/<domain>/`)**: Define serial/reference semantics, observable
-   invariants, and explicit exclusions in the owning domain spec.
-2. **Prove (`formal/`)**: Prove unbounded parametric safety/refinement
-   ([formal_proven.rules.md](formal_proven.rules.md)) and bounded
-   concurrency/liveness + negative controls
-   ([formal_temporal.rules.md](formal_temporal.rules.md)).
-3. **Generate / Bind (`formal/generator/` -> `src/*/generated/`, `FormalFsm`, `@formal-binding`)**:
-   Emit POD types, closed enums, bounded loops, pure FSM `step` functions, and
-   tables from proved Lean models via declarative `dxmt9_cpp_header%` units into
-   checked-in C++23 `constexpr` headers (`R-VERIF-22.5`–`22.12`), and host
-   stateful transitions inside shallow `FormalFsm<Model, EffectOps>` +
-   `SeqId<Tag>` shells shared across PE, Unix, and tests.
-4. **Falsify (`tests/verification/` + `tests/native/<domain>/`)**: Run
-   differential oracles, TLC counterexample projection/replay, domain PBT,
-   seeded fuzzing, and cost/temporal hunts ([verification.rules.md](verification.rules.md)).
-5. **Ground (`tests/native/<domain>/*_gpu_spec.mm`, `shader_runner_dxmt9`, Wine, `experiments/`)**:
+   invariants, and explicit exclusions in the owning domain spec before code.
+2. **Prove & Reflect (`formal/` → `src/*/generated/`)**: Prove unbounded
+   parametric safety/refinement ([formal_proven.rules.md](formal_proven.rules.md)),
+   regenerate zero-drift C++23 `constexpr` headers via `dxmt9_cpp_header%`
+   (`R-VERIF-22.5`–`22.12`), and prove bounded concurrency/liveness + named
+   negative controls ([formal_temporal.rules.md](formal_temporal.rules.md)).
+3. **Failing Unit / `MockOps` Test First (Red)**: Author a deterministic
+   failing native unit, property, or differential test (`tests/native/<domain>/`
+   or `tests/verification/property/`) **before** editing production runtime
+   logic — reproducing the defect or verifying the intended contract /
+   `FormalFsm<Model, MockOps>` effect sequence ([test.rules.md](test.rules.md)).
+4. **Implement & Bind (Green, `src/`, `FormalFsm`, `@formal-binding`)**: Wire
+   production `EffectOps` and runtime C++/ObjC++ code behind reflected headers
+   and shallow `FormalFsm<Model, EffectOps>` + `SeqId<Tag>` shells until the
+   red tests, differential oracles, and 4-way lockstep `-Werror` builds pass.
+5. **Conditional Post-Green Fuzz / Hunt (`tests/verification/{fuzz,property,hunt}/`)**:
+   After Stage 4 is green, trigger targeted Ephyra fuzzing, valid-grammar C ABI
+   PBT, TLC trace projection, or cost/temporal hunts when touching wire
+   parsing/validation, pass DAG/TBDR scheduling, rings/lifetime/waterlines,
+   query scheduling, or shader SSA IR passes ([verification.rules.md](verification.rules.md)).
+6. **Ground (`tests/native/<domain>/*_gpu_spec.mm`, `shader_runner_dxmt9`, Wine, `experiments/`)**:
    Verify concrete bytes, floating point, Metal driver semantics, pixels, public
    COM/HRESULT behavior, and wild app stability ([test.rules.md](test.rules.md)).
 

@@ -45,6 +45,26 @@ flowchart TD
     ORCH -.->|"delegates"| WILD
 ```
 
+### Six-stage execution loop (`R-VERIF-1.9`)
+
+Every behavioral change, stateful optimization, or defect fix progresses
+through six ordered stages rather than deferring tests or models until after
+C++ implementation:
+
+```text
+1. Spec (WHAT) -> 2. Formal/Temporal + Codegen (MODEL) -> 3. Failing Unit/MockOps Test (RED)
+   -> 4. Implementation (GREEN) -> 5. Conditional Fuzz/Hunt (IF TRIGGERED) -> 6. GPU/Wine/Wild Grounding
+```
+
+| Stage | Primary Artifacts | Exit Criteria |
+|---|---|---|
+| 1. Spec | `specs/<domain>/{requirements,spec,gap}.md` | Observable contract, invariants, and exclusions stated (`audit_specs_hygiene.py --strict-gaps`). |
+| 2. Formal / Temporal + Codegen | `formal/lean/`, `formal/tla/`, `src/*/generated/` | Applicable Lean proofs + `StatementsAudit`, TLA+ safety/progress/negative controls, and zero-drift `*.generated.hpp` regenerated. |
+| 3. Failing Unit / `MockOps` Test (Red) | `tests/native/<domain>/*_spec.cpp`, `tests/verification/property/` | Deterministic test fails before production runtime edits (bug repro for defects; contract/`FormalFsm<Model, MockOps>` trace/boundary check for features). |
+| 4. Implementation (Green) | `src/` (`EffectOps`, PE/Unix/Metal runtime) | Red tests, differential specs, manifest/style audits, and 4-way `-Werror` builds pass. |
+| 5. Conditional Fuzz / Hunt | `tests/verification/{fuzz,property,hunt}/` | Triggered **after** Stage 4 when touching wire parsing/validation, pass DAG/TBDR scheduling, rings/lifetime/waterlines, query scheduling, or shader SSA IR passes; skipped for isolated scalar/config changes exhaustively covered in Stages 2–4. |
+| 6. Hardware / Wild Grounding | `*_gpu_spec.mm`, `shader_runner_dxmt9`, Wine conformance, `experiments/` | Concrete bytes, FP, pixels, public COM/`HRESULT`, and supervised wild runs pass before promotion. |
+
 ### Generating-source separation
 
 | Generation class | Canonical source | Generated output | Rationale |

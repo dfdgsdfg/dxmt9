@@ -64,23 +64,29 @@ Other pure value helpers outside these scopes may use unit/property tests.
 Record the reason when formal refinement is not applicable; do not silently omit
 it because a wild test is convenient.
 
-## Required Evidence Order
+## Required Evidence Order (`R-VERIF-1.9`)
 
 1. State the serial/reference semantics and observable invariants in the owning
    domain spec (`R-VERIF-41.1`).
-2. Prove unbounded safety/refinement in Lean 4 and bounded concurrency,
-   wakeups, liveness, and named negative controls in TLA+ (`TLC`).
-3. Bind model transitions to C++ through zero-drift `*.generated.hpp`
-   reflection headers (`formal/generator/generate.py --check --lean --strict`),
-   shallow `FormalFsm<Model, EffectOps>` + `SeqId<Tag>` shells
-   (`R-VERIF-22.7`–`22.8`), executable Lean differential specs (`R-VERIF-22.11`),
-   `dxmt9-formal-manifest-audit`, and seeded fuzzing
-   ([verification.rules.md](verification.rules.md)).
-4. Add a deterministic GPU oracle (`*_gpu_spec.mm`, `shader_runner_dxmt9`) when
+2. Prove unbounded safety/refinement in Lean 4 (regenerating zero-drift
+   `*.generated.hpp` via `formal/generator/generate.py --check --lean --strict`)
+   and bounded concurrency, wakeups, liveness, and named negative controls in
+   TLA+ (`TLC`/`TLAPS`).
+3. Write a failing deterministic native unit, property, or
+   `FormalFsm<Model, MockOps>` test (`tests/native/`) reproducing the bug or
+   pinning the intended transition/effect contract **before** editing runtime
+   C++/ObjC++ logic.
+4. Implement production runtime wiring behind reflected headers and shallow
+   `FormalFsm<Model, EffectOps>` + `SeqId<Tag>` shells (`R-VERIF-22.7`–`22.8`)
+   until red tests, executable Lean differential specs (`R-VERIF-22.11`),
+   `dxmt9-formal-manifest-audit`, and 4-way `-Werror` builds pass.
+5. When touching wire parsing, pass DAG/TBDR scheduling, rings/lifetime, or
+   query scheduling, run conditional post-green Ephyra fuzzing or cost/temporal
+   hunting ([verification.rules.md](verification.rules.md)).
+6. Add a deterministic GPU oracle (`*_gpu_spec.mm`, `shader_runner_dxmt9`) when
    correctness depends on concrete shader layout, buffer bytes, attachments,
-   floating point, or pixels.
-5. Run supervised wild correctness tests ([test_wild.rules.md](test_wild.rules.md)),
-   then measure clean observer-off performance/locality.
+   floating point, or pixels, then run supervised wild correctness tests
+   ([test_wild.rules.md](test_wild.rules.md)) and clean observer-off timing.
 
 ## Promotion and Failure Rules
 

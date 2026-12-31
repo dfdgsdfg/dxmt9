@@ -81,6 +81,38 @@ applicable formal/exhaustive, model-to-code, and deterministic GPU evidence to
 be green first. Any reproducible visual failure blocks promotion even when
 Metal validation, command-buffer status, and GPU error counters are clean.
 
+**R-VERIF-1.9 (Six-stage execution loop: spec, formal/temporal, red-first test, implementation, conditional fuzz/hunt, hardware grounding)**
+Behavioral changes, stateful optimizations, and defect fixes MUST follow the
+six-stage execution order below (skipping stages only when explicitly outside
+scope per `R-VERIF-1.1`–`1.5`):
+1. **Spec (`specs/<domain>/`)**: define observable contracts, invariants, and
+   explicit exclusions before writing runtime code.
+2. **Formal / Temporal + Reflection (`formal/` → `src/*/generated/`)**: prove
+   applicable unbounded pure kernels/FSMs in Lean 4 (regenerating zero-drift
+   `*.generated.hpp` headers via `R-VERIF-22`) and bounded concurrency,
+   liveness, and named negative controls in TLA+ (`TLC`/`TLAPS`).
+3. **Failing Unit / `MockOps` Test First (Red)**: author a deterministic
+   failing native unit, property, or differential test under `tests/native/`
+   or `tests/verification/property/` **before** editing production runtime
+   logic — reproducing the bug for defects, or asserting the intended contract
+   (including `FormalFsm<Model, MockOps>` effect traces and boundary cases)
+   for new features and optimizations.
+4. **Implementation (Green)**: implement production C++/ObjC++ runtime code
+   and `EffectOps` side effects to turn the red tests, generated/differential
+   checks, and 4-way lockstep `-Werror` builds green without duplicating proved
+   Lean transitions.
+5. **Conditional Post-Green Fuzz / Hunt (On-Demand)**: once Stage 4 is green,
+   run targeted Ephyra malformed-input fuzzing, valid-grammar C ABI PBT, or
+   cost/temporal schedule hunting (`tests/verification/{fuzz,property,hunt}/`)
+   whenever the change modifies wire parsing/validation, pass DAG/TBDR
+   scheduling, ring/lifetime/waterline protocols, query scheduling, or shader
+   SSA IR optimization passes; omit for isolated scalar/config edits already
+   exhaustively covered by Stages 2–4.
+6. **Hardware / Wild Grounding**: validate concrete bytes, FP/ULP, Metal
+   driver behavior, pixels, public COM/`HRESULT` parity, and wild app stability
+   via Metal GPU oracles (`*_gpu_spec.mm`), `shader_runner_dxmt9`, Wine
+   conformance, and supervised wild runs (`experiments/`).
+
 ---
 
 ## 2–5 & 7. Domain-Owned Formal Verification Contracts (Relocated per `R-VERIF-41.1`)
