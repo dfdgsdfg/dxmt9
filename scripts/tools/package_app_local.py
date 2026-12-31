@@ -470,6 +470,13 @@ def main() -> int:
         src = packaging_dir / bundle_name
         if src.is_file():
             shutil.copy2(src, output_dir / bundle_name)
+    notproton_dir = packaging_dir / "notproton"
+    for conf_name in ("dxmt9.conf", "dxmt9-bridge.conf"):
+        src = notproton_dir / conf_name
+        if src.is_file():
+            dst = output_dir / "notproton" / conf_name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
     manifest_path = output_dir / "dxmt9-deploy.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {manifest_path}")

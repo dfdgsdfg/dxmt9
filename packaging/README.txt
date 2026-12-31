@@ -50,6 +50,13 @@ CrossOver Bottle Overlay (non-destructive, keeps CrossOver.app unmodified):
    (skip with `--d3d8 off`), and stages `winemetal_dxmt9.dll` plus required
    MinGW runtime DLLs into `system32`/`syswow64`.)
 
+NotProton Per-Game Steam Plugin (CrossOver Rosetta and ARM64/FEX runners):
+  ./install.sh --notproton [--notproton-dir <dir>] [--wine-arch auto|x86_64|arm64] [--d3d8 auto|on|off] [--uninstall]
+  (Installs zero-collision `variants/dxmt9-bridge.conf` with builtin-stamped
+   `winemetal_dxmt9.{dll,so}` and `plugins/dxmt9.conf` with unstamped native
+   `d3d9.dll`, `libc++.dll`, `libunwind.dll`, and optional 32-bit `d3d8.dll`.
+   Restart Steam and enable "dxmt9" under Game -> Properties -> Compatibility.)
+
 Clear Compiled Shader Cache:
   ./install.sh --clear-cache
 

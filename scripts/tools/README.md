@@ -12,6 +12,10 @@ by Meson tests under `tests/meson.build` and `tests/scripts/meson.build`.
   (app-local or `--builtin`) from ARM64EC and native ARM64 builds.
 - `package_app_local.py` — assemble a self-contained `dxmt9-app-local`
   distribution from PE and unix builds.
+- `package_notproton.py` — assemble a standalone NotProton plugin archive
+  (`dxmt9-<version>-notproton.{tar.gz,zip}`) from build dirs or
+  `--from-bundle`, keeping `winemetal_dxmt9.dll` Wine-builtin-stamped in
+  `bridge/` while stripping builtin stamps on staged `d3d9.dll` / `d3d8.dll`.
 - `run_with_timeout.py` — cross-platform subprocess timeout supervisor used by
   long-running wrappers.
 - `shader_corpus_tool.py` — manage the shader corpus: list passing files,

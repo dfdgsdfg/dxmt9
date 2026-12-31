@@ -112,6 +112,10 @@ test('dxmt9-install-sh-script-spec', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_install_sh.py')],
      env: dxmt9_native_test_env,
      suite: ['scripts', 'cpu'])
+test('dxmt9-notproton-packaging-script-spec', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_notproton_packaging.py')],
+     env: dxmt9_native_test_env,
+     suite: ['scripts', 'cpu'])
 test('dxmt9-arm64-packaging-script-spec', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_arm64_packaging.py')],
      env: dxmt9_native_test_env,

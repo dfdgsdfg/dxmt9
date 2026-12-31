@@ -9,6 +9,7 @@ Usage:
   ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--d3d8 auto|on|off] [--wine-prefix <dir>] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
   ./install.sh --wine-prefix <dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--d3d8 auto|on|off] [--retina-mode off|on] [--fex-x87 auto|on|off] [--wine-bin <path>] [--backup] [--cleanup-legacy-dxmt9] [--uninstall]
   ./install.sh --crossover <bottle> [--crossover-app <path>] [--overlay-root <dir>] [--d3d8 auto|on|off] [--retina-mode off|on] [--fex-x87 auto|on|off] [--backup] [--uninstall]
+  ./install.sh --notproton [--notproton-dir <dir>] [--wine-arch auto|x86_64|arm64] [--d3d8 auto|on|off] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
@@ -25,6 +26,8 @@ Options:
   --crossover-app <path>
                         Path to CrossOver.app (or Contents/SharedSupport/CrossOver)
   --overlay-root <dir>  Base directory for per-bottle CrossOver overlays (default: ~/Library/Application Support/dxmt9/CrossOverBottles)
+  --notproton           Install/uninstall dxmt9 as a NotProton per-game Steam plugin + bridge variant
+  --notproton-dir <dir> NotProton support directory (default: ~/Library/Application Support/notproton)
   --backup              Back up existing files as <name>.dxmt9-bak before overwriting
   --cleanup-legacy-dxmt9
                         Remove only dxmt9-owned legacy unqualified winemetal.dll/so
@@ -441,6 +444,8 @@ WINE_BIN=""
 CROSSOVER_BOTTLE=""
 CROSSOVER_APP=""
 OVERLAY_ROOT=""
+NOTPROTON_MODE=0
+NOTPROTON_DIR=""
 BACKUP=0
 CLEANUP_LEGACY=0
 UNINSTALL=0
@@ -1856,6 +1861,179 @@ uninstall_wine_prefix() {
   printf 'Uninstalled dxmt9 from Wine prefix %s\n' "$prefix_dir"
 }
 
+copy_pe_unstamped() {
+  src="$1"
+  dst="$2"
+  mkdir -p "$(dirname "$dst")"
+  cp -f -- "$src" "$dst"
+  mz=$(dd if="$dst" bs=1 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n' || true)
+  sig=$(dd if="$dst" bs=1 skip=64 count=16 2>/dev/null || true)
+  if [ "$mz" = "4d5a" ] && [ "$sig" = "Wine builtin DLL" ]; then
+    dd if=/dev/zero of="$dst" bs=1 seek=64 count=32 conv=notrunc 2>/dev/null
+  fi
+}
+
+install_notproton_plugin() {
+  np_base="${NOTPROTON_DIR:-${HOME:-/tmp}/Library/Application Support/notproton}"
+  np_dxmt9="$np_base/dxmt9"
+  np_marker="$np_dxmt9/.dxmt9-notproton"
+  np_plugin="$np_base/plugins/dxmt9.conf"
+  np_variant="$np_base/variants/dxmt9-bridge.conf"
+
+  if [ -e "$np_dxmt9" ] && [ ! -f "$np_marker" ]; then
+    printf 'error: refusing to overwrite unmarked directory %s\n' "$np_dxmt9" >&2
+    exit 1
+  fi
+
+  np_conf_src="$SCRIPT_DIR/notproton/dxmt9.conf"
+  np_var_src="$SCRIPT_DIR/notproton/dxmt9-bridge.conf"
+  if [ ! -f "$np_conf_src" ] || [ ! -f "$np_var_src" ]; then
+    printf 'error: missing NotProton manifests under %s/notproton/\n' "$SCRIPT_DIR" >&2
+    exit 1
+  fi
+
+  np_unix_arches=""
+  case "$WINE_ARCH" in
+    auto)
+      for cand in aarch64 x86_64; do
+        if [ -f "$SCRIPT_DIR/unix/${cand}-unix/winemetal_dxmt9.so" ]; then
+          np_unix_arches="${np_unix_arches:+$np_unix_arches }$cand"
+        fi
+      done
+      ;;
+    arm64)
+      if [ ! -f "$SCRIPT_DIR/unix/aarch64-unix/winemetal_dxmt9.so" ]; then
+        printf 'error: missing %s/unix/aarch64-unix/winemetal_dxmt9.so\n' "$SCRIPT_DIR" >&2
+        exit 1
+      fi
+      np_unix_arches="aarch64"
+      ;;
+    x86_64)
+      if [ ! -f "$SCRIPT_DIR/unix/x86_64-unix/winemetal_dxmt9.so" ]; then
+        printf 'error: missing %s/unix/x86_64-unix/winemetal_dxmt9.so\n' "$SCRIPT_DIR" >&2
+        exit 1
+      fi
+      np_unix_arches="x86_64"
+      ;;
+    *)
+      printf 'error: invalid --wine-arch %s (expected auto, x86_64, or arm64)\n' "$WINE_ARCH" >&2
+      exit 2
+      ;;
+  esac
+  if [ -z "$np_unix_arches" ]; then
+    printf 'error: no unix/*/winemetal_dxmt9.so found in bundle %s\n' "$SCRIPT_DIR" >&2
+    exit 1
+  fi
+
+  np_bridge_pe=""
+  for barch in i386-windows x86_64-windows aarch64-windows; do
+    if [ -f "$SCRIPT_DIR/builtin/$barch/winemetal_dxmt9.dll" ]; then
+      np_bridge_pe="${np_bridge_pe:+$np_bridge_pe }$barch"
+    fi
+  done
+  if [ -z "$np_bridge_pe" ]; then
+    printf 'error: no builtin/*/winemetal_dxmt9.dll found in bundle %s\n' "$SCRIPT_DIR" >&2
+    exit 1
+  fi
+
+  d3d9_x86_src="$SCRIPT_DIR/builtin/i386-windows/d3d9.dll"
+  d3d9_x64_src="$SCRIPT_DIR/builtin/x86_64-windows/d3d9.dll"
+  d3d9_x64_fallback=0
+  if [ ! -f "$d3d9_x64_src" ] && [ -f "$SCRIPT_DIR/builtin/aarch64-windows/d3d9.dll" ]; then
+    d3d9_x64_src="$SCRIPT_DIR/builtin/aarch64-windows/d3d9.dll"
+    d3d9_x64_fallback=1
+  fi
+  if [ ! -f "$d3d9_x86_src" ] && [ ! -f "$d3d9_x64_src" ]; then
+    printf 'error: no builtin/{i386,x86_64,aarch64}-windows/d3d9.dll found in bundle %s\n' "$SCRIPT_DIR" >&2
+    exit 1
+  fi
+
+  d3d8_src=""
+  if [ "$D3D8_MODE" != "off" ]; then
+    if [ -f "$SCRIPT_DIR/builtin/i386-windows/d3d8.dll" ]; then
+      d3d8_src="$SCRIPT_DIR/builtin/i386-windows/d3d8.dll"
+    elif [ -f "$SCRIPT_DIR/pe/x86/d3d8.dll" ]; then
+      d3d8_src="$SCRIPT_DIR/pe/x86/d3d8.dll"
+    elif [ "$D3D8_MODE" = "on" ]; then
+      printf 'error: missing i386-windows d3d8.dll in bundle %s (requested --d3d8 on)\n' "$SCRIPT_DIR" >&2
+      exit 1
+    fi
+  fi
+
+  mkdir -p "$np_base/plugins" "$np_base/variants"
+  rm -rf -- "$np_dxmt9"
+  mkdir -p "$np_dxmt9/bridge"
+
+  for uarch in $np_unix_arches; do
+    udst="$np_dxmt9/bridge/${uarch}-unix"
+    mkdir -p "$udst"
+    so_tmp="$udst/winemetal_dxmt9.so.dxmt9_tmp.$$"
+    cp -f -- "$SCRIPT_DIR/unix/${uarch}-unix/winemetal_dxmt9.so" "$so_tmp"
+    codesign_if_macho "$so_tmp"
+    mv -f -- "$so_tmp" "$udst/winemetal_dxmt9.so"
+  done
+
+  for barch in $np_bridge_pe; do
+    mkdir -p "$np_dxmt9/bridge/$barch"
+    cp -f -- "$SCRIPT_DIR/builtin/$barch/winemetal_dxmt9.dll" "$np_dxmt9/bridge/$barch/winemetal_dxmt9.dll"
+  done
+
+  np_stage_pe=""
+  if [ -f "$d3d9_x86_src" ]; then
+    copy_pe_unstamped "$d3d9_x86_src" "$np_dxmt9/d3d9/i386-windows/d3d9.dll"
+    for dep in libc++.dll libunwind.dll; do
+      if [ -f "$SCRIPT_DIR/pe/x86/$dep" ]; then
+        cp -f -- "$SCRIPT_DIR/pe/x86/$dep" "$np_dxmt9/d3d9/i386-windows/$dep"
+      fi
+    done
+    np_stage_pe="${np_stage_pe:+$np_stage_pe }i386-windows"
+  fi
+  if [ -f "$d3d9_x64_src" ]; then
+    copy_pe_unstamped "$d3d9_x64_src" "$np_dxmt9/d3d9/x86_64-windows/d3d9.dll"
+    if [ "$d3d9_x64_fallback" -eq 0 ]; then
+      for dep in libc++.dll libunwind.dll; do
+        if [ -f "$SCRIPT_DIR/pe/x64/$dep" ]; then
+          cp -f -- "$SCRIPT_DIR/pe/x64/$dep" "$np_dxmt9/d3d9/x86_64-windows/$dep"
+        fi
+      done
+    fi
+    np_stage_pe="${np_stage_pe:+$np_stage_pe }x86_64-windows"
+  fi
+  if [ -n "$d3d8_src" ]; then
+    copy_pe_unstamped "$d3d8_src" "$np_dxmt9/d3d8/i386-windows/d3d8.dll"
+  fi
+
+  {
+    printf 'installed_from=%s\n' "$SCRIPT_DIR"
+    printf 'unix_arches=%s\n' "$np_unix_arches"
+    printf 'bridge_pe=%s\n' "$np_bridge_pe"
+    printf 'stage_pe=%s\n' "$np_stage_pe"
+  } > "$np_marker"
+  cp -f -- "$np_conf_src" "$np_plugin"
+  cp -f -- "$np_var_src" "$np_variant"
+  printf 'Installed dxmt9 NotProton plugin into %s (unix=%s bridge_pe=%s stage_pe=%s)\n' \
+    "$np_base" "$np_unix_arches" "$np_bridge_pe" "$np_stage_pe"
+  printf "Restart Steam, then enable 'dxmt9' under Game -> Properties -> Compatibility.\n"
+}
+
+uninstall_notproton_plugin() {
+  np_base="${NOTPROTON_DIR:-${HOME:-/tmp}/Library/Application Support/notproton}"
+  np_dxmt9="$np_base/dxmt9"
+  np_marker="$np_dxmt9/.dxmt9-notproton"
+  np_plugin="$np_base/plugins/dxmt9.conf"
+  np_variant="$np_base/variants/dxmt9-bridge.conf"
+
+  if [ -e "$np_dxmt9" ] && [ ! -f "$np_marker" ]; then
+    printf 'error: refusing to remove unmarked directory %s\n' "$np_dxmt9" >&2
+    exit 1
+  fi
+  rm -f -- "$np_plugin" "$np_variant"
+  if [ -d "$np_dxmt9" ]; then
+    rm -rf -- "$np_dxmt9"
+  fi
+  printf 'Uninstalled dxmt9 NotProton plugin from %s\n' "$np_base"
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --arch)
@@ -1906,6 +2084,15 @@ while [ $# -gt 0 ]; do
     --overlay-root)
       [ $# -ge 2 ] || { printf 'error: --overlay-root requires an argument\n' >&2; exit 2; }
       OVERLAY_ROOT="$2"
+      shift 2
+      ;;
+    --notproton)
+      NOTPROTON_MODE=1
+      shift
+      ;;
+    --notproton-dir)
+      [ $# -ge 2 ] || { printf 'error: --notproton-dir requires an argument\n' >&2; exit 2; }
+      NOTPROTON_DIR="$2"
       shift 2
       ;;
     --backup)
@@ -1978,6 +2165,24 @@ if [ -n "$FEX_X87" ]; then
       exit 2
       ;;
   esac
+fi
+
+if [ -n "$NOTPROTON_DIR" ] && [ "$NOTPROTON_MODE" -eq 0 ]; then
+  printf 'error: --notproton-dir requires --notproton\n' >&2
+  exit 2
+fi
+
+if [ "$NOTPROTON_MODE" -eq 1 ]; then
+  if [ -n "$GAME_DIR" ] || [ -n "$CROSSOVER_BOTTLE" ] || [ -n "$WINE_PREFIX" ]; then
+    printf 'error: --notproton cannot be combined with <game-dir>, --crossover, or --wine-prefix\n' >&2
+    exit 2
+  fi
+  if [ "$UNINSTALL" -eq 1 ]; then
+    uninstall_notproton_plugin
+  else
+    install_notproton_plugin
+  fi
+  exit 0
 fi
 
 if [ -n "$CROSSOVER_BOTTLE" ] && [ -n "$WINE_PREFIX" ]; then

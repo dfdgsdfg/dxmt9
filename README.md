@@ -125,6 +125,7 @@ results (CrossOver 26.3 and Gcenx Wine 11.16) are in
 | Heroic / Gcenx / stock WineHQ builds | Yes | Stripped `winemac.so` works via the zero-config `winehq-owned-layer` fallback (app-local x64 & x86 verified on unmodified Gcenx `Wine-Staging-macOS-latest-DXMT` `wine-11.16`) |
 | Self-built Wine with the macdrv symbol-export patch | Yes | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4 |
 | CrossOver (stable / 26.x) | Yes (`--crossover` overlay) | Verified on `26.3` (`26.3.0.39832`); app-local drop-in is blocked (`ntdll.so` rejects `MemoryWineLoadUnixLibByName`), so use `./install.sh --crossover "<BottleName>"` for a non-destructive `CX_ROOT` bottle overlay that leaves `CrossOver.app` unmodified |
+| [NotProton](https://github.com/NotProtonNot/NotProton) (Steam Play on macOS) | Yes (`--notproton` plugin) | Per-game Steam Compatibility toggles (`plugins/dxmt9.conf`) + zero-collision `variants/dxmt9-bridge.conf` on both Rosetta and FEX |
 
 The **app-local** lane also requires a Wine build that supports
 `MemoryWineLoadUnixLibByName`. Otherwise use the
@@ -138,6 +139,7 @@ Download the archive matching your Wine host architecture from
 - `dxmt9-<version>-arm64-wine.tar.gz` — Native ARM64 Wine (CrossOver Preview ARM64, Hadron, ARM64 / ARM64EC Wine)
 - `dxmt9-<version>-x86_64-wine.tar.gz` — x86_64 Wine under Rosetta 2 (Heroic / Gcenx / stock WineHQ, Sikarugir, CrossOver 26.x via `--crossover`, self-built x86_64 Wine)
 - `dxmt9-app-local-<version>.tar.gz` — All-in-one universal bundle (both unix providers + universal Mach-O + all PE architectures)
+- `dxmt9-<version>-notproton.tar.gz` / `.zip` — Standalone [NotProton](https://github.com/NotProtonNot/NotProton) Steam Play plugin package (`install-notproton.sh`)
 
 Extract the archive and run the bundled installer:
 
@@ -212,6 +214,35 @@ To remove the overlay and restore `cxbottle.conf` and system DLL backups:
 
 ```sh
 ./install.sh --crossover "<BottleName>" --uninstall
+```
+
+### NotProton per-game Steam plugin
+
+For [NotProton](https://github.com/NotProtonNot/NotProton) (Steam Play on macOS
+with CrossOver Rosetta or ARM64/FEX runners), `dxmt9` ships both a standalone
+NotProton plugin archive (`dxmt9-<version>-notproton.{tar.gz,zip}` →
+`install-notproton.sh`) and built-in `--notproton` support in `install.sh`:
+
+```sh
+# From a standard dxmt9 release archive:
+./install.sh --notproton
+# Or from a dedicated dxmt9-notproton archive:
+./install-notproton.sh
+```
+
+This installs `variants/dxmt9-bridge.conf` (adding only `winemetal_dxmt9.so` +
+builtin-stamped `winemetal_dxmt9.dll`, with zero CrossOver version pinning) and
+`plugins/dxmt9.conf` (unstamped native `d3d9.dll`, `libc++.dll`,
+`libunwind.dll`, and optional 32-bit `d3d8.dll`) into
+`~/Library/Application Support/notproton/`. Restart Steam and enable
+**dxmt9 → Enable dxmt9 Direct3D 9 → Metal 4** per game under
+**Library → [Game] → Properties → Compatibility** (optional Direct3D 8.1 shim
+and Fast Sync / VSync / `_pp` FP16 / float-emulation / MetalFX / HDR /
+pass-lowering / borderless knobs can be toggled per game; turning `dxmt9` off
+restores original runner DLLs automatically).
+
+```sh
+./install.sh --notproton --uninstall
 ```
 
 ### Verifying installation

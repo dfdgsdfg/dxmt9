@@ -281,6 +281,14 @@ jobs:
           fi
           cp -p LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md "dist/dxmt9-app-local-${tag}/"
 
+          scripts/run_python.sh scripts/tools/package_notproton.py \
+            --from-bundle "dist/dxmt9-app-local-${tag}" \
+            --require-d3d8 \
+            --version "$ver" \
+            --out "dist/dxmt9-${tag}-notproton" \
+            --tarball \
+            --zip
+
       - name: Create tarballs
         run: |
           tag="${{ steps.version.outputs.tag }}"
@@ -297,7 +305,8 @@ jobs:
           name: dxmt9-${{ steps.version.outputs.tag }}
           path: |
             dist/*.tar.gz
-            dist/*.tar.gz.sha256
+            dist/*.zip
+            dist/*.sha256
 
       - name: Publish GitHub Release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -311,5 +320,6 @@ jobs:
               --title "dxmt9 ${GITHUB_REF_NAME}" \
               --generate-notes \
               dist/*.tar.gz \
-              dist/*.tar.gz.sha256
+              dist/*.zip \
+              dist/*.sha256
           fi
