@@ -5,6 +5,77 @@ All notable changes to **dxmt9** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-31
+
+### Added
+- **NotProton per-game Steam plugin packaging & `--notproton` install mode
+  (`4ce862e41`)**: Added `packaging/notproton/{dxmt9.conf,dxmt9-bridge.conf,
+  install-notproton.sh,README.txt}`, `scripts/tools/package_notproton.py`,
+  `./install.sh --notproton`, `notproton/*.conf` inclusion in
+  `package_app_local.py`, and `.github/workflows/release.yml` publication of
+  `dxmt9-v0.3.1-notproton.{tar.gz,zip}`. Ships a zero-collision
+  `variants/dxmt9-bridge.conf` runner variant (`winemetal_dxmt9.so` +
+  Wine-builtin-stamped `winemetal_dxmt9.dll`) alongside unstamped native
+  `d3d9.dll` (plus `libc++.dll`/`libunwind.dll`), optional 32-bit `d3d8.dll`,
+  and per-game `DXMT9_*` choice knobs across CrossOver Rosetta and ARM64/FEX
+  runners.
+- **Untrusted TBDR pass scheduler with certified safety boundary (`232c2922b`,
+  `cf8b63e67`)**: Generalized `planShadowPassHoist` into a dependency-safe TBDR
+  pass scheduler separated from a certified safety boundary, runtime schedule
+  certification, `REORDER_END` trace framing, nondeterministic/refinement Lean 4
+  proofs, and `TbdrPassScheduleRefinement` TLA+ model checking.
+- **Triggered Perfetto capture, control plane, `xctrace` sidecar & MCP server
+  (`6dc8ed408`, `4e79375cd`)**: Added triggered capture rules, an `AF_UNIX`
+  control plane, an `xctrace` sidecar, and a trace-analysis MCP server.
+- **Lean 4 `dxmt9_cpp_header%` AST compiler & shared `FormalFsm`/`SeqId`
+  (`f900eb224`, `896d248aa`, `7586b7b4a`, `cf8b63e67`)**: Added declarative
+  Lean→C++23 AST/symbol-table header compilation, migrated 3 policy headers,
+  extracted `RenameRing` types and bounded planner loops, and introduced the
+  shared `FormalFsm<Model, EffectOps>` shell, `SeqId<Tag>`,
+  `PeDirectRingSlabLease` FSM, and typed TBDR clear decisions.
+- **Experiment harness ergonomics (`bf1760b0f`, `ab6de3f55`, `423da8807`)**:
+  Added macOS Desktop 1 auto-switching and Wine window foregrounding, automatic
+  SFIV result saving via the `X` key into `result.json`, and bounded/retried
+  3DMark06 autorun window dumps.
+
+### Changed
+- **DirectRing 32-slab pressure-tiered budget (`ab39e078b`, `ae77f2a5c`,
+  `61858f30a`, `e90032b9d`, `4cc4ed9b2`)**: Widened DirectRing slab tiers up to
+  32 slabs behind Lean-bound constants, added pressure-tiered VA budgeting with
+  tier-overshoot protection, filtered one-shot dynamic probes, dropped the
+  phantom `+1` retirement stamp, and encapsulated the slab lease boundary.
+- **MANAGED partial GPU patch overlay (`eaf78ae4e`, `843e2ee7a`, `38e92579d`)**:
+  Chained `MANAGED` partial GPU patches via a bounded FIFO overlay ordered by
+  `SharedCommandRing` sequence ID, with zero-copy sealing for single-span
+  patches.
+- **TBDR subpass fusion, query & residency optimizations (`add740157`,
+  `aefa60900`, `c3fd96e2e`, `cf0c5b089`, `0a6bd15d6`, `88a2d56e4`)**: Unlocked
+  in-order UMA UP and pure buffer-upload subpass fusion, proved
+  `float4(v0.xyz, 1)` VS transforms and per-slot fusion pre-filtering, pooled
+  `readbackSurface` staging buffers, elided static residency churn,
+  pre-published query chunks, elided zero-work `EVENT` CBs, suppressed
+  CPU-bound prefix cuts, and unified deferred-CB timeout policy.
+- **Documentation & rules consolidation (`f2aaac6da`, `1b40055ed`, `877654fa0`,
+  `903dbaaab`)**: Consolidated formal/verification specs and rules onto the live
+  `formal/` topology, `R-VERIF-22.5`–`22.12`, six-stage red-first/fuzz workflow
+  (`R-VERIF-1.9`), and cohesion/boundary-isolated testing rules.
+
+### Fixed
+- **Adversarial P0/P1/P2 correctness & concurrency fixes (`3f96cf153`,
+  `81485fde3`, `5540b3934`, `8302ed8c8`, `c0c0b070a`, `bf1fe67ca`,
+  `f7de328ce`)**: Fixed memory safety, patch ordering, zero-work and Dekker
+  races, shutdown and single-flight stop races, occlusion dead-draw skipping,
+  atomic waterline updates, H7 fast path, MCP SQL validator bypass, inline
+  `DXMT9_CONFIG` parsing, trigger semantics, multi-fire tracking, fallback
+  query sequence clearing, spin backoff, and Pool boundary encapsulation.
+- **TBDR fusion, `CppExtract.lean` TCB & FSM hardening (`13490f917`,
+  `8218319c6`)**: Closed subpass-fusion inverted-tail, `NullRt` handle erasure,
+  `RS_CULL_MODE` dead-draw divergence, and `hasInPassClear` safety gaps; hardened
+  `CppExtract.lean` literal/signed/default/fold codegen,
+  `PeDirectRingSlabLease` FSM invariants, and Pilot 1/2 differential oracles;
+  hardened archive compaction and ignored root-level `default.profraw`
+  (`7c2342c45`).
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
