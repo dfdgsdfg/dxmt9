@@ -10,6 +10,7 @@
 
 namespace dxmt9::util::generated {
 
+// @lean-extracted-type: Dxmt9Semantics.ConfigPrecedence.KeyNamespace
 enum class ConfigKeyNamespace : std::uint8_t {
   D3d9 = 0u,
   Dxmt9 = 1u,
@@ -96,6 +97,7 @@ enum class ConfigKeyNamespace : std::uint8_t {
 // F-CFG-1.3 / F-CORE-5.1..5.3 / F-BACK-7.1: App Detection & Compat Guards
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.ConfigPrecedence.AppProfileId
 enum class AppProfileId : std::uint8_t {
   None = 0u,
   GtaSa = 1u,
@@ -161,6 +163,7 @@ enum class AppProfileId : std::uint8_t {
   return ((((((enabled) && ((!(isDynamic))))) && (isWriteOnly))) && ((!(isShared))));
 }
 
+// @lean-extracted-type: Dxmt9Semantics.ConfigPrecedence.DepthAliasBucket
 enum class DepthAliasBucket : std::uint8_t {
   None = 0u,
   Depth16 = 1u,
@@ -198,6 +201,7 @@ enum class DepthAliasBucket : std::uint8_t {
 // F-CFG-1.4: DXVK D3D9 Compatibility Policy Predicates
 // ============================================================================
 
+// @lean-extracted-type: Dxmt9Semantics.ConfigPrecedence.FloatEmulationMode
 enum class FloatEmulationMode : std::uint8_t {
   Auto = 0u,
   Strict = 1u,

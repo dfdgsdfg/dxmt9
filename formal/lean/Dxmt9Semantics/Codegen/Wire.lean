@@ -86,202 +86,73 @@ def emitLockFlagsHeader : String :=
         let pol := bufferLockSanitizePolicyAt ⟨idx, h⟩
         s!"    {pol.clearMask}u,"
       else ""
-  joinLines <|
-    banner "formal/lean/Dxmt9Semantics/StateFormatSemantics.lean (R-VERIF-20.4..20.7)" ++
-    [ ""
-    , "#include <array>"
-    , "#include <cstdint>"
-    , ""
-    , "namespace dxmt9::d3d9::generated {"
-    , ""
-    , "enum class BufferLockIntent : std::uint8_t {"
-    , "  ReadOnly = 0u,"
-    , "  NoOverwrite = 1u,"
-    , "  Discard = 2u,"
-    , "  SyncWrite = 3u,"
-    , "};"
-    , ""
-    , "struct LockFlagTableEntry {"
-    , "  std::uint32_t clearMask;"
-    , "  BufferLockIntent intent;"
-    , "  bool requiresHazardFlush;"
-    , "  bool coreDiscard;"
-    , "  bool coreNoOverwrite;"
-    , "  bool coreReadOnly;"
-    , "};"
-    , ""
-    , "struct SurfaceLockDiscardPolicyEntry {"
-    , "  bool rejectInvalidCall;"
-    , "  bool clearDiscard;"
-    , "};"
-    , ""
-    , "// Maps raw D3DLOCK_* bitmask subset {READONLY(0x10), NOOVERWRITE(0x1000),"
-    , "// DISCARD(0x2000), DONOTWAIT(0x4000)} to a 4-bit Fin 16 table index."
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.d3d9LockFlagTableIndex
+  let lutBlock : String :=
+    joinLines <|
+      [ "inline constexpr std::array<LockFlagTableEntry, 16> kD3d9LockFlagTable = {{" ] ++
+      entries ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<SurfaceLockDiscardPolicyEntry, 64> kD3d9SurfaceLockDiscardTable = {{" ] ++
+      surfaceDiscardEntries ++
+      [ "}};"
+      , ""
+      , "inline constexpr std::array<std::uint32_t, 128> kD3d9BufferLockSanitizeClearMaskTable = {{" ] ++
+      bufferSanitizeEntries ++
+      [ "}};" ]
+  dxmt9_cpp_header%
+    namespace "dxmt9::d3d9::generated"
+    source "formal/lean/Dxmt9Semantics/StateFormatSemantics.lean (R-VERIF-20.4..20.7)"
+    includes ("<array>")
+    {
+      export_enum Dxmt9Semantics.StateFormat.BufferLockIntent as "BufferLockIntent"
+      verbatim "struct LockFlagTableEntry {\n  std::uint32_t clearMask;\n  BufferLockIntent intent;\n  bool requiresHazardFlush;\n  bool coreDiscard;\n  bool coreNoOverwrite;\n  bool coreReadOnly;\n};"
+      verbatim "struct SurfaceLockDiscardPolicyEntry {\n  bool rejectInvalidCall;\n  bool clearDiscard;\n};"
+      verbatim "// Maps raw D3DLOCK_* bitmask subset {READONLY(0x10), NOOVERWRITE(0x1000),\n// DISCARD(0x2000), DONOTWAIT(0x4000)} to a 4-bit Fin 16 table index."
+      export_fn Dxmt9Semantics.StateFormat.d3d9LockFlagTableIndex
         as "d3d9LockFlagTableIndex" (rawFlags : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic,"
-    , "// isFullExtent) to a 6-bit Fin 64 table index (R-VERIF-20.5)."
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.d3d9SurfaceLockDiscardTableIndex
+      verbatim "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, poolIsDefault, isDynamic,\n// isFullExtent) to a 6-bit Fin 64 table index (R-VERIF-20.5)."
+      export_fn Dxmt9Semantics.StateFormat.d3d9SurfaceLockDiscardTableIndex
         as "d3d9SurfaceLockDiscardTableIndex"
         (hasDiscard : "bool", hasReadOnly : "bool", hasNoOverwrite : "bool",
          poolIsDefault : "bool", isDynamic : "bool", isFullExtent : "bool") -> "std::uint32_t"
-    , ""
-    , "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, hasDoNotWait, poolIsDefault,"
-    , "// isDynamic, allowDiscard) to a 7-bit Fin 128 table index (R-VERIF-20.6)."
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.d3d9BufferLockSanitizeTableIndex
+      verbatim "// Maps (hasDiscard, hasReadOnly, hasNoOverwrite, hasDoNotWait, poolIsDefault,\n// isDynamic, allowDiscard) to a 7-bit Fin 128 table index (R-VERIF-20.6)."
+      export_fn Dxmt9Semantics.StateFormat.d3d9BufferLockSanitizeTableIndex
         as "d3d9BufferLockSanitizeTableIndex"
         (hasDiscard : "bool", hasReadOnly : "bool", hasNoOverwrite : "bool",
          hasDoNotWait : "bool", poolIsDefault : "bool", isDynamic : "bool",
          allowDiscard : "bool") -> "std::uint32_t"
-    , ""
-    , "// Proved D3DPOOL_DEFAULT texture/volume lockability gate (R-VERIF-20.7)."
-    , dxmt9_cpp_fn% Dxmt9Semantics.StateFormat.semD3d9DefaultPoolTextureLockAllowed
+      verbatim "// Proved D3DPOOL_DEFAULT texture/volume lockability gate (R-VERIF-20.7)."
+      export_fn Dxmt9Semantics.StateFormat.semD3d9DefaultPoolTextureLockAllowed
         as "defaultPoolTextureLockAllowed"
         (isExtended : "bool", poolIsDefault : "bool", isDynamic : "bool") -> "bool"
-    , ""
-    , "inline constexpr std::array<LockFlagTableEntry, 16> kD3d9LockFlagTable = {{"
-    ] ++ entries ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<SurfaceLockDiscardPolicyEntry, 64> kD3d9SurfaceLockDiscardTable = {{"
-    ] ++ surfaceDiscardEntries ++
-    [ "}};"
-    , ""
-    , "inline constexpr std::array<std::uint32_t, 128> kD3d9BufferLockSanitizeClearMaskTable = {{"
-    ] ++ bufferSanitizeEntries ++
-    [ "}};"
-    , ""
-    , "// ============================================================================"
-    , "// Stage 1-B1: SubresourceLockFsm & Tagged BufferBackingMode (SSOT)"
-    , "// ============================================================================"
-    , ""
-    , "enum class SubresourceLockTag : std::uint8_t {"
-    , "  Idle = 0u,"
-    , "  BridgeLocked = 1u,"
-    , "  UmaLocked = 2u,"
-    , "  UserMemoryLocked = 3u,"
-    , "  DcActive = 4u,"
-    , "};"
-    , ""
-    , "enum class PeSubresourceKind : std::uint8_t {"
-    , "  Texture2D = 0u,"
-    , "  CubeFace = 1u,"
-    , "  Texture2DSurface = 2u,"
-    , "  CubeSurface = 3u,"
-    , "  StandaloneSurface = 4u,"
-    , "};"
-    , ""
-    , "enum class PeSubresourceLockRoute : std::uint8_t {"
-    , "  Reject = 0u,"
-    , "  UserMemory = 1u,"
-    , "  TryUmaFastPath = 2u,"
-    , "  Bridge = 3u,"
-    , "};"
-    , ""
-    , "enum class PeSubresourceFlushKind : std::uint8_t {"
-    , "  None = 0u,"
-    , "  FullRecorderFlush = 1u,"
-    , "  TextureHazardFlush = 2u,"
-    , "  SurfaceHazardFlush = 3u,"
-    , "};"
-    , ""
-    , "enum class PeSubresourceUnlockRoute : std::uint8_t {"
-    , "  RejectInvalidCall = 0u,"
-    , "  NoopOk = 1u,"
-    , "  UserMemory = 2u,"
-    , "  UmaCommit = 3u,"
-    , "  Bridge = 4u,"
-    , "};"
-    , ""
-    , "struct PeSubresourceLockPlan {"
-    , "  bool rejectInvalidCall = false;"
-    , "  std::uint32_t effectiveFlags = 0u;"
-    , "  PeSubresourceLockRoute route = PeSubresourceLockRoute::Reject;"
-    , "  PeSubresourceFlushKind bridgeFlush = PeSubresourceFlushKind::None;"
-    , "  bool clearPendingUmaSync = false;"
-    , "};"
-    , ""
-    , "struct PeSubresourceUnlockPlan {"
-    , "  PeSubresourceUnlockRoute route = PeSubresourceUnlockRoute::RejectInvalidCall;"
-    , "  PeSubresourceFlushKind bridgeFlush = PeSubresourceFlushKind::None;"
-    , "  bool markAutogenDirty = false;"
-    , "  bool acceptRedundantBridgeInvalidCallAsOk = false;"
-    , "  SubresourceLockTag nextStateOnFailure = SubresourceLockTag::Idle;"
-    , "};"
-    , ""
-    , "enum class PeBufferLockMode : std::uint8_t {"
-    , "  None = 0u,"
-    , "  ReadonlyCache = 1u,"
-    , "  DirectRing = 2u,"
-    , "  StagedDynamic = 3u,"
-    , "  SyncBackend = 4u,"
-    , "  DynamicMirror = 5u,"
-    , "};"
-    , ""
-    , "enum class PeDirectRingLockAction : std::uint8_t {"
-    , "  None = 0u,"
-    , "  ReadActiveSlab = 1u,"
-    , "  WriteActiveSlabNoOverwrite = 2u,"
-    , "  RotateRetiredSlabDiscard = 3u,"
-    , "  RotateRetiredSlabSyncWrite = 4u,"
-    , "};"
-    , ""
-    , "struct PeDynamicMirrorLockPlan {"
-    , "  bool useMirror = false;"
-    , "  bool writable = false;"
-    , "  bool uploadOnUnlock = false;"
-    , "  bool fullRenameOnUnlock = false;"
-    , "  bool restrictMappedToLockRange = false;"
-    , "};"
-    , ""
-    , "enum class ProviderBufferLockMode : std::uint8_t {"
-    , "  None = 0u,"
-    , "  DrawTimeUpload = 1u,"
-    , "  DirectUmaManaged = 2u,"
-    , "  ManagedPartialPatch = 3u,"
-    , "  CoreBacked = 4u,"
-    , "};"
-    , ""
-    , "enum class ProviderBufferReadSource : std::uint8_t {"
-    , "  DrawTimeUpload = 0u,"
-    , "  ManagedPartialPatch = 1u,"
-    , "  DirectUmaManaged = 2u,"
-    , "  ManagedGpuReadback = 3u,"
-    , "  DynamicSeedAndStorage = 4u,"
-    , "  CoreStorageOrTempLock = 5u,"
-    , "};"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.isSurfaceKind
+      raw_expr lutBlock
+
+      heading "Stage 1-B1: SubresourceLockFsm & Tagged BufferBackingMode (SSOT)"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag as "SubresourceLockTag"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind as "PeSubresourceKind"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockRoute as "PeSubresourceLockRoute"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind as "PeSubresourceFlushKind"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockRoute as "PeSubresourceUnlockRoute"
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockPlan as "PeSubresourceLockPlan"
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockPlan as "PeSubresourceUnlockPlan"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeBufferLockMode as "PeBufferLockMode"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction as "PeDirectRingLockAction"
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeDynamicMirrorLockPlan as "PeDynamicMirrorLockPlan"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode as "ProviderBufferLockMode"
+      export_enum Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource as "ProviderBufferReadSource"
+
+      export_fn Dxmt9Semantics.SubresourceLockFsm.isSurfaceKind
         as "isPeSubresourceSurfaceKind"
         (kind : "PeSubresourceKind") -> "bool"
-        ctors (Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2D => "PeSubresourceKind::Texture2D",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeFace => "PeSubresourceKind::CubeFace",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2DSurface => "PeSubresourceKind::Texture2DSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeSurface => "PeSubresourceKind::CubeSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.standaloneSurface => "PeSubresourceKind::StandaloneSurface")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.isTextureOwnedKind
+      export_fn Dxmt9Semantics.SubresourceLockFsm.isTextureOwnedKind
         as "isPeSubresourceTextureOwnedKind"
         (kind : "PeSubresourceKind") -> "bool"
-        ctors (Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2D => "PeSubresourceKind::Texture2D",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeFace => "PeSubresourceKind::CubeFace",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2DSurface => "PeSubresourceKind::Texture2DSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeSurface => "PeSubresourceKind::CubeSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.standaloneSurface => "PeSubresourceKind::StandaloneSurface")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.applyInitialManagedLockRule
+      export_fn Dxmt9Semantics.SubresourceLockFsm.applyInitialManagedLockRule
         as "applyInitialManagedLockRule"
         (kind : "PeSubresourceKind", haveDesc : "bool", written : "bool",
          isFullExtent : "bool", pool : "std::uint32_t", flags : "std::uint32_t",
          writableInitialManagedLock : "bool") -> "std::uint32_t"
-        ctors (Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2D => "PeSubresourceKind::Texture2D",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeFace => "PeSubresourceKind::CubeFace",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2DSurface => "PeSubresourceKind::Texture2DSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeSurface => "PeSubresourceKind::CubeSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.standaloneSurface => "PeSubresourceKind::StandaloneSurface")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceLock
+      export_fn Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceLock
         as "planPeSubresourceLock"
         (kind : "PeSubresourceKind", curState : "SubresourceLockTag",
          hasUserMemory : "bool", hasWireObject : "bool", haveDesc : "bool",
@@ -291,223 +162,102 @@ def emitLockFlagsHeader : String :=
          written : "bool", allowUmaFastPath : "bool",
          writableInitialManagedLock : "bool", hasPendingUmaUpload : "bool",
          umaUploadCompleted : "bool") -> "PeSubresourceLockPlan"
-        using (Dxmt9Semantics.SubresourceLockFsm.isSurfaceKind => "isPeSubresourceSurfaceKind",
-               Dxmt9Semantics.SubresourceLockFsm.isTextureOwnedKind => "isPeSubresourceTextureOwnedKind",
-               Dxmt9Semantics.SubresourceLockFsm.applyInitialManagedLockRule => "applyInitialManagedLockRule")
-        ctors (Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.idle => "SubresourceLockTag::Idle",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.bridgeLocked => "SubresourceLockTag::BridgeLocked",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.umaLocked => "SubresourceLockTag::UmaLocked",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.userMemoryLocked => "SubresourceLockTag::UserMemoryLocked",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.dcActive => "SubresourceLockTag::DcActive",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2D => "PeSubresourceKind::Texture2D",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeFace => "PeSubresourceKind::CubeFace",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2DSurface => "PeSubresourceKind::Texture2DSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeSurface => "PeSubresourceKind::CubeSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.standaloneSurface => "PeSubresourceKind::StandaloneSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockRoute.reject => "PeSubresourceLockRoute::Reject",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockRoute.userMemory => "PeSubresourceLockRoute::UserMemory",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockRoute.tryUmaFastPath => "PeSubresourceLockRoute::TryUmaFastPath",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockRoute.bridge => "PeSubresourceLockRoute::Bridge",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.none => "PeSubresourceFlushKind::None",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.fullRecorderFlush => "PeSubresourceFlushKind::FullRecorderFlush",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.textureHazardFlush => "PeSubresourceFlushKind::TextureHazardFlush",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.surfaceHazardFlush => "PeSubresourceFlushKind::SurfaceHazardFlush")
-        structs (Dxmt9Semantics.SubresourceLockFsm.PeSubresourceLockPlan.mk => "PeSubresourceLockPlan"
-                   ["bool", "std::uint32_t", "PeSubresourceLockRoute", "PeSubresourceFlushKind", "bool"])
-        default "PeSubresourceLockPlan{}"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceUnlock
+      export_fn Dxmt9Semantics.SubresourceLockFsm.planPeSubresourceUnlock
         as "planPeSubresourceUnlock"
         (kind : "PeSubresourceKind", curState : "SubresourceLockTag",
          hasUserMemory : "bool", isLevel0 : "bool", lockFlags : "std::uint32_t",
          pool : "std::uint32_t", useSurfaceHazardFlush : "bool") -> "PeSubresourceUnlockPlan"
-        using (Dxmt9Semantics.SubresourceLockFsm.isTextureOwnedKind => "isPeSubresourceTextureOwnedKind")
-        ctors (Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.idle => "SubresourceLockTag::Idle",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.bridgeLocked => "SubresourceLockTag::BridgeLocked",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.umaLocked => "SubresourceLockTag::UmaLocked",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.userMemoryLocked => "SubresourceLockTag::UserMemoryLocked",
-               Dxmt9Semantics.SubresourceLockFsm.SubresourceLockTag.dcActive => "SubresourceLockTag::DcActive",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2D => "PeSubresourceKind::Texture2D",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeFace => "PeSubresourceKind::CubeFace",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.texture2DSurface => "PeSubresourceKind::Texture2DSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.cubeSurface => "PeSubresourceKind::CubeSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceKind.standaloneSurface => "PeSubresourceKind::StandaloneSurface",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockRoute.rejectInvalidCall => "PeSubresourceUnlockRoute::RejectInvalidCall",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockRoute.noopOk => "PeSubresourceUnlockRoute::NoopOk",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockRoute.userMemory => "PeSubresourceUnlockRoute::UserMemory",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockRoute.umaCommit => "PeSubresourceUnlockRoute::UmaCommit",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockRoute.bridge => "PeSubresourceUnlockRoute::Bridge",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.none => "PeSubresourceFlushKind::None",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.fullRecorderFlush => "PeSubresourceFlushKind::FullRecorderFlush",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.textureHazardFlush => "PeSubresourceFlushKind::TextureHazardFlush",
-               Dxmt9Semantics.SubresourceLockFsm.PeSubresourceFlushKind.surfaceHazardFlush => "PeSubresourceFlushKind::SurfaceHazardFlush")
-        structs (Dxmt9Semantics.SubresourceLockFsm.PeSubresourceUnlockPlan.mk => "PeSubresourceUnlockPlan"
-                   ["PeSubresourceUnlockRoute", "PeSubresourceFlushKind", "bool", "bool", "SubresourceLockTag"])
-        default "PeSubresourceUnlockPlan{}"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.isWriteDirtySubresourceLock
+      export_fn Dxmt9Semantics.SubresourceLockFsm.isWriteDirtySubresourceLock
         as "isWriteDirtySubresourceLock"
         (flags : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.subresourceSliceForLevel
+      export_fn Dxmt9Semantics.SubresourceLockFsm.subresourceSliceForLevel
         as "subresourceSliceForLevel"
         (isCube : "bool", level : "std::uint32_t", levels : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.subresourceMipForLevel
+      export_fn Dxmt9Semantics.SubresourceLockFsm.subresourceMipForLevel
         as "subresourceMipForLevel"
         (isCube : "bool", level : "std::uint32_t", levels : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.canUseDeferredSubresourceBacking
+      export_fn Dxmt9Semantics.SubresourceLockFsm.canUseDeferredSubresourceBacking
         as "canUseDeferredSubresourceBacking"
         (wow64 : "bool", isReadOnly : "bool", isFullRect : "bool",
          hasOwnerTex : "bool", palettized : "bool", sharedOpened : "bool",
          everAdmitted : "bool", isRtOrDs : "bool", levelLt64 : "bool",
          levelWritten : "bool", promoted : "bool", allocated : "bool",
          requiresShadow : "bool") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planProviderBufferUnlockDrain
+      export_fn Dxmt9Semantics.SubresourceLockFsm.planProviderBufferUnlockDrain
         as "planProviderBufferUnlockDrain"
         (mode : "ProviderBufferLockMode", lastLockSucceeded : "bool",
          lastLockReadOnly : "bool", pool : "std::uint32_t",
          usage : "std::uint32_t", lockFlags : "std::uint32_t",
          hasBackend : "bool") -> "bool"
-        ctors (Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.none => "ProviderBufferLockMode::None",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.drawTimeUpload => "ProviderBufferLockMode::DrawTimeUpload",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.directUmaManaged => "ProviderBufferLockMode::DirectUmaManaged",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.managedPartialPatch => "ProviderBufferLockMode::ManagedPartialPatch",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.coreBacked => "ProviderBufferLockMode::CoreBacked")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd
+      export_fn Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd
         as "clampedRangeEnd"
         (off : "std::uint32_t", size : "std::uint32_t", bufSize : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.advancePeBufferValidEnd
+      export_fn Dxmt9Semantics.SubresourceLockFsm.advancePeBufferValidEnd
         as "advancePeBufferValidEnd"
         (prevValidEnd : "std::uint32_t", off : "std::uint32_t", size : "std::uint32_t",
          bufSize : "std::uint32_t", isDiscard : "bool") -> "std::uint32_t"
-        using (Dxmt9Semantics.SubresourceLockFsm.clampedRangeEnd => "clampedRangeEnd")
-    , ""
-    , s!"inline constexpr std::uint32_t kPeDirectRingWarmupWrites = {Dxmt9Semantics.SubresourceLockFsm.kPeDirectRingWarmupWrites}u;"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.shouldProbePeDirectRing
+      export_const Dxmt9Semantics.SubresourceLockFsm.kPeDirectRingWarmupWrites
+        as "kPeDirectRingWarmupWrites" : "std::uint32_t"
+      export_fn Dxmt9Semantics.SubresourceLockFsm.shouldProbePeDirectRing
         as "shouldProbePeDirectRing"
         (alreadyProbed : "bool", sanitizedLockFlags : "std::uint32_t",
          priorWritableLocks : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDirectRingLock
+      export_fn Dxmt9Semantics.SubresourceLockFsm.planPeDirectRingLock
         as "planPeDirectRingLock"
         (pool : "std::uint32_t", usage : "std::uint32_t", sizeOk : "bool",
          ringEnabled : "bool", ringActive : "bool",
          sanitizedLockFlags : "std::uint32_t") -> "PeDirectRingLockAction"
-        ctors (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.none => "PeDirectRingLockAction::None",
-               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.readActiveSlab => "PeDirectRingLockAction::ReadActiveSlab",
-               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.writeActiveSlabNoOverwrite => "PeDirectRingLockAction::WriteActiveSlabNoOverwrite",
-               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.rotateRetiredSlabDiscard => "PeDirectRingLockAction::RotateRetiredSlabDiscard",
-               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLockAction.rotateRetiredSlabSyncWrite => "PeDirectRingLockAction::RotateRetiredSlabSyncWrite")
-        default "PeDirectRingLockAction::None"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.directRingOutgoingSlabStampSeq
+      export_fn Dxmt9Semantics.SubresourceLockFsm.directRingOutgoingSlabStampSeq
         as "directRingOutgoingSlabStampSeq"
         (prevLastUse : "std::uint64_t", curProducerSeq : "std::uint64_t",
-         referencedInOpenChunk : "bool", lastCommitUsedSharedRing : "bool") -> "std::uint64_t"
-        wide64
-    , ""
-    , "// Pilot 2: Pure PeDirectRingSlabLease FSM types & step (R-VERIF-22.5..22.7)."
-    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState
+         referencedInOpenChunk : "bool", lastCommitUsedSharedRing : "bool") -> "std::uint64_t" wide64
+
+      verbatim "// Pilot 2: Pure PeDirectRingSlabLease FSM types & step (R-VERIF-22.5..22.7, 22.10)."
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState
         as "PeDirectRingLeaseState"
-        (priorWritableLocks : "std::uint32_t" = "0u",
-         slabCount : "std::uint32_t" = "0u",
-         slabSize : "std::uint32_t" = "0u",
-         activeSlab : "std::uint32_t" = "0u",
-         activeSlabSwitchSeq : "std::uint64_t" = "0ull")
-    , ""
-    , dxmt9_cpp_enum% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag
+        (activeSlabSwitchSeq : "std::uint64_t" = "0ull")
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag
         as "PeDirectRingLeaseEventTag"
-    , ""
-    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEvent
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEvent
         as "PeDirectRingLeaseEvent"
-        (tag : "PeDirectRingLeaseEventTag" = "PeDirectRingLeaseEventTag::MarkProbed",
-         slabCount : "std::uint32_t" = "0u",
-         slabSize : "std::uint32_t" = "0u",
-         requestedActiveSlab : "std::uint32_t" = "0u",
-         minSize : "std::uint32_t" = "0u",
-         prevSlotSeq : "std::uint64_t" = "0ull",
+        (prevSlotSeq : "std::uint64_t" = "0ull",
          producerSeq : "std::uint64_t" = "0ull",
-         newSlab : "std::uint32_t" = "0u",
          switchChunkSeq : "std::uint64_t" = "0ull")
-    , ""
-    , dxmt9_cpp_enum% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag
+      export_enum Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag
         as "PeDirectRingLeaseEffectTag"
-    , ""
-    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect
         as "PeDirectRingLeaseEffect"
-        (tag : "PeDirectRingLeaseEffectTag" = "PeDirectRingLeaseEffectTag::None",
-         slabIndex : "std::uint32_t" = "0u",
-         stampSeq : "std::uint64_t" = "0ull")
-    , ""
-    , dxmt9_cpp_struct% Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult
+        (stampSeq : "std::uint64_t" = "0ull")
+      export_struct Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult
         as "PeDirectRingLeaseStepResult"
-        types (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState => "PeDirectRingLeaseState",
-               Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect => "PeDirectRingLeaseEffect")
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease
+      export_fn Dxmt9Semantics.SubresourceLockFsm.stepPeDirectRingLease
         as "stepPeDirectRingLease"
         (st : "const PeDirectRingLeaseState&",
-         ev : "const PeDirectRingLeaseEvent&") -> "PeDirectRingLeaseStepResult"
-        auto_enums (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEventTag => "PeDirectRingLeaseEventTag",
-                    Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffectTag => "PeDirectRingLeaseEffectTag")
-        auto_structs (Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseState => "PeDirectRingLeaseState"
-                        ["bool", "bool", "bool", "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint32_t", "std::uint64_t"],
-                      Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseEffect => "PeDirectRingLeaseEffect"
-                        ["", "std::uint32_t", "std::uint64_t"],
-                      Dxmt9Semantics.SubresourceLockFsm.PeDirectRingLeaseStepResult => "PeDirectRingLeaseStepResult")
-        using (Dxmt9Semantics.SubresourceLockFsm.directRingOutgoingSlabStampSeq => "directRingOutgoingSlabStampSeq")
-        wide64
-        default "PeDirectRingLeaseStepResult{}"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
+         ev : "const PeDirectRingLeaseEvent&") -> "PeDirectRingLeaseStepResult" wide64
+
+      export_fn Dxmt9Semantics.SubresourceLockFsm.planPeDynamicMirrorLock
         as "planPeDynamicMirrorLock"
         (alreadyMirrored : "bool", pool : "std::uint32_t", usage : "std::uint32_t",
          sizeOk : "bool", sharedUploadReady : "bool",
          sanitizedLockFlags : "std::uint32_t") -> "PeDynamicMirrorLockPlan"
-        structs (Dxmt9Semantics.SubresourceLockFsm.PeDynamicMirrorLockPlan.mk => "PeDynamicMirrorLockPlan"
-                   ["bool", "bool", "bool", "bool", "bool"])
-        default "PeDynamicMirrorLockPlan{}"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.peStagedUploadFlushRequired
+      export_fn Dxmt9Semantics.SubresourceLockFsm.peStagedUploadFlushRequired
         as "peStagedUploadFlushRequired"
         (stagedRangeCount : "std::uint32_t", needConsumerAdvance : "bool",
          chunkHasInStreamUploadCommit : "bool") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes
+      export_fn Dxmt9Semantics.SubresourceLockFsm.peStagedUploadAllocBytes
         as "peStagedUploadAllocBytes"
         (size : "std::uint32_t", ringCapacity : "std::uint32_t") -> "std::uint32_t"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.peUploadSliceInBounds
+      export_fn Dxmt9Semantics.SubresourceLockFsm.peUploadSliceInBounds
         as "peUploadSliceInBounds"
         (srcOffset : "std::uint32_t", size : "std::uint32_t",
          boundCapacity : "std::uint32_t") -> "bool"
-    , ""
-    , dxmt9_cpp_fn% Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
+      export_fn Dxmt9Semantics.SubresourceLockFsm.planProviderBufferReadSource
         as "planProviderBufferReadSource"
         (mode : "ProviderBufferLockMode", pool : "std::uint32_t",
          usage : "std::uint32_t", coreLocked : "bool",
          hasCpuStorage : "bool") -> "ProviderBufferReadSource"
-        ctors (Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.none => "ProviderBufferLockMode::None",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.drawTimeUpload => "ProviderBufferLockMode::DrawTimeUpload",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.directUmaManaged => "ProviderBufferLockMode::DirectUmaManaged",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.managedPartialPatch => "ProviderBufferLockMode::ManagedPartialPatch",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferLockMode.coreBacked => "ProviderBufferLockMode::CoreBacked",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource.drawTimeUpload => "ProviderBufferReadSource::DrawTimeUpload",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource.managedPartialPatch => "ProviderBufferReadSource::ManagedPartialPatch",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource.directUmaManaged => "ProviderBufferReadSource::DirectUmaManaged",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource.managedGpuReadback => "ProviderBufferReadSource::ManagedGpuReadback",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource.dynamicSeedAndStorage => "ProviderBufferReadSource::DynamicSeedAndStorage",
-               Dxmt9Semantics.SubresourceLockFsm.ProviderBufferReadSource.coreStorageOrTempLock => "ProviderBufferReadSource::CoreStorageOrTempLock")
         default "ProviderBufferReadSource::CoreStorageOrTempLock"
-    , ""
-    , "}  // namespace dxmt9::d3d9::generated"
-    ]
+    }
 
 
 -- ============================================================================

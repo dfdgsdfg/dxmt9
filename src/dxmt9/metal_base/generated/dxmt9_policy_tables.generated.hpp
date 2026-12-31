@@ -10,6 +10,7 @@
 namespace dxmt9::convert::generated {
 
 // W1.4: Unified resource retirement predicates (Dxmt9Lifetime.Lifetime).
+
 // @lean-extracted: Dxmt9Lifetime.isResourceRetired
 [[nodiscard]] inline constexpr bool isResourceRetired(std::uint64_t lastUsedSeqId, std::uint64_t completedSeqId, bool replayResident) noexcept {
   return ((((lastUsedSeqId) <= (completedSeqId))) && ((!(replayResident))));
@@ -139,7 +140,8 @@ inline constexpr std::uint32_t kReadbackStagingMaxSlots = 4u;
   return ((isDiscard) && (referencedInPendingChunk));
 }
 
-// Pilot 1: Kernel-derived RenameRing types & bounded scans (R-VERIF-22.5, 22.6).
+// Pilot 1: Kernel-derived RenameRing types & bounded scans (R-VERIF-22.5, 22.6, 22.10).
+
 // @lean-extracted-type: Dxmt9Rings.RenameRing.BufferBackingSelection
 enum class BufferBackingSelection : std::uint8_t {
   ActiveIdle = 0u,
@@ -168,7 +170,6 @@ struct RenameSlotChoice {
     return ([&]() constexpr noexcept { auto fold_acc_1 = RenameSlotChoice{BufferBackingSelection::Fresh, static_cast<std::uint32_t>(static_cast<std::uint64_t>((slots).size()))}; const std::uint64_t fold_n_1 = static_cast<std::uint64_t>(static_cast<std::uint64_t>((slots).size())); for (std::uint64_t fold_i_1 = 0ull; fold_i_1 < fold_n_1; ++fold_i_1) { fold_acc_1 = ([&]() constexpr noexcept { const auto i_2 = fold_i_1; return (((((fold_acc_1).selection) != (BufferBackingSelection::Fresh))) ? (fold_acc_1) : (((((((i_2) != (activeIndex))) && (((((((slots)[static_cast<std::size_t>(i_2)]).lastUsedSeqId) <= (completedSeqId))) && ((!(((slots)[static_cast<std::size_t>(i_2)]).replayResident))))))) ? (RenameSlotChoice{BufferBackingSelection::ReusedIdle, static_cast<std::uint32_t>(i_2)}) : (fold_acc_1)))); }()); } return fold_acc_1; }());
   }
 }
-
 inline constexpr std::uint32_t kPackedDirectRingSubAlign = 256u;
 inline constexpr std::uint64_t kPackedDirectRingPageBytes = 16384ull;
 inline constexpr std::uint32_t kDirectRingMaxSlabs = 32u;
@@ -247,7 +248,7 @@ struct PackedDirectRingLayout {
 struct DirectRingPlan {
   std::uint32_t slabs = 0u;
   std::uint64_t vaBytes = 0ull;
-  PackedDirectRingLayout packed = {};
+  PackedDirectRingLayout packed = PackedDirectRingLayout{};
 };
 
 // @lean-extracted: Dxmt9Rings.RenameRing.planDirectRingWithBudgetExtracted
@@ -353,9 +354,10 @@ inline constexpr std::uint32_t kManagedPartialPatchOverlayMaxEntries = 64u;
   return ((((((((((((((((((isTail) && ((!(hasPresent))))) && ((!(stagedPresentPending))))) && ((!(renderPassOpen))))) && ((!(activeCbHasEncodedWork))))) && ((!(hasPendingCommitBatch))))) && ((!(hasDeferredResources))))) && ((!(hasPendingInitializerUploads))))) && ((!(hasInFlightOrphanBlit))))) && ((!(hasPendingRingSpans))));
 }
 
+// @lean-extracted-type: Dxmt9Query.ZeroWorkWaterlineStep
 struct ZeroWorkWaterlineStep {
   bool canAdvanceNow = false;
-  std::uint64_t nextCompletedSeq = 0u;
+  std::uint64_t nextCompletedSeq = 0ull;
 };
 
 // @lean-extracted: Dxmt9Query.resolveZeroWorkWaterlineStep
