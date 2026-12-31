@@ -122,7 +122,8 @@ results (CrossOver 26.3 and Gcenx Wine 11.16) are in
 | CrossOver Preview (27 / ARM64 & Rosetta x86_64) | Yes | Verified on `20261223` (`27.0.0.41531`); app-local drop-in works zero-config on ARM64 (WoW64 x86 / ARM64EC) and Rosetta x86_64 without modifying the app bundle |
 | [Hadron](https://github.com/Broyojo/hadron) | Yes | Native ARM64 Wine (WoW64 / FEX / ARM64EC) |
 | [Sikarugir](https://github.com/Sikarugir-App) engines | Yes | x86_64 Wine under Rosetta 2 (older Wine 9 engines need the Wine builtin lane) |
-| Heroic / Gcenx / stock WineHQ builds | Yes | Stripped `winemac.so` works via the zero-config `winehq-owned-layer` fallback (app-local x64 & x86 verified on unmodified Gcenx `Wine-Staging-macOS-latest-DXMT` `wine-11.16`) |
+| [Heroic Games Launcher](https://heroicgameslauncher.com) | Yes (`--wine-prefix` / app-local) | Zero-config `winehq-owned-layer` works on unmodified Heroic/Gcenx Wine builds (verified on `Wine-Staging-macOS-latest-DXMT` `wine-11.16`); no Wrapper Command needed (disable DXVK auto-install so it does not overwrite `d3d9.dll`, or use `--crossover` for CrossOver bottles) |
+| Gcenx / stock WineHQ builds | Yes | Stripped `winemac.so` works via the zero-config `winehq-owned-layer` fallback (app-local x64 & x86 verified on unmodified Gcenx `Wine-Staging-macOS-latest-DXMT` `wine-11.16`) |
 | Self-built Wine with the macdrv symbol-export patch | Yes | Reproducible-from-source path; see `specs/winemetal/requirements.md` §4 |
 | CrossOver (stable / 26.x) | Yes (`--crossover` overlay) | Verified on `26.3` (`26.3.0.39832`); app-local drop-in is blocked (`ntdll.so` rejects `MemoryWineLoadUnixLibByName`), so use `./install.sh --crossover "<BottleName>"` for a non-destructive `CX_ROOT` bottle overlay that leaves `CrossOver.app` unmodified |
 | [NotProton](https://github.com/NotProtonNot/NotProton) (Steam Play on macOS) | Yes (`--notproton` plugin) | Per-game Steam Compatibility toggles (`plugins/dxmt9.conf`) + zero-collision `variants/dxmt9-bridge.conf` on both Rosetta and FEX |
@@ -244,6 +245,49 @@ restores original runner DLLs automatically).
 ```sh
 ./install.sh --notproton --uninstall
 ```
+
+### Heroic Games Launcher (macOS)
+
+Heroic does not have a third-party plugin system, so the cleanest per-game way
+to enable `dxmt9` on Heroic Wine builds (such as Gcenx
+`Wine-Staging-macOS-latest-DXMT`, which supports `MemoryWineLoadUnixLibByName`
+and coexists with DXMT for DX10/11) is the per-prefix `--wine-prefix` install:
+
+1. Open **Game → Settings → Wine** in Heroic and disable **Auto Install/Update
+   DXVK** so Heroic does not overwrite `d3d9.dll` on launch (DXMT for DX10/11
+   can stay enabled).
+2. Run `install.sh` against the game's Heroic prefix (check the path in
+   Heroic's game settings; typically under
+   `~/Games/Heroic/Prefixes/default/<Game>`):
+
+   ```sh
+   ./install.sh --wine-prefix ~/Games/Heroic/Prefixes/default/<Game> [--d3d8 off]
+   ```
+
+   This stages native PE DLLs plus sibling `winemetal_dxmt9.so` into
+   `drive_c/windows/system32` and `drive_c/windows/syswow64` and configures
+   `DllOverrides`, `RetinaMode=N`, and FEX `FEX_X87REDUCEDPRECISION=1`. No
+   **Wrapper Command** is required.
+3. Optionally add `MTL_HUD_ENABLED=1` or `DXMT9_*` environment variables (such
+   as `DXMT9_ASYNC_PRESENT`, `DXMT9_METALFX_SPATIAL`, `DXMT9_HDR`, or
+   `DXMT9_CONFIG`) under **Game → Settings → Advanced → Environment Variables**.
+
+To uninstall and restore the prefix backups:
+
+```sh
+./install.sh --wine-prefix ~/Games/Heroic/Prefixes/default/<Game> --uninstall
+```
+
+Alternatives for Heroic:
+
+- **App-local game folder install:** run
+  `./install.sh "/path/to/game" --arch auto --backup --wine-prefix ~/Games/Heroic/Prefixes/default/<Game>`
+  to scope `dxmt9` to a single game directory.
+- **CrossOver bottle in Heroic:** if the game uses a CrossOver bottle, use
+  `./install.sh --crossover "<BottleName>"` instead.
+- **Older Wine 9 runners without `MemoryWineLoadUnixLibByName`:** use the Wine
+  builtin install lane (`bash scripts/install/install_heroic_wine.sh --prefix <prefix>`,
+  see [docs/build.md](docs/build.md)).
 
 ### Verifying installation
 
